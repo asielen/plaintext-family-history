@@ -38,57 +38,125 @@
 </header>
 
 <main id="main" tabindex="-1">
-<article class="index-page" data-index="sources">
+<nav class="crumbs" aria-label="Where this is"><a href="index.html">Home</a></nav>
+<article class="index-page" data-index="sources" data-page-size="50">
   <h1 class="has-symbol"><img class="page-symbol" src="assets/symbols/page-source.svg" width="37" height="42" alt="" aria-hidden="true">Sources</h1>
   <p class="index-lede">Every record on this site, oldest first. Each opens its own page.</p>
-  <div class="index-tools" data-index-tools hidden>
-    <form class="index-search" role="search">
-  <label for="index-q" class="visually-hidden">Find a record by title</label>
-  <input id="index-q" type="search" data-index-q placeholder="Search the records by title" autocomplete="off">
-</form>
-    <p class="index-filter" data-filter="type"><span class="index-label">Type</span>
-  <a href="#" data-value="">All</a> <a href="#" data-value="Census">Census</a> <a href="#" data-value="Newspaper">Newspaper</a> <a href="#" data-value="Other">Other</a> <a href="#" data-value="Photo">Photo</a> <a href="#" data-value="Proof argument">Proof argument</a> <a href="#" data-value="Vital record">Vital record</a></p>
-    <p class="index-filter" data-filter="decade"><span class="index-label">Decade</span>
-  <a href="#" data-value="">All</a> <a href="#" data-value="1850">1850s</a> <a href="#" data-value="1870">1870s</a> <a href="#" data-value="1880">1880s</a> <a href="#" data-value="1890">1890s</a> <a href="#" data-value="1900">1900s</a> <a href="#" data-value="1940">1940s</a> <a href="#" data-value="1950">1950s</a> <a href="#" data-value="2010">2010s</a> <a href="#" data-value="2020">2020s</a></p>
-    
-    <p class="index-pickers">
-      <span class="index-picker" data-picker-wrap><label for="pick-person" class="index-label">Person</label>
-        <input id="pick-person" type="search" data-picker="person" placeholder="Any person: type a name" autocomplete="off"></span>
-      <span class="index-picker" data-picker-wrap><label for="pick-place" class="index-label">Place</label>
-        <input id="pick-place" type="search" data-picker="place" placeholder="Any place: type a name" autocomplete="off"></span>
-    </p>
-    
-    <p class="index-sort"><span class="index-label">Sort</span> <a href="#" data-sort="old">Oldest first</a> <a href="#" data-sort="new">Newest first</a> <a href="#" data-sort="type">By type</a> <a href="#" data-sort="pub">By where it is held</a> <a href="#" data-sort="title">By title</a></p>
+  <div class="fbar" role="group" aria-label="Choose which records to show" data-fbar data-index-tools hidden>
+  <div class="fbar-main">
+    <div class="fbar-more" id="fbar-more"><div class="fbar-pills" role="group" aria-label="Kind of record" data-filter="type"><button type="button" class="pill" data-value="" data-label="All" aria-pressed="false">All <span class="pill-n" data-count>13</span></button><button type="button" class="pill" data-value="Newspaper" data-label="Newspaper" aria-pressed="false">Newspaper <span class="pill-n" data-count>3</span></button><button type="button" class="pill" data-value="Other" data-label="Other" aria-pressed="false">Other <span class="pill-n" data-count>3</span></button><button type="button" class="pill" data-value="Vital record" data-label="Vital record" aria-pressed="false">Vital record <span class="pill-n" data-count>3</span></button><button type="button" class="pill" data-value="Census" data-label="Census" aria-pressed="false">Census <span class="pill-n" data-count>2</span></button><button type="button" class="pill" data-value="Photo" data-label="Photo" aria-pressed="false">Photo <span class="pill-n" data-count>1</span></button><button type="button" class="pill" data-value="Proof argument" data-label="Proof argument" aria-pressed="false">Proof argument <span class="pill-n" data-count>1</span></button>
+</div><div class="fbar-ctls">
+    <span class="ctl ctl-picker" data-picker-wrap><svg class="icon icon-person" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17"/></svg><label class="visually-hidden" for="pick-person">Person</label><input id="pick-person" type="search" data-picker="person" placeholder="Any person" autocomplete="off"></span>
+    <span class="ctl ctl-picker" data-picker-wrap><svg class="icon icon-place" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17.5C10 17.5 15 12.5 15 8A5 5 0 0 0 5 8C5 12.5 10 17.5 10 17.5ZM11.5 8A1.5 1.5 0 1 1 8.5 8A1.5 1.5 0 1 1 11.5 8Z"/></svg><label class="visually-hidden" for="pick-place">Place</label><input id="pick-place" type="search" data-picker="place" placeholder="Any place" autocomplete="off"></span>
+    <label class="ctl ctl-select"><svg class="icon icon-date" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5H16.5V16.5H3.5ZM3.5 8.5H16.5M7 3V6.5M13 3V6.5"/></svg><span class="visually-hidden">Decade</span><select data-select="decade"><option value="">Any decade</option><option value="1850">1850s</option><option value="1870">1870s</option><option value="1880">1880s</option><option value="1890">1890s</option><option value="1900">1900s</option><option value="1940">1940s</option><option value="1950">1950s</option><option value="2010">2010s</option><option value="2020">2020s</option></select><svg class="icon icon-down" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5L10 12.5L15 7.5"/></svg></label>
+    <label class="ctl ctl-select"><svg class="icon icon-sort" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 16V4M3.5 7L6.5 4L9.5 7M13.5 4V16M10.5 13L13.5 16L16.5 13"/></svg><span class="visually-hidden">Order</span><select data-select="sort"><option value="old">Oldest first</option><option value="new">Newest first</option><option value="type">By kind of record</option><option value="pub">By where it is held</option><option value="title">By title</option></select><svg class="icon icon-down" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5L10 12.5L15 7.5"/></svg></label></div>
+    </div>
+    <div class="fbar-find"><span class="ctl ctl-search"><svg class="icon icon-research" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8.5A5 5 0 1 1 3.5 8.5A5 5 0 1 1 13.5 8.5ZM12.2 12.2L16.5 16.5"/></svg><label for="index-q" class="visually-hidden">Search the records</label><input id="index-q" type="search" data-index-q placeholder="Search titles, where held, people" autocomplete="off"></span>
+      <button type="button" class="ctl fbar-toggle" aria-expanded="false" aria-controls="fbar-more" data-fbar-toggle><svg class="icon icon-filter" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4H17L11.5 10.5V16L8.5 14.5V10.5Z"/></svg>Filters<span class="fbar-set" data-fbar-set></span></button>
+    </div>
   </div>
-  
-  <p class="index-count" data-index-count aria-live="polite">13 records</p>
-  <ul class="index-rows" data-index-list>
+  <div class="fbar-foot">
+    <span class="fbar-count" data-index-count aria-live="polite">Showing 1 to 13 of 13 records</span>
+    <button type="button" class="ctl fbar-clear" data-index-clear hidden><svg class="icon icon-close" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 15M15 5L5 15"/></svg>Clear filters</button>
+    <span class="fbar-size"><span aria-hidden="true">Show</span> <span class="seg" role="group" aria-label="Rows on each page" data-switch="size" data-default="50"><button type="button" data-value="25" aria-pressed="false">25</button><button type="button" data-value="50" aria-pressed="true">50</button><button type="button" data-value="100" aria-pressed="false">100</button></span></span>
+  </div>
+</div>
+  <noscript><p class="index-count">Showing 1 to 13 of 13 records</p></noscript>
+  <ul class="rrows" data-index-list>
     <li class="index-group"><span class="index-group-name">1850s</span><span class="index-group-count">1</span></li>
-    <li class="index-row"><span class="index-year">1850</span><span class="index-main"><a href="sources/s-7k2m9q4w1e.html">1850 U.S. Census - Caleb Hartley household, Easton, New York</a><span class="index-line">Census. National Archives microfilm, via FamilySearch. Caleb Comstock Hartley, Chastina Augusta Reed, Thomas Edward Hartley. 2 facts</span></span></li>
+    <li class="rrow">
+  <span class="rrow-pic is-tag" aria-hidden="true"><img class="rrow-tag" src="assets/symbols/record-census.svg" alt="" width="34" height="44" loading="lazy"></span>
+  <span class="rrow-date"><b>14 August 1850</b></span>
+  <span class="rrow-main"><a href="sources/s-7k2m9q4w1e.html">1850 U.S. Census - Caleb Hartley household, Easton, New York</a><small class="rrow-line">Census · National Archives microfilm, via FamilySearch · Caleb Comstock Hartley, Chastina Augusta Reed, Thomas Edward Hartley</small></span>
+  <span class="rrow-n">2 facts</span>
+</li>
     <li class="index-group"><span class="index-group-name">1870s</span><span class="index-group-count">1</span></li>
-    <li class="index-row"><span class="index-year">1871</span><span class="index-main"><a href="sources/s-ea61339378.html">Marriage notice - Thomas Hartley &amp; Margaret Cole, 1871</a><span class="index-line">Newspaper. family collection (clipping). Margaret A. Cole, Thomas Edward Hartley. 1 fact</span></span></li>
+    <li class="rrow">
+  <span class="rrow-pic is-tag" aria-hidden="true"><img class="rrow-tag" src="assets/symbols/record-newspaper.svg" alt="" width="34" height="44" loading="lazy"></span>
+  <span class="rrow-date"><b>March 1871</b></span>
+  <span class="rrow-main"><a href="sources/s-ea61339378.html">Marriage notice - Thomas Hartley &amp; Margaret Cole, 1871</a><small class="rrow-line">Newspaper · family collection (clipping) · Margaret A. Cole, Thomas Edward Hartley</small></span>
+  <span class="rrow-n">1 fact</span>
+</li>
     <li class="index-group"><span class="index-group-name">1880s</span><span class="index-group-count">3</span></li>
-    <li class="index-row"><span class="index-year">1880</span><span class="index-main"><a href="sources/s-4f5f215e60.html">1880 U.S. Census - Hartley household, Fairview, Kansas</a><span class="index-line">Census. National Archives microfilm, via FamilySearch. Ethel Hartley, Frances Hartley, Margaret A. Cole and 1 more. 5 facts</span></span></li>
-    <li class="index-row"><span class="index-year">1882</span><span class="index-main"><a href="sources/s-3m7k9n2p4q.html">Fairview Masonic Lodge roster, 1882</a><span class="index-line">Other. family collection. Charley Layng, Thomas Edward Hartley. 3 facts</span></span></li>
-    <li class="index-row"><span class="index-year">1883</span><span class="index-main"><a href="sources/s-ge9ac9h64p.html">Hunters return from the Marsh Creek, 1883</a><span class="index-line">Newspaper. family collection (scrapbook). Thomas Edward Hartley. 1 fact</span></span></li>
+    <li class="rrow">
+  <span class="rrow-pic is-tag" aria-hidden="true"><img class="rrow-tag" src="assets/symbols/record-census.svg" alt="" width="34" height="44" loading="lazy"></span>
+  <span class="rrow-date"><b>June 1880</b></span>
+  <span class="rrow-main"><a href="sources/s-4f5f215e60.html">1880 U.S. Census - Hartley household, Fairview, Kansas</a><small class="rrow-line">Census · National Archives microfilm, via FamilySearch · Ethel Hartley, Frances Hartley, Margaret A. Cole and 1 more</small></span>
+  <span class="rrow-n">5 facts</span>
+</li>
+    <li class="rrow">
+  <span class="rrow-pic is-tag" aria-hidden="true"><img class="rrow-tag" src="assets/symbols/record-other.svg" alt="" width="34" height="44" loading="lazy"></span>
+  <span class="rrow-date"><b>1882</b></span>
+  <span class="rrow-main"><a href="sources/s-3m7k9n2p4q.html">Fairview Masonic Lodge roster, 1882</a><small class="rrow-line">Other · family collection · Charley Layng, Thomas Edward Hartley</small></span>
+  <span class="rrow-n">3 facts</span>
+</li>
+    <li class="rrow">
+  <span class="rrow-pic is-tag" aria-hidden="true"><img class="rrow-tag" src="assets/symbols/record-newspaper.svg" alt="" width="34" height="44" loading="lazy"></span>
+  <span class="rrow-date"><b>20 December 1883</b></span>
+  <span class="rrow-main"><a href="sources/s-ge9ac9h64p.html">Hunters return from the Marsh Creek, 1883</a><small class="rrow-line">Newspaper · family collection (scrapbook) · Thomas Edward Hartley</small></span>
+  <span class="rrow-n">1 fact</span>
+</li>
     <li class="index-group"><span class="index-group-name">1890s</span><span class="index-group-count">2</span></li>
-    <li class="index-row"><span class="index-year">1895</span><span class="index-main"><a href="sources/s-a4pr5tpsmt.html">Studio portrait of Thomas Edward Hartley, circa 1895</a><span class="index-line">Photo. family collection (the Florence box). Thomas Edward Hartley</span></span></li>
-    <li class="index-row"><span class="index-year">1898</span><span class="index-main"><a href="sources/s-fb2345678c.html">Marriage certificate - Calvin Hartley &amp; Harriet Webb, 1898</a><span class="index-line">Vital record. Breton County Clerk. Calvin George Hartley, Harriet Frances Webb. 1 fact</span></span></li>
+    <li class="rrow">
+  <span class="rrow-pic" aria-hidden="true"><img class="rrow-thumb" src="media/thumbs/51e9d809c939693f.jpg" alt="" width="48" height="48" loading="lazy"><img class="rrow-badge" src="assets/symbols/record-photograph.svg" alt="" width="17" height="22" loading="lazy"></span>
+  <span class="rrow-date"><b>about 1895</b></span>
+  <span class="rrow-main"><a href="sources/s-a4pr5tpsmt.html">Studio portrait of Thomas Edward Hartley, circa 1895</a><small class="rrow-line">Photo · family collection (the Florence box) · Thomas Edward Hartley</small></span>
+  <span class="rrow-n"></span>
+</li>
+    <li class="rrow">
+  <span class="rrow-pic is-tag" aria-hidden="true"><img class="rrow-tag" src="assets/symbols/record-birth-marriage-death.svg" alt="" width="34" height="44" loading="lazy"></span>
+  <span class="rrow-date"><b>22 April 1898</b></span>
+  <span class="rrow-main"><a href="sources/s-fb2345678c.html">Marriage certificate - Calvin Hartley &amp; Harriet Webb, 1898</a><small class="rrow-line">Vital record · Breton County Clerk · Calvin George Hartley, Harriet Frances Webb</small></span>
+  <span class="rrow-n">1 fact</span>
+</li>
     <li class="index-group"><span class="index-group-name">1900s</span><span class="index-group-count">1</span></li>
-    <li class="index-row"><span class="index-year">1903</span><span class="index-main"><a href="sources/s-ha06hegpmx.html">Marriage certificate - Calvin Hartley &amp; Louisa Denton, 1903</a><span class="index-line">Vital record. Breton County Clerk. Ada Jane Hartley, Calvin George Hartley, Louisa May Denton. 2 facts</span></span></li>
+    <li class="rrow">
+  <span class="rrow-pic is-tag" aria-hidden="true"><img class="rrow-tag" src="assets/symbols/record-birth-marriage-death.svg" alt="" width="34" height="44" loading="lazy"></span>
+  <span class="rrow-date"><b>10 September 1903</b></span>
+  <span class="rrow-main"><a href="sources/s-ha06hegpmx.html">Marriage certificate - Calvin Hartley &amp; Louisa Denton, 1903</a><small class="rrow-line">Vital record · Breton County Clerk · Ada Jane Hartley, Calvin George Hartley, Louisa May Denton</small></span>
+  <span class="rrow-n">2 facts</span>
+</li>
     <li class="index-group"><span class="index-group-name">1940s</span><span class="index-group-count">2</span></li>
-    <li class="index-row"><span class="index-year">1940</span><span class="index-main"><a href="sources/s-fa1234567b.html">Hartley family notes - typescript, circa 1940</a><span class="index-line">Other. family collection. Calvin George Hartley, Harriet Frances Webb, Margaret A. Cole and 2 more. 3 facts</span></span></li>
-    <li class="index-row"><span class="index-year">1948</span><span class="index-main"><a href="sources/s-vme3hhkdm1.html">Obituary - Louisa May Hartley, Fairview Gazette, March 1948</a><span class="index-line">Newspaper. family collection (clipping). Ada Jane Hartley, Calvin George Hartley, Edwin Pryor and 3 more. 6 facts</span></span></li>
+    <li class="rrow">
+  <span class="rrow-pic is-tag" aria-hidden="true"><img class="rrow-tag" src="assets/symbols/record-other.svg" alt="" width="34" height="44" loading="lazy"></span>
+  <span class="rrow-date"><b>about 1940</b></span>
+  <span class="rrow-main"><a href="sources/s-fa1234567b.html">Hartley family notes - typescript, circa 1940</a><small class="rrow-line">Other · family collection · Calvin George Hartley, Harriet Frances Webb, Margaret A. Cole and 2 more</small></span>
+  <span class="rrow-n">3 facts</span>
+</li>
+    <li class="rrow">
+  <span class="rrow-pic is-tag" aria-hidden="true"><img class="rrow-tag" src="assets/symbols/record-newspaper.svg" alt="" width="34" height="44" loading="lazy"></span>
+  <span class="rrow-date"><b>4 March 1948</b></span>
+  <span class="rrow-main"><a href="sources/s-vme3hhkdm1.html">Obituary - Louisa May Hartley, Fairview Gazette, March 1948</a><small class="rrow-line">Newspaper · family collection (clipping) · Ada Jane Hartley, Calvin George Hartley, Edwin Pryor and 3 more</small></span>
+  <span class="rrow-n">6 facts</span>
+</li>
     <li class="index-group"><span class="index-group-name">1950s</span><span class="index-group-count">1</span></li>
-    <li class="index-row"><span class="index-year">1955</span><span class="index-main"><a href="sources/s-fd4567890e.html">Birth certificate - James Robert Bradford, 1955</a><span class="index-line">Vital record. Kansas State Board of Health. Edith Louise Hartley, George Arthur Bradford, James Robert Bradford. 1 fact</span></span></li>
+    <li class="rrow">
+  <span class="rrow-pic is-tag" aria-hidden="true"><img class="rrow-tag" src="assets/symbols/record-birth-marriage-death.svg" alt="" width="34" height="44" loading="lazy"></span>
+  <span class="rrow-date"><b>15 March 1955</b></span>
+  <span class="rrow-main"><a href="sources/s-fd4567890e.html">Birth certificate - James Robert Bradford, 1955</a><small class="rrow-line">Vital record · Kansas State Board of Health · Edith Louise Hartley, George Arthur Bradford, James Robert Bradford</small></span>
+  <span class="rrow-n">1 fact</span>
+</li>
     <li class="index-group"><span class="index-group-name">2010s</span><span class="index-group-count">1</span></li>
-    <li class="index-row"><span class="index-year">2015</span><span class="index-main"><a href="sources/s-7xzcj5506r.html">Castle family Bible register - births, marriages and deaths, 1881 to 2015</a><span class="index-line">Other. family collection. Arthur Penrose, Carl Lindqvist, Cody Avery and 19 more. 49 facts</span></span></li>
+    <li class="rrow">
+  <span class="rrow-pic is-tag" aria-hidden="true"><img class="rrow-tag" src="assets/symbols/record-other.svg" alt="" width="34" height="44" loading="lazy"></span>
+  <span class="rrow-date"><b>about 2015</b></span>
+  <span class="rrow-main"><a href="sources/s-7xzcj5506r.html">Castle family Bible register - births, marriages and deaths, 1881 to 2015</a><small class="rrow-line">Other · family collection · Arthur Penrose, Carl Lindqvist, Cody Avery and 19 more</small></span>
+  <span class="rrow-n">49 facts</span>
+</li>
     <li class="index-group"><span class="index-group-name">2020s</span><span class="index-group-count">1</span></li>
-    <li class="index-row"><span class="index-year">2026</span><span class="index-main"><a href="sources/s-3p8v6n0d5t.html">Parents of Thomas Edward Hartley - proof argument</a><span class="index-line">Proof argument. this archive. Caleb Comstock Hartley, Chastina Augusta Reed, Thomas Edward Hartley. 1 fact</span></span></li>
-    
+    <li class="rrow">
+  <span class="rrow-pic is-tag" aria-hidden="true"><img class="rrow-tag" src="assets/symbols/record-proof-argument.svg" alt="" width="34" height="44" loading="lazy"></span>
+  <span class="rrow-date"><b>3 July 2026</b></span>
+  <span class="rrow-main"><a href="sources/s-3p8v6n0d5t.html">Parents of Thomas Edward Hartley - proof argument</a><small class="rrow-line">Proof argument · this archive · Caleb Comstock Hartley, Chastina Augusta Reed, Thomas Edward Hartley</small></span>
+  <span class="rrow-n">1 fact</span>
+</li>
   </ul>
+  <nav class="pager" aria-label="Pages of the list" data-index-pager hidden>
+  <button type="button" class="ctl" data-page-step="-1"><svg class="icon icon-prev" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L7 10L12.5 15.5"/></svg>Previous</button>
+  <span class="pager-at" data-page-at></span>
+  <button type="button" class="ctl" data-page-step="1">Next<svg class="icon icon-next" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 4.5L13 10L7.5 15.5"/></svg></button>
+</nav>
   
-  <p class="index-more"><a href="#" class="btn" data-index-more hidden>Show 50 more</a></p>
 </article>
 <script src="data/search-data.js"></script>
 <script src="data/sources-data.js"></script>

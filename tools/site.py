@@ -6207,8 +6207,9 @@ def _search_data_js(data: dict, name: str = 'FHA_SEARCH') -> str:
 
 # - the index pages (TOOLING §12, "Indexes") -
 
-# Rows an index page shows before "Show 50 more"; vendor/fha-index.js pages
-# by the same number.
+# Rows an index page shows on its first page (the Sources list's default
+# page size, the others' rows before "Show 50 more"); vendor/fha-index.js
+# pages by the same number.
 _INDEX_PAGE_SIZE = 50
 
 

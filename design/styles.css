@@ -625,6 +625,9 @@ ul.place-kind-list .where, ul.place-kind-list .ct { color: var(--muted); font-si
 .pill[aria-pressed="true"] .pill-n { color: inherit; opacity: 0.75; }
 .pill.is-empty { color: var(--muted); border-style: dashed; }
 .pill .icon, .ctl .icon, .seg .icon { width: 1.05em; height: 1.05em; flex: none; }
+/* A control's icon takes its words' colour, so a pressed one (ink filled
+   in, paper words) keeps its picture. */
+.pill .icon, .seg .icon, .ib .icon, .pcard-badge .icon { color: inherit; }
 /* "More": the rarer pills, in a small panel under its pill. */
 .pill-more { position: relative; display: inline-flex; }
 .pill-more > summary { list-style: none; }
