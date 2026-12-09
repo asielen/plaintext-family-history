@@ -33,9 +33,11 @@ living: false              # true / false / unknown. When unsure, write unknown.
 # birth: 1840              # 1840, 1840~ for "about 1840", or 184X for "the 1840s"
 # death: 1909
 
-# tags: [brick-wall, priority]   # OPTIONAL: your own labels for finding or grouping people
-                           # (research status, a project). NOT for facts: a job or a war record is
-                           # a claim in a source, not a tag. ("tier: stub" below is one such label.)
+# tags: [Railroad worker]   # OPTIONAL: your own labels for grouping people (a trade, a lodge,
+                           # a project). The family site shows them under the name, each linking
+                           # to a page of everyone carrying it, so keep research status in
+                           # ## Research Notes. NOT for facts: the job itself or a war record is
+                           # a claim in a source, not a tag.
 # page_sections: map, roles   # OPTIONAL: extra parts of this person's page on the family site:
                            # a map of the places in their life, and a panel of what they did
                            # (school, military service, work, memberships). Either or both.
