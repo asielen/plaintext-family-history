@@ -25488,7 +25488,18 @@ class _SiteBuilder:
             if not hero_image:
                 self.messages.append(
                     f'WARNING: site.hero {hero_ref!r} matched no publishable photo; the home page shows no banner photo.')
-        hero = {'image': hero_image, 'title': hero_title, 'tagline': hero_tagline,
+        # An upright photo as the banner would be cut to a thin strip across
+        # a computer screen (a forehead, a hat), so it is shown whole and
+        # centred instead (`is-upright`), and the owner hears that a photo
+        # wider than tall fills the top of the page.
+        hero_upright = bool(hero_image and hero_image.get('width')
+                            and hero_image['height'] > hero_image['width'])
+        if hero_upright:
+            self.messages.append(
+                f'NOTE: the banner photo (site.hero {hero_ref!r}) is taller than wide, so on a '
+                f'computer it shows whole but narrow, centred at the top of the home page. '
+                f'A photo wider than tall fills the top; `focus:` then picks the part kept in view.')
+        hero = {'image': hero_image, 'title': hero_title, 'tagline': hero_tagline, 'upright': hero_upright,
                 'focus': hero_focus, 'portrait_size': portrait_size or 'medium'}
 
         # The ways in. Each is built from lists the site already shows, behind

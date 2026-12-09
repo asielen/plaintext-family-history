@@ -704,11 +704,11 @@ class HomeTopTests(_Home):
         self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
         self._born(THOMAS, 1840)
 
-    def _hero_config(self, hero_yaml: str) -> None:
+    def _hero_config(self, hero_yaml: str, size=(1600, 900)) -> None:
         from PIL import Image
         img = self.archive_root / 'photos' / 'reunion.jpg'
         img.parent.mkdir(parents=True, exist_ok=True)
-        Image.new('RGB', (1600, 900), (120, 90, 60)).save(img)
+        Image.new('RGB', size, (120, 90, 60)).save(img)
         (self.archive_root / 'fha.yaml').write_text(
             f'roots:\n  photos: photos\nroot_person: {THOMAS}\nsite:\n  home_person: {THOMAS}\n'
             f'  hero:\n{hero_yaml}', encoding='utf-8')
@@ -758,6 +758,30 @@ class HomeTopTests(_Home):
         home = self.home()
         self.assertNotIn('home-hero', home)
         self.assertNotIn('site-hero', home)
+
+    def test_an_upright_banner_shows_whole_and_the_build_says_so(self):
+        # Round 3 audit: a portrait as the banner showed as a thin strip of
+        # forehead on a computer. It now shows whole, centred, and the
+        # build suggests a photo wider than tall.
+        self._hero_config('    image: reunion.jpg\n', size=(720, 1280))
+        res = self._run()
+        figure = re.search(r'<figure class="home-hero[^"]*"', self.home()).group(0)
+        self.assertEqual(figure, '<figure class="home-hero is-upright"')
+        self.assertEqual(sum('taller than wide' in m for m in res['messages']), 1, res['messages'])
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        rule = re.search(r'\.home-hero\.is-upright img \{([^}]*)\}', css).group(1)
+        self.assertIn('width: auto', rule)
+        self.assertIn('margin: 0 auto', rule)
+        # A photo wider than tall is not marked and draws no line.
+        self._hero_config('    image: reunion.jpg\n')
+        res = self._run()
+        self.assertIn('<figure class="home-hero"', self.home())
+        self.assertFalse(any('taller than wide' in m for m in res['messages']))
+
+    def test_a_small_portrait_column_uses_a_smaller_name(self):
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        rule = re.search(r'\.home-top\.portrait-small \.home-ancestor-name \{([^}]*)\}', css).group(1)
+        self.assertIn('font-size: var(--text-lg)', rule)
 
     def test_a_focus_that_is_not_a_position_is_left_out_with_a_warning(self):
         self._hero_config('    image: reunion.jpg\n    focus: "red; background: url(x)"\n')

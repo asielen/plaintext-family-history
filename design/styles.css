@@ -323,6 +323,11 @@ main > :first-child, main > article > :first-child:not(.home-hero) { margin-top:
 .home-hero { margin: calc(-1 * var(--sheet-pad-top)) calc(-1 * var(--sheet-pad-x)) var(--space-6); }
 .home-hero img { display: block; width: 100%; height: auto; max-height: min(30vh, 20rem); min-height: 9rem;
                  object-fit: cover; background: var(--surface-sunken); }
+/* An upright photo would be cut to a thin strip across a wide screen, so
+   from 40rem up it shows whole at the top's height, centred on the sheet. */
+@media (min-width: 40rem) {
+  .home-hero.is-upright img { width: auto; max-width: 100%; margin: 0 auto; }
+}
 
 /* The footer: centred lines of quiet links and the privacy line. */
 .site-footer { max-width: var(--content-max); margin: 0 auto;
@@ -440,6 +445,8 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
                       color: var(--muted); font-style: italic; font-size: var(--text-sm); }
 .home-ancestor-text { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-2); }
 .home-ancestor-name { font-family: var(--font-serif); font-size: var(--text-xl); font-weight: 700; line-height: 1.25; }
+/* In the small column the name is a size down, so it keeps to a line or two. */
+.home-top.portrait-small .home-ancestor-name { font-size: var(--text-lg); }
 .home-ancestor-line { font-size: var(--text-base); color: var(--ink-soft); }
 .home-section { margin-top: var(--space-7); }
 /* "From the newspapers": the headline and the article's opening lines in

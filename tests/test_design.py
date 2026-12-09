@@ -220,7 +220,7 @@ class BannerTests(unittest.TestCase):
     def test_the_owners_words_sit_on_the_sheet_not_on_the_picture(self):
         template = (ROOT / 'tools' / 'templates' / 'index.html').read_text(encoding='utf-8')
         self.assertNotIn('{% block banner %}', template)
-        figure = re.search(r'<figure class="home-hero".*?</figure>', template, re.S).group(0)
+        figure = re.search(r'<figure class="home-hero.*?</figure>', template, re.S).group(0)
         self.assertNotIn('hero.title', figure)
         self.assertNotIn('hero.tagline', figure)
         content = template.split('{% block content %}', 1)[1]

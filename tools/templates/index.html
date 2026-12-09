@@ -19,7 +19,7 @@
       page is laid out, after the stylesheet, and behind the fonts
       (loading="lazy", fetchpriority="low"), so on a slow line it never
       shares the line with what the words wait for. -#}
-  <figure class="home-hero" aria-hidden="true"><picture>
+  <figure class="home-hero{% if hero.upright %} is-upright{% endif %}" aria-hidden="true"><picture>
       {%- if hero.image.phone %}<source media="{{ hero.image.phone.media }}" srcset="{{ hero.image.phone.src }}" width="{{ hero.image.phone.width }}" height="{{ hero.image.phone.height }}">{% endif -%}
       <img src="{{ hero.image.src }}"
       {%- if hero.image.width %} width="{{ hero.image.width }}" height="{{ hero.image.height }}"{% endif %} alt="" loading="lazy" fetchpriority="low" decoding="async"
