@@ -1,149 +1,93 @@
-/* fha-photo.js: a photo's own page (photos/photo-*.html).
+/* fha-photo.js: a photo's own page (photos/photo-*.html), on top of the
+ * viewer (vendor/fha-viewer.js), which shows the versions, zooms and draws
+ * the face boxes.
  *
- * The page is complete without this file: every version is a link to its
- * picture, and the "Face tags" box shows and hides the face boxes with no
- * script. This file adds three things on top:
+ * The page is complete without this file. It adds two things:
  *
- *   - Versions: clicking Front, Back, Restored or Cropped shows that
- *     version in the large picture, with its own face boxes, and points
- *     "Full size" at it. "View this side" under "Written on it" does the
- *     same; the caption follows the version shown, and its writing is lit.
- *   - Zoom: "Zoom in" and "Zoom out" make the picture larger or smaller
- *     inside its frame (the frame scrolls); the face boxes grow with it,
- *     since they are drawn as fractions of the picture.
- *   - Faces: pointing at a name in "People in this photo" outlines that
- *     face, and pointing at a face outlines the name.
+ *   - Previous and Next photo: the page lists every gallery the photo is
+ *     in, with the photos either side of it there. The address's `#in=`
+ *     names the gallery the reader came from (the pop-up, and these links,
+ *     carry it), so Previous and Next step through that gallery; with none,
+ *     the page's own choice stays (its first album, else its first
+ *     gallery).
+ *   - What is written on it: the block of the side in view is lit, and
+ *     choosing a side under "Written on it" shows it in the picture above.
  *
  * Nothing is fetched or stored. Also loadable from node (module.exports),
- * so the build's tests can check the zoom steps. */
+ * so the build's tests can check which gallery the address picks. */
 (function () {
   'use strict';
 
-  var STEPS = [1, 1.5, 2, 3, 4];
-
-  /* The next zoom step from `current` in direction `dir` (+1 in, -1 out),
-   * held between the smallest and the largest step. */
-  function nextZoom(current, dir) {
-    var at = STEPS.indexOf(current);
-    if (at < 0) at = 0;
-    return STEPS[Math.max(0, Math.min(STEPS.length - 1, at + dir))];
-  }
-
-  /* Which caption lines to show under version `index`, given each line's
-   * versions ("1 3"): every line that belongs to it (two photos on one scan
-   * have two), none when none does; a photo with one line always shows it. */
-  function shownCaptions(fors, index) {
-    if (fors.length < 2) return fors.map(function () { return true; });
-    return fors.map(function (f) { return (' ' + f + ' ').indexOf(' ' + index + ' ') >= 0; });
+  /* The gallery the address names (`#in=album-...`), else the first. */
+  function pickTrail(trails, hash) {
+    var m = /(?:^#|&)in=([^&]+)/.exec(hash || '');
+    var want = m ? decodeURIComponent(m[1]) : '';
+    for (var i = 0; i < trails.length; i++) {
+      if (trails[i].id === want) return trails[i];
+    }
+    return trails[0] || null;
   }
 
   if (typeof module === 'object' && module.exports) {
-    module.exports = { nextZoom: nextZoom, shownCaptions: shownCaptions, STEPS: STEPS };
+    module.exports = { pickTrail: pickTrail };
     return;
   }
 
-  function setup(page) {
-    var viewport = page.querySelector('[data-photo-viewport]');
-    var full = page.querySelector('[data-full-size]');
-    var zoom = 1;
+  function trail(page) {
+    var nav = page.querySelector('[data-photo-trail]');
+    var data = page.querySelector('[data-photo-trails]');
+    if (!nav || !data) return;
+    var trails;
+    try { trails = JSON.parse(data.textContent); } catch (e) { return; }
+    var t = pickTrail(trails, window.location.hash);
+    if (!t) return;
+    var prev = nav.querySelector('[data-trail-prev]');
+    var next = nav.querySelector('[data-trail-next]');
+    var gallery = nav.querySelector('[data-trail-gallery]');
+    var where = nav.querySelector('[data-trail-at]');
+    if (prev) { prev.hidden = !t.prev; if (t.prev) prev.href = t.prev; }
+    if (next) { next.hidden = !t.next; if (t.next) next.href = t.next; }
+    if (gallery) { gallery.textContent = t.title; gallery.href = t.href; }
+    if (where) where.textContent = t.at + ' of ' + t.count;
+    nav.setAttribute('aria-label', 'Other photos in ' + t.title);
+  }
 
-    function shown() {
-      return page.querySelector('.photo-version:not([hidden])');
-    }
-
-    function applyZoom() {
-      var version = shown();
-      if (!version || !viewport) return;
-      var img = version.querySelector('img');
-      if (zoom === 1 || !img.naturalWidth) {
-        img.style.width = '';
-        viewport.classList.remove('is-zoomed');
-      } else {
-        // The picture as it fits the page, times the zoom.
-        var fit = Math.min(viewport.clientWidth, img.naturalWidth);
-        img.style.width = Math.round(fit * zoom) + 'px';
-        viewport.classList.add('is-zoomed');
-      }
-    }
-
-    function showVersion(index) {
-      var target = page.querySelector('.photo-version[data-version="' + index + '"]');
-      if (!target) return false;
-      page.querySelectorAll('.photo-version').forEach(function (v) {
-        v.hidden = v !== target;
+  function written(page) {
+    var root = page.querySelector('[data-viewer]');
+    var blocks = Array.prototype.slice.call(page.querySelectorAll('[data-written-for]'));
+    function lit(index) {
+      blocks.forEach(function (b) {
+        var on = (' ' + b.getAttribute('data-written-for') + ' ').indexOf(' ' + index + ' ') >= 0;
+        b.classList.toggle('is-lit', on);
       });
-      page.querySelectorAll('.photo-versions [data-show-version]').forEach(function (a) {
-        if (a.getAttribute('data-show-version') === String(index)) a.setAttribute('aria-current', 'true');
-        else a.removeAttribute('aria-current');
-      });
-      if (full) full.href = target.querySelector('img').getAttribute('src');
-      zoom = 1;
-      applyZoom();
-      showWords(String(index));
-      return true;
     }
-
-    /* The caption line of the version on screen (a back shows its own
-     * print's line; the page says which line goes with which version), or
-     * none; and its block under "Written on it" lit, or a word that nothing
-     * is written on this side. */
-    var captions = Array.prototype.slice.call(page.querySelectorAll('[data-caption-for]'));
-    var written = Array.prototype.slice.call(page.querySelectorAll('[data-written-for]'));
-    var none = page.querySelector('[data-written-none]');
-    function owns(el, attr, index) {
-      return (' ' + el.getAttribute(attr) + ' ').indexOf(' ' + index + ' ') >= 0;
-    }
-    var fors = captions.map(function (c) { return c.getAttribute('data-caption-for'); });
-    function showWords(index) {
-      var show = shownCaptions(fors, index);
-      captions.forEach(function (c, n) { c.hidden = !show[n]; });
-      var lit = false;
-      written.forEach(function (w) {
-        var on = owns(w, 'data-written-for', index);
-        w.classList.toggle('is-lit', on);
-        lit = lit || on;
-      });
-      // A page's words are its caption: it is not "nothing written".
-      var ownLine = fors.length > 1 && show.some(Boolean);
-      if (none) none.hidden = lit || ownLine || index === '1';
-    }
-    showWords('1');
-
-    page.querySelectorAll('[data-show-version]').forEach(function (a) {
+    if (!root) return;
+    root.addEventListener('fha:viewer', function (ev) { lit(ev.detail.index); });
+    lit(1);
+    // A side named under "Written on it" shows in the picture above.
+    page.querySelectorAll('[data-written] [data-viewer-show]').forEach(function (a) {
       a.addEventListener('click', function (ev) {
-        if (showVersion(a.getAttribute('data-show-version'))) {
-          ev.preventDefault();
-          if (viewport && viewport.scrollIntoView && a.closest('[data-written]')) {
-            viewport.scrollIntoView({ block: 'nearest' });
-          }
-        }
+        var api = root.__fhaViewer || (window.FhaViewer && window.FhaViewer.setup(root));
+        if (!api || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button) return;
+        ev.preventDefault();
+        api.show(parseInt(a.getAttribute('data-viewer-show'), 10));
+        var stage = root.querySelector('[data-viewer-stage]');
+        if (stage && stage.scrollIntoView) stage.scrollIntoView({ block: 'nearest' });
       });
-    });
-
-    page.querySelectorAll('[data-zoom]').forEach(function (button) {
-      button.addEventListener('click', function () {
-        zoom = nextZoom(zoom, button.getAttribute('data-zoom') === 'in' ? 1 : -1);
-        applyZoom();
-      });
-    });
-    page.querySelectorAll('[data-zoom-tools]').forEach(function (t) { t.hidden = false; });
-
-    // A face and its name light up together.
-    function light(face, on) {
-      page.querySelectorAll('[data-face]').forEach(function (el) {
-        if (el.getAttribute('data-face') === face) el.classList.toggle('is-lit', on);
-      });
-    }
-    page.querySelectorAll('[data-face]').forEach(function (el) {
-      var face = el.getAttribute('data-face');
-      el.addEventListener('mouseenter', function () { light(face, true); });
-      el.addEventListener('mouseleave', function () { light(face, false); });
-      el.addEventListener('focusin', function () { light(face, true); });
-      el.addEventListener('focusout', function () { light(face, false); });
     });
   }
 
-  document.addEventListener('DOMContentLoaded', function () {
+  function setup(page) {
+    trail(page);
+    written(page);
+  }
+
+  function start() {
     document.querySelectorAll('[data-photo-page]').forEach(setup);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+  window.addEventListener('hashchange', function () {
+    document.querySelectorAll('[data-photo-page]').forEach(trail);
   });
 })();

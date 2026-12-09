@@ -627,7 +627,7 @@ ul.place-kind-list .where, ul.place-kind-list .ct { color: var(--muted); font-si
 .pill .icon, .ctl .icon, .seg .icon { width: 1.05em; height: 1.05em; flex: none; }
 /* A control's icon takes its words' colour, so a pressed one (ink filled
    in, paper words) keeps its picture. */
-.pill .icon, .seg .icon, .ib .icon, .pcard-badge .icon { color: inherit; }
+.pill .icon, .seg .icon, .ib .icon, .pcard-badge .icon, .ws-arrow .icon, .ws-step .icon { color: inherit; }
 /* "More": the rarer pills, in a small panel under its pill. */
 .pill-more { position: relative; display: inline-flex; }
 .pill-more > summary { list-style: none; }
@@ -844,49 +844,130 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .photo-strip img { border-radius: var(--radius-md); background: var(--surface-sunken); }
 .photo-strip figcaption { font-size: var(--text-xs); color: var(--muted); font-style: italic; margin-top: var(--space-1); }
 
-/* A photo's own page: the picture large beside its facts, the versions in a
-   row under it. Face boxes are drawn over the picture as fractions of it
-   (left/top/width/height in %), so they stay on the faces at any size. */
-.photo-head { display: flex; flex-wrap: wrap; gap: var(--space-6); align-items: flex-start; }
-.photo-main { flex: 999 1 32rem; min-width: 0; }
-.photo-side { flex: 1 1 18rem; max-width: 28rem; }
+/* A photo's own page, a workshop (TOOLING 12, "Photo pages"): one framed
+   block, the picture on a dark table at the left with its tools on it, the
+   inspector at the right, the versions in a strip along the bottom. The
+   table is dark in both themes, so a photo always sits on the same ground;
+   paper prints it white. The viewer (_viewer.html, vendor/fha-viewer.js) is
+   the same part a record's scans can use. */
+.photo-head { margin: 0 0 var(--space-4); }
 .photo-kind { font-size: var(--text-sm); font-style: italic; color: var(--muted); margin: 0; }
-.photo-side h1 { margin-top: var(--space-1); }
-.photo-stage { margin: 0; }
-.photo-viewport { overflow: auto; max-height: 80vh; background: var(--surface-sunken); border-radius: var(--radius-md); }
-.photo-frame { position: relative; width: max-content; max-width: 100%; margin: 0 auto; transform-origin: 0 0; }
-.photo-frame img { display: block; max-width: 100%; height: auto; max-height: 80vh; }
-.photo-viewport.is-zoomed .photo-frame { max-width: none; }
-.photo-viewport.is-zoomed .photo-frame img { max-width: none; max-height: none; }
-.photo-stage figcaption { font-size: var(--text-sm); color: var(--muted); font-style: italic; margin-top: var(--space-2); }
-.face-box { position: absolute; border: 2px solid var(--paper); outline: 1px solid var(--ink); }
-.face-box .face-name { position: absolute; left: -2px; top: 100%; margin-top: 2px; white-space: nowrap;
-                       font-size: var(--text-xs); background: var(--paper); color: var(--ink); padding: 0 var(--space-1); }
+.photo-page h1 { font-size: var(--text-xl); line-height: 1.25; margin: var(--space-1) 0 0; max-width: var(--measure-prose); }
+.ws, .popup { --table: #262523; --table-edge: #1b1a19; --table-ink: #f2f1ee; --table-lit: #ff8f85; }
+.ws { --ws-h: min(72vh, 40rem); border: 1px solid var(--rule); border-radius: var(--radius-md); overflow: hidden;
+      background: var(--paper); }
+[data-viewer-on] [hidden] { display: none !important; }
+.ws-top { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2);
+          padding: var(--space-1) var(--space-3); border-bottom: 1px solid var(--rule); font-size: var(--text-sm); color: var(--muted); }
+.ws-step { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 2.25rem; white-space: nowrap; }
+.ws-top .ws-step[hidden] { display: inline-flex !important; visibility: hidden; }
+.ws-where { text-align: center; min-width: 0; }
+.ws-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(17rem, 23rem); }
+.ws-stage { position: relative; height: var(--ws-h, min(72vh, 40rem)); min-height: 18rem; background: var(--table); color: var(--table-ink); }
+.ws-viewport { position: absolute; inset: 0; display: flex; overflow: auto; padding: 3.25rem 3rem 2.75rem;
+               touch-action: pan-x pan-y; }
+.ws-viewport:focus-visible { outline: 2px solid var(--table-ink); outline-offset: -4px; }
+.ws-item { margin: auto; max-width: 100%; }
+.ws-frame { position: relative; width: max-content; max-width: 100%; }
+.ws-frame img { display: block; max-width: 100%; height: auto; max-height: calc(var(--ws-h, 40rem) - 6rem); }
+.ws-viewport.is-zoomed { cursor: grab; }
+.ws-viewport.is-zoomed .ws-frame { max-width: none; }
+.ws-viewport.is-zoomed .ws-frame img { max-width: none; max-height: none; }
+.ws-viewport.is-dragging { cursor: grabbing; user-select: none; }
+.ws-tools { position: absolute; z-index: 2; top: var(--space-2); right: var(--space-2); display: flex; gap: var(--space-1); }
+.ws-arrow { position: absolute; z-index: 2; top: 50%; transform: translateY(-50%); display: flex; align-items: center;
+            justify-content: center; width: 2.25rem; height: 3rem; padding: 0; border: 1px solid rgb(255 255 255 / 0.3);
+            border-radius: var(--radius-md); background: rgb(0 0 0 / 0.55); color: #fff; cursor: pointer; }
+.ws-arrow:hover { border-color: #fff; }
+.ws-arrow:disabled { opacity: 0.35; cursor: default; }
+.ws-arrow.is-prev { left: var(--space-2); }
+.ws-arrow.is-next { right: var(--space-2); }
+.ws-chip { position: absolute; z-index: 2; left: var(--space-2); bottom: var(--space-2); margin: 0; padding: 2px var(--space-2);
+           border-radius: var(--radius-sm); background: rgb(0 0 0 / 0.7); color: #fff; font-size: var(--text-xs); }
+.ws-film { list-style: none; margin: 0; padding: var(--space-2) var(--space-3); display: flex; gap: var(--space-3);
+           overflow-x: auto; background: var(--table-edge); max-width: none; }
+.ws-film li { margin: 0; flex: none; }
+.ws-film a { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); color: #d8d6d0;
+             text-decoration: none; font-size: var(--text-xs); }
+.ws-film img { display: block; width: 4rem; height: 3rem; object-fit: cover; background: #8b8780; border-radius: 2px; }
+.ws-film a[aria-current] { color: #fff; font-weight: 700; }
+.ws-film a[aria-current] img { outline: 2px solid #fff; outline-offset: 1px; }
+.ws-film a:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+/* A face: a thin white frame with a dark hairline, so it shows on the light
+   and the dark parts of a print; its name in a dark tag placed where it
+   covers no face and no other name (vendor/fha-viewer.js), under the frame
+   until the script has placed it. A face nobody has named is dashed. With
+   the face tags off, a face pointed at, or named in the list, still shows. */
+.face-box { position: absolute; border: 1.5px solid #fff; box-shadow: 0 0 0 1px #000; transition: opacity 0.15s; }
+.face-box .face-name { position: absolute; left: -1.5px; top: calc(100% + 3px); white-space: nowrap; pointer-events: none;
+                       font-size: var(--text-xs); line-height: 1.5; padding: 0 var(--space-1); border-radius: var(--radius-sm);
+                       background: #111; color: #fff; }
 .face-box.face-unknown { border-style: dashed; }
-.face-box.is-lit { border-color: var(--accent); outline-color: var(--accent); }
-.face-toggle:not(:checked) ~ .photo-stage .face-box { display: none; }
-.photo-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: baseline; font-size: var(--text-sm); }
-.face-toggle { margin: var(--space-2) var(--space-2) 0 0; }
-.photo-face-count { color: var(--muted); }
-.photo-tools [data-full-size] { margin-left: auto; }
-.photo-versions-head .count { color: var(--muted); font-weight: 400; }
-.photo-versions { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-3); }
-.photo-versions li { width: 8rem; }
-.photo-versions a { display: block; text-decoration: none; color: var(--ink); font-size: var(--text-sm); }
-.photo-versions img { width: 8rem; height: 8rem; object-fit: cover; border-radius: var(--radius-md); background: var(--surface-sunken); }
-.photo-versions a[aria-current] .version-label { font-weight: 700; }
-.photo-versions .version-label, .photo-versions .version-what { display: block; }
-.photo-versions .version-what { color: var(--muted); font-size: var(--text-xs); }
-.photo-people, .photo-claims { list-style: none; margin: 0; padding: 0; border-top: var(--rule-heavy); }
-.photo-people li, .photo-claims li { padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
-.photo-people li.is-lit { background: var(--surface); }
+.face-box.is-lit { border-color: var(--table-lit); }
+.face-box.is-lit .face-name { background: #b3261e; }
+.faces-off .face-box:not(.is-lit) { opacity: 0; }
+/* The inspector: what the file of the version in view says, as written, a
+   label and its value a row; as tall as the table, scrolling inside itself
+   when a photo has more than fits. */
+.insp { max-height: var(--ws-h, 40rem); overflow-y: auto; padding: var(--space-2) var(--space-4) var(--space-4);
+        border-left: 1px solid var(--rule); font-size: var(--text-sm); }
+.insp-kv { margin: 0; }
+.insp-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: var(--space-2); padding: var(--space-2) 0;
+            border-bottom: 1px solid var(--rule); }
+.insp-row dt { color: var(--muted); font-weight: 400; }
+.insp-row dd { margin: 0; overflow-wrap: anywhere; }
+.insp-row dd p { margin: 0 0 var(--space-1); }
+.insp-v { display: block; }
+.insp-of { font-weight: 700; color: var(--ink-soft); }
+[data-viewer-on] .insp-of { display: none; }
+.insp-blank { color: var(--muted); }
+.insp-how { display: block; color: var(--muted); font-size: var(--text-xs); font-style: italic; }
+.insp-note { white-space: pre-line; }
+.insp-mark { color: var(--muted); font-size: var(--text-xs); font-style: italic; }
+.insp-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1); max-width: none; }
+.insp-chips li { margin: 0; padding: 0 var(--space-2); border: 1px solid var(--rule-strong); border-radius: var(--radius-sm);
+                 background: var(--surface); font-size: var(--text-xs); line-height: 1.6; }
+.insp-h { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 700; letter-spacing: 0.06em;
+          text-transform: uppercase; color: var(--muted); margin: var(--space-5) 0 0; padding-bottom: var(--space-1);
+          border-bottom: var(--rule-heavy); }
+.insp-h .count { font-weight: 400; }
+.insp-what { margin: var(--space-2) 0 0; color: var(--muted); font-style: italic; }
+.insp .prows { border-top: 0; }
+.insp .prow { grid-template-columns: 2rem minmax(0, 1fr); padding: var(--space-1) 0; }
+.insp .prow-years { grid-column: 2; text-align: left; }   /* under the name: the column is narrow */
+.insp .prow-face { width: 2rem; height: 2rem; }
+.insp .photo-inscription { margin: 0; padding: var(--space-2); }
+.insp .written-on { margin: 0 0 var(--space-1); color: var(--muted); font-size: var(--text-xs); }
+.photo-people .prow.is-lit { background: var(--surface); }
+.prow-name { color: var(--ink); }
+/* On a phone the table comes first at full width, the inspector under it,
+   the tools still on the picture. */
+@media (max-width: 52rem) {
+  .ws { --ws-h: min(64vh, 30rem); }
+  .ws { display: flex; flex-direction: column; }
+  .ws-body { display: contents; }   /* the strip of versions sits right under the picture */
+  .ws .ws-stage { order: 1; } .ws .ws-film { order: 2; } .ws .insp { order: 3; }
+  .insp { max-height: none; border-left: 0; border-top: 1px solid var(--rule); }
+  .ws-viewport { padding: 3rem 2.75rem 2.5rem; }
+}
+@media (max-width: 30rem) {
+  .ws-top { font-size: var(--text-xs); padding-inline: var(--space-2); }
+  .ws-step { gap: 0; }
+}
+/* A finger needs a bigger target than a mouse. */
+@media (pointer: coarse) {
+  .ws-tools .ib, .popup .ib { width: 2.75rem; height: 2.75rem; }
+  .ws-arrow { width: 2.75rem; }
+}
+.photo-written-section, .photo-evidence, .photo-appears { margin-top: var(--space-7); }
 .photo-people .index-line, .photo-claims .index-line { display: block; color: var(--muted); font-size: var(--text-sm); }
+.photo-claims { list-style: none; margin: 0; padding: 0; border-top: var(--rule-heavy); }
+.photo-claims li { padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
 .photo-inscription { font-family: var(--font-serif); font-style: italic; margin: var(--space-3) 0; padding: var(--space-3);
                      background: var(--surface); max-width: var(--measure-prose); white-space: pre-line; }
 /* A photo's caption, one line per copy with words of its own, and what is
-   written on it, one block per side (the side on screen lit). */
+   written on it, one block per side (the side in view lit). */
 .photo-caption { display: block; white-space: pre-line; }
-.photo-caption[hidden] { display: none; }
 .photo-caption .caption-of { font-style: normal; color: var(--ink-soft); }
 .photo-written { list-style: none; margin: 0; padding: 0; border-top: var(--rule-heavy); }
 .photo-written li { padding: var(--space-2) var(--space-2) 0; border-bottom: 1px solid var(--rule); }
@@ -896,10 +977,14 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
                                  margin-right: var(--space-1); border-radius: var(--radius-sm, 2px); }
 .photo-written .written-label { color: var(--muted); }
 .photo-written .photo-inscription { margin: var(--space-2) 0; }
-.photo-written .written-view { margin: 0 0 var(--space-2); font-size: var(--text-sm); }
-.photo-ai { margin-top: var(--space-4); font-size: var(--text-sm); }
-.photo-details h3 { font-family: var(--font-sans); font-size: var(--text-base); margin-top: var(--space-5); }
-.photo-ai summary { cursor: pointer; }
+/* "Where this photo appears": a group each for people, places, events, and
+   albums and stories, side by side where there is room; a row per thing
+   with its face or the charm of its kind. */
+.appears-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-5); }
+.appears-h { font-family: var(--font-sans); font-size: var(--text-base); font-weight: 700; margin: 0 0 var(--space-1); }
+.appears-group .prows { max-width: none; }
+.prow-face.is-charm { border-radius: 0; background: none; overflow: visible; }
+.prow-face.is-charm img { object-fit: contain; }
 .photo-strip-more { font-size: var(--text-sm); margin-top: var(--space-2); }
 
 /* A photo gallery: square tiles of one fixed size (the page never jumps as
@@ -927,26 +1012,44 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .gallery-unplaced { font-size: var(--text-sm); }
 .gallery-unplaced a + a { margin-left: var(--space-3); }
 
-/* The photo viewer a gallery tile opens: the picture large on a dark
-   ground, its caption and plain-word controls under it. */
-.lightbox { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column;
-            align-items: center; justify-content: center; gap: var(--space-3);
-            padding: var(--space-4); background: #111; color: #f2f1ee; }
-.lightbox[hidden] { display: none; }
-.lightbox-figure { margin: 0; text-align: center; min-height: 0; }
-.lightbox-figure img { max-width: 92vw; max-height: 74vh; object-fit: contain; }
-.lightbox-figure figcaption { font-style: italic; margin-top: var(--space-2); }
-.lightbox-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: baseline;
-                  justify-content: center; margin: 0; }
-.lightbox a, .lightbox .btn { color: #f2f1ee; }
-/* Its words are big enough to tap on a phone. */
-.lightbox-tools a, .lightbox-tools .btn { display: inline-flex; align-items: center; min-height: 44px;
-                                          padding-inline: var(--space-2); margin-right: 0; }
-.lightbox .btn[disabled] { opacity: 0.5; }
-body.lightbox-open { overflow: hidden; }
-/* On a dark screen the page behind is near-black too: an opaque ground keeps
-   the viewer from blending into it. */
-@media (prefers-color-scheme: dark) { .lightbox { background: #000; } }
+/* The photo pop-up (vendor/fha-popup.js): the picture on the workshop's
+   dark table at the left, with its arrows and chip, and a panel at the
+   right: where it sits in the list, the caption and date, one button to the
+   photo's page, its versions, the people in it and the place. On a phone
+   the panel goes under the picture. */
+.popup { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center;
+         padding: var(--space-4); background: rgb(0 0 0 / 0.82); }
+.popup[hidden] { display: none; }
+.popup-sheet { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(16rem, 1fr); width: min(100%, 72rem);
+               max-height: 100%; overflow: hidden; border-radius: var(--radius-md); background: var(--paper); color: var(--ink); }
+.popup-stage { display: flex; align-items: center; justify-content: center; height: min(82vh, 44rem); min-height: 16rem;
+               padding: var(--space-6) 3rem; }
+.popup-img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+.popup-stage .ws-chip[hidden] { display: none; }
+.popup-panel { display: flex; flex-direction: column; gap: var(--space-2); max-height: min(82vh, 44rem); overflow-y: auto;
+               padding: var(--space-3) var(--space-4) var(--space-4); }
+.popup-bar { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+.popup-where { margin: 0; font-size: var(--text-sm); color: var(--muted); }
+.popup-tools { display: inline-flex; gap: var(--space-1); flex: none; }
+.popup-title { font-family: var(--font-serif); font-size: var(--text-xl); line-height: 1.25; margin: var(--space-2) 0 0; }
+.popup-date { margin: 0; color: var(--muted); }
+.popup-date[hidden], .popup-sub[hidden], .popup-versions[hidden], .popup-facts[hidden] { display: none; }
+a.popup-open { align-self: flex-start; margin: var(--space-2) 0; background: var(--ink); color: var(--paper);
+               border-color: var(--ink); font-weight: 700; text-decoration: none; }
+a.popup-open:hover { opacity: 0.88; }
+.popup-sub { margin: var(--space-2) 0 0; font-size: var(--text-xs); color: var(--muted); }
+.popup-versions { align-self: flex-start; flex-wrap: wrap; }
+.popup-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-1) var(--space-3);
+               margin: var(--space-2) 0 0; font-size: var(--text-sm); }
+.popup-facts dt { color: var(--muted); }
+.popup-facts dd { margin: 0; }
+body.popup-open { overflow: hidden; }
+@media (max-width: 48rem) {
+  .popup { padding: 0; }
+  .popup-sheet { grid-template-columns: minmax(0, 1fr); height: 100%; border-radius: 0; overflow-y: auto; }
+  .popup-stage { height: 56vh; padding: var(--space-5) 3rem; }
+  .popup-panel { max-height: none; overflow: visible; }
+}
 
 /* A source page: the scan first, large, with the transcription beside it
    on a wide screen; zoom buttons and a row of pages under it. The picture
@@ -2165,8 +2268,8 @@ main select:focus { border-bottom-color: var(--ink); }
   .wb-bar, .wb-add, .wb-fix, .wb-record, .wb-pointer, .wb-fill, .wb-fill-note,
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
   .wb-add-hint, audio, .play-from, .page-menu,
-  .scan-tools, .cite-copy, .household-open, .photo-tools, .face-toggle, .lightbox,
-  .text-tools, .follow-along, .tr-page-link, .written-view,
+  .scan-tools, .cite-copy, .household-open, .ws-tools, .ws-arrow, .ws-chip, .ws-film, .ws-top, .popup,
+  .text-tools, .follow-along, .tr-page-link,
   .gallery-map, .home-examples, [data-featured-another], .print-page, .date-notation-link,
   .skip-link, .photo-strip-more, .badge-legend-note { display: none !important; }
   /* Things that only make sense on a screen: the "who shares records"
@@ -2182,7 +2285,7 @@ main select:focus { border-bottom-color: var(--ink); }
   .site-footer, .screen-only, .elsewhere,
   .source-scan figcaption a[data-scan-full], .place-map:has(> iframe) { display: none !important; }
   .print-only-inline { display: inline !important; }
-  .scan-view, .source-top .transcript, .photo-viewport { max-height: none; overflow: visible; }
+  .scan-view, .source-top .transcript, .insp { max-height: none; overflow: visible; }
   /* A wide table prints whole rather than cut at the scroll edge. A census
      household fits the paper's width: its answers wrap onto a second line
      rather than run off the edge. */
@@ -2190,7 +2293,12 @@ main select:focus { border-bottom-color: var(--ink); }
   .household-table { width: 100%; }
   .household-table td, .household-table th { white-space: normal; padding-right: var(--space-2); }
   .household-table td.household-name { min-width: 0; }
-  .photo-viewport { background: none; }
+  /* The workshop prints white: the picture, then what is known of it. */
+  .ws { border: 0; }
+  .ws-body { display: block; }
+  .ws-stage { height: auto; min-height: 0; background: none; }
+  .ws-viewport { position: static; display: block; padding: 0; overflow: visible; }
+  .insp { border: 0; padding: var(--space-3) 0 0; }
   /* Paper is white with black ink whatever the screen's theme; the colours
      that carry meaning in charts still print. */
   html:root {
@@ -2220,7 +2328,7 @@ main select:focus { border-bottom-color: var(--ink); }
      record's scan or a photo's own page is the record, so it may take most
      of the sheet. */
   main img:not(.person-portrait) { max-height: 3.3in !important; width: auto; max-width: 100%; }
-  main .photo-frame img { max-height: 8.5in !important; }
+  main .ws-frame img { max-height: 8.5in !important; }
   /* A record says what it is before its scan, on the same sheet: the kind
      line and title move above the scan, and the scan is capped so both fit
      on a Letter or A4 sheet under the site's name. */
