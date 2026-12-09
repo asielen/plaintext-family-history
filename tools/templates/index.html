@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_figures.html" import drawn_map, period_bar %}
 {% block title %}{{ site_title }}{% endblock %}
 {% block banner %}
   {#- The banner photograph (site.hero). Its words sit on the sheet below.
@@ -101,22 +102,14 @@
     <div class="home-ways">
       <div class="home-way">
         <h3>By place</h3>
-        {% if home_places %}
-        <ul class="leaders">
-          {% for pl in home_places %}<li><a class="nm" href="{{ pl.href }}">{{ pl.name }}</a><span class="dots"></span><span class="ct">{{ pl.count }} {{ 'person' if pl.count == 1 else 'people' }}</span></li>
-          {% endfor %}
-        </ul>
-        {% endif %}
-        <p><a href="places.html">All {{ '{:,}'.format(place_count) }} {{ 'place' if place_count == 1 else 'places' }}</a>{% if has_map %} &middot; <a href="map.html">The family's places on a map</a>{% endif %}</p>
+        {{ drawn_map(home_map, 'Places where the family lived, by how many people') }}
+        <p><a href="places.html">All {{ '{:,}'.format(place_count) }} {{ 'place' if place_count == 1 else 'places' }} &rarr;</a>{% if has_map %} &middot; <a href="map.html">The family's places on a map</a>{% endif %}</p>
       </div>
       {% if periods %}
       <div class="home-way">
         <h3>By time</h3>
         <p class="note">People born in each half century.</p>
-        <ul class="leaders">
-          {% for p in periods %}<li><a class="nm" href="{{ p.href }}">{{ p.label }}</a><span class="dots"></span><span class="ct">{{ p.count }} {{ 'person' if p.count == 1 else 'people' }}</span></li>
-          {% endfor %}
-        </ul>
+        {{ period_bar(periods, 'People by the half century they were born in') }}
       </div>
       {% endif %}
       <div class="home-way">

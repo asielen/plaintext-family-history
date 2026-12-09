@@ -1,0 +1,62 @@
+{#- Two small figures that list pages place (docs/DESIGN.md, "Drawn map" and
+    "Period bar"). Both are plain markup, so they need no script and no
+    connection, and they print.
+
+    Use:  {% from "_figures.html" import drawn_map, period_bar %}
+          {{ drawn_map(home_map, 'Where the family lived') }}
+          {{ period_bar(periods, 'People by when they were born') }}
+
+    `home_map` comes from `_drawn_map()` in tools/site.py, `periods` from
+    `_period_bar()`; the page builds them, so a place or a period a shared
+    site must not show never reaches here. -#}
+
+{#- A small map of places with pins sized by their count, drawn when the site
+    is built. Each pin is a link to the place, named for a screen reader as
+    "Fairview, 9 people". Two layouts are written, a narrow and a wide one, so
+    the words stay readable at any width; the style sheet shows the one that
+    fits. `one`/`many` are the words for what the count counts. A place with no
+    coordinates is not drawn: the map says how many were left out. -#}
+{% macro drawn_map(m, label, one='person', many='people') -%}
+{%- if m and m.variants -%}
+<figure class="drawn-map">
+  <div class="dm-box">
+  {%- for v in m.variants %}
+  <svg class="dm-svg dm-{{ v.key }}" viewBox="0 0 {{ v.w }} {{ v.h }}" role="group" aria-label="{{ label }}" focusable="false">
+    <rect class="dm-ground" width="{{ v.w }}" height="{{ v.h }}"/>
+    {%- if v.land %}<path class="dm-land" d="{{ v.land }}"/>{% endif %}
+    {%- if v.grid %}<path class="dm-grid" d="{{ v.grid }}"/>{% endif %}
+    {%- for pin in v.pins %}
+    <a class="dm-pin" href="{{ pin.href }}" aria-label="{{ pin.name }}, {{ pin.count }} {{ one if pin.count == 1 else many }}">
+      <title>{{ pin.name }}, {{ pin.count }} {{ one if pin.count == 1 else many }}</title>
+      <circle class="dm-hit" cx="{{ pin.x }}" cy="{{ pin.y }}" r="{{ pin.tap }}"/>
+      <circle class="dm-dot" cx="{{ pin.x }}" cy="{{ pin.y }}" r="{{ pin.r }}"/>
+      {%- if pin.label %}
+      <text class="dm-label" x="{{ pin.label.x }}" y="{{ pin.label.y }}" text-anchor="{{ pin.label.anchor }}">{{ pin.label.text }} <tspan class="dm-n">{{ pin.count }}</tspan></text>
+      {%- endif %}
+    </a>
+    {%- endfor %}
+  </svg>
+  {%- endfor %}
+  </div>
+  {%- if m.left_out %}
+  <figcaption class="dm-note">{{ m.left_out }} {{ 'place is' if m.left_out == 1 else 'places are' }} not on the map.</figcaption>
+  {%- endif %}
+</figure>
+{%- endif -%}
+{%- endmacro %}
+
+{#- A joined bar with one segment per period, each as wide as its share of
+    people (never narrower than the bar's floor, so a small one can still be
+    read and pressed), each a link showing the count and the period.
+    `segments` is the list `_period_bar()` returns. -#}
+{% macro period_bar(segments, label, one='person', many='people') -%}
+{%- if segments -%}
+<nav class="period-bar" aria-label="{{ label }}">
+  <ul>
+    {%- for s in segments %}
+    <li style="flex-grow: {{ s.share }}"><a href="{{ s.href }}" aria-label="{{ s.label }}, {{ s.count }} {{ one if s.count == 1 else many }}"><span class="pb-count">{{ s.count }}</span><span class="pb-label">{{ s.label }}</span></a></li>
+    {%- endfor %}
+  </ul>
+</nav>
+{%- endif -%}
+{%- endmacro %}
