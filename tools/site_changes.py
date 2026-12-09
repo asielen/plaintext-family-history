@@ -70,6 +70,9 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
   - `kin`: the people whose relationship to the home person now reads
     differently; the source pages that name them keep the old wording (`*`
     when the home person or their name changed);
+  - `related`: a source page that might list a changed record under "Related
+    sources" (a record of the same event, or with a fact at the same small
+    place); it keeps its old rows, and `fha lint` counts them;
   - `privacy`: every record a privacy decision changed for, `*` for a
     changed photo catalog (face tags, share marks) or fha.yaml (what is
     shared). Pages that must go are deleted at once; the pages that named
@@ -305,6 +308,8 @@ def record_reach(builder) -> dict:
         places.setdefault(normalize_id(str(sid)), set()).add(lid)
     sources = {sid: [sorted(people.get(sid, ())), sorted(places.get(sid, ()))]
                for sid in set(people) | set(places)}
+    steps = {sid: [other or '' for other in builder.source_step_ids(sid)]
+             for sid in builder.source_pages if builder.source_step_ids(sid) != (None, None)}
     records: dict[str, str] = {}
     for rid, path in conn.execute('SELECT id, path FROM persons'):
         if path:
@@ -357,7 +362,7 @@ def record_reach(builder) -> dict:
             unit = f'l:{lid}' if lid else None
         if unit:
             cited.setdefault(normalize_id(str(token)), set()).add(unit)
-    return {'sources': sources, 'records': records, 'attached': attached,
+    return {'sources': sources, 'steps': steps, 'records': records, 'attached': attached,
             'generated': sorted(generated), 'events': events,
             'cited_by': {rid: sorted(keys) for rid, keys in cited.items()},
             'questions': {rel: sorted(pids) for rel, pids in builder.question_refs.items()}}
@@ -538,6 +543,19 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     rebuild = _expand(builder, people, sources, old_reach, new_reach,
                       places=places, events=events,
                       all_people=all_people, all_places=all_places, units=units)
+    # A source page ends with the records before and after it in date order:
+    # a changed record's own neighbours, where it stood and where it stands
+    # now, are rebuilt with it. The pages that might list it under "Related
+    # sources" are not (that would be every record of a place or period):
+    # they are noted for the next full build.
+    steps = old_reach.get('steps') or {}
+    for sid in sorted(sources):
+        for other in (*steps.get(sid, ()), *builder.source_step_ids(sid)):
+            if other and other in builder.source_pages:
+                rebuild.add(f's:{other}')
+        if sid in builder.source_pages:
+            deferred += [(other, 'related') for other in sorted(builder.sources_that_may_list(sid))
+                         if f's:{other}' not in rebuild]
     # Prose that links a record by name or ID ([[p-…]]) shows its name, or
     # stops linking when its page goes.
     cited = {**(old_reach.get('cited_by') or {})}
@@ -718,10 +736,6 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
             places.add(up)
             up = within.get(up)
 
-    # A source page names other records (the ones before and after it in
-    # date order, related records): when a record changes, comes or goes,
-    # the pages that name it are rebuilt too.
-    sources |= builder.source_page_neighbours(set(sources) | set(changed_sources))
     return ({f's:{s}' for s in sources if s in builder.source_pages}
             | {f'p:{p}' for p in persons if p in builder.person_pages}
             | {f'l:{p}' for p in places if p in builder.place_pages}
@@ -829,6 +843,9 @@ def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> l
     if count:
         lines.append(f'{count} record(s) changed in ways this quick build left for the next '
                      'full build; run `fha site` to bring every page up to date.')
+    if any(reason == 'related' for _e, reason in entries):
+        lines.append('"Related sources" on some record pages may be out of date until the next '
+                     'full build (`fha site`).')
     if any(reason == 'kin' for _e, reason in entries):
         lines.append('Relationship wording on some pages may be out of date until the next '
                      'full build (`fha site`).')
@@ -958,6 +975,9 @@ def pending_pages(archive_root: Path, out_dir: Path, conn) -> set[str] | None:
     for entry, reason in entries:
         if entry == '*' or reason == 'unknown':
             return None
+        if reason == 'related':
+            files.add(f'sources/{normalize_id(entry)}.html')
+            continue
         if reason == 'kin':
             for (sid,) in conn.execute(
                     'SELECT DISTINCT c.source_id FROM claims c JOIN claim_persons cp '

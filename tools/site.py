@@ -588,6 +588,7 @@ from _lib import (
     link_field_refs,
     link_parts,
     resolve_typed_ref,
+    SOCIAL_TIE_SUBTYPES,
     yaml_list_link_text,
     strip_link_wrapper,
     same_name_key,
@@ -6545,6 +6546,12 @@ def _search_year(value) -> str:
     return m.group(1) if m else ''
 
 
+def _year_of(value) -> int | None:
+    """The year at the front of an ISO date as a number, or None."""
+    year = _search_year(value)
+    return int(year) if year else None
+
+
 # - the optional statistics page (`site: statistics: true`, TOOLING §12) -
 
 # Fewer people than this and a figure is not worth printing: one long life
@@ -7880,7 +7887,7 @@ class _SiteBuilder:
         # every page is built, and the lists they are found in
         # (`_note_related_sources`, `_source_step`).
         self._related_pending: dict[str, list[tuple[str, str]]] = {}
-        self._sources_by_place: dict[str, list[str]] | None = None
+        self._facts_by_place: dict[str, list] | None = None
         self._source_dated: list[tuple] | None = None
         self._source_claim_counts: dict[str, int] = {}
         # And how many of them differ from a person's page (the red mark on
@@ -10517,7 +10524,7 @@ class _SiteBuilder:
         shown_rows: list[sqlite3.Row] = []   # the index rows of the claims the page shows
         for c in self.conn.execute(
             'SELECT id, type, value, date_edtf, place_id, place_text, status, confidence, '
-            'reviewed, anchor, information, date_min, date_max, '
+            'reviewed, anchor, information, date_min, date_max, subtype, '
             'COALESCE(negated, 0) AS negated FROM claims c '
             f'WHERE source_id = ? {status_filter} {living_filter} ORDER BY '
             f"{claim_date_order_sql('c')}",
@@ -10571,7 +10578,10 @@ class _SiteBuilder:
                 # to, and the way back to the Key fact it came from (#705).
                 'row_id': self._claim_row_anchor(c['id']),
                 'back_html': self._row_back_html(c, about, page_dir),
-                'supports': _CLAIM_SUPPORTS.get(c['type'], _source_type_label(c['type'])),
+                'supports': (str(c['subtype']).strip().capitalize()
+                             if c['type'] == 'relationship'
+                             and str(c['subtype'] or '').strip().lower() in SOCIAL_TIE_SUBTYPES
+                             else _CLAIM_SUPPORTS.get(c['type'], _source_type_label(c['type']))),
                 'mark': self._claim_mark(c, pairs, about),
                 'used_on_html': self._markup(', '.join(self._person_link(pid, page_dir)
                                                        for pid in about)),
@@ -10725,8 +10735,8 @@ class _SiteBuilder:
         baptism, burial or marriage the one accepted claim its Key facts pick
         (`_person_picked_vitals`), compared by `fha compare`'s own rule
         (`_lib.same_fact_records_disagree`), so the page and the tool never
-        disagree about a conflict. Any other accepted claim is itself a line
-        on the person's timeline, so it agrees. Only accepted claims about
+        disagree about a conflict. Any other claim (a residence, an
+        occupation, a note) is compared with nothing, so it has no mark. Only accepted claims about
         a person with a page are marked; a confirmed absence never is."""
         if c['status'] != 'accepted' or c['negated']:
             return ''
@@ -10742,7 +10752,7 @@ class _SiteBuilder:
     def _mark_against_page(self, c, pairs, pid: str) -> str:
         """`_claim_mark` for one person (see there)."""
         if c['type'] not in ('birth', 'death', 'baptism', 'burial', 'marriage'):
-            return 'agrees'
+            return ''
         cache = self.__dict__.setdefault('_picked_vitals_cache', {})
         if pid not in cache:
             cache[pid] = self._person_picked_vitals(pid)
@@ -10926,10 +10936,12 @@ class _SiteBuilder:
 
         In order of how close they are: records of the same event (SPEC
         §15a), records that name the same head of household as head, and
-        records at the same place within five years of this one (the
-        place being one this record's own facts are at, so it is the exact
-        place and never a whole county or state; a place a shared build
-        withholds is never the link). `repository:` says where a record is
+        records with a fact at the same small place (a house, farm, church
+        or the like) within five years of one of this record's own facts
+        there, by the facts' dates and not the papers'. At a town, county
+        or state two records near in time say little, so there they are
+        related only when the same person is named in both. A place a
+        shared build withholds is never the link. `repository:` says where a record is
         kept or was found, so it links nothing. Only records with a page
         that the Sources index lists too: on a shared build a record kept
         for a deceased person that also names a living one is left out,
@@ -10943,7 +10955,10 @@ class _SiteBuilder:
         def gap(other: str) -> tuple:
             their = int(_search_year(self.source_meta[other]['date_edtf']) or 0)
             return (abs(their - year) if year and their else 9999,
+                    str(self.source_meta[other]['date_min'] or self.source_meta[other]['date_edtf'] or '9999'),
                     fold_accents(self.source_meta[other]['title'] or '').lower(), other)
+
+        near_gap: dict[str, int] = {}
 
         found: dict[str, str] = {}
         for eid in self._events_of_source(sid):
@@ -10972,75 +10987,72 @@ class _SiteBuilder:
                             claim_role_pairs([(pid, r['role'])])).items() for role in rs):
                     household.setdefault(other, 'Same household')
         nearby: dict[str, str] = {}
-        if year:
-            here = {normalize_id(str(c['place_id'])) for c in shown_rows if c['place_id']}
-            for lid in sorted(here):
-                if self._shared_place(None, lid)[1] != lid:
-                    continue   # a withheld place: only its public parent shows
-                for other in self._sources_at_place(lid):
-                    their = _search_year(self.source_meta[other]['date_edtf'])
-                    if listable(other) and their and abs(int(their) - year) <= 5:
-                        nearby.setdefault(other, 'Same place and time')
+        for c in shown_rows:
+            if not c['place_id'] or not c['date_min']:
+                continue
+            lid = normalize_id(str(c['place_id']))
+            if self._shared_place(None, lid)[1] != lid:
+                continue   # a withheld place: only its public parent shows
+            small = self._place_is_small(lid)
+            mine = set(self._shown_claim_people(c['id']))
+            lo, hi = _year_of(c['date_min']), _year_of(c['date_max'] or c['date_min'])
+            if lo is None or hi is None:
+                continue
+            for other, olo, ohi, persons in self._facts_at_place(lid):
+                if not listable(other):
+                    continue
+                d = max(olo - hi, lo - ohi, 0)
+                if d > 5 or not (small or mine & persons):
+                    continue
+                if other not in near_gap or d < near_gap[other]:
+                    near_gap[other] = d
+                nearby.setdefault(other, 'Same place and time')
         chosen: list[tuple[str, str]] = []
         for group in (found, household, nearby):
-            for other in sorted(group, key=gap):
+            key = (lambda o: (near_gap.get(o, 9999),) + gap(o)[1:]) if group is nearby else gap
+            for other in sorted(group, key=key):
                 if other not in dict(chosen) and len(chosen) < 4:
                     chosen.append((other, group[other]))
         if chosen:
             self._related_pending[sid] = chosen
         return bool(chosen)
 
-    def _sources_at_place(self, lid: str) -> list[str]:
-        """The records with an accepted fact at this registered place, as
-        each record's own page shows its places: a shared build leaves out a
-        restricted fact and a fact about a withheld person, so a place is
-        never a link between two records that the pages do not say. Worked
-        out once for the whole build."""
-        if self._sources_by_place is None:
+    def _facts_at_place(self, lid: str) -> list[tuple[str, int, int, frozenset]]:
+        """The accepted, dated facts at this registered place, as
+        (record, first year, last year, people they name), as each record's
+        own page shows its places: a shared build leaves out a restricted
+        fact and a fact about a withheld person, so a place is never a link
+        between two records that the pages do not say. Worked out once for
+        the whole build."""
+        if self._facts_by_place is None:
             living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
-            by_place: dict[str, set[str]] = {}
+            people: dict[str, set[str]] = {}
+            for r in self.conn.execute('SELECT claim_id, person_id FROM claim_persons'):
+                people.setdefault(r['claim_id'], set()).add(r['person_id'])
+            by_place: dict[str, list] = {}
             for r in self.conn.execute(
-                    'SELECT DISTINCT c.id, c.source_id, c.place_id FROM claims c '
+                    'SELECT c.id, c.source_id, c.place_id, c.date_min, c.date_max FROM claims c '
                     "WHERE c.place_id IS NOT NULL AND c.status = 'accepted' "
-                    f'AND c.source_id IS NOT NULL {living_filter}'):
+                    f'AND c.source_id IS NOT NULL AND c.date_min IS NOT NULL {living_filter}'):
                 if not self.linked and normalize_id(str(r['id'])) in self.restricted_claims:
                     continue
-                by_place.setdefault(normalize_id(str(r['place_id'])), set()).add(
-                    normalize_id(str(r['source_id'])))
-            self._sources_by_place = {k: sorted(v) for k, v in by_place.items()}
-        return self._sources_by_place.get(normalize_id(lid), [])
+                lo, hi = _year_of(r['date_min']), _year_of(r['date_max'] or r['date_min'])
+                if lo is None or hi is None:
+                    continue
+                by_place.setdefault(normalize_id(str(r['place_id'])), []).append(
+                    (normalize_id(str(r['source_id'])), lo, hi,
+                     frozenset(people.get(r['id'], ()))))
+            self._facts_by_place = by_place
+        return self._facts_by_place.get(normalize_id(lid), [])
 
-    def source_page_neighbours(self, sids: set[str]) -> set[str]:
-        """The source pages that name or are named by these records: the
-        ones just before and after each in date order, those of the same
-        event, and those at the same place within five years. A page that
-        names a record that changed, came or went must be rebuilt with it
-        (`site_changes._expand`)."""
-        out: set[str] = set()
-        self._dated_sources()
-        for sid in sids:
-            row = self.source_meta.get(sid)
-            if row is None:
-                continue
-            if row['date_min']:
-                mine = (row['date_min'], fold_accents(row['title'] or '').lower(), sid)
-                at = bisect.bisect_left(self._source_dated, mine)
-                for i in (at - 1, at, at + 1):
-                    if 0 <= i < len(self._source_dated):
-                        out.add(self._source_dated[i][2])
-            for eid in self._events_of_source(sid):
-                out.update(normalize_id(str(o)) for o in self.event_views[eid].sources)
-            year = _search_year(row['date_edtf'])
-            if year:
-                for lid in {normalize_id(str(r['place_id'])) for r in self.conn.execute(
-                        'SELECT DISTINCT place_id FROM claims WHERE source_id = ? '
-                        'AND place_id IS NOT NULL', (sid,))}:
-                    for other in self._sources_at_place(lid):
-                        theirs = _search_year(self.source_meta[other]['date_edtf'])
-                        if theirs and abs(int(theirs) - int(year)) <= 5:
-                            out.add(other)
-        out.discard('')
-        return {o for o in out if o in self.source_pages}
+    def _place_is_small(self, lid: str) -> bool:
+        """Is this place smaller than a town: a house, farm, church,
+        cemetery or the like? Two records with facts at a town, county or
+        state say little by that alone; at a house or a grave they say
+        more. A place with no `kind:` is not assumed small."""
+        meta = self.place_meta.get(lid)
+        kind = place_kind_key(meta['kind']) if meta is not None else None
+        return bool(kind) and kind not in PLACE_KINDS[:PLACE_KINDS.index('neighborhood')]
 
     def _fill_related_sources(self) -> None:
         """Draw "Related records" on every source page that has some, as
@@ -11080,26 +11092,52 @@ class _SiteBuilder:
                 and (self.linked or s['id'] not in self._sources_naming_living))
         return self._source_dated
 
+    def source_step_ids(self, sid: str) -> tuple[str | None, str | None]:
+        """The ids of the records just before and after this one in date
+        order (None at either end, and for a record with no date or one the
+        Sources index does not list)."""
+        row = self.source_meta.get(sid)
+        if row is None or not row['date_min']:
+            return None, None
+        self._dated_sources()
+        mine = (row['date_min'], fold_accents(row['title'] or '').lower(), row['id'])
+        at = bisect.bisect_left(self._source_dated, mine)
+        nxt = at + 1 if (at < len(self._source_dated) and self._source_dated[at] == mine) else at
+        return tuple(self._source_dated[i][2] if 0 <= i < len(self._source_dated) else None
+                     for i in (at - 1, nxt))
+
     def _source_step(self, sid: str, row, page_dir: Path) -> dict | None:
         """The records just before and after this one in date order, for the
         foot of its page: {'prev': {'href', 'title', 'date'}, 'next': ...}.
         Only dated records the Sources index lists too (the same rule as
         the related records, so a shared build never names one that may
         name a living person), and none for a record with no date."""
-        if not row['date_min']:
-            return None
-        self._dated_sources()
-        mine = (row['date_min'], fold_accents(row['title'] or '').lower(), row['id'])
-        at = bisect.bisect_left(self._source_dated, mine)
         out = {}
-        for key, i in (('prev', at - 1), ('next', at + 1 if (at < len(self._source_dated)
-                                                            and self._source_dated[at] == mine) else at)):
-            if 0 <= i < len(self._source_dated):
-                other = self.source_meta[self._source_dated[i][2]]
+        for key, sid_ in zip(('prev', 'next'), self.source_step_ids(sid)):
+            if sid_:
+                other = self.source_meta[sid_]
                 out[key] = {'href': _rel_href(self.sources_dir / _page_filename(other['id']), page_dir),
                             'title': other['title'] or fmt_id_display(other['id']),
                             'date': _humanize_edtf(str(other['date_edtf'] or '').strip())}
         return out or None
+
+    def sources_that_may_list(self, sid: str) -> set[str]:
+        """The records whose "Related sources" could name this one, other
+        than by the people they share (those pages are rebuilt with it):
+        records of the same event, and records with a fact at a small place
+        (`_place_is_small`) this record has a fact at, now or last build.
+        Used by `--changed` builds to say which pages wait for a full one."""
+        out: set[str] = set()
+        for eid in self._events_of_source(sid):
+            out.update(normalize_id(str(o)) for o in self.event_views[eid].sources)
+        for r in self.conn.execute(
+                'SELECT DISTINCT place_id FROM claims WHERE source_id = ? AND place_id IS NOT NULL',
+                (sid,)):
+            lid = normalize_id(str(r['place_id']))
+            if self._place_is_small(lid):
+                out.update(other for other, *_rest in self._facts_at_place(lid))
+        out.discard(sid)
+        return {o for o in out if o in self.source_pages}
 
     def _source_household(self, sid: str, row, record_body: str, shown_rows: list,
                           page_dir: Path) -> dict | None:

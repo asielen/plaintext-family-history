@@ -426,6 +426,32 @@ class ReadAlongsideTests(_SourcePage):
         self.build()
         return self.page('s-eeeeeeeeee')
 
+    def test_the_transcription_is_full_width_and_the_facts_sit_beside_the_scan(self):
+        page = self.seed_pages(['p1'], '## p. 1' + chr(10) + 'Dear sister' + chr(10) + ('Line' + chr(10)) * 40)
+        frame = page[page.index('<div class="source-frame'):page.index('data-source-text')]
+        self.assertIn('has-facts', frame)
+        frame = frame[:frame.rindex('<section')]
+        # The scan, the facts and who is named are in the frame; the words are not.
+        self.assertIn('data-scan', frame)
+        self.assertIn('id="says"', frame)
+        self.assertIn('id="people-named"', frame)
+        self.assertNotIn('class="transcript"', frame)
+        self.assertLess(page.index('id="says"'), page.index('data-source-text'))
+        self.assertNotIn('class="source-top', page)
+        # The linked copy's table has more columns than a half-width column
+        # holds, so its facts go under the frame, full width.
+        out = self.root / 'linked'
+        self.build(linked=True, out=out)
+        wide = self.page('s-eeeeeeeeee', out)
+        self.assertNotIn('has-facts', wide)
+        self.assertGreater(wide.index('id="says"'), wide.index('class="source-record"'))
+
+    def test_sections_are_a_step_under_the_title_and_lists_end_with_the_facts(self):
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertRegex(css, r'article\.source h2 \{ font-size: var\(--text-lg\)')
+        self.assertRegex(css, r'article\.source ul\.prows, article\.source ul\.rrows \{ max-width: none; \}')
+        self.assertIn('.mark-legend .legend-item { white-space: nowrap; }', css)
+
     def test_a_heading_finds_its_page_by_the_label_the_record_gives_it(self):
         page = self.seed_pages(['p2056', 'p2055'], '## p. 2055\nDear sister\n\n## p. 2056\nYour Margaret\n')
         self.assertRegex(page, r'id="tr-page-1" data-tr-page="0" dir="auto">p\. 2055 <a class="tr-page-link" '
@@ -789,7 +815,7 @@ class ClaimMarkTests(_SourcePage):
         self.build()
         self.assertEqual(_marks(self.page('s-aaaaaaaaaa')), {'birth 1840-03-03': 'agrees'})
         census = self.page(CENSUS)
-        self.assertEqual(_marks(census), {'birth 1840~': 'less', 'residence 1850': 'agrees'})
+        self.assertEqual(_marks(census), {'birth 1840~': 'less', 'residence 1850': ''})
         self.assertIn('agrees, but less exact than the person&#39;s page', census)
         self.assertEqual(_marks(self.page('s-eeeeeeeeee')), {'birth 1838': 'conflicts'})
         obituary = self.page('s-eeeeeeeeee')
@@ -827,11 +853,14 @@ class ClaimMarkTests(_SourcePage):
         self.assertNotIn('class="claim-mark mark-', page)
 
 
-class RedesignedSourcePageTests(ClaimMarkTests):
+class RedesignedSourcePageTests(_SourcePage):
     """The page of one record as the redesign lays it out: what differs
     first and saying what the person's page has, the most exact place only,
     people named by their part in the record, related records as shared
     rows (at most four), and the records before and after in date order."""
+
+    dated = ClaimMarkTests.dated
+    seed_births = ClaimMarkTests.seed_births
 
     def test_what_differs_comes_first_and_says_what_the_persons_page_has(self):
         self.seed_births()
@@ -848,6 +877,35 @@ class RedesignedSourcePageTests(ClaimMarkTests):
         # A claim that agrees says nothing of the sort.
         census = self.page(CENSUS)
         self.assertNotIn('say-instead', census)
+
+    def test_two_places_are_told_apart(self):
+        self.seed_births()
+        self.conn.execute("UPDATE claims SET place_text = 'Columbus, Ohio' WHERE id = 'c-cccccccccc'")
+        self.conn.execute("UPDATE claims SET place_text = 'Fairview' WHERE id = 'c-bbbbbbbbbb'")
+        self.build()
+        page = self.page(CENSUS)
+        self.assertRegex(page, r'<dd>[^<]*(Columbus, Ohio · Fairview|Fairview · Columbus, Ohio)')
+
+    def test_a_line_nothing_is_compared_with_has_no_mark(self):
+        self.seed_births()
+        self.build()
+        census = self.page(CENSUS)
+        # Residence is not compared with the person's page: no tick.
+        self.assertEqual(census.count('class="claim-mark mark-agrees"'), 0)
+        self.assertNotIn('agrees with the person', census)
+
+    def test_a_tie_between_associates_is_named_for_what_it_is(self):
+        self.seed_births()
+        self.person(MARGARET, 'Margaret Cole')
+        self.claim('c-gggggggggg', CENSUS, 'relationship', '1850', [THOMAS, MARGARET],
+                   roles={THOMAS: 'associate', MARGARET: 'associate'})
+        self.conn.execute("UPDATE claims SET subtype = 'associate' WHERE id = 'c-gggggggggg'")
+        self.claim('c-hhhhhhhhhh', CENSUS, 'relationship', '1850', [THOMAS, MARGARET],
+                   roles={THOMAS: 'spouse', MARGARET: 'spouse'})
+        self.build()
+        page = self.page(CENSUS)
+        self.assertIn('<span class="say-type">Associate</span>', page)
+        self.assertEqual(page.count('<span class="say-type">Family tie</span>'), 1)
 
     def test_the_most_exact_place_only(self):
         self.seed_births()
@@ -997,6 +1055,65 @@ class PeopleNotInTheTreeTests(_SourcePage):
             self.assertNotIn(ghost, page)
         self.assertNotRegex(page, r'<mark>\[p-')
         self.assertNotIn('[p-', page)
+
+
+class SamePlaceAndTimeTests(_SourcePage):
+    """Two records are "Same place and time" when facts in them are at the
+    same small place within five years of each other, by the facts' own
+    dates, not the dates of the papers they are written on."""
+
+    TOWN, HOUSE = 'l-tttttttttt', 'l-hhhhhhhhhh'
+    ANNA = 'p-aaaaaaaaaa'
+
+    def seed(self, place_kind, fact_a='1880', fact_b='1955', persons_b=None):
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.person(MARGARET, 'Margaret Cole')
+        self.place(self.TOWN, 'Fairview')
+        self.conn.execute('UPDATE places SET kind = ? WHERE id = ?', (place_kind, self.TOWN))
+        self.source('s-letterlett', 'Letter written in 1950', source_type='letter', date='1950')
+        self.claim('c-letterlett', 's-letterlett', 'residence', fact_a, [THOMAS])
+        self.source('s-certcertif', 'Birth certificate, 1955', source_type='vital-record', date='1955')
+        self.claim('c-certcertif', 's-certcertif', 'birth', fact_b, persons_b or [MARGARET])
+        self.conn.execute('UPDATE claims SET place_id = ?', (self.TOWN,))
+
+    def related(self, sid):
+        page = self.page(sid)
+        return page[page.index('<h2 id="related">'):] if '<h2 id="related">' in page else ''
+
+    def test_records_near_in_date_in_one_town_are_not_related_by_the_town(self):
+        self.seed('town')
+        self.build()
+        self.assertNotIn('Same place and time', self.related('s-letterlett'))
+        self.assertNotIn('Same place and time', self.related('s-certcertif'))
+
+    def test_the_papers_own_date_is_not_the_facts_date(self):
+        self.seed('address', fact_a='1880', fact_b='1955')
+        self.build()
+        self.assertNotIn('Birth certificate', self.related('s-letterlett'))
+
+    def test_two_facts_at_one_address_in_the_same_years_are_related(self):
+        self.seed('address', fact_a='1953', fact_b='1955')
+        self.build()
+        rel = self.related('s-letterlett')
+        self.assertIn('Birth certificate, 1955', rel)
+        self.assertIn('Same place and time', rel)
+
+    def test_a_town_relates_records_that_name_the_same_person(self):
+        self.seed('town', fact_a='1953', fact_b='1955', persons_b=[THOMAS])
+        self.build()
+        self.assertIn('Same place and time', self.related('s-letterlett'))
+
+    def test_equal_distance_records_come_in_date_order(self):
+        self.seed('address', fact_a='1950', fact_b='1952')
+        for n, (title, yr) in enumerate((('Zed record', '1948'), ('Abe record', '1952'))):
+            sid = f's-orderorde{n}'
+            self.source(sid, title, source_type='letter', date=yr)
+            self.claim(f'c-orderorde{n}', sid, 'residence', yr, [MARGARET])
+            self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', (self.TOWN, f'c-orderorde{n}'))
+        self.build()
+        rel = self.related('s-letterlett')
+        self.assertLess(rel.index('Zed record'), rel.index('Abe record'))
 
 
 class RelatedSourcesTests(_SourcePage):

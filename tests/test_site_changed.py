@@ -678,11 +678,13 @@ class TestChangedBuildBigRecord(_ArchiveCase):
 
 
 class TestChangedBuildKinship(_ArchiveCase):
-    """Source pages say how each person named is related to the home person."""
+    """A census household table says how each person in it is related to the
+    home person; the other source pages say only the part a person plays."""
 
     def test_family_tie_rejected(self) -> None:
         """Every person page is rebuilt; the source pages that print a
-        changed relationship (here `s-fd4567890e`'s "great-great-grandson")
+        changed relationship (here the household table of the 1880 census,
+        `s-4f5f215e60`)
         are noted for the next full build, which brings them up to date."""
         self.edit('sources/other/hartley-family-notes_s-fa1234567b.md',
                   '    - "[[p-8h9jkambne|Harriet Frances Webb]]"\n  status: accepted',
@@ -697,12 +699,60 @@ class TestChangedBuildKinship(_ArchiveCase):
         self.assert_matches_full_but_pending()
         want = full_build_files(site, self.root, self.out)
         got = site_files(self.out)
-        # The page sits next to the changed record in date order, so it was
-        # rebuilt with it and is already up to date.
-        self.assertEqual(got['sources/s-fd4567890e.html'], want['sources/s-fd4567890e.html'])
+        # The census household table prints how each person is related to
+        # the home person, so its page keeps the old wording until a full build.
+        self.assertNotEqual(got['sources/s-4f5f215e60.html'], want['sources/s-4f5f215e60.html'])
         self.assertEqual([k for k in got if k.startswith('persons/') and got[k] != want[k]], [])
         self.full_build()
         self.assert_matches_full()
+
+
+class TestChangedBuildRelatedSources(_ArchiveCase):
+    """A source page names the records before and after it in date order
+    and some related ones. A quick build rebuilds the changed record's page
+    and the pages that sat next to it, before and after the edit; pages that
+    only might list it as related wait for a full build, and say so."""
+
+    HUNTERS = 'sources/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p.md'
+    SID = 's-ge9ac9h64p'
+
+    def order(self) -> list[str]:
+        import sqlite3
+        conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
+        try:
+            return [r[0] for r in conn.execute(
+                'SELECT id FROM sources WHERE date_min IS NOT NULL ORDER BY date_min, id')]
+        finally:
+            conn.close()
+
+    def test_a_moved_record_rebuilds_its_old_and_new_neighbours_only(self) -> None:
+        before = self.order()
+        at = before.index(self.SID)
+        old = {before[at - 1], before[(at + 1) % len(before)]}
+        self.edit(self.HUNTERS, "source_date: '1883-12-20'", "source_date: '1960-01-01'")
+        result = self.changed_build()
+        after = self.order()
+        i = after.index(self.SID)
+        new = {after[i - 1]} | ({after[i + 1]} if i + 1 < len(after) else set())
+        for sid in old | new | {self.SID}:
+            self.assertIn(f's:{sid}', result['rebuilt'])
+        self.assert_matches_full_but_pending_or_exact()
+
+    def assert_matches_full_but_pending_or_exact(self) -> None:
+        want = full_build_files(site, self.root, self.out)
+        got = site_files(self.out)
+        stale = {k for k in got if k.startswith('sources/') and got[k] != want[k]}
+        waiting = {f'sources/{e}.html' for e, reason in self.pending() if reason == 'related'}
+        self.assertLessEqual(stale, waiting, stale - waiting)
+
+    def test_a_page_that_may_list_a_changed_record_is_noted_not_rebuilt(self) -> None:
+        self.edit(self.HUNTERS, 'title: ', 'title: A new title, ')
+        result = self.changed_build()
+        self.assertIn(f's:{self.SID}', result['rebuilt'])
+        self.assert_matches_full_but_pending_or_exact()
+        site_changes_pending = [e for e, reason in self.pending() if reason == 'related']
+        self.assertTrue(all(e.startswith('s-') for e in site_changes_pending))
+        self.assertFalse(any(f's:{e}' in result['rebuilt'] for e in site_changes_pending))
 
 
 class TestChangedBuildPictureBack(_ArchiveCase):
