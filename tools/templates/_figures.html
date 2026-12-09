@@ -73,7 +73,7 @@
 <nav class="period-bar" aria-label="{{ label }}">
   <ul>
     {%- for s in segments %}
-    <li style="flex-grow: {{ s.share }}"><a href="{{ s.href }}" aria-label="{{ s.label }}, {{ s.count_text }} {{ one if s.count == 1 else many }}"><span class="pb-count">{{ s.count_text }}</span><span class="pb-label">{{ s.label }}</span></a></li>
+    <li style="flex-grow: {{ s.count }}"><a href="{{ s.href }}" aria-label="{{ s.label }}, {{ s.count_text }} {{ one if s.count == 1 else many }}"><span class="pb-count">{{ s.count_text }}</span><span class="pb-label">{{ s.label }}</span></a></li>
     {%- endfor %}
   </ul>
 </nav>

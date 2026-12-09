@@ -1920,7 +1920,8 @@ main select:focus { border-bottom-color: var(--ink); }
 
 /* Period bar: one segment per period, joined with shared borders (the
    mock-up's .seg), each as wide as its share of the people (flex-grow is
-   the share, flex-basis 0). A segment never gets narrower than its
+   the count, never under 1, so a wrapped line of small periods still fills
+   the width; flex-basis 0). A segment never gets narrower than its
    min-width; it takes only what it needs and the rest still divide the bar
    by share. When they cannot all fit on one line the bar wraps rather than
    hiding any. */

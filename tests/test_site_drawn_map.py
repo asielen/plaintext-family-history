@@ -185,6 +185,17 @@ class PeriodBarTests(unittest.TestCase):
         segs = site._period_bar(self._periods(3, 20))
         self.assertGreater(segs[1]['share'], 5 * segs[0]['share'])
 
+    def test_every_segment_can_grow_by_at_least_one_so_a_line_of_small_ones_fills_the_width(self):
+        # A flex line whose growth factors sum to under 1 hands out only that
+        # fraction of its free space: twelve periods of one person beside
+        # one of 4,000 must not leave a hole on a wrapped line.
+        counts = [1] * 12 + [4000]
+        html = str(_figures().period_bar(site._period_bar(self._periods(*counts)), 'x'))
+        grows = [float(g) for g in re.findall(r'flex-grow: ([\d.]+)', html)]
+        self.assertEqual(len(grows), 13)
+        self.assertTrue(all(g >= 1 for g in grows), grows)
+        self.assertGreater(grows[-1], 100 * grows[0])      # still sized by people
+
     def test_counts_carry_the_thousands_separator(self):
         segs = site._period_bar(self._periods(1234, 5))
         self.assertEqual(segs[0]['count_text'], '1,234')
