@@ -1061,17 +1061,19 @@
    * href, title, date, kind, held, people, facts, differ, thumb, tag, and on
    * a person's page num, id and age. */
   function recordRow(r) {
-    var li = el('li', 'rrow');
+    var li = el('li', 'rrow' + (r.thumb || r.tag ? '' : ' no-pic'));
     if (r.id) li.id = r.id;
-    var pic = el('span', 'rrow-pic' + (r.thumb ? '' : ' is-tag'));
-    pic.setAttribute('aria-hidden', 'true');
-    if (r.thumb) {
-      pic.appendChild(picture('rrow-thumb', r.thumb, 48, 48));
-      if (r.tag) pic.appendChild(picture('rrow-badge', r.tag, 17, 22));
-    } else if (r.tag) {
-      pic.appendChild(picture('rrow-tag', r.tag, 34, 44));
+    if (r.thumb || r.tag) {
+      var pic = el('span', 'rrow-pic' + (r.thumb ? '' : ' is-tag'));
+      pic.setAttribute('aria-hidden', 'true');
+      if (r.thumb) {
+        pic.appendChild(picture('rrow-thumb', r.thumb, 48, 48));
+        if (r.tag) pic.appendChild(picture('rrow-badge', r.tag, 17, 22));
+      } else {
+        pic.appendChild(picture('rrow-tag', r.tag, 34, 44));
+      }
+      li.appendChild(pic);
     }
-    li.appendChild(pic);
     var date = el('span', 'rrow-date');
     if (r.num) date.appendChild(el('span', 'rrow-num', String(r.num)));
     date.appendChild(el('b', null, r.date || ''));

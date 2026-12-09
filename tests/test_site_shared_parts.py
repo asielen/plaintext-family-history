@@ -106,10 +106,11 @@ class MacroTests(unittest.TestCase):
         a = {'data-f-type': 'Census', 'data-s-year': 1880, 'data-text': 'census "fairview"'}
         row = {'href': 'r.html', 'title': 'Census', 'date': '1880', 'facts': 0}
         rr = _parts('{{ parts.record_row(r, a) }}', r=row, a=a)
-        self.assertIn('<li class="rrow" data-f-type="Census" data-s-year="1880" '
+        self.assertIn('<li class="rrow no-pic" data-f-type="Census" data-s-year="1880" '
                       'data-text="census &#34;fairview&#34;">', rr)
-        # No facts: no empty last column.
+        # No facts: no empty last column; no scan and no tag: no picture column.
         self.assertNotIn('rrow-n', rr)
+        self.assertNotIn('rrow-pic', rr)
         pr = _parts('{{ parts.person_row(p, a) }}', p={'href': 'p.html', 'name': 'Edith'}, a=a)
         self.assertIn('<li class="prow" data-f-type="Census"', pr)
         card = _parts('{{ parts.card("p.html", "Edith", "1905", picture="e.jpg", overlay=true, '
@@ -536,7 +537,7 @@ def fixture_page(out: Path, probe: str = '') -> Path:
                         'people': who['text'], 'pids': who['value'], 'facts': i % 5})
     photos = [{'href': f'ph{i}.html', 'title': f'Photo {i}', 'year': str(1900 + i), 'picture': GREY,
                'kind': 'Portrait' if i % 2 else 'Group',
-               'badges': [{'label': f'{i % 4 + 1} people', 'icon': 'people'}] if i % 3 else []}
+               'badges': [{'label': f'{i % 4 + 2} people', 'icon': 'people'}] if i % 3 else []}
               for i in range(1, 31)]
     count = lambda rows, key, v: sum(1 for r in rows if r[key] == v)   # noqa: E731
     env = jinja2.Environment(loader=jinja2.FileSystemLoader([str(ROOT / 'tools' / 'templates'), str(FIXTURE)]),
@@ -587,7 +588,7 @@ class InPageListTests(unittest.TestCase):
 
     def ids(self, dom, part='records'):
         block = dom.split(f'data-index="{part}"', 1)[1].split('</article>', 1)[0]
-        return re.findall(r'<li class="rrow" id="(rec-\d+)"', block)
+        return re.findall(r'<li class="rrow[^"]*" id="(rec-\d+)"', block)
 
     # - the parts work on a list already in the page -
 
@@ -640,7 +641,7 @@ class InPageListTests(unittest.TestCase):
         dom = self.dom('rec-37')
         self.assertIn('Page 4 of 6', dom)
         self.assertIn('id="rec-37"', dom)
-        self.assertRegex(dom, r'<li class="rrow is-found" id="rec-37"')
+        self.assertRegex(dom, r'<li class="rrow[^"]* is-found" id="rec-37"')
         # Under a filter that leaves it out, the filter gives way.
         out = self.out(self.dom('type=Census', '''
           function () { location.hash = "rec-37"; },

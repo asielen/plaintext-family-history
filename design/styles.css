@@ -756,9 +756,12 @@ ul.rrows > li, ul.prows > li { margin: 0; }
 .rrow-line { display: block; color: var(--muted); font-size: var(--text-sm); }
 .rrow-n { grid-area: n; text-align: right; color: var(--muted); font-size: var(--text-sm); white-space: nowrap; }
 .rrow-differ { color: var(--accent); font-weight: 700; }
+/* A row with no scan and no tag has no picture column. */
+.rrow.no-pic { grid-template-columns: 8.5rem minmax(0, 1fr) auto; grid-template-areas: "date main n"; }
 @media (max-width: 32rem) {
   .rrow { grid-template-columns: 3rem minmax(0, 1fr) auto; grid-template-areas: "pic date n" "pic main main";
           align-items: start; }
+  .rrow.no-pic { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "date n" "main main"; }
   .rrow-date b { display: inline; }
   .rrow-date small { display: inline; margin-left: var(--space-2); }
 }
