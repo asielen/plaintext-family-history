@@ -2945,6 +2945,13 @@ test('without the archive connection: Check says how, and a picked list file is 
   const out = p.downloads.filter((d) => /not-imported\.json$/.test(d.filename));
   assert.strictEqual(out.length, 1);
   assert.match(listsSay(p), /The 2 lines not imported, each with its reason, are saved in .*not-imported\.json\./);
+  // A later import that leaves nothing out replaces the file with an empty list.
+  input.files = [{ name: 'batch-add-fresh.txt', text: async () => 'https://www.ancestry.com/discoveryui-content/view/7000001:90007\n' }];
+  await input.fire('change');
+  await until(() => /^Added 1 record/.test(listsSay(p)), 'the clean list was added');
+  const outs = p.downloads.filter((d) => /not-imported\.json$/.test(d.filename));
+  assert.strictEqual(outs.length, 2, 'the file is replaced by a clean import');
+  assert.doesNotMatch(listsSay(p), /not imported/);
   // A picked file of notes alone is kept: it is his (second re-audit 2).
   input.files = [{ name: 'batch-add-notes.txt', text: async () => '# still to look for: Harriet\n' },
     { name: 'batch-add-done.txt', text: async () => ETHEL + '\n' }];

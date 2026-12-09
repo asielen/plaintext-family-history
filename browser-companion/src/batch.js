@@ -1360,9 +1360,11 @@
             continue;
           }
           inQueue++;
-          leave(e, CB().isDone(prev) ? 'already saved by the batch' : 'already in the queue');
           const had = Array.isArray(prev.foundFor) ? prev.foundFor : [];
-          if (!e.record.foundFor.some((n) => had.indexOf(n) < 0)) continue;
+          const newName = e.record.foundFor.some((n) => had.indexOf(n) < 0);
+          leave(e, CB().isDone(prev) ? 'already saved by the batch'
+            : newName ? 'already in the queue (the person named was added to it)' : 'already in the queue');
+          if (!newName) continue;
           if (CB().isDone(prev)) savedNamed++;
           else merge[siteName].push(e);
         }
@@ -1472,9 +1474,11 @@
         if (notes.length) text += ' Keep ' + notes.join(', ') + ': ' + (notes.length === 1 ? 'it still holds' : 'they still hold') + ' your notes.';
         if (done.length) text += ' You can delete ' + done.join(', ') + ' now.';
       }
-      if (notImported.length) {
+      // Written even when nothing was left out, so an earlier import's file
+      // never stays behind describing lines since fixed.
+      {
         const where = writeNotImported(notImported);
-        if (where) text += ' The ' + plural(notImported.length, 'line', 'lines') + ' not imported, each with its reason, ' +
+        if (where && notImported.length) text += ' The ' + plural(notImported.length, 'line', 'lines') + ' not imported, each with its reason, ' +
           'are saved in ' + where + '.';
       }
       listSay(text, bad.length || seenNote ? 'warn' : total ? 'ok' : '');
