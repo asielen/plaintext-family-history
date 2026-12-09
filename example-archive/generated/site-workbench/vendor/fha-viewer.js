@@ -20,7 +20,9 @@
  *     the page still. With `data-viewer-keep-zoom` on the root the zoom
  *     stays when the picture changes (the pages of one record).
  *   - Rotate: the rotate button and the R key turn the picture in view a
- *     quarter turn, for reading only; the file is not changed.
+ *     quarter turn, for reading only; the file is not changed. Each
+ *     picture keeps its own turn, or with `data-viewer-keep-turn` on the
+ *     root every picture turns together (the pages of one record).
  *   - Faces: boxes drawn over the picture as fractions of it, each name
  *     placed where it covers no face and no other name (below the box
  *     first, then above, then to the side). The face-tag button hides
@@ -82,6 +84,14 @@
     return { w: w, h: h, transform: '' };
   }
 
+  /* The turns of every item after a quarter turn of item `at` (from 1):
+   * that item alone, or with `keep` every item, so a sideways ledger read
+   * page after page stays turned. */
+  function turnAll(turns, at, keep) {
+    var next = (turns[at - 1] + 1) % 4;
+    return turns.map(function (t, n) { return keep || n === at - 1 ? next : t; });
+  }
+
   /* The table's shape for a picture "w / h" turned `turn` quarter turns. */
   function turnedRatio(ar, turn) {
     var m = /^\s*([\d.]+)\s*\/\s*([\d.]+)\s*$/.exec(ar || '');
@@ -133,7 +143,7 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = { nextZoom: nextZoom, clampZoom: clampZoom, owns: owns,
                        placeLabels: placeLabels, arrowMove: arrowMove, turned: turned,
-                       turnedRatio: turnedRatio, STEPS: STEPS };
+                       turnedRatio: turnedRatio, turnAll: turnAll, STEPS: STEPS };
     return;
   }
 
@@ -150,6 +160,7 @@
     var zoomButtons = Array.prototype.slice.call(root.querySelectorAll('[data-viewer-zoom]'));
     var arrows = Array.prototype.slice.call(root.querySelectorAll('[data-viewer-step]'));
     var keepZoom = root.hasAttribute('data-viewer-keep-zoom');
+    var keepTurn = root.hasAttribute('data-viewer-keep-turn');
     var count = items.length;
     var at = 1;
     var zoom = 1;
@@ -304,7 +315,7 @@
     function rotate() {
       var z = zoom;
       if (zoom !== 1) setZoom(1);
-      turns[at - 1] = (turns[at - 1] + 1) % 4;
+      turns = turnAll(turns, at, keepTurn);
       shape();
       placeTurn();
       if (z > 1) setZoom(z);

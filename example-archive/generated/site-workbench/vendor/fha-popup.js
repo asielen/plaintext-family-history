@@ -10,7 +10,9 @@
  * keys move, Escape closes, focus stays inside while it is open and goes
  * back to the thumbnail after. Opening it adds a step to the browser's
  * history, so the phone's Back button closes it rather than leaving the
- * page; closing it any other way takes that step off again.
+ * page; closing it any other way takes that step off again, and a link
+ * followed from inside it takes the step off before the next page opens,
+ * so Back from there returns to this page in one press.
  *
  * Two ways to open it:
  *
@@ -276,8 +278,33 @@
       }
       if (opener && opener.focus) opener.focus();
     }
+    /* A link in the pop-up followed with a plain click (the photo's page,
+     * a person, a place): its history step comes off first, then the page
+     * opens, so Back from there lands on this page once, not twice. */
+    var leaving = null;
+    function go() {
+      var href = leaving;
+      leaving = null;
+      if (href && win.location) win.location.assign(href);
+    }
+    function follow(ev) {
+      var a = ev.target;
+      while (a && a !== box && !(a.tagName === 'A' && a.href)) a = a.parentNode || a.parent;
+      if (!a || a === box || !pushed || !hist) return;
+      if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey || ev.button) return;
+      if (a.target && a.target !== '_self') return;
+      ev.preventDefault();
+      leaving = a.href;
+      pushed = false;
+      shut(true);
+      hist.back();
+      // Back is heard as a popstate; a browser that sends none still goes.
+      if (win.setTimeout) win.setTimeout(function () { if (leaving) go(); }, 400);
+    }
+    box.addEventListener('click', follow);
     if (win && win.addEventListener) {
       win.addEventListener('popstate', function () {
+        if (leaving) { go(); return; }
         if (!box.hidden && pushed) { pushed = false; shut(true); }
       });
     }

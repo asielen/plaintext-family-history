@@ -864,11 +864,13 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .ws-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(17rem, 23rem); }
 /* The table takes the shape of the picture in view (`--ar`, its width over
    its height), no taller than 70% of the screen, so a wide photo never
-   floats in an empty table. The caption, when there is one, sits under it
-   on the same dark ground. */
-.ws-table { background: var(--table); color: var(--table-ink); min-width: 0; }
+   floats in an empty table. Beside an inspector with more to say, the row
+   grows to show it (up to the inspector's cap) and the picture stays
+   centred in the taller table. The caption, when there is one, sits under
+   it on the same dark ground. */
+.ws-table { display: flex; flex-direction: column; background: var(--table); color: var(--table-ink); min-width: 0; }
 .ws-stage { position: relative; background: var(--table); color: var(--table-ink); }
-.ws-table .ws-stage { aspect-ratio: var(--ar, 4 / 3); width: 100%; max-height: 70vh; min-height: 16rem; }
+.ws-table .ws-stage { flex: 1 0 auto; aspect-ratio: var(--ar, 4 / 3); width: 100%; max-height: 70vh; min-height: 16rem; }
 .ws-caption { padding: var(--space-2) var(--space-3) var(--space-3); font-family: var(--font-serif); font-style: italic;
               color: var(--table-ink); }
 .ws-caption p { margin: 0; max-width: var(--measure-prose); }
@@ -920,22 +922,32 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
    nobody has named is dashed. With the face tags off, a face pointed at, or
    named in the list, still shows. */
 .face-box { position: absolute; border: 1.5px solid #fff; box-shadow: 0 0 0 1px #000; transition: opacity 0.15s; }
-.face-box .face-name { position: absolute; left: -1.5px; right: -1.5px; top: calc(100% + 3px); pointer-events: none;
+.face-box .face-name { position: absolute; left: 50%; top: calc(100% + 3px); transform: translateX(-50%);
+                       width: max-content; max-width: max(200%, 7rem); pointer-events: none;
                        font-size: var(--text-xs); line-height: 1.3; padding: 0 2px; border-radius: var(--radius-sm);
-                       background: #111; color: #fff; text-align: center; overflow-wrap: anywhere; }
-[data-viewer-on] .face-box .face-name { right: auto; width: max-content; white-space: nowrap; line-height: 1.5;
+                       background: #111; color: #fff; text-align: center; white-space: normal;
+                       overflow-wrap: normal; word-break: normal; }
+[data-viewer-on] .face-box .face-name { transform: none; max-width: none; white-space: nowrap; line-height: 1.5;
                                         padding: 0 var(--space-1); text-align: left; }
 .face-box.face-unknown { border-style: dashed; }
 .face-box.is-lit { border-color: var(--table-lit); }
 .face-box.is-lit .face-name { background: #b3261e; }
 .faces-off .face-box:not(.is-lit) { opacity: 0; }
 /* The inspector: what the file of the version in view says, as written, a
-   label and its value a row; as tall as the table, scrolling inside itself
-   when a photo has more than fits. */
-/* `contain: size`: the row's height is the table's, and the inspector
-   scrolls inside it, so it never stretches the table or leaves it short. */
-.insp { contain: size; overflow-y: auto; padding: var(--space-2) var(--space-4) var(--space-4);
-        border-left: 1px solid var(--rule); font-size: var(--text-sm); }
+   label and its value a row. The row is as tall as the taller of the table
+   and the inspector, the inspector capped at min(70vh, 40rem); past that it
+   scrolls inside itself, can take focus to scroll by keyboard, and shows a
+   soft shadow at the edge that has more (the covers move with the content,
+   the shadows stay, so a shadow shows only where there is more). */
+.insp { max-height: min(70vh, 40rem); overflow-y: auto; padding: var(--space-2) var(--space-4) var(--space-4);
+        border-left: 1px solid var(--rule); font-size: var(--text-sm);
+        background:
+          linear-gradient(var(--paper) 30%, transparent) top / 100% 2.5rem no-repeat local,
+          linear-gradient(transparent, var(--paper) 70%) bottom / 100% 2.5rem no-repeat local,
+          radial-gradient(farthest-side at 50% 0, rgb(128 128 128 / 0.45), transparent) top / 100% 0.9rem no-repeat scroll,
+          radial-gradient(farthest-side at 50% 100%, rgb(128 128 128 / 0.45), transparent) bottom / 100% 0.9rem no-repeat scroll,
+          var(--paper); }
+.insp:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .insp-kv { margin: 0; }
 .insp-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: var(--space-2); padding: var(--space-2) 0;
             border-bottom: 1px solid var(--rule); }
@@ -974,7 +986,7 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
   .ws { display: flex; flex-direction: column; }
   .ws-body { display: contents; }   /* the strip of versions sits right under the picture */
   .ws .ws-table { order: 1; } .ws .ws-film { order: 2; } .ws .insp { order: 3; }
-  .insp { contain: none; border-left: 0; border-top: 1px solid var(--rule); }
+  .insp { max-height: none; overflow: visible; border-left: 0; border-top: 1px solid var(--rule); }
   .ws-viewport { padding: 3rem 2.75rem 2.5rem; }
 }
 @media (max-width: 30rem) {
@@ -2299,7 +2311,7 @@ main select:focus { border-bottom-color: var(--ink); }
   .ws-table, .ws-caption { background: none; color: var(--ink); }
   .ws-viewport { position: static; display: block; padding: 0; overflow: visible; container-type: normal; }
   .ws-frame img { max-width: 100%; }
-  .insp { border: 0; padding: var(--space-3) 0 0; contain: none; }
+  .insp { border: 0; padding: var(--space-3) 0 0; background: none; }
   /* Paper is white with black ink whatever the screen's theme; the colours
      that carry meaning in charts still print. */
   html:root {
