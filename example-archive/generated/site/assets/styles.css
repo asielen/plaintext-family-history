@@ -588,6 +588,8 @@ ul.pcards.pcards-strip { --strip-h: 9rem; display: flex; flex-wrap: wrap; gap: v
 .pcard.is-strip { border: 0; background: var(--surface-sunken); height: var(--strip-h); max-width: 100%; }
 .pcard.is-strip .pcard-pic { position: relative; aspect-ratio: auto; height: 100%; }
 .pcard.is-strip .pcard-pic > img { width: auto; height: 100%; max-width: 100%; object-fit: cover; transition: filter 0.15s; }
+.pcard.is-strip .pcard-pic.is-charm { width: var(--strip-h); }
+.pcard.is-strip .pcard-pic.is-charm > img.pcard-charm { height: 58%; object-fit: contain; }
 .pcard.is-strip:hover .pcard-pic > img, .pcard.is-strip:focus-visible .pcard-pic > img { filter: brightness(1.12); }
 .pcard.is-strip .pcard-pic::after { content: "\2197"; content: "\2197" / ""; position: absolute; right: var(--space-1); bottom: var(--space-1);
   width: 1.4rem; height: 1.4rem; border-radius: var(--radius-md); background: rgb(0 0 0 / 0.75); color: #fff;
@@ -924,9 +926,11 @@ ul.says-list .says-page { color: var(--ink-soft); }
   .records-x.is-open { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 19rem); gap: var(--space-5); align-items: start; }
   .records-x.is-open > .says { position: sticky; top: var(--space-4); margin-top: var(--space-4); }
 }
-.tl-thumb { float: right; clear: right; margin: -0.15rem 0 -0.6rem var(--space-3); line-height: 0; }
-.tl-thumb img { width: 2rem; height: 2rem; object-fit: cover; border-radius: var(--radius-md); background: var(--surface-sunken); }
+.tl-thumb { display: inline-block; margin: -0.3rem 0 -0.3rem var(--space-2); line-height: 0; vertical-align: middle; }
+.tl-thumb img { width: 1.75rem; height: 1.75rem; object-fit: cover; border-radius: var(--radius-md); background: var(--surface-sunken); }
+.tl-thumb.is-tag img { width: auto; height: 1.4rem; border-radius: 0; background: none; }
 .tl-thumb:hover img { filter: brightness(1.1); }
+.rrow-n.rrow-named { font-style: italic; white-space: normal; }
 .set-aside-rows { display: none; }
 .show-set-aside .set-aside-rows { display: block; }
 .rrow > .set-aside-rows { margin: var(--space-1) 0 0; padding-left: 1.2em; font-size: var(--text-sm); color: var(--ink-soft); }
