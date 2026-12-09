@@ -697,7 +697,9 @@ class TestChangedBuildKinship(_ArchiveCase):
         self.assert_matches_full_but_pending()
         want = full_build_files(site, self.root, self.out)
         got = site_files(self.out)
-        self.assertNotEqual(got['sources/s-fd4567890e.html'], want['sources/s-fd4567890e.html'])
+        # The page sits next to the changed record in date order, so it was
+        # rebuilt with it and is already up to date.
+        self.assertEqual(got['sources/s-fd4567890e.html'], want['sources/s-fd4567890e.html'])
         self.assertEqual([k for k in got if k.startswith('persons/') and got[k] != want[k]], [])
         self.full_build()
         self.assert_matches_full()
