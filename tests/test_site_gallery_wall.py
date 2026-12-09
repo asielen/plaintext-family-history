@@ -74,6 +74,26 @@ class TileShapeTests(unittest.TestCase):
         self.assertEqual(site_mod._tile_shape((3200, 700))['focus'], '')
         self.assertEqual(site_mod._tile_shape((800, 800), (0.1, 0.1))['focus'], '')
 
+    def test_a_panorama_shows_people_not_the_space_between_them(self):
+        # Two people at either end of a panorama do not both fit in its 2:1
+        # tile: it shows the first of them, not the empty middle.
+        ends = [(0.05, 0.5, 0.06, 0.2), (0.95, 0.5, 0.06, 0.2)]
+        self.assertEqual(site_mod._tile_shape((3200, 700), ends)['focus'], '0% 50%')
+        # A pair close together on the right beats one alone on the left.
+        pair = [(0.1, 0.5, 0.06, 0.2), (0.7, 0.5, 0.06, 0.2), (0.8, 0.5, 0.06, 0.2)]
+        self.assertEqual(site_mod._tile_shape((3200, 700), pair)['focus'], '94% 50%')
+        # Faces that all fit are centred together.
+        both = [(0.4, 0.5, 0.06, 0.2), (0.6, 0.5, 0.06, 0.2)]
+        self.assertEqual(site_mod._tile_shape((3200, 700), both)['focus'], '50% 50%')
+
+    def test_a_small_decade_shares_its_heading_with_one_neighbour(self):
+        # Decided by the build, never more than two decades to a heading.
+        heads = site_mod._decade_headings({1860: 2, 1870: 2, 1880: 2, 1890: 30})
+        self.assertEqual(heads, {1860: '1860s and 1870s', 1870: '1860s and 1870s',
+                                 1880: '1880s and 1890s', 1890: '1880s and 1890s'})
+        self.assertEqual(site_mod._decade_headings({1900: 40, 1910: 7}), {1900: '1900s', 1910: '1910s'})
+        self.assertEqual(site_mod._decade_headings({1900: 1}), {1900: '1900s'})
+
     def test_a_photos_year_reads_a_decade_too(self):
         self.assertEqual(site_mod._photo_year('1901~'), '1901')
         self.assertEqual(site_mod._photo_year('[1880..1889]'), '1880')
@@ -85,31 +105,21 @@ class TileShapeTests(unittest.TestCase):
 class WallScriptTests(unittest.TestCase):
     """The browser's layout of the wall, and the order it hands on."""
 
-    def test_the_wall_is_laid_out_in_reading_order(self):
-        # Each tile takes the next column free at its height, so reading
-        # and tab order run left to right.
-        got = _node('return g.wallPlaces([30, 60, 30, 30, 30], 3);')
-        self.assertEqual(got['places'], [{'col': 0, 'row': 0}, {'col': 1, 'row': 0}, {'col': 2, 'row': 0},
-                                         {'col': 0, 'row': 30}, {'col': 2, 'row': 30}])
-        self.assertEqual(got['foot'], [60, 60, 60])
+    def test_the_script_uses_the_builds_headings(self):
+        # The page's headings and the script's are the same ones; choosing
+        # a decade shows it under its own name.
+        got = _node('const cfg = g.galleryConfig({"1860": "1860s and 1870s", "1870": "1860s and 1870s"});'
+                    'const all = cfg.group("old", {}), one = cfg.group("old", {decade: "1870"});'
+                    'return [all({d: 1870}), one({d: 1870}), all({})];')
+        self.assertEqual(got, ['1860s and 1870s', '1870s', 'No date yet'])
 
-    def test_column_ends_meet_within_the_crop_limit(self):
-        # Column ends 61, 41, 51: the longest gives up a sixth of its tile
-        # and the shortest grows by a fifth, so all three end at 51.
-        got = _node('return g.wallEven([61, 41, 51], 3, 0.2);')
-        self.assertEqual(got, [-10, 10, 0])
-        # Ends 81 and 31 are too far apart for any level: nothing moves.
-        self.assertEqual(_node('return g.wallEven([81, 31], 2, 0.2);'), [0, 0])
-        self.assertEqual(_node('return g.wallEven([61], 3, 0.2);'), [0])
-
-    def test_small_decades_share_one_heading(self):
-        got = _node('return g.joinGroups([{label: "1860s", count: 4}, {label: "1870s", count: 3},'
-                    ' {label: "1880s", count: 9}, {label: "1890s", count: 2},'
-                    ' {label: "No date yet", count: 5}], 3);')
-        self.assertEqual([(r['label'], r['count']) for r in got],
-                         [('1860s to 1890s', 18), ('No date yet', 5)])
-        alone = _node('return g.joinGroups([{label: "1860s", count: 40}], 3);')
-        self.assertEqual(alone[0]['label'], '1860s')
+    def test_no_script_moves_a_tile_once_it_is_drawn(self):
+        # The owner's rule: no cropping to even the columns, so nothing in
+        # the gallery script sets a tile's span except in drawing a new one.
+        js = (VENDOR / 'fha-gallery.js').read_text(encoding='utf-8')
+        self.assertEqual(js.count("setProperty('--span'"), 1)
+        self.assertNotIn('wallEven', js)
+        self.assertNotIn('joinGroups', js)
 
     def test_the_photo_page_follows_the_galleries_order_after_filters(self):
         # The wall is filtered to the Farm album, newest first; the pop-up
@@ -137,6 +147,56 @@ class WallScriptTests(unittest.TestCase):
         js = (VENDOR / 'fha-gallery.js').read_text(encoding='utf-8')
         call = js[js.index('FhaPopup.open('):]
         self.assertIn('by: orderKey(', call[:call.index('});')])
+
+
+# A list in a fake page: three rows drawn, then "Show more" pressed.
+_GROW = r"""
+function node(tag) {
+  return {tag, children: [], attrs: {}, handlers: {}, hidden: false, className: '', textContent: '',
+    parentNode: null, style: {setProperty() {}},
+    setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
+    hasAttribute(k) { return k in this.attrs; }, removeAttribute(k) { delete this.attrs[k]; },
+    appendChild(c) { this.children.push(c); c.parentNode = this; return c; },
+    removeChild(c) { this.children.splice(this.children.indexOf(c), 1); c.parentNode = null; },
+    get firstChild() { return this.children[0] || null; },
+    insertBefore(c) { this.children.push(c); c.parentNode = this; },
+    addEventListener(t, fn) { (this.handlers[t] = this.handlers[t] || []).push(fn); },
+    querySelector() { return null; }, querySelectorAll() { return []; },
+    classList: {toggle() {}, add() {}, remove() {}, contains() { return false; }},
+    fire(t) { (this.handlers[t] || []).forEach(fn => fn({preventDefault() {}})); }};
+}
+global.window = {location: {hash: '', pathname: '/g.html', search: ''}, addEventListener() {},
+  history: {replaceState(_s, _t, url) { window.location.hash = url.indexOf('#') >= 0 ? url.slice(url.indexOf('#')) : ''; },
+            pushState() {}}, dispatchEvent() {}};
+global.document = {createElement: node, addEventListener() {}, querySelectorAll: () => [], activeElement: null};
+global.Event = function () {};
+require(require("path").resolve(process.argv[2]));
+const list = node('ul'), more = node('button');
+more.setAttribute('data-step', '3');
+const root = node('article'); root.setAttribute('data-page-size', '3');
+root.querySelector = sel => sel === '[data-index-list]' ? list : sel === '[data-index-more]' ? more : null;
+const rows = []; for (let i = 0; i < 8; i++) rows.push({i});
+window.FhaIndex.lister(root, rows, {render: r => { const li = node('li'); li.row = r.i; return li; },
+  filters: {}, sorts: {}, noun: ['photo', 'photos']});
+const before = list.children.slice();
+more.fire('click');
+const after = list.children;
+process.stdout.write(JSON.stringify({before: before.length, after: after.length,
+  kept: before.every((li, n) => after[n] === li)}));
+"""
+
+
+@unittest.skipUnless(tg.HAS_NODE, 'node is not installed')
+class GrowTests(unittest.TestCase):
+    """Loading more photos as the reader scrolls keeps their place."""
+
+    def test_show_more_adds_rows_and_keeps_the_ones_drawn(self):
+        # The rows already on the page are the same elements after "Show
+        # more", so the tile a keyboard reader is on keeps focus and
+        # nothing on the screen moves; only the next rows are added.
+        r = subprocess.run(['node', '-e', _GROW, 'x', str(VENDOR / 'fha-index.js')],
+                           capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(r.stdout), {'before': 3, 'after': 6, 'kept': True})
 
 
 @unittest.skipUnless(tg._PIL, 'Pillow not installed')
@@ -199,7 +259,7 @@ class GalleryWallBuildTests(tg._Galleries):
         firsts = [i['t'].replace('../', '') for i in tg._data(self.out, THOMAS)[:3]]
         self.assertEqual(srcs, firsts)
         self.assertIn('<span class="pcard-badge-words">Person</span>', card)
-        # A Latest photos strip opens each photo through All photos.
+        # The "From the latest years" strip opens each photo through All photos.
         self.assertIn(f'#in={site_mod._ALL_PHOTOS_GALLERY}"', html)
 
     def test_a_portrait_is_a_persons_cover(self):
@@ -211,8 +271,6 @@ class GalleryWallBuildTests(tg._Galleries):
                              [{'src': 'portrait.jpg', 'focus': ''}])
 
 
-if __name__ == '__main__':
-    unittest.main()
 
 
 @unittest.skipUnless(tg._PIL, 'Pillow not installed')
@@ -243,3 +301,7 @@ class PlaceStripPopupTests(tg._Galleries):
         self.assertIn(f'data-popup-gallery="{tg.tep.FAIRVIEW}"', strip)
         self.assertIn("data-popup='", strip)
         self.assertIn('vendor/fha-popup.js', html)
+
+
+if __name__ == '__main__':
+    unittest.main()

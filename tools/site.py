@@ -7227,27 +7227,74 @@ _TILE_RATIO_MIN = 0.5    # width over height: at most twice as tall as wide (1:2
 _TILE_RATIO_MAX = 2.0    # at most twice as wide as tall (2:1)
 
 
-def _crop_focus(ratio: float, drawn: float, centre: tuple[float, float] | None) -> str:
+def _crop_focus(ratio: float, drawn: float, faces) -> str:
     """Where a picture of shape `ratio` (width over height) drawn in a box
-    of shape `drawn` sits, as a CSS object-position, so the middle of its
-    marked faces (`centre`, fractions across and down, see `_face_centre`)
-    is in the middle of what shows; '' to keep the browser's centre (no
-    crop, or no faces). The person page's photo strip crops the same way."""
-    if not centre or abs(drawn - ratio) < 1e-6:
+    of shape `drawn` sits, as a CSS object-position, so its marked faces
+    show; '' to keep the browser's centre (no crop, or no faces). `faces`
+    is the faces' boxes, [(x, y, w, h)] with x and y their middles, as
+    fractions of the upright picture (`_face_boxes`), or one (x, y) point.
+    When all the faces fit in what shows, their middle is centred; when
+    they do not (two people at either end of a panorama), the most faces
+    that fit together are, or else the first face, never the empty space
+    between them. The gallery tiles, the Photos page's covers and the
+    person page's photo strip all crop this way."""
+    if not faces or abs(drawn - ratio) < 1e-6:
         return ''
-    if ratio > drawn:      # wider than the box: slide across
-        seen = drawn / ratio
-        x = min(max((centre[0] - seen / 2) / (1 - seen), 0), 1)
-        return f'{round(x * 100)}% 50%'
-    seen = ratio / drawn   # taller than the box: slide down
-    y = min(max((centre[1] - seen / 2) / (1 - seen), 0), 1)
-    return f'50% {round(y * 100)}%'
+    across = ratio > drawn          # wider than the box: slide across
+    seen = drawn / ratio if across else ratio / drawn
+    axis = 0 if across else 1
+    if isinstance(faces[0], (int, float)):
+        target = float(faces[axis])
+    else:
+        spans = [(f[axis] - f[axis + 2] / 2, f[axis] + f[axis + 2] / 2) for f in faces]
+        best = None
+        for lo, _hi in sorted(spans):
+            inside = [(a, b) for a, b in spans if a >= lo - 1e-9 and b <= lo + seen + 1e-9]
+            if inside and (best is None or len(inside) > len(best)):
+                best = inside
+        if best:
+            target = (min(a for a, _b in best) + max(b for _a, b in best)) / 2
+        else:
+            target = (spans[0][0] + spans[0][1]) / 2
+    at = min(max((target - seen / 2) / (1 - seen), 0), 1)
+    return f'{round(at * 100)}% 50%' if across else f'50% {round(at * 100)}%'
 
 
 # A record id inside a page's address ("../persons/p-de957bcda1.html").
 _ID_IN_HREF = re.compile(r'(?<![0-9a-z])[pl]-[0-9a-hjkmnp-tv-z]{10}(?=\.html)', re.IGNORECASE)
 # A gallery's last group: photos nothing dates, not even to a decade.
 _GALLERY_NO_DATE = 'No date yet'
+
+
+# A decade with fewer photos than this shares its heading with one
+# neighbour, so three photos do not stand alone beside an empty band.
+_GALLERY_SMALL_DECADE = 6
+
+
+def _decade_headings(counts: dict[int, int], small: int = _GALLERY_SMALL_DECADE) -> dict[int, str]:
+    """Each decade's heading in a gallery, decided once at build time so
+    it is the same at every width, on paper and with script off: "1880s",
+    or "1860s and 1870s" for a decade with fewer than `small` photos and
+    the neighbour it shares with (the next decade, else the one before,
+    whichever is not already sharing). Never more than two decades under
+    one heading."""
+    order = sorted(counts)
+    mate: dict[int, int] = {}
+    for i, d in enumerate(order):
+        if d in mate or counts[d] >= small:
+            continue
+        for j in (i + 1, i - 1):
+            if 0 <= j < len(order) and order[j] not in mate:
+                mate[d], mate[order[j]] = order[j], d
+                break
+    out = {}
+    for d in order:
+        if d in mate:
+            a, b = sorted((d, mate[d]))
+            out[d] = f'{a}s and {b}s'
+        else:
+            out[d] = f'{d}s'
+    return out
 
 
 def _gallery_decade_label(decade) -> str:
@@ -7286,12 +7333,12 @@ def _gallery_tile(item: dict, kind: str, eager: bool = False) -> dict:
             'focus': item.get('f') or '', 'cap_top': bool(item.get('ct')), 'eager': eager}
 
 
-def _tile_shape(size: tuple[int, int] | None, centre: tuple[float, float] | None = None) -> dict:
+def _tile_shape(size: tuple[int, int] | None, faces=None) -> dict:
     """A gallery tile's shape from its picture's upright `size`: 'span' (the
     grid rows it takes, `_TILE_UNITS` to a column's width, plus one for the
     gap), 'ratio' (the width over height it is drawn at, inside the limits),
-    'cropped' (its own shape is past them) and 'focus' (`_crop_focus`). A
-    picture of unknown size is drawn 4:3."""
+    'cropped' (its own shape is past them) and 'focus' (`_crop_focus`, from
+    the face boxes `faces`). A picture of unknown size is drawn 4:3."""
     if not size or not size[0] or not size[1]:
         ratio = 4 / 3
     else:
@@ -7299,7 +7346,7 @@ def _tile_shape(size: tuple[int, int] | None, centre: tuple[float, float] | None
     drawn = min(max(ratio, _TILE_RATIO_MIN), _TILE_RATIO_MAX)
     cropped = abs(drawn - ratio) > 1e-6
     return {'span': max(1, round(_TILE_UNITS / drawn)) + 1, 'ratio': round(drawn, 4),
-            'cropped': cropped, 'focus': _crop_focus(ratio, drawn, centre) if cropped else ''}
+            'cropped': cropped, 'focus': _crop_focus(ratio, drawn, faces) if cropped else ''}
 
 
 def _photo_year(edtf) -> str:
@@ -17079,19 +17126,20 @@ class _SiteBuilder:
             return None
         return _rel_href(dest, page_dir)
 
-    def _face_centre(self, path: str) -> tuple[float, float] | None:
-        """The middle of the faces marked on a photo, as fractions of its
-        upright picture (x across, y down), or None without any. Only the
+    def _face_boxes(self, path: str) -> list[tuple[float, float, float, float]]:
+        """The faces marked on a photo, as (x, y, w, h) boxes with x and y
+        their middles, as fractions of its upright picture (x across, y
+        down), in the order they are marked; [] without any. Only the
         regions' places are read, never their names."""
         if not path or self.photos_conn is None:
-            return None
+            return []
         try:
             regions = self.photos_conn.execute(
                 'SELECT region_type, area_json FROM photo_face_regions WHERE path = ?', (path,)).fetchall()
         except sqlite3.DatabaseError:
-            return None
+            return []
         turn = None
-        centres = []
+        boxes = []
         for r in regions:
             if (r['region_type'] or 'Face').lower() != 'face':
                 continue
@@ -17105,11 +17153,16 @@ class _SiteBuilder:
                 continue
             if turn is None:
                 turn = self._displayed_orientation(path) or 1
-            x, y, _w, _h = _upright_area(box, turn)
-            centres.append((x, y))
-        if not centres:
+            boxes.append(tuple(_upright_area(box, turn)))
+        return boxes
+
+    def _face_centre(self, path: str) -> tuple[float, float] | None:
+        """The middle of the faces marked on a photo (`_face_boxes`), as
+        fractions of its upright picture, or None without any."""
+        boxes = self._face_boxes(path)
+        if not boxes:
             return None
-        return (sum(c[0] for c in centres) / len(centres), sum(c[1] for c in centres) / len(centres))
+        return (sum(b[0] for b in boxes) / len(boxes), sum(b[1] for b in boxes) / len(boxes))
 
     def _gallery_tile_shape(self, path: str, thumb: str, page_dir: Path) -> dict:
         """A gallery tile's shape (`_tile_shape`) from its small picture's
@@ -17128,7 +17181,7 @@ class _SiteBuilder:
             except Exception:  # noqa: BLE001 - a size is a detail; draw it 4:3
                 size = None
         centre = self._face_centre(path)
-        shape = _tile_shape(size, centre)
+        shape = _tile_shape(size, self._face_boxes(path))
         shape['size'] = size or (320, 240)
         shape['cap_top'] = bool(centre and centre[1] > 0.62)
         self._tile_shapes[path] = shape
@@ -17200,7 +17253,8 @@ class _SiteBuilder:
                 item[short] = pop[long]
         # A panorama past the 2:1 limit is drawn taller than its small copy
         # is: its tile shows the web picture, which is large enough.
-        if shape['cropped'] and shape['ratio'] >= _TILE_RATIO_MAX and item.get('w')                 and min(shape['size']) < _THUMB_MAX_PX / 2:
+        if (shape['cropped'] and shape['ratio'] >= _TILE_RATIO_MAX and item.get('w')
+                and min(shape['size']) < _THUMB_MAX_PX / 2):
             item['t'] = item['w']
         if places is not None:
             spots = []
@@ -17246,13 +17300,21 @@ class _SiteBuilder:
         by_key = self._catalog_rows_by_key()
         n = len(items)
         files = sum(len(by_key.get(k, [])) for k in g['keys'])
+        # The decade headings, decided here once (`_decade_headings`): the
+        # page and the script draw the same ones at every width.
+        per_decade: dict[int, int] = {}
+        for it in items:
+            if 'd' in it:
+                per_decade[it['d']] = per_decade.get(it['d'], 0) + 1
+        heads = _decade_headings(per_decade)
         album_counts: dict[str, int] = {}
         for it in items:
             for a in it.get('a', ()):
                 album_counts[a] = album_counts.get(a, 0) + 1
         albums = sorted(album_counts, key=str.casefold)
         self._write_data_js(f'gallery-{gid}.js', 'FHA_GALLERY',
-                            {'v': 2, 'items': items, 'places': places},
+                            {'v': 2, 'items': items, 'places': places,
+                             'heads': {str(d): h for d, h in heads.items()}},
                             'the gallery cannot filter or show more than its first photos')
         lede = f'{n:,} photo{"" if n == 1 else "s"}'
         if files > n:
@@ -17262,13 +17324,15 @@ class _SiteBuilder:
         lede += '.'
         if files > n:
             lede += ' Each photo shows once, with its back and other versions inside.'
+        def heading(it: dict) -> str:
+            return heads[it['d']] if 'd' in it else _GALLERY_NO_DATE
         decade_counts: dict[str, int] = {}
         for it in items:
-            label = _gallery_decade_label(it.get('d'))
+            label = heading(it)
             decade_counts[label] = decade_counts.get(label, 0) + 1
         rows, last = [], None
         for i, it in enumerate(items[:_GALLERY_PAGE_SIZE]):
-            label = _gallery_decade_label(it.get('d'))
+            label = heading(it)
             if label != last:
                 rows.append({'group': label, 'count': decade_counts[label]})
                 last = label
@@ -17316,8 +17380,8 @@ class _SiteBuilder:
                            + ([{'value': 'undated', 'label': _GALLERY_NO_DATE}]
                               if any('d' not in it for it in items) else []),
                 'people': people, 'places': place_opts,
-                'has': ([{'value': 'back', 'label': f'With a back ({backs:,})'}] if backs else [])
-                       + ([{'value': 'versions', 'label': f'Several versions ({several:,})'}]
+                'has': ([{'value': 'back', 'label': 'With a back'}] if backs else [])
+                       + ([{'value': 'versions', 'label': 'Several versions'}]
                           if several else []),
             }})
 
@@ -17392,7 +17456,9 @@ class _SiteBuilder:
                     bits.append(f'{len(albums)} album{"" if len(albums) == 1 else "s"}')
                 cards.append({'kind': kind, 'group': group, 'word': word, 'title': g['title'],
                               'href': f'galleries/{gid}.html', 'count': n,
-                              'line': ' · '.join(bits),
+                              # Each part stays whole on its line ("3 albums"
+                              # never leaves "albums" alone below).
+                              'line': ' · '.join(b.replace(' ', '\u00a0') for b in bits),
                               'count_text': f'{n:,} photo{"" if n == 1 else "s"}',
                               'cover': self._gallery_cover(gid, page_dir),
                               'charm': self._symbol_href(
@@ -17460,7 +17526,7 @@ class _SiteBuilder:
             cell = 0.5 if len(found) == 2 or (len(found) == 3 and i == 0) else 1.0
             shape = self._gallery_tile_shape(path, thumb, page_dir)
             w, h = shape['size']
-            out.append({'src': thumb, 'focus': _crop_focus(w / h, cell, self._face_centre(path))})
+            out.append({'src': thumb, 'focus': _crop_focus(w / h, cell, self._face_boxes(path))})
         return out
 
     def build_photo_pages(self) -> None:

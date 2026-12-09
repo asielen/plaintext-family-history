@@ -707,6 +707,12 @@ button.ctl:hover { border-color: var(--ink); }
   .fbar.is-open .fbar-more { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-2); flex: 1 1 100%; }
   .fbar-ctls { flex-direction: column; align-items: stretch; }
   .ctl-picker { width: 100%; }
+  /* In the open sheet every control fills its row: a drop-down's list
+     spans its box so the arrows line up, and a switch shares its row out
+     among its choices. */
+  .fbar-ctls .ctl-select select { flex: 1 1 auto; }
+  .fbar-ctls > .seg { display: flex; }
+  .fbar-ctls > .seg > button { flex: 1 1 0; justify-content: center; }
   /* "More" opens in place on a phone, so it never runs off the screen. */
   .pill-more { flex-direction: column; align-items: flex-start; }
   .pill-more[open] { flex-basis: 100%; }
@@ -727,7 +733,7 @@ button.ctl:hover { border-color: var(--ink); }
               border-top: var(--rule-heavy); }
 .list-empty[hidden] { display: none; }
 .list-empty-charm { display: block; width: auto; height: 3.25rem; margin: 0 auto var(--space-3); opacity: 0.85; }
-.list-empty p { margin: 0 0 var(--space-3); }
+.list-empty p { margin: 0 auto var(--space-3); }
 [data-index-count]:focus { outline: none; }
 [data-index-count]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .rrow.is-found, .prow.is-found { background: color-mix(in srgb, var(--accent) 8%, transparent); }
@@ -1038,6 +1044,9 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
    container units falls back to columns of --card-min and rows of a 41st
    of it, the same wall a little less exact. */
 .pwall { container-type: inline-size; margin-top: var(--space-2); }
+/* A gallery's bar, and the line when nothing matches, are as wide as its
+   wall. */
+.gallery-page .fbar, .gallery-page .list-empty { max-width: none; }
 ul.pcards.is-wall { --cols: 2; --hs: 10; --u: calc(var(--card-min) / 41);
                     grid-auto-rows: var(--u); gap: 0 var(--u); align-items: stretch; }
 @supports (width: 1cqi) {
@@ -1074,14 +1083,12 @@ ul.pcards.is-wall > .ptile { grid-row: span var(--span, 31); min-width: 0; paddi
   .pcard.is-tile .pcard-body { opacity: 1; }
   [data-view-tile="s"] .pcard.is-tile .pcard-body { display: none; }
 }
-/* A decade's heading runs across the wall, --hs rows tall. Decades too
-   small to fill three rows are read as one stretch under one heading
-   ("1860s to 1880s"), so a decade of three photos never leaves a band of
-   empty columns beside it (fha-gallery.js joinDecades). */
+/* A decade's heading runs across the wall, --hs rows tall. A small decade
+   shares its heading with one neighbour ("1860s and 1870s"), decided by
+   the build (`_decade_headings` in site.py), the same at every width. */
 ul.pcards.is-wall > .index-group { grid-column: 1 / -1; grid-row: span var(--hs); align-items: flex-end;
                                    padding: 0 0 var(--space-1); border-bottom: var(--rule-heavy); margin-bottom: var(--u); }
 ul.pcards.is-wall > .index-group:first-child { grid-row: span calc(var(--hs) - 4); }
-ul.pcards.is-wall > .index-group[hidden] { display: none; }
 /* Columns for each size, by the wall's width. Medium (the default): */
 @container (min-width: 30.75rem) { ul.pcards.is-wall { --cols: 3; } }
 @container (min-width: 41rem) { ul.pcards.is-wall { --cols: 4; } }

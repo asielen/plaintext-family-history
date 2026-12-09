@@ -125,10 +125,13 @@
     return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   }
 
-  /* "Showing 50 of 9,812 records", or every row when they all fit. */
-  function countText(shown, total, noun) {
+  /* "Showing 50 of 9,812 records", or every row when they all fit. With
+   * `noWords` (a list with no search box) the empty line does not ask for
+   * fewer words. */
+  function countText(shown, total, noun, noWords) {
     var word = total === 1 ? noun[0] : noun[1];
-    if (!total) return 'Nothing matches. Try fewer words, or clear a filter.';
+    if (!total) return noWords ? 'Nothing matches. Try clearing a filter.'
+                               : 'Nothing matches. Try fewer words, or clear a filter.';
     if (shown >= total) return number(total) + ' ' + word;
     return 'Showing ' + number(shown) + ' of ' + number(total) + ' ' + word;
   }
@@ -674,11 +677,24 @@
       }
       at.first = first;
       at.list = list;
-      var group = !state.q && cfg.group && cfg.group(state.sort || cfg.sortDefault);
+      var group = !state.q && cfg.group && cfg.group(state.sort || cfg.sortDefault, state);
       var groups = group ? groupCounts(list, group) : null;
-      while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+      // "Show more" (or loading as the reader scrolls) with the same
+      // choices only adds the next rows: the rows already drawn stay as
+      // they are, so a keyboard reader keeps their place and nothing on
+      // the screen moves.
+      var same = {};
+      Object.keys(state).forEach(function (k) { if (k !== 'show') same[k] = state[k]; });
+      var sig = hashOf(same) + '|' + list.length;
+      var from = first;
       var previous = null;
-      list.slice(first, last).forEach(function (row) {
+      if (!pagerEl && at.drawn && at.drawn.sig === sig && last >= at.drawn.last) {
+        from = at.drawn.last;
+        previous = at.drawn.previous;
+      } else {
+        while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+      }
+      list.slice(from, last).forEach(function (row) {
         if (group) {
           var label = group(row);
           if (label !== previous) {
@@ -691,6 +707,7 @@
         }
         listEl.appendChild(cfg.render(row));
       });
+      at.drawn = { sig: sig, last: last, previous: previous };
       var nothing = !list.length && rows.length > 0;
       if (nothing) empty();
       if (emptyEl) emptyEl.hidden = !nothing;
@@ -698,7 +715,7 @@
       root.querySelectorAll('.fbar-size').forEach(function (n) { n.hidden = nothing; });
       if (countEl) {
         countEl.textContent = pagerEl ? rangeText(first + 1, last, list.length, rows.length, cfg.noun)
-                                      : countText(last, list.length, cfg.noun);
+                                      : countText(last, list.length, cfg.noun, !qEl);
       }
       if (moreEl) {
         moreEl.hidden = !!pagerEl || list.length <= last;
