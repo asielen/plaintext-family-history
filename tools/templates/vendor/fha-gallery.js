@@ -56,7 +56,7 @@
   var CLUSTER_PX = 28;     // pins closer than this on the map's drawing are one pin
   var UNITS = 40;          // grid rows to a column's width (site.py _TILE_UNITS)
   var BALANCE_CROP = 0.2;  // the most of a tile's height that evening a column may crop
-  var EAGER = 12;          // tiles whose pictures load with the page
+  var EAGER = 6;           // tiles whose pictures load with the page
   var NO_DATE = 'No date yet';
   var NO_ALBUM = 'No album';
   // Keys that change how the wall looks, not which photos: left out of the

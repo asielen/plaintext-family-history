@@ -7189,8 +7189,9 @@ _GALLERY_PAGE_SIZE = 60
 # The gallery of every photo the site shows (`galleries/all.html`).
 _ALL_PHOTOS_GALLERY = 'all'
 # The first tiles of a gallery load with the page; the rest as the reader
-# scrolls to them (`loading="lazy"`). About one screen at the medium size.
-_GALLERY_EAGER = 12
+# scrolls to them (`loading="lazy"`). About the first row on a wide screen;
+# a phone fetches no more than it shows.
+_GALLERY_EAGER = 6
 # The Photos page's strip of the latest photos by date.
 _LATEST_PHOTOS = 8
 # A gallery tile's picture: one small copy, drawn at three sizes by CSS.
