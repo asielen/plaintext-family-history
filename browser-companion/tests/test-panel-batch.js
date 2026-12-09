@@ -2818,7 +2818,7 @@ test('a list in the download folder is queued as the panel opens: deduped, Seen 
     storage: Object.assign({}, ON, { ancBatchLedger: ancLedger([HARRIET]) }) });
   await until(() => /^Added/.test(listsSay(p)), 'the list was added');
   assert.strictEqual(listsSay(p), 'Added 3 records (Ancestry 1, Find a Grave 1, Newspapers.com 1). Skipped 1 already ' +
-    'in the queue, 1 already in your archive, 1 listed twice and 2 lines not understood (listed below). Press Start ' +
+    'in the queue, 1 already in your archive, 1 listed twice and 2 lines not understood. Press Start ' +
     'to download them.');
   const A = p.storage.ancBatchLedger;
   assert.deepStrictEqual(A.order, ['90001:1000002', '90001:1000001']);
@@ -2838,7 +2838,7 @@ test('a list in the download folder is queued as the panel opens: deduped, Seen 
     'not an address', '']);
   assert.strictEqual(left.split('\n').filter((l) => l.startsWith('# not understood: ')).length, 2);
   assert.strictEqual(lists['notes.txt'], 'not a list');
-  assert.strictEqual(p.batchEl('lists-detail').children.length, 2);
+  assert.strictEqual(p.batchEl('lists-detail'), undefined, 'no list of lines is shown');
   // Nothing is downloaded until she presses Start.
   assert.deepStrictEqual(p.navigations, []);
   assert.deepStrictEqual(p.written, []);
@@ -2911,7 +2911,7 @@ test('lines an agent adds to a list while it is read are never lost: the list is
   assert.deepStrictEqual(Object.keys(lists), []);
 });
 
-test('a long picked list shows counts only, and at most ten lines not understood', async () => {
+test('a long picked list shows counts only, never a list of lines', async () => {
   const p = await openPanel({ url: CALVIN, respond: ancestrySite(), storage: ON });
   const good = [];
   for (let i = 0; i < 40; i++) good.push('https://www.ancestry.com/discoveryui-content/view/' + (3000000 + i) + ':90003');
@@ -2922,10 +2922,7 @@ test('a long picked list shows counts only, and at most ten lines not understood
   await input.fire('change');
   await until(() => /^Added/.test(listsSay(p)), 'the long list was added');
   assert.match(listsSay(p), /^Added 40 records \(Ancestry 40\)\./);
-  const detail = p.batchEl('lists-detail').children.map((li) => li.textContent);
-  assert.ok(!detail.some((d) => /ancestry\.com/.test(d)), 'no added address is listed');
-  assert.strictEqual(detail.length, 11, 'ten lines not understood, then a count of the rest');
-  assert.match(detail[10], /and 4 more/);
+  assert.strictEqual(p.batchEl('lists-detail'), undefined, 'no list of lines is shown');
 });
 
 test('without the archive connection: Check says how, and a picked list file is queued and left for her to delete', async () => {
@@ -2939,12 +2936,9 @@ test('without the archive connection: Check says how, and a picked list file is 
   await until(() => /^Added/.test(listsSay(p)), 'the picked lists were added');
   assert.match(listsSay(p), /^Added 2 records \(Ancestry 2\)\. Skipped 1 listed twice and 1 line not understood/);
   // A picked file still holding a line not understood is kept (Codex PRRT_kwDOS6vm6c7AQPFT).
-  assert.match(listsSay(p), /The panel cannot change the files you pick\. To have a list trimmed as its records are queued, put it in the download folder \(fha-inbox in your Downloads\) with a name starting batch-add, such as batch-add-hartleys\.txt\. Keep batch-add\.txt: fix or save its lines not understood \(listed below\) first\. You can delete more\.json now\./);
+  assert.match(listsSay(p), /The panel cannot change the files you pick\. To have a list trimmed as its records are queued, put it in the download folder \(fha-inbox in your Downloads\) with a name starting batch-add, such as batch-add-hartleys\.txt\. Keep batch-add\.txt: fix or save its lines not understood first\. You can delete more\.json now\./);
   assert.doesNotMatch(listsSay(p), /delete batch-add\.txt|delete the file/);
-  const detail = p.batchEl('lists-detail').children.map((li) => li.textContent);
-  assert.ok(detail.some((d) => /not an address/.test(d)));
-  // What was added is a count, never a list of addresses (owner 2026-12-07).
-  assert.ok(!detail.some((d) => /^Added:/.test(d) || d.includes(ETHEL)));
+  assert.strictEqual(p.batchEl('lists-detail'), undefined, 'no list of lines is shown');
   assert.deepStrictEqual(p.storage.ancBatchLedger.order, ['90001:1000001', '90002:2000001']);
   assert.deepStrictEqual(p.navigations, []);
   // A picked file of notes alone is kept: it is his (second re-audit 2).
