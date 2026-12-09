@@ -1,41 +1,40 @@
 {% extends "base.html" %}
-{% import "_index.html" as idx %}
+{% import "_parts.html" as parts %}
 {% block title %}Sources - {{ site_title }}{% endblock %}
 {% block content %}
-{#- The Sources index (TOOLING 12, "Indexes"). The page holds the first 50
-    records, oldest first; vendor/fha-index.js filters, sorts and pages the
-    whole list from data/sources-data.js. -#}
-<article class="index-page" data-index="sources">
+{#- The Sources index (TOOLING 12, "Indexes"), the reference use of the
+    shared parts (docs/DESIGN.md, "Shared parts"): the filter bar over the
+    record rows, then the pager. The page holds the first 50 records, oldest
+    first; vendor/fha-index.js filters, sorts and pages the whole list from
+    data/sources-data.js, and keeps the choices in the address. -#}
+<article class="index-page" data-index="sources" data-page-size="{{ page_size }}">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Sources</h1>
   <p class="index-lede">Every record on this site, oldest first. Each opens its own page.</p>
-  <div class="index-tools" data-index-tools hidden>
-    {% if show_search %}{{ idx.search_box('Find a record by title', 'Search the records by title') }}{% endif %}
-    {% if types|length > 1 %}{{ idx.filter_links('type', 'Type', types) }}{% endif %}
-    {% if decades|length > 1 %}{{ idx.filter_links('decade', 'Decade', decades) }}{% endif %}
-    {% if show_search %}
-    <p class="index-pickers">
-      <span class="index-picker" data-picker-wrap><label for="pick-person" class="index-label">Person</label>
-        <input id="pick-person" type="search" data-picker="person" placeholder="Any person: type a name" autocomplete="off"></span>
-      <span class="index-picker" data-picker-wrap><label for="pick-place" class="index-label">Place</label>
-        <input id="pick-place" type="search" data-picker="place" placeholder="Any place: type a name" autocomplete="off"></span>
-    </p>
-    {% endif %}
-    {{ idx.sort_links([{'value': 'old', 'label': 'Oldest first'}, {'value': 'new', 'label': 'Newest first'},
-                       {'value': 'type', 'label': 'By type'}, {'value': 'pub', 'label': 'By where it is held'},
-                       {'value': 'title', 'label': 'By title'}]) }}
-  </div>
   {% if rows %}
-  {{ idx.count_line(count_text) }}
-  <ul class="index-rows" data-index-list>
-    {% for r in rows %}{% if r.group %}<li class="index-group"><span class="index-group-name">{{ r.group }}</span><span class="index-group-count">{{ '{:,}'.format(r.count) }}</span></li>
-    {% else %}<li class="index-row"><span class="index-year">{{ r.year }}</span><span class="index-main"><a href="{{ r.href }}">{{ r.title }}</a>{% if r.line %}<span class="index-line">{{ r.line }}</span>{% endif %}</span></li>
-    {% endif %}{% endfor %}
+  {%- call parts.filter_bar('Choose which records to show',
+        search={'label': 'Search the records', 'placeholder': 'Search titles, where held, people'} if show_search else none,
+        pills={'key': 'type', 'label': 'Kind of record', 'options': types, 'all_count': total} if types | length > 1 else none,
+        sizes=[25, 50, 100], size=page_size, count=count_text) %}
+    {%- if show_search %}
+    {{ parts.picker('person', 'Person', 'Any person') }}
+    {{ parts.picker('place', 'Place', 'Any place', 'place') }}
+    {%- endif %}
+    {%- if decades | length > 1 %}
+    {{ parts.dropdown('decade', 'Decade', decades, any='Any decade', icon_name='date') }}
+    {%- endif %}
+    {{ parts.dropdown('sort', 'Order', sorts, icon_name='sort') }}
+  {%- endcall %}
+  <noscript><p class="index-count">{{ count_text }}</p></noscript>
+  <ul class="rrows" data-index-list>
+    {%- for r in rows %}
+    {% if r.group %}{{ parts.list_group(r.group, r.count) }}{% else %}{{ parts.record_row(r) }}{% endif %}
+    {%- endfor %}
   </ul>
+  {{ parts.pager() }}
   {% else %}
-  <ul class="index-rows" data-index-list></ul>
+  <ul class="rrows" data-index-list></ul>
   <p class="empty">No sources are published yet.</p>
   {% endif %}
-  {{ idx.more_link() }}
 </article>
 {% if show_search %}<script src="data/search-data.js"></script>{% endif %}
 <script src="data/sources-data.js"></script>
