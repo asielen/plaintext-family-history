@@ -1854,7 +1854,7 @@
     {
       "path": ".fha/tools/templates/_parts.html",
       "category": "operating",
-      "sha256": "3615f467696a2c6ee38f2b21269833f81504755a81e28bc818b9a663598390aa",
+      "sha256": "8f7203c29c73a20d5c9bf288d6b5c9ebc96512d6d1a22c77836848120fa71b77",
       "spec_version": "2.69",
       "src": "tools/templates/_parts.html"
     },

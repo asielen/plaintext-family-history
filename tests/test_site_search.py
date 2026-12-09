@@ -361,9 +361,13 @@ class PrivacyTests(_Base):
         for p in data['people']:
             self.assertLessEqual(set(p), {'name', 'years', 'href', 't', 'm', 'born', 'line', 'full'})
         for s in data['sources']:
-            # `n` counts the claims the record's own page shows, never one it holds back.
+            # `n` counts the claims the record's own page shows, never one it
+            # holds back, and `x` those of them marked as differing; `dt` is
+            # the date its page shows, `th` its page's own scan made small and
+            # `g` its record tag. None carries what a claim says.
             self.assertLessEqual(set(s), {'title', 'href', 't', 'year', 'type', 'd', 'p', 'l',
-                                          'r', 'n'})
+                                          'r', 'n', 'x', 'dt', 'th', 'g'})
+            self.assertLessEqual(s.get('x', 0), s.get('n', 0))
             page = (self.out / s['href']).read_text(encoding='utf-8')
             self.assertEqual(s.get('n', 0), len(re.findall(r'<td class="claim-mark', page)))
         page = (self.out / 'search.html').read_text(encoding='utf-8')

@@ -15,10 +15,10 @@ Built from a synthetic .cache/index.sqlite the way tests/test_site_search.py
 does. Invented names only.
 """
 
-import json
+import os
 import re
-import subprocess
 import sys
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -148,6 +148,9 @@ class _Built(idx._Indexes):
         img = self.root / rel
         img.parent.mkdir(parents=True, exist_ok=True)
         Image.new('RGB', (900, 600), (90, 90, 90)).save(img)
+        # Settled an hour ago: a file still being edited is never saved.
+        old = time.time() - 3600
+        os.utime(img, (old, old))
         self.conn.execute('INSERT INTO source_files(source_id, path, role, is_primary) VALUES (?,?,?,1)',
                           (sid, rel, None))
 
@@ -181,6 +184,17 @@ class RecordThumbTests(_Built):
         other, _ = self.entry('Breton County marriages')
         self.assertNotIn('th', other)
         self.assertIn('<img class="rrow-tag" src="assets/symbols/', page)
+
+    def test_a_second_build_copies_the_small_picture_without_reading_the_scan(self):
+        self.seed_couple()
+        self.scan()
+        self.build()
+        first = (self.out / self.entry('Margaret Cole birth register')[0]['th']).read_bytes()
+        with unittest.mock.patch.object(site, '_make_derivative', wraps=site._make_derivative) as spy:
+            self.build()
+        self.assertEqual(spy.call_args_list, [])
+        row, _ = self.entry('Margaret Cole birth register')
+        self.assertEqual((self.out / row['th']).read_bytes(), first)
 
     def test_a_withheld_scan_gives_no_small_picture_either(self):
         self.seed_couple()

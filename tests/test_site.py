@@ -2734,6 +2734,18 @@ def _age(path: Path, seconds: int = 3600) -> None:
 
 
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
+def _no_record_row_pictures(test: unittest.TestCase) -> None:
+    """Leave out the Sources list's small copy of each scan (`_record_thumb`),
+    a second picture made from every scan, so a test counting the pictures
+    one scan makes for its own page counts those alone. The small copy goes
+    through the same saved-picture cache; tests/test_site_shared_parts.py
+    holds it to that."""
+    patcher = unittest.mock.patch.object(site._SiteBuilder, '_record_thumb',
+                                         lambda self, sid, page_dir: None)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
 class DerivativeCacheTests(_Base):
     """Rebuilding the site used to re-make every picture from the full-size
     scans - minutes of decoding on a real archive for pictures identical to
@@ -2746,6 +2758,10 @@ class DerivativeCacheTests(_Base):
 
     _make_photos_db = AssetTests._make_photos_db
     _make_photos_fresh = AssetTests._make_photos_fresh
+
+    def setUp(self) -> None:
+        super().setUp()
+        _no_record_row_pictures(self)
 
     def _image(self, rel: str, colour=(120, 90, 60), size=(2000, 1500)) -> Path:
         from PIL import Image
@@ -3909,6 +3925,7 @@ class ParallelPictureTests(_Base):
 
     def setUp(self) -> None:
         super().setUp()
+        _no_record_row_pictures(self)
         _InlineExecutor.submitted = []
 
     def _set_workers(self, value) -> None:
