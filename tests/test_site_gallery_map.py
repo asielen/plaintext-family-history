@@ -40,6 +40,7 @@ MF = site_mod.media_file_name
 THOMAS, LIVIA, E1 = tep.THOMAS, tep.LIVIA, tep.E1
 FAIRVIEW, ELM = 'l-aaaaaaaaaa', 'l-bbbbbbbbbb'
 GALLERY_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-gallery.js'
+POPUP_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-popup.js'
 INDEX_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-index.js'
 HAS_NODE = shutil.which('node') is not None
 MARK = 'PUBLISH: Family Site'
@@ -161,9 +162,11 @@ class GalleryMapTests(unittest.TestCase):
     def test_the_viewer_shows_the_web_picture_and_the_back(self):
         family = _item(self.data, 'g-family')
         self.assertEqual(family['w'], '../media/people/' + MF('photos/family.jpg'))
-        self.assertEqual(family['b'], '../media/people/' + MF('photos/family-back.jpg'))
+        # Each version a button in the pop-up, front first.
+        self.assertEqual([label for label, _ in family['v']], ['Front', 'Back'])
+        self.assertEqual(family['v'][-1][1], '../media/people/' + MF('photos/family-back.jpg'))
         self.assertTrue((self.out / 'media' / 'people' / MF('photos/family-back.jpg')).is_file())
-        self.assertNotIn('b', _item(self.data, 'g-farm'))
+        self.assertNotIn('v', _item(self.data, 'g-farm'))
 
     def test_a_photo_showing_a_living_person_is_on_no_map(self):
         pages = [i['h'] for i in self.data['items']]
@@ -179,7 +182,7 @@ class GalleryScriptTests(unittest.TestCase):
     def run_node(self, body: str) -> object:
         script = ('const g = require(process.argv[1]); const idx = require(process.argv[2]);'
                   f'console.log(JSON.stringify((function () {{ {body} }})()));')
-        r = subprocess.run(['node', '-e', script, str(GALLERY_JS), str(INDEX_JS)],
+        r = subprocess.run(['node', '-e', script, str(GALLERY_JS), str(INDEX_JS), str(POPUP_JS)],
                            capture_output=True, text=True, check=True)
         return json.loads(r.stdout)
 
@@ -204,15 +207,17 @@ class GalleryScriptTests(unittest.TestCase):
 
     def test_the_arrow_keys_move_and_escape_closes(self):
         got = self.run_node(
-            'return [g.viewerKey(0, 3, "ArrowLeft"), g.viewerKey(0, 3, "ArrowRight"),'
-            ' g.viewerKey(2, 3, "ArrowRight"), g.viewerKey(1, 3, "Escape"), g.viewerKey(1, 3, "a")];')
+            'const p = require(process.argv[3]);'
+            'return [p.popupKey(0, 3, "ArrowLeft"), p.popupKey(0, 3, "ArrowRight"),'
+            ' p.popupKey(2, 3, "ArrowRight"), p.popupKey(1, 3, "Escape"), p.popupKey(1, 3, "a")];')
         self.assertEqual(got, [{'at': 0, 'close': False}, {'at': 1, 'close': False},
                                {'at': 2, 'close': False}, {'at': 1, 'close': True}, None])
 
     def test_focus_stays_inside_the_viewer(self):
-        got = self.run_node('return [g.trapFocus(4, 5, false), g.trapFocus(0, 5, true),'
-                            ' g.trapFocus(2, 5, false), g.trapFocus(-1, 5, true),'
-                            ' g.trapFocus(-1, 5, false)];')
+        got = self.run_node('const p = require(process.argv[3]);'
+                            'return [p.trapFocus(4, 5, false), p.trapFocus(0, 5, true),'
+                            ' p.trapFocus(2, 5, false), p.trapFocus(-1, 5, true),'
+                            ' p.trapFocus(-1, 5, false)];')
         self.assertEqual(got, [0, 4, -1, 4, 0])
 
     def test_a_map_of_few_pins_names_every_pin(self):
@@ -221,9 +226,10 @@ class GalleryScriptTests(unittest.TestCase):
         # The gallery's map sets the family map's class, so the names show.
         self.assertIn("classed('map-few'", GALLERY_JS.read_text(encoding='utf-8'))
 
-    def test_the_viewer_ground_is_opaque_on_a_dark_screen(self):
+    def test_the_popup_ground_hides_the_page_on_a_dark_screen(self):
+        # The page under it shows through only dimly, in both themes.
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
-        self.assertRegex(css, r'@media \(prefers-color-scheme: dark\) \{ \.lightbox \{ background: #000; \} \}')
+        self.assertRegex(css, r'\.popup \{[^}]*background: rgb\(0 0 0 / 0\.82\)')
 
     def test_the_keyboard_keeps_working_whatever_has_focus(self):
         # tests/js/viewer_harness.js drives the real viewer over a stand-in DOM.
@@ -245,9 +251,45 @@ class GalleryScriptTests(unittest.TestCase):
         # work, Tab goes back into the viewer, and once it is closed the
         # page has its keys back.
         self.assertEqual(got['clickAt'], 2)
-        self.assertEqual(got['clickTab'], 'Previous')
+        self.assertEqual(got['clickTab'], 'Previous photo')
         self.assertTrue(got['clickClosed'])
         self.assertFalse(got['closedKeyHandled'])
+        # Versions are buttons that switch the picture; the button to the
+        # photo's page carries the gallery, so its Previous and Next follow it.
+        self.assertEqual(got['versionButtons'], [True, True])
+        self.assertEqual(got['backShown'], 1)
+        self.assertEqual(got['pageLink'], 'p0.html#in=album-1')
+        self.assertEqual(got['where'], 'named')
+        self.assertTrue(got['noVersionButtons'])
+
+    def test_the_back_button_closes_the_popup_and_leaves_no_stray_step(self):
+        # On a phone, Back closes the photo instead of leaving the page;
+        # Escape or Close takes the pop-up's step off, so the next Back
+        # leaves the page in one press.
+        r = subprocess.run(['node', str(ROOT / 'tests' / 'js' / 'viewer_harness.js')],
+                           capture_output=True, text=True, check=True)
+        got = json.loads(r.stdout)
+        self.assertEqual(got['historyPushedOnce'], 1)
+        self.assertTrue(got['historyBackCloses'])
+        self.assertEqual(got['historyBackCallsBack'], 0)
+        self.assertTrue(got['historyEscapeClosed'])
+        self.assertEqual(got['historyEscapeBacks'], 1)
+        self.assertEqual(got['historyAfterBacks'], 1)
+        self.assertEqual(got['historyPushedTotal'], 2)
+
+    def test_a_link_followed_from_the_popup_leaves_no_dead_back_step(self):
+        # "See the photo's page", then Back: the reader is on the gallery
+        # again, and one more Back leaves it. A Ctrl-click opens a tab as usual.
+        r = subprocess.run(['node', str(ROOT / 'tests' / 'js' / 'viewer_harness.js')],
+                           capture_output=True, text=True, check=True)
+        got = json.loads(r.stdout)
+        self.assertFalse(got['followCtrlLeft'])
+        self.assertTrue(got['followPrevented'])
+        self.assertTrue(got['followClosed'])
+        self.assertEqual(got['followBacks'], 1)
+        self.assertEqual(got['followAssignedEarly'], 0)
+        self.assertEqual(got['followAssigned'], ['a.html#in=album-1'])
+        self.assertEqual(got['followAssignedOnce'], 1)
 
 
 if __name__ == '__main__':

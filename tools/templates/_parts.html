@@ -112,11 +112,16 @@
 {#- A square button showing one icon. `label` is what it does, for a
     screen reader and as its tooltip. `pressed` (True or False) makes it a
     toggle; `data` adds data- attributes ({'zoom': 'in'}); `tone='dark'`
-    is for a button over a photo. -#}
-{%- macro icon_button(name, label, pressed=none, data=none, tone=none) -%}
-<button type="button" class="ib{% if tone %} ib-{{ tone }}{% endif %}" aria-label="{{ label }}" title="{{ label }}"
+    is for a button over a photo; `hidden` hides it until a script shows
+    it. With `href` it is a link drawn the same way, for a tool that opens
+    a file (the picture at full size), and works without script. -#}
+{%- macro icon_button(name, label, pressed=none, data=none, tone=none, href=none, hidden=false) -%}
+{%- if href %}<a class="ib{% if tone %} ib-{{ tone }}{% endif %}" href="{{ href }}" aria-label="{{ label }}" title="{{ label }}"
+  {%- if data %}{% for k, v in data.items() %} data-{{ k }}="{{ v }}"{% endfor %}{% endif %}{% if hidden %} hidden{% endif %}>{{ icon(name) }}</a>
+{%- else %}<button type="button" class="ib{% if tone %} ib-{{ tone }}{% endif %}" aria-label="{{ label }}" title="{{ label }}"
   {%- if pressed is not none %} aria-pressed="{{ 'true' if pressed else 'false' }}"{% endif %}
-  {%- if data %}{% for k, v in data.items() %} data-{{ k }}="{{ v }}"{% endfor %}{% endif %}>{{ icon(name) }}</button>
+  {%- if data %}{% for k, v in data.items() %} data-{{ k }}="{{ v }}"{% endfor %}{% endif %}{% if hidden %} hidden{% endif %}>{{ icon(name) }}</button>
+{%- endif %}
 {%- endmacro %}
 
 {#- The bar over a list: kind pills, the caller's pickers and drop-downs,
@@ -244,10 +249,17 @@
     face (a portrait or the drawn placeholder) and drawn (true for the
     placeholder). With no `href` the name is plain words and the face a
     small person icon: someone the page names who has no page of their
-    own. `attrs` adds attributes to the row, as for record_row. -#}
+    own. `attrs` adds attributes to the row, as for record_row.
+    A row for a place, an event, an album or a story in a mixed list
+    ("Where this photo appears") gives `charm`, the page charm of its kind,
+    in place of a face. -#}
 {%- macro person_row(p, attrs=none) -%}
 <li class="prow"{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
+  {%- if p.charm %}
+  <span class="prow-face is-charm" aria-hidden="true"><img src="{{ p.charm }}" alt="" width="40" height="40" loading="lazy"></span>
+  {%- else %}
   <span class="prow-face{% if p.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if p.face %}<img src="{{ p.face }}" alt="" width="40" height="40" loading="lazy">{% else %}{{ icon('person') }}{% endif %}</span>
+  {%- endif %}
   <span class="prow-main">{% if p.href %}<a href="{{ p.href }}">{{ p.name }}</a>{% else %}<span class="prow-name">{{ p.name }}</span>{% endif %}{% if p.line %}<small>{{ p.line }}</small>{% endif %}</span>
   <span class="prow-years">{{ p.years }}</span>
 </li>

@@ -533,8 +533,10 @@ class StylesheetTests(unittest.TestCase):
         for cls in ('.tl-mark', '.icon-mark', '.home-curtain'):
             self.assertRegex(dark, re.escape(cls) + r'[^{]*\{ filter: invert\(1\)')
         # A charm keeps its colours, with a thin light edge for its outline.
-        # The record tags and charms in lists and cards are the same drawings.
-        self.assertRegex(dark, r'\.page-symbol, [^{]*\.rrow-tag,[^{]*\.rrow-badge, [^{]*\.pcard-charm \{\s*'
+        # The record tags and charms in lists, cards and person rows (a
+        # photo page's places and albums) are the same drawings.
+        self.assertRegex(dark, r'\.page-symbol, [^{]*\.rrow-tag,[^{]*\.rrow-badge, [^{]*\.pcard-charm,'
+                               r'[^{]*\.prow-face\.is-charm img \{\s*'
                                r'filter: drop-shadow\(0 0 0\.5px var\(--ink-soft\)\) '
                                r'drop-shadow\(0 0 0\.5px var\(--ink-soft\)\); \}')
 
