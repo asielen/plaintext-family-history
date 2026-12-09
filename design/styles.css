@@ -862,7 +862,7 @@ table.date-marks strong { font-variant-numeric: tabular-nums lining-nums; }
 .differ-records { color: var(--ink-soft); font-size: var(--text-sm); }
 .differ-or { align-self: center; color: var(--muted); font-size: var(--text-sm); font-style: italic; }
 .differ-block .note { margin: var(--space-2) 0 0; font-size: var(--text-sm); }
-@media (max-width: 40rem) { .differ-block { margin-left: 0; } }
+@media (max-width: 40rem) { .differ-block { margin-left: 0; } .differ-or { flex: 0 0 100%; text-align: center; } }
 
 /* A family name's page: its facts, each with its small drawing, and beside
    them (under them on a phone) a small map of where the name is found. */
@@ -2504,3 +2504,12 @@ main select:focus { border-bottom-color: var(--ink); }
   .wall-month-block { break-after: page; break-inside: avoid; margin-bottom: 0; }
   .wall-month td { height: 4rem; }
 }
+
+/* People list on paper: the open name flows across pages, the buttons and
+   chevrons (which do nothing on paper) stay off. */
+@media print {
+  .index-actions, .sgroup-chev, .list-more, .fbar { display: none; }
+  .sgroups > li { break-inside: auto; }
+  .sgroup-head { break-after: avoid; }
+}
+@media print { .surname-head.has-map { grid-template-columns: minmax(0, 1fr) 13rem; } }

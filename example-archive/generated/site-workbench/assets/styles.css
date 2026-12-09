@@ -617,7 +617,7 @@ table.date-marks strong { font-variant-numeric: tabular-nums lining-nums; }
 .differ-records { color: var(--ink-soft); font-size: var(--text-sm); }
 .differ-or { align-self: center; color: var(--muted); font-size: var(--text-sm); font-style: italic; }
 .differ-block .note { margin: var(--space-2) 0 0; font-size: var(--text-sm); }
-@media (max-width: 40rem) { .differ-block { margin-left: 0; } }
+@media (max-width: 40rem) { .differ-block { margin-left: 0; } .differ-or { flex: 0 0 100%; text-align: center; } }
 .surname-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4) var(--space-6); align-items: start;
                 margin: var(--space-3) 0 var(--space-4); }
 .surname-head.has-map { grid-template-columns: minmax(0, 1fr) minmax(0, 24rem); }
@@ -1769,3 +1769,9 @@ main select:focus { border-bottom-color: var(--ink); }
   .wall-month-block { break-after: page; break-inside: avoid; margin-bottom: 0; }
   .wall-month td { height: 4rem; }
 }
+@media print {
+  .index-actions, .sgroup-chev, .list-more, .fbar { display: none; }
+  .sgroups > li { break-inside: auto; }
+  .sgroup-head { break-after: avoid; }
+}
+@media print { .surname-head.has-map { grid-template-columns: minmax(0, 1fr) 13rem; } }

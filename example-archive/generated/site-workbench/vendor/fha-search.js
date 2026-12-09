@@ -3,7 +3,7 @@
  * A cousin types a name, a place or a record title in the box at the top of
  * any page and sees suggestions as she types, grouped as People, Places,
  * Records and Events; Enter on the words alone opens the search page with
- * every match. It works from a USB stick with no internet: the words to
+ * every match (that page's list is vendor/fha-results.js). It works from a USB stick with no internet: the words to
  * search are in data/search-data.js (window.FHA_SEARCH: people, places,
  * events) and data/sources-data.js (window.FHA_SOURCES: records), written by
  * fha site from the pages this site already shows. The header box loads
