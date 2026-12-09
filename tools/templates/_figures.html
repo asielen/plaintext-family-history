@@ -2,7 +2,7 @@
     "Period bar"). Both are plain markup, so they need no script and no
     connection, and they print.
 
-    Use:  {% from "_figures.html" import drawn_map, period_bar %}
+    Use:  {% from "_figures.html" import drawn_map, period_bar, period_switch %}
           {{ drawn_map(home_map, 'Where the family lived') }}
           {{ period_bar(periods, 'People by when they were born') }}
 
@@ -77,5 +77,24 @@
     {%- endfor %}
   </ul>
 </nav>
+{%- endif -%}
+{%- endmacro %}
+
+{#- The same bar as a control (People by time): each segment is a link to a
+    complete list of its period for a reader with no script, and the page's
+    script turns it into a button that shows that period on the page,
+    pressed while it is chosen. `all_href` is where "Everyone" goes with no
+    script. Every segment keeps its count (`data-count`), which the script
+    updates as a name is searched. Use with `data-filter="when"`. -#}
+{% macro period_switch(segments, label, all_href, all_count, one='person', many='people') -%}
+{%- if segments -%}
+<div class="period-bar is-switch" role="group" aria-label="{{ label }}" data-filter="when">
+  <ul>
+    <li class="pb-all"><a href="{{ all_href }}" data-value="" data-label="Everyone" aria-label="Everyone, {{ '{:,}'.format(all_count) }} {{ many }}"><span class="pb-count" data-count>{{ '{:,}'.format(all_count) }}</span><span class="pb-label">Everyone</span></a></li>
+    {%- for s in segments %}
+    <li style="flex-grow: {{ s.count }}"><a href="{{ s.href }}" data-value="{{ s.value }}" data-label="{{ s.label }}" aria-label="{{ s.label }}, {{ s.count_text }} {{ one if s.count == 1 else many }}"><span class="pb-count" data-count>{{ s.count_text }}</span><span class="pb-label">{{ s.label }}</span></a></li>
+    {%- endfor %}
+  </ul>
+</div>
 {%- endif -%}
 {%- endmacro %}

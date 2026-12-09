@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "_parts.html" as parts %}
+{% from "_figures.html" import period_switch %}
+{% block title %}People by when they were born - {{ site_title }}{% endblock %}
+{% block content %}
+{#- People by time (TOOLING §12, "Indexes"): one page for everyone the site
+    lists with a known birth year. The period bar is the control; the people
+    of the chosen period are person rows below, from the search file
+    (vendor/fha-index.js). With no script each period is a link to a
+    complete list of its own (born/{start}.html). Nothing counts anyone the
+    site leaves out. -#}
+<article class="index-page index-time" data-index="time" data-years="{{ years }}" data-noun-one="person" data-noun="people"
+         data-empty-text="Nobody here was born then, or has a name like that.">
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}People by when they were born</h1>
+  <p class="index-lede">Everyone on this site with a known birth year, oldest first. Choose a period, or search by name.{% if not linked %} Living people are not listed.{% endif %}</p>
+  {{ period_switch(periods, 'People by when they were born', 'people.html', total) }}
+  {%- if show_search %}
+  {%- call parts.filter_bar('Find a person born in this period',
+        search={'label': 'Find a person by name', 'placeholder': 'Search these people by name', 'short': 'Search by name'},
+        size=50) %}
+    {{ parts.dropdown('sort', 'Order', [{'value': 'old', 'label': 'Oldest first'}, {'value': 'new', 'label': 'Youngest first'}, {'value': 'name', 'label': 'By name'}], icon_name='sort') }}
+  {%- endcall %}
+  <ul class="prows" data-index-list></ul>
+  {{ parts.more(50) }}
+  {%- endif %}
+  <p><a href="people.html">Everyone, by family name</a></p>
+</article>
+{% if show_search %}<script src="data/search-data.js"></script>{% endif %}
+<script src="vendor/fha-index.js"></script>
+{% endblock %}

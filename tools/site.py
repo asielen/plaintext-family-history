@@ -712,6 +712,10 @@ _DERIVATIVE_MAX_PX = 1200
 # derivative is kept light - crisp at portrait size, tiny for the tree thumbnail.
 _PROFILE_MAX_PX = 512
 _FACE_MAX_PX = 128   # a face crop is portrait-sized at most (calendar, trees)
+# The small round face in a list row (`_row_face`): a chosen portrait is cut
+# down to this, so a list of fifty people loads fifty small pictures, not fifty
+# page-sized ones.
+_ROW_FACE_PX = 96
 # The home banner's copy for phones (`_hero_phone_size`). A screen up to
 # `_HERO_PHONE_MAX_CSS` CSS pixels wide takes it (the `<source media>` in
 # index.html), whatever its pixel density, so every phone gets it. The band is
@@ -1258,6 +1262,17 @@ def _drawn_map(places: list[dict], max_pins: int = _DM_MAX_PINS) -> dict:
         out['variants'].append({'key': v['key'], 'w': w, 'h': h, 'land': ''.join(land),
                                 'grid': ''.join(grid), 'pins': drawn_pins})
     return out
+
+
+def _list_years(years: str) -> str:
+    """The search file's short years ("1872-1950", "b. 1898") as a list row
+    writes them ("1872 to 1950", "born 1898"), which is what the script does
+    with `years` when an entry has no `yx`."""
+    if years.startswith('b. '):
+        return 'born ' + years[3:]
+    if years.startswith('d. '):
+        return 'died ' + years[3:]
+    return years.replace('-', ' to ')
 
 
 def _period_bar(periods: list[dict]) -> list[dict]:
@@ -6637,6 +6652,12 @@ def _search_data_js(data: dict, name: str = 'FHA_SEARCH') -> str:
 # page size, the others' rows before "Show 50 more"); vendor/fha-index.js
 # pages by the same number.
 _INDEX_PAGE_SIZE = 50
+# The People list holds this many of its largest family name's people in the
+# page itself; the rest come from the search file, or the name's own page.
+_PEOPLE_OPEN_ROWS = 12
+# A family name's page lists at most this many records, the ones naming most
+# of the family first.
+_SURNAME_RECORDS = 100
 
 
 def _href_id(href: str) -> str:
@@ -6726,7 +6747,7 @@ _SYMBOLS_DIR = Path(__file__).resolve().parent.parent / 'design' / 'symbols'
 # figure in the frame reads as a missing photo, and beside a drawn placeholder
 # as a second likeness. dates.html (how dates are written) has none either.
 _PAGE_SYMBOLS = {
-    'people.html': 'page-person', 'born.html': 'page-person',
+    'people.html': 'page-person', 'born.html': 'page-person', 'by-time.html': 'page-person',
     'family.html': 'page-family',
     'source.html': 'page-source', 'sources.html': 'page-source',
     'place.html': 'page-place', 'places.html': 'page-place',
@@ -6762,6 +6783,7 @@ _CRUMB_PARENTS = {
     'surname.html': [_HOME_CRUMB, ('People', 'people.html')],
     'surnames-moved.html': [_HOME_CRUMB, ('People', 'people.html')],
     'born.html': [_HOME_CRUMB, ('People', 'people.html')],
+    'by-time.html': [_HOME_CRUMB, ('People', 'people.html')],
     'source.html': [_HOME_CRUMB, ('Sources', 'sources.html')],
     'map.html': [_HOME_CRUMB, ('Places', 'places.html')],
     'story.html': [_HOME_CRUMB, ('Stories', 'stories.html')],
@@ -8078,6 +8100,8 @@ class _SiteBuilder:
         # `_search_organizations`'s memo, read by the place pages and the search file.
         self._organizations_cache: list[dict] | None = None
         self._index_entries: dict | None = None   # `_search_entries`, once per build
+        self._entry_pids: dict[str, str] = {}     # a search entry's href -> its p-id
+        self._faces_attached = False              # `_attach_row_faces` has run
         # How many claims each source page shows, for the Sources index's
         # record cards (filled as source pages are built, before the index).
         self._source_claim_counts: dict[str, int] = {}
@@ -8317,6 +8341,8 @@ class _SiteBuilder:
         # lookup + derivative) and reused across their page and every tree node
         # they appear in. Value: the publishable image file, or None.
         self._profile_photo_cache: dict[str, Path | None] = {}
+        self._row_face_cache: dict[str, tuple[Path, bool] | None] = {}
+        self._row_face_origin: dict[str, Path] = {}
         # Each placeholder picture copied into assets/ once (`_placeholder_href`).
         self._placeholder_files: dict[str, Path | None] = {}
         # Who shows a face cut from a group photo, and which photo's source
@@ -18072,6 +18098,31 @@ class _SiteBuilder:
         dest = self._memo(self._placeholder_files, stem, copy)
         return _rel_href(dest, page_dir) if dest else None
 
+    def _row_face(self, pid: str, page_dir: Path) -> tuple[str, bool]:
+        """The small round face for a person in a list (`_person_row`, the
+        search file): (the picture's address from `page_dir`, True when it is
+        the drawn stand-in). The portrait their page shows, cut down to
+        `_ROW_FACE_PX` once per build and cached as a photo's tile is (a face
+        cut from a group photo is small already); else the drawn picture
+        their page shows. Whoever has no portrait of their own on the
+        shared site (a withheld person) gets the stand-in for a sex not
+        recorded, as their page does. ('', True) when the tools' drawings
+        are missing."""
+        def pick() -> tuple[Path, bool] | None:
+            big = self._profile_photo_file(pid)
+            if big is None:
+                return None
+            origin = self._row_face_origin.get(pid)
+            if origin is not None:
+                small = self.media_dir / 'faces-row' / f'{normalize_id(pid)}.jpg'
+                if self._derive(origin, small, max_px=_ROW_FACE_PX):
+                    return small, False
+            return big, False
+        found = self._memo(self._row_face_cache, pid, pick)
+        if found is not None:
+            return self._asset_href(found[0], page_dir), False
+        return self._placeholder_href(pid, page_dir) or '', True
+
     def _resolve_asset_path(self, ref: str) -> Path | None:
         """Best-effort resolve a human-written photo reference to a file on disk:
         a path under a configured root, an archive-relative path, or a bare
@@ -18610,6 +18661,7 @@ class _SiteBuilder:
         dest = self._media_dest(ref, 'profiles')
         if self._derive(resolved, dest, max_px=_PROFILE_MAX_PX):
             self._warn_if_published_photo_went_unchecked()
+            self._row_face_origin[pid] = resolved
             return dest
         self.messages.append(
             f'WARNING: could not build a web image for profile_photo {ref} ({fmt_id_display(pid)}); skipped.')
@@ -19818,7 +19870,8 @@ class _SiteBuilder:
         never ranked: which one the person page leads with is that page's
         business, and its note says so.
 
-        Returns [{'person_html', 'facts': [{'label', 'note_href',
+        Returns [{'person_html', 'name', 'row' (the person's row in a list,
+        `_person_row`), 'facts': [{'label', 'note_href',
         'note_text', 'versions': [{'label', 'records_html'}]}]}], people by
         name. Worked out once per build, before any page is written
         (`generate`), since the menu on every page asks whether it is empty."""
@@ -19863,6 +19916,7 @@ class _SiteBuilder:
             if facts:
                 people.append(((fold_accents(name).lower(), pid), {
                     'person_html': self._markup(self._person_link(pid, page_dir)),
+                    'name': name, 'row': self._person_row(pid, page_dir),
                     # "Tell me what you know" about this person, by email.
                     'contribute_href': (contribution_mailto(self.contact_email, name, pid)
                                         if self.contact_email and not self.linked else None),
@@ -23149,19 +23203,35 @@ class _SiteBuilder:
         return periods
 
     def build_birth_period_pages(self) -> None:
-        """Write `born/{start}.html` for each half century someone the site
-        lists was born in (the home page's "By time"): everyone born then,
-        oldest first, each linking their page. A complete list on its own,
-        so it works with JavaScript off and prints. `_reset_targets` clears
-        the folder, so a period left empty loses its page."""
-        for period in self._birth_periods():
+        """`people-by-time.html` and `born/{start}.html` (the home page's
+        "By time"). The first is the one page for people by when they were
+        born: the period bar across the top as its control, everyone born in
+        the chosen period below in person rows, searched and sorted in the
+        browser over `data/search-data.js`, the choice kept in the address
+        (`#when=1850`). Each `born/{start}.html` is the same period as a
+        complete list in the page, for a reader with no script and for
+        paper; with script it forwards to the one page, so the home page's
+        old addresses still land on the right period. `_reset_targets`
+        clears the folder, so a period left empty loses its page."""
+        periods = self._birth_periods()
+        if not periods:
+            return
+        works = self.show_search
+        for period in periods:
             self._page_label = period['file']
-            rows = [{'years': e['years'], 'name': e.get('full') or e['name'],
-                     'href': f'../{e["href"]}', 'line': e.get('line') or ''}
-                    for e in period['people']]
+            rows = [r for r in (self._person_row(_href_id(e['href']), self.out_dir.joinpath('born'))
+                                for e in period['people']) if r]
             self._write_page(self.out_dir / period['file'], 'born.html', {
                 'root_prefix': '..', 'label': period['label'], 'people': rows,
+                'start': period['start'], 'forward': works,
                 'linked': self.linked, 'nav_current': 'people'})
+        self._page_label = 'people-by-time.html'
+        segments = _period_bar([{'label': p['label'], 'href': p['file'], 'count': len(p['people']),
+                                 'value': str(p['start'])} for p in periods])
+        self._write_page(self.out_dir / 'people-by-time.html', 'by-time.html', {
+            'root_prefix': '.', 'linked': self.linked, 'show_search': works,
+            'periods': segments, 'years': _BIRTH_PERIOD_YEARS,
+            'total': sum(len(p['people']) for p in periods), 'nav_current': 'people'})
 
     def _charts_page_built(self) -> bool:
         """Does this build write charts.html? When the charts have anyone
@@ -23707,6 +23777,7 @@ class _SiteBuilder:
                                            'label': f'married {spouse["name"]}'}
             return [found[k] for k in sorted(found, key=lambda k: (found[k]['label'].lower(), k))]
 
+        surname_of = {pid: g['slug'] for g in self._surname_groups() for pid in g['pids']}
         people = []
         for pid in sorted(self.person_pages):
             row = self.person_meta[pid]
@@ -23734,6 +23805,21 @@ class _SiteBuilder:
             line = self._distinguishing_line(pid)
             if line:
                 entry['line'] = line
+            # What a row in the People list and the search page shows beside
+            # the name: the years as exact as known (only when they say more
+            # than `years` does), the small round face (a portrait, else a
+            # position in `faces`, the drawn pictures) and the family name's
+            # page, so a group opens in place. The same things a person row
+            # on any other page shows (`_person_row`).
+            exact = self._exact_years(pid)
+            if exact != _list_years(years):
+                entry['yx'] = exact
+            # The face itself is cut and copied only when the search file is
+            # written (`_attach_row_faces`), so counting pages writes nothing.
+            self._entry_pids[entry['href']] = pid
+            slug = surname_of.get(pid)
+            if slug:
+                entry['s'] = slug
             people.append(entry)
 
         alt_names: dict[str, list[str]] = {}
@@ -23864,6 +23950,34 @@ class _SiteBuilder:
                 f'WARNING: could not write {path.name} ({e}), so {lost}. '
                 'Close any program using that file and run `fha site` again.')
 
+    def _attach_row_faces(self, entries: dict) -> dict:
+        """Give each person in the search file the small round face a list
+        row shows: `f` (1 when it is the portrait cut down for rows, else its
+        address) or `x` (a position in the top-level `faces`, the drawn
+        pictures). Done when the file is written, not when the entries are
+        first made, because it cuts and copies picture files and counting the
+        site's pages must write nothing. Safe to call twice."""
+        if self._faces_attached:
+            return entries
+        self._faces_attached = True
+        drawn_faces: list[str] = []
+        for entry in entries['people']:
+            pid = self._entry_pids.get(entry['href'])
+            if pid is None:
+                continue
+            face, drawn = self._row_face(pid, self.out_dir)
+            if face and not drawn:
+                # A portrait cut down for rows is named for the person, so
+                # the file's address is not repeated in the list.
+                entry['f'] = 1 if face == f'media/faces-row/{normalize_id(pid)}.jpg' else face
+            elif face:
+                if face not in drawn_faces:
+                    drawn_faces.append(face)
+                entry['x'] = drawn_faces.index(face)
+        if drawn_faces:
+            entries['faces'] = drawn_faces
+        return entries
+
     def build_search_page(self) -> None:
         """Write `data/search-data.js` (the people, places and events the
         box can find) and `search.html` (the results page every page's box
@@ -23873,12 +23987,19 @@ class _SiteBuilder:
         turning search off, or a person becoming private, never leaves a
         stale copy behind."""
         self._page_label = 'search.html'
-        entries = self._search_entries()
+        entries = self._attach_row_faces(self._search_entries())
         data = {'v': 1, 'fold': _search_fold_table(),
                 **{k: v for k, v in entries.items() if k != 'sources'}}
         self._write_data_js('search-data.js', 'FHA_SEARCH', data, 'the search box finds nothing')
+        kinds = [('people', 'People', entries['people']), ('places', 'Places', entries['places']),
+                 ('sources', 'Records', entries['sources']), ('events', 'Events', entries.get('events')),
+                 ('organizations', 'Organizations', entries.get('organizations'))]
+        charms = {name: self._symbol_href(stem, self.out_dir) for name, stem in (
+            ('place', 'page-place'), ('event', 'page-event'), ('organization', 'page-source'))}
         self._write_page(self.out_dir / 'search.html', 'search.html',
-                         {'root_prefix': '.', 'linked': self.linked})
+                         {'root_prefix': '.', 'linked': self.linked,
+                          'kinds': [{'value': k, 'label': label, 'count': 0} for k, label, found in kinds if found],
+                          'charms': {k: v for k, v in charms.items() if v}, 'nav_current': ''})
 
     # - the index pages (TOOLING §12, "Indexes") -
 
@@ -23993,46 +24114,70 @@ class _SiteBuilder:
 
     def build_people_index(self) -> None:
         """`people.html`, the way in to the people on the site (TOOLING §12,
-        "Indexes"). Nobody is listed until the visitor types a name in its
-        box (searched in the browser over `data/search-data.js`, 50 at a
-        time) or opens a family name: an A to Z row, then every family name
-        with a page and how many people the site shows under it, each
-        linking its surname page. With JavaScript off the family names are
-        plain links. A shared build says once that living people are not
-        listed, and no number anywhere counts who was left out."""
+        "Indexes"): a search box over every name (in the browser, over
+        `data/search-data.js`), then every family name with a page, each a
+        row that opens in place to show its people (the largest open to
+        start). The page itself holds only the family names, the largest
+        one's first rows and the people who are on no family name's page, so
+        it stays small however many people the site holds; the other names'
+        people come from the search file when a row is opened. With
+        JavaScript off every family name is a link to its own page, which
+        lists everyone under it. A shared build says once that living people
+        are not listed, and no number anywhere counts who was left out."""
         self._page_label = 'people.html'
         entries = self._search_entries()['people']
+        by_pid = {_href_id(e['href']): e for e in entries}
         groups = sorted(self._surname_groups(),
                         key=lambda g: (fold_accents(g['display']).lower(), g['slug']))
+
+        def in_birth_order(pids: list[str]) -> list[str]:
+            have = [pid for pid in pids if pid in by_pid]
+            return sorted(have, key=lambda pid: (
+                int(by_pid[pid]['born']) if by_pid[pid].get('born') else 9999,
+                by_pid[pid]['name'].lower(), by_pid[pid]['href']))
+
+        def rows_for(pids: list[str]) -> list[dict]:
+            return [r for r in (self._person_row(pid, self.out_dir) for pid in pids) if r]
+
         by_letter: dict[str, list[dict]] = {}
-        for g in groups:
+        sized = [g for g in groups if any(pid in by_pid for pid in g['pids'])]
+        biggest = max(sized, key=lambda g: (len([p for p in g['pids'] if p in by_pid]), g['slug']),
+                      default=None)
+        for g in sized:
             first = fold_accents(g['display'])[:1].upper()
             letter = first if 'A' <= first <= 'Z' else '#'
+            shown = in_birth_order(g['pids'])
+            is_open = g is biggest
             by_letter.setdefault(letter, []).append({
-                'display': g['display'], 'count': len(g['pids']),
-                'href': f'surnames/{g["slug"]}.html'})
+                'display': g['display'], 'slug': g['slug'], 'count': len(shown),
+                'href': f'surnames/{g["slug"]}.html', 'open': is_open,
+                'rows': rows_for(shown[:_PEOPLE_OPEN_ROWS]) if is_open else [],
+                'more': max(0, len(shown) - _PEOPLE_OPEN_ROWS) if is_open else 0})
         alphabet = [chr(c) for c in range(ord('A'), ord('Z') + 1)] + (['#'] if '#' in by_letter else [])
         letters = [{'letter': ch, 'key': 'other' if ch == '#' else ch.lower(),
                     'present': ch in by_letter} for ch in alphabet]
-        def row(e: dict) -> dict:
-            return {'name': e.get('full') or e['name'], 'href': e['href'], 'years': e['years']}
 
         # With no family-name pages (switched off, or no surnames) the page
         # lists everyone, so nobody is out of reach with JavaScript off.
-        # Otherwise the people on no surname page (one name only, "Cher",
-        # or a family name kept private) get a short list of their own.
+        # Otherwise the people on no family name's page (one name only,
+        # "Cher", or a family name kept private) are a last group of their
+        # own, in the page for a reader with no script.
         everyone, no_surname = [], []
         if not groups:
-            everyone = [row(e) for e in entries]
+            everyone = rows_for(in_birth_order([_href_id(e['href']) for e in entries]))
         else:
             on_a_page = {pid for g in groups for pid in g['pids']}
-            no_surname = [row(e) for e in entries if _href_id(e['href']) not in on_a_page]
+            none = [_href_id(e['href']) for e in entries if _href_id(e['href']) not in on_a_page]
+            no_surname = rows_for(in_birth_order(none))
         self._write_page(self.out_dir / 'people.html', 'people.html', {
             'root_prefix': '.', 'linked': self.linked, 'show_search': self.show_search,
             'count': len(entries), 'letters': letters,
             'groups': [{'letter': ch, 'key': next(x['key'] for x in letters if x['letter'] == ch),
                         'names': by_letter[ch]} for ch in alphabet if ch in by_letter],
-            'everyone': everyone, 'no_surname': no_surname, 'nav_current': 'people'})
+            'everyone': everyone, 'no_surname': no_surname,
+            'charts_href': 'charts.html' if self._charts_page_built() else '',
+            'has_by_time': bool(self._birth_periods()),
+            'nav_current': 'people'})
 
     def build_sources_index(self) -> None:
         """`sources.html` and `data/sources-data.js` (TOOLING §12,
@@ -24154,6 +24299,17 @@ class _SiteBuilder:
             'thumb': self._record_thumb(sid, page_dir) or '',
             'tag': self._record_tag_href(sid, page_dir) or ''}
 
+    def _exact_years(self, pid: str) -> str:
+        """A person's years as exact as the records know them, as the row of
+        a list writes them: "1872 to 1950", "abt. 1840 to 1903", "born 1898",
+        "died 1911", or ''."""
+        vitals = self._vitals_cached(pid)
+        born, died = (_humanize_edtf(v) if v else ''
+                      for v in (str(vitals.get(k) or '').strip() for k in ('birth', 'death')))
+        if born and died:
+            return f'{born} to {died}'
+        return f'born {born}' if born else f'died {died}' if died else ''
+
     def _person_row(self, pid: str, page_dir: Path) -> dict | None:
         """One person as a person row (`person_row` in _parts.html,
         `personRow` in vendor/fha-index.js): href, name, years, line (how
@@ -24169,21 +24325,11 @@ class _SiteBuilder:
             return None
         shown = self._shown_row(meta)
         name = shown['name'] or fmt_id_display(pid)
-        vitals = self._vitals_cached(pid)
-        born, died = (_humanize_edtf(v) if v else ''
-                      for v in (str(vitals.get(k) or '').strip() for k in ('birth', 'death')))
-        if born and died:
-            plain = re.fullmatch(r'\d{4}', born) and re.fullmatch(r'\d{4}', died)
-            years = f'{born}-{died}' if plain else f'{born} to {died}'
-        else:
-            years = f'born {born}' if born else f'died {died}' if died else ''
-        face = self._profile_photo_href(pid, page_dir)
-        drawn = face is None
-        if drawn:
-            face = self._placeholder_href(pid, page_dir)
+        years = self._exact_years(pid)
+        face, drawn = self._row_face(pid, page_dir)
         return {'href': _rel_href(self.persons_dir / _page_filename(shown['id']), page_dir),
                 'name': self._maiden_form(pid, name), 'years': years,
-                'line': self._distinguishing_line(pid), 'face': face or '', 'drawn': drawn}
+                'line': self._distinguishing_line(pid), 'face': face, 'drawn': drawn}
 
     def build_events_index(self) -> None:
         """`events.html` (TOOLING §12, "Indexes"): every event the shared
@@ -24999,10 +25145,13 @@ class _SiteBuilder:
         return ''
 
     def _surname_records(self, pids: list[str], page_dir: Path) -> tuple[list[dict], int]:
-        """The records that mention the group's people: published sources
-        cited by an accepted claim the site may show, grouped by kind, the
-        ones naming most of the family first. At most 30; the second number
-        is how many more there were."""
+        """The records that mention the group's people, as record rows
+        (`_record_row`): published sources cited by an accepted claim the
+        site may show, the ones naming most of the family first. At most
+        `_SURNAME_RECORDS`; the second number is how many more there were.
+        Each row's `people` names the group's people on it (up to three),
+        `rank` is its place in that order and `year` its year, for the
+        filter bar's order."""
         counts: dict[str, set[str]] = {}
         for pid in pids:
             for r in self.conn.execute(
@@ -25019,14 +25168,18 @@ class _SiteBuilder:
                 counts.setdefault(sid, set()).add(pid)
         ranked = sorted(counts, key=lambda sid: (-len(counts[sid]),
                                                  (self.source_meta[sid]['title'] or '').lower(), sid))
-        shown, extra = ranked[:30], max(0, len(ranked) - 30)
-        by_type: dict[str, list[str]] = {}
-        for sid in shown:
-            label = str(self.source_meta[sid]['source_type'] or 'other').replace('-', ' ')
-            by_type.setdefault(label.capitalize(), []).append(sid)
-        rows = [{'label': label, 'entries': [self._markup(self._source_link(sid, page_dir))
-                                           for sid in by_type[label]]}
-                for label in sorted(by_type)]
+        shown, extra = ranked[:_SURNAME_RECORDS], max(0, len(ranked) - _SURNAME_RECORDS)
+        rows = []
+        for rank, sid in enumerate(shown):
+            row = self._record_row(sid, page_dir)
+            names = [self._shown_row(self.person_meta[pid])['name'] or fmt_id_display(pid)
+                     for pid in sorted(counts[sid])]
+            row['people'] = (', '.join(names[:3])
+                             + (f' and {len(names) - 3} more' if len(names) > 3 else ''))
+            row['rank'] = rank
+            year = _search_year(self.source_meta[sid]['date_edtf'])
+            row['year'] = year
+            rows.append(row)
         return rows, extra
 
     def _surname_note(self, slug: str, page_dir: Path):
@@ -25081,35 +25234,48 @@ class _SiteBuilder:
             last = max(died) if died else (max(born) if born else '')
             rows = []
             for pid in pids:
+                row = self._person_row(pid, page_dir)
+                if row is None:
+                    continue
                 b = _search_year(vitals[pid].get('birth'))
-                d = _search_year(vitals[pid].get('death'))
-                # The years as the person's own page heads them ("b. abt. 1840").
-                years = _chart_lifespan(vitals[pid], ' to ')
                 name = self.person_meta[pid]['name'] or fmt_id_display(pid)
-                full = self._maiden_form(pid, name)
-                if full != name and pid in self.person_pages:
-                    href = html.escape(_rel_href(self.persons_dir / _page_filename(pid), page_dir),
-                                       quote=True)
-                    link = f'<a href="{href}">{_escape(full)}</a>'
-                else:
-                    link = self._person_link(pid, page_dir)
-                kin = self._kin_words(pid)
-                rows.append({'sort': (b or '9999', name.lower(), pid), 'years': years,
-                             'html': self._markup(link),
-                             'kin': self._distinguishing_line(pid) if kin else '',
-                             'place': self._surname_birthplace(pid)})
+                rows.append({**row, 'sort': (b or '9999', name.lower(), pid), 'born': b,
+                             'text': f'{row["name"]} {row["line"]}'})
             rows.sort(key=lambda r: r['sort'])
-            places = [{'html': self._markup(self.render_token(fmt_id_display(lid), page_dir)),
-                       'count': n} for lid, n in self._surname_places(pids)]
+            ties = self._group_place_ties(pids)
+            ranked_places = sorted(ties, key=lambda lid: (-len(ties[lid][0]),
+                                                          (self.place_names.get(lid) or '').lower(), lid))
             # "Most often" says nothing when no place has more than one.
-            if all(pl['count'] == 1 for pl in places):
-                places = []
+            many = any(len(ties[lid][0]) > 1 for lid in ranked_places)
+            places = [{'html': self._markup(self.render_token(fmt_id_display(lid), page_dir)),
+                       'count': len(ties[lid][0])} for lid in ranked_places[:5]] if many else []
+            where = None
+            if many:
+                pins = []
+                for lid in ranked_places:
+                    coords = self._place_coords(lid)
+                    pins.append({'name': self.place_names.get(lid) or fmt_id_display(lid),
+                                 'href': _rel_href(self.places_dir / _page_filename(lid), page_dir),
+                                 'count': len(ties[lid][0]),
+                                 'lat': coords[0] if coords else None,
+                                 'lon': coords[1] if coords else None})
+                where = _drawn_map(pins, max_pins=_HOME_MAP_PINS)
+                if not where['variants']:
+                    where = None
+                else:
+                    where['left_out'] = where['more'] = 0   # a small map, with no footnote
             records, more_records = self._surname_records(pids, page_dir)
+            kinds: dict[str, int] = {}
+            for r in records:
+                kinds[r['kind']] = kinds.get(r['kind'], 0) + 1
             self._write_page(page_dir / f'{grp["slug"]}.html', 'surname.html', {
                 'root_prefix': '..', 'linked': self.linked, 'display': grp['display'],
-                'also': grp['also'], 'count': len(pids), 'first': first, 'last': last,
-                'places': places, 'prose': self._surname_note(grp['slug'], page_dir),
-                'people': rows, 'records': records, 'more_records': more_records})
+                'also': grp['also'], 'count': len(rows), 'first': first, 'last': last,
+                'places': places, 'where': where, 'prose': self._surname_note(grp['slug'], page_dir),
+                'people': rows, 'records': records, 'more_records': more_records,
+                'kinds': [{'value': k, 'label': k, 'count': n}
+                          for k, n in sorted(kinds.items(), key=lambda kv: (-kv[1], kv[0]))],
+                'nav_current': 'people'})
         # The old list of family names lived here; a bookmark to it now
         # lands on the People page, which lists them.
         self._write_page(page_dir / 'index.html', 'surnames-moved.html', {'root_prefix': '..'})
@@ -25151,6 +25317,7 @@ class _SiteBuilder:
                 # charts.html when there is a home person, and one page per
                 # half century of births.
                 + (1 if self._charts_page_built() else 0) + len(self._birth_periods())
+                + (1 if self._birth_periods() else 0)
                 # related.html when the Charts page has its data file.
                 + (1 if self._related_page_built() else 0)
                 # one page per written story, and stories.html
@@ -25779,7 +25946,7 @@ class _SiteBuilder:
                 # The family chart the home page links, and the pages of
                 # people born in each half century: cleared so a home person
                 # unset, or a period left empty, loses its page.
-                self.out_dir / 'charts.html', self.born_dir,
+                self.out_dir / 'charts.html', self.born_dir, self.out_dir / 'people-by-time.html',
                 # The relationship page: cleared so a site left with nobody
                 # to chart loses it.
                 self.out_dir / 'related.html',

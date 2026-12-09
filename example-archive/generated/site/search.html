@@ -39,21 +39,38 @@
 
 <main id="main" tabindex="-1">
 <nav class="crumbs" aria-label="Where this is"><a href="index.html">Home</a></nav>
-
-<article class="search-page">
+<article class="index-page search-page" data-index="search" data-noun-one="result" data-noun="results"
+         data-empty-text="Nothing on this site matches that. Try fewer letters, or just the family name." data-charm-place="assets/symbols/page-place.svg" data-charm-event="assets/symbols/page-event.svg" data-charm-organization="assets/symbols/page-source.svg">
   <h1 class="has-symbol"><img class="page-symbol" src="assets/symbols/page-search.svg" width="37" height="42" alt="" aria-hidden="true">Search</h1>
-  <p class="note">Type a name, a place, a record title or an event such as a wedding. Old records spell names many ways, so a search for Kowalski also finds Kowalsky, and a woman can be found by her married name.</p>
-  <form class="search-form" role="search" onsubmit="return false">
-    <label for="search-q">Search for</label>
-    <input id="search-q" type="search" autocomplete="off" autofocus>
-  </form>
-  <div id="search-results" class="search-results" aria-live="polite"></div>
+  <p class="index-lede">Type a name, a place, a record title or an event such as a wedding. Old records spell names many ways, so a search for Kowalski also finds Kowalsky, and a woman can be found by her married name.</p>
+  <div class="fbar" role="group" aria-label="Search this site" data-fbar data-index-tools hidden data-page-size="50">
+  <div class="fbar-main">
+    <div class="fbar-more" id="fbar-more"><div class="fbar-pills" role="group" aria-label="Kind of result" data-filter="kind"><button type="button" class="pill" data-value="" data-label="All" aria-pressed="false">All <span class="pill-n" data-count>0</span></button><button type="button" class="pill" data-value="people" data-label="People" aria-pressed="false">People <span class="pill-n" data-count>0</span></button><button type="button" class="pill" data-value="places" data-label="Places" aria-pressed="false">Places <span class="pill-n" data-count>0</span></button><button type="button" class="pill" data-value="sources" data-label="Records" aria-pressed="false">Records <span class="pill-n" data-count>0</span></button><button type="button" class="pill" data-value="events" data-label="Events" aria-pressed="false">Events <span class="pill-n" data-count>0</span></button><button type="button" class="pill" data-value="organizations" data-label="Organizations" aria-pressed="false">Organizations <span class="pill-n" data-count>0</span></button>
+</div>
+      <button type="button" class="ctl fbar-done" data-fbar-done>Show the list</button>
+    </div>
+    <div class="fbar-find"><span class="ctl ctl-search"><svg class="icon icon-research" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8.5A5 5 0 1 1 3.5 8.5A5 5 0 1 1 13.5 8.5ZM12.2 12.2L16.5 16.5"/></svg><label for="index-q" class="visually-hidden">Search for</label><input id="index-q" type="search" data-index-q placeholder="Search names, places, records and events" data-short-placeholder="Search this site" autocomplete="off"></span>
+      <button type="button" class="ctl fbar-toggle" aria-expanded="false" aria-controls="fbar-more" data-fbar-toggle><svg class="icon icon-filter" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4H17L11.5 10.5V16L8.5 14.5V10.5Z"/></svg>Filters<span class="fbar-set" data-fbar-set></span></button>
+    </div>
+  </div>
+  <div class="fbar-foot">
+    <span class="fbar-count" data-index-count aria-live="polite"></span>
+    <button type="button" class="ctl fbar-clear" data-index-clear hidden><svg class="icon icon-close" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 15M15 5L5 15"/></svg>Clear filters</button>
+  </div>
+</div>
+  <p class="search-near" data-search-near hidden></p>
+  <ul class="prows search-rows" data-index-list></ul>
+  <button type="button" class="ctl list-more" data-index-more data-step="50" hidden>Show 50 more</button>
   <p id="search-missing" class="empty" hidden>This copy of the site is missing its list of names, so search cannot work here. Everyone on this site is listed by family name on the <a href="people.html">People page</a>. To fix search, whoever shared the site can copy the whole site folder again.</p>
   <noscript><p class="empty">Search needs JavaScript, which this browser has turned off. Everyone on this site is listed by family name on the <a href="people.html">People page</a>.</p></noscript>
   <p class="note">Living relatives are not listed on this shared copy of the site.</p>
+  <div hidden data-kind-icons><span data-kind="person"><svg class="icon icon-person" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17"/></svg></span><span data-kind="place"><svg class="icon icon-place" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17.5C10 17.5 15 12.5 15 8A5 5 0 0 0 5 8C5 12.5 10 17.5 10 17.5ZM11.5 8A1.5 1.5 0 1 1 8.5 8A1.5 1.5 0 1 1 11.5 8Z"/></svg></span><span data-kind="event"><svg class="icon icon-event" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L11.8 7.6L16.5 7.8L12.8 10.8L14.1 15.5L10 12.8L5.9 15.5L7.2 10.8L3.5 7.8L8.2 7.6Z"/></svg></span><span data-kind="source"><svg class="icon icon-source" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5H12L15 5.5V17.5H5ZM12 2.5V5.5H15M7.5 9H12.5M7.5 12H12.5M7.5 15H10.5"/></svg></span>
+  </div>
 </article>
 <script src="data/search-data.js"></script>
 <script src="data/sources-data.js"></script>
+<script src="vendor/fha-index.js"></script>
+<script src="vendor/fha-results.js"></script>
 
 <div class="print-foot">
   <p class="print-only">Printed from The Hartley Family Archive.</p>
