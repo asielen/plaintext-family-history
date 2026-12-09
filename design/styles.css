@@ -1893,49 +1893,49 @@ main select:focus { border-bottom-color: var(--ink); }
    Unit DM. Kept in one block so it merges cleanly; docs/DESIGN.md has the
    "how to use". */
 
-/* Drawn map: an inline SVG made at build time. Three layouts are in the markup
-   (.dm-sm, .dm-md, .dm-lg for a narrow, middling and wide box) so the words keep their
+/* Drawn map: an inline SVG made at build time. Two layouts are in the markup
+   (.dm-sm for a box under 25rem, .dm-lg above it) so the words keep their
    size; the box decides which shows. Colours are tokens, so dark mode and
    print follow. */
-.drawn-map { margin: var(--space-2) 0 var(--space-3); max-width: 45rem; }
+.drawn-map { margin: var(--space-2) 0 var(--space-3); max-width: 36rem; }
 .dm-box { container-type: inline-size; }
 .dm-svg { display: block; width: 100%; height: auto; border: var(--border); border-radius: var(--radius-md);
           font-family: var(--font-sans); overflow: hidden; }
-.dm-md, .dm-lg { display: none; }
-@container (min-width: 25rem) { .dm-sm { display: none; } .dm-md { display: block; } }
-@container (min-width: 35rem) { .dm-md { display: none; } .dm-lg { display: block; } }
+.dm-lg { display: none; }
+@container (min-width: 25rem) { .dm-sm { display: none; } .dm-lg { display: block; } }
 .dm-ground { fill: var(--surface); }
 .dm-land { fill: var(--surface-sunken); stroke: var(--rule-strong); stroke-width: 0.6; stroke-linejoin: round; }
 .dm-grid { fill: none; stroke: var(--rule); stroke-width: 0.6; opacity: 0.7; }
-.dm-hit { fill: transparent; }
+.dm-svg a { cursor: pointer; text-decoration: none; outline: none; }
+.dm-svg .h { fill: transparent; }
 .dm-dot { fill: var(--accent); fill-opacity: 0.88; stroke: var(--paper); stroke-width: 1.5; }
-.dm-pin { cursor: pointer; text-decoration: none; outline: none; }
-.dm-label { fill: var(--ink); font-size: 12px; font-weight: 700; paint-order: stroke; stroke: var(--surface);
-            stroke-width: 3px; stroke-linejoin: round; }
-.dm-lg .dm-label { font-size: 13px; }
-.dm-n { fill: var(--muted); font-weight: 400; }
-.dm-pin:hover .dm-dot { fill: var(--link-hover); fill-opacity: 1; }
-.dm-pin:hover .dm-label { text-decoration: underline; }
-.dm-pin:focus-visible .dm-dot { stroke: var(--focus-ring); stroke-width: 3; }
-.dm-pin:focus-visible .dm-label { text-decoration: underline; }
+.dm-svg text { fill: var(--ink); font-size: 12px; font-weight: 700; paint-order: stroke; stroke: var(--surface);
+               stroke-width: 3px; stroke-linejoin: round; }
+.dm-svg tspan { fill: var(--muted); font-weight: 400; }
+.dm-svg a:hover .dm-dot { fill: var(--link-hover); fill-opacity: 1; }
+.dm-svg a:hover text, .dm-svg a:focus-visible text { text-decoration: underline; }
+.dm-svg a:focus-visible .dm-dot { stroke: var(--focus-ring); stroke-width: 3; }
 .dm-note { margin: var(--space-1) 0 0; font-size: var(--text-xs); color: var(--muted); font-style: italic; }
 @media print { .dm-svg { break-inside: avoid; print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 
-/* Period bar: one segment per period, as wide as its share of people. A
-   segment never gets narrower than its floor, and when they cannot all fit
-   on one line the bar wraps rather than hiding any. */
-.period-bar ul { display: flex; flex-wrap: wrap; gap: 2px; list-style: none; margin: var(--space-2) 0 var(--space-3);
+/* Period bar: one segment per period, joined with shared borders (the
+   mock-up's .seg), each as wide as its share of the people (flex-grow is
+   the share, flex-basis 0). A segment never gets narrower than its
+   min-width; it takes only what it needs and the rest still divide the bar
+   by share. When they cannot all fit on one line the bar wraps rather than
+   hiding any. */
+.period-bar ul { display: flex; flex-wrap: wrap; list-style: none; margin: var(--space-2) 1px var(--space-3) 0;
                  padding: 0; }
-.period-bar li { flex: 1 1 0; min-width: 3rem; }
+.period-bar li { flex: 1 1 0; min-width: 3rem; margin: 0 -1px -1px 0; }
 .period-bar a { display: flex; flex-direction: column; justify-content: center; gap: 0.1rem; height: 100%;
                 min-height: 3.25rem; padding: var(--space-2) var(--space-1); box-sizing: border-box;
-                background: var(--surface); border: 1px solid var(--rule-strong); border-radius: var(--radius-sm);
-                color: var(--ink); text-decoration: none; }
+                background: var(--surface); border: 1px solid var(--rule-strong);
+                color: var(--ink); text-decoration: none; position: relative; }
 .pb-count { font-size: var(--text-base); font-weight: 700; font-variant-numeric: tabular-nums lining-nums; line-height: 1.1; }
 .pb-label { font-size: var(--text-xs); color: var(--ink-soft); line-height: 1.2; }
-.period-bar a:hover { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.period-bar a:hover { background: var(--ink); border-color: var(--ink); color: var(--paper); z-index: 1; }
 .period-bar a:hover .pb-label { color: var(--paper); }
-.period-bar a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.period-bar a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -3px; z-index: 1; }
 @media print { .period-bar a { background: none; } .period-bar a:hover { color: var(--ink); } }
 /* ===== end of figures ===== */
 

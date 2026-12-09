@@ -14,10 +14,14 @@
     is built. Each pin is a link to the place, named for a screen reader as
     "Fairview, 9 people". Two layouts are written, a narrow and a wide one, so
     the words stay readable at any width; the style sheet shows the one that
-    fits. `one`/`many` are the words for what the count counts. A place with no
-    coordinates is not drawn: the map says how many were left out. -#}
-{% macro drawn_map(m, label, one='person', many='people') -%}
-{%- if m and m.variants -%}
+    fits. `one`/`many` are the words for what the count counts. The note
+    under the map counts what it leaves out: places with no coordinates and
+    places beyond the page's pin limit. With nothing to draw, `fallback` (a
+    list of {name, href, count}) is shown as a short named list instead, so
+    the block is never blank. -#}
+{% macro drawn_map(m, label, one='person', many='people', fallback=none) -%}
+{%- if m -%}
+{%- if m.variants %}
 <figure class="drawn-map">
   <div class="dm-box">
   {%- for v in m.variants %}
@@ -26,35 +30,50 @@
     {%- if v.land %}<path class="dm-land" d="{{ v.land }}"/>{% endif %}
     {%- if v.grid %}<path class="dm-grid" d="{{ v.grid }}"/>{% endif %}
     {%- for pin in v.pins %}
-    <a class="dm-pin" href="{{ pin.href }}" aria-label="{{ pin.name }}, {{ pin.count }} {{ one if pin.count == 1 else many }}">
-      <title>{{ pin.name }}, {{ pin.count }} {{ one if pin.count == 1 else many }}</title>
-      <circle class="dm-hit" cx="{{ pin.x }}" cy="{{ pin.y }}" r="{{ pin.tap }}"/>
+    <a href="{{ pin.href }}" aria-label="{{ pin.name }}, {{ pin.count_text }} {{ one if pin.count == 1 else many }}">
+      {%- if pin.tap > pin.r %}<circle class="h" cx="{{ pin.x }}" cy="{{ pin.y }}" r="{{ pin.tap }}"/>{% endif %}
       <circle class="dm-dot" cx="{{ pin.x }}" cy="{{ pin.y }}" r="{{ pin.r }}"/>
-      {%- if pin.label %}
-      <text class="dm-label" x="{{ pin.label.x }}" y="{{ pin.label.y }}" text-anchor="{{ pin.label.anchor }}">{{ pin.label.text }} <tspan class="dm-n">{{ pin.count }}</tspan></text>
-      {%- endif %}
+      {%- if pin.label %}<text x="{{ pin.label.x }}" y="{{ pin.label.y }}"{% if pin.label.anchor != 'start' %} text-anchor="{{ pin.label.anchor }}"{% endif %}>{{ pin.label.text }} <tspan>{{ pin.count_text }}</tspan></text>
+      {%- else %}<title>{{ pin.name }}, {{ pin.count_text }} {{ one if pin.count == 1 else many }}</title>{% endif %}
     </a>
     {%- endfor %}
   </svg>
   {%- endfor %}
   </div>
-  {%- if m.left_out %}
-  <figcaption class="dm-note">{{ m.left_out }} {{ 'place is' if m.left_out == 1 else 'places are' }} not on the map.</figcaption>
-  {%- endif %}
+  {{ dm_note(m) }}
 </figure>
+{%- elif fallback %}
+<ul class="leaders">
+  {%- for pl in fallback %}
+  <li><a class="nm" href="{{ pl.href }}">{{ pl.name }}</a><span class="dots"></span><span class="ct">{{ '{:,}'.format(pl.count) }} {{ one if pl.count == 1 else many }}</span></li>
+  {%- endfor %}
+</ul>
+{{ dm_note(m) }}
+{%- else %}
+{{ dm_note(m) }}
+{%- endif -%}
+{%- endif -%}
+{%- endmacro %}
+
+{%- macro dm_note(m) -%}
+{%- if m.left_out or m.more %}
+<p class="dm-note">
+  {%- if m.left_out %}{{ '{:,}'.format(m.left_out) }} {{ 'place is' if m.left_out == 1 else 'places are' }} not on the map.{% endif %}
+  {%- if m.left_out and m.more %} {% endif %}
+  {%- if m.more %}{{ '{:,}'.format(m.more) }} more {{ 'place is' if m.more == 1 else 'places are' }} not shown.{% endif %}</p>
 {%- endif -%}
 {%- endmacro %}
 
 {#- A joined bar with one segment per period, each as wide as its share of
-    people (never narrower than the bar's floor, so a small one can still be
-    read and pressed), each a link showing the count and the period.
+    people (with a small readable minimum from the style sheet, so a small one
+    can still be read and pressed, taking only what it needs from the rest), each a link showing the count and the period.
     `segments` is the list `_period_bar()` returns. -#}
 {% macro period_bar(segments, label, one='person', many='people') -%}
 {%- if segments -%}
 <nav class="period-bar" aria-label="{{ label }}">
   <ul>
     {%- for s in segments %}
-    <li style="flex-grow: {{ s.share }}"><a href="{{ s.href }}" aria-label="{{ s.label }}, {{ s.count }} {{ one if s.count == 1 else many }}"><span class="pb-count">{{ s.count }}</span><span class="pb-label">{{ s.label }}</span></a></li>
+    <li style="flex-grow: {{ s.share }}"><a href="{{ s.href }}" aria-label="{{ s.label }}, {{ s.count_text }} {{ one if s.count == 1 else many }}"><span class="pb-count">{{ s.count_text }}</span><span class="pb-label">{{ s.label }}</span></a></li>
     {%- endfor %}
   </ul>
 </nav>

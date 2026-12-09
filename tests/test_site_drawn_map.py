@@ -104,6 +104,65 @@ class DrawnMapTests(unittest.TestCase):
         self.assertEqual(site._drawn_map(pins), site._drawn_map(list(reversed(pins))))
 
 
+    def test_a_name_that_does_not_fit_gets_no_label_never_a_wrong_one(self):
+        pins = [_pin('New York', 40.71, -74.00, 14), _pin('Newark', 40.73, -74.17, 4),
+                _pin('Brooklyn', 40.65, -73.95, 6), _pin('Jersey City', 40.72, -74.05, 3),
+                _pin('Hoboken', 40.74, -74.03, 2), _pin('Town 24', 40.70, -74.01, 27),
+                _pin('Yonkers', 40.93, -73.90, 1), _pin('Queens', 40.73, -73.79, 5)]
+        names = {p['name'] for p in pins}
+        for v in site._drawn_map(pins)['variants']:
+            for p in v['pins']:
+                if p['label']:
+                    self.assertEqual(p['label']['text'], p['name'])
+                    self.assertIn(p['label']['text'], names)
+
+    def test_a_family_in_one_county_is_spread_and_separable(self):
+        import random
+        rnd = random.Random(7)
+        pins = [_pin(f'Town {i}', 39.0 + rnd.uniform(-0.18, 0.18), -95.0 + rnd.uniform(-0.2, 0.2), 1 + i)
+                for i in range(20)]
+        for v in site._drawn_map(pins)['variants']:
+            xs = [p['x'] for p in v['pins']]
+            ys = [p['y'] for p in v['pins']]
+            self.assertGreater(max(xs) - min(xs), v['w'] * 0.45)
+            self.assertGreater(max(ys) - min(ys), v['h'] * 0.35)
+
+    def test_two_places_five_kilometres_apart_are_two_pins_with_names(self):
+        m = site._drawn_map([_pin('Fairview', 39.560, -95.120, 9), _pin('Easton', 39.515, -95.120, 4)])
+        for v in m['variants']:
+            a, b = v['pins']
+            self.assertGreater(((a['x'] - b['x']) ** 2 + (a['y'] - b['y']) ** 2) ** 0.5, a['r'] + b['r'] + 4)
+            self.assertTrue(a['label'] and b['label'])
+
+    def test_max_pins_keeps_the_biggest_counts_the_rest_and_stays_small(self):
+        import random
+        rnd = random.Random(3)
+        pins = [dict(_pin(f'Place {i}', 39 + rnd.uniform(-2, 2), -95 + rnd.uniform(-2, 2), 1 + (i * 7) % 40),
+                     href=f'places/l-{i:010d}.html') for i in range(60)]
+        m = site._drawn_map(pins, max_pins=12)
+        self.assertEqual((m['drawn'], m['more'], m['left_out']), (12, 48, 0))
+        kept = sorted(p['count'] for p in m['variants'][0]['pins'])
+        self.assertEqual(kept, sorted(sorted((p['count'] for p in pins), reverse=True)[:12]))
+        html = str(_figures().drawn_map(m, 'Places'))
+        self.assertLess(len(html.encode('utf-8')), 8000)
+        self.assertIn('48 more places are not shown.', html)
+        self.assertEqual(site._drawn_map(pins)['more'], 0)
+
+    def test_nothing_to_draw_falls_back_to_the_named_list_and_still_counts(self):
+        m = site._drawn_map([_pin('Nowhere', None, None, 4), _pin('Ghost', None, None, 1)])
+        fallback = [{'name': 'Nowhere', 'href': 'places/n.html', 'count': 4}]
+        html = str(_figures().drawn_map(m, 'Places', fallback=fallback))
+        self.assertIn('href="places/n.html"', html)
+        self.assertIn('Nowhere', html)
+        self.assertIn('2 places are not on the map.', html)
+        self.assertNotIn('<svg', html)
+
+    def test_counts_carry_the_thousands_separator(self):
+        m = site._drawn_map([_pin('Fairview', 39.56, -95.12, 1234)])
+        self.assertIn('aria-label="Fairview, 1,234 people"', str(_figures().drawn_map(m, 'x')))
+        self.assertIn('1,234', m['variants'][0]['pins'][0]['count_text'])
+
+
 class PeriodBarTests(unittest.TestCase):
 
     def _periods(self, *counts):
@@ -115,11 +174,27 @@ class PeriodBarTests(unittest.TestCase):
         self.assertEqual([s['share'] for s in segs], [20.0, 30.0, 50.0])
         self.assertEqual([s['count'] for s in segs], [20, 30, 50])
 
-    def test_a_small_period_is_widened_and_the_total_stays_whole(self):
-        segs = site._period_bar(self._periods(1, 120, 210, 2), min_share=0.11)
-        self.assertGreaterEqual(min(s['share'] for s in segs), 10.9)
-        self.assertAlmostEqual(sum(s['share'] for s in segs), 100, delta=0.5)
-        self.assertGreater(segs[2]['share'], segs[1]['share'])   # still sized by people
+    def test_width_follows_the_count_however_many_periods(self):
+        # No floor in the numbers: a small period's readable minimum is the
+        # style sheet's min-width, so every width still means something.
+        for counts in ((3, 20), (1, 120, 210, 2), tuple([5] * 9 + [50]), tuple(range(1, 13))):
+            segs = site._period_bar(self._periods(*counts))
+            self.assertAlmostEqual(sum(s['share'] for s in segs), 100, delta=0.6)
+            for seg, n in zip(segs, counts):
+                self.assertAlmostEqual(seg['share'], 100 * n / sum(counts), delta=0.06)
+        segs = site._period_bar(self._periods(3, 20))
+        self.assertGreater(segs[1]['share'], 5 * segs[0]['share'])
+
+    def test_counts_carry_the_thousands_separator(self):
+        segs = site._period_bar(self._periods(1234, 5))
+        self.assertEqual(segs[0]['count_text'], '1,234')
+        html = str(_figures().period_bar(segs, 'x'))
+        self.assertIn('aria-label="1700 to 1749, 1,234 people"', html)
+
+    def test_the_bar_is_joined_not_gapped(self):
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        rule = re.search(r'\.period-bar ul \{([^}]*)\}', css).group(1)
+        self.assertNotIn('gap', rule)
 
     def test_an_empty_period_is_left_out(self):
         self.assertEqual(len(site._period_bar(self._periods(0, 5))), 1)
@@ -168,7 +243,7 @@ class HomeMapRulesTests(_Built):
             self.assertNotIn(private, fig)
         # Nor the place's own position: the house and farm are drawn nowhere.
         self.assertNotIn('Hidden Lane', home)
-        self.assertEqual(len(re.findall(r'<a class="dm-pin"', fig)), 3)   # Fairview, in 3 layouts
+        self.assertEqual(len(re.findall(r'<a href=', fig)), 2)   # Fairview, in 2 layouts
 
     def test_the_owners_preview_keeps_every_place_as_its_other_lists_do(self):
         fig = _map_of(self.linked['index.html'])

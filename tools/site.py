@@ -926,6 +926,7 @@ _FEATURED_OPENING_WORDS = 45
 _HOME_FAMILY_LINES = 4
 _HOME_LINE_PLACES = 4
 _HOME_PLACES = 6
+_HOME_MAP_PINS = 12      # the home map draws the places with the most people
 _BIRTH_PERIOD_YEARS = 50
 _HOME_STORIES = 3
 
@@ -938,16 +939,17 @@ _HOME_STORIES = 3
 # of links), so they need no script and no connection.
 
 _DM_MAX_PINS = 60
-# The map is laid out three times, for a narrow, a middling and a wide box,
-# because the words on it must stay readable at 300px and at 900px and an SVG
-# scales its words with its picture. The template shows the one that fits.
+# The map is laid out twice, for a narrow and a wide box, because the words
+# on it must stay readable from 300px up and an SVG scales its words with its
+# picture. The template shows the one that fits (and the figure stops at
+# 36rem, so the wide layout is never blown up past 1.2 times).
 _DM_VARIANTS = (
     {'key': 'sm', 'w': 320, 'font': 12, 'r_min': 4.5, 'r_max': 11.0, 'tap': 12.0},
-    {'key': 'md', 'w': 480, 'font': 12, 'r_min': 5.0, 'r_max': 13.0, 'tap': 12.0},
-    {'key': 'lg', 'w': 640, 'font': 13, 'r_min': 5.5, 'r_max': 15.0, 'tap': 12.0},
+    {'key': 'lg', 'w': 480, 'font': 12, 'r_min': 5.0, 'r_max': 13.0, 'tap': 12.0},
 )
-# The least a map covers, in degrees of latitude (a town or two on one screen).
-_DM_MIN_SPAN = 3.0
+# The least a map covers, in degrees of latitude: about 40 km, so a family in
+# one county is spread across the picture, not bunched in its middle.
+_DM_MIN_SPAN = 0.4
 # The land outline is the world at 1:110m, too coarse to draw a state with, so
 # it is drawn only when the map covers at least this many degrees across.
 _DM_LAND_MIN_SPAN = 24.0
@@ -1101,13 +1103,13 @@ def _dm_num(v: float) -> str:
 
 def _dm_nice_step(span: float) -> float:
     """A graticule step in degrees that gives about four lines across."""
-    for step in (0.5, 1, 2, 5, 10, 15, 30, 45):
+    for step in (0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 45):
         if span / step <= 6:
             return step
     return 90
 
 
-def _drawn_map(places: list[dict]) -> dict:
+def _drawn_map(places: list[dict], max_pins: int = _DM_MAX_PINS) -> dict:
     """A small map made at build time, for `drawn_map()` in
     templates/_figures.html. `places` is [{'name', 'href', 'count', 'lat',
     'lon'}]; the caller has already applied the site's rules for which
@@ -1122,8 +1124,12 @@ def _drawn_map(places: list[dict]) -> dict:
     on the side that is free (a label that fits nowhere is left off; the pin
     keeps its name for a screen reader and a tooltip).
 
-    Returns {'variants': [...], 'drawn': n, 'left_out': n, 'span': degrees};
-    `variants` is [] when nothing can be drawn."""
+    `max_pins` keeps the places with the most people and counts the rest in
+    `more`, so a long list stays light in the page; the caller says where
+    the others are ("All 60 places").
+
+    Returns {'variants': [...], 'drawn': n, 'more': n, 'left_out': n,
+    'span': degrees}; `variants` is [] when nothing can be drawn."""
     usable, left_out = [], 0
     for p in places:
         lat, lon = p.get('lat'), p.get('lon')
@@ -1132,12 +1138,13 @@ def _drawn_map(places: list[dict]) -> dict:
             usable.append(p)
         else:
             left_out += 1
-    out = {'variants': [], 'drawn': 0, 'left_out': left_out, 'span': 0.0}
+    out = {'variants': [], 'drawn': 0, 'more': 0, 'left_out': left_out, 'span': 0.0}
     if not usable:
         return out
     usable.sort(key=lambda p: (-int(p.get('count') or 0), str(p.get('name') or '').lower(),
                                str(p.get('href') or '')))
-    usable = usable[:_DM_MAX_PINS]
+    out['more'] = max(0, len(usable) - max_pins)
+    usable = usable[:max_pins]
     lats = [p['lat'] for p in usable]
     lons = [p['lon'] for p in usable]
     mid_lat = (min(lats) + max(lats)) / 2
@@ -1210,11 +1217,12 @@ def _drawn_map(places: list[dict]) -> dict:
             p = q['p']
             name = str(p.get('name') or '')
             label = None
-            for text in (name if len(name) <= _DM_LABEL_CHARS else name[:_DM_LABEL_CHARS - 1] + '…',
-                         name.split(',')[0].split(' ')[0][:9]):
+            # The whole name, or a long one cut with an ellipsis; never a
+            # different name. No free side: no label (the pin keeps its name).
+            for text in (name if len(name) <= _DM_LABEL_CHARS else name[:_DM_LABEL_CHARS - 1] + '…',):
                 if not text:
                     continue
-                tw = (len(text) + 1 + len(str(q['n']))) * cw + 3     # the name, a space, the count
+                tw = (len(text) + 1 + len(f"{q['n']:,}")) * cw + 3     # the name, a space, the count
                 gap = q['r'] + 3
                 for side in ('right', 'left', 'above', 'below'):
                     if side == 'right':
@@ -1240,6 +1248,7 @@ def _drawn_map(places: list[dict]) -> dict:
                 'x': round(q['x'], 1), 'y': round(q['y'], 1), 'r': round(q['r'], 1),
                 'tap': round(max(q['r'], v['tap']), 1), 'name': name, 'count': n,
                 'href': p.get('href') or '',
+                'count_text': f'{n:,}',
                 'label': ({'text': label['text'], 'x': round(label['x'], 1),
                            'y': round(label['y'], 1), 'anchor': label['anchor']}
                           if label else None)})
@@ -1250,36 +1259,18 @@ def _drawn_map(places: list[dict]) -> dict:
     return out
 
 
-def _period_bar(periods: list[dict], min_share: float = 0.11) -> list[dict]:
+def _period_bar(periods: list[dict]) -> list[dict]:
     """The segments of a bar of periods, for `period_bar()` in
     templates/_figures.html. `periods` is [{'label', 'href', 'count'}] in
-    the order to show. Each segment is as wide as its share of the people,
-    but never narrower than `min_share` of the bar, so a small period can
-    still be read and pressed; what a small one gains, the large ones give
-    up in proportion to their size. Returns the same dicts with 'share', a
-    percentage with one decimal, which sums to 100. A period with no people
-    is left out."""
+    the order to show. Each segment's `share` is its percentage of the
+    people (one decimal), so its width means something; the readable minimum
+    that keeps a small period pressable is the style sheet's `min-width`,
+    which takes only what it needs from the rest. A period with no people is
+    left out. `count_text` is the count with its thousands separator."""
     rows = [p for p in periods if int(p.get('count') or 0) > 0]
-    if not rows:
-        return []
     total = sum(int(p['count']) for p in rows)
-    floor = min(min_share, 1.0 / len(rows))
-    share = [int(p['count']) / total for p in rows]
-    for _ in range(len(rows)):          # raise the small ones, trim the big
-        small = [i for i, s in enumerate(share) if s < floor]
-        if not small:
-            break
-        need = sum(floor - share[i] for i in small)
-        big = [i for i, s in enumerate(share) if s > floor]
-        room = sum(share[i] - floor for i in big)
-        if room <= 0:
-            break
-        take = min(1.0, need / room)
-        for i in small:
-            share[i] = floor
-        for i in big:
-            share[i] -= (share[i] - floor) * take
-    return [dict(p, share=round(s * 100, 1)) for p, s in zip(rows, share)]
+    return [dict(p, share=round(int(p['count']) * 100 / total, 1), count_text=f"{int(p['count']):,}")
+            for p in rows]
 
 
 # Server-side hop SAFETY NET for each curated person's descendant-explorer
@@ -22270,7 +22261,7 @@ class _SiteBuilder:
             pins.append({'name': pl['name'], 'href': pl['href'], 'count': pl['count'],
                          'lat': coords[0] if coords else None,
                          'lon': coords[1] if coords else None})
-        return _drawn_map(pins)
+        return _drawn_map(pins, max_pins=_HOME_MAP_PINS)
 
     def _home_places_ranked(self) -> list[dict]:
         """Every place with a page where the records put people the site

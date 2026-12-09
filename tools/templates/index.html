@@ -102,7 +102,7 @@
     <div class="home-ways">
       <div class="home-way">
         <h3>By place</h3>
-        {{ drawn_map(home_map, 'Places where the family lived, by how many people') }}
+        {{ drawn_map(home_map, 'Places where the family lived, by how many people', fallback=home_places) }}
         <p><a href="places.html">All {{ '{:,}'.format(place_count) }} {{ 'place' if place_count == 1 else 'places' }} &rarr;</a>{% if has_map %} &middot; <a href="map.html">The family's places on a map</a>{% endif %}</p>
       </div>
       {% if periods %}
