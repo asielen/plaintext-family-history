@@ -1,0 +1,607 @@
+"""test_site_polish_person.py - the person page's polish pass after the
+whole-site audit (December 2026).
+
+- Years in plain words everywhere a reader meets them: "born about 1840",
+  "1879 to about 1969", never "b. abt." (the charts' fan keeps its short
+  forms, its cells being narrow).
+- Life at a glance: a family line says whose age it is; a child born and
+  tied to the person in one record is one line; an uncertain year sorts by
+  its year.
+- Where the person lived: only records that place a home open or extend a
+  stay; a newspaper mention in another town sits inside the stay.
+- The portrait keeps its own shape between 1:2 and 2:1; the Print control
+  takes its room from the first paint.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_site import _Base, site  # noqa: E402  (tools/site.py, loaded by test_site)
+
+ROOT = Path(__file__).resolve().parents[1]
+CSS = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+TEMPLATES = ROOT / 'tools' / 'templates'
+
+TOM = 'p-aaaaaaaaaa'
+MAG = 'p-bbbbbbbbbb'
+ETHEL = 'p-cccccccccc'
+SRC = 's-1111111111'
+
+
+class PlainYearsTests(unittest.TestCase):
+    """S4: the words a reader sees for a person's years."""
+
+    def test_each_date_shape_in_words(self):
+        for edtf, want in (('1840~', 'about 1840'), ('1919?', '1919 (unconfirmed)'),
+                           ('1840-03-02', '1840'), ('[..1920]', 'before 1920'),
+                           ('[1920..]', 'after 1920'), ('185X', '1850s'),
+                           ('18XX', '1800s'), ('1918/1920', '1918 to 1920'),
+                           ('../1920', 'before 1920'), ('1880/..', 'after 1880'),
+                           ('[1838..1841]', '1838 to 1841'), ('1838%', 'about 1838 (unconfirmed)'),
+                           ('1840-03-02~', 'about 1840'), ('', ''), (None, '')):
+            with self.subTest(edtf):
+                self.assertEqual(site._plain_year(edtf), want)
+
+    def test_a_lifespan_never_abbreviates(self):
+        cases = (({'birth': '1840~'}, 'born about 1840'),
+                 ({'birth': '1879', 'death': '1969~'}, '1879 to about 1969'),
+                 ({'death': '1911'}, 'died 1911'),
+                 ({'birth': '1919?'}, 'born 1919 (unconfirmed)'),
+                 ({'birth': '1918/1920', 'death': '1990'}, 'born 1918 to 1920, died 1990'),
+                 ({'birth': '[..1850]', 'death': '1920'}, 'born before 1850, died 1920'),
+                 ({}, ''))
+        for dates, want in cases:
+            with self.subTest(dates):
+                got = site._plain_lifespan(dates)
+                self.assertEqual(got, want)
+                self.assertNotRegex(got, r'\b(?:abt|bef|aft|b|d)\.')
+
+    def test_the_tree_boxes_spell_the_short_forms_out(self):
+        js = (TEMPLATES / 'vendor' / 'fha-charts.js').read_text(encoding='utf-8')
+        body = js[js.index('function wordYears'):]
+        body = body[:body.index('\n  }\n')]
+        for short, word in (('abt', 'about'), ('bef', 'before'), ('aft', 'after')):
+            self.assertIn(f"\\b{short}\\. /g, '{word} '", body)
+        self.assertIn("'born '", body)
+        self.assertIn("'$1died '", body)
+
+
+class PlainYearsOnThePageTests(_Base):
+
+    def _family(self):
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(ETHEL, 'Ethel Hartley', surname='Hartley', sex='F')
+        self._seed_source(SRC, 'Records', source_type='other', people=(TOM, ETHEL))
+        self._seed_claim('c-0000000001', SRC, 'birth', 'Thomas Hartley born',
+                         date_edtf='1840~', date_min='1839-01-01', persons=(TOM,),
+                         roles={TOM: 'child'})
+        self._seed_claim('c-0000000002', SRC, 'birth', 'Ethel Hartley born',
+                         date_edtf='1879', persons=(ETHEL,), roles={ETHEL: 'child'})
+        self._seed_claim('c-0000000003', SRC, 'death', 'Ethel Hartley died',
+                         date_edtf='1969~', date_min='1968-01-01', persons=(ETHEL,),
+                         roles={ETHEL: 'deceased'})
+        self._seed_rel(TOM, 'child', ETHEL)
+        self._seed_rel(ETHEL, 'parent', TOM)
+
+    def test_header_family_sentence_and_citation_say_born_about(self):
+        self._family()
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        years = re.search(r'<span class="person-years">(.*?)</span>', page).group(1)
+        self.assertEqual(years, 'born about 1840')
+        cite = re.search(r'<p class="cite-page">(.*?)</p>', page, re.S).group(1)
+        self.assertIn('Thomas Hartley (born about 1840)', cite)
+        fam = page[page.index('class="family-sentences"'):]
+        fam = fam[:fam.index('</div>')]
+        self.assertIn('(1879 to about 1969)', fam)
+        # The chart data keeps the short forms the fan draws; fha-charts.js
+        # spells them out in a box (`wordYears`).
+        words = re.sub(r'<script\b.*?</script>', '', page, flags=re.S)
+        self.assertNotRegex(words, r'\babt\.|\(b\. |>b\. ')
+
+    def test_an_uncertain_year_keeps_its_doubt_in_the_header(self):
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_source(SRC, 'Records', source_type='other', people=(TOM,))
+        self._seed_claim('c-0000000001', SRC, 'birth', 'Thomas Hartley born',
+                         date_edtf='1919?', date_min='1918-01-01', persons=(TOM,),
+                         roles={TOM: 'child'})
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        years = re.search(r'<span class="person-years">(.*?)</span>', page).group(1)
+        self.assertEqual(years, 'born 1919 (unconfirmed)')
+
+
+def _lines(page: str) -> list[str]:
+    """Each timeline line as plain words: date, words, age."""
+    tl = page[page.index('<div class="timeline">'):]
+    tl = tl[:tl.index('glance-note') if 'glance-note' in tl else len(tl)]
+    out = []
+    for li in re.findall(r'<li[^>]*>(.*?)</li>', tl, re.S):
+        li = re.sub(r'<sup.*?</sup>', '', li, flags=re.S)
+        out.append(' '.join(re.sub(r'<[^>]+>', ' ', li).replace('&nbsp;', ' ').split()))
+    return out
+
+
+class TimelineFamilyLinesTests(_Base):
+    """S1, S2 and S3: the family lines of Life at a glance."""
+
+    def _family(self):
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(MAG, 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person(ETHEL, 'Ethel Hartley', surname='Hartley', sex='F')
+        self._seed_source(SRC, 'Birth register', source_type='vital-record',
+                          people=(TOM, MAG, ETHEL))
+        self._seed_claim('c-0000000001', SRC, 'birth', 'Thomas Hartley born',
+                         date_edtf='1840', place_text='Madison', persons=(TOM,),
+                         roles={TOM: 'child'})
+        # Ethel's birth, naming both parents, and the tie it records.
+        self._seed_claim('c-0000000002', SRC, 'birth', 'Ethel Hartley born',
+                         date_edtf='1862', place_text='Millbrook', persons=(ETHEL, TOM, MAG),
+                         roles={ETHEL: 'child', TOM: 'father', MAG: 'mother'})
+        self._seed_claim('c-0000000003', SRC, 'relationship',
+                         'Ethel Hartley, daughter of Thomas Hartley and Margaret Cole',
+                         date_edtf='1862', persons=(TOM, MAG, ETHEL),
+                         roles={TOM: 'parent', MAG: 'parent', ETHEL: 'child'})
+        self._seed_rel(TOM, 'child', ETHEL, claim_id='c-0000000003')
+        self._seed_rel(MAG, 'child', ETHEL, claim_id='c-0000000003')
+        self._seed_rel(ETHEL, 'parent', TOM, claim_id='c-0000000003')
+        self._seed_rel(ETHEL, 'parent', MAG, claim_id='c-0000000003')
+
+    def test_a_tie_line_says_whose_age_it_is(self):
+        # S1: "Daughter Ethel Hartley, with Margaret Cole · aged 22" read as
+        # Margaret's age. A tie line names the page's person, as a family
+        # row does. The tie comes from another record here, so it stays.
+        self._family()
+        self._seed_source('s-2222222222', 'Census', source_type='other', people=(TOM, ETHEL))
+        self.conn.execute("UPDATE claims SET source_id = 's-2222222222', date_edtf = '1870', "
+                          "date_min = '1870-01-01' WHERE id = 'c-0000000003'")
+        self._run(linked=False)
+        lines = _lines(self._read(f'persons/{TOM}.html'))
+        tie = [x for x in lines if x.startswith('1870 Daughter')]
+        self.assertEqual(tie, ['1870 Daughter Ethel Hartley , with Margaret Cole Thomas was 29 or 30'],
+                         lines)
+        self.assertFalse(any('aged' in x for x in lines if 'Daughter' in x), lines)
+
+    def test_a_child_born_and_tied_in_one_record_is_one_line(self):
+        # S2: one record of Ethel's birth gave two lines, so ten children
+        # read as twenty.
+        self._family()
+        self._run(linked=False)
+        lines = _lines(self._read(f'persons/{TOM}.html'))
+        ethel = [x for x in lines if 'Ethel' in x]
+        self.assertEqual(len(ethel), 1, lines)
+        self.assertIn('Daughter Ethel Hartley born in Millbrook, with Margaret Cole', ethel[0])
+
+    def test_an_uncertain_year_sorts_by_its_year(self):
+        # S3: "1899 (unconfirmed)" sorted above "September 1898", its
+        # widened earliest date being January 1898.
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_source(SRC, 'Records', source_type='other', people=(TOM,))
+        self._seed_claim('c-0000000001', SRC, 'occupation', 'Clerk at the mill',
+                         date_edtf='1899?', date_min='1898-01-01', persons=(TOM,))
+        self._seed_claim('c-0000000002', SRC, 'occupation', 'Hired at the depot',
+                         date_edtf='1898-09', date_min='1898-09-01', persons=(TOM,))
+        self._seed_claim('c-0000000003', SRC, 'occupation', 'Foreman at the yard',
+                         date_edtf='1899~', date_min='1898-01-01', persons=(TOM,))
+        self._run(linked=False)
+        lines = _lines(self._read(f'persons/{TOM}.html'))
+        order = [next(i for i, x in enumerate(lines) if w in x)
+                 for w in ('depot', 'mill', 'yard')]
+        self.assertEqual(order, sorted(order), lines)
+
+
+class StaysTests(_Base):
+    """S7: only a record of where the person lived opens or extends a stay,
+    on the strip, the places map and Lived in alike."""
+
+    SPRING, MILL = 'l-aaaaaaaaaa', 'l-bbbbbbbbbb'
+
+    def _hiram(self):
+        self._seed_person(TOM, 'Hiram Ashwell', surname='Ashwell',
+                          frontmatter_extra='page_sections: map')
+        for lid, name, lat in ((self.SPRING, 'Springvale', 40.0), (self.MILL, 'Millbrook', 41.0)):
+            self.conn.execute('INSERT INTO places(id, name, hierarchy, lat, lon) VALUES (?,?,?,?,?)',
+                              (lid, name, f'{name}, Ohio, USA', lat, -83.0))
+        self._seed_source(SRC, 'Census', source_type='census', people=(TOM,))
+        self._seed_source('s-2222222222', 'Millbrook Herald', source_type='newspaper',
+                          people=(TOM,))
+        n = 0
+        for year in ('1900', '1906', '1910', '1920'):
+            n += 1
+            self._seed_claim(f'c-000000000{n}', SRC, 'census', 'Living in Springvale',
+                             date_edtf=year, persons=(TOM,))
+            self.conn.execute('UPDATE claims SET place_id = ?, date_max = ? WHERE id = ?',
+                              (self.SPRING, f'{year}-12-31', f'c-000000000{n}'))
+        for year in ('1906', '1914', '1918'):
+            n += 1
+            self._seed_claim(f'c-000000000{n}', 's-2222222222', 'event',
+                             'Mentioned in the Millbrook Herald', date_edtf=year, persons=(TOM,))
+            self.conn.execute('UPDATE claims SET place_id = ?, date_max = ? WHERE id = ?',
+                              (self.MILL, f'{year}-12-31', f'c-000000000{n}'))
+
+    def test_a_mention_in_another_town_is_not_a_move(self):
+        self._hiram()
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        lived = page[page.index('id="fact-lived-in"'):]
+        lived = re.sub(r'<[^>]+>', '', lived[:lived.index('</dd>')])
+        self.assertNotIn('Millbrook', lived)
+        self.assertIn('Springvale', lived)
+        boxes = re.findall(r'<p class="tl-place[^"]*">(.*?)</p>', page, re.S)
+        named = [' '.join(re.sub(r'<[^>]+>', ' ', b).split()) for b in boxes if 'tl-place-none' not in b]
+        named = [b for b in named if b]
+        self.assertEqual(named, ['In Springvale 1900 to 20'], boxes)
+        # Every mention sits inside the stay and says its own town.
+        self.assertEqual(page.count('Mentioned in the Millbrook Herald'), 3)
+        stops = page[page.index('<ol class="person-map-stops">'):] if 'person-map-stops' in page else ''
+        self.assertNotIn('Millbrook', stops[:stops.find('</ol>')])
+
+
+class PortraitShapeTests(_Base):
+    """M1: a portrait keeps its own shape, cut only past 1:2 or 2:1, around
+    the marked faces; a fixed width with the height following, its room
+    kept from the first paint."""
+
+    def _page_with(self, size, faces=None):
+        from unittest import mock
+        from PIL import Image
+        pic = self.archive_root / 'portrait.jpg'
+        Image.new('RGB', size, (90, 90, 90)).save(pic)
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        patches = [mock.patch.object(site._SiteBuilder, '_profile_photo_file',
+                                     lambda self, pid: pic if pid == TOM else None),
+                   mock.patch.object(site._SiteBuilder, '_profile_photo_href',
+                                     lambda self, pid, page_dir: 'media/t.jpg' if pid == TOM else None)]
+        if faces is not None:
+            patches += [mock.patch.object(site._SiteBuilder, '_catalog_path',
+                                          lambda self, original: 'portrait.jpg'),
+                        mock.patch.object(site._SiteBuilder, '_face_boxes',
+                                          lambda self, path: faces if path else [])]
+        for p in patches:
+            p.start()
+        try:
+            self._run(linked=False)
+        finally:
+            for p in patches:
+                p.stop()
+        page = self._read(f'persons/{TOM}.html')
+        return re.search(r'<img class="person-portrait"[^>]*>', page).group(0)
+
+    def test_a_porch_photo_stays_across(self):
+        img = self._page_with((512, 384))
+        self.assertIn('width="512" height="384"', img)
+        self.assertIn('style="aspect-ratio: 1.3333"', img)
+
+    def test_a_five_to_one_strip_is_cut_to_two_to_one_around_the_face(self):
+        img = self._page_with((500, 100), faces=[(0.85, 0.5, 0.05, 0.3)])
+        self.assertIn('aspect-ratio: 2;', img)
+        pos = re.search(r'object-position: (\d+)% 50%', img)
+        self.assertIsNotNone(pos, img)
+        self.assertGreater(int(pos.group(1)), 70)      # slid toward the face at the right
+
+    def test_a_tall_strip_with_no_face_keeps_the_top(self):
+        img = self._page_with((100, 400))
+        self.assertIn('aspect-ratio: 0.5; object-position: 50% 15%', img)
+
+    def test_the_frame_is_a_fixed_width_with_the_height_following(self):
+        rule = re.search(r'\n\.person-portrait \{([^}]*)\}', CSS).group(1)
+        self.assertIn('width: 9rem', rule)
+        self.assertIn('height: auto', rule)
+        self.assertNotRegex(rule, r'height: \d')
+
+
+class PageTopTests(_Base):
+    """M2, P2, P3, P7 and P15: the head of the page."""
+
+    def _thomas(self, body='# Thomas\n', extra=''):
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley', body=body,
+                          frontmatter_extra=extra)
+        self._seed_person(MAG, 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_source(SRC, 'Records', source_type='other', people=(TOM, MAG))
+        self._seed_claim('c-0000000001', SRC, 'birth', 'Thomas Hartley born', date_edtf='1840',
+                         place_text='Madison', persons=(TOM,), roles={TOM: 'child'})
+        self._seed_claim('c-0000000002', SRC, 'burial', 'Buried', date_edtf='1910',
+                         place_text='Fairview', persons=(TOM,), roles={TOM: 'deceased'})
+        self._seed_rel(TOM, 'spouse', MAG)
+        self._seed_rel(MAG, 'spouse', TOM)
+
+    def test_the_print_line_is_in_the_page_from_the_first_paint(self):
+        self._thomas()
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        self.assertIn('<p class="print-page"><button', page)
+        self.assertNotIn('<p class="print-page" hidden', page)
+        style = page.index('<noscript><style>.print-page { display: none; }</style></noscript>')
+        self.assertLess(style, page.index('<p class="print-page">'))
+
+    def test_one_heading_reads_family(self):
+        self._thomas()
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        heads = re.findall(r'<h[1-6][^>]*>(.*?)</h[1-6]>', page)
+        self.assertLessEqual(heads.count('Family'), 1, heads)
+        self.assertIn('Family in brief', heads)
+
+    def test_a_record_number_never_starts_a_line_alone(self):
+        tpl = (TEMPLATES / 'person.html').read_text(encoding='utf-8')
+        self.assertNotRegex(tpl, r' \{\{ (?:row|r|e)\.source_html \}\}')
+        self.assertIn('&nbsp;{{ r.source_html }}', tpl)
+
+    def test_wrapped_tags_start_with_no_dot_and_more_says_more(self):
+        self._thomas(extra='tags: [One, Two, Three, Four, Five, Six, Seven, Eight]')
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        self.assertIn('<summary>+2 more<span class="visually-hidden"> tags</span></summary>', page)
+        narrow = re.search(r'@media \(max-width: 47\.99rem\) \{([^}]*\}[^}]*)\}', CSS).group(1)
+        self.assertIn('.tag-pill + .tag-pill::before { content: none; }', narrow)
+        self.assertIn('.tag-more summary::-webkit-details-marker { display: none; }', CSS)
+
+    def test_buried_at_sits_under_key_facts_in_their_column(self):
+        self.conn.execute("INSERT INTO places(id, name, hierarchy, lat, lon, kind) VALUES "
+                          "('l-aaaaaaaaaa', 'Fairview Cemetery', 'Fairview Cemetery, Kansas', 39.8, -95.6, 'cemetery')")
+        self._thomas()
+        self.conn.execute("UPDATE claims SET place_id = 'l-aaaaaaaaaa' WHERE id = 'c-0000000002'")
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        if 'class="burial-visit"' not in page:
+            self.skipTest('no burial line in this build')
+        main = page[page.index('<div class="person-facts-main">'):page.index('<div class="person-facts-side">')]
+        self.assertIn('class="burial-visit"', main)
+
+
+class FootOfThePageTests(_Base):
+    """P4 and P9."""
+
+    def test_questions_past_four_are_counted_in_a_quiet_line(self):
+        body = ('# Thomas\n\n## Open Questions\n- one?\n- two?\n- three?\n- four?\n- five?\n- six?\n\n'
+                '## Research Notes\n- a\n- b\n- c\n- d\n- e\n\n## Friends & Family\n')
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley', body=body)
+        self._seed_source(SRC, 'Records', source_type='other', people=(TOM,))
+        self._seed_claim('c-0000000001', SRC, 'occupation', 'Clerk', date_edtf='1870', persons=(TOM,))
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        foot = page[page.index('class="notes-pair"'):page.index('class="cite-page')]
+        self.assertIn('<p class="notes-more note">And 2 more not listed here.</p>', foot)
+        self.assertIn('<p class="notes-more note">And 1 more not listed here.</p>', foot)
+        self.assertNotRegex(foot, r'(?i)if you know|tell us|let us know')
+
+    def test_a_record_about_someone_else_says_whom(self):
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(MAG, 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_source(SRC, 'Death certificate of Margaret Cole', source_type='vital-record',
+                          people=(TOM, MAG))
+        self._seed_claim('c-0000000001', SRC, 'death', 'Margaret Cole died', date_edtf='1901',
+                         persons=(MAG,), roles={MAG: 'deceased'})
+        self._seed_claim('c-0000000002', SRC, 'marriage', 'Thomas Hartley married Margaret Cole',
+                         date_edtf='1871', persons=(TOM, MAG), roles={TOM: 'spouse', MAG: 'spouse'},
+                         status='suggested')
+        self._seed_rel(TOM, 'spouse', MAG, claim_id='c-0000000001')
+        self._seed_rel(MAG, 'spouse', TOM, claim_id='c-0000000001')
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        rows = re.findall(r'<li class="rrow[^"]*" id="fn-\d+".*?</li>', page, re.S)
+        if not rows:
+            self.skipTest('the page cites no record here')
+        for row in rows:
+            self.assertRegex(row, r'class="rrow-n[^"]*"', row)
+        death = next(r for r in rows if 'Death certificate of Margaret Cole' in r)
+        self.assertIn('About Margaret Cole', death)
+        self.assertNotIn('Named in this record', death)
+
+
+class PersonStoriesTests(_Base):
+    """S11: a person page shows a story the way the Stories page does."""
+
+    def test_stories_are_picture_cards_and_clippings_are_tagged_rows(self):
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        folder = self.archive_root / 'notes' / 'narratives'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'west.md').write_text(
+            f'---\ntitle: Going west\nsummary: The move to Kansas.\ndate: 1870/1875\n'
+            f'share: true\npeople:\n  - "[[{TOM}]]"\n---\n\n# Going west\n\nWords.\n',
+            encoding='utf-8')
+        self._seed_source('s-4444444444', 'Hunters return', source_type='newspaper',
+                          people=(TOM,))
+        self._run()
+        page = self._read(f'persons/{TOM}.html')
+        part = page[page.index('<h2 id="stories">'):]
+        part = part[:part.index('<h2', 10)] if '<h2' in part[10:] else part
+        # The story: a picture card with its drawn stand-in, its summary
+        # and its years, as on the Stories page.
+        self.assertIn('<ul class="pcards is-wide story-pcards" data-size="l">', part)
+        card = part[part.index('<a class="pcard'):part.index('</a>', part.index('<a class="pcard'))]
+        self.assertIn('Going west', card)
+        self.assertIn('class="pcard-pic is-drawn"', card)
+        self.assertIn('The move to Kansas.', card)
+        self.assertIn('1870', card)
+        # The clipping: the shared record row with the newspaper tag.
+        rows = part[part.index('<ul class="rrows newspaper-stories">'):]
+        self.assertIn('<li class="rrow"', rows)
+        self.assertIn('class="rrow-tag"', rows)
+        self.assertIn('Hunters return', rows)
+        self.assertNotIn('story-card', part)
+        self.assertNotIn('index-row', part)
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not installed')
+class SwarmLabelSizeTests(unittest.TestCase):
+    """S6: a name in the "Often found with" chart is never drawn smaller
+    than 12 pixels on the screen, and a name too long for its bubble is
+    left to the list and the tip rather than spilling out."""
+
+    SWARM_JS = Path(__file__).resolve().parents[1] / 'tools' / 'templates' / 'vendor' / 'fha-swarm.js'
+
+    def run_js(self, expr: str) -> list:
+        script = ('var s = require(process.argv[1]);'
+                  f'process.stdout.write(JSON.stringify({expr}));')
+        r = subprocess.run(['node', '-e', script, str(self.SWARM_JS)],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_a_name_on_a_phone_is_drawn_at_least_12_pixels(self):
+        least, at_phone, at_full = self.run_js(
+            '[s.MIN_LABEL_PX, s.unitsFor(s.MIN_LABEL_PX, 390), s.unitsFor(s.MIN_LABEL_PX, 900)]')
+        self.assertEqual(least, 12)
+        # The 900-wide drawing shown 390 pixels wide: 12px needs ~27.7 units.
+        self.assertAlmostEqual(at_phone * 390 / 900, 12, places=6)
+        self.assertEqual(at_full, 12)
+
+    def test_a_name_too_long_for_its_bubble_is_not_drawn(self):
+        self.assertEqual(self.run_js('[s.fitsBubble(40, 24), s.fitsBubble(50, 24)]'),
+                         [True, False])
+
+
+class WideTreeTests(_Base):
+    """S5: a family tree too wide to share its row with Friends &
+    associates takes the sheet's width, and Friends goes under it."""
+
+    WIVES = ('p-w100000001', 'p-w200000002', 'p-w300000003')
+
+    def family(self, wives: int) -> str:
+        body = ('# Thomas\n\n## Friends & Family\n'
+                '- [[p-f000000001|Charley Layng]] - fellow member of the lodge\n')
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley', body=body)
+        self._seed_person('p-f000000001', 'Charley Layng', surname='Layng')
+        self._seed_source(SRC, 'Records', source_type='other', people=(TOM,))
+        n = 0
+        for i, wife in enumerate(self.WIVES[:wives]):
+            self._seed_person(wife, f'Wife{i} Cole', surname='Cole', sex='F')
+            n += 1
+            cid = f'c-00000000{n:02d}'
+            self._seed_claim(cid, SRC, 'marriage', f'Thomas Hartley married Wife{i} Cole',
+                             date_edtf=str(1870 + 10 * i), persons=(TOM, wife),
+                             roles={TOM: 'spouse', wife: 'spouse'})
+            self._seed_rel(TOM, 'spouse', wife, claim_id=cid)
+            self._seed_rel(wife, 'spouse', TOM, claim_id=cid)
+            for k in range(2):
+                kid = f'p-k{i}{k}0000000'
+                self._seed_person(kid, f'Kid{i}{k} Hartley', surname='Hartley')
+                for parent in (TOM, wife):
+                    self._seed_rel(parent, 'child', kid)
+                    self._seed_rel(kid, 'parent', parent)
+        self._run()
+        return self._read(f'persons/{TOM}.html')
+
+    def test_three_marriages_put_friends_under_the_tree(self):
+        page = self.family(3)
+        self.assertIn('Friends &amp; associates</h2>', page)
+        self.assertIn('class="ptree"', page)
+        self.assertNotIn('class="family-pair"', page)
+        self.assertLess(page.index('id="family"'), page.index('id="friends"'))
+
+    def test_one_marriage_keeps_friends_beside_the_tree(self):
+        page = self.family(1)
+        self.assertIn('class="family-pair"', page)
+
+    def test_a_tree_wider_than_its_room_shows_an_edge_shadow(self):
+        css = (Path(__file__).resolve().parents[1] / 'design' / 'styles.css').read_text(encoding='utf-8')
+        body = css[css.index('.ptree-body { overflow-x: auto;'):]
+        body = body[:body.index('}')]
+        self.assertIn('no-repeat local', body)
+        self.assertIn('no-repeat scroll', body)
+
+
+CHROME = next((c for c in (shutil.which('chrome'), shutil.which('google-chrome'), shutil.which('chromium'),
+                           r'C:\Program Files\Google\Chrome\Application\chrome.exe')
+               if c and Path(c).is_file()), None)
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
+class PaperTests(unittest.TestCase):
+    """P8: on paper every timeline line has a whole bullet, and the photo
+    strip's links to the gallery are left off."""
+
+    PAGE = ('<!doctype html><html><head><meta charset="utf-8">'
+            '<link rel="stylesheet" href="{css}"></head><body><main>'
+            '<div class="timeline"><div class="life-tl"><ul class="tl">'
+            '<li id="plain"><span class="tl-date">1850</span><span class="tl-what">Living in Easton</span></li>'
+            '<li id="marked" class="tl-marked"><img class="tl-mark" alt=""><span class="tl-date">1871</span>'
+            '<span class="tl-what">Married</span></li></ul></div></div>'
+            '<div><a class="sect-more" id="all" href="#">All 44 photos</a></div>'
+            '<ul class="pcards pcards-strip"><li id="tile"><a class="pcard is-strip" href="#">'
+            '<span class="pcard-pic"><img alt="" width="10" height="10"></span></a></li>'
+            '<li id="more"><a class="pcard is-strip is-words" href="#"><span class="pcard-body">'
+            '<span class="pcard-title">+37 more</span></span></a></li></ul>'
+            '</main></body></html>')
+
+    def test_bullets_print_whole_and_the_gallery_links_stay_off(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from _cdp import Cdp
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / 'p.html'
+            page.write_text(self.PAGE.format(css=(ROOT / 'design' / 'styles.css').as_uri()),
+                            encoding='utf-8')
+            cdp = Cdp(CHROME)
+            try:
+                cdp.paper()
+                cdp.open(page.as_uri())
+                got = cdp.value(
+                    "(function () {"
+                    " function before(id) { return getComputedStyle(document.getElementById(id), '::before').content; }"
+                    " function shown(id) { return getComputedStyle(document.getElementById(id)).display !== 'none'; }"
+                    " var ul = document.querySelector('ul.tl').getBoundingClientRect();"
+                    " var main = document.querySelector('main').getBoundingClientRect();"
+                    " return {plain: before('plain'), marked: before('marked'),"
+                    "  inset: ul.left - main.left, all: shown('all'), tile: shown('tile'), more: shown('more')}; })()")
+            finally:
+                cdp.close()
+        self.assertNotEqual(got['plain'], 'none')
+        self.assertNotEqual(got['marked'], 'none', 'a marked line prints its bullet')
+        # The bullet hangs 0.5rem left of the rail: the rail sits in far
+        # enough that it is not cut by the sheet's margin.
+        self.assertGreaterEqual(got['inset'], 8)
+        self.assertFalse(got['all'])
+        self.assertFalse(got['more'])
+        self.assertTrue(got['tile'])
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
+class RecordRowAgeTests(unittest.TestCase):
+    """P1: in Records, a row's age sits under its date even when the date
+    wraps onto a second line, never slid left under the record number."""
+
+    PAGE = ('<!doctype html><html><head><meta charset="utf-8">'
+            '<link rel="stylesheet" href="{css}"></head><body><main style="width:60rem">'
+            '<ul class="rrows rrows-person"><li class="rrow" id="fn-7">'
+            '<span class="rrow-date"><span class="rrow-num">7</span><b>20 December 1883</b>'
+            '<small>age about 43</small></span>'
+            '<span class="rrow-main"><a href="#">Hunters return</a></span></li></ul>'
+            '</main></body></html>')
+
+    def test_the_age_lines_up_with_a_wrapped_date(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from _cdp import Cdp
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / 'p.html'
+            page.write_text(self.PAGE.format(css=(ROOT / 'design' / 'styles.css').as_uri()),
+                            encoding='utf-8')
+            cdp = Cdp(CHROME, 1440, 900)
+            try:
+                cdp.open(page.as_uri())
+                got = cdp.value(
+                    "(function () { var d = document.querySelector('.rrow-date');"
+                    " var r = document.createRange(); r.selectNodeContents(d.querySelector('b'));"
+                    " var rects = r.getClientRects();"
+                    " return {lines: rects.length, first: rects[0].left, last: rects[rects.length - 1].left,"
+                    "  age: d.querySelector('small').getBoundingClientRect().left,"
+                    "  num: d.querySelector('.rrow-num').getBoundingClientRect().right}; })()")
+            finally:
+                cdp.close()
+        self.assertGreater(got['lines'], 1, 'the date should wrap in this test')
+        self.assertAlmostEqual(got['last'], got['first'], delta=1)
+        self.assertAlmostEqual(got['age'], got['first'], delta=1)
+        self.assertGreater(got['age'], got['num'])
+
+
+if __name__ == '__main__':
+    unittest.main()

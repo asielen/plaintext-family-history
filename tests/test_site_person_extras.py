@@ -366,7 +366,8 @@ class RoleDetailTests(unittest.TestCase):
     def test_the_example_persons_rows(self):
         page = (ROOT / 'example-archive' / 'generated' / 'site' / 'persons'
                 / 'p-de957bcda1.html').read_text(encoding='utf-8')
-        rows = [re.sub(r'<svg.*?</svg>|<sup.*?</sup>|<[^>]+>', '', li, flags=re.S).strip()
+        rows = [re.sub(r'<svg.*?</svg>|<sup.*?</sup>|<[^>]+>', '', li, flags=re.S)
+                .replace('&nbsp;', ' ').strip()
                 for li in re.findall(r'<li>(.*?)</li>', _roles_panel(page), re.S)]
         self.assertEqual(rows, ['Occupation, June 1880. Bookkeeper, Plains Junction Railroad',
                                 'Membership, 1882. Fairview Masonic Lodge No. 12'])
@@ -457,7 +458,7 @@ class StoriesSplitTests(_Person):
         section = self.stories_section()
         self.assertIn('Written stories', section)
         self.assertIn('Newspaper stories', section)
-        self.assertIn('class="story-card"', section)
+        self.assertIn('class="pcard', section)
         self.assertIn('Hunters return', section)
         self.assertLess(section.index('Going west'), section.index('Hunters return'))
 

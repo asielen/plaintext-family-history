@@ -152,28 +152,28 @@ class ExamplePagesTests(unittest.TestCase):
         strip = [p for p, _l in _boxes(self.page(THOMAS)) if p]
         self.assertFalse(any('Marsh Creek' in p for p in strip), strip)
 
-    # Round 5: a stay is opened by a home record or by records over two or
-    # more years at one place; a line at that place next to it in time
-    # joins it.
-    def test_thomas_wedding_opens_his_fairview_stay(self):
+    # December 2026 audit (S7): only a record that says where the person
+    # lived (a residence, census, birth or death, or a directory) opens or
+    # extends a stay. A wedding, a job or a newspaper mention sits beside
+    # the stays in its own year and says its own town.
+    def test_thomas_wedding_sits_before_his_fairview_stay(self):
         boxes = _boxes(self.page(THOMAS))
-        self.assertEqual([p for p, _l in boxes], ['New York 1840', '', 'Fairview 1871 to 85'], boxes)
-        self.assertTrue(any('Married' in x for x in boxes[2][1]), boxes)
+        self.assertEqual([p for p, _l in boxes], ['New York 1840', '', 'Fairview 1880 to 85'], boxes)
+        self.assertTrue(any('Married' in x for x in boxes[1][1]), boxes)
         self.assertTrue(any('Living in Easton' in x for x in boxes[1][1]), boxes)
 
-    def test_james_teaching_years_are_a_stay(self):
+    def test_james_teaching_years_are_not_a_stay(self):
         boxes = _boxes(self.page(JAMES))
         self.assertEqual([p for p, _l in boxes],
-                         ['Fairview 1955', '', 'Fairview 1978 to 2012', 'Topeka 2015', ''], boxes)
+                         ['Fairview 1955', '', 'Topeka 2015', ''], boxes)
         self.assertTrue(any('Manhattan' in x for x in boxes[1][1]), boxes)
-        self.assertTrue(any('Funeral' in x for x in boxes[4][1]), boxes)
+        self.assertTrue(any('Funeral' in x for x in boxes[3][1]), boxes)
 
-    def test_louisa_weddings_sit_in_her_fairview_stay(self):
+    def test_louisa_weddings_open_no_stay(self):
         boxes = _boxes(self.page(LOUISA))
-        fairview = [lines for p, lines in boxes if p.startswith('Fairview')]
-        self.assertTrue(fairview, boxes)
-        self.assertTrue(any('Married Edwin Pryor' in x for x in fairview[0]), boxes)
-        self.assertTrue(any('Married Calvin' in x for x in fairview[0]), boxes)
+        self.assertEqual([p for p, _l in boxes], ['', 'Fairview 1948'], boxes)
+        self.assertTrue(any('Married Edwin Pryor' in x for x in boxes[0][1]), boxes)
+        self.assertTrue(any('Married Calvin' in x for x in boxes[0][1]), boxes)
 
     # 6 and 7. A kept sentence drops the name and the date, and names its
     # place the short way
@@ -439,8 +439,9 @@ class BuiltProbeTests(_Base):
         self.assertFalse([p for p, _l in _boxes(page) if p.startswith('Fairview 1872')],
                          _boxes(page))
 
-    def test_records_over_two_years_at_a_place_open_a_stay(self):
-        # Round 5 (a): two jobs at Topeka in different years are a stay there.
+    def test_jobs_over_two_years_at_a_place_open_no_stay(self):
+        # Two jobs at Topeka in different years say where he worked, not
+        # where he lived (December 2026 audit, S7).
         self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
         self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
         self._seed_claim('c-0000000001', 's-1111111111', 'census', 'Living in Fairview',
@@ -450,7 +451,7 @@ class BuiltProbeTests(_Base):
                              date_edtf=year, place_text='Topeka', persons=(self.P,))
         self._run(linked=False)
         page = self._read(f'persons/{self.P}.html')
-        self.assertEqual(dict(_facts(page))['Lived in'], 'Fairview → Topeka')
+        self.assertEqual(dict(_facts(page))['Lived in'], 'Fairview')
 
     def test_a_job_line_away_says_its_own_town(self):
         self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')

@@ -178,6 +178,18 @@ def _row_links(dd: str) -> list[tuple[str, str]]:
     return re.findall(r'<sup class="fn-ref"><a href="([^"]+)"[^>]*>(\d+)</a></sup>', dd)
 
 
+def _cited_records(page: str, dd: str) -> list[str]:
+    """The record page each of a fact's numbers stands for: a number goes
+    to its row in Records (`#fn-N`), and the row links the record."""
+    out = []
+    for href, n in _row_links(dd):
+        assert href == f'#fn-{n}', href
+        row = re.search(rf'<li class="rrow[^"]*" id="fn-{n}"[^>]*>.*?<span class="rrow-main"><a href="([^"]+)"',
+                        page, re.S)
+        out.append(row.group(1) if row else '')
+    return out
+
+
 class FactNotesPageTests(base._Base):
     def page(self, rel, out=None) -> str:
         return ((out or self.out) / rel).read_text(encoding='utf-8')
@@ -217,11 +229,11 @@ class FactNotesPageTests(base._Base):
         page = self.person_page()
         links = _row_links(_fact(page, 'birth'))
         self.assertEqual([n for _href, n in links], ['1', '2'])
-        for href, sid in zip((h for h, _n in links), (REGISTER, CENSUS)):
-            target, anchor = href.split('#')
-            self.assertEqual(target, f'../sources/{sid}.html')
-            self.assertRegex(anchor, r'^r-[0-9a-f]{8}$')
-            self.assertIn(f'<tr id="{anchor}"', self.page(f'sources/{sid}.html'))
+        # Each number goes to the row of the same number in Records
+        # (docs/DESIGN.md "Source citations"; audit P5), whose title opens
+        # the record.
+        self.assertEqual(_cited_records(page, _fact(page, 'birth')),
+                         [f'../sources/{REGISTER}.html', f'../sources/{CENSUS}.html'])
         # The numbers are the Records rows'.
         self.assertRegex(page, r'(?s)<li class="rrow" id="fn-1"[^>]*>.*?<span class="rrow-num">1</span>.*?'
                                r'<a href="\.\./sources/s-aaaaaaaaaa\.html">Easton birth register')
@@ -343,7 +355,7 @@ class FactNotesPageTests(base._Base):
         self.build()
         page = self.person_page()
         dd = _fact(page, 'birth')
-        n = re.search(r'<a href="#fn-(\d+)"[^>]*>\1</a>', dd).group(1)
+        n = re.search(r'<a href="#fn-(\d+)" aria-label="Source \d+: Restricted[^"]*">\1</a>', dd).group(1)
         # Its link is named only as restricted, as the Sources list names it.
         self.assertIn(f'aria-label="Source {n}: Restricted', dd)
         self.assertIn(f'<li class="rrow is-restricted" id="fn-{n}" data-f-type="Restricted" data-s-num="{n}">'
@@ -378,8 +390,9 @@ class FactNotesPageTests(base._Base):
         self.seed()
         out = self.root / 'linked'
         self.build(linked=True, out=out)
-        dd = _fact(self.person_page(out), 'birth')
-        self.assertIn(f'../sources/{REGISTER}.html#c-aaaaaaaaaa"', dd)
+        page = self.person_page(out)
+        dd = _fact(page, 'birth')
+        self.assertEqual(_cited_records(page, dd)[0], f'../sources/{REGISTER}.html')
         self.assertIn('<tr id="c-aaaaaaaaaa"', self.page(f'sources/{REGISTER}.html', out))
 
     def test_no_word_outside_key_facts_and_prose_cites_the_claims_row(self):
@@ -400,7 +413,7 @@ class FactNotesPageTests(base._Base):
         self.assertNotIn('records differ', outside)
         self.assertNotIn('settled', outside.lower().replace('unsettled', ''))
         bio = re.search(r'Thomas was born in 1840\.(.*?)</p>', page, re.S).group(1)
-        self.assertRegex(bio, r'<sup class="fn-ref"><a href="\.\./sources/s-aaaaaaaaaa\.html#r-[0-9a-f]{8}"[^>]*>1</a></sup>')
+        self.assertRegex(bio, r'<sup class="fn-ref"><a href="#fn-1"[^>]*>1</a></sup>')
 
     def test_a_row_goes_back_only_to_a_fact_key_facts_shows(self):
         # Key facts shows died or buried, never both, and one marriage: a
@@ -438,9 +451,11 @@ class FactNotesPageTests(base._Base):
         self.assertNotIn('Easton', _fact(page, 'birth').split('fn-ref')[0])
         self.assertIn('The page shows 3 March 1840. Not settled yet.', _note(page, 'birth'))
 
-    def test_every_record_number_opens_the_record(self):
-        # A number with no claim behind it opens its record's page, as one
-        # with a claim opens the claim's row; neither jumps to the list.
+    def test_every_record_number_goes_to_its_row_in_records(self):
+        # A number with no claim behind it goes to its row in Records, as one
+        # with a claim does (docs/DESIGN.md "Source citations"; audit P5):
+        # the row names the record and opens its page, and the list turns
+        # to the page of rows that holds it.
         self.seed()
         path = next((self.root / 'people').glob(f'*_{THOMAS}.md'))
         path.write_text(path.read_text(encoding='utf-8')
@@ -449,8 +464,12 @@ class FactNotesPageTests(base._Base):
         self.build()
         page = self.person_page()
         bio = re.search(r'Thomas was counted in 1850\.(.*?)</p>', page, re.S).group(1)
-        self.assertRegex(bio, rf'<sup class="fn-ref"><a href="\.\./sources/{CENSUS}\.html"[^>]*>2</a></sup>')
-        self.assertNotIn('href="#fn-', page)
+        self.assertRegex(bio, r'<sup class="fn-ref"><a href="#fn-2"[^>]*>2</a></sup>')
+        self.assertEqual(_cited_records(page, bio), [f'../sources/{CENSUS}.html'])
+        # Every number on the page has its row.
+        for n in set(re.findall(r'<a href="#fn-(\d+)"', page)):
+            self.assertIn(f'id="fn-{n}"', page)
+        self.assertNotRegex(page, r'<sup class="fn-ref"><a href="\.\./')
 
     def seed_outlier(self, census_status='accepted'):
         """Thomas's birth from two censuses (about 1840) and a low-confidence
@@ -478,7 +497,7 @@ class FactNotesPageTests(base._Base):
         dd = _fact(page, 'birth')
         self.assertIn('records differ', dd)
         self.assertNotIn('1838', dd)
-        self.assertEqual([h.split('#')[0] for h, _n in _row_links(dd)],
+        self.assertEqual(_cited_records(page, dd),
                          [f'../sources/{CENSUS}.html', f'../sources/{CENSUS2}.html'])
         note = _note(page, 'birth')
         self.assertRegex(note, r'<span class="fact-version">12 March 1838</span>: <a href="[^"]+">'
@@ -516,8 +535,7 @@ class FactNotesPageTests(base._Base):
         page = self.person_page()
         dd = _fact(page, 'birth')
         self.assertIn('>settled</a>', dd)
-        self.assertEqual([h.split('#')[0] for h, _n in _row_links(dd)],
-                         [f'../sources/{OBIT}.html'])
+        self.assertEqual(_cited_records(page, dd), [f'../sources/{OBIT}.html'])
         self.assertIn('1838', re.search(r'<span class="person-years">(.*?)</span>', page).group(1))
 
     def test_a_page_with_no_key_facts_has_no_notes(self):
