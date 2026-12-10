@@ -336,7 +336,7 @@ class MapLabelSideTests(unittest.TestCase):
         self.assertNotIn('LABEL_RIGHT', js)
         # The family map, after a zoom and when the words change size, and
         # the person life map.
-        self.assertIn(".on('end', relabel)", js)
+        self.assertIn("if (event.transform.toString() !== began) relabel();", js)
         self.assertIn("view.onFit(function () { sideLabels(view.pins.selectAll('text.map-label')", js)
         gallery = (VENDOR / 'fha-gallery.js').read_text(encoding='utf-8')
         self.assertIn("api.sideLabels(view.pins.selectAll('text.map-label'), view.width)", gallery)
