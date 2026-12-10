@@ -414,10 +414,10 @@
           if (step.say) say(siteName, step.say, 'warn');
           if (step.reload) {
             watch.again();
-            await new Promise((resolve, reject) => chrome.tabs.reload(tabId, () =>
-              (chrome.runtime.lastError
-                ? reject(new Stop('the batch’s tab could not be loaded again (' + chrome.runtime.lastError.message + ')'))
-                : resolve())));
+            // Sent to the queued address again, never tabs.reload: a page that
+            // has not started to arrive leaves the tab holding the PREVIOUS
+            // record, and reload would fetch that one instead.
+            await navigate();
           }
           if (await watch.wait(step.waitMs)) return;
           halted();

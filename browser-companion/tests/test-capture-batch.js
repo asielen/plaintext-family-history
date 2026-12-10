@@ -1198,7 +1198,3 @@ test('slow page: the skipped words say what happened and how to redo it; the end
   assert.strictEqual(CB.slowSkipsLine(['A', 'B']), 'Skipped because the page never finished loading (try these again): A; B.');
   assert.match(CB.slowSkipsLine(['1', '2', '3', '4', '5', '6', '7']), /1; 2; 3; 4; 5; and 2 more\.$/);
 });
-
-test('slow page: a skipped page counts toward the same "records in a row" limit as any other unsaved record', () => {
-  assert.strictEqual(CB.MAX_FAILS_IN_A_ROW, 3);
-});

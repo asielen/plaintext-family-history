@@ -345,13 +345,14 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
     loadCount.set(url, n);
     const t = tabs.get(id);
     const how = loadFor ? loadFor(url, n) : 'ok';
-    t.status = how === 'never' || typeof how === 'number' ? 'loading' : 'complete';
+    t.status = how === 'never' || how === 'stuck' || typeof how === 'number' ? 'loading' : 'complete';
     if (how === 'ok' || typeof how === 'number') {
       setTimeout(() => {
         t.status = 'complete';
         fireUpdated(id, { status: 'complete' });
       }, how === 'ok' ? 0 : how);
     }
+    return how;
   }
   const downloads = []; // chrome.downloads.download calls (the ledger's reading copy)
   const ports = []; // this panel's ports to the service worker
@@ -445,10 +446,13 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
           chrome.runtime.lastError = undefined;
           return;
         }
-        t.url = props.url;
-        t.title = titleFor ? titleFor(props.url) : t.title;
+        // A page that has not started to arrive ('never') has not committed:
+        // as in Chrome, the tab still holds the previous page's address and title.
+        if (load(id, props.url) !== 'never') {
+          t.url = props.url;
+          t.title = titleFor ? titleFor(props.url) : t.title;
+        }
         if (cb) cb(t);
-        load(id, props.url);
       },
       reload: (id, props, cb) => {
         reloads.push(id);

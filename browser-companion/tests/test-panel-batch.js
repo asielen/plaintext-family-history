@@ -3290,8 +3290,10 @@ test('a slow page that only loads on the reload carries on after loading it once
   const lines = recordStatus(p, 'anc');
   await start(p, 'anc');
   assert.strictEqual(p.written.length, 1, lines[lines.length - 1]);
-  assert.strictEqual(p.reloads.length, 1);
-  assert.deepStrictEqual(p.navigations.map((n) => n.url), [CALVIN], 'the address was sent once; the second ask is the reload');
+  // The third check-in asks for the queued address again - never tabs.reload,
+  // which would load whatever the tab still holds (the previous record).
+  assert.deepStrictEqual(p.reloads, []);
+  assert.deepStrictEqual(p.navigations.map((n) => n.url), [CALVIN, CALVIN]);
   assert.ok(lines.some((l) => /\(3 of 3\)/.test(l)), lines.join(' | '));
 });
 
@@ -3305,7 +3307,8 @@ test('a page that never loads in three check-ins is skipped, the batch goes on, 
   assert.match(L['90001:1000001'].lastError, /the page never finished loading \(checked three times/);
   assert.strictEqual(L['90002:2000001'].state, 'done');
   assert.strictEqual(p.written.length, 1);
-  assert.strictEqual(p.reloads.length, 1, 'loaded once more, once');
+  assert.deepStrictEqual(p.reloads, []);
+  assert.deepStrictEqual(p.navigations.map((n) => n.url).filter((u) => u === CALVIN), [CALVIN, CALVIN], 'asked for again, once');
   assert.match(p.batchEl('anc-status').textContent,
     /^Finished\. 1 done, 0 to go, 1 set aside\. Skipped because the page never finished loading \(try these again\): .*1000001/);
 });
@@ -3316,7 +3319,7 @@ test('three pages in a row that never load stop the batch (the connection is gon
   respond: ancestrySite(), loadFor: () => 'never' });
   quick(p);
   await start(p, 'anc');
-  assert.deepStrictEqual(p.navigations.map((n) => n.url), [CALVIN, ETHEL, ANC4]);
+  assert.deepStrictEqual([...new Set(p.navigations.map((n) => n.url))], [CALVIN, ETHEL, ANC4]);
   assert.match(p.batchEl('anc-status').textContent, /^Stopped: 3 records in a row could not be saved \(the last: the page never finished loading/);
   assert.match(p.batchEl('anc-status').textContent, /Skipped because the page never finished loading/);
 });
@@ -3324,7 +3327,7 @@ test('three pages in a row that never load stop the batch (the connection is gon
 test('a security check or busy page is never waited through or reloaded: the batch stops at once', async () => {
   for (const title of ['Just a moment...', 'Service Temporarily Unavailable']) {
     const p = await openPanel({ url: HARRIET, storage: Object.assign({}, ON, { ancBatchLedger: ancLedger([CALVIN, ETHEL]) }),
-      respond: ancestrySite(), loadFor: () => 'never', titleFor: () => title });
+      respond: ancestrySite(), loadFor: () => 'stuck', titleFor: () => title });
     quick(p);
     await start(p, 'anc');
     assert.deepStrictEqual(p.reloads, [], title);
@@ -3347,4 +3350,22 @@ test('a record that has not shown yet on a loaded page is read again, twice, bef
   assert.strictEqual(p.written.length, 1, p.batchEl('anc-status').textContent);
   assert.deepStrictEqual(p.navigations.map((n) => n.url), [CALVIN]);
   assert.deepStrictEqual(p.reloads, []);
+});
+
+test('the third check-in asks for the queued address again, not for the previous record the tab still holds', async () => {
+  // ETHEL never starts to arrive, so the tab still shows CALVIN (as in Chrome).
+  const p = await openPanel({ url: HARRIET, storage: Object.assign({}, ON, { ancBatchLedger: ancLedger([CALVIN, ETHEL]) }),
+    respond: ancestrySite(), loadFor: (u, n) => (u === ETHEL && n === 1 ? 'never' : 'ok') });
+  quick(p);
+  await start(p, 'anc');
+  assert.deepStrictEqual(p.reloads, [], 'tabs.reload would have loaded CALVIN again');
+  assert.deepStrictEqual(p.navigations.map((n) => n.url), [CALVIN, ETHEL, ETHEL]);
+  assert.strictEqual(p.written.length, 2, p.batchEl('anc-status').textContent);
+  // And when it never arrives, the reason is the slow page, not "shows another record".
+  const q = await openPanel({ url: HARRIET, storage: Object.assign({}, ON, { ancBatchLedger: ancLedger([CALVIN, ETHEL]) }),
+    respond: ancestrySite(), loadFor: (u) => (u === ETHEL ? 'never' : 'ok') });
+  quick(q);
+  await start(q, 'anc');
+  assert.match(q.storage.ancBatchLedger.items['90002:2000001'].lastError, /the page never finished loading/);
+  assert.match(q.batchEl('anc-status').textContent, /Skipped because the page never finished loading.*2000001/);
 });
