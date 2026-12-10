@@ -54,6 +54,7 @@ CHARLEY = 'p-ajnng40q36'
 BRADFORD = 'p-2b3c4d5e6f'
 WEDDING = 'e-5h4rq3mh5j'
 STRANGERS = 'e-str4ng3r01'
+DIFFERS = 's-d1ffe40002'
 FAMILY = 'families/p-cd795c61e0_p-de957bcda1.html'
 STORY = 'stories/how-the-hartleys-came-to-fairview.html'
 
@@ -115,6 +116,24 @@ class _Site(unittest.TestCase):
             '---\nid: s-a0a0a00001\naliases: [s-a0a0a00001]\ntitle: Hartley family Bible\nsource_type: other\n'
             'source_class: original\ncitation: Test record.\ncreated: 2026-12-09\n---\n\n## Claims\n\n```yaml\n'
             + claims + '```\n', encoding='utf-8', newline='')
+        # Two records give Lodge Brother 0 different births; the second, a
+        # newspaper, differs from his page. The story, the lodge dinner and
+        # Fairview all cite it, though none of them is about his birth.
+        def birth(sid, cid, date, title, stype, info):
+            (root / 'sources' / 'other' / f'brother-birth_{sid}.md').write_text(
+                f'---\nid: {sid}\naliases: [{sid}]\ntitle: {title}\nsource_type: {stype}\n'
+                f'source_class: original\ncitation: Test record.\ncreated: 2026-12-09\n---\n\n## Claims\n\n```yaml\n'
+                f'- value: Lodge Brother 0 born\n  id: {cid}\n  type: birth\n  date: {date}\n'
+                f'  place: "[[l-7c1a9f4e22|Fairview]]"\n'
+                f'  persons:\n    - "[[{brothers[0]}|Lodge Brother 0]]"\n  status: accepted\n'
+                f'  reviewed: 2026-12-09\n  reviewed_by: human\n  confidence: {"high" if info == "primary" else "low"}\n'
+                f'  roles:\n    child: {brothers[0]}\n  information: {info}\n  evidence: direct\n```\n',
+                encoding='utf-8', newline='')
+        birth('s-d1ffe40001', 'c-d1ffe40001', '1840-03-03', 'Birth register', 'vital', 'primary')
+        birth(DIFFERS, 'c-d1ffe40002', '1835', 'Lodge notes', 'other', 'secondary')
+        ev = root / 'events' / f'lodge-dinner_{STRANGERS}.md'
+        ev.write_text(ev.read_text(encoding='utf-8').replace(
+            '  - "[[c-60730c8524]]"\n', '  - "[[c-60730c8524]]"\n  - "[[c-d1ffe40002]]"\n'), encoding='utf-8', newline='')
         # A long story naming fourteen people, with three figures.
         named = ''.join(f'  - "[[{p}|Someone]]"\n' for p in brothers + [THOMAS, 'p-cd795c61e0'])
         paras = '\n\n'.join(f'Paragraph {n}. ' + 'The lodge met on the first Monday of the month above the bank. ' * 8
@@ -123,7 +142,7 @@ class _Site(unittest.TestCase):
         (root / 'notes' / 'narratives' / 'the-lodge-years.md').write_text(
             f'---\ntitle: The lodge years\nsummary: Thomas and the men of the Fairview lodge.\nauthor: Alex Bradford\n'
             f'date: 1880/1900\nshare: true\npeople:\n{named}created: 2026-12-09\n---\n\n# The lodge years\n\n'
-            f'StoryStartsHere. {paras[:4000]}{fig}{paras[4000:9000]}{fig}{paras[9000:]}{fig}', encoding='utf-8', newline='')
+            f'StoryStartsHere. The lodge kept its own notes [[{DIFFERS}]]. {paras[:4000]}{fig}{paras[4000:9000]}{fig}{paras[9000:]}{fig}', encoding='utf-8', newline='')
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             index_mod.build_index(root, {})
             cls.out = tmp / 'site'
@@ -241,6 +260,30 @@ class StoryPageTests(_Site):
         self.assertRegex(css, r'\.story-pcards \.pcard-pic\s*\{\s*max-height: 2\.4in')
 
 
+class DiffersBadgeTests(_Site):
+    """A record whose fact differs from a person's page is flagged where that
+    person's facts are: on their page and in the Sources list. A story, an
+    event or a place page that cites it for something else does not say it
+    differs "from this page"."""
+
+    def _row(self, rel: str) -> str:
+        page = self.page(rel)
+        at = page.index(f'{DIFFERS}.html">')
+        return page[page.rindex('<li', 0, at):page.index('</li>', at)]
+
+    def test_the_sources_list_and_his_page_flag_it(self):
+        self.assertIn('rrow-differ', self._row('sources.html'))
+        self.assertIn('differs from what this page says', self._row('persons/p-b0b0b00000.html'))
+
+    def test_a_story_event_or_place_citing_it_does_not(self):
+        for rel in ('stories/the-lodge-years.html', f'events/{STRANGERS}.html', 'places/l-7c1a9f4e22.html'):
+            with self.subTest(rel):
+                row = self._row(rel)
+                self.assertIn('rrow-num', row)
+                self.assertNotIn('rrow-differ', row)
+                self.assertNotIn('this page', row)
+
+
 class WordsTests(unittest.TestCase):
 
     def test_chart_years_read_in_words(self):
@@ -283,6 +326,47 @@ class ChartScriptTests(unittest.TestCase):
             ['person', 'a', '', False], ['person', 'k3', '', False],
             ['wed', 'r', '', True], ['person', 'k1', '', False],
             ['wed', 'w', '1872', False], ['person', 'k2', '', False]])
+
+    def test_an_adopted_child_hangs_under_the_adoptive_couple(self):
+        # Both birth parents and both adoptive parents are recorded, and the
+        # adoptive parents' marriage is not. From the adoptive father the
+        # child sits under him and the adoptive mother, never his birth
+        # father, and the adoptive mother is not left out.
+        rows = node(CHARTS_JS, """
+            const data = {people: {
+              af: {n: 'Adoptive father'}, am: {n: 'Adoptive mother'},
+              bf: {n: 'Birth father'}, bm: {n: 'Birth mother'},
+              k: {n: 'Child', p: [['bf', '', '', ''], ['bm', '', '', ''],
+                                  ['af', 'adopted', '', ''], ['am', 'adopted', '', '']], b: 1900}}};
+            const s = {root: 'af', gen: 4, dates: true, hide: false};
+            out(M.descendantRows(data, s).map(r => [r.kind, r.key, r.beside ? r.beside.key : null]));""")
+        self.assertEqual(rows, [['person', 'af', 'am'], ['person', 'k', None]])
+
+    def test_two_co_parents_of_one_kind_draw_no_couple(self):
+        # Two adoptive mothers recorded beside the adoptive father: the ties
+        # do not say which is his partner, so the child hangs from him alone.
+        rows = node(CHARTS_JS, """
+            const data = {people: {
+              af: {n: 'Father'}, m1: {n: 'One'}, m2: {n: 'Two'},
+              k: {n: 'Child', p: [['af', 'adopted', '', ''], ['m1', 'adopted', '', ''],
+                                  ['m2', 'adopted', '', '']], b: 1900}}};
+            const s = {root: 'af', gen: 4, dates: true, hide: false};
+            out(M.descendantRows(data, s).map(r => [r.kind, r.key, r.beside ? r.beside.key : null]));""")
+        self.assertEqual(rows, [['person', 'af', None], ['person', 'k', None]])
+
+    def test_an_about_marriage_year_still_orders_the_families(self):
+        # The first family's child was born in 1866; the marriage is dated
+        # "abt. 1872", so the unmarried couple comes first.
+        rows = node(CHARTS_JS, """
+            const data = {people: {
+              a: {n: 'Josiah', sp: [['w', 'abt. 1872', '']], b: 1845},
+              r: {n: 'Ruth'}, w: {n: 'Anna'},
+              k1: {n: 'Amos', p: [['a', '', '', ''], ['r', '', '', '']], b: 1866},
+              k2: {n: 'Henry', p: [['a', '', '', ''], ['w', '', '', '']], b: 1874}}};
+            const s = {root: 'a', gen: 4, dates: true, hide: false};
+            out(M.descendantRows(data, s).map(r => [r.kind, r.key, r.beside ? r.beside.key : r.year || '']));""")
+        self.assertEqual(rows, [['person', 'a', 'r'], ['person', 'k1', ''],
+                                ['wed', 'w', 'abt. 1872'], ['person', 'k2', '']])
 
     def test_a_chart_opens_with_names_at_least_12px(self):
         got = node(CHARTS_JS, """out([M.MIN_NAME_PX, M.zoomScale(2000, 1000, 12, 0),

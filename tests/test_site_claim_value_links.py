@@ -224,7 +224,9 @@ class SharedSiteTests(_Built):
     def test_event_page_records(self) -> None:
         page = self.page(f'events/{FUNERAL}.html')
         self.assertShared(page)
-        self.assertIn('service read by <span class="redacted">Living Person</span>', page)
+        # The event page writes each record as a sentence, so it opens in
+        # a capital; the living reader is still redacted.
+        self.assertIn('Service read by <span class="redacted">Living Person</span>', page)
 
     def test_place_page_timeline(self) -> None:
         page = self.page(f'places/{FAIRVIEW}.html')
@@ -295,7 +297,7 @@ class LinkedPreviewTests(_Built):
 
     def test_event_and_place_pages(self) -> None:
         self.assertRegex(self.page(f'events/{FUNERAL}.html'),
-                         'service read by ' + link('persons', IDA, 'Ida Wren'))
+                         'Service read by ' + link('persons', IDA, 'Ida Wren'))
         self.assertRegex(self.page(f'places/{FAIRVIEW}.html'),
                          'hired hand for ' + link('persons', IDA, 'Ida Wren'))
 

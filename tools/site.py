@@ -5020,6 +5020,13 @@ def _plain_year(edtf) -> str:
     return f'{"about " if about else ""}{year}{" (unconfirmed)" if unsure else ""}'
 
 
+# A numbered record row on a page that is not a person's (an event, a
+# place, a story): its count of facts that differ compares the record with
+# people's pages, not with this one, so the row leaves the mark off rather
+# than tell a reader it disagrees with "this page".
+_NOT_A_PERSON_PAGE = {'differ': 0}
+
+
 def _plain_lifespan(dates: dict | None) -> str:
     """A person's years in words (`_plain_year`) for their page's header,
     a family sentence, a tree box, the home page and the citation: "1879 to
@@ -13591,7 +13598,8 @@ class _SiteBuilder:
         for entry in sources:
             if entry.get('sid'):
                 record_rows.append({**self._record_row(entry['sid'], page_dir),
-                                    'num': entry['num'], 'id': f'fn-{entry["num"]}'})
+                                    'num': entry['num'], 'id': f'fn-{entry["num"]}',
+                                    **_NOT_A_PERSON_PAGE})
             else:
                 record_rows.append({'num': entry['num'], 'id': f'fn-{entry["num"]}',
                                     'title': '', 'html': entry['html']})
@@ -23405,7 +23413,7 @@ class _SiteBuilder:
             sid = s.get('sid')
             if sid and sid in self.source_pages and sid in self.source_meta:
                 r = self._record_row(sid, page_dir)
-                r.update({'num': s['num'], 'id': f"fn-{s['num']}"})
+                r.update({'num': s['num'], 'id': f"fn-{s['num']}", **_NOT_A_PERSON_PAGE})
                 records.append(r)
             else:
                 records.append({'plain': s['html'], 'num': s['num'], 'id': f"fn-{s['num']}"})
@@ -26874,7 +26882,8 @@ class _SiteBuilder:
         for entry in sources:
             if entry.get('sid'):
                 record_rows.append({**self._record_row(entry['sid'], page_dir),
-                                    'num': entry['num'], 'id': f'fn-{entry["num"]}'})
+                                    'num': entry['num'], 'id': f'fn-{entry["num"]}',
+                                    **_NOT_A_PERSON_PAGE})
             else:
                 record_rows.append({'num': entry['num'], 'id': f'fn-{entry["num"]}',
                                     'title': '', 'html': entry['html']})

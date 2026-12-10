@@ -448,7 +448,10 @@
     var seen = {};
     function marriage(owner, sp) {
       var shown = state.dates && !isPrivate(data, sp[0], state) && !isPrivate(data, owner, state);
-      return { key: sp[0], year: shown ? (sp[1] || '') : '', tie: sp[2] || '', when: parseInt(sp[1], 10) || 0 };
+      // The year to order by, read out of the label whatever its words
+      // ("abt. 1872", "bef. 1872", "1871–1872" all sort as their first year).
+      var y = /\d{4}/.exec(String(sp[1] || ''));
+      return { key: sp[0], year: shown ? (sp[1] || '') : '', tie: sp[2] || '', when: y ? +y[0] : 0 };
     }
     function walk(key, depth, nature, mark, from) {
       var row = { kind: 'person', key: key, depth: depth, nature: nature || '', mark: mark || '',
@@ -468,11 +471,14 @@
         for (var i = 0; i < spouses.length; i++) {
           if (parents.indexOf(spouses[i].key) >= 0) { groups[i].push(k); return; }
         }
-        // The other parent the child's own record names: a birth tie
-        // first, then one of the same kind as this person's (two adoptive
-        // parents), never a step-parent.
-        var other = ties.filter(function (t) { return !t[1]; })[0] ||
-          ties.filter(function (t) { return t[1] === k[1]; })[0];
+        // The other parent the child's own record names with the same kind
+        // of tie as this person's (the birth mother beside the birth father,
+        // the adoptive mother beside the adoptive father), never a
+        // step-parent. When the record names no such parent, or more than
+        // one, the ties do not say who the couple is, and the child hangs
+        // from this person alone.
+        var same = ties.filter(function (t) { return (t[1] || '') === (k[1] || ''); });
+        var other = same.length === 1 ? same[0] : null;
         if (!other || !data.people[other[0]]) { direct.push(k); return; }
         var u = others[other[0]];
         if (!u) {

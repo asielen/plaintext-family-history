@@ -253,7 +253,9 @@ class ExampleSiteTests(unittest.TestCase):
         # Thomas's estimated birth year is never printed as a span of one year.
         text = _words(self.page('surnames/hartley.html'))
         self.assertNotIn('from 1840 to 1840', text)
-        self.assertIn('born about 1840', text)
+        # His row says "born" once: "born in New York" beside "about 1840".
+        self.assertIn('born in New York about 1840', text)
+        self.assertNotIn('born in New York born', text)
 
     def test_menu_leaves_out_records_differ_when_nothing_differs(self):
         for rel in ('index.html', f'persons/{THOMAS_EA}.html'):
