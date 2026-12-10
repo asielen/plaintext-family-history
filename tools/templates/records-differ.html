@@ -1,27 +1,41 @@
 {% extends "base.html" %}
+{% import "_parts.html" as parts %}
 {% block title %}Where the records differ - {{ site_title }}{% endblock %}
 {% block content %}
+{#- Every key fact whose records still disagree (TOOLING §12, "Records
+    differ"): a block for each fact, the person at its head as a person row,
+    the versions side by side with the records that give each. Empty, it is a
+    soft box saying so. -#}
 <article class="records-differ">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Where the records differ</h1>
   {% if people %}
   <p>On these facts the family's records give different answers, and which one is right is not settled yet. If you know, or have a paper, a photo or a family story that bears on it, {% if has_contact %}please use the "Tell me what you know" link under each person.{% else %}please tell the family member who shared this site with you.{% endif %}</p>
   {% for p in people %}
   <section class="records-differ-person">
-    <h2>{{ p.person_html }}</h2>
+    <h2 class="visually-hidden">{{ p.name }}</h2>
+    <ul class="prows">{{ parts.person_row(p.row) }}</ul>
     {% for f in p.facts %}
-    <h3>{{ f.label }}</h3>
-    <ul>
-      {% for v in f.versions %}
-      <li><span class="fact-version">{{ v.label }}</span>: {{ v.records_html }}.</li>
-      {% endfor %}
-    </ul>
-    <p class="note"><a href="{{ f.note_href }}">{{ f.note_text }}</a></p>
+    <div class="differ-block">
+      <h3>{{ f.label }}</h3>
+      <div class="differ-versions">
+        {%- for v in f.versions %}
+        <div class="differ-version">
+          <p class="differ-label">{{ v.label }}</p>
+          <p class="differ-records">{{ v.records_html }}.</p>
+        </div>
+        {%- if not loop.last %}<span class="differ-or" aria-hidden="true">or</span>{% endif %}
+        {%- endfor %}
+      </div>
+      <p class="note"><a href="{{ f.note_href }}">{{ f.note_text }}</a></p>
+    </div>
     {% endfor %}
     {% if p.contribute_href %}<p><a href="{{ p.contribute_href }}">Tell me what you know</a></p>{% endif %}
   </section>
   {% endfor %}
   {% else %}
-  <p class="empty">Nothing to look into just now. No two records on this site give different answers about a birth, baptism, marriage, death or burial, except where the difference has already been settled.</p>
+  <div class="soft-box">
+    <p class="empty">Nothing to look into just now. No two records on this site give different answers about a birth, baptism, marriage, death or burial, except where the difference has already been settled.</p>
+  </div>
   {% endif %}
 </article>
 {% endblock %}

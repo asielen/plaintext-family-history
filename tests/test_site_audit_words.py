@@ -244,13 +244,16 @@ class ExampleSiteTests(unittest.TestCase):
         # Ida Mae Castle is the one Castle on the site.
         html = self.page('surnames/castle.html')
         text = _words(html)
-        self.assertIn('1 person on this site carries this name, from 1881 to 1962.', text)
+        self.assertIn('1 person on this site carries this name', text)
+        # Her years are in her one row, so the facts line does not say them again.
+        self.assertEqual(text.count('1881 to 1962'), 1)
+        self.assertNotIn('From 1881', text)
         self.assertNotIn('Most often found in', text)
         self.assertNotIn('data-index-count', html)
         # Thomas's estimated birth year is never printed as a span of one year.
         text = _words(self.page('surnames/hartley.html'))
         self.assertNotIn('from 1840 to 1840', text)
-        self.assertIn('b. abt. 1840', text)
+        self.assertIn('born about 1840', text)
 
     def test_menu_leaves_out_records_differ_when_nothing_differs(self):
         for rel in ('index.html', f'persons/{THOMAS_EA}.html'):

@@ -404,11 +404,13 @@ class PlacePhotosAndRecordsTests(_Shared):
     @needs_photos
     def test_the_photo_strip_opens_the_popup_and_keeps_each_photos_shape(self):
         page = self.page(f'places/{FAIRVIEW}.html')
-        strip = re.search(r'<div class="photo-strip photo-row"[^>]*>.*?</div>', page, re.S)
+        # The person page's strip (`photo_strip` in _page.html).
+        strip = re.search(r'<ul class="pcards pcards-strip[^"]*"[^>]*>.*?</ul>', page, re.S)
         self.assertIsNotNone(strip)
         self.assertIn('data-popup-group', strip.group(0))
-        self.assertIn("data-popup='", strip.group(0))
-        ratios = [float(r) for r in re.findall(r'--r:([\d.]+)', strip.group(0))]
+        self.assertIn('data-popup="', strip.group(0))
+        ratios = [int(w) / int(h) for w, h in
+                  re.findall(r'<img src="[^"]*" alt="" width="(\d+)" height="(\d+)"', strip.group(0))]
         self.assertTrue(ratios)
         # The owner's clamp: 1:2 to 2:1.
         for r in ratios:
@@ -502,7 +504,7 @@ class InTheBrowserTests(_Shared):
     def test_the_photo_row_draws_each_photo_in_its_own_shape(self):
         # The owner's rule: nothing between 1:2 and 2:1 is cropped.
         got = self.probe(f'places/{FAIRVIEW}.html', """
-            return [].map.call(document.querySelectorAll('.photo-row img'), function (i) {
+            return [].map.call(document.querySelectorAll('.pcards-strip img:not(.pcard-charm)'), function (i) {
               return [i.naturalWidth, i.naturalHeight, i.clientWidth, i.clientHeight]; });""")
         self.assertTrue(got)
         for nw, nh, cw, ch in got:

@@ -205,10 +205,10 @@ class PhotoPageTests(_PhotoPages):
 
     def test_the_strip_shows_the_photo_once_and_links_to_its_page(self):
         strip = self.page(f'persons/{THOMAS}.html')
-        strip = strip[strip.index('class="photo-strip"'):]
-        strip = strip[:strip.index('</div>')]
+        strip = strip[strip.index('class="pcards pcards-strip"'):]
+        strip = strip[:strip.index('</ul>')]
         # The pop-up's data carries every version; the tiles show the front once.
-        strip = re.sub(r"data-popup='[^']*'", '', strip)
+        strip = re.sub(r'data-popup="[^"]*"', '', strip)
         self.assertEqual(strip.count(MF('photos/family.jpg')), 1)
         self.assertNotIn(MF('photos/family-back.jpg'), strip)
         self.assertIn('href="../photos/' + site_mod.photo_page_name('g-family') + '"', strip)
@@ -576,7 +576,9 @@ class PhotoWorkshopTests(_PhotoPages):
         page = self.page(f'persons/{THOMAS}.html')
         self.assertIn('data-popup-group', page)
         self.assertIn('/vendor/fha-popup.js', page)
-        items = [json.loads(html_mod.unescape(m)) for m in re.findall(r"data-popup='([^']*)'", page)]
+        # The strip's cards write the attribute in double quotes, escaped.
+        items = [json.loads(html_mod.unescape(a or b))
+                 for a, b in re.findall(r"data-popup=(?:'([^']*)'|\"([^\"]*)\")", page)]
         family = next(i for i in items if site_mod.photo_page_name('g-family') in i['h'])
         self.assertEqual(family['h'], f"../photos/{site_mod.photo_page_name('g-family')}#in={THOMAS}")
         self.assertEqual([v[0] for v in family['v']], ['Front', 'Cropped', 'Back'])
