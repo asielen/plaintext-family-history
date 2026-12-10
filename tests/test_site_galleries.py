@@ -201,8 +201,8 @@ class GalleryTests(_Galleries):
     def test_tiles_are_oldest_first_under_decade_headings(self):
         html = self.page(f'galleries/{THOMAS}.html')
         groups = re.findall(r'class="index-group-name">([^<]+)<', html)
-        # One photo a decade: the first two share a heading, never three.
-        self.assertEqual(groups, ['1870s and 1900s', '1920s'])
+        # One photo a decade, none ten years from another: each stands alone.
+        self.assertEqual(groups, ['1870s', '1900s', '1920s'])
 
     def test_tiles_have_their_pictures_size_so_nothing_jumps(self):
         # Each tile is its picture's own shape: the <img> carries the small
@@ -250,13 +250,12 @@ class GalleryTests(_Galleries):
 
     def test_the_photos_index_lists_every_gallery_with_its_count(self):
         html = self.page('photos.html')
-        # A picture card per gallery: its name, its kind for a screen reader
-        # (the corner badge says it for the eye), and under it the count.
+        # A picture card per gallery: its name and, under it, its kind and
+        # the count (nothing over the cover's picture).
         card = html[html.index(f'href="galleries/{THOMAS}.html"'):]
         card = card[:card.index('</a>')]
         self.assertIn('<span class="pcard-title">Thomas Hartley</span>', card)
-        self.assertIn('<span class="visually-hidden">. Person</span>', card)
-        self.assertRegex(card, '<span class="pcard-sub">3\u00a0photos · [^<]*2\u00a0albums</span>')
+        self.assertRegex(card, '<span class="pcard-sub"><span class="pcard-kind">Person · </span>3\u00a0photos · [^<]*2\u00a0albums</span>')
         self.assertIn(f'href="galleries/{self.farm}.html"', html)
         self.assertIn('<span class="pcard-title">The Farm</span>', html)
         self.assertIn('/photos.html">Photos</a>', self.page('index.html'))

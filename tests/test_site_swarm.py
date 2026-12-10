@@ -303,21 +303,22 @@ class SwarmPageTests(_SwarmBase):
         self.assertIn(f'<script type="fha/lazy" data-src="../vendor/fha-swarm.js" data-near="{near}"></script>', page)
         self.assertTrue((self.out_dir / 'vendor' / 'fha-swarm.js').is_file())
 
-    def test_the_words_come_first_and_sit_beside_the_chart_on_a_wide_screen(self):
+    def test_the_words_come_first_and_the_chart_takes_the_whole_column(self):
         self._seed_person(T, 'Thomas Hartley', surname='Hartley')
         self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
         self._seed_source('s-1111111111', '1880 census', people=(T, W))
         self._run(linked=False)
         page = self._read(f'persons/{T}.html')
-        body = page[page.index('<div class="swarm-body">'):page.index('<noscript>', page.index('class="swarm"'))]
+        body = page[page.index('<div class="swarm-body">'):page.index('<ol class="swarm-list">')]
         # On a phone the description, key and size note come before the chart.
         side = body.index('<div class="swarm-side">')
         for part in ('class="swarm-lede"', 'class="swarm-key"', 'class="note swarm-size"'):
             self.assertLess(side, body.index(part))
             self.assertLess(body.index(part), body.index('class="swarm-chart"'))
         css = (Path(__file__).resolve().parent.parent / 'design' / 'styles.css').read_text(encoding='utf-8')
-        self.assertRegex(css, r'@media \(min-width: 48rem\) \{\s*\.swarm-body:has\(> \.swarm-chart:not\(\[hidden\]\)\) \{'
-                              r'[^}]*grid-template-areas: "chart side"')
+        # The chart is never squeezed beside the words (audit S6): at 1440
+        # it drew 408px wide and its names came out 5 to 7px tall.
+        self.assertNotIn('grid-template-areas: "chart side"', css)
 
     def test_without_a_family_tree_the_chart_has_a_section_of_its_own(self):
         self._seed_person(T, 'Thomas Hartley', surname='Hartley')

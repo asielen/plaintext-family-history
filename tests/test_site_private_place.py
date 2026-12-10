@@ -269,7 +269,10 @@ class SharedSitePagesTests(_Built):
     def test_a_private_place_with_no_public_place_above_shows_no_place(self) -> None:
         page = self.page(f'persons/{THOMAS}.html')
         self.assertNotIn(FARM_NAME, page)
-        self.assertRegex(page, r'Born</dt>\s*<dd><time datetime="1840-02-02">2 February 1840</time> <sup')
+        # The date, then straight to its footnote (a no-break space keeps
+        # the number on the date's line): no place between them.
+        self.assertRegex(page, r'Born</dt>\s*<dd><time datetime="1840-02-02">2 February 1840</time>'
+                               r'(?: |&nbsp;)<sup class="fn-ref">')
         self.assertIn(f'Buried: <a href="persons/{THOMAS}.html">Thomas Hartley</a></span></li>',
                       self.page('index.html'))
 

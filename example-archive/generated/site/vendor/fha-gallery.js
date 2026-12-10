@@ -28,7 +28,7 @@
  * the browser lays it out in reading order with no script and nothing moves
  * as pictures arrive. Columns end where their photos end: nothing is
  * cropped to make them level, and no script moves a tile once it is
- * drawn (the decade headings are decided by the build, `heads`). This
+ * drawn (the decade headings follow the photos the choices leave). This
  * file adds, on top of the page:
  *   - the shared filter bar's lister (vendor/fha-index.js) over the whole
  *     list: album pills with counts, person and place pickers, decade, with
@@ -57,6 +57,7 @@
   var EAGER = 6;           // tiles whose pictures load with the page
   var NO_DATE = 'No date yet';
   var NO_ALBUM = 'No album';
+  var SMALL_DECADE = 6;    // fewer photos than this share a heading (site.py _GALLERY_SMALL_DECADE)
   // Keys that change how the wall looks, not which photos: left out of the
   // order the photo page follows.
   var LOOK = { view: true, tile: true, show: true, page: true };
@@ -80,15 +81,75 @@
     return (pairs || []).map(function (pair) { return idOf(pair[1]); }).filter(Boolean);
   }
 
+  /* How many of `rows` fall in each decade. */
+  function decadeCounts(rows) {
+    var counts = {};
+    rows.forEach(function (row) {
+      if (row.d !== undefined) counts[row.d] = (counts[row.d] || 0) + 1;
+    });
+    return counts;
+  }
+
+  /* Each decade's heading, as `_decade_headings` in site.py: "1880s", or
+   * "1860s and 1870s" for a decade with fewer than SMALL photos and the
+   * decade ten years beside it (the next, else the one before, whichever
+   * is not already sharing). Decades further apart never share. */
+  function decadeHeadings(counts) {
+    var mate = {};
+    var out = {};
+    var order = Object.keys(counts).map(Number).sort(function (a, b) { return a - b; });
+    order.forEach(function (d) {
+      if (mate[d] !== undefined || counts[d] >= SMALL_DECADE) return;
+      [d + 10, d - 10].some(function (other) {
+        if (counts[other] === undefined || mate[other] !== undefined) return false;
+        mate[d] = other;
+        mate[other] = d;
+        return true;
+      });
+    });
+    order.forEach(function (d) {
+      out[d] = mate[d] === undefined ? d + 's'
+        : Math.min(d, mate[d]) + 's and ' + Math.max(d, mate[d]) + 's';
+    });
+    return out;
+  }
+
+  /* The pop-up's name for the photos it runs through: the album, person,
+   * place or decade the reader chose (each by its name), else the gallery's
+   * own title. `rows` are all the gallery's photos, where the names are. */
+  function popupTitle(state, rows, base) {
+    state = state || {};
+    var parts = [];
+    if (state.album) parts.push(state.album);
+    function namesOf(key, field) {
+      var want = String(state[key]).toLowerCase().split(',');
+      var names = [];
+      rows.forEach(function (row) {
+        (row[field] || []).forEach(function (pair) {
+          if (want.indexOf(idOf(pair[1])) >= 0 && names.indexOf(pair[0]) < 0) names.push(pair[0]);
+        });
+      });
+      return names;
+    }
+    if (state.person) parts = parts.concat(namesOf('person', 'p'));
+    if (state.place === 'none') parts.push('Not on the map');
+    else if (state.place) parts = parts.concat(namesOf('place', 'pl'));
+    if (state.decade) parts.push(state.decade === 'undated' ? NO_DATE : state.decade + 's');
+    if (state.has === 'back') parts.push('With a back');
+    else if (state.has === 'versions') parts.push('Several versions');
+    return parts.length ? parts.join(', ') : base;
+  }
+
   /* The lister's settings for a gallery: its filters, sorts and headings.
    * `row.i` is the row's place in the data file (oldest first), the tie
    * break that keeps one order on every reload. The place filter is a
    * comma-separated list of place ids (one pin may be several places), or
-   * "none" for the photos with no place on the map. `heads` is the data
-   * file's heading for each decade ("1860s and 1870s" for two small ones,
-   * decided by the build, so the page and the script agree); with a
-   * decade chosen, its heading names that decade alone. */
-  function galleryConfig(heads) {
+   * "none" for the photos with no place on the map. The headings are the
+   * build's rule (`decadeHeadings`, "1860s and 1870s" for two small
+   * neighbours) worked out over the photos the choices leave, so a
+   * heading never names a decade that was filtered out; with a decade
+   * chosen, its heading names that decade alone. */
+  function galleryConfig() {
     return {
       filters: {
         album: function (row, v) { return !!row.a && row.a.indexOf(v) >= 0; },
@@ -122,12 +183,13 @@
         }
       },
       sortDefault: 'old',
-      group: function (sort, state) {
+      group: function (sort, state, list) {
         if (sort === 'album') return function (row) { return firstAlbum(row) || NO_ALBUM; };
         var one = !!(state && state.decade);
+        var heads = one ? null : decadeHeadings(decadeCounts(list || []));
         return function (row) {
           if (row.d === undefined) return NO_DATE;
-          return (!one && heads && heads[String(row.d)]) || row.d + 's';
+          return (heads && heads[row.d]) || row.d + 's';
         };
       },
       display: ['view', 'tile'],
@@ -264,7 +326,8 @@
              v: row.v, p: row.p, l: row.pl };
   }
 
-  var api = { galleryConfig: galleryConfig, numbered: numbered,
+  var api = { galleryConfig: galleryConfig, decadeHeadings: decadeHeadings,
+              decadeCounts: decadeCounts, popupTitle: popupTitle, numbered: numbered,
               placeCounts: placeCounts, clusterPins: clusterPins,
               captionLine: captionLine, popupItem: popupItem,
               labelsAll: labelsAll, tileModel: tileModel, idOf: idOf,
@@ -418,7 +481,7 @@
     if (!data || !data.items || !index || !index.lister) return;
     var kind = root.getAttribute('data-gallery-kind') || '';
     var rows = numbered(data.items);
-    var cfg = galleryConfig(data.heads);
+    var cfg = galleryConfig();
     var current = rows;
     var grid = root.querySelector('[data-index-list]');
     var moreEl = root.querySelector('[data-index-more]');
@@ -436,8 +499,19 @@
     var drawn = 0;
     var firstDraw = true;
     cfg.render = function (row) { drawn += 1; return tileOf(row, kind, icons, firstDraw && drawn <= EAGER); };
+    // The line under the wall for paper and for no script: only the photos
+    // drawn are printed, so it says how many that is.
+    var cut = root.querySelector('[data-gallery-cut]');
+    function cutLine(list) {
+      if (!cut) return;
+      var shown = grid.querySelectorAll('.ptile').length;
+      cut.hidden = shown >= list.length;
+      cut.textContent = 'Only the first ' + shown.toLocaleString('en-US') + ' of ' +
+        list.length.toLocaleString('en-US') + ' photos are printed here. The rest are in the gallery on the family site.';
+    }
     cfg.after = function (state, list) {
       current = list;
+      cutLine(list);
       drawn = 0;
       firstDraw = false;
     };
@@ -462,7 +536,7 @@
       if (at < 0) return;
       ev.preventDefault();
       window.FhaPopup.open(function () { return current.map(popupItem); }, at, a, {
-        title: root.getAttribute('data-gallery-title') || '',
+        title: popupTitle(view.view.get(), rows, root.getAttribute('data-gallery-title') || ''),
         gallery: root.getAttribute('data-gallery') || '',
         by: orderKey(view.view.get(), index.hashOf)
       });

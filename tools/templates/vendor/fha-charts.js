@@ -258,21 +258,18 @@
    * links the reader can reach. */
   function svgRole(state) { return state.links != null ? 'group' : 'img'; }
 
-  /* A chart's years in words, as the rest of the site says them, in every
-   * box, the fan, the line above the chart and the related page: "1876 to
-   * 1914", "born about 1840", "died before 1920", "born between 1918 and
-   * 1920, died 1990"; never a dash and never "b. abt.". The data file
-   * keeps the short forms (_chart_year); `_chart_years_words` in site.py
-   * is the same rule. */
+  /* A chart's years in words, as the person page says them, in every box,
+   * the line above the chart and the related page: "1876 to 1914", "born
+   * about 1840", "born 1918 to 1920, died 1990"; never a dash and never
+   * "b. abt.". The data file keeps the short forms (_chart_year);
+   * `_chart_years_words` in site.py is the same rule. A fan cell too narrow
+   * for the words keeps the short form (fanYears below). */
   function wordYears(y) {
     y = String(y || '').trim();
-    if (!y) return '';
-    y = y.replace(/\babt\. /g, 'about ').replace(/\bbef\. /g, 'before ').replace(/\baft\. /g, 'after ');
-    if (/^[bd]\. /.test(y)) {
-      return y.replace(/(\d{4}s?)\s*–\s*(\d{4}s?)/g, 'between $1 and $2')
-        .replace(/^b\. /, 'born ').replace(/^d\. /, 'died ').replace(/, d\. /, ', died ');
-    }
-    return y.replace(/\s*[–-]\s*(?=(?:about |before |after )?\d)/, ' to ');
+    var spelled = /^[bd]\. /.test(y);
+    y = y.replace(/\babt\. /g, 'about ').replace(/\bbef\. /g, 'before ').replace(/\baft\. /g, 'after ')
+      .replace(/^b\. /, 'born ').replace(/(^|, )d\. /, '$1died ');
+    return spelled ? y.replace(/\s*–\s*/g, ' to ') : y.replace(/\s*–\s*/, ' to ');
   }
 
   /* A fan cell's years in `chars` letters: the plain words when they fit
@@ -288,7 +285,7 @@
     var bare = /^born /.test(words) && words.indexOf(', died') < 0 ? words.slice(5) : '';
     if (bare && bare.length <= chars) return bare;
     var short = raw.replace(/(\d)\s*–\s*(?=(?:abt\. |bef\. |aft\. )?\d)/, '$1-');
-    if (/(?:b|d|abt|bef|aft)\. /.test(short)) marks.short = true;
+    if (/\b(?:b|d|abt|bef|aft)\. /.test(short)) marks.short = true;
     return fit(short, chars);
   }
 

@@ -204,7 +204,7 @@
       {#- The mock-up's wide card (T7): the picture at the left. -#}
       <ul class="pcards is-wide home-story" data-size="l">
         <li>{{ parts.card(s.href, s.title, sub=s.sub, picture=s.picture.src if s.picture else none,
-                          drawn=s.picture.drawn if s.picture else false, fit='whole' if s.picture and s.picture.drawn else 'cover',
+                          drawn=s.picture.drawn if s.picture else false, focus=s.picture.focus if s.picture else none, fit='whole' if s.picture and s.picture.drawn else 'cover',
                           text=s.summary) }}</li>
       </ul>
       {% endif %}

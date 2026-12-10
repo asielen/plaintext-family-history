@@ -1886,7 +1886,7 @@ class FamilySentenceTests(_Base):
         self._run(linked=False)
         fam = self._family(self._read('persons/p-1111111111.html'))
         self.assertIn('Stepmother of <a href="p-6666666666.html">Warren Hartley</a> '
-                      '(b. 1900).', fam)
+                      '(born 1900).', fam)
 
         self.conn.execute("UPDATE relationships SET date_start = NULL WHERE rel = 'spouse'")
         self._run(linked=False)
@@ -2029,7 +2029,7 @@ class FamilySentenceTests(_Base):
         self._run(linked=False)
         fam = self._family(self._read('persons/p-1111111111.html'))
         self.assertIn('Stepmother of <a href="p-6666666666.html">Warren Hartley</a> '
-                      '(b. 1900).', fam)
+                      '(born 1900).', fam)
         self.assertNotIn('Living Son', fam)
         self.assertNotIn('Sealed Son', fam)
 

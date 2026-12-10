@@ -370,9 +370,18 @@ ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0;
                margin: calc(-1 * var(--space-2)) 0 var(--space-3); }
 .tag-pill { font-style: italic; font-size: var(--text-sm); color: var(--muted); margin: 0; }
 .tag-pill + .tag-pill::before { content: "\00b7"; font-style: normal; padding: 0 0.45em; }
-/* Past six tags, "+3" opens the rest. */
+/* Below 48rem the tags wrap, so, as in the footer, the dots go and the
+   words keep a space between them: no line starts with a dot. */
+@media (max-width: 47.99rem) {
+  .tag-pill + .tag-pill::before { content: none; }
+  ul.tag-pills { column-gap: 0.9em; }
+}
+/* Past six tags, "+3 more" opens the rest: words, not the browser's
+   triangle. */
 .tag-more { font-size: var(--text-sm); color: var(--muted); margin: 0 0 0 0.6em; }
-.tag-more summary { cursor: pointer; }
+.tag-more summary { cursor: pointer; list-style: none; text-decoration: underline dotted;
+                    text-underline-offset: 0.2em; }
+.tag-more summary::-webkit-details-marker { display: none; }
 .tag-more ul.tag-pills { margin: var(--space-1) 0 0; }
 
 /* Homepage intro (notes/home.md). First paragraph reads as a lead. */
@@ -587,16 +596,6 @@ figure.embed a::after { content: "\2197"; position: absolute; right: var(--space
 figure.embed a:hover::after, figure.embed a:focus-visible::after { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { figure.embed a::after { transition: none; } }
 @media print { figure.embed a::after { content: none; } }
-/* The Stories index (stories.html): one card per written story, then the
-   newspaper stories as a plain list. */
-ul.story-cards { list-style: none; padding: 0; margin: var(--space-3) 0 0;
-                 display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: var(--space-5); }
-.story-card { display: flex; flex-direction: column; gap: var(--space-1); height: 100%;
-              border-top: var(--rule-heavy); padding-top: var(--space-2); color: var(--ink); text-decoration: none; }
-.story-card-title { font-family: var(--font-serif); font-size: var(--text-xl); font-weight: 700; line-height: 1.25; }
-.story-card:hover .story-card-title { color: var(--link); }
-.story-card-summary { color: var(--ink-soft); }
-.story-card-years { color: var(--muted); font-style: italic; font-size: var(--text-sm); }
 ul.story-list { list-style: none; padding: 0; margin: 0; }
 ul.story-list li { padding: 0.4em 0; border-bottom: 1px solid var(--rule); }
 ul.story-list .index-line { display: block; }
@@ -915,6 +914,11 @@ ul.rrows > li, ul.prows > li { margin: 0; }
 .rrow-date b { display: block; }
 .rrow-date small { display: block; color: var(--muted); font-size: var(--text-xs); }
 .rrow-num { float: left; min-width: 1.6em; color: var(--muted); font-size: var(--text-xs); line-height: 1.9; }
+/* A numbered row keeps its date and age in one column beside the number,
+   so a date that wraps ("20 December / 1883") never pulls the age under
+   the number. */
+.rrow-date:has(> .rrow-num) { position: relative; padding-left: 1.6em; }
+.rrow-date:has(> .rrow-num) > .rrow-num { position: absolute; left: 0; top: 0; float: none; }
 .rrow-main { grid-area: main; min-width: 0; }
 /* A record with no facts has no last column: the title takes its room. */
 .rrow-main:last-child { grid-column-end: -1; }
@@ -1449,9 +1453,21 @@ ul.pcards.is-wall > .ptile { grid-row: span var(--span, 31); min-width: 0; paddi
   .pcard.is-tile .pcard-body { opacity: 1; }
   [data-view-tile="s"] .pcard.is-tile .pcard-body { display: none; }
 }
+/* Under a finger the caption is always there, so it stays to one line and a
+   short fade: on a wide photo about 4rem tall a two-line caption and the year
+   would cover the faces. A tile under 7rem tall shows the caption alone,
+   without the year (the year is in its name for a screen reader, and on the
+   photo's page). */
+@media screen and (hover: none) {
+  .pcard.is-tile { container-type: size; }
+  .pcard.is-tile .pcard-body { padding-top: var(--space-4); }
+  .pcard.is-tile .pcard-title { -webkit-line-clamp: 1; }
+  @container (max-height: 7rem) { .pcard-sub { display: none; } }
+}
 /* A decade's heading runs across the wall, --hs rows tall. A small decade
-   shares its heading with one neighbour ("1860s and 1870s"), decided by
-   the build (`_decade_headings` in site.py), the same at every width. */
+   shares its heading with the decade right beside it ("1860s and 1870s"):
+   the build decides it (`_decade_headings` in site.py) and the script works
+   it out again over the photos a reader's choices leave. */
 ul.pcards.is-wall > .index-group { grid-column: 1 / -1; grid-row: span var(--hs); align-items: flex-end;
                                    padding: 0 0 var(--space-1); border-bottom: var(--rule-heavy); margin-bottom: var(--u); }
 ul.pcards.is-wall > .index-group:first-child { grid-row: span calc(var(--hs) - 4); }
@@ -1479,6 +1495,14 @@ ul.pcards.is-wall > .index-group:first-child { grid-row: span calc(var(--hs) - 4
 /* The page a gallery belongs to, as one small card under the title. */
 ul.prows.gallery-owner { border-top: 0; max-width: 28rem; margin: var(--space-2) 0 0; }
 ul.prows.gallery-owner .prow { border-bottom: 0; padding: 0; }
+/* The years sit beside the name, not at the far edge of the row. */
+@media (min-width: 40.01rem) {
+  ul.prows.gallery-owner .prow { grid-template-columns: 2.5rem minmax(0, max-content) auto; justify-content: start; }
+  ul.prows.gallery-owner .prow-years { text-align: left; }
+}
+/* Said under a wall that stops at its first photos: with script off, and on
+   paper, where the rest are never drawn. Script rewrites the numbers. */
+.gallery-cut { display: none; margin: var(--space-3) 0 0; color: var(--ink-soft); font-size: var(--text-sm); }
 /* The Photos page: the latest photos in one row shared out by shape (a wide
    photo takes more of it), so every photo is whole and the row ends flush;
    fewer of them on a narrow screen. */
@@ -1505,8 +1529,10 @@ ul.photo-row a:hover .photo-row-cap, ul.photo-row a:focus-visible .photo-row-cap
 @container (max-width: 44rem) { ul.photo-row > li:nth-child(n+6) { display: none; } }
 @container (max-width: 26rem) { ul.photo-row > li:nth-child(n+4) { display: none; } }
 h2.photos-galleries-h { font-size: var(--text-xl); margin: var(--space-5) 0 0; }
-/* A gallery card: the cover (one photo, or a mosaic of up to four), its
-   kind in the top left corner and its count in the top right. */
+/* A gallery card: the cover (one photo, or a mosaic of up to four) with its
+   kind, count and years in the line under it, nothing over the picture. The
+   kind is left off where the list's heading already names it. */
+ul.pcards.gallery-cards:has(> .index-group) .pcard-kind { display: none; }
 ul.pcards.gallery-cards { --card-min: 13rem; gap: var(--space-4) var(--space-3); }
 @media (max-width: 40em) { ul.pcards.gallery-cards { --card-min: 9rem; gap: var(--space-3) var(--space-2); } }
 ul.pcards.gallery-cards > .index-group { grid-column: 1 / -1; padding-top: var(--space-3); border-bottom: var(--rule-heavy); }
@@ -1718,20 +1744,41 @@ article.source .source-reads h2 { margin-top: 0; }
      no dark fade), the decade headings across the page. */
   ul.pcards.is-wall { display: block; columns: 4; column-gap: 6pt; }
   ul.pcards.is-wall > .ptile { break-inside: avoid; padding: 0 0 6pt; }
-  ul.pcards.is-wall > .index-group { column-span: all; padding-top: 8pt; margin-bottom: 6pt; }
+  ul.pcards.is-wall > .index-group { column-span: all; padding-top: 8pt; }
   .pcard.is-tile { height: auto; background: none; }
-  .pcard.is-tile .pcard-pic > img { width: 100%; height: auto; }
+  /* A tile prints at most --print-tile-h tall, the whole picture scaled
+     down, never cropped; a heading reserves that and a caption's room. One
+     value, so the two cannot drift apart. */
+  ul.pcards.is-wall { --print-tile-h: 8cm; --print-reserve: calc(var(--print-tile-h) + 2.5cm); }
+  .pcard.is-tile .pcard-pic > img { width: auto; max-width: 100%; height: auto; max-height: var(--print-tile-h); }
   .pcard.is-tile .pcard-body, .pcard.is-tile.cap-top .pcard-body { position: static; opacity: 1; padding: 2pt 0 0; background: none; }
   .pcard.is-tile .pcard-title, .pcard.is-tile .pcard-sub { color: #000; }
   .pcard.is-tile .pcard-title { display: block; -webkit-line-clamp: none; }
   .pcard.is-tile .pcard-badges, .photos-latest { display: none !important; }
-  ul.pcards.gallery-cards .pcard-pic > img { width: 100%; height: 100%; max-width: none; object-fit: cover; }
-  ul.pcards.gallery-cards > li { break-inside: avoid; }
+  /* A heading keeps with its first row. `break-after: avoid` is not
+     honoured before a column-spanning heading, so the heading reserves the
+     room of a row itself (--print-reserve, set with the tile cap below): its
+     rule is drawn that far down, in the space the next row then moves up
+     into (the negative margin), and a heading with less than that left on
+     the sheet starts the next one. */
+  ul.pcards.is-wall > .index-group, ul.pcards.gallery-cards > .index-group {
+    flex-wrap: wrap; border-bottom: 0; margin-bottom: calc(6pt - var(--print-reserve, 5cm)); }
+  ul.pcards.is-wall > .index-group::after, ul.pcards.gallery-cards > .index-group::after {
+    content: ""; flex: 0 0 100%; height: var(--print-reserve, 5cm); margin-top: 2pt; border-top: 2pt solid #000; }
+  .gallery-cut:not([hidden]) { display: block; }
+  /* The Photos page's galleries on paper: a name list in three columns (a
+     card each would run to dozens of sheets), each with its kind, count and
+     years; a heading stays with its first names. */
+  ul.pcards.gallery-cards { display: block; columns: 3; column-gap: 14pt; }
+  ul.pcards.gallery-cards > li { break-inside: avoid; margin: 0 0 4pt; }
+  ul.pcards.gallery-cards > .index-group { column-span: all; margin-top: 10pt; }
+  ul.pcards.gallery-cards .pcard { display: block; height: auto; border: 0; border-radius: 0; background: none; }
+  ul.pcards.gallery-cards .pcard-pic { display: none; }
+  ul.pcards.gallery-cards .pcard-body { padding: 0; }
   /* No picture column on paper: the date, title and facts take the line. */
   .rrow { grid-template-columns: 8.5rem minmax(0, 1fr) auto; grid-template-areas: "date main n"; }
   .icon-mark { filter: none !important; }
   .timeline li.tl-marked { list-style: disc; }
-  ul.tl li.tl-marked::before { content: ""; }
 }
 .cite-copy { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 .cite-copy[hidden] { display: none; }
@@ -2142,11 +2189,17 @@ a.fha-name:hover { color: var(--accent); }
 .gen-num { font-family: var(--font-display); font-weight: 400; font-size: 2.4rem; line-height: 0.85;
            color: var(--accent); font-variant-numeric: oldstyle-nums; }
 
-/* Profile portrait — a photographic plate at the head of a person record. */
-.person-portrait { float: right; width: 9rem; height: 11rem; object-fit: cover;
+/* Profile portrait — a photographic plate at the head of a person record.
+   A fixed width and the picture's own shape (its aspect-ratio comes inline
+   from the page, clamped to 1:2 and 2:1 around the marked faces), so the
+   height follows and the room is kept before the picture arrives. The
+   drawn stand-in and the "No photo yet" box keep the upright plate. */
+.person-portrait { float: right; width: 9rem; height: auto; aspect-ratio: 9 / 11; object-fit: cover;
                    border-radius: var(--radius-md); background: var(--surface-sunken);
                    margin: 0 0 var(--space-4) var(--space-5); }
-@media (max-width: 32rem) { .person-portrait { width: 7rem; height: 8.5rem; } }
+/* On a phone a short head (a name and no summary) would leave Key facts
+   squeezed into the strip beside the portrait: they start under it. */
+@media (max-width: 32rem) { .person-portrait { width: 7rem; } .person-facts { clear: right; } }
 /* On the narrowest phones the portrait sits above the name, so a long name
    has the whole line and only a word longer than the line ever breaks. */
 @media screen and (max-width: 22.5rem) {
@@ -2214,7 +2267,18 @@ a.fha-name:hover { color: var(--accent); }
 .ptree-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4);
                margin: 0 0 var(--space-3); }
 .ptree-body { overflow-x: auto; padding: var(--space-2) 0;
-              min-height: calc(var(--ptree-h-phone, 0px) + 2 * var(--space-2)); }
+              min-height: calc(var(--ptree-h-phone, 0px) + 2 * var(--space-2));
+              /* A drawing wider than its room shows a soft shadow at the
+                 edge it runs past, so the reader can tell it scrolls even
+                 where the scroll bar stays hidden until touched. The paper
+                 bands move with the drawing and cover the shadow once
+                 that edge is reached. */
+              background:
+                linear-gradient(to right, var(--paper) 40%, transparent) left / 2.5rem 100% no-repeat local,
+                linear-gradient(to left, var(--paper) 40%, transparent) right / 2.5rem 100% no-repeat local,
+                linear-gradient(to right, rgb(0 0 0 / 0.16), transparent) left / 1rem 100% no-repeat scroll,
+                linear-gradient(to left, rgb(0 0 0 / 0.16), transparent) right / 1rem 100% no-repeat scroll;
+              scrollbar-width: thin; }
 /* The tree fits 2, 4, 5 and then 6 children across as the screen widens
    (the sheet stops growing at 68.125rem), so the room follows. */
 @media (min-width: 48rem) {
@@ -2244,7 +2308,7 @@ a.fha-name:hover { color: var(--accent); }
 /* A Private card on the family group sheet. */
 .ftree-private { color: var(--muted); font-variant: small-caps; }
 @media print { .ptree-tools { display: none; }
-               .ptree-body { overflow: visible; padding: 0; min-height: 0; }
+               .ptree-body { overflow: visible; padding: 0; min-height: 0; background: none; }
                .ptree:not(.ptree-live) .ptree-key { display: none; }
                .ptree-sheet { display: none; }
                .ptree-body svg { max-width: 100%; } }
@@ -2258,27 +2322,25 @@ a.fha-name:hover { color: var(--accent); }
 .swarm { margin-top: var(--space-6); }
 .swarm-lede { max-width: var(--measure); margin-top: 0; color: var(--ink-soft); }
 .swarm-chart { position: relative; max-width: 56rem; margin: var(--space-4) auto 0; }
-/* Wide: the chart at the left, the words, key and size note beside it. A
-   phone keeps the page order: the words first, then the chart. */
-@media (min-width: 48rem) {
-  .swarm-body:has(> .swarm-chart:not([hidden])) {
-    display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(14rem, 1fr);
-    grid-template-areas: "chart side"; gap: var(--space-6); align-items: center; }
-  .swarm-body > .swarm-side { grid-area: side; }
-  .swarm-body > .swarm-chart { grid-area: chart; margin: 0; }
-  .swarm-body .swarm-key { flex-direction: column; }
-}
+/* The words, key and size note first, then the chart across the whole
+   column, so its names are drawn large enough to read (fha-swarm.js drops
+   any name that would come out under 12px; the tip and the list carry
+   them all). */
+.swarm-lede-plain { max-width: var(--measure); margin-top: 0; color: var(--ink-soft); }
 .swarm-chart svg { display: block; width: 100%; height: auto; }
 .swarm-ring { fill: none; stroke: var(--rule-strong); stroke-dasharray: 2 4; }
 .swarm-hub circle { fill: var(--ink); }
-.swarm-hub text { fill: var(--paper); font-family: var(--font-serif); font-weight: 700; font-size: 13px;
+/* The sizes of the names in the chart are fha-swarm.js's, worked out
+   from the width the chart is shown at (an SVG attribute loses to any CSS
+   font-size, so none is set here). */
+.swarm-hub text { fill: var(--paper); font-family: var(--font-serif); font-weight: 700;
                   text-anchor: middle; }
 .swarm-node circle { stroke: var(--paper); stroke-width: 1.5; }
 .swarm-node[role="link"] { cursor: pointer; }
 .swarm-node.swarm-nopage circle { fill-opacity: .55; }
 .swarm-node:hover circle, .swarm-node:focus circle { stroke: var(--ink); stroke-width: 2; }
 .swarm-node:focus { outline: none; }
-.swarm-node text { font-family: var(--font-sans); font-size: 11px; fill: var(--ink); text-anchor: middle;
+.swarm-node text { font-family: var(--font-sans); fill: var(--ink); text-anchor: middle;
                    pointer-events: none; paint-order: stroke; stroke: var(--paper); stroke-width: 3px; }
 .swarm-immediate, .swarm-node.swarm-immediate circle { background: var(--swarm-immediate); fill: var(--swarm-immediate); }
 .swarm-close, .swarm-node.swarm-close circle { background: var(--swarm-close); fill: var(--swarm-close); }
@@ -2292,7 +2354,9 @@ a.fha-name:hover { color: var(--accent); }
              margin: var(--space-3) 0 0; padding: 0; font-size: var(--text-sm); }
 .swarm-key li { display: inline-flex; align-items: center; gap: var(--space-2); }
 .swarm-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
-.swarm-list { columns: 2 18rem; font-size: var(--text-sm); }
+/* The no-script list in two columns, with room in the gap for the
+   right-hand column's numbers. */
+.swarm-list { columns: 2 18rem; column-gap: 3rem; font-size: var(--text-sm); }
 .swarm-list li { break-inside: avoid; }
 @media print { .swarm-tip { display: none; }
                .swarm-chart svg, .swarm-dot { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
@@ -3399,6 +3463,15 @@ table.family-children th:nth-child(2) { width: 38%; }
   .life-tl > .tl-place.tl-place-none { height: 0; width: 6rem; min-height: 0;
                                        border: 0; border-top: 1px solid var(--rule); }
   ul.tl li { break-inside: avoid; }
+  /* The rail and its bullets sit a little in from the paper's edge, so a
+     bullet is printed whole rather than cut where the sheet's margin
+     starts; a line with a drawn mark (born, married) gets its bullet back,
+     since the marks stay off paper. */
+  ul.tl { margin-left: 0.6rem; }
+  ul.tl li.tl-marked::before { content: ""; }
+  /* A photo strip's "+5 more, Open gallery" tile and its "All 44 photos"
+     link are things to click: on paper the photos printed are the strip. */
+  .sect-more, .pcards-strip > li:has(> .pcard.is-words) { display: none !important; }
   /* The year scale stays with the first person under it, and a person's row is never split. */
   .who-axis { break-after: avoid; }
   .who-row { break-inside: avoid; }
