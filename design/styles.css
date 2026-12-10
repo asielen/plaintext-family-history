@@ -2660,6 +2660,7 @@ a.ctl:hover { border-color: var(--ink); }
 .dm-svg text { fill: var(--ink); font-size: 12px; font-weight: 700; paint-order: stroke; stroke: var(--surface);
                stroke-width: 3px; stroke-linejoin: round; }
 .dm-svg tspan { fill: var(--muted); font-weight: 400; }
+.dm-leader { fill: none; stroke: var(--muted); stroke-width: 0.8; }
 .dm-svg a:hover .dm-dot { fill: var(--link-hover); fill-opacity: 1; }
 .dm-svg a:hover text, .dm-svg a:focus-visible text { text-decoration: underline; }
 .dm-svg a:focus-visible .dm-dot { stroke: var(--focus-ring); stroke-width: 3; }

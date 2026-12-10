@@ -1022,6 +1022,9 @@ _DM_MIN_SPAN = 0.4
 # it is drawn only when the map covers at least this many degrees across.
 _DM_LAND_MIN_SPAN = 24.0
 _DM_LABEL_CHARS = 18
+# How many of a map's busiest places are always named, even where pins
+# crowd: a map whose biggest pins carry no name tells her nothing.
+_DM_ALWAYS_NAMED = 3
 
 
 @functools.lru_cache(maxsize=1)
@@ -1267,60 +1270,113 @@ def _drawn_map(places: list[dict], max_pins: int = _DM_MAX_PINS, wide: bool = Fa
             _x, y = project(cx / kx, k * step)
             grid.append(f'M0 {_dm_num(y)}H{w}')
             k += 1
-        # Pins, then labels. Every pin is an obstacle before any label is
-        # placed, so no pin ever sits over part of a name ("Fairview" read
-        # "irview" when one did); the biggest place gets the first choice of
-        # side, and a name with no free side is left off. The template also
-        # draws every name after every pin, so a name a little longer than
-        # reckoned still lies on top.
+        # Pins, then names. The template draws every name after every pin,
+        # with a paper-coloured halo, so no pin is ever drawn over a letter
+        # ("Fairview" read "irview" when one was). Names are placed biggest
+        # place first, each clear of the other names and of the other pins;
+        # the biggest few places (`_DM_ALWAYS_NAMED`) are always named, if
+        # need be over a smaller place's pin. Any other name with no room is
+        # left off, and its pin keeps it as a tooltip.
         pins = []
         for p in usable:
             x, y = project(p['lon'], p['lat'])
             n = int(p.get('count') or 0)
             r = v['r_min'] + (v['r_max'] - v['r_min']) * math.sqrt(n / max_count)
             pins.append({'x': x, 'y': y, 'r': r, 'p': p, 'n': n})
-        pin_boxes = [(q['x'] - q['r'] - 1, q['y'] - q['r'] - 1, q['x'] + q['r'] + 1, q['y'] + q['r'] + 1)
-                     for q in pins]
-        boxes: list = []                    # the labels placed so far
+        boxes: list = []                    # the names placed so far
 
-        def free(b):
+        def overlaps(b, o):
+            return b[0] < o[2] and b[2] > o[0] and b[1] < o[3] and b[3] > o[1]
+
+        def pin_box(o):
+            return (o['x'] - o['r'] - 1, o['y'] - o['r'] - 1, o['x'] + o['r'] + 1, o['y'] + o['r'] + 1)
+
+        def free(b, q, over_smaller=False):
+            """Room for a name: inside the picture, clear of every name
+            placed so far and of every pin but its own, or, as the last
+            resort for one of the biggest places, of every pin not smaller
+            than its own (a smaller pin then lies under the name)."""
             if b[0] < 2 or b[2] > w - 2 or b[1] < 2 or b[3] > h - 2:
                 return False
-            return not any(b[0] < o[2] and b[2] > o[0] and b[1] < o[3] and b[3] > o[1]
-                           for o in pin_boxes + boxes)
+            if any(overlaps(b, o) for o in boxes):
+                return False
+            return not any(overlaps(b, pin_box(o)) for o in pins
+                           if o is not q and not (over_smaller and o['n'] < q['n']))
 
+        def spot(q, tw, d, way):
+            """The name's box, where its text is drawn, and the point a
+            leader line runs to, `d` out from the pin's centre."""
+            # The box runs from a capital's top to a descender's foot around
+            # the text's baseline `ty`, the same for every side.
+            x, y = q['x'], q['y']
+            up, down = font * 0.85, font * 0.25
+            k = d * 0.7                     # the four corners, for a leader
+            if way in ('right', 'left'):
+                ty = y + font * 0.35
+                x0 = x + d if way == 'right' else x - d - tw
+            elif way == 'above':
+                ty, x0 = y - d - down, x - tw / 2
+            elif way == 'below':
+                ty, x0 = y + d + up, x - tw / 2
+            else:
+                ty = y - k - down if way.startswith('above') else y + k + up
+                x0 = x + k if way.endswith('right') else x - k - tw
+            b = (x0, ty - up, x0 + tw, ty + down)
+            if way == 'right' or way.endswith('-right'):
+                tx, anchor = b[0], 'start'
+            elif way == 'left' or way.endswith('-left'):
+                tx, anchor = b[2], 'end'
+            else:
+                tx, anchor = x, 'middle'
+            # Where a leader line meets the name: its near side.
+            if way in ('right', 'left'):
+                end = (b[0] - 1 if way == 'right' else b[2] + 1, y)
+            elif way == 'above':
+                end = (x, b[3])
+            elif way == 'below':
+                end = (x, b[1])
+            else:
+                end = (tx, b[3] if way.startswith('above') else b[1])
+            return b, (tx, ty, anchor), end
+
+        sides = ('right', 'left', 'above', 'below')
+        corners = ('above-right', 'above-left', 'below-right', 'below-left')
         cw = font * 0.62                    # a bold sans letter, with room to spare
         drawn_pins = []
-        for q in pins:
+        # Names go biggest place first (the pins are in that order), so a
+        # smaller place's name is the one that gives way.
+        for rank, q in enumerate(pins):
             p = q['p']
             name = str(p.get('name') or '')
             label = None
             # The whole name, or a long one cut with an ellipsis; never a
-            # different name. No free side: no label (the pin keeps its name).
-            for text in (name if len(name) <= _DM_LABEL_CHARS else name[:_DM_LABEL_CHARS - 1] + '…',):
-                if not text:
-                    continue
+            # different name.
+            text = name if len(name) <= _DM_LABEL_CHARS else name[:_DM_LABEL_CHARS - 1] + '…'
+            if text:
                 tw = (len(text) + 1 + len(f"{q['n']:,}")) * cw + 3     # the name, a space, the count
                 gap = q['r'] + 3
-                for side in ('right', 'left', 'above', 'below'):
-                    if side == 'right':
-                        b = (q['x'] + gap, q['y'] - font * 0.75, q['x'] + gap + tw, q['y'] + font * 0.3)
-                        tx, ty, anchor = b[0], q['y'] + font * 0.35, 'start'
-                    elif side == 'left':
-                        b = (q['x'] - gap - tw, q['y'] - font * 0.75, q['x'] - gap, q['y'] + font * 0.3)
-                        tx, ty, anchor = b[2], q['y'] + font * 0.35, 'end'
-                    elif side == 'above':
-                        b = (q['x'] - tw / 2, q['y'] - gap - font * 1.05, q['x'] + tw / 2, q['y'] - gap)
-                        tx, ty, anchor = q['x'], q['y'] - gap - font * 0.2, 'middle'
-                    else:
-                        b = (q['x'] - tw / 2, q['y'] + gap, q['x'] + tw / 2, q['y'] + gap + font * 1.05)
-                        tx, ty, anchor = q['x'], q['y'] + gap + font * 0.8, 'middle'
-                    if free(b):
+                # A free side; then a spot a little further out, joined to
+                # the pin by a short leader line; then, for the biggest few
+                # places only, the same spots over smaller places' pins,
+                # which lie under the name and its paper-coloured halo.
+                tries = [(gap, way, False) for way in sides]
+                tries += [(gap + font * step, way, False) for step in (1.2, 2.4)
+                          for way in sides + corners]
+                if rank < _DM_ALWAYS_NAMED:
+                    tries += [(d, way, True) for d, way, _ in tries]
+                for d, way, over in tries:
+                    b, (tx, ty, anchor), end = spot(q, tw, d, way)
+                    if free(b, q, over):
                         boxes.append(b)
                         label = {'text': text, 'x': tx, 'y': ty, 'anchor': anchor}
+                        if d > gap:
+                            ex, ey = end
+                            dist = math.hypot(ex - q['x'], ey - q['y']) or 1
+                            sx = q['x'] + (ex - q['x']) * (q['r'] + 1) / dist
+                            sy = q['y'] + (ey - q['y']) * (q['r'] + 1) / dist
+                            label['leader'] = (f'M{_dm_num(sx)} {_dm_num(sy)}'
+                                               f'L{_dm_num(ex)} {_dm_num(ey)}')
                         break
-                if label:
-                    break
             n = q['n']
             drawn_pins.append({
                 'x': round(q['x'], 1), 'y': round(q['y'], 1), 'r': round(q['r'], 1),
@@ -1328,7 +1384,8 @@ def _drawn_map(places: list[dict], max_pins: int = _DM_MAX_PINS, wide: bool = Fa
                 'href': p.get('href') or '',
                 'count_text': f'{n:,}',
                 'label': ({'text': label['text'], 'x': round(label['x'], 1),
-                           'y': round(label['y'], 1), 'anchor': label['anchor']}
+                           'y': round(label['y'], 1), 'anchor': label['anchor'],
+                           'leader': label.get('leader', '')}
                           if label else None)})
         # Smallest last so a small pin over a big one stays clickable.
         drawn_pins.sort(key=lambda d: -d['r'])

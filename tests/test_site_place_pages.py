@@ -54,6 +54,12 @@ FAMILY_NOTES = 'sources/other/hartley-family-notes_s-fa1234567b.md'
 CHROME = next((c for c in (shutil.which('chrome'), shutil.which('google-chrome'), shutil.which('chromium'),
                            r'C:\Program Files\Google\Chrome\Application\chrome.exe')
                if c and Path(c).is_file()), None)
+# The photo index reads the keywords inside the example's photos with
+# exiftool. Where it is not installed (CI) the site is built without the
+# photo catalog, and only the tests that look at photos are skipped.
+EXIFTOOL = shutil.which('exiftool')
+needs_photos = unittest.skipUnless(EXIFTOOL, 'exiftool is not installed - the photo index needs it; '
+                                             'these run on a machine that has it')
 
 
 def _add_claims(root: Path, source_rel: str, claim_yaml: str) -> None:
@@ -86,8 +92,9 @@ def _build(root: Path, out: Path, **mode):
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         index_mod.build_index(root, {})
         # The photo catalog, as `fha photoindex` leaves it, so the place
-        # pages have their photos.
-        photoindex.run_scan(root, load_fha_yaml(root))
+        # pages have their photos (only where exiftool can read them).
+        if EXIFTOOL:
+            photoindex.run_scan(root, load_fha_yaml(root))
         res = site.run_site(root, out, **mode)
     assert res['status'] == 'ok', res['messages']
     return res
@@ -113,14 +120,17 @@ def _shared_site() -> Path:
         # Cleaned at exit, not in tearDownModule: with --dist loadscope a
         # worker may finish this module between two of its classes and come
         # back, so the build has to outlive the module's teardown.
-        _TMP = tempfile.TemporaryDirectory()
-        atexit.register(_TMP.cleanup)
-        tmp = Path(_TMP.name)
+        # Kept only once the build has worked, so a failed build fails every
+        # class with its own error, not a later one with a half-built site.
+        made = tempfile.TemporaryDirectory()
+        atexit.register(made.cleanup)
+        tmp = Path(made.name)
         root = tmp / 'archive'
         shutil.copytree(ROOT / 'example-archive', root,
                         ignore=shutil.ignore_patterns('generated', '.cache'))
         _set_up(root)
         _build(root, tmp / 'site')
+        _TMP = made
     return Path(_TMP.name) / 'site'
 
 
@@ -168,9 +178,9 @@ def _town_site() -> Path:
     cousin Carol."""
     global _TOWN
     if _TOWN is None:
-        _TOWN = tempfile.TemporaryDirectory()
-        atexit.register(_TOWN.cleanup)
-        tmp = Path(_TOWN.name)
+        made = tempfile.TemporaryDirectory()
+        atexit.register(made.cleanup)
+        tmp = Path(made.name)
         root = tmp / 'archive'
         shutil.copytree(ROOT / 'example-archive', root,
                         ignore=shutil.ignore_patterns('generated', '.cache'))
@@ -188,6 +198,7 @@ def _town_site() -> Path:
             f'    - "[[{CAROL}|Carol Anne Simmons]]"\n  date: 1890\n  place: {FAIRVIEW}\n'
             '  status: accepted\n  reviewed: 2026-12-03\n'))
         _build(root, tmp / 'site')
+        _TOWN = made
     return Path(_TOWN.name) / 'site'
 
 
@@ -258,11 +269,14 @@ class PlacesListTests(_Shared):
         self.assertEqual(len(rows), 3)
         for row in rows:
             self.assertRegex(row, r'<span class="prow-face is-(pic|charm)"[^>]*><img src="[^"]+"')
-        fairview = next(r for r in rows if f'places/{FAIRVIEW}.html' in r)
-        self.assertIn('is-pic', fairview)
-        self.assertIn('media/', fairview)
         easton = next(r for r in rows if f'places/{EASTON}.html' in r)
         self.assertIn('page-place', easton)
+
+    @needs_photos
+    def test_a_place_with_photos_shows_one(self):
+        fairview = next(r for r in self.rows() if f'places/{FAIRVIEW}.html' in r)
+        self.assertIn('is-pic', fairview)
+        self.assertIn('media/', fairview)
 
     def test_rows_are_grouped_by_country_and_state(self):
         page = self.page('places.html')
@@ -387,6 +401,7 @@ class WhoWasHereTests(_Shared):
 class PlacePhotosAndRecordsTests(_Shared):
     """W5: the strip opens the pop-up; Sources are record rows."""
 
+    @needs_photos
     def test_the_photo_strip_opens_the_popup_and_keeps_each_photos_shape(self):
         page = self.page(f'places/{FAIRVIEW}.html')
         strip = re.search(r'<div class="photo-strip photo-row"[^>]*>.*?</div>', page, re.S)
@@ -483,6 +498,7 @@ class MenuTests(_Shared):
 class InTheBrowserTests(_Shared):
     """What a reader's browser actually draws, not what the page asks for."""
 
+    @needs_photos
     def test_the_photo_row_draws_each_photo_in_its_own_shape(self):
         # The owner's rule: nothing between 1:2 and 2:1 is cropped.
         got = self.probe(f'places/{FAIRVIEW}.html', """
@@ -517,20 +533,35 @@ class DrawnMapLabelTests(unittest.TestCase):
 
     def test_the_busiest_place_keeps_its_label_in_a_cluster(self):
         # A busy town ringed close by small places, as Kansas reads at a
-        # country's scale, open only to the east: it chooses first, so it
-        # gets that side before any hamlet's name can take it.
+        # country's scale, closed on every side: it is still named, whole.
         pins = [{'name': 'Fairview', 'href': 'f.html', 'count': 50, 'lat': 39.0, 'lon': -95.0}]
         d = 0.3
-        ring = ((0, -d), (d * 0.7, 0), (-d * 0.7, 0),
-                (-d * 0.5, -d * 0.7), (d * 0.5, -d * 0.7))
+        ring = ((0, d), (0, -d), (d * 0.7, 0), (-d * 0.7, 0),
+                (d * 0.5, d * 0.7), (-d * 0.5, -d * 0.7), (d * 0.5, -d * 0.7), (-d * 0.5, d * 0.7))
         for i, (dy, dx) in enumerate(ring):
             pins.append({'name': f'Hamlet {i}', 'href': f'h{i}.html', 'count': 1,
                          'lat': 39.0 + dy, 'lon': -95.0 + dx})
         pins.append({'name': 'Far Town', 'href': 'x.html', 'count': 3, 'lat': 45.0, 'lon': -75.0})
         m = site._drawn_map(pins, wide=True)
-        xl = next(v for v in m['variants'] if v['key'] == 'xl')
-        fairview = next(p for p in xl['pins'] if p['name'] == 'Fairview')
-        self.assertIsNotNone(fairview['label'])
+        for v in m['variants']:
+            with self.subTest(v['key']):
+                fairview = next(p for p in v['pins'] if p['name'] == 'Fairview')
+                lab = fairview['label']
+                self.assertIsNotNone(lab)
+                # Fully legible: no other name over it (any pin under it is
+                # a smaller hamlet's, drawn beneath the name's halo).
+                width = (len(lab['text']) + 3) * 7.2
+                x0 = {'start': lab['x'], 'end': lab['x'] - width, 'middle': lab['x'] - width / 2}[lab['anchor']]
+                for o in v['pins']:
+                    ol = o['label']
+                    if o is fairview or not ol:
+                        continue
+                    ow = (len(ol['text']) + 2) * 6.5
+                    ox = {'start': ol['x'], 'end': ol['x'] - ow, 'middle': ol['x'] - ow / 2}[ol['anchor']]
+                    self.assertFalse(x0 < ox + ow - 6 and ox < x0 + width - 6
+                                     and abs(lab['y'] - ol['y']) < 11, o['name'])
+                    if fairview['x'] - 1 < o['x'] < fairview['x'] + 1:
+                        self.assertLess(o['count'], fairview['count'])
 
 
 class GravesMapTests(_Town):
