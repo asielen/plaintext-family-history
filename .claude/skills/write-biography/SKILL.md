@@ -6,7 +6,9 @@ description: >
   prose that cites every factual sentence, wrapped in `<!-- AI-DRAFT … -->` markers. Facts come only from
   `accepted` claims; links only from verified IDs; existing human text is never overwritten. Acceptance is
   the human's, via `fha confirm draft`. Also drafts a place's biography on its place page ("write up the
-  family farm"), from accepted claims at the place.
+  family farm"), from accepted claims at the place, and, when asked ("draft notes for Thomas's page",
+  "what should his page say it's still looking for?"), at most four short research notes and four open
+  questions for the foot of the person page.
 ---
 
 # write-biography
@@ -117,18 +119,44 @@ A place that matters to the family (the house they held for forty years, the cem
 4. **Privacy.** Do not name a living or restricted person in the prose; a link to one is anonymized on the site, but a name typed as text is not. A place marked `restricted:` (or inside one) has no page on the shared site, so say that the biography stays at home. A place the site leaves off only because nothing published is recorded there gets its page, and this biography, once a published record lands there; say so rather than promising it stays home.
 5. **Record the pass and accept.** Record the AI pass on the source records you drew from (step 5 of the flow). After he accepts: `fha confirm draft <l-id> --dry-run`, then `fha confirm draft <l-id>`. Then `fha index` and `fha lint`.
 
+## The foot of the person page: notes and open questions
+
+The person page ends with two short boxes, **Research notes** and **Open questions**, built from the profile's own `## Research Notes` and `## Open Questions` sections (SPEC §16b). The page shows the first four lines of each, and a section the profile does not have shows nothing. The page never prints the question log, which is written for the researcher and changes weekly, so these boxes hold only what someone chose and wrote for a relative. This part drafts that choice for him. It runs only when he asks ("draft notes for Thomas's page"), one person at a time.
+
+1. **Read what is there.** The person's questions, the records that disagree and the gaps, all from the tools:
+   ```
+   fha find <p-id>                   # the profile, and the research file if there is one
+   fha compare <p-id>                # facts whose records differ
+   fha metrics <p-id>                # the five checks: birth record, censuses, parents, marriage, death
+   fha report --section questions-to-ask   # open questions with an ask: line, by who could answer
+   ```
+   Read the person's research file `## Open Questions` and `notes/questions.md` directly for the questions that name him. Read the profile's current `## Research Notes` and `## Open Questions` too, so you never repeat a line already there.
+2. **Choose the notes and questions, four lines to a box in all.** The page shows the first four lines of each box, and the draft sits above his lines (step 4), so once accepted every draft line pushes one of his own off the page. His lines always win. Count the lines he already has in each section (every non-blank line of his text, not paragraphs, because once a list sits above a hard-wrapped paragraph each of its lines shows as its own item and the rest of his sentence is cut off; leave out text inside `<!-- private -->` fences and any pending draft), and propose at most four minus that number for the box. A box where he already has four gets nothing, and you say why in one plain line (offer to draft a replacement for a line he names, or leave it). Fewer is fine, and none is a fine answer for a person with nothing worth saying.
+   - A **note** is a plain line about what the records show and where they stop: "Two records give his birth year differently, 1840 and 1838." "The 1850 and 1880 censuses place him in New York and then Kansas; nothing has turned up between." Each rests on accepted claims only, so a `suggested` claim or a fact from memory is not a note. Name the record in words ("the 1880 census") and leave the `[[ ]]` links off, because the boxes are short lines read on a page.
+   - A **question** is what the family still wonders, in the words a relative would use: "When and where did he die?" It comes from a gap the tools show, a record that differs, or an open question he already wrote. Turn a researcher's line ("check the Breton County probate index, vol. 3") into the question behind it ("What became of his land?"). A question never asks the reader for help and never says "if you know"; the Questions page keeps its own invitation.
+   - One line each, in his plain words, under about twenty words, no dashes used as punctuation, nothing the person's page already says in the box above.
+   - **Living people.** Say nothing about a living or restricted person beyond what SPEC §19 allows on the family site. When a line would need a living person's name or tie, drop the line.
+3. **Show them in the conversation first**, numbered, with the record each note rests on. He edits, cuts or approves each. Nothing is written yet.
+4. **Write only on his yes, where the site reads them.** Each section sits in the person's profile. If the section already holds an AI-DRAFT (a notes draft he has not accepted, or any other), show it to him and offer to replace it rather than stack a second one, because one accept publishes every draft in the profile (step 5). Put the drafted lines directly under the section's heading with one `<!-- AI-DRAFT {date} {model} - notes for the person page, from accepted claims -->` marker at the end of the block you wrote, and leave his own lines below it, untouched. The marker's span reaches back to the heading, so a draft placed under human lines would withhold them with it. Create the `## Open Questions` heading when the profile has none (SPEC §16b: optional, never scaffolded), between `## Research Notes` and `## Friends & Family`, where SPEC §9 orders it (anywhere else is lint W109). A `## Research Notes` still holding only the scaffold's placeholder, word for word, is replaced by the draft. Never touch the `<!-- private -->` fences, and keep a section's draft lines as a plain list, one per line.
+   `fha person edit` and `fha person note` append to the end of the section, behind any human text and fence, which would put that text inside the draft's span. So the skill writes these lines into the file directly, around his text, as it does for a biography.
+5. **Record the pass** on the source records the notes drew from (step 5 of the flow), naming the task "notes for the person page". Then his acceptance goes through `fha confirm draft <p-id> --dry-run`. That verb has no per-section option: it accepts every pending AI-DRAFT in the profile, a biography draft included. Read the dry run, and if it names more markers than the notes he just approved, tell him in plain words what else a yes would accept ("this would also accept the biography paragraphs I drafted on 3 June") and run the real command only if he still says yes. Until then the lines do not publish.
+6. **Close.** Run `fha lint`, and tell him which lines went in, which record each rests on, and that the page shows the first four of each box (the build says when a section has more). Offer `research-next` for any question that has a lead.
+
 ## Guardrails
 
 - No fact from a `suggested` claim; no unverified `[[p-…]]`/`[[s-…]]` link; no edit below a GENERATED header; no overwrite of human text.
 - The citation contract is the same in both styles. Narrative never invents scenes, dialogue, weather, or interior states; its color is cited claims or clearly flagged period context. A style choice changes the voice, never what counts as a fact.
 - Layout is the same in both styles: flowing paragraphs, blank-line separated, one paragraph per line in the file (never hard-wrapped), never one sentence per line, and no dashes used as punctuation (use a comma, a period or parentheses). These are plain-text records a person reads directly in an editor. One sentence per line reads as a list of assertions rather than a life, and it is the clearest sign a block was machine-drafted.
 - A connected fact counted as living stays unnamed in the prose.
+- Notes for the person page: four lines to a box in all, his own non-blank lines (outside private fences) counted first and always kept on the page, accepted claims only, one plain line each, nothing about the reader helping, drafted under the section heading above his own lines and written only on his yes.
 - New prose stays AI-DRAFT until `fha confirm draft`; acceptance is the human's decision, not a hand-edit.
 - Uncited prose reads as context or story, never as fact.
 - An `[[e-…]]` event link is a cross-link, never a citation: a fact about the day still cites its `[[s-…]]`.
 - **AI-DRAFT prose never publishes until accepted.** `fha site` and `fha wikitree` both exclude a draft block (the prose back to the previous marker or section heading, plus the marker itself) until the human accepts it (`fha confirm draft` → AI-ACCEPTED, which makes the prose publishable). The exclusion fails closed: an unmarked paragraph directly above your draft is withheld with it until acceptance. Keep the end-of-block marker tight against the block you wrote, and draft around human text rather than in the middle of it.
 
 ## Done when
+
+- Drafting notes for Thomas Hartley on `example-archive` proposes, for each box, no more than four minus the non-blank lines he already has outside private fences (two notes and one question on Thomas, who has two research notes and three open questions), in the conversation, each note naming its record, writes nothing before his yes, then writes them under `## Research Notes` and `## Open Questions` above his own lines with an AI-DRAFT marker at the end of each block, and `fha site` leaves the draft lines off the page until `fha confirm draft`, after which all of his own lines still show.
 
 - A place biography on `example-archive` uses only lines from its page's `## Who was here` and `## Through the years`, cites each fact, sits in AI-DRAFT markers under `## Biography`, and leaves the page's GENERATED regions as `fha views places` wrote them.
 - Drafting a bio in a session on `example-archive` pulls from `fha views draft-queue`, cites every factual sentence with a **verified** `[[s-…]]`, wraps new prose in `<!-- AI-DRAFT … -->` markers, and leaves any existing human text untouched.

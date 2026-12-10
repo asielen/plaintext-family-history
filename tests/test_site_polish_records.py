@@ -328,7 +328,7 @@ class CrowdedFacesTests(unittest.TestCase):
         return (self.out / 'photos' / site.photo_page_name(key)).read_text(encoding='utf-8')
 
     def test_the_build_marks_a_crowd_for_a_page_without_script(self):
-        self.assertIn('class="ws-item faces-crowded"', self.html('g-crowd'))
+        self.assertIn('class="ws-item faces-crowded-small"', self.html('g-crowd'))
 
     def test_without_script_a_pair_hides_its_names_on_a_phone_only(self):
         self.assertIn('class="ws-item faces-crowded-small"', self.html('g-pair'))

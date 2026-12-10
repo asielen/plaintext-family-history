@@ -5128,13 +5128,15 @@ class FileOpeningLinkTargetTests(_Base):
             ('s-1111111111', 'photos/1880/pic.jpg', 'front'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        # The scan is the viewer's, and its Full size button opens the file
-        # in a new tab; Files does not list it again.
-        self.assertNotIn('<h2>Files</h2>', html)
+        # The viewer's Full size button and the owner's Files list (which
+        # keeps every file in the linked preview) both open it in a new tab.
         full = re.search(r'<a [^>]*data-viewer-full[^>]*>', html).group(0)
-        self.assertIn('pic.jpg', full)
-        self.assertIn('target="_blank"', full)
-        self.assertIn('rel="noopener"', full)
+        files = html[html.index('<h2>Files</h2>'):]
+        listed = re.search(r'<a href="[^"]*pic\.jpg"[^>]*>', files).group(0)
+        for link in (full, listed):
+            self.assertIn('pic.jpg', link)
+            self.assertIn('target="_blank"', link)
+            self.assertIn('rel="noopener"', link)
 
     def test_source_files_nonimage_link_opens_in_new_tab(self):
         self._seed_source('s-1111111111', 'Doc Source', source_type='letter')

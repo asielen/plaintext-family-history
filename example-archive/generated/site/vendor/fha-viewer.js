@@ -132,45 +132,84 @@
     return { at: Math.max(1, Math.min(count, parseInt(m[1], 10))), turn: m[2] ? parseInt(m[2], 10) : 0 };
   }
 
+  /* How much of b a covers, in square pixels. Touching a frame's edge by a
+   * pixel or two (its border) covers nothing a reader would see. */
+  var GRAZE = 2;
   function overlap(a, b) {
     var w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
     var h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
-    return w > 0 && h > 0 ? w * h : 0;
+    return w > GRAZE && h > GRAZE ? w * h : 0;
   }
 
 
   /* Where each face's name goes, on a picture `width` by `height` pixels.
-   * `faces` are {x, y, w, h, lw, lh}: the box and the name's size. Each
-   * name tries below its box, above it, then right and left, and takes the
-   * first place that covers no face, no name already placed, and stays on
-   * the picture; failing all, the place that covers least. Returns
-   * [{side, x, y, clash}], the name's corner on the picture and how much
-   * of a face or another name it covers there (0: none). */
-  function placeLabels(faces, width, height) {
+   * `faces` are {x, y, w, h, lw, lh, wrapped}: the box, the name's size on
+   * one line and (a long name) its size in two lines, {lw, lh}. Each
+   * name tries below its box, above it, then right and left, then below
+   * and above drawn out to one side of the box, and takes the first place
+   * that covers no face, no name already placed, and stays on the picture;
+   * failing all, the place that covers least. When a name is left covering
+   * something, the names are placed again with that one first (a few
+   * times), and the placing that covers least is kept. Returns
+   * [{side, x, y, wrap, clash}], the name's corner on the picture, whether
+   * it goes in two lines, and how much of a face or another name it covers
+   * there (0: none). The one-line places are tried first. */
+  function placeInOrder(faces, order, width, height) {
     var placed = [];
-    return faces.map(function (f, n) {
-      var cx = f.x + f.w / 2, cy = f.y + f.h / 2;
-      function along(x) { return Math.max(0, Math.min(width - f.lw, x)); }
-      var tries = [
-        { side: 'below', x: along(cx - f.lw / 2), y: f.y + f.h + GAP },
-        { side: 'above', x: along(cx - f.lw / 2), y: f.y - GAP - f.lh },
-        { side: 'right', x: f.x + f.w + GAP, y: cy - f.lh / 2 },
-        { side: 'left', x: f.x - GAP - f.lw, y: cy - f.lh / 2 }
-      ];
+    var out = [];
+    order.forEach(function (n) {
+      var f = faces[n];
+      // The name on one line, then (a long one) in two, narrower lines.
+      var sizes = [{ lw: f.lw, lh: f.lh, wrap: false }];
+      if (f.wrapped) sizes.push({ lw: f.wrapped.lw, lh: f.wrapped.lh, wrap: true });
       var best = null;
-      tries.forEach(function (t) {
-        var r = { x: t.x, y: t.y, w: f.lw, h: f.lh };
-        var clash = 0;
-        faces.forEach(function (o, m) { if (m !== n) clash += overlap(r, o); });
-        placed.forEach(function (p) { clash += overlap(r, p); });
-        var out = Math.max(0, -r.x) + Math.max(0, r.x + r.w - width) +
-                  Math.max(0, -r.y) + Math.max(0, r.y + r.h - height);
-        var cost = clash + out * (r.h + r.w);
-        if (!best || cost < best.cost) best = { side: t.side, x: t.x, y: t.y, cost: cost, clash: clash };
+      sizes.forEach(function (z) {
+        var cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+        function along(x) { return Math.max(0, Math.min(width - z.lw, x)); }
+        var below = f.y + f.h + GAP, above = f.y - GAP - z.lh;
+        var tries = [
+          { side: 'below', x: along(cx - z.lw / 2), y: below },
+          { side: 'above', x: along(cx - z.lw / 2), y: above },
+          { side: 'right', x: f.x + f.w + GAP, y: cy - z.lh / 2 },
+          { side: 'left', x: f.x - GAP - z.lw, y: cy - z.lh / 2 },
+          // A long name that would land on a neighbour centred can still sit
+          // under or over its face drawn out to one side.
+          { side: 'below', x: along(f.x + f.w - z.lw), y: below },
+          { side: 'below', x: along(f.x), y: below },
+          { side: 'above', x: along(f.x + f.w - z.lw), y: above },
+          { side: 'above', x: along(f.x), y: above }
+        ];
+        tries.forEach(function (t) {
+          var r = { x: t.x, y: t.y, w: z.lw, h: z.lh };
+          var clash = 0;
+          faces.forEach(function (o, m) { if (m !== n) clash += overlap(r, o); });
+          placed.forEach(function (p) { clash += overlap(r, p); });
+          var off = Math.max(0, -r.x) + Math.max(0, r.x + r.w - width) +
+                    Math.max(0, -r.y) + Math.max(0, r.y + r.h - height);
+          var cost = clash + off * (r.h + r.w);
+          if (!best || cost < best.cost) {
+            best = { side: t.side, x: t.x, y: t.y, w: z.lw, h: z.lh, wrap: z.wrap, cost: cost, clash: clash };
+          }
+        });
       });
-      placed.push({ x: best.x, y: best.y, w: f.lw, h: f.lh });
-      return { side: best.side, x: best.x, y: best.y, clash: best.clash };
+      placed.push({ x: best.x, y: best.y, w: best.w, h: best.h });
+      out[n] = { side: best.side, x: best.x, y: best.y, wrap: best.wrap, clash: best.clash };
     });
+    return out;
+  }
+
+  function placeLabels(faces, width, height) {
+    var order = faces.map(function (_, n) { return n; });
+    var best = null, bestClash = Infinity;
+    for (var round = 0; round <= Math.min(faces.length, 8); round++) {
+      var places = placeInOrder(faces, order, width, height);
+      var total = places.reduce(function (t, p) { return t + p.clash; }, 0);
+      if (total < bestClash) { best = places; bestClash = total; }
+      if (!total) break;
+      var stuck = order.filter(function (n) { return places[n].clash > 0; })[0];
+      order = [stuck].concat(order.filter(function (n) { return n !== stuck; }));
+    }
+    return best;
   }
 
 
@@ -231,18 +270,36 @@
       if (!fr || !boxes.length || !fr.clientWidth) { if (hint) hint.hidden = true; return; }
       var faces = boxes.map(function (b) {
         var name = b.querySelector('.face-name');
-        return { x: b.offsetLeft, y: b.offsetTop, w: b.offsetWidth, h: b.offsetHeight,
-                 lw: name ? name.offsetWidth : 0, lh: name ? name.offsetHeight : 0 };
+        var f = { x: b.offsetLeft, y: b.offsetTop, w: b.offsetWidth, h: b.offsetHeight, lw: 0, lh: 0 };
+        if (!name) return f;
+        // Its size on one line, and in lines no wider than twice the frame
+        // (or 7rem), measured as drawn.
+        name.classList.remove('is-wrapped');
+        name.style.maxWidth = '';
+        f.lw = name.offsetWidth; f.lh = name.offsetHeight;
+        var narrow = Math.max(2 * f.w, 112);
+        if (f.lw > narrow) {
+          name.classList.add('is-wrapped');
+          name.style.maxWidth = narrow + 'px';
+          f.wrapped = { lw: name.offsetWidth, lh: name.offsetHeight };
+          name.classList.remove('is-wrapped');
+          name.style.maxWidth = '';
+        }
+        return f;
       });
       var places = placeLabels(faces, fr.clientWidth, fr.clientHeight);
       places.forEach(function (p, n) {
         var name = boxes[n].querySelector('.face-name');
         if (!name) return;
+        name.classList.toggle('is-wrapped', !!p.wrap);
+        name.style.maxWidth = p.wrap ? Math.max(2 * faces[n].w, 112) + 'px' : '';
         name.style.left = Math.round(p.x - faces[n].x) + 'px';
         name.style.top = Math.round(p.y - faces[n].y) + 'px';
         name.setAttribute('data-side', p.side);
       });
       var full = crowded(places);
+      // The build's guess for a phone without script gives way to the measure.
+      item.classList.remove('faces-crowded-small');
       item.classList.toggle('faces-crowded', full);
       if (full && !hint && stage) {
         hint = document.createElement('p');
