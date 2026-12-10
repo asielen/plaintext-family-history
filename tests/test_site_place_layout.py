@@ -154,24 +154,24 @@ class SharedFairviewTests(unittest.TestCase):
         self.assertIn('depot clock', _section(self.page, 'history'))
 
     def test_who_was_here_draws_the_same_years_as_the_persons_own_page(self):
-        # The places down his timeline's edge: "In Fairview<br>1871 to 80".
+        # The places down his timeline's edge: "In Fairview<br>1871 to 1885".
         at_fairview = [_text(y) for place, y in re.findall(
             r'<p class="tl-place[^"]*"><span><span class="visually-hidden">In </span>(.*?)<br>'
             r'<span class="tl-place-years">(.*?)</span>', self.thomas, re.S)
             if _text(place) == 'Fairview']
         self.assertTrue(at_fairview)
-        # His page draws one stay, 1871 to 85 (the 1883 hunting trip is
-        # inside it); the place page marks his records here, "1871 to 80,
+        # His page draws one stay, 1871 to 1885 (the 1883 hunting trip is
+        # inside it); the place page marks his records here, "1871 to 1880,
         # 1885", the hunt elsewhere between. Both run from 1871 to 1885.
-        self.assertEqual(at_fairview, ['1871 to 85'])
+        self.assertEqual(at_fairview, ['1871 to 1885'])
         row = _row_of(self.page, 'Thomas Edward Hartley')
-        self.assertTrue(row.startswith('Thomas Edward Hartley 1871 to 80, 1885'), row)
+        self.assertTrue(row.startswith('Thomas Edward Hartley 1871 to 1880, 1885'), row)
 
     def test_a_bar_for_a_span_and_a_dot_for_one_record(self):
         who = _section(self.page, 'who-was-here')
         thomas = re.search(rf'<div class="who-row">(?:(?!</div>).)*?{THOMAS}\.html.*?</div>',
                            who, re.S).group(0)
-        self.assertIn('class="who-bar"', thomas)      # 1871 to 80
+        self.assertIn('class="who-bar"', thomas)      # 1871 to 1880
         ethel = next(m for m in re.findall(r'<div class="who-row">.*?</div>', who, re.S)
                      if 'Ethel Hartley' in m)
         self.assertIn('class="who-mark"', ethel)      # the 1880 census alone
@@ -188,7 +188,7 @@ class SharedFairviewTests(unittest.TestCase):
         # (The 1883 hunt on the Marsh Creek places him elsewhere between, so
         # the span rule ends his first bar at 1880.)
         row = _row_of(self.page, 'Thomas Edward Hartley')
-        self.assertTrue(row.startswith('Thomas Edward Hartley 1871 to 80, 1885'), row)
+        self.assertTrue(row.startswith('Thomas Edward Hartley 1871 to 1880, 1885'), row)
         self.assertNotIn('214 N 5th St', self.page)
         self.assertNotIn(HOUSE, self.page)
 
@@ -313,8 +313,8 @@ class AxisAndYearsTests(unittest.TestCase):
 
     def test_family_years_join_only_where_spans_touch(self):
         self.assertEqual(site._family_years([(1880, 1880), (1871, 1885), (1895, 1903), (1948, 1948)]),
-                         '1871 to 85, 1895 to 1903, 1948')
-        self.assertEqual(site._family_years([(1880, 1885), (1886, 1890)]), '1880 to 90')
+                         '1871 to 1885, 1895 to 1903, 1948')
+        self.assertEqual(site._family_years([(1880, 1885), (1886, 1890)]), '1880 to 1890')
 
 
 LODGE = 'sources/other/hartley-lodge-roster_s-3m7k9n2p4q.md'
@@ -391,7 +391,7 @@ class ReviewRoundTests(unittest.TestCase):
         self.assertNotIn('Fairview is a small river town', history)
 
     def test_the_head_says_how_many_years_it_was_home(self):
-        # The chart's spans: 1871 to 85, 1895 to 1903, 1978 to 2012, and
+        # The chart's spans: 1871 to 1885, 1895 to 1903, 1978 to 2012, and
         # single years that add none: 14 + 8 + 34.
         self.assertIn('<p class="record-tie">The records place the family here for 56 years in all</p>', self.page)
 

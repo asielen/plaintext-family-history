@@ -513,7 +513,7 @@ from _lib import (
     own_line_age_text,
     repeats_family_event,
     kin_graph,
-    edtf_bounds, edtf_bounds_strict,
+    edtf_bounds, edtf_bounds_or_blank, edtf_bounds_strict,
     is_placeholder_name,
     person_surname,
     place_note_slug,
@@ -5938,7 +5938,9 @@ def _render_pedigree_svg(labels: dict, spouses: list[dict] | None = None,
             name_el = (f'<a class="ped-name" href="{html.escape(url, quote=True)}">{name}</a>'
                        if url else f'<span class="ped-name">{name}</span>')
             d = lab.get('dates') or {}
-            span = _pedigree_years(d)
+            # In words, as the drawn chart and the person page say them
+            # ("born about 1840"), never the chart's short "b. abt. 1840".
+            span = _chart_years_words(_pedigree_years(d))
             inner = name_el + (f'<span class="ped-dates">{span}</span>' if span else '')
         return (f'<foreignObject x="{x:.0f}" y="{yc - CH / 2:.0f}" width="{CW}" height="{CH}">'
                 f'<div xmlns="http://www.w3.org/1999/xhtml" class="{cls}"{div_attrs}>{inner}</div>'
@@ -6974,9 +6976,10 @@ def timeline_periods(entries: list[dict], spans: list[dict], home_line=None) -> 
       the years between, are one box over both (a degree elsewhere between
       them keeps them two). With nothing between, the span rule's gap
       stands: two stays, two boxes.
-    - No box is ever drawn empty: a home no line falls in is a plain line
-      in its place in time, from `home_line(span)` (an entry with a
-      `year`, or None to leave it off), and stays under Lived in.
+    - No box is ever drawn empty, and no home is left out of the strip: a
+      home no line falls in gets one line of its own, from
+      `home_line(span)` (an entry with a `year`, or None to leave it off),
+      in its own box, so the strip names every home Lived in names.
 
     `entries` carry a `year`, None for an undated line, which no period
     holds. With no homes, one period holds every line.
@@ -7024,7 +7027,7 @@ def timeline_periods(entries: list[dict], spans: list[dict], home_line=None) -> 
                 continue
             at = next((n for n, (e, _i) in enumerate(placed) if e['year'] > line['year']),
                       len(placed))
-            placed.insert(at, (line, None))
+            placed.insert(at, (line, i))
     out: list[dict] = []
     for e, i in placed:
         if out and out[-1]['_i'] == i:
@@ -14058,6 +14061,9 @@ class _SiteBuilder:
             'has_qa_badges': has_qa_badges, 'qa_labels': qa_labels,
             'has_family_rows': any(e.get('kind') == 'family' or e.get('family_tie')
                                    for group in timeline for e in group['entries']),
+            # The note under the timeline explains ages only when a line
+            # shows one.
+            'has_ages': any(e.get('age_text') for group in timeline for e in group['entries']),
             'has_place_history': has_place_history,
             # The ring is the owner's working aid: the workbench shows it,
             # a page for the family does not.
@@ -17314,7 +17320,7 @@ class _SiteBuilder:
                 cites.append((sid, self._cite_claim(x['id'], x['source_id'], page_dir)))
         cite = '<sup class="fn-sep">,</sup>'.join(c for _s, c in cites if c)
         mark = timeline_mark('residence')
-        # A stay over several years ("1860 to 70", two censuses) is dated
+        # A stay over several years ("1860 to 1870", two censuses) is dated
         # by its years; one record by its own date.
         date = (self._date_html(r['date_edtf']) if home['lo'] == home['hi'] or len(homes) == 1
                 else self._markup(_escape(place_span_years(home['lo'], home['hi']))))
@@ -26514,7 +26520,15 @@ class _SiteBuilder:
         out.sort(key=lambda r: r[0])     # stable: ties keep the order above
         self._relate_home_id = fmt_id_display(anchor)
         self._relate_all_lines = [line for _steps, line in out]
-        return home_name, [line for _steps, line in out[:_RELATE_FALLBACK_MAX]]
+        shown = []
+        for _steps, line in out[:_RELATE_FALLBACK_MAX]:
+            # The list every other page draws: the round face, the name, how
+            # they are related under it, and the years at the right.
+            pid = normalize_id(line['id'])
+            face, drawn = self._row_face(pid, self.out_dir)
+            shown.append({**line, 'line': f"{home_name}'s {line['words']}", 'face': face,
+                          'drawn': drawn, 'focus': '' if drawn else self._row_face_focus(pid)})
+        return home_name, shown
 
     def _relate_pairs(self, home_name: str, most: int = 4) -> list[dict]:
         """Ready pairs for the relationship page: the home person with a
@@ -28979,12 +28993,12 @@ class _SiteBuilder:
         "Indexes"): a search box over every name (in the browser, over
         `data/search-data.js`), then every family name with a page, each a
         row that opens in place to show its people (the largest open to
-        start). The page itself holds only the family names, the largest
-        one's first rows and the people who are on no family name's page, so
-        it stays small however many people the site holds; the other names'
-        people come from the search file when a row is opened. With
+        start). The page itself holds the family names, the largest one's
+        first rows and the people who are on no family name's page; the other
+        names' people come from the search file when a row is opened. With
         JavaScript off every family name is a link to its own page, which
-        lists everyone under it. A shared build says once that living people
+        lists everyone under it, and paper gets everyone as one short line
+        each (name and years, print only). A shared build says once that living people
         are not listed, and no number anywhere counts who was left out."""
         self._page_label = 'people.html'
         entries = self._search_entries()['people']
@@ -29001,6 +29015,20 @@ class _SiteBuilder:
         def rows_for(pids: list[str]) -> list[dict]:
             return [r for r in (self._person_row(pid, self.out_dir) for pid in pids) if r]
 
+        # Paper with no script still names everyone: a closed family name
+        # carries its people as one plain line each (name and years, no
+        # picture or link), shown only in print; the script takes them out
+        # and prints the full rows itself.
+        def paper_for(pids: list[str]) -> list[dict]:
+            out = []
+            for pid in pids:
+                meta = self.person_meta.get(pid)
+                if meta is None or pid not in self.person_pages:
+                    continue
+                name = self._shown_row(meta)['name'] or fmt_id_display(pid)
+                out.append({'name': self._maiden_form(pid, name), 'years': self._exact_years(pid)})
+            return out
+
         by_letter: dict[str, list[dict]] = {}
         sized = [g for g in groups if any(pid in by_pid for pid in g['pids'])]
         biggest = max(sized, key=lambda g: (len([p for p in g['pids'] if p in by_pid]), g['slug']),
@@ -29014,7 +29042,8 @@ class _SiteBuilder:
                 'display': g['display'], 'slug': g['slug'], 'count': len(shown),
                 'href': f'surnames/{g["slug"]}.html', 'open': is_open,
                 'rows': rows_for(shown[:_PEOPLE_OPEN_ROWS]) if is_open else [],
-                'more': max(0, len(shown) - _PEOPLE_OPEN_ROWS) if is_open else 0})
+                'more': max(0, len(shown) - _PEOPLE_OPEN_ROWS) if is_open else 0,
+                'paper': paper_for(shown[_PEOPLE_OPEN_ROWS:] if is_open else shown)})
         alphabet = [chr(c) for c in range(ord('A'), ord('Z') + 1)] + (['#'] if '#' in by_letter else [])
         letters = [{'letter': ch, 'key': 'other' if ch == '#' else ch.lower(),
                     'present': ch in by_letter} for ch in alphabet]
@@ -29952,11 +29981,12 @@ class _SiteBuilder:
     def _surname_records(self, pids: list[str], page_dir: Path) -> tuple[list[dict], int]:
         """The records that mention the group's people, as record rows
         (`_record_row`): published sources cited by an accepted claim the
-        site may show, the ones naming most of the family first. At most
-        `_SURNAME_RECORDS`; the second number is how many more there were.
-        Each row's `people` names the group's people on it (up to three),
-        `rank` is its place in that order and `year` its year, for the
-        filter bar's order."""
+        site may show. At most `_SURNAME_RECORDS`, the ones naming most of
+        the family; the second number is how many more there were. They are
+        listed oldest first, undated last, the order a reader expects of a
+        list of records. Each row's `people` names the group's people on it
+        (up to three), `rank` is its place among the ones naming most of the
+        family and `year` its year, for the filter bar's orders."""
         counts: dict[str, set[str]] = {}
         for pid in pids:
             for r in self.conn.execute(
@@ -29985,6 +30015,10 @@ class _SiteBuilder:
             year = _search_year(self.source_meta[sid]['date_edtf'])
             row['year'] = year
             rows.append(row)
+        def when(row_sid):
+            lo = edtf_bounds_or_blank(self.source_meta[row_sid[1]]['date_edtf'])[0]
+            return (lo == '', lo, row_sid[0]['rank'])
+        rows = [r for r, _sid in sorted(zip(rows, shown), key=when)]
         return rows, extra
 
     def _surname_note(self, slug: str, page_dir: Path):

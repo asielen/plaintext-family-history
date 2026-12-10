@@ -63,6 +63,11 @@
           {%- if n.more %}<p class="sgroup-rest"><a href="{{ n.href }}">All {{ '{:,}'.format(n.count) }} on the {{ n.display }} page</a></p>{% endif %}
         </div>
         {%- endif %}
+        {%- if n.paper %}
+        <ul class="sgroup-paper print-only">
+          {%- for p in n.paper %}<li>{{ p.name }}{% if p.years %} <span>{{ p.years }}</span>{% endif %}</li>{% endfor %}
+        </ul>
+        {%- endif %}
       </li>
       {% endfor %}
     </ul>

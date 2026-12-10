@@ -73,7 +73,7 @@ class PlaceSpanTests(unittest.TestCase):
         self.assertEqual(spans[0]['count'], 3)
 
     def test_years_text(self):
-        self.assertEqual(place_span_years(1869, 1886), '1869 to 86')
+        self.assertEqual(place_span_years(1869, 1886), '1869 to 1886')
         self.assertEqual(place_span_years(1898, 1903), '1898 to 1903')
         self.assertEqual(place_span_years(1880, 1880), '1880')
 

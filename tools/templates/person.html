@@ -283,10 +283,11 @@
   </ul>
   {% endif %}
   {#- One note under the timeline, saying only what the page shows. -#}
-  {% if person.has_family_rows or person.lived %}
+  {% if person.has_family_rows or person.has_ages or person.lived %}
   <p class="note glance-note{% if person.has_family_rows %} timeline-legend{% endif %}">
-    {%- if person.has_family_rows %}The lighter lines are the family around {{ person.given }}: parents, brothers and sisters, husbands or wives, and children. The ages are {{ person.given }}'s, worked out from the recorded dates, so "5 or 6" means the records do not say which.{% endif %}
-    {%- if person.lived %}{% if person.has_family_rows %} {% endif %}The places with their years are where the records place {{ person.given }}, worked out from censuses and other dated records.{% endif %}</p>
+    {%- if person.has_family_rows %}The lighter lines are the family around {{ person.given }}: parents, brothers and sisters, husbands or wives, and children.{% endif %}
+    {%- if person.has_ages %}{% if person.has_family_rows %} {% endif %}The ages are {{ person.given }}'s, worked out from the recorded dates, so "5 or 6" means the records do not say which.{% endif %}
+    {%- if person.lived %}{% if person.has_family_rows or person.has_ages %} {% endif %}The places with their years are where the records place {{ person.given }}, worked out from censuses and other dated records.{% endif %}</p>
   {% endif %}
   {% if person.life_map %}
   {#- The map of the places in the life (#606), turned on with

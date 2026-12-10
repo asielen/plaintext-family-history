@@ -157,7 +157,7 @@ class ExamplePagesTests(unittest.TestCase):
     # joins it.
     def test_thomas_wedding_opens_his_fairview_stay(self):
         boxes = _boxes(self.page(THOMAS))
-        self.assertEqual([p for p, _l in boxes], ['New York 1840', '', 'Fairview 1871 to 85'], boxes)
+        self.assertEqual([p for p, _l in boxes], ['New York 1840', 'Easton 1850', 'Fairview 1871 to 1885'], boxes)
         self.assertTrue(any('Married' in x for x in boxes[2][1]), boxes)
         self.assertTrue(any('Living in Easton' in x for x in boxes[1][1]), boxes)
 
@@ -317,7 +317,7 @@ class BuiltProbeTests(_Base):
         boxes = [(p, lines) for p, lines in _boxes(page) if p]
         self.assertEqual(len(boxes), 1, boxes)
         place, lines = boxes[0]
-        self.assertTrue(place.startswith('Fairview') and '1870 to 80' in place, place)
+        self.assertTrue(place.startswith('Fairview') and '1870 to 1880' in place, place)
         # The jobs inside the stay; the census lines are the box itself.
         self.assertEqual(lines, ['1875 Clerk at the Topeka land office', '1876 Clerk'], boxes)
         self.assertFalse([p for p, _l in _boxes(page) if not p], _boxes(page))
@@ -381,7 +381,7 @@ class BuiltProbeTests(_Base):
 
     def test_a_one_year_job_in_a_later_home_town_opens_nothing(self):
         # Delta 2, round 3: the auditor's homes probe. Topeka is a home in
-        # 1890 to 95, but the 1875 clerk job there is one year between two
+        # 1890 to 1895, but the 1875 clerk job there is one year between two
         # Fairview censuses, so it opens nothing and sits in the Fairview box.
         self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
         self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
@@ -404,13 +404,13 @@ class BuiltProbeTests(_Base):
                          'Easton → Fairview → Topeka → Fairview')
         boxes = _boxes(page)
         self.assertFalse([p for p, _l in boxes if p.startswith('Topeka 1875')], boxes)
-        first = next((lines for p, lines in boxes if p.startswith('Fairview 1870 to 80')), None)
+        first = next((lines for p, lines in boxes if p.startswith('Fairview 1870 to 1880')), None)
         self.assertIsNotNone(first, boxes)
         self.assertIn('1875 Clerk at the Topeka land office', first, boxes)
         self.assertIn('1876 Clerk', first, boxes)
         places = [p for p, _l in boxes if p]
-        self.assertIn('Topeka 1890 to 95', places, boxes)
-        self.assertIn('Fairview 1900 to 10', places, boxes)
+        self.assertIn('Topeka 1890 to 1895', places, boxes)
+        self.assertIn('Fairview 1900 to 1910', places, boxes)
 
     def test_a_church_service_in_a_home_town_opens_no_box_between_farms(self):
         # Delta 2, round 3, the place probe: a hospital death makes
@@ -586,12 +586,14 @@ class PlaceWordsTests(unittest.TestCase):
         for written in ('Fairview Cemetery', "St. Mark's Churchyard", 'North Fairview'):
             self.assertFalse(site._same_town_words(written, 'Fairview'), written)
 
-    def test_a_home_with_no_lines_is_a_plain_line_never_an_empty_box(self):
-        # (d) Thomas's 1850 Easton census makes no line of its own.
+    def test_a_home_with_no_lines_gets_its_line_in_a_box_of_its_own(self):
+        # (d) Thomas's 1850 Easton census makes no line of its own. The
+        # final audit: the strip left Easton out while the place list under
+        # it named it. Its line now sits in its own box, never an empty one.
         spans = [{'key': 'a', 'lo': 1850, 'hi': 1850}, {'key': 'b', 'lo': 1860, 'hi': 1860}]
         out = site.timeline_periods([], spans, lambda h: {'year': h['lo'], 'n': h['key']})
-        self.assertEqual([([e['n'] for e in p['entries']], p['span']) for p in out],
-                         [(['a', 'b'], None)])
+        self.assertEqual([([e['n'] for e in p['entries']], (p['span'] or {}).get('key')) for p in out],
+                         [(['a'], 'a'), (['b'], 'b')])
         self.assertEqual(site.timeline_periods([], spans), [])
 
     def _boxes(self, entries, spans):
@@ -605,7 +607,7 @@ class PlaceWordsTests(unittest.TestCase):
                          [([1], 1880, 1880)])
 
     def test_a_trip_during_a_stay_does_not_split_its_box(self):
-        # (c) Thomas: Fairview 1871 to 85, with the 1880 census family
+        # (c) Thomas: Fairview 1871 to 1885, with the 1880 census family
         # lines, the 1882 lodge and the 1883 hunt inside.
         spans = [{'key': 'f', 'lo': 1871, 'hi': 1885}]
         entries = [{'year': 1871, 'n': 1, 'place_key': 'f'}, {'year': 1880, 'n': 2, 'place_key': None},

@@ -181,7 +181,7 @@ class SharedFarmPageTests(unittest.TestCase):
         self.assertIn('lived 1890–1895, buried 1920', line)
         # The two residences five years apart join into one bar (the span
         # rule); the record that says so is in the page's Sources.
-        self.assertIn('1890 to 95', line)
+        self.assertIn('1890 to 1895', line)
         self.assertIn('Hartley family notes', _section(self.farm, 'Sources'))
 
     def test_a_living_resident_appears_nowhere_on_the_page(self):

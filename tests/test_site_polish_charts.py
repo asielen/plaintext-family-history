@@ -558,6 +558,158 @@ class ChartsInChromeTests(_Site):
         self.assertRegex(js, r'var caption = \[chartTitle\(data, state\)')
 
 
+def _fan_tree(gen: int, root_name: str = 'Caleb Comstock Hartley', full: bool = True) -> str:
+    """JavaScript that sets `data` (and `G`): a tree `gen` generations deep
+    with long names, whole or only the start person's parents."""
+    return f"""
+        const names = ['Thomas Edward Hartley', 'Caleb Comstock Hartley', 'Chastina Augusta Reed',
+                       'Jeremiah Hartley', 'Abigail Montgomery', 'Bartholomew Reed',
+                       'Wilhelmina Catherine Stanton'];
+        const G = {gen}, people = {{}};
+        for (let n = 1; n < Math.pow(2, G); n++) {{
+          people['p' + n] = {{n: names[n % names.length], y: '1801–1870', s: n % 2 ? 'f' : 'm',
+            p: n < Math.pow(2, G - 1) && ({'true' if full else 'n < 2'}) ? [['p' + 2 * n, '', ''], ['p' + (2 * n + 1), '', '']] : []}};
+        }}
+        people.p1.n = {json.dumps(root_name)};
+        const data = {{start: 'p1', fan_degrees: 180, people: people}};"""
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class FinalAuditChartScriptTests(unittest.TestCase):
+    """The final audit's chart findings, in the chart script alone."""
+
+    NODES = r"""
+        function cells(svg) {
+          const out = [], re = /<g class="chart-node[^"]*" data-id="p(\d+)"[^>]*>([\s\S]*?)<\/g>/g;
+          let m;
+          while ((m = re.exec(svg))) {
+            const lines = [...m[2].matchAll(/<(tspan|text)(?! class="chart-years")(?:\s[^>]*)?>([^<]+)<\/(?:tspan|text)>/g)]
+              .map(x => x[2]).filter(x => !/^\d{4} to \d{4}$/.test(x));
+            out.push([+m[1], lines]);
+          }
+          return out;
+        }"""
+
+    def test_fan_names_are_whole_but_in_the_outer_ring_of_six(self):
+        # "Thomas Edward H…" in the second ring: a name is cut only when its
+        # cell truly cannot hold it, the outermost ring of a 6-generation fan.
+        for gen in (3, 4, 5, 6):
+            with self.subTest(gen=gen):
+                got = node(CHARTS_JS, _fan_tree(gen) + self.NODES + """
+                    const d = M.draw(data, {root: 'p1', type: 'fan', gen: G, dates: true, hide: false});
+                    out(cells(d.svg).map(c => [c[0], c[1].join(' ')]));""")
+                self.assertEqual(len(got), 2 ** gen - 1)
+                for pid, text in got:
+                    if pid.bit_length() - 1 < 5:
+                        self.assertNotIn('…', text, (gen, pid))
+                        self.assertTrue(text, (gen, pid))
+
+    def test_the_hub_name_is_never_trimmed(self):
+        name = 'Wilhelmina Catherine Augusta Montgomery-Stanton'
+        got = node(CHARTS_JS, _fan_tree(6, name) + self.NODES + """
+            const d = M.draw(data, {root: 'p1', type: 'fan', gen: G, dates: true, hide: false});
+            out(cells(d.svg).filter(c => c[0] === 1)[0][1]);""")
+        self.assertEqual(' '.join(got), name)
+
+    def test_the_fan_is_as_big_as_the_rings_it_draws(self):
+        # Six generations asked for, two on file: the frame is the two.
+        got = node(CHARTS_JS, _fan_tree(6, full=False) + """
+            const vb = s => s.match(/viewBox="([^"]*)"/)[1];
+            out([vb(M.draw(data, {root: 'p1', type: 'fan', gen: 6, dates: true, hide: false}).svg),
+                 vb(M.draw(data, {root: 'p1', type: 'fan', gen: 2, dates: true, hide: false}).svg)]);""")
+        self.assertEqual(got[0], got[1])
+
+    def test_a_printed_pedigree_keeps_names_at_8pt_and_years_at_7pt(self):
+        # Names were 6.3pt and years 5.2pt. Up to five generations fit one
+        # sheet; six take two, one side each, before anything goes below.
+        for gen, halves in ((4, False), (5, False), (6, True)):
+            with self.subTest(gen=gen):
+                got = node(CHARTS_JS, _fan_tree(gen) + r"""
+                    const s = {root: 'p1', type: 'pedigree', gen: G, dates: true, hide: false, paper: 'letter'};
+                    const plan = M.pedigreePrintPlan(data, s);
+                    const marks = () => ({});
+                    const svgs = plan.halves ? [1, 2].map(h => M.pedigreeSvg(data, s, marks(), {paper: true, half: h, bw: plan.bw}))
+                                             : [M.pedigreeSvg(data, s, marks(), {paper: true, bw: plan.bw})];
+                    const years = svgs[0].match(/class="chart-years"[^>]*font-size="([\d.]+)"/);
+                    out({plan: plan, scales: svgs.map(v => M.paperScale(v, 'letter', plan.orient)),
+                         years: years ? years[1] : null});""")
+                self.assertEqual(got['plan']['halves'], halves)
+                self.assertIsNotNone(got['years'])
+                for scale in got['scales']:
+                    self.assertGreaterEqual(12 * scale * 0.75, 7.99)
+                    self.assertGreaterEqual(float(got['years']) * scale * 0.75, 6.99)
+
+
+    def test_a_printed_pedigree_cuts_a_name_only_when_its_box_cannot_hold_it(self):
+        # Delta audit: "Philippa Louisa Montgomery" (26 letters) printed as
+        # "Philippa Louisa Montgo…" even at 3 and 4 generations, with half
+        # the sheet empty. The box widens where the sheet has room, or the
+        # name takes two lines; only the packed last column of a full
+        # 6-generation chart may still cut it.
+        name = 'Philippa Louisa Montgomery'
+        for gen in (3, 4, 5, 6):
+            for full in (True, False):
+                with self.subTest(gen=gen, full=full):
+                    got = node(CHARTS_JS, _fan_tree(gen, name, full=full).replace(
+                        "people.p1.n", "for (const k in people) people[k].n = " + json.dumps(name) + ";\n        people.p1.n") + r"""
+                        const s = {root: 'p1', type: 'pedigree', gen: G, dates: true, hide: false, paper: 'letter'};
+                        const plan = M.pedigreePrintPlan(data, s);
+                        const svgs = plan.halves ? [1, 2].map(h => M.pedigreeSvg(data, s, {}, {paper: true, half: h, bw: plan.bw}))
+                                                 : [M.pedigreeSvg(data, s, {}, {paper: true, bw: plan.bw})];
+                        const cut = [];
+                        svgs.forEach(v => {
+                          const xs = [...v.matchAll(/<text x="([\d.]+)"[^>]*>([^<]*)<\/text>/g)];
+                          xs.forEach(m => { if (m[2].includes('…')) cut.push(+m[1]); });
+                        });
+                        const lastX = Math.max(...svgs.map(v => Math.max(...[...v.matchAll(/<text x="([\d.]+)"/g)].map(m => +m[1]))));
+                        out({cut: cut, lastX: lastX, scales: svgs.map(v => M.paperScale(v, 'letter', plan.orient))});""")
+                    for scale in got['scales']:
+                        self.assertGreaterEqual(12 * scale * 0.75, 7.99)
+                    if gen == 6 and full:
+                        self.assertTrue(all(x == got['lastX'] for x in got['cut']), got)
+                    else:
+                        self.assertEqual(got['cut'], [], got)
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
+class FinalAuditChartsInChromeTests(_Site):
+
+    def test_a_chart_refits_when_the_window_narrows(self):
+        # Loaded wide, then narrowed to a phone: the fan stayed at its wide
+        # size, the start person off to the right.
+        got = measure(self.out, f'charts.html#start={BRADFORD}&type=fan&gen=5', """
+            w.frameElement.style.width = '390px';
+            // Headless Chrome draws no frames here, so it sends no resize.
+            w.dispatchEvent(new w.Event('resize'));
+            return {gen: d.querySelector('[data-chart-gen]').value};
+        """, width=1440, then="""
+            var holder = d.querySelector('[data-chart-body]');
+            var root = holder.querySelector('[data-id="' + first.start + '"]') || holder.querySelector('.chart-root');
+            var h = holder.getBoundingClientRect(), r = root.getBoundingClientRect();
+            return {gen: d.querySelector('[data-chart-gen]').value, was: first.gen,
+                    mid: r.left + r.width / 2, left: h.left, right: h.right, start: d.location.hash};
+        """.replace('first.start', repr(BRADFORD)))
+        self.assertEqual(got['gen'], got['was'])
+        self.assertIn(BRADFORD, got['start'])
+        self.assertGreater(got['mid'], got['left'])
+        self.assertLess(got['mid'], got['right'])
+
+    def test_a_saved_picture_carries_no_selection(self):
+        got = measure(self.out, f'charts.html#start={THOMAS}&type=pedigree', """
+            var svg = d.querySelector('[data-chart-body] svg');
+            var nodes = svg.querySelectorAll('[data-id]');
+            var box = nodes[nodes.length - 1];
+            box.dispatchEvent(new w.MouseEvent('click', {bubbles: true}));
+            var picked = svg.querySelectorAll('.chart-selected').length;
+            var saved = w.FhaSaveChart.svgFor(svg.getAttribute('data-fha-chart'), ['A chart']);
+            return {picked: picked, saved: saved.indexOf('chart-selected') >= 0,
+                    after: d.querySelectorAll('[data-chart-body] svg .chart-selected').length};
+        """)
+        self.assertGreater(got['picked'], 0)
+        self.assertFalse(got['saved'])
+        self.assertEqual(got['after'], got['picked'])
+
+
 @unittest.skipUnless(CHROME, 'Chrome is not installed')
 class StripInChromeTests(unittest.TestCase):
     """The shared photo strip, drawn by the real card macro and stylesheet

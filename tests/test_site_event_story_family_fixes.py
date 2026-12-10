@@ -54,11 +54,13 @@ FAMILY = 'families/p-cd795c61e0_p-de957bcda1.html'
 
 
 def measure(out: Path, rel: str, script: str, *, width: int = 1050, dark: bool = False,
-            budget: int = 6000) -> dict:
+            budget: int = 6000, wait: int = 1500, then: str = '', then_wait: int = 800) -> dict:
     """Open `rel` in a headless Chrome inside a frame `width` wide, run
     `script` (JavaScript; `w` is the page's window, `d` its document, and it
     returns something JSON can hold) a moment after the page's own script has
-    run, and give the result back."""
+    run, and give the result back. With `then`, `script` acts (say, narrows
+    the frame) and `then`, run `then_wait` ms later with `first` (what
+    `script` gave back), gives the result."""
     tmp = Path(tempfile.mkdtemp())
     try:
         url = (out / rel.split('#')[0]).as_uri() + ('#' + rel.split('#', 1)[1] if '#' in rel else '')
@@ -67,9 +69,12 @@ def measure(out: Path, rel: str, script: str, *, width: int = 1050, dark: bool =
             f'<!doctype html><body style="margin:0"><iframe id="f" src="{url}" style="width:{width}px;height:1400px;border:0"></iframe>'
             f'<pre id="out"></pre><script>'
             f'var f=document.getElementById("f");f.onload=function(){{setTimeout(function(){{'
+            f'function put(r){{document.getElementById("out").textContent=JSON.stringify(r);}}'
             f'try{{var w=f.contentWindow,d=w.document;var r=(function(w,d){{{script}}})(w,d);'
-            f'document.getElementById("out").textContent=JSON.stringify(r);}}catch(e){{document.getElementById("out").textContent=JSON.stringify({{error:String(e)}});}}'
-            f'}},1500);}};</script>', encoding='utf-8')
+            + (f'setTimeout(function(){{try{{put((function(w,d,first){{{then}}})(w,d,r));}}catch(e){{put({{error:String(e)}});}}}},{then_wait});'
+               if then else 'put(r);')
+            + f'}}catch(e){{put({{error:String(e)}});}}'
+            f'}},{wait});}};</script>', encoding='utf-8')
         r = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
                             f'--virtual-time-budget={budget}',
                             f'--blink-settings=preferredColorScheme={0 if dark else 1}',
