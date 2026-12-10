@@ -328,9 +328,23 @@
       root.querySelectorAll('[data-viewer-for]').forEach(function (el) {
         el.hidden = !owns(el.getAttribute('data-viewer-for'), at);
       });
+      var strip = root.querySelector('.ws-film');
+      var focusIn = !!(strip && strip.contains(document.activeElement));
       root.querySelectorAll('[data-viewer-show]').forEach(function (a) {
-        if (a.getAttribute('data-viewer-show') === String(at)) a.setAttribute('aria-current', 'true');
+        var now = a.getAttribute('data-viewer-show') === String(at);
+        if (now) a.setAttribute('aria-current', 'true');
         else a.removeAttribute('aria-current');
+        // One tab stop for the strip, the page in view: a long record is not
+        // sixty presses of Tab (the arrow keys turn the page, and so move it).
+        if (strip && strip.contains(a)) {
+          a.tabIndex = now ? 0 : -1;
+          if (now) {
+            if (focusIn) a.focus({ preventScroll: true });
+            // Bring the page in view along the strip, without moving the window.
+            var box = strip.getBoundingClientRect(), me = a.getBoundingClientRect();
+            if (me.width) strip.scrollLeft += (me.left - box.left) - (strip.clientWidth - me.width) / 2;
+          }
+        }
       });
       if (chip) chip.textContent = chipText(label(at), at, count);
       if (full) full.href = img().getAttribute('src');
@@ -510,7 +524,7 @@
     }
     // A sheet shows every picture; the small ones that wait to be scrolled
     // to are fetched when it is asked for.
-    window.addEventListener('beforeprint', function () {
+    if (remember) window.addEventListener('beforeprint', function () {
       root.querySelectorAll('img[loading="lazy"]').forEach(function (i) { i.loading = 'eager'; });
     });
     var api = { show: show, zoom: setZoom, rotate: rotate, at: function () { return at; } };
