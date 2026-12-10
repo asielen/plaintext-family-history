@@ -7996,16 +7996,26 @@ def _scan_rank(is_primary, role) -> int:
     return 0 if is_primary else 1 if str(role or '').strip().lower() == 'front' else 2
 
 
-def _names_in_text(text: str, names) -> bool:
+def _fold_words(text) -> str:
+    """`text` as its whole words, accents and case folded, one space apart."""
+    return ' '.join(re.findall(r"[^\W_]+(?:['’][^\W_]+)*", fold_accents(str(text or '')).casefold()))
+
+
+def _names_in_text(text: str, names, struck=()) -> bool:
     """Whether `text` holds any of `names` as whole words, accents and
-    case aside ("Talk with AMY Tillman" holds "Amy")."""
-    folded = ' '.join(re.findall(r"[^\W_]+(?:['’][^\W_]+)*", fold_accents(text or '').casefold()))
+    case aside ("Talk with AMY Tillman" holds "Amy"), once every whole
+    `struck` phrase is taken out ("Obituary - James Robert Bradford",
+    with "James Robert Bradford" struck, holds no "James")."""
+    folded = _fold_words(text)
     if not folded:
         return False
     padded = f' {folded} '
+    for phrase in sorted({_fold_words(x) for x in struck} - {''}, key=len, reverse=True):
+        while f' {phrase} ' in padded:
+            padded = padded.replace(f' {phrase} ', ' | ')
     for name in names:
-        words = re.findall(r"[^\W_]+(?:['’][^\W_]+)*", fold_accents(str(name or '')).casefold())
-        if words and f' {" ".join(words)} ' in padded:
+        words = _fold_words(name)
+        if words and f' {words} ' in padded:
             return True
     return False
 
@@ -10292,6 +10302,32 @@ class _SiteBuilder:
                 lone_surname(words[-1])
         return list(dict.fromkeys(names))
 
+    def _kept_source_struck(self, sid: str) -> list[str]:
+        """The names struck from a kept record's title or citation before
+        `_kept_source_names` is tested against it: the full name and every
+        name variant of more than one word of each person the record names
+        whom the page shows, so a dead man's own name ("Obituary - James
+        Robert Bradford") never matches a living son's given name. A lone
+        given name or surname is never struck, and neither is a phrase that
+        is also the name of one of its hidden people (a father and a living
+        son of one name), so that case still reads as the plain label."""
+        hidden = {_fold_words(n) for n in self._kept_source_names(sid)}
+        out: list[str] = []
+        for (pid,) in self.conn.execute(
+                'SELECT person_id FROM source_people WHERE source_id = ? '
+                'UNION SELECT cp.person_id FROM claims c JOIN claim_persons cp '
+                'ON cp.claim_id = c.id WHERE c.source_id = ?', (sid, sid)):
+            row = self.person_meta.get(pid)
+            if row is None or self._person_is_redacted(row) or pid in self.restricted_persons:
+                continue
+            phrases = [row['name']] + [v for (v,) in self.conn.execute(
+                'SELECT variant FROM person_variants WHERE person_id = ?', (pid,))]
+            for phrase in phrases:
+                folded = _fold_words(phrase)
+                if len(folded.split()) > 1 and folded not in hidden:
+                    out.append(folded)
+        return sorted(set(out))
+
     def _kept_source_label(self, sid: str) -> str:
         """The plain name a record kept for the dead goes by when its own
         title or citation names one of its living people: its kind and its
@@ -10311,7 +10347,8 @@ class _SiteBuilder:
         the page never labels a living person)."""
         for sid in sorted(self._kept_home):
             row = self.source_meta[sid]
-            if _names_in_text(str(row['title'] or ''), self._kept_source_names(sid)):
+            if _names_in_text(str(row['title'] or ''), self._kept_source_names(sid),
+                              self._kept_source_struck(sid)):
                 label = self._kept_source_label(sid)
                 fixed = {k: row[k] for k in row.keys()}
                 fixed['title'] = label
@@ -12527,7 +12564,8 @@ class _SiteBuilder:
 
         files, scans = self._source_file_entries(sid, page_dir)
         kept_home = sid in self._kept_home
-        if kept_home and _names_in_text(citation, self._kept_source_names(sid)):
+        if kept_home and _names_in_text(citation, self._kept_source_names(sid),
+                                        self._kept_source_struck(sid)):
             # A citation naming one of its living people (its author, say)
             # reads as the record's plain label (SPEC §21).
             citation = self._kept_source_label(sid)

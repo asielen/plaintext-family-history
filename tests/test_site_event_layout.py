@@ -202,10 +202,10 @@ class SharedEventTests(unittest.TestCase):
     def test_the_source_count_matches_the_list(self):
         # The funeral's only record, the obituary, names the living widow but
         # holds the facts the site keeps: it is listed and counted (SPEC 21),
-        # by its kind and year, since its title shares a living son's name.
+        # by its own title, since the "James" in it is the dead man's own
+        # name, struck before it is tested against his living son's.
         records = _section(self.funeral, 'records')
-        self.assertIn('Newspaper, 2015', records)
-        self.assertNotIn('Obituary - James Robert Bradford', records)
+        self.assertIn('Obituary - James Robert Bradford', records)
         self.assertNotIn('Restricted - not included', records)
         self.assertEqual(_text(_facts(self.funeral)['Sources']), '1 record')
 

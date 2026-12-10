@@ -452,6 +452,31 @@ class KeptForTheDeadTests(_Page):
         self.assertIn('Interview, 1998</h1>', self.page(TALK))
         self.assertNotIn('Tillman', self.site_text())
 
+    def _with_living_edward(self, title, name='Edward Tillman'):
+        self.seed(title)
+        self.person('p-wwwwwwwwww', name, living='true', sex='M')
+        self.names(TALK, 'p-wwwwwwwwww')
+        self.build()
+        return self.page(TALK)
+
+    def test_the_dead_mans_own_name_is_struck_before_the_test(self):
+        # Edward is living, but the only "Edward" here is in Thomas Edward
+        # Hartley's own name, whom the page shows.
+        page = self._with_living_edward('Obituary - Thomas Edward Hartley')
+        self.assertIn('Obituary - Thomas Edward Hartley</h1>', page)
+
+    def test_a_second_given_name_outside_the_struck_name_still_counts(self):
+        page = self._with_living_edward('Thomas Edward Hartley and Edward at the lake')
+        self.assertIn('Interview, 1998</h1>', page)
+        self.assertNotIn('at the lake', self.site_text())
+
+    def test_a_living_son_of_the_same_name_is_never_struck(self):
+        # Father and living son share one name: the phrase is his too, so
+        # it is not struck and the title reads as the plain label.
+        page = self._with_living_edward('Obituary - Thomas Edward Hartley',
+                                        name='Thomas Edward Hartley')
+        self.assertIn('Interview, 1998</h1>', page)
+
     def test_a_given_name_a_nickname_and_a_variant_each_count(self):
         self.conn.execute("INSERT INTO person_variants(person_id, variant) VALUES (?, 'Sunny')", (AMY,))
         self.conn.execute("INSERT INTO person_variants(person_id, variant) VALUES (?, 'Ámy Lynne')",

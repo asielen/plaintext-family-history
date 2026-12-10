@@ -402,10 +402,9 @@ class ReviewRoundTests(unittest.TestCase):
     def test_the_source_count_matches_the_list(self):
         records = _section(self.page, 'records')
         # The obituary names the living widow but holds facts the site keeps:
-        # it is listed, not as a withheld line, by its kind and year, since
-        # its title shares a living son's name (SPEC 21).
-        self.assertIn('Newspaper, 2015', records)
-        self.assertNotIn('Obituary - James Robert Bradford', records)
+        # it is listed by its title, not as a withheld line (SPEC 21): the
+        # "James" in it is the dead man's own name, not his living son's.
+        self.assertIn('Obituary - James Robert Bradford', records)
         self.assertNotIn('Restricted - not included', records)
         real = len(re.findall(r'<li class="rrow" id="fn-\d+">', records))
         count = int(re.match(r'(\d+) record', _text(_facts(self.page)['Sources'])).group(1))
