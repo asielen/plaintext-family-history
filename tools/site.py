@@ -7324,6 +7324,42 @@ def _drop_type_lead(value: str, claim_type) -> str:
     return value
 
 
+def _type_lead_name(value: str, claim_type) -> str:
+    """The name a "Thomas Hartley - occupation:" lead opens with, which
+    `_drop_type_lead` takes off with its type word; '' with no such lead.
+    A page about more than one person (an event's records) says it again,
+    so a reader still knows whose job the line gives."""
+    dropped = _drop_type_lead(value, claim_type)
+    if dropped == value:
+        return ''
+    return re.split(r'\s[-–—]\s', value[:len(value) - len(dropped)], maxsplit=1)[0].strip()
+
+
+# The words that already tell a reader what kind of record a line gives,
+# by claim type; a type not listed is said by its own word's start.
+_KIND_SAID = {
+    'birth': r'\bborn\b|\bbirth', 'death': r'\bdied\b|\bdeath|\bdead\b', 'marriage': r'\bmarri|\bwed',
+    'burial': r'\bburi|\binterr', 'baptism': r'\bbapti|\bchristen',
+    'residence': r'\bliv(?:ed|ing|es)\b|\bresid|\bhousehold', 'census': r'\bcensus|\benumerat',
+    'immigration': r'\bimmigra|\barriv|\bcame\b', 'divorce': r'\bdivorc',
+}
+# Kinds whose words are always a sentence of their own ("Service read by").
+_KIND_IS_SENTENCE = frozenset({'event', 'note', 'relationship', 'occupation', 'other', ''})
+
+
+def _event_line_says_kind(text: str, claim_type) -> bool:
+    """True when a record's words on an event page already say what kind of
+    record it is ("buried at Fairview", "married Margaret Cole"), so the
+    line need not open with the kind; a bare "Fairview Cemetery" does not.
+    An occupation's words are the job itself ("bookkeeper"), which reads
+    as one."""
+    kind = str(claim_type or '').strip().lower()
+    if kind in _KIND_IS_SENTENCE:
+        return True
+    said = _KIND_SAID.get(kind) or (r'\b' + re.escape(kind.replace('-', ' ')[:5]))
+    return re.search(said, text, re.I) is not None
+
+
 _DISCOVERY_DATE_RE = re.compile(r'^(\s*(?:[-*+]|#{2,3})\s+)(\d{4}-\d{2}-\d{2})(?=\s*[:.,]?\s)')
 # A space before each link, so a picture (`![[photo.jpg|A visit]]`) is not
 # read as a sentence ending in "!" and a link after it.
@@ -13265,6 +13301,16 @@ class _SiteBuilder:
         kind, target = made
         return self._asset_href(target, page_dir) if kind == 'file' else _rel_href(target, page_dir)
 
+    def _event_lead_html(self, cid: str, name: str, page_dir: Path) -> str:
+        """The name a record's "Name - type:" lead gave, as the page writes a
+        person: linked when it is one of the record's people the build may
+        name (`_shown_claim_people`), else through `_value_html`, which
+        treats the words as every record line does."""
+        for pid in self._shown_claim_people(cid):
+            if name in self._names_written(pid):
+                return self._person_link(pid, page_dir)
+        return str(self._value_html(name, page_dir))
+
     def _event_evidence(self, view: PublicEvent, page_dir: Path) -> dict | None:
         """The event's main evidence shown beside its story (Y2): the first
         record the story cites (else the first member record) whose page
@@ -13557,6 +13603,24 @@ class _SiteBuilder:
                 own = _own_date_re(c['date_edtf'])
                 if own is not None:
                     value_html = _cut_own_date(value_html, own, 'bare')
+            # The name the type word followed stays: an event's records are
+            # about several people ("Thomas Hartley, occupation: bookkeeper").
+            # And the kind of record stays when the words alone do not say
+            # it: "Burial: Fairview Cemetery", not a bare "Fairview Cemetery"
+            # (the page draws no mark beside a line to say it instead).
+            lead = _type_lead_name(c['value'] or '', c['type'])
+            said_text = html.unescape(re.sub(r'<[^>]+>', ' ', value_html))
+            word = '' if _event_line_says_kind(said_text, c['type']) else \
+                str(c['type'] or '').strip().lower().replace('-', ' ')
+            if said_text.strip() and (lead or word):
+                rest = value_html
+                if raw[:1].islower() and rest[:1].isupper():
+                    rest = rest[:1].lower() + rest[1:]
+                if lead:
+                    value_html = (f'{self._event_lead_html(c["id"], lead, page_dir)}, '
+                                  f'{_escape(word) + ": " if word else ""}{rest}')
+                else:
+                    value_html = f'{_escape(_cap(word))}: {rest}'
             value = self._markup(value_html)
             place = self._place_html(c['place_text'], c['place_id'], page_dir)
             place_text, place_id = self._shared_place(c['place_text'], c['place_id'])

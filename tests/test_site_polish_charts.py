@@ -26,6 +26,7 @@ import io
 import json
 import re
 import shutil
+import math
 import subprocess
 import sys
 import tempfile
@@ -131,9 +132,27 @@ class _Site(unittest.TestCase):
                 encoding='utf-8', newline='')
         birth('s-d1ffe40001', 'c-d1ffe40001', '1840-03-03', 'Birth register', 'vital', 'primary')
         birth(DIFFERS, 'c-d1ffe40002', '1835', 'Lodge notes', 'other', 'secondary')
+        # Two brothers with the same job, each in a record that opens with
+        # his name and the archive's type word.
+        jobs = ''.join(
+            f'- value: "Lodge Brother {n} - occupation: bookkeeper, Plains Junction Railroad"\n'
+            f'  id: c-j0b0000{n:03d}\n  type: occupation\n  date: 1899\n'
+            f'  persons:\n    - "[[{brothers[n]}|Lodge Brother {n}]]"\n  status: accepted\n'
+            f'  reviewed: 2026-12-09\n  reviewed_by: human\n  confidence: high\n'
+            f'  information: primary\n  evidence: direct\n' for n in (1, 2)) + (
+            f'- value: Fairview Cemetery\n  id: c-j0b0000003\n  type: burial\n  date: 1900\n'
+            f'  persons:\n    - "[[{brothers[4]}|Lodge Brother 4]]"\n  status: accepted\n'
+            f'  reviewed: 2026-12-09\n  reviewed_by: human\n  confidence: high\n'
+            f'  roles:\n    deceased: {brothers[4]}\n  information: primary\n  evidence: direct\n')
+        (root / 'sources' / 'other' / 'lodge-jobs_s-j0b0000001.md').write_text(
+            '---\nid: s-j0b0000001\naliases: [s-j0b0000001]\ntitle: Railroad payroll\nsource_type: other\n'
+            'source_class: original\ncitation: Test record.\ncreated: 2026-12-09\n---\n\n## Claims\n\n```yaml\n'
+            + jobs + '```\n', encoding='utf-8', newline='')
         ev = root / 'events' / f'lodge-dinner_{STRANGERS}.md'
         ev.write_text(ev.read_text(encoding='utf-8').replace(
-            '  - "[[c-60730c8524]]"\n', '  - "[[c-60730c8524]]"\n  - "[[c-d1ffe40002]]"\n'), encoding='utf-8', newline='')
+            '  - "[[c-60730c8524]]"\n', '  - "[[c-60730c8524]]"\n  - "[[c-d1ffe40002]]"\n'
+            '  - "[[c-j0b0000001]]"\n  - "[[c-j0b0000002]]"\n  - "[[c-j0b0000003]]"\n'),
+            encoding='utf-8', newline='')
         # A long story naming fourteen people, with three figures.
         named = ''.join(f'  - "[[{p}|Someone]]"\n' for p in brothers + [THOMAS, 'p-cd795c61e0'])
         paras = '\n\n'.join(f'Paragraph {n}. ' + 'The lodge met on the first Monday of the month above the bank. ' * 8
@@ -161,6 +180,30 @@ class EventPageTests(_Site):
     def _records(self) -> str:
         page = self.page(f'events/{WEDDING}.html')
         return page.split('id="what-the-records-say"', 1)[1].split('</section>', 1)[0]
+
+    def test_a_record_about_one_guest_still_says_whose_it_is(self):
+        # Two brothers held the same job; each line names its own man,
+        # linked to his page, and not the archive's "- occupation:".
+        page = self.page(f'events/{STRANGERS}.html')
+        said = page.split('id="what-the-records-say"', 1)[1].split('</section>', 1)[0]
+        rows = [re.sub(r'<sup.*?</sup>', '', r, flags=re.S) for r in re.findall(r'<li>(.*?)</li>', said, re.S)]
+        for n in (1, 2):
+            with self.subTest(brother=n):
+                row = next(r for r in rows if 'Plains Junction' in r and f'Lodge Brother {n}' in r)
+                self.assertRegex(row, rf'<a href="[^"]*p-b0b0b0000{n}\.html">Lodge Brother {n}</a>')
+                self.assertNotIn(' - occupation:', re.sub(r'<[^>]+>', '', row))
+                self.assertIn('bookkeeper, Plains Junction Railroad', row)
+
+    def test_a_record_whose_words_do_not_say_its_kind_keeps_it(self):
+        # A burial record that gives only the cemetery says it is a burial;
+        # a wedding record that says "married" needs no "Marriage:".
+        page = self.page(f'events/{STRANGERS}.html')
+        said = page.split('id="what-the-records-say"', 1)[1].split('</section>', 1)[0]
+        rows = [re.sub(r'<[^>]+>', '', re.sub(r'<sup.*?</sup>', '', r, flags=re.S))
+                for r in re.findall(r'<li>(.*?)</li>', said, re.S)]
+        self.assertIn('Burial: Fairview Cemetery', next(r for r in rows if 'Cemetery' in r))
+        wed = next(r for r in rows if 'married' in r)
+        self.assertNotIn('Marriage:', wed)
 
     def test_a_record_reads_as_one_plain_sentence(self):
         rows = re.findall(r'<li>(.*?)</li>', self._records(), re.S)
@@ -432,6 +475,35 @@ class ChartsInChromeTests(_Site):
         ''', width=390)
         self.assertEqual(got['gen'], '4')
         self.assertGreaterEqual(got['least'], 11.9)
+
+    def test_a_narrow_saved_chart_holds_its_whole_caption(self):
+        # A man with no wife, children or parents on file: each chart of him
+        # is one box wide, narrower than its own title. The saved drawing
+        # (the PNG is drawn from the same copy) holds every caption line.
+        lone = 'p-b0b0b00003'
+        for kind in ('descendants', 'pedigree', 'fan'):
+            with self.subTest(kind=kind):
+                got = measure(self.out, f'charts.html#start={lone}&type={kind}&gen=4', '''
+                    var svg = d.querySelector('[data-chart-body] svg');
+                    var lines = ['Descendants of Lodge Brother 3, 4 generations', 'From The Hartley Family Archive.'];
+                    var text = w.FhaSaveChart.svgFor(svg.getAttribute('data-fha-chart'), lines);
+                    var box = d.createElement('div');
+                    box.innerHTML = text.replace(/^<\\?xml[^>]*>/, '');
+                    d.body.appendChild(box);
+                    var saved = box.querySelector('svg');
+                    var vb = saved.getAttribute('viewBox').split(/\\s+/).map(Number);
+                    var out = [];
+                    saved.querySelectorAll('text').forEach(function (t) {
+                      if (lines.indexOf(t.textContent) < 0) return;
+                      var b = t.getBBox();
+                      out.push([t.textContent, b.x >= vb[0] - 0.5, b.x + b.width <= vb[0] + vb[2] + 0.5]);
+                    });
+                    return {texts: out, width: +saved.getAttribute('width'), vbw: vb[2]};
+                ''')
+                self.assertEqual(len(got['texts']), 2)
+                for line, left, right in got['texts']:
+                    self.assertTrue(left and right, line)
+                self.assertEqual(got['width'], math.ceil(got['vbw']))
 
     def test_a_saved_chart_carries_its_title_and_the_site_font(self):
         got = measure(self.out, f'charts.html#start={THOMAS}&type=pedigree', '''

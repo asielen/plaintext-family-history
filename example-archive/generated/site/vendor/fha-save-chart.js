@@ -163,12 +163,18 @@
   /* Lines under the saved chart (the Charts page passes its title and the
    * archive's name), so a picture sent on by email still says what it is
    * and where it came from: a band added below the drawing, its first line
-   * in bold. */
+   * in bold. A chart narrower than its lines (one person with no family on
+   * file) is widened to hold them, the drawing centred in the wider sheet,
+   * so no line is cut off at the edge. */
   function addCaption(copy, vb, lines) {
     lines = (lines || []).filter(function (s) { return s; });
     if (!lines.length) return vb;
     var size = Math.max(12, Math.min(18, vb[2] / 60));
     var gap = size * 1.5, top = vb[1] + vb[3] + size * 0.8;
+    // A generous width per letter (bold, wide letters), so the line fits
+    // in whatever font the file is opened with.
+    var need = lines.reduce(function (most, line) { return Math.max(most, String(line).length * size * 0.62); }, 0) + 2 * size;
+    if (need > vb[2]) vb = [vb[0] - (need - vb[2]) / 2, vb[1], need, vb[3]];
     lines.forEach(function (line, i) {
       var text = global.document.createElementNS(SVGNS, 'text');
       text.setAttribute('x', String(vb[0] + size));
