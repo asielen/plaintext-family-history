@@ -190,14 +190,14 @@ class SharedEventTests(unittest.TestCase):
 
     def test_a_stub_is_linked_with_her_relationship(self):
         # Margaret is a stub: she has a page like anyone the site shows.
-        table = _section(self.wedding, 'who-was-there')
-        rows = [_text(r) for r in re.findall(r'<tr>(.*?)</tr>', table, re.S)][1:]
-        margaret = next(r for r in rows if r.startswith('Margaret A. Cole'))
+        cards = _section(self.wedding, 'who-was-there')
+        rows = [_text(r) for r in re.findall(r'<li class="prow">(.*?)</li>', cards, re.S)]
+        margaret = next(r for r in rows if r.startswith('Margaret A.'))
         self.assertIn("Thomas Edward Hartley's wife", margaret)
-        self.assertNotIn('no page yet', margaret)
-        self.assertIn('persons/p-cd795c61e0.html">Margaret A. Cole</a>', table)
+        self.assertNotIn('no page yet', margaret.lower())
+        self.assertIn('persons/p-cd795c61e0.html">Margaret A.', cards)
         self.assertNotIn('Not in the tree', self.wedding)
-        self.assertEqual(_text(_facts(self.r1962)['Who']), '2 people, see who')
+        self.assertEqual(_text(_facts(self.r1962)['Who']), '2 people')
 
     def test_the_source_count_leaves_out_the_restricted_line(self):
         # The funeral's only record is withheld: its Sources list holds the
@@ -209,18 +209,20 @@ class SharedEventTests(unittest.TestCase):
         facts = _facts(self.wedding)
         self.assertEqual(_text(facts['When']), 'February or March 1871')
         self.assertIn('l-7c1a9f4e22.html">Fairview</a>', facts['Where'])
-        self.assertEqual(_text(facts['Who']), '2 people, see who')
+        self.assertEqual(_text(facts['Who']), '2 people')
+        self.assertIn('<a href="#who-was-there">2 people</a>', facts['Who'])
         count = int(re.match(r'(\d+) record', _text(facts['Sources'])).group(1))
-        self.assertEqual(count, _section(self.wedding, 'records').count('<li id="fn-'))
+        self.assertEqual(count, len(re.findall(r'<li class="rrow" id="fn-', _section(self.wedding, 'records'))))
 
     def test_who_was_there_gives_each_part_and_relationship(self):
-        table = _section(self.wedding, 'who-was-there')
-        rows = [_text(r) for r in re.findall(r'<tr>(.*?)</tr>', table, re.S)][1:]
+        cards = _section(self.wedding, 'who-was-there')
+        rows = [_text(r) for r in re.findall(r'<li class="prow">(.*?)</li>', cards, re.S)]
         self.assertEqual(len(rows), 2)
         thomas = next(r for r in rows if r.startswith('Thomas Edward Hartley'))
-        self.assertIn('Spouse', thomas)
-        margaret = next(r for r in rows if r.startswith('Margaret A. Cole'))
-        self.assertNotIn('no page yet', margaret)     # a stub has a page
+        self.assertIn('Groom', thomas)
+        margaret = next(r for r in rows if r.startswith('Margaret A.'))
+        self.assertIn('Bride', margaret)
+        self.assertNotIn('no page yet', margaret.lower())     # a stub has a page
 
     def test_a_living_relative_is_not_in_the_table_or_the_count(self):
         # The funeral names Carol and Alex, both living unknown.
@@ -256,7 +258,7 @@ class SharedEventTests(unittest.TestCase):
     def test_the_story_and_records_follow(self):
         self.assertIn('Fairview Champion', _section(self.wedding, 'story'))
         self.assertIn('What the records say', self.wedding)
-        self.assertIn('<li id="fn-1">', _section(self.wedding, 'records'))
+        self.assertIn('id="fn-1"', _section(self.wedding, 'records'))
 
     def test_the_page_ends_with_how_to_cite_it(self):
         self.assertIn('<p class="cite-page">Cite this page: "Hartley-Cole wedding."', self.wedding)

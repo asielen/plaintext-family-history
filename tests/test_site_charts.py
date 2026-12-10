@@ -100,8 +100,8 @@ class ChartsPageTests(_ChartsBase):
         self._run(linked=False)
         page = self._read('charts.html')
         for word in ('>Fan<', '>Pedigree<', '>Descendants<', 'Start from', 'Generations',
-                     'Show unknown ancestors', 'Shade by branch', 'Print preview',
-                     '>Print<', '>Save PDF<', 'Save SVG', 'data-chart-selection'):
+                     'Show unknown ancestors', 'Shade by branch', 'Preview the page',
+                     'Print the chart', '>Save PDF<', 'Save SVG', 'data-chart-selection'):
             self.assertIn(word, page)
         self.assertIn('<script src="data/chart-data.js"></script>', page)
         self.assertIn('<script src="vendor/fha-charts.js"></script>', page)
