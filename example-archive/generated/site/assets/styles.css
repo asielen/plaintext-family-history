@@ -1808,12 +1808,6 @@ a.ctl:hover { border-color: var(--ink); }
 .tl-more > summary { cursor: pointer; padding: var(--space-2) 0; text-decoration: underline;
                      text-decoration-color: var(--rule-strong); }
 @media print { .tl-more > summary { display: none; } }
-.photo-row figure { width: calc(var(--r, 1.333) * 9rem); max-width: 100%; }
-.photo-row img.thumb { display: block; width: 100%; max-width: none; max-height: none; height: 9rem; object-fit: cover; }
-@media (max-width: 30rem) {
-  .photo-row figure { width: calc(var(--r, 1.333) * 6.5rem); }
-  .photo-row img.thumb { height: 6.5rem; }
-}
 .map-journey-picker { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-3) 0; }
 .map-journey-label { font-weight: 700; font-size: var(--text-sm); }
 .map-journey-picker .ctl-picker { width: 18rem; }

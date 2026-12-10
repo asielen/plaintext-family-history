@@ -978,7 +978,7 @@ ul.pcards > li { margin: 0; }
 /* A person page's photo strip (ul.pcards-strip): one row height (9rem,
    6.5rem on a phone), each picture as wide as its own shape, which the
    <img>'s width, height and aspect-ratio give so nothing moves as it loads;
-   cropped only past 2:3 or 16:9 (.is-cropped), around the faces. A little
+   cropped only past 1:2 or 2:1 (.is-cropped), so its faces show whole. A little
    brighter with a small arrow in a dark chip at the bottom right on hover
    or keyboard focus; the last tile may be words on the soft ground ("+5
    more", "Open gallery"), as tall as the row. */
@@ -2555,18 +2555,6 @@ a.ctl:hover { border-color: var(--ink); }
 .tl-more > summary { cursor: pointer; padding: var(--space-2) 0; text-decoration: underline;
                      text-decoration-color: var(--rule-strong); }
 @media print { .tl-more > summary { display: none; } }
-
-/* The photo strip as one row height (plan W5): each picture its own width
-   (its shape, held between 2:3 and 16:9 by --r), the crop on the faces
-   only past that. */
-.photo-row figure { width: calc(var(--r, 1.333) * 9rem); max-width: 100%; }
-/* The thumb's own 10rem cap would crop a wide photo inside its wider
-   figure; the figure's width is the picture's shape. */
-.photo-row img.thumb { display: block; width: 100%; max-width: none; max-height: none; height: 9rem; object-fit: cover; }
-@media (max-width: 30rem) {
-  .photo-row figure { width: calc(var(--r, 1.333) * 6.5rem); }
-  .photo-row img.thumb { height: 6.5rem; }
-}
 
 /* The family map's person picker: a face beside each name it offers. */
 .map-journey-picker { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-3) 0; }
