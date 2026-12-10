@@ -285,7 +285,7 @@ class TranscriptionTests(_SourcePage):
                   text='Dear sister,\nThe wheat is in.\n<!-- private -->Aunt owes us money.<!-- /private -->\n')
         self.build()
         page = self.page('s-eeeeeeeeee')
-        self.assertIn('<h2 id="transcription">Transcription</h2>', page)
+        self.assertIn('<h2 id="transcription">What it reads</h2>', page)
         self.assertIn('Dear sister,\nThe wheat is in.', page)
         self.assertNotIn('owes us money', page)
 
@@ -313,7 +313,7 @@ class TranscriptionTests(_SourcePage):
         page = self.page('s-eeeeeeeeee')
         self.assertIn('<div class="transcript" data-text-body="transcript" lang="de"><p>Liebe Schwester</p></div>',
                       page)
-        self.assertIn('<h2 id="translation">Translation</h2>', page)
+        self.assertIn('<h3 id="translation" data-text-head>Translation</h3>', page)
         self.assertIn('Dear sister', page)
 
     def test_the_transcription_reads_formatted_with_its_lines_and_marks_kept(self):
@@ -418,40 +418,60 @@ class ReadAlongsideTests(_SourcePage):
             Image.new('RGB', (60, 40), (20 * n, 90, 90)).save(img)
             self.conn.execute('INSERT INTO source_files(source_id, path, role, copy) VALUES (?,?,?,?)',
                               ('s-eeeeeeeeee', rel, 'page', copy))
-        self.file('s-eeeeeeeeee', 'documents/letters/letter-transcript_s-eeeeeeeeee.txt', 'transcript',
-                  text=text)
+        if text is not None:
+            self.file('s-eeeeeeeeee', 'documents/letters/letter-transcript_s-eeeeeeeeee.txt', 'transcript',
+                      text=text)
         if translation:
             self.file('s-eeeeeeeeee', 'documents/letters/letter-translation_s-eeeeeeeeee.txt',
                       'translation', text=translation)
         self.build()
         return self.page('s-eeeeeeeeee')
 
-    def test_the_transcription_is_full_width_and_the_facts_sit_beside_the_scan(self):
+    def test_what_it_reads_sits_beside_the_scan_and_the_facts_go_under_the_frame(self):
         page = self.seed_pages(['p1'], '## p. 1' + chr(10) + 'Dear sister' + chr(10) + ('Line' + chr(10)) * 40)
-        frame = page[page.index('<div class="source-frame'):page.index('data-source-text')]
-        self.assertIn('has-facts', frame)
-        frame = frame[:frame.rindex('<section')]
-        # The scan, the facts and who is named are in the frame; the words are not.
-        self.assertIn('data-scan', frame)
-        self.assertIn('id="says"', frame)
-        self.assertIn('id="people-named"', frame)
-        self.assertNotIn('class="transcript"', frame)
-        self.assertLess(page.index('id="says"'), page.index('data-source-text'))
+        frame = page[page.index('<div class="source-frame'):page.index('id="says"')]
+        self.assertIn('has-reads', frame)
+        self.assertNotIn('has-facts', frame)
+        # The scan, then the words, are in the frame, the words after the scan
+        # (a phone reads the scan first and the words under it).
+        self.assertLess(frame.index('class="source-record"'), frame.index('class="source-reads"'))
+        self.assertIn('<h2 id="transcription">What it reads</h2>', frame)
+        self.assertIn('class="transcript"', frame)
+        # The facts follow the frame, full width, before the files.
+        self.assertIn('<h2 id="says">', page)
+        self.assertLess(page.index('class="source-reads"'), page.index('id="says"'))
         self.assertNotIn('class="source-top', page)
-        # The linked copy's table has more columns than a half-width column
-        # holds, so its facts go under the frame, full width.
-        out = self.root / 'linked'
-        self.build(linked=True, out=out)
-        wide = self.page('s-eeeeeeeeee', out)
-        self.assertNotIn('has-facts', wide)
-        self.assertGreater(wide.index('id="says"'), wide.index('class="source-record"'))
+
+    def test_a_record_with_no_scan_gives_the_left_to_its_words(self):
+        self.seed_couple()
+        self.source('s-eeeeeeeeee', 'Letter from Margaret', source_type='letter', date='1880')
+        self.birth('c-eeeeeeeeee', 's-eeeeeeeeee', MARGARET, '1845')
+        self.file('s-eeeeeeeeee', 'documents/letters/letter-transcript_s-eeeeeeeeee.txt', 'transcript',
+                  text='Dear sister')
+        self.build()
+        page = self.page('s-eeeeeeeeee')
+        self.assertIn('source-frame has-record"', page)
+        record = page[page.index('class="source-record"'):page.index('id="says"')]
+        self.assertIn('<h2 id="transcription">What it reads</h2>', record)
+        self.assertNotIn('data-viewer', page)
+        self.assertNotIn('vendor/fha-viewer.js', page)
+
+    def test_with_neither_scan_nor_words_the_left_is_left_out(self):
+        self.seed_couple()
+        self.source('s-eeeeeeeeee', 'Letter from Margaret', source_type='letter', date='1880')
+        self.birth('c-eeeeeeeeee', 's-eeeeeeeeee', MARGARET, '1845')
+        self.build()
+        page = self.page('s-eeeeeeeeee')
+        self.assertNotIn('has-record', page)
+        self.assertNotIn('class="source-record"', page)
+        self.assertNotIn('What it reads', page)
 
     def _claims_in_page(self, page):
         says = page[page.index('id="says"'):]
         return says[:says.index('</table>')].count('<tr') - 1
 
     def test_a_long_list_of_facts_goes_under_the_frame_not_beside_a_short_scan(self):
-        self.seed_pages(['p1'], 'Dear sister')
+        self.seed_pages(['p1'], None)
         self.build()
         base = self._claims_in_page(self.page('s-eeeeeeeeee'))
         # Five claims still sit beside the scan; the sixth moves them under it.
@@ -467,10 +487,9 @@ class ReadAlongsideTests(_SourcePage):
         self.assertEqual(self._claims_in_page(page), 6)
         self.assertNotIn('has-facts', page)
         self.assertGreater(page.index('id="says"'), page.index('class="source-record"'))
-        self.assertLess(page.index('id="says"'), page.index('data-source-text'))
 
-    def test_a_short_list_stays_beside_the_scan(self):
-        page = self.seed_pages(['p1'], 'Dear sister')
+    def test_a_short_list_stays_beside_a_scan_with_no_words(self):
+        page = self.seed_pages(['p1'], None)
         self.assertIn('has-facts', page)
 
     def test_a_tie_that_is_not_family_never_reads_family_tie(self):
@@ -503,50 +522,42 @@ class ReadAlongsideTests(_SourcePage):
                                r'href="[^"]+" target="_blank" rel="noopener" lang="en" dir="ltr" '
                                r'data-scan-goto="1">')
         # A page's picture is described in words, never by the `role:` key.
-        self.assertIn('alt="Page 2, page, copy p2055"', page)
+        self.assertIn('alt="Page 2 of Letter from Margaret, page, copy p2055"', page)
         self.assertIn('data-scan-goto="0">See this page</a>', page)
-        # The control sits with the scan's own buttons, which stay in view
-        # beside the text on a wide screen; the script offers it only there.
-        tools = page[page.index('data-scan-tools'):page.index('</figcaption>', page.index('data-scan-tools'))]
-        self.assertIn('data-alongside aria-pressed="false" hidden>Read alongside the text</button>', tools)
-        self.assertIn('data-page-step="-1">Previous page</button>', tools)
-        self.assertIn('data-page-step="1">Next page</button>', tools)
-        # Zoom and page turning are two groups of buttons, and reading
-        # alongside is a toggle, not a fifth link.
-        self.assertIn('<span class="tool-group" role="group" aria-label="Zoom">', tools)
-        self.assertIn('<span class="tool-group" role="group" aria-label="Turn the pages">', tools)
-        self.assertIn('class="toggle alongside-toggle"', tools)
-        self.assertNotIn('class="btn', tools)
+        # There is no "read alongside" switch to offer: the words sit beside
+        # the scan already, and turn with it.
+        self.assertNotIn('data-alongside', page)
+        self.assertNotIn('Read alongside', page)
 
-    def test_a_sideways_scan_can_be_turned_by_button_or_by_the_r_key(self):
+    def test_a_sideways_scan_turns_with_the_viewers_rotate_button_and_keeps_its_turn(self):
         page = self.seed_pages([None, None], '## Page 1\nDear sister\n\n## Page 2\nYour Margaret\n')
-        tools = page[page.index('data-scan-tools'):page.index('</figcaption>', page.index('data-scan-tools'))]
-        # The button sits with the scan's other buttons, which stay hidden
-        # until the script runs, so a page without script offers no Rotate.
-        self.assertIn('data-scan-tools hidden', page)
-        self.assertIn('<button type="button" data-rotate', tools)
-        self.assertIn('>Rotate</button>', tools)
-        self.assertRegex(page, r'data-scan-view tabindex="0" aria-label="[^"]*R to rotate')
+        root = page[page.index('<div class="ws"'):page.index('>', page.index('<div class="ws"'))]
+        self.assertIn('data-viewer-keep-turn', root)
+        # The button stays hidden until the script runs, so a page without
+        # script offers no Rotate.
+        self.assertRegex(page, r'data-viewer-rotate="" hidden>')
+        self.assertIn('Rotate a quarter turn (R)', page)
+        self.assertRegex(page, r'role="group" aria-label="Scan of Letter from Margaret"')
 
     def test_without_labels_the_headings_take_the_pages_in_order(self):
         page = self.seed_pages([None, None], 'Dear sister\n\n[Page 1]\nOne\n\n[Page 2]\nTwo\n')
         self.assertIn('<span class="tr-mark">[Page 1]</span> <a class="tr-page-link"', page)
         self.assertIn('data-scan-goto="1">See this page</a>', page)
 
-    def test_a_text_with_no_page_headings_offers_no_reading_alongside(self):
+    def test_a_text_with_no_page_headings_has_no_page_links(self):
         page = self.seed_pages([None, None], 'Dear sister,\nthe wheat is in.\n')
-        self.assertNotIn('data-alongside', page)
         self.assertNotIn('tr-page-link', page)
+        self.assertIn('data-reads-scroll', page)
 
     def test_a_translation_shares_the_pane_with_a_switch(self):
         page = self.seed_pages([None, None], '## Page 1\nLiebe\n\n## Page 2\nDeine\n',
                                translation='## Page 1\nDear\n\n## Page 2\nYours\n')
         top = page[page.index('data-source-text'):page.index('</section>', page.index('data-source-text'))]
         self.assertIn('data-show-text="translation"', top)
-        self.assertIn('<h2 id="translation" data-text-head>Translation</h2>', top)
-        self.assertEqual(page.count('<h2 id="translation"'), 1)
+        self.assertIn('<h3 id="translation" data-text-head>Translation</h3>', top)
+        self.assertEqual(page.count('id="translation"'), 1)
         # One fixed heading; the switch under it does the choosing.
-        self.assertIn('<h2 id="transcription">Transcription and translation</h2>', top)
+        self.assertIn('<h2 id="transcription">What it reads</h2>', top)
         self.assertIn('role="group" aria-label="Which text to show"', top)
         self.assertIn('data-show-text="transcript" aria-pressed="true"', top)
 
@@ -633,12 +644,12 @@ class SourceScriptTests(unittest.TestCase):
                            text=True, check=True)
         return json.loads(r.stdout)
 
-    def test_reading_alongside_is_offered_only_where_the_scan_stays_beside_the_text(self):
-        # A phone (390px) has the scan above the text: turning it would do
+    def test_the_words_and_the_scan_turn_together_only_where_they_sit_side_by_side(self):
+        # A phone (390px) has the scan above the words: turning it would do
         # nothing the reader can see, so the page links open the page instead.
-        self.assertEqual(self.node('[s.sideBySide(390, 16), s.sideBySide(1023, 16), '
-                                   's.sideBySide(1024, 16), s.sideBySide(1200, 20)]'),
-                         [False, False, True, False])
+        self.assertEqual(self.node('[s.sideBySide(390, 16), s.sideBySide(767, 16), '
+                                   's.sideBySide(768, 16), s.sideBySide(1200, 20)]'),
+                         [False, False, True, True])
 
     def test_following_along_stops_once_the_reader_scrolls_away(self):
         # nextFollow(held, readerScrolled, offScreen) -> {held, scroll}
@@ -651,60 +662,47 @@ class SourceScriptTests(unittest.TestCase):
                           {'held': True, 'scroll': False}, {'held': True, 'scroll': False},
                           {'held': True, 'scroll': False}])
 
-    def test_a_turned_page_opens_at_its_start_not_where_the_last_was_left(self):
-        # turnScroll(dir, scrollWidth, clientWidth): forward opens at the left
-        # edge, back at the right, so one arrow press turns one page.
-        self.assertEqual(self.node('[s.turnScroll(1, 1500, 500), s.turnScroll(-1, 1500, 500), '
-                                   's.turnScroll(-1, 500, 500)]'),
-                         [0, 1000, 0])
-
-    def test_the_arrow_keys_pan_a_zoomed_page_and_turn_at_its_edge(self):
-        # arrowTurns(zoomed, dir, scrollLeft, clientWidth, scrollWidth)
-        self.assertEqual(self.node('[s.arrowTurns(false, 1, 0, 500, 500), '    # not zoomed: turn
-                                   's.arrowTurns(true, 1, 0, 500, 1500), '      # zoomed, room right: pan
-                                   's.arrowTurns(true, 1, 1000, 500, 1500), '   # at the right edge: turn
-                                   's.arrowTurns(true, -1, 300, 500, 1500), '   # room left: pan
-                                   's.arrowTurns(true, -1, 0, 500, 1500)]'),    # at the left edge: turn
-                         [True, False, True, False, True])
-
-    def test_rotate_turns_a_quarter_each_press_and_comes_back_round(self):
-        self.assertEqual(self.node('[s.nextTurn(0), s.nextTurn(90), s.nextTurn(180), s.nextTurn(270)]'),
-                         [90, 180, 270, 0])
-
-    def test_a_picture_turned_on_its_side_gets_a_frame_of_its_turned_shape(self):
-        # turnedFit(turn, naturalWidth, naturalHeight): a tall 600 by 900
-        # census page turned a quarter is wide, so its frame is 900 wide by
-        # 600 tall, and the picture's own width (600, the frame's height once
-        # turned) is two thirds of the frame's width. A wide 1200 by 400
-        # page turned upright is a frame 400 wide by 1200 tall, the picture
-        # three times the frame's width. Upright or upside down the picture
-        # keeps its own frame; an unloaded picture is left alone.
-        self.assertEqual(self.node('[s.turnedFit(90, 600, 900), s.turnedFit(270, 1200, 400), '
-                                   's.turnedFit(0, 600, 900), s.turnedFit(180, 600, 900), '
-                                   's.turnedFit(90, 0, 0)]'),
-                         [{'ratio': '900 / 600', 'imgWidth': '66.6667%'},
-                          {'ratio': '400 / 1200', 'imgWidth': '300%'},
-                          None, None, None])
+    def test_the_page_to_show_is_the_one_whose_part_of_the_words_is_at_the_top(self):
+        # pageToRead(tops, pages, line): tops of the page headings in the
+        # box, the scan page each opens, the reading line.
+        self.assertEqual(self.node('[s.pageToRead([-300, 100, 900], [0, 1, 2], 250), '
+                                   's.pageToRead([40, 500], [3, 4], 10), s.pageToRead([], [], 10)]'),
+                         [1, 3, None])
 
 
-class ScanFrameStyleTests(unittest.TestCase):
+class RecordViewerStyleTests(unittest.TestCase):
+    """What the stylesheet promises the record's viewer and its words."""
 
-    def test_a_picture_on_its_side_is_drawn_inside_its_frame_never_over_the_text(self):
-        # The frame takes the turned picture's shape and clips to it, and
-        # the picture is drawn turned in its middle, so nothing it holds
-        # spills past the frame onto the transcription beside it.
-        css = re.sub(r'/\*.*?\*/', '', (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8'),
-                     flags=re.S)
-        frame = re.search(r'\.scan-view\.is-sideways a\[data-scan-full\]\s*\{([^}]*)\}', css)
-        self.assertTrue(frame)
-        self.assertRegex(frame.group(1), r'position:\s*relative')
-        self.assertRegex(frame.group(1), r'overflow:\s*hidden')
-        self.assertRegex(frame.group(1), r'display:\s*block')
-        pic = re.search(r'\.scan-view\.is-sideways img\s*\{([^}]*)\}', css)
-        self.assertTrue(pic)
-        self.assertRegex(pic.group(1), r'position:\s*absolute')
-        self.assertRegex(pic.group(1), r'left:\s*50%')
-        self.assertRegex(pic.group(1), r'top:\s*50%')
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.css = re.sub(r'/\*.*?\*/', '', (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8'),
+                         flags=re.S)
+
+    def test_the_old_scan_viewer_is_gone(self):
+        for old in ('.scan-view', '.source-scan', 'ol.scan-pages', '.scan-tools', '.tool-group',
+                    '.is-alongside', '.is-beside-scan'):
+            with self.subTest(old):
+                self.assertNotIn(old, self.css)
+
+    def test_the_words_scroll_inside_a_box_only_beside_the_scan(self):
+        m = re.search(r'@media \(min-width: 48rem\) \{\s*\.source-frame\.has-reads \.reads-scroll \{([^}]*)\}', self.css)
+        self.assertTrue(m)
+        self.assertIn('overflow-y: auto', m.group(1))
+        self.assertIn('max-height', m.group(1))
+        # The words take the right column, under the title and citation.
+        self.assertRegex(self.css, r'\.source-frame\.has-reads \.source-reads \{ grid-column: 2; grid-row: 2; \}')
+
+    def test_paper_prints_every_page_upright_and_the_words_in_full(self):
+        block = re.sub(r'/\*.*?\*/', '', _print_css(), flags=re.S)
+        self.assertRegex(block, r'\[data-viewer-on\] \.ws-item\[hidden\]\s*\{[^}]*display:\s*block !important')
+        self.assertRegex(block, r'\.ws-item \.ws-frame\s*\{[^}]*transform:\s*none !important')
+        self.assertRegex(block, r'\.source-reads \.reads-scroll[^{]*\{[^}]*max-height:\s*none')
+
+
+def _print_css() -> str:
+    css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+    start = css.index('@media print {\n  @page')
+    return css[start:]
 
 
 class NotesTests(_SourcePage):
@@ -784,10 +782,10 @@ class HeadTests(_SourcePage):
         out = self.root / 'linked'
         self.build(linked=True, out=out)
         page = self.page('s-bbbbbbbbbb', out=out)
-        pages = re.findall(r'data-scan-page="\d+" data-src="[^"]*?([\w-]+\.jpg)"', page)
+        pages = re.findall(r'<a href="[^"]*?([\w-]+\.jpg)" data-viewer-show="\d+"', page)
         self.assertEqual(pages, ['front.jpg', 'back.jpg', 'page-2.jpg'])
         self.assertIn('Page 1 of 3', page)
-        self.assertIn('data-zoom="in"', page)
+        self.assertIn('data-viewer-zoom="in"', page)
 
 
 class DataFileTests(unittest.TestCase):

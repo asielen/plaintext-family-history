@@ -1412,40 +1412,26 @@ body.popup-open { overflow: hidden; }
   .popup-panel { overflow: visible; padding-top: var(--space-3); }
 }
 
-/* A source page: the scan large, with zoom buttons and a row of pages under
-   it, in the record column (see "A source page's frame", below); the
-   transcription is full width under the frame. A zoomed picture scrolls
-   inside its frame. */
-.source-scan { margin: 0; }
-.scan-view { overflow: auto; max-height: 80vh; background: var(--surface-sunken);
-             border-radius: var(--radius-md); text-align: center; }
-.scan-view img { display: block; max-width: 100%; margin: 0 auto; }
-.scan-view.is-zoomed img { margin: 0; }
-/* A scan turned on its side: its link becomes a frame of the turned shape
-   (fha-source.js sets its width and aspect-ratio) and the picture is drawn
-   turned in its middle, so it fills the frame and never spills past it. */
-.scan-view.is-sideways a[data-scan-full] { display: block; position: relative; overflow: hidden; margin: 0 auto; }
-.scan-view.is-sideways.is-zoomed a[data-scan-full] { margin: 0; }
-.scan-view.is-sideways img { position: absolute; left: 50%; top: 50%; margin: 0; }
-.scan-view:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.source-scan figcaption { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: baseline;
-                          font-size: var(--text-sm); margin-top: var(--space-2); }
-.scan-page { color: var(--muted); font-style: italic; }
-ol.scan-pages { list-style: none; padding: 0; margin: var(--space-2) 0 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
-ol.scan-pages img { width: 3.5rem; height: 3.5rem; object-fit: cover; border-radius: var(--radius-md);
-                    background: var(--surface-sunken); display: block; }
-ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offset: 1px; }
-.source-text h2 { margin-top: 0; }
-/* "Read alongside the text" lifts the scan out of the record column and
-   pins it at the side of the screen while the text is read; fha-source.js
-   sets is-alongside (and is-beside-scan on the text, which makes room), and
-   only on a screen wide enough to offer it. The column keeps its height. */
-.source-scan.is-alongside { position: fixed; top: var(--space-4); right: var(--space-4); z-index: 2;
-                            width: min(28rem, 36vw); max-height: calc(100vh - 2 * var(--space-4)); overflow: auto;
-                            background: var(--page); padding: var(--space-3); border-radius: var(--radius-md);
-                            box-shadow: 0 2px 14px rgba(0, 0, 0, 0.18); }
-.source-scan.is-alongside .scan-view { max-height: 50vh; }
-.source-text.is-beside-scan { max-width: calc(100% - min(28rem, 36vw) - var(--space-6)); }
+/* A source page: the scan on the shared viewer's dark table in the record
+   column (see "A source page's frame", below), and "What it reads" beside it
+   (the right column from 48rem, under the scan on a phone). */
+.source-record .ws { margin: 0; }
+article.source .source-reads h2 { margin-top: 0; }
+.source-reads .reads-scroll:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.source-reads .transcript { max-width: none; }
+.source-reads .reads-scroll > .transcript > :first-child { margin-top: 0; }
+/* With the scan beside it the words scroll inside their own box, as tall as
+   the table (about 70% of the screen), so a long text never pushes the page
+   far past the scan; the script turns the scan as they are read. A soft
+   shadow shows at the edge that has more, as the inspector's does. */
+@media (min-width: 48rem) {
+  .source-frame.has-reads .reads-scroll { max-height: min(62vh, 36rem); overflow-y: auto; padding-right: var(--space-3);
+    background:
+      linear-gradient(var(--paper) 30%, transparent) top / 100% 2rem no-repeat local,
+      linear-gradient(transparent, var(--paper) 70%) bottom / 100% 2rem no-repeat local,
+      radial-gradient(farthest-side at 50% 0, rgb(128 128 128 / 0.4), transparent) top / 100% 0.8rem no-repeat scroll,
+      radial-gradient(farthest-side at 50% 100%, rgb(128 128 128 / 0.4), transparent) bottom / 100% 0.8rem no-repeat scroll; }
+}
 /* A transcription: the transcriber's lines kept as typed, Markdown's shapes
    given, the transcriber's own marks ("[illegible]", "____") set lightly
    apart but never changed. */
@@ -1483,15 +1469,11 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
 .text-switch button + button { border-left: 1px solid var(--rule); }
 .text-switch button[aria-pressed="true"] { background: var(--surface); font-weight: 700; }
 .text-switch button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-/* The scan's tools: zoom and page turning each a pair of buttons in one
-   box, and "Read alongside the text" a switch that shows when it is on. */
-.scan-tools { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
-.tool-group { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--radius-md); overflow: hidden; }
-.tool-group button, .toggle { font: inherit; font-size: var(--text-sm); font-style: normal; color: var(--ink); background: none;
-                              border: 0; padding: var(--space-1) var(--space-3); cursor: pointer; }
-.tool-group button + button { border-left: 1px solid var(--rule); }
-.tool-group button:hover, .toggle:hover { background: var(--surface); }
-.tool-group button:focus-visible, .toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+/* A switch that shows when it is on (the person page's step-family switch). */
+.toggle { font: inherit; font-size: var(--text-sm); font-style: normal; color: var(--ink); background: none;
+          padding: var(--space-1) var(--space-3); cursor: pointer; }
+.toggle:hover { background: var(--surface); }
+.toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .toggle { border: 1px solid var(--rule); border-radius: 999px; display: inline-flex; align-items: center; gap: var(--space-2); }
 .toggle::before { content: ""; width: 0.75rem; height: 0.75rem; border-radius: 50%; border: 2px solid var(--muted); }
 .toggle[aria-pressed="true"] { border-color: var(--accent); font-weight: 700; }
@@ -1570,11 +1552,13 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
 .cite-copied { color: var(--muted); font-style: italic; }
 /* A source page's frame: the title, the facts and the citation in the
    right column, then what the record says and who it names; the scan in the
-   left, one grid. The transcription runs full width under the frame. In the
+   left, one grid; with a typed text, its words ("What it reads") take the
+   right column under the citation and the facts go under the frame, full
+   width. In the
    page the title comes first, so a screen reader and a phone meet it before
    the record; the columns put the record at the left from 48rem. The charm or tag beside the title hangs in the gap between
    the columns, which is wide enough for it from 80rem. */
-.source-frame { display: grid; gap: var(--space-5); margin: 0 0 var(--space-6); }
+.source-frame { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); margin: 0 0 var(--space-6); }
 .source-head h1 { font-size: var(--text-xl); margin: var(--space-1) 0 var(--space-3); }
 .source-head dl.meta { margin: var(--space-4) 0; max-width: none; }
 @media (min-width: 48rem) {
@@ -1582,8 +1566,10 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
                              column-gap: var(--space-6); }
   .source-frame.has-record .source-head { grid-column: 2; grid-row: 1; }
   .source-frame.has-record .source-record { grid-column: 1; grid-row: 1; }
-  .source-frame.has-facts .source-record { grid-row: 1 / span 2; }
-  .source-frame.has-facts .source-facts { grid-column: 2; grid-row: 2; }
+  /* The record spans both rows; the room it needs beyond the title and citation goes to the second row. */
+  .source-frame.has-facts, .source-frame.has-reads { grid-template-rows: auto 1fr; }
+  .source-frame.has-facts .source-record, .source-frame.has-reads .source-record { grid-row: 1 / span 2; }
+  .source-frame.has-facts .source-facts, .source-frame.has-reads .source-reads { grid-column: 2; grid-row: 2; }
 }
 @media (min-width: 80rem) { .source-frame.has-record { column-gap: var(--space-8); } }
 /* The sections of the page are a step under the frame's title, at every width. */
@@ -2894,7 +2880,7 @@ a.ctl:hover { border-color: var(--ink); }
   .wb-bar, .wb-add, .wb-fix, .wb-record, .wb-pointer, .wb-fill, .wb-fill-note,
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
   .wb-add-hint, audio, .play-from, .page-menu,
-  .scan-tools, .cite-copy, .household-open, .ws-tools, .ws-arrow, .ws-chip, .ws-film, .ws-top, .popup,
+  .cite-copy, .household-open, .ws-tools, .ws-arrow, .ws-chip, .ws-film, .ws-top, .popup,
   .text-tools, .follow-along, .tr-page-link,
   .gallery-map, .home-examples, [data-featured-another], .print-page, .date-notation-link,
   .skip-link, .photo-strip-more, .badge-legend-note { display: none !important; }
@@ -2909,9 +2895,10 @@ a.ctl:hover { border-color: var(--ink); }
      of a handout. */
   .tag-pills, .swarm, .ftree-links, .ptree-charts, .portrait-empty, .portrait-placeholder, .cite-page, .graves-map-note,
   .site-footer, .screen-only, .elsewhere,
-  .source-scan figcaption a[data-scan-full], .place-map:has(> iframe) { display: none !important; }
+  .place-map:has(> iframe) { display: none !important; }
   .print-only-inline { display: inline !important; }
-  .scan-view, .source-text .transcript, .insp { max-height: none; overflow: visible; }
+  .source-reads .reads-scroll { max-height: none; overflow: visible; background: none; padding-right: 0; }
+  .insp { max-height: none; overflow: visible; }
   /* A wide table prints whole rather than cut at the scroll edge. A census
      household fits the paper's width: its answers wrap onto a second line
      rather than run off the edge. */
@@ -2926,6 +2913,12 @@ a.ctl:hover { border-color: var(--ink); }
   .ws-table, .ws-caption { background: none; color: var(--ink); }
   .ws-viewport { position: static; display: block; padding: 0; overflow: visible; container-type: normal; }
   .ws-frame img { max-width: 100%; }
+  /* Every page of a record prints, one under another and upright: Rotate is
+     for reading on the screen, and a page is not cut across two sheets. */
+  .source-record [data-viewer-on] .ws-item[hidden] { display: block !important; }
+  .source-record .ws-item { width: auto !important; height: auto !important; margin: 0 0 var(--space-3); break-inside: avoid; }
+  .source-record .ws-item .ws-frame { position: static !important; transform: none !important; }
+  .source-record .ws-item .ws-frame img { width: auto !important; max-width: 100% !important; max-height: 8.5in !important; }
   .insp { border: 0; padding: var(--space-3) 0 0; background: none; }
   /* Paper is white with black ink whatever the screen's theme; the colours
      that carry meaning in charts still print. */
@@ -2965,18 +2958,9 @@ a.ctl:hover { border-color: var(--ink); }
      article will not split, which once printed a first sheet with the site
      name alone. */
   .source-frame { display: block; }
-  .source-scan.is-alongside { position: static; width: auto; box-shadow: none; }
-  .source-text.is-beside-scan { max-width: none; }
   .source-head h1 { margin-bottom: var(--space-4); break-after: avoid; }
   .source-step { display: none; }
-  main .scan-view img { max-height: 7in !important; }
-  /* Rotate is for reading on the screen: on paper the scan prints the way
-     the file holds it, in its ordinary frame. */
-  .scan-view img { transform: none !important; }
-  .scan-view.is-sideways a[data-scan-full] { display: inline; width: auto !important; aspect-ratio: auto !important;
-                                             position: static; overflow: visible; }
-  .scan-view.is-sideways img { position: static !important; width: auto !important; max-width: 100% !important;
-                               margin: 0 auto; }
+  main .source-record .ws-frame img { max-height: 6in !important; }
   /* The family tree stays whole on its sheet, fitted to the paper's width
      (the drawing scales with its own proportions). */
   .ptree-body svg { break-inside: avoid; }

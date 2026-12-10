@@ -23,6 +23,13 @@
  *     quarter turn, for reading only; the file is not changed. Each
  *     picture keeps its own turn, or with `data-viewer-keep-turn` on the
  *     root every picture turns together (the pages of one record).
+ *   - Remember: with `data-viewer-remember` on the root, the picture in view
+ *     (and its turn) is written into the address (`#page-2`,
+ *     `#page-2-turn-1`) without adding a step to Back, so a reload, a
+ *     bookmark or a link from another page opens the same page, and the
+ *     address is read again when it changes by hand.
+ *   - Print: every picture of the root prints, one under another, and the
+ *     small pictures are fetched when the sheet is asked for.
  *   - Faces: boxes drawn over the picture as fractions of it, each name
  *     placed where it covers no face and no other name (below the box
  *     first, then above, then to the side). The face-tag button hides
@@ -99,6 +106,29 @@
     return turn % 2 ? m[2] + ' / ' + m[1] : m[1] + ' / ' + m[2];
   }
 
+  /* What the chip says: "Back · 3 of 3", or for a record's pages "Page 2 of 5"
+   * (the label already counts). */
+  function chipText(label, at, count) {
+    return label === 'Page ' + at ? label + ' of ' + count : label + ' · ' + at + ' of ' + count;
+  }
+
+  /* The address that remembers the picture in view: "#page-2", or
+   * "#page-2-turn-1" once it is turned; '' for the first, upright one (the
+   * plain address). */
+  function hashFor(at, turn) {
+    turn = ((turn % 4) + 4) % 4;
+    if (at <= 1 && !turn) return '';
+    return '#page-' + Math.max(1, at) + (turn ? '-turn-' + turn : '');
+  }
+
+  /* The picture and turn an address asks for, within `count` pictures:
+   * {at, turn}, or null when it asks for none (another kind of address). */
+  function readHash(hash, count) {
+    var m = /^#page-(\d{1,4})(?:-turn-([123]))?$/.exec(hash || '');
+    if (!m) return null;
+    return { at: Math.max(1, Math.min(count, parseInt(m[1], 10))), turn: m[2] ? parseInt(m[2], 10) : 0 };
+  }
+
   function overlap(a, b) {
     var w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
     var h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
@@ -143,7 +173,8 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = { nextZoom: nextZoom, clampZoom: clampZoom, owns: owns,
                        placeLabels: placeLabels, arrowMove: arrowMove, turned: turned,
-                       turnedRatio: turnedRatio, turnAll: turnAll, STEPS: STEPS };
+                       turnedRatio: turnedRatio, turnAll: turnAll, chipText: chipText,
+                       hashFor: hashFor, readHash: readHash, STEPS: STEPS };
     return;
   }
 
@@ -161,7 +192,10 @@
     var arrows = Array.prototype.slice.call(root.querySelectorAll('[data-viewer-step]'));
     var keepZoom = root.hasAttribute('data-viewer-keep-zoom');
     var keepTurn = root.hasAttribute('data-viewer-keep-turn');
+    var remember = root.hasAttribute('data-viewer-remember');
     var count = items.length;
+    var asked = remember ? readHash(window.location.hash, count) : null;
+    var settled = false;   // the address is written only once the page is set up
     var at = 1;
     var zoom = 1;
     var turns = items.map(function () { return 0; });
@@ -274,6 +308,17 @@
       layoutFaces();
     }
 
+    /* The address says which picture is in view (see "Remember" above); a
+     * replaced address, so Back still leaves the page in one press. */
+    function writeHash() {
+      if (!remember || !settled || !window.history || !history.replaceState) return;
+      var want = hashFor(at, turns[at - 1]);
+      if (!want && !/^#page-/.test(window.location.hash)) return;
+      if (want === window.location.hash) return;
+      try { history.replaceState(null, '', window.location.pathname + window.location.search + want); }
+      catch (e) { /* an address that cannot be set is not a reason to stop */ }
+    }
+
     function show(index) {
       index = Math.max(1, Math.min(count, index));
       var kept = keepZoom ? zoom : 1;
@@ -283,11 +328,25 @@
       root.querySelectorAll('[data-viewer-for]').forEach(function (el) {
         el.hidden = !owns(el.getAttribute('data-viewer-for'), at);
       });
+      var strip = root.querySelector('.ws-film');
+      var focusIn = !!(strip && strip.contains(document.activeElement));
       root.querySelectorAll('[data-viewer-show]').forEach(function (a) {
-        if (a.getAttribute('data-viewer-show') === String(at)) a.setAttribute('aria-current', 'true');
+        var now = a.getAttribute('data-viewer-show') === String(at);
+        if (now) a.setAttribute('aria-current', 'true');
         else a.removeAttribute('aria-current');
+        // One tab stop for the strip, the page in view: a long record is not
+        // sixty presses of Tab (the arrow keys turn the page, and so move it).
+        if (strip && strip.contains(a)) {
+          a.tabIndex = now ? 0 : -1;
+          if (now) {
+            if (focusIn) a.focus({ preventScroll: true });
+            // Bring the page in view along the strip, without moving the window.
+            var box = strip.getBoundingClientRect(), me = a.getBoundingClientRect();
+            if (me.width) strip.scrollLeft += (me.left - box.left) - (strip.clientWidth - me.width) / 2;
+          }
+        }
       });
-      if (chip) chip.textContent = label(at) + ' · ' + at + ' of ' + count;
+      if (chip) chip.textContent = chipText(label(at), at, count);
       if (full) full.href = img().getAttribute('src');
       shape();
       setTools();
@@ -310,6 +369,7 @@
         ev.initCustomEvent('fha:viewer', false, false, { index: at, label: label(at) });
       }
       root.dispatchEvent(ev);
+      writeHash();
     }
 
     function rotate() {
@@ -320,6 +380,7 @@
       placeTurn();
       if (z > 1) setZoom(z);
       layoutFaces();
+      writeHash();
     }
 
     arrows.forEach(function (b) {
@@ -450,6 +511,22 @@
     });
 
     show(1);
+    if (asked) {
+      if (asked.turn) turns = items.map(function (_, n) { return keepTurn || n === asked.at - 1 ? asked.turn : 0; });
+      show(asked.at);
+    }
+    settled = true;
+    if (remember) {
+      window.addEventListener('hashchange', function () {
+        var now = readHash(window.location.hash, count);
+        if (now && now.at !== at) show(now.at);
+      });
+    }
+    // A sheet shows every picture; the small ones that wait to be scrolled
+    // to are fetched when it is asked for.
+    if (remember) window.addEventListener('beforeprint', function () {
+      root.querySelectorAll('img[loading="lazy"]').forEach(function (i) { i.loading = 'eager'; });
+    });
     var api = { show: show, zoom: setZoom, rotate: rotate, at: function () { return at; } };
     root.__fhaViewer = api;
     return api;

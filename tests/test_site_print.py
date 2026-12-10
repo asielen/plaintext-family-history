@@ -208,7 +208,7 @@ class PrintSiteTests(unittest.TestCase):
         hidden = _hidden_selectors(_print_block(STYLES.read_text(encoding='utf-8')))
         for sel in ('.swarm', '.ftree-links', '.ptree-charts', '.portrait-empty', '.cite-page', '.graves-map-note',
                     '.site-footer', '.screen-only', '.elsewhere',
-                    '.source-scan figcaption a[data-scan-full]', '.place-map:has(> iframe)'):
+                    '.place-map:has(> iframe)'):
             self.assertIn(sel, hidden)
         self.assertRegex(_print_block(STYLES.read_text(encoding='utf-8')),
                          r'\.print-only-inline\s*\{[^}]*display:\s*inline')
@@ -268,17 +268,18 @@ class PrintSiteTests(unittest.TestCase):
         # record's scan is the record.
         block = _print_block(STYLES.read_text(encoding='utf-8'))
         self.assertRegex(block, r'main \.ws-frame img\s*\{[^}]*max-height:\s*8\.5in !important')
-        self.assertGreater(block.index('main .scan-view img'), block.index('main img:not(.person-portrait)'))
+        self.assertGreater(block.index('main .source-record .ws-frame img'),
+                           block.index('main img:not(.person-portrait)'))
 
     def test_a_turned_scan_prints_as_the_file_is(self):
-        # Rotate is for reading on the screen: on paper the scan comes out
-        # the way the file holds it, in its ordinary frame, never cut by the
-        # turned frame the screen drew for it.
+        # Rotate is for reading on the screen: on paper every page comes out
+        # the way the file holds it, one under another, never cut by the
+        # turned frame the screen drew for it nor hidden because it was not
+        # the page in view.
         block = re.sub(r'/\*.*?\*/', '', _print_block(STYLES.read_text(encoding='utf-8')), flags=re.S)
-        self.assertRegex(block, r'\.scan-view img\s*\{[^}]*transform:\s*none !important')
-        self.assertRegex(block, r'\.scan-view\.is-sideways img\s*\{[^}]*position:\s*static !important')
-        self.assertRegex(block, r'\.scan-view\.is-sideways a\[data-scan-full\]\s*\{[^}]*'
-                                r'aspect-ratio:\s*auto !important')
+        self.assertRegex(block, r'\.ws-item \.ws-frame\s*\{[^}]*transform:\s*none !important')
+        self.assertRegex(block, r'\.ws-item\s*\{[^}]*width:\s*auto !important')
+        self.assertRegex(block, r'\[data-viewer-on\] \.ws-item\[hidden\]\s*\{[^}]*display:\s*block !important')
 
     def test_a_record_says_what_it_is_before_its_scan(self):
         # A relative held a sheet that was all scan, with the title on the
@@ -289,7 +290,7 @@ class PrintSiteTests(unittest.TestCase):
         # the page), so paper needs no reordering: the frame is a plain block.
         self.assertRegex(block, r'\.source-frame\s*\{[^}]*display:\s*block')
         self.assertNotRegex(block, r'article\.source\s*\{[^}]*display:\s*flex')
-        self.assertRegex(block, r'main \.scan-view img\s*\{[^}]*max-height:\s*7in !important')
+        self.assertRegex(block, r'main \.source-record \.ws-frame img\s*\{[^}]*max-height:\s*6in !important')
         src = (ROOT / 'tools' / 'templates' / 'source.html').read_text(encoding='utf-8')
         self.assertIn('<p class="page-kind">', src)
         self.assertRegex(src, r'\n  <h1\b')   # a direct child of the article, so `order` reaches it
