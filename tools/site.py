@@ -10345,16 +10345,21 @@ class _SiteBuilder:
         return out
 
     def _own_dated_vital(self, cid: str, ctype) -> bool:
-        """Is this a vital claim that says, by its roles, whose own day it
-        is (a twin's birth with `child:` on him), so it keeps its day on a
-        record whose date is cut (`_year_only_facts`)? A vital naming anyone
-        with no role cannot say, and fails closed to its year."""
+        """Is this a vital claim that says whose own day it is, so it keeps
+        its day on a record whose date is cut (`_year_only_facts`)? It does
+        by its roles (a twin's birth with `child:` on him) or by naming one
+        person only (a parish register's line for another baby). A vital
+        naming several people, any of them with no role, cannot say, and
+        fails closed to its year."""
         if str(ctype or '').lower() not in _OWN_DAY_TYPES:
             return False
         pairs = claim_role_pairs([(r['person_id'], r['role']) for r in self.conn.execute(
             'SELECT person_id, role FROM claim_persons WHERE claim_id = ? ORDER BY position',
             (cid,))])
         own = vital_subjects(ctype, pairs)
+        named = list(dict.fromkeys(pid for pid, _role in pairs))
+        if own is None and len(named) == 1:
+            own = named           # one person, no roles: it can only be theirs
         if not own:
             return False
         return set(claim_subjects(ctype, pairs)) <= set(own)
