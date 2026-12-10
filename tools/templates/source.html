@@ -56,7 +56,8 @@
   </table>
   </div>
   {% if source.marks_used %}
-  <p class="note mark-legend">{% for k in source.marks_used %}{% set m = source.marks[k] %}<span class="legend-item"><span class="mark-{{ k }}">{{ m.sign }}</span> {{ m.words }}</span>{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
+  <p class="note mark-legend">{% for k in source.marks_used %}{% set m = source.marks[k] %}<span class="legend-item"><span class="mark-{{ k }}">{{ m.sign }}</span> {{ m.words }}</span>{% if not loop.last %} &middot; {% endif %}{% endfor %}
+    {%- if source.marks_blank %} &middot; <span class="legend-item">no mark: a fact the person's page does not check, such as a home, a job or a family tie</span>{% endif %}</p>
   {% endif %}
   {% elif workbench %}
   <div class="soft-box"><p>Nothing has been taken from this record yet.</p></div>

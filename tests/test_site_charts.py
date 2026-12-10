@@ -100,7 +100,7 @@ class ChartsPageTests(_ChartsBase):
         self._run(linked=False)
         page = self._read('charts.html')
         for word in ('>Fan<', '>Pedigree<', '>Descendants<', 'Start from', 'Generations',
-                     'Show unknown ancestors', 'Shade by branch', 'Preview the page',
+                     'Show unknown ancestors', 'Shade men and women', 'Preview the page',
                      'Print the chart', '>Save PDF<', 'Save SVG', 'data-chart-selection'):
             self.assertIn(word, page)
         self.assertIn('<script src="data/chart-data.js"></script>', page)
@@ -403,7 +403,15 @@ class ChartDrawingTests(_ChartsBase):
         self.assertEqual(drawn['fan_title'], 'Ancestors of Thomas Hartley, 4 generations')
         self.assertIn('Caleb Hartley', drawn['fan']['svg'])
         self.assertIn('Chastina Reed', drawn['pedigree']['svg'])
-        self.assertIn('Blue: father’s side. Lilac: mother’s side.', drawn['fan_legend'])
+        # Blue and lilac mean a man and a woman on every chart, never a side.
+        for t in ('fan', 'pedigree', 'descendants'):
+            self.assertIn('Blue: a man. Lilac: a woman.', drawn[t + '_legend'])
+            self.assertNotIn('side', drawn[t + '_legend'])
+            self.assertNotIn('chart-side-', drawn[t]['svg'])
+        # Thomas is a man, so his box is blue on the pedigree as everywhere.
+        self.assertRegex(drawn['pedigree']['svg'],
+                         r'class="chart-node chart-root chart-sex-m"[^>]*aria-label="Thomas Hartley')
+        self.assertRegex(drawn['fan']['svg'], r'chart-sex-f[^>]*aria-label="Chastina Reed')
         desc = drawn['desc_calvin']
         self.assertRegex(desc, r'chart-spouse chart-private[^>]*aria-label="Private"')
         self.assertIn('chart-private', desc)
@@ -482,7 +490,7 @@ class ChartDrawingTests(_ChartsBase):
             const d = C.draw(data, s);
             out(C.tileLines(data, s, d.marks, 'The Archive', new Date(2026, 11, 4), 1, 4));""", data)
         self.assertEqual(lines[0], 'Pedigree of Thomas Hartley, 4 generations')
-        self.assertIn('father\u2019s side', lines[1])
+        self.assertIn('Blue: a man. Lilac: a woman.', lines[1])
         self.assertEqual(lines[2], 'The Archive. Printed 4 December 2026. Page 2 of 4.')
 
     def test_print_tiles_cover_the_chart(self):

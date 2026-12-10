@@ -2044,10 +2044,15 @@ def _inline_html(text: str, render_token) -> str:
     out.append(_escape(_scrub_internal_encoding(text[pos:])))
     # Two record numbers side by side ("[c-a] [c-b]") read "3,6", as in Key
     # facts, so the stylesheet can space their tap targets apart.
-    return _FN_RUN_RE.sub(r'\1<sup class="fn-sep">,</sup>', ''.join(out))
+    joined = _FN_RUN_RE.sub(r'\1<sup class="fn-sep">,</sup>', ''.join(out))
+    # A record number written after a space ("New York [[s-…]]") stays on
+    # the line of the word before it: on a phone "2, 5" wrapped onto a line
+    # of its own, with the full stop under it.
+    return _FN_GAP_RE.sub(' ', joined)
 
 
 _FN_RUN_RE = re.compile(r'(<sup class="fn-ref"><a [^>]*>[^<]*</a></sup>)[ \t]+(?=<sup class="fn-ref">)')
+_FN_GAP_RE = re.compile(r'(?<=\S)[ \t]+(?=<sup class="fn-ref">)')
 
 
 # A claim's value can link a record: "clerk for [[p-…|John Smith]]" (#668).
@@ -8317,12 +8322,20 @@ def _reliability_words(source_class: str | None, information: set[str]) -> str:
     return kind or (info[:1].upper() + info[1:])
 
 
-def _record_kind_words(source_class: str | None, information: set[str]) -> str:
+def _record_kind_words(source_class: str | None, information: set[str],
+                       source_type: str | None = None) -> str:
     """The same two facts as `_reliability_words`, for a relative on the
     shared site, who does not know "secondhand information": what kind of
     record it is and who gave what it says, on one line for the "Kind of
     record" fact. "Original record · told by people who were there";
-    empty when neither is known."""
+    empty when neither is known.
+
+    A proof argument (SPEC §14) is the archive keeper's own written
+    reasoning, not anyone's account of an event: its claims are secondhand
+    because they rest on other records, which the argument cites, so it
+    says that and nothing about who told it."""
+    if str(source_type or '').strip().lower() == 'proof-argument':
+        return 'Written reasoning from the records it cites'
     kind = {'original': 'Original record',
             'derivative': 'Copy or index of the original',
             # An interview, a memoir or a compiled family history: the part
@@ -8427,6 +8440,18 @@ def _edtf_middle(lo: str, hi: str) -> str:
 
 
 _APPROXIMATE_SPAN_DAYS = 3 * 366
+# A proof argument cites its exhibits by bare `[[s-…]]` links, which print as
+# the record's title. At the end of a sentence or clause the title would run
+# straight on from the words before it ("born in New York 1880 U.S. Census"),
+# so a run of them there goes in parentheses: "born in New York (1880 U.S.
+# Census …)." A link with its own words (`[[s-…|the census]]`) reads as part
+# of the sentence and is left alone, as is one that opens a paragraph. A
+# citation wrapped onto the next line of the file reads as on the same line.
+_PROOF_CITATION_RUN = re.compile(
+    r'(?<=[^\s(\[])([ \t]+|[ \t]*\r?\n[ \t]*)'
+    r'(\[\[[sS]-[0-9A-Za-z]{10}\]\](?:[ \t]*[,;]?[ \t]*\[\[[sS]-[0-9A-Za-z]{10}\]\])*)'
+    r'(?=[ \t]*(?:[.,;:!?]|\r?\n|$))')
+
 # Records that only look back on a life, written after it: a Records row
 # gives no age on their date.
 _LOOKS_BACK_SOURCE_TYPES = frozenset({'probate', 'proof-argument'})
@@ -9632,6 +9657,7 @@ class _SiteBuilder:
         self._vitals_cache: dict[str, dict] = {}
         self._other_names_cache: dict[str, list[tuple[str, str]]] = {}
         self._kin_words_cache: dict[str, tuple[str, str | None] | None] = {}
+        self._kin_partner_cache: dict[str, str | None] = {}
         # place id -> (people, records) its page lists, filled as place pages
         # are built and read by the Places and Sources indexes.
         self._place_tally: dict[str, tuple[set[str], set[str]]] = {}
@@ -12721,9 +12747,13 @@ class _SiteBuilder:
             'newspaper': self._paper_name(sid),
             # The owner reads the genealogist's terms; a relative on the
             # shared site reads what kind of record it is and who said it.
-            'reliability': (_reliability_words if self.linked else _record_kind_words)(
+            'reliability': (_reliability_words(
                 row['source_class'],
-                {str(c['information'] or '').strip().lower() for c in shown_rows}),
+                {str(c['information'] or '').strip().lower() for c in shown_rows})
+                if self.linked else _record_kind_words(
+                    row['source_class'],
+                    {str(c['information'] or '').strip().lower() for c in shown_rows},
+                    source_type)),
             'reliability_label': 'Reliability' if self.linked else 'Kind of record',
             'places': [self._markup(str(p)) for p in places],
             'source_class': row['source_class'] or '', 'claims': claims, 'files': listed,
@@ -12743,6 +12773,9 @@ class _SiteBuilder:
             # only when one is used.
             'marks': {k: {'sign': v[0], 'words': v[1]} for k, v in _CLAIM_MARKS.items()},
             'marks_used': [k for k in _CLAIM_MARKS if any(c['mark'] == k for c in claims)],
+            # A row left unmarked beside marked ones is explained too: only
+            # births, deaths, baptisms, burials and marriages are checked.
+            'marks_blank': any(not c['mark'] for c in claims),
             'people_named': self._source_people_named(sid, shown_rows, page_dir),
             # The related records and the neighbours in date order are
             # drawn once every record's page is known (`_fill_related_sources`),
@@ -12828,6 +12861,7 @@ class _SiteBuilder:
             text = m.group(2).strip()
             if not text or text in ('*(none yet)*', '(none yet)'):
                 continue
+            text = _PROOF_CITATION_RUN.sub(r'\1(\2)', text)
             html_text = _prose_to_html(text, render, embed, drop_private=not self.linked,
                                        keep_event=self._event_public, numbered=True)
             if html_text:
@@ -25186,12 +25220,114 @@ class _SiteBuilder:
                 lead = f"{name_html}'s {_escape(words)}"
             note = rel_note if self.linked else None
         if lead is None and number is None:
+            lead = self._kin_partner_lead(pid)
+            if lead is not None:
+                return {'lead_html': self._markup(lead), 'note': None,
+                        'ahnentafel': None, 'see_how': None}
+        if lead is None and number is None:
             return None
         # "See how" opens the relationship page on the two of them.
         see_how = self._relate_see_how(pid) if lead else None
         return {'lead_html': self._markup(lead) if lead else None,
                 'note': note, 'ahnentafel': number,
                 'see_how': f'../{see_how}' if see_how else None}
+
+    def _kin_partner_lead(self, pid: str) -> str | None:
+        """The relationship line for someone with no tie of their own to the
+        home person who had a child with someone who has a blood one: "Had a
+        child with Warren Calvin Hartley, Thomas Edward Hartley's grandson".
+
+        A husband or wife of a relative never needs this: the relationship
+        line already names them ("Thomas Edward Hartley's granddaughter-in-
+        law"). Two parents of one child whom no record shows married have no
+        such word, and "wife" would say more than the records do, so the line
+        says what they do show. One step only: the partner's own line must be
+        by blood, so a relative's husband's mother gets no line. With several,
+        the nearest relative wins (fewest steps in their line), then the one
+        whose first shared child was born earliest, then the id, so every
+        build says the same.
+
+        Everything is read off the graph the relationship line uses
+        (`_kinship_context`, under `_kinship_edge_ok`), so a tie the site may
+        not show is never used. The partner and the shared child must be
+        people the build shows, or the line would point at a living or
+        private person: with none, there is no line."""
+        if pid not in self._kin_partner_cache:
+            self._kin_partner_cache[pid] = self._kin_partner_lead_uncached(pid)
+        return self._kin_partner_cache[pid]
+
+    def _kin_partner_lead_uncached(self, pid: str) -> str | None:
+        kc = self._kinship_context()
+        anchor, graph = kc['anchor'], kc['graph']
+        if not anchor or graph is None or pid == anchor:
+            return None
+
+        def shown(p: str) -> bool:
+            meta = self.person_meta.get(p)
+            return meta is not None and self._shown_row(meta)['id'] == p and (
+                self.linked or not self._person_is_redacted(meta))
+
+        def life(p: str) -> dict:
+            return person_life_dates(self.conn, p, kc['life_cache'])
+
+        # co-parent -> the shown children they share, as (birth, id): an
+        # undated birth sorts after every dated one.
+        shared: dict[str, list[tuple[str, str]]] = {}
+        for child in sorted(graph.genetic_children(pid)):
+            if not shown(child):
+                continue
+            born = life(child)['born']
+            when = str(born[0]) if born and born[0] else '~'
+            for other in graph.genetic_parents.get(child, ()):
+                if other != pid:
+                    shared.setdefault(other, []).append((when, child))
+        best = None
+        for other, kids in sorted(shared.items()):
+            if other == anchor or not shown(other):
+                continue
+            rel = kin_relationship(graph, anchor, other, life=life)
+            if rel['kind'] != 'blood':
+                continue
+            key = (rel['path'].count("'s ") + 1, min(kids), other)
+            if best is None or key < best[0]:
+                best = (key, other, len(kids), rel['words'])
+        if best is None:
+            return None
+        _key, other, n_kids, words = best
+        verb = 'Had a child with' if n_kids == 1 else 'Had children with'
+        name = self._shown_row(self.person_meta[other])['name'] or fmt_id_display(other)
+        if other in self.person_pages:
+            other_html = f'<a href="{_page_filename(other)}">{_escape(name)}</a>'
+        else:
+            other_html = _escape(name)
+        words = _escape(_counted_greats(words))
+        if self.workbench and anchor == kc['root']:
+            return f'{verb} {other_html}, your {words}'
+        home = self._shown_row(self.person_meta[anchor])['name'] or fmt_id_display(anchor)
+        if anchor in self.person_pages:
+            home_html = f'<a href="{_page_filename(anchor)}">{_escape(home)}</a>'
+        else:
+            home_html = _escape(home)
+        return f"{verb} {other_html}, {home_html}'s {words}"
+
+    def _kin_line_share(self) -> str:
+        """How many of the people with a page here have a relationship line
+        under their name (`_person_kinship`), for the home page's sentence:
+        'all', 'most' (more than half) or '' (half or fewer, or no home
+        person). The home person's own page is not counted: there is no one
+        for it to say they are related to."""
+        anchor = self._kinship_context()['anchor']
+        if not anchor:
+            return ''
+        pages = [p for p in sorted(self.person_pages) if p != anchor]
+        if not pages:
+            return ''
+        # The two readers `_person_kinship` builds its line from.
+        with_line = sum(1 for p in pages
+                        if self._kin_words(p) is not None or self._kin_partner_lead(p))
+        if with_line == len(pages):
+            return 'all'
+        return 'most' if with_line * 2 > len(pages) else ''
 
     # - who shares records with the person (the shared-records chart) -
 
@@ -28674,6 +28810,7 @@ class _SiteBuilder:
             'home_map': self._home_place_map(ranked_places),
             'place_count': len(self.place_pages), 'periods': periods,
             'examples': examples, 'family_of': family_of,
+            'family_share': self._kin_line_share() if family_of else '',
             'home_story': home_story, 'news_rows': news_rows,
             'has_stories': self._stories_page_built(),
             'recent': recent, 'discovery_cards': discovery_cards,

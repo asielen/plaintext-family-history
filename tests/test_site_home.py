@@ -529,6 +529,12 @@ class WaysInTests(_Home):
         self.assertEqual(dry['pages'], res['pages'])
 
     def test_are_you_family_names_the_person_the_pages_count_from(self):
+        # Caleb is Thomas's father, so every page but Thomas's own has a line.
+        self._seed_source('s-f000000001', 'Family Bible')
+        self._seed_claim('c-f000000001', 's-f000000001', 'relationship', 'father',
+                         persons=(THOMAS, CALEB), roles={THOMAS: 'child', CALEB: 'parent'})
+        self._seed_rel(THOMAS, 'parent', CALEB, claim_id='c-f000000001')
+        self._seed_rel(CALEB, 'child', THOMAS, claim_id='c-f000000001')
         self._run()
         self.assertIn("Every person's page says how they are related to Thomas Hartley.",
                       self.home())

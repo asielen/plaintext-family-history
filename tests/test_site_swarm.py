@@ -377,12 +377,14 @@ class SwarmLabelJsTests(_SwarmBase):
 
 class SwarmWordsTests(_SwarmBase):
 
-    def test_the_lede_says_click_or_tap(self):
+    def test_the_lede_says_choose_not_click_or_tap(self):
         self._seed_person(T, 'Thomas Hartley', surname='Hartley')
         self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
         self._seed_source('s-1111111111', '1880 census', people=(T, W))
         self._run(linked=False)
-        self.assertIn('Click or tap a bubble', self._read(f'persons/{T}.html'))
+        page = self._read(f'persons/{T}.html')
+        self.assertIn('Choose a bubble to open that person', page)
+        self.assertNotIn('Click or tap', page)
         self.assertEqual(self._swarm()['name'], 'Thomas Hartley')
 
     def test_dark_screens_get_the_lighter_group_colours(self):
@@ -495,6 +497,67 @@ class SwarmLayoutJsTests(unittest.TestCase):
         again = _node('process.stdout.write(JSON.stringify(S.layout(d3, input)));', self._family())
         self.assertEqual([(round(d['x'], 6), round(d['y'], 6)) for d in out],
                          [(round(d['x'], 6), round(d['y'], 6)) for d in again])
+
+    LABELS = ('const people = S.layout(d3, input.nodes); const view = S.frame(people);'
+              'const font = input.font, widthOf = t => t.length * font * 0.55;'
+              'const spots = S.placeLabels(people, font, widthOf, view);'
+              'process.stdout.write(JSON.stringify({view, font, people, spots,'
+              ' boxes: spots.map((s, i) => { if (!s) return null; const d = people[i], tw = widthOf(s.text);'
+              '  const l = s.anchor === "start" ? d.x + s.dx : s.anchor === "end" ? d.x + s.dx - tw : d.x - tw / 2;'
+              '  return [l, d.y + s.dy - font * 0.85, l + tw, d.y + s.dy + font * 0.3]; })}));')
+
+    def _labels(self, nodes, font):
+        return _node(self.LABELS, {'nodes': nodes, 'font': font})
+
+    def test_the_drawing_is_cut_to_its_rings_so_a_phone_draws_it_large(self):
+        out = self._labels(self._family(), 12)
+        left, top, width, height = out['view']
+        self.assertLess(width, 600)
+        for d in out['people']:
+            self.assertGreaterEqual(d['x'] - d['r'], left)
+            self.assertLessEqual(d['x'] + d['r'], left + width)
+
+    def test_names_go_on_the_largest_bubbles_and_touch_nothing(self):
+        names = ['Margaret Ann Cole', 'Caleb Comstock Hartley', 'Chastina Augusta Reed',
+                 'Bartholomew Montgomery-Fitzwilliam Hartley-Cole the Younger']
+        nodes = self._family()
+        for node, name in zip(nodes, names):
+            node['n'] = name
+        nodes[3]['s'] = 30   # the long name is a big bubble too
+        for font in (12, 22):
+            with self.subTest(font=font):
+                out = self._labels(nodes, font)
+                people, spots, boxes = out['people'], out['spots'], out['boxes']
+                left, top, width, height = out['view']
+                drawn = [i for i, s in enumerate(spots) if s]
+                self.assertTrue(drawn)
+                self.assertLessEqual(len(drawn), 10)
+                # The biggest bubble is named; no name touches another name,
+                # another bubble or the person in the middle, or leaves the frame.
+                biggest = max(range(len(people)), key=lambda i: people[i]['r'])
+                self.assertIsNotNone(spots[biggest])
+                hub = {'x': 450, 'y': 320, 'r': 58}
+                for i in drawn:
+                    b = boxes[i]
+                    self.assertGreaterEqual(b[0], left)
+                    self.assertLessEqual(b[2], left + width)
+                    self.assertGreaterEqual(b[1], top)
+                    self.assertLessEqual(b[3], top + height)
+                    for j in drawn:
+                        if j > i:
+                            o = boxes[j]
+                            self.assertFalse(b[0] < o[2] and b[2] > o[0] and b[1] < o[3] and b[3] > o[1],
+                                             (people[i]['n'], people[j]['n']))
+                    for k, c in enumerate(people + [hub]):
+                        if k == i:
+                            continue
+                        nx, ny = max(b[0], min(c['x'], b[2])), max(b[1], min(c['y'], b[3]))
+                        self.assertGreaterEqual(((c['x'] - nx) ** 2 + (c['y'] - ny) ** 2) ** 0.5, c['r'],
+                                                (spots[i]['text'], c.get('n', 'hub')))
+                # A name too long for any room is shortened to first and last
+                # names or left off, never cut.
+                long = spots[3]
+                self.assertIn(long and long['text'], (None, names[3], 'Bartholomew Younger'))
 
 
 if __name__ == '__main__':

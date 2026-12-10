@@ -112,9 +112,40 @@ class ProofArgumentTests(_Page):
             self.assertIn(f'<h3>{heading}</h3>', page)
         self.assertIn('Thomas was the son of the couple in the 1850 household.', page)
         self.assertIn('The two Thomases agree in name and age.', page)
-        # The evidence reads as a numbered list, each item whole.
-        self.assertRegex(page, r'<ol><li>The 1880 census lists Thomas, 40, born in New York '
-                               r'<a href="s-bbbbbbbbbb\.html">')
+        # The evidence reads as a numbered list, each item whole, and the
+        # record it cites stands apart from the sentence in parentheses.
+        self.assertRegex(page, r'<ol><li>The 1880 census lists Thomas, 40, born in New York\s+'
+                               r'\(<a href="s-bbbbbbbbbb\.html">[^<]+</a>\)\.</li>')
+
+    def test_a_cited_record_never_runs_into_the_words_before_it(self):
+        self.seed(ARGUMENT.replace(
+            '2. A neighbour',
+            '2. Both parents were born in New York [[s-bbbbbbbbbb]], [[s-aaaaaaaaaa]].\n'
+            '3. The [[s-bbbbbbbbbb|census of 1880]] agrees.\n4. A neighbour'))
+        self.build()
+        page = self.page(PROOF)
+        self.assertRegex(page, r'born in New York \(<a href="s-bbbbbbbbbb\.html">[^<]+</a>, '
+                               r'<a href="s-aaaaaaaaaa\.html">[^<]+</a>\)\.')
+        # A link with its own words is part of the sentence.
+        self.assertIn('The <a href="s-bbbbbbbbbb.html">census of 1880</a> agrees.', page)
+
+    def test_the_argument_title_reads_above_its_parts(self):
+        # "The argument" is the section's heading (h2); its parts are h3s set
+        # smaller than it, so the page does not read upside down.
+        css = CSS.read_text(encoding='utf-8')
+        rule = re.search(r'article\.source \.proof-argument \.prose h3 \{([^}]*)\}', css)
+        self.assertIsNotNone(rule)
+        self.assertIn('font-size: var(--text-base)', rule.group(1))
+        self.assertIn('article.source h2 { font-size: var(--text-lg)', css)
+
+    def test_key_facts_call_it_written_reasoning_not_hearsay(self):
+        self.seed()
+        self.conn.execute("UPDATE claims SET information = 'secondary' WHERE id = 'c-pppppppppp'")
+        self.build()
+        page = self.page(PROOF)
+        self.assertIn('Written reasoning from the records it cites', page)
+        self.assertNotIn('heard it from others', page)
+        self.assertNotIn('own account', page)
 
     def test_links_drafts_fences_and_notes_follow_the_biography_rules(self):
         self.seed()

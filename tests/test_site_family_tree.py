@@ -1081,9 +1081,13 @@ class WhileTheTreeLoadsTests(_TreeBase):
             ['node', '-e', 'const C = require(process.argv[1]);'
              'process.stdout.write(JSON.stringify(["fan", "pedigree", "descendants"].map(C.shadeWords)))',
              str(CHARTS_JS)], capture_output=True, text=True).stdout)
-        self.assertEqual(got, ['Shade by branch', 'Shade by branch', 'Shade men and women'])
+        self.assertEqual(got, ['Shade men and women'] * 3)
         html = (ROOT / 'tools' / 'templates' / 'charts.html').read_text(encoding='utf-8')
-        self.assertIn('<span data-chart-shade-label>Shade by branch</span>', html)
+        self.assertIn('<span data-chart-shade-label>Shade men and women</span>', html)
+        # The key is on screen under the chart, not only on the printed sheet.
+        self.assertIn('<p class="note chart-key" data-chart-key hidden></p>', html)
+        js = CHARTS_JS.read_text(encoding='utf-8')
+        self.assertIn("key.textContent = lines[1]", js)
 
     def _paper(self, pid, view='hourglass'):
         """{'svg', 'note', 'scale'} of the view drawn for the paper, or None."""

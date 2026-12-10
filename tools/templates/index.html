@@ -122,7 +122,7 @@
 
   {% set by_place = place_count > 0 %}
   {% set main_ways = by_place or periods %}
-  {% set side_ways = has_charts or graves or has_related or family_of %}
+  {% set side_ways = has_charts or graves or has_related or family_share %}
   {% if main_ways or side_ways %}
   {#- The other ways in, in two columns that fill each other's height: the
       map and the time bar on the left, the chart buttons, the graves and
@@ -171,14 +171,17 @@
           <span>{{ graves }} family {{ 'grave' if graves == 1 else 'graves' }}{% if graves_places %} in {{ graves_places }} {{ 'place' if graves_places == 1 else 'places' }}{% endif %}, with where to find each one</span></a>
       </div>
       {% endif %}
-      {% if has_related or family_of %}
+      {#- The sentence about the relationship lines says only what is true
+          of this archive: every page, most pages, or nothing at all. -#}
+      {% if has_related or family_share %}
       {#- "Are you family?" (T6): two names, and the button opens the
           How-related page with both chosen. The pickers need the script
           (vendor/fha-home.js); without it the link below does the same. -#}
       <div class="home-way home-family-box">
         <h3>Are you family?</h3>
         <p>{% if has_related %}Pick two people to see how they are related.{% endif %}
-          {%- if family_of %} Every person's page says how they are related to {{ family_of }}.{% endif %}</p>
+          {%- if family_share == 'all' %} Every person's page says how they are related to {{ family_of }}.
+          {%- elif family_share == 'most' %} Most people's pages say how they are related to {{ family_of }}.{% endif %}</p>
         {% if has_related %}
         <div class="home-family-pick" data-family hidden>
           {{ parts.picker('a', 'First person', 'A name', ns='fam-') }}

@@ -68,9 +68,11 @@
   }
 
   /* The generations a chart opens at when the reader has not chosen: the
-   * site's default, but at most 4 for a fan on a phone. */
+   * site's default, but on a phone at most 4 for a fan and 3 for a
+   * pedigree, so the names open at a readable size with little to pan. */
   function fanGen(type, gen, narrow) {
-    return narrow && type === 'fan' ? Math.min(gen, 4) : gen;
+    if (!narrow) return gen;
+    return type === 'fan' ? Math.min(gen, 4) : type === 'pedigree' ? Math.min(gen, 3) : gen;
   }
 
   function hashFor(state) {
@@ -145,9 +147,13 @@
       });
     });
     Object.keys(kids).forEach(function (k) {
+      // Oldest first, the undated after them by name, as the person
+      // page's family tree orders them (`_by_life`), so one family reads
+      // in one order on every chart.
       kids[k].sort(function (a, b) {
-        var ba = (data.people[a[0]] || {}).b || 99999, bb = (data.people[b[0]] || {}).b || 99999;
-        return ba - bb || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+        var pa = data.people[a[0]] || {}, pb = data.people[b[0]] || {};
+        var ba = pa.b || 99999, bb = pb.b || 99999, na = pa.n || '', nb = pb.n || '';
+        return ba - bb || (na < nb ? -1 : na > nb ? 1 : 0) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
       });
     });
     return kids;
@@ -169,7 +175,7 @@
 
   /* What a chart drew, for its legend. */
   function newMarks() {
-    return { side: false, sex: false, empty: false, priv: false, weak: false, guess: false, step: false, short: false };
+    return { sex: false, empty: false, priv: false, weak: false, guess: false, step: false, short: false };
   }
 
   /* One person's attributes: the selectable group a click or Enter acts on. */
@@ -179,7 +185,7 @@
     if (priv) { cls += ' chart-private'; marks.priv = true; }
     if (flags && flags.weak && !priv) { cls += ' chart-weak'; marks.weak = true; }
     if (flags && flags.guess && !priv) { cls += ' chart-guess'; marks.guess = true; }
-    // Boxes coloured by the record's sex (descendants and the person
+    // Boxes coloured by the record's sex (every chart and the person
     // page's family tree); a Private card carries no colour.
     var sex = !priv && state.sexes ? (data.people[key] || {}).s : '';
     if (sex === 'm' || sex === 'f') { cls += ' chart-sex-' + sex; marks.sex = true; }
@@ -431,8 +437,6 @@
         var d = 'M' + pt(ring.rin, a1) + 'L' + pt(ring.rout, a1) + 'A' + ring.rout + ' ' + ring.rout +
           ' 0 ' + large + ' 1 ' + pt(ring.rout, a2) + 'L' + pt(ring.rin, a2) + 'A' + ring.rin + ' ' +
           ring.rin + ' 0 ' + large + ' 0 ' + pt(ring.rin, a1) + 'Z';
-        var side = state.shade ? sideOf(n) : 0;
-        if (side) marks.side = true;
         if (!key) {
           marks.empty = true;
           out.push('<g class="chart-empty"><path d="' + d + '"/><title>Not recorded yet</title></g>');
@@ -485,7 +489,7 @@
         var lines = cellName(nameOf(data, key, state), size, most, roomFor);
         var yrs = hasYears ? fanYears(data, key, state, Math.floor(yearsRoom(lines.length) / (ysz * 0.56)), marks) : '';
         var st2 = stackLines(sizesFor(lines.length, !!yrs));
-        var cls = side ? 'chart-side-' + side : '';
+        var cls = '';
         var body = lines.map(function (line, k) {
           return '<tspan x="0" y="' + st2.base[k].toFixed(1) + '">' + esc(line) + '</tspan>';
         }).join('');
@@ -515,7 +519,7 @@
         esc(t) + '</text>';
     }).join('');
     out.push('<g ' + nodeAttrs(data, state.root, state, 'chart-hub', marks) + '>' + hub + hubText + '</g>');
-    return '<svg class="family-chart chart-fan' + (state.shade ? ' chart-shaded' : '') + '" data-name-size="' +
+    return '<svg class="family-chart chart-fan' + (state.sexes ? ' chart-sexes' : '') + '" data-name-size="' +
       smallest + '" viewBox="0 0 ' +
       W.toFixed(0) + ' ' + H.toFixed(0) + '" role="img" aria-label="Fan chart of the ancestors of ' +
       esc(nameOf(data, state.root, state)) + '">' + out.join('') + '</svg>';
@@ -559,9 +563,9 @@
     })(1, 0);
     var H = Math.max(rows * geo.pitch, opts.paper ? 2 * geo.pitch : 240), W = 20 + last * cw + bw;
     var shift = (H - rows * geo.pitch) / 2;
-    // On paper a name too long for its box takes two lines when the boxes
-    // above and below leave room for a taller box; only in a packed column
-    // (the last of a full chart) is a name still cut.
+    // A name too long for its box takes two lines when the boxes above
+    // and below leave room for a taller box, on screen as on paper; only
+    // in a packed column (the last of a full chart) is a name still cut.
     var TALL = bh + 13;
     function roomFor(n, g) {
       var lo = 0, hi = H - 2 * shift, y = ys[n];
@@ -585,7 +589,7 @@
         }
         var name = key ? nameOf(data, key, state) : '';
         var lines = [fit(name, chars)];
-        if (opts.paper && name.length > chars && roomFor(n, g)) {
+        if (name.length > chars && roomFor(n, g)) {
           var two = nameSplits(name, 2).slice(1).filter(function (l) { return l[0].length <= chars && l[1].length <= chars; });
           lines = two.length ? two[0] : [fit(nameSplits(name, 2)[1] ? nameSplits(name, 2)[1][0] : name, chars),
                                          fit(nameSplits(name, 2)[1] ? nameSplits(name, 2)[1][1] : '', chars)];
@@ -601,10 +605,8 @@
           out.push('<g class="chart-empty">' + rect + says + '<title>Not recorded yet</title></g>');
           continue;
         }
-        var side = state.shade ? sideOf(n) : 0;
-        if (side) marks.side = true;
         var yrs = wordYears(yearsOf(data, key, state));
-        var tags = nodeTags(data, key, state, (g === 0 ? 'chart-root' : '') + (side ? ' chart-side-' + side : ''),
+        var tags = nodeTags(data, key, state, g === 0 ? 'chart-root' : '',
           marks, { weak: s.weak[n], guess: s.guess[n] });
         var above = opts.paper ? -4 : -2, below = opts.paper ? 10 : 13;
         if (lines.length > 1) { above = yrs ? -10 : -3; below = 16; }
@@ -617,7 +619,7 @@
             esc(yrs) + '</text>' : '') + tags[1]);
       }
     }
-    return '<svg class="family-chart chart-pedigree' + (state.shade ? ' chart-shaded' : '') + '" viewBox="0 0 ' +
+    return '<svg class="family-chart chart-pedigree' + (state.sexes ? ' chart-sexes' : '') + '" viewBox="0 0 ' +
       W + ' ' + +H.toFixed(1) + '" role="' + svgRole(state) + '" aria-label="Pedigree chart of ' +
       esc(nameOf(data, state.root, state)) + (opts.half ? (opts.half === 1 ? ': the father’s side' : ': the mother’s side') : '') + '">' +
       out.join('') + '</svg>';
@@ -1202,14 +1204,14 @@
   function draw(data, state) {
     var marks = newMarks();
     var fn = state.type === 'pedigree' ? pedigreeSvg : state.type === 'descendants' ? descendantsSvg : fanSvg;
-    if (state.type === 'descendants') {
-      // A descendants chart has no father's and mother's side: "Shade"
-      // colours each box by the person's sex instead.
-      var own = {};
-      for (var k in state) { if (state.hasOwnProperty(k)) own[k] = state[k]; }
-      own.sexes = !!state.shade;
-      state = own;
-    }
+    // "Shade" colours each box by the person's sex on every chart, as the
+    // person page's family tree does: blue a man, lilac a woman. Blue and
+    // lilac never mean the father's and mother's side; on a pedigree or a
+    // fan the father's side is already where it is drawn.
+    var own = {};
+    for (var k in state) { if (state.hasOwnProperty(k)) own[k] = state[k]; }
+    own.sexes = !!state.shade;
+    state = own;
     return { svg: fn(data, state, marks), marks: marks };
   }
 
@@ -1305,17 +1307,16 @@
     return TITLES[state.type] + ' ' + nameOf(data, state.root, state) + ', ' + state.gen + ' generations';
   }
 
-  /* The words beside the Shade box: ancestors are shaded by the father's
-   * and mother's side, descendants (who have no sides) by man and woman. */
+  /* The words beside the Shade box: every chart is shaded by man and
+   * woman. (Kept a function of the chart type for the page's controller.) */
   function shadeWords(type) {
-    return type === 'descendants' ? 'Shade men and women' : 'Shade by branch';
+    return 'Shade men and women';
   }
 
   /* The legend names only what the chart drew. */
   function legend(marks, state) {
     var out = [];
-    if (marks.side && state.type !== 'descendants') out.push('Blue: father’s side. Lilac: mother’s side.');
-    if (marks.sex && !(marks.side && state.type !== 'descendants')) out.push('Blue: a man. Lilac: a woman.');
+    if (marks.sex) out.push('Blue: a man. Lilac: a woman.');
     if (marks.step) out.push('Dashed: a stepchild, or a husband’s or wife’s other family.');
     if (marks.empty) out.push('Dashed: a parent not recorded yet.');
     if (marks.priv) out.push('Private: a living relative.');
@@ -1458,6 +1459,10 @@
       q('[data-chart-title]').textContent = lines[0];
       q('[data-chart-legend]').textContent = lines[1];
       q('[data-chart-from]').textContent = lines[2];
+      // The same key on screen, under the chart; the preview shows it on
+      // the sheet instead.
+      var key = q('[data-chart-key]');
+      if (key) { key.textContent = lines[1]; key.hidden = !lines[1] || state.preview; }
       sheet.classList.toggle('chart-preview', state.preview);
       body.setAttribute('data-paper', state.paper);
       body.setAttribute('data-orient', state.orient);
@@ -1684,6 +1689,16 @@
       body.classList.remove('chart-halves');
       render();
     });
+    // "Print settings" (on a phone only): opens and closes the print
+    // controls; aria-expanded tells a screen reader which.
+    var printToggle = q('[data-chart-print-toggle]');
+    if (printToggle) {
+      printToggle.addEventListener('click', function () {
+        var open = printToggle.getAttribute('aria-expanded') !== 'true';
+        printToggle.setAttribute('aria-expanded', String(open));
+        q('[data-chart-print-tools]').classList.toggle('is-open', open);
+      });
+    }
     q('[data-chart-tools]').hidden = false;
     q('[data-chart-links]').hidden = false;
     var zoombar = q('[data-chart-zoombar]');

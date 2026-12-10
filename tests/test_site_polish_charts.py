@@ -436,9 +436,12 @@ class ChartScriptTests(unittest.TestCase):
         self.assertEqual(got[4], 0.7, 'a chosen zoom stands')
 
     def test_a_phone_fan_opens_at_four_generations(self):
+        # And a phone pedigree at three, so its names open at 12px with
+        # little to pan; a wide screen keeps the site's own number.
         got = node(CHARTS_JS, "out([M.fanGen('fan', 6, true), M.fanGen('fan', 6, false),"
-                              " M.fanGen('pedigree', 6, true), M.fanGen('fan', 3, true)]);")
-        self.assertEqual(got, [4, 6, 6, 3])
+                              " M.fanGen('pedigree', 6, true), M.fanGen('fan', 3, true),"
+                              " M.fanGen('pedigree', 6, false), M.fanGen('descendants', 6, true)]);")
+        self.assertEqual(got, [4, 6, 3, 3, 6, 6])
 
 
 @unittest.skipUnless(CHROME, 'Chrome is not installed')
@@ -475,6 +478,35 @@ class ChartsInChromeTests(_Site):
         ''', width=390)
         self.assertEqual(got['gen'], '4')
         self.assertGreaterEqual(got['least'], 11.9)
+
+    def test_a_phone_sees_the_chart_first_and_opens_print_settings_on_demand(self):
+        got = measure(self.out, f'charts.html#start={BRADFORD}&type=pedigree', self.NAME_PX + '''
+            var tools = d.querySelector('[data-chart-print-tools]');
+            var toggle = d.querySelector('[data-chart-print-toggle]');
+            var before = {shown: tools.offsetParent !== null, expanded: toggle.getAttribute('aria-expanded'),
+                          toggle: toggle.offsetParent !== null};
+            var top = svg.getBoundingClientRect().top + w.scrollY;
+            toggle.click();
+            return {gen: d.querySelector('[data-chart-gen]').value, least: least, top: top, before: before,
+                    after: {shown: tools.offsetParent !== null, expanded: toggle.getAttribute('aria-expanded')},
+                    scrolls: d.querySelector('[data-chart-body]').scrollWidth > d.querySelector('[data-chart-body]').clientWidth,
+                    shadow: w.getComputedStyle(d.querySelector('[data-chart-body]')).backgroundImage};
+        ''', width=390)
+        self.assertEqual(got['gen'], '3')
+        self.assertGreaterEqual(got['least'], 11.9)
+        # Folded and closed until asked for, a real button that says so.
+        self.assertEqual(got['before'], {'shown': False, 'expanded': 'false', 'toggle': True})
+        self.assertEqual(got['after'], {'shown': True, 'expanded': 'true'})
+        # The chart starts on a phone's first screen (844px tall).
+        self.assertLess(got['top'], 800)
+        # Wider than the phone, it scrolls sideways with a shadow at the edge.
+        self.assertTrue(got['scrolls'])
+        self.assertIn('linear-gradient', got['shadow'])
+        wide = measure(self.out, f'charts.html#start={BRADFORD}&type=pedigree', '''
+            return {tools: d.querySelector('[data-chart-print-tools]').offsetParent !== null,
+                    toggle: d.querySelector('[data-chart-print-toggle]').offsetParent !== null};
+        ''', width=1050)
+        self.assertEqual(wide, {'tools': True, 'toggle': False})
 
     def test_a_narrow_saved_chart_holds_its_whole_caption(self):
         # A man with no wife, children or parents on file: each chart of him
@@ -572,6 +604,38 @@ def _fan_tree(gen: int, root_name: str = 'Caleb Comstock Hartley', full: bool = 
         }}
         people.p1.n = {json.dumps(root_name)};
         const data = {{start: 'p1', fan_degrees: 180, people: people}};"""
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class ChildOrderTests(_Site):
+
+    def test_one_mans_children_come_in_one_order_on_both_charts(self):
+        # The person page's family tree read Calvin, Ethel, Frances and the
+        # Charts page's descendants Frances, Ethel, Calvin: none of the three
+        # has a birth date, and the two charts broke the tie differently.
+        page = (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+        model = json.loads(re.search(r'<script type="application/json" class="ptree-data">(.*?)</script>',
+                                     page, re.S).group(1))
+
+        def names(cells):
+            out = []
+            for c in cells:
+                if isinstance(c, dict):
+                    if c.get('type') == 'union':
+                        out += [b.get('name') for b in c.get('children', [])]
+                    for v in c.values():
+                        if isinstance(v, (list, dict)):
+                            out += names(v if isinstance(v, list) else [v])
+            return out
+        tree = [n for n in names(model if isinstance(model, list) else [model]) if n]
+        data = (self.out / 'data' / 'chart-data.js').read_text(encoding='utf-8')
+        payload = data[data.index('{'):data.rindex('}') + 1]
+        script = (f'const D = {payload};'
+                  f'out(M.childrenIndex(D)["{THOMAS}"].map(k => D.people[k[0]].n));')
+        chart = node(CHARTS_JS, script)
+        self.assertEqual(len(chart), 3)
+        self.assertEqual([n for n in tree if n in chart][:3], chart)
+        self.assertEqual(chart, ['Calvin George Hartley', 'Ethel Hartley', 'Frances Hartley'])
 
 
 @unittest.skipUnless(HAS_NODE, 'node is not installed')
@@ -708,6 +772,63 @@ class FinalAuditChartsInChromeTests(_Site):
         self.assertGreater(got['picked'], 0)
         self.assertFalse(got['saved'])
         self.assertEqual(got['after'], got['picked'])
+
+    SWARM = '''
+        var svg = d.querySelector('.swarm-chart svg'), s = svg.getBoundingClientRect();
+        var vb = svg.viewBox.baseVal, k = s.width / vb.width;
+        var col = d.querySelector('.swarm').getBoundingClientRect().width;
+        var circles = [].map.call(svg.querySelectorAll('.swarm-node circle, .swarm-hub circle'), function (c) {
+            var r = c.getBoundingClientRect();
+            return {x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2,
+                    own: c.parentNode.classList.contains('swarm-node') ? c.parentNode : null};
+        });
+        var names = [].map.call(svg.querySelectorAll('.swarm-node text'), function (t) {
+            var b = t.getBoundingClientRect();
+            return {text: t.textContent, px: parseFloat(t.getAttribute('font-size')) * k,
+                    box: [b.left, b.top, b.right, b.bottom], own: t.parentNode};
+        });
+        var clash = [];
+        names.forEach(function (a, i) {
+            names.slice(i + 1).forEach(function (b) {
+                if (a.box[0] < b.box[2] && a.box[2] > b.box[0] && a.box[1] < b.box[3] && a.box[3] > b.box[1])
+                    clash.push(a.text + ' / ' + b.text);
+            });
+            circles.forEach(function (c) {
+                if (c.own === a.own) return;
+                var nx = Math.max(a.box[0], Math.min(c.x, a.box[2])), ny = Math.max(a.box[1], Math.min(c.y, a.box[3]));
+                if (Math.hypot(c.x - nx, c.y - ny) < c.r - 1) clash.push(a.text + ' on a bubble');
+            });
+            if (a.box[0] < s.left - 1 || a.box[2] > s.right + 1) clash.push(a.text + ' cut off');
+        });
+        var sizes = [].map.call(svg.querySelectorAll('.swarm-node'), function (g) {
+            return [g.querySelector('circle').getBoundingClientRect().width, !!g.querySelector('text')];
+        }).sort(function (a, b) { return b[0] - a[0]; });
+        return {svg: s.width, col: col, k: k, names: names.map(function (n) { return n.text; }),
+                least: Math.min.apply(null, names.map(function (n) { return n.px; })),
+                clash: clash, biggestNamed: sizes[0][1], lede: d.querySelector('.swarm-lede').textContent};
+    '''
+
+    def test_the_largest_bubbles_carry_names_that_touch_nothing(self):
+        # The audit's phone saw nine dots and no names, the whole chart 120px
+        # tall, and a lede telling a reader to "click or tap".
+        for width in (390, 1440):
+            with self.subTest(width=width):
+                got = measure(self.out, f'persons/{THOMAS}.html', self.SWARM, width=width,
+                              budget=15000, wait=9000)
+                self.assertNotIn('error', got)
+                if width == 390:
+                    # The drawing takes the column and is cut to its rings.
+                    self.assertGreater(got['svg'], got['col'] - 2)
+                    self.assertGreater(got['k'], 0.6)
+                else:
+                    self.assertLessEqual(got['k'], 1.001)
+                self.assertGreaterEqual(len(got['names']), 5, got)
+                self.assertIn('Margaret A. Cole', got['names'])
+                self.assertTrue(got['biggestNamed'])
+                self.assertGreaterEqual(got['least'], 11.99)
+                self.assertEqual(got['clash'], [])
+                self.assertIn('Choose a bubble', got['lede'])
+                self.assertNotIn('Click', got['lede'])
 
 
 @unittest.skipUnless(CHROME, 'Chrome is not installed')

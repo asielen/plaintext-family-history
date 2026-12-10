@@ -1004,5 +1004,16 @@ class MapLayoutJsTests(unittest.TestCase):
         self.assertEqual(out[4], 12)
 
 
+class YearSliderWordsTests(unittest.TestCase):
+
+    def test_the_slider_note_says_what_waits_for_all_years_plainly(self):
+        # It read "places no line reaches show only with every year".
+        page = (ROOT / 'tools' / 'templates' / 'map.html').read_text(encoding='utf-8')
+        note = re.search(r'<div class="map-years".*?<p class="note">(.*?)</p>', page, re.S).group(1)
+        self.assertNotIn('no line reaches', note)
+        self.assertNotIn('every year', note)
+        self.assertIn('appears only at "All years"', note)
+
+
 if __name__ == '__main__':
     unittest.main()

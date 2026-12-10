@@ -39,10 +39,14 @@
       {%- if charts.living_option %}
       <button type="button" class="pill" data-chart-opt="hide" aria-pressed="false">Hide living people</button>
       {%- endif %}
-      <button type="button" class="pill" data-chart-opt="shade" aria-pressed="true"><span data-chart-shade-label>Shade by branch</span></button>
+      <button type="button" class="pill" data-chart-opt="shade" aria-pressed="true"><span data-chart-shade-label>Shade men and women</span></button>
       <button type="button" class="pill" data-chart-opt="walls" aria-pressed="true">Show unknown ancestors</button>
     </p>
-    <div class="chart-bar chart-print-tools">
+    {#- On a phone the print settings fold behind one button, so the chart
+        is on the first screen; wider, the button is not shown and the
+        settings are always there. -#}
+    <button type="button" class="ctl chart-print-toggle" aria-expanded="false" aria-controls="chart-print-tools" data-chart-print-toggle>{{ icon('print') }}Print settings</button>
+    <div class="chart-bar chart-print-tools" id="chart-print-tools" data-chart-print-tools>
       <label class="ctl ctl-select"><span class="chart-ctl-word">Paper</span><select id="chart-paper" data-chart-paper>
         <option value="letter">Letter</option><option value="a4">A4</option>
         <option value="tabloid">Tabloid</option><option value="a3">A3</option>
@@ -91,6 +95,9 @@
       <p class="chart-print-from" data-chart-from></p>
     </div>
   </div>
+  {#- The key on screen: what the colours and marks in this chart mean.
+      The printed sheet carries the same words in its own foot. -#}
+  <p class="note chart-key" data-chart-key hidden></p>
   <p class="note chart-paper-note" data-chart-paper-note hidden></p>
   <div class="chart-tiles-print" data-chart-tiles-print aria-hidden="true"></div>
 
