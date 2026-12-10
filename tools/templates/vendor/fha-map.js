@@ -917,6 +917,7 @@
     });
 
     // Pins and lines keep their size on screen as the map zooms.
+    var began = '';
     var zoom = d3.zoom().scaleExtent([1, 60]).on('zoom', function (event) {
       k = event.transform.k;
       layer.attr('transform', event.transform);
@@ -924,7 +925,13 @@
       numbers.selectAll('g').attr('transform', function (d) { return at([d.lon, d.lat], 1 / k); });
       faint.selectAll('path').attr('stroke-width', FAINT_WIDTH / k);
       focus.selectAll('path').attr('stroke-width', FOCUS_WIDTH / k);
-    }).on('end', relabel);
+    }).on('start', function (event) {
+      began = event.transform.toString();
+    }).on('end', function (event) {
+      // A plain click is a start and an end with nothing moved: leave the
+      // names where they are, so the click lands on the node it started on.
+      if (event.transform.toString() !== began) relabel();
+    });
     /* Name the pins as drawn now (after a zoom, a resize, the slider or a
      * followed person), by the placer's hard rules: a name is drawn only if
      * it fits within a short reach of its own pin (NAME_REACH screen pixels)

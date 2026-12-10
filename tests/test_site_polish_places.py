@@ -454,6 +454,29 @@ class CrowdedMapInChrome(unittest.TestCase):
                 self.assertFalse(a['l'] < b['r'] and a['r'] > b['l'] and a['t'] < b['b'] and a['b'] > b['t'],
                                  (label, a['text'], b['text'], 'overlap'))
 
+    def test_a_mouse_click_on_the_stops_marker_opens_the_list(self):
+        # A real press and release (not element.click()): the map must not
+        # redraw its names between them, or the click lands on a new node.
+        import json
+        import time
+        from _cdp import Cdp
+        cdp = Cdp(CHROME, 1440, 1700)
+        try:
+            cdp.open(self.url + f'#person={EMIGRANT}')
+            cdp.wait_for("document.querySelectorAll('text.map-cluster').length > 0", 20, 'the marker to draw')
+            time.sleep(1.5)
+            cdp.value("document.querySelector('svg.map-svg').scrollIntoView()")
+            time.sleep(0.5)
+            box = json.loads(cdp.value("(function () { var b = document.querySelector('text.map-cluster')"
+                                       ".getBoundingClientRect(); return JSON.stringify([b.left + b.width / 2,"
+                                       " b.top + b.height / 2]); })()"))
+            for kind in ('mousePressed', 'mouseReleased'):
+                cdp.send('Input.dispatchMouseEvent', type=kind, x=box[0], y=box[1], button='left', clickCount=1)
+            cdp.wait_for("document.activeElement && document.activeElement.classList.contains('map-stops')",
+                         5, 'the numbered list to take focus')
+        finally:
+            cdp.close()
+
     def test_the_county_names_are_near_and_clean_at_390_and_1440(self):
         for width in (390, 1440):
             self._check(self._look(width), f'county at {width}')
