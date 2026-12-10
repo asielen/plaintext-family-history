@@ -32,9 +32,12 @@
  *     small pictures are fetched when the sheet is asked for.
  *   - Faces: boxes drawn over the picture as fractions of it, each name
  *     placed where it covers no face and no other name (below the box
- *     first, then above, then to the side). The face-tag button hides
- *     them; pointing at a face, or at a name in the root's list
- *     (`data-face`), still shows that one and lights its name.
+ *     first, then above, then to the side). When the names cannot all be
+ *     placed so (a group photo on a phone), the frames show alone
+ *     (`faces-crowded`) and a name shows for the face pointed at, tapped,
+ *     or lit from the list; a note on the picture says so. The face-tag
+ *     button hides them; pointing at a face, or at a name in the root's
+ *     list (`data-face`), still shows that one and lights its name.
  *
  * `window.FhaViewer.setup(root)` runs one more root added later. Nothing
  * is fetched or stored. Also loadable from node (module.exports), so the
@@ -141,7 +144,8 @@
    * name tries below its box, above it, then right and left, and takes the
    * first place that covers no face, no name already placed, and stays on
    * the picture; failing all, the place that covers least. Returns
-   * [{side, x, y}], the name's corner on the picture. */
+   * [{side, x, y, clash}], the name's corner on the picture and how much
+   * of a face or another name it covers there (0: none). */
   function placeLabels(faces, width, height) {
     var placed = [];
     return faces.map(function (f, n) {
@@ -156,23 +160,28 @@
       var best = null;
       tries.forEach(function (t) {
         var r = { x: t.x, y: t.y, w: f.lw, h: f.lh };
-        var cost = 0;
-        faces.forEach(function (o, m) { if (m !== n) cost += overlap(r, o); });
-        placed.forEach(function (p) { cost += overlap(r, p); });
+        var clash = 0;
+        faces.forEach(function (o, m) { if (m !== n) clash += overlap(r, o); });
+        placed.forEach(function (p) { clash += overlap(r, p); });
         var out = Math.max(0, -r.x) + Math.max(0, r.x + r.w - width) +
                   Math.max(0, -r.y) + Math.max(0, r.y + r.h - height);
-        cost += out * (r.h + r.w);
-        if (!best || cost < best.cost) best = { side: t.side, x: t.x, y: t.y, cost: cost };
+        var cost = clash + out * (r.h + r.w);
+        if (!best || cost < best.cost) best = { side: t.side, x: t.x, y: t.y, cost: cost, clash: clash };
       });
       placed.push({ x: best.x, y: best.y, w: f.lw, h: f.lh });
-      return { side: best.side, x: best.x, y: best.y };
+      return { side: best.side, x: best.x, y: best.y, clash: best.clash };
     });
   }
 
 
+  /* Do the names, placed (`placeLabels`), cover a face or one another? */
+  function crowded(places) {
+    return places.some(function (p) { return p.clash > 0; });
+  }
+
   if (typeof module === 'object' && module.exports) {
     module.exports = { nextZoom: nextZoom, clampZoom: clampZoom, owns: owns,
-                       placeLabels: placeLabels, arrowMove: arrowMove, turned: turned,
+                       placeLabels: placeLabels, crowded: crowded, arrowMove: arrowMove, turned: turned,
                        turnedRatio: turnedRatio, turnAll: turnAll, chipText: chipText,
                        hashFor: hashFor, readHash: readHash, STEPS: STEPS };
     return;
@@ -211,24 +220,40 @@
     if (facesButton) facesButton.hidden = false;
     if (rotateButton) rotateButton.hidden = false;
 
-    /* Each name where it covers no face and no other name. */
+    /* Each name where it covers no face and no other name; when they
+     * cannot all go so, the frames alone and a note saying how to see a
+     * name (a hidden name still has its size, so this measures it). */
+    var hint = null;
     function layoutFaces() {
       var item = current();
       var fr = frame();
       var boxes = Array.prototype.slice.call(item.querySelectorAll('.face-box'));
-      if (!fr || !boxes.length || !fr.clientWidth) return;
+      if (!fr || !boxes.length || !fr.clientWidth) { if (hint) hint.hidden = true; return; }
       var faces = boxes.map(function (b) {
         var name = b.querySelector('.face-name');
         return { x: b.offsetLeft, y: b.offsetTop, w: b.offsetWidth, h: b.offsetHeight,
                  lw: name ? name.offsetWidth : 0, lh: name ? name.offsetHeight : 0 };
       });
-      placeLabels(faces, fr.clientWidth, fr.clientHeight).forEach(function (p, n) {
+      var places = placeLabels(faces, fr.clientWidth, fr.clientHeight);
+      places.forEach(function (p, n) {
         var name = boxes[n].querySelector('.face-name');
         if (!name) return;
         name.style.left = Math.round(p.x - faces[n].x) + 'px';
         name.style.top = Math.round(p.y - faces[n].y) + 'px';
         name.setAttribute('data-side', p.side);
       });
+      var full = crowded(places);
+      item.classList.toggle('faces-crowded', full);
+      if (full && !hint && stage) {
+        hint = document.createElement('p');
+        hint.className = 'ws-hint';
+        stage.appendChild(hint);
+      }
+      if (hint) {
+        var touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+        hint.textContent = touch ? 'Tap a face to see the name' : 'Point at a face to see the name';
+        hint.hidden = !full || root.classList.contains('faces-off');
+      }
     }
 
     /* The table takes the shape of the picture in view, turned. */
@@ -408,6 +433,7 @@
         facesButton.setAttribute('aria-pressed', on ? 'true' : 'false');
         facesButton.setAttribute('title', on ? 'Face tags: shown' : 'Face tags: hidden');
         root.classList.toggle('faces-off', !on);
+        if (hint) hint.hidden = !on || !current().classList.contains('faces-crowded');
       });
     }
 
@@ -498,6 +524,18 @@
       el.addEventListener('mouseleave', function () { light(face, false); });
       el.addEventListener('focusin', function () { light(face, true); });
       el.addEventListener('focusout', function () { light(face, false); });
+    });
+    // A tap on a face picks it: its name shows and its line in the list is
+    // lit, until another face or the same one is tapped.
+    var picked = null;
+    function pick(face) {
+      picked = picked === face ? null : face;
+      root.querySelectorAll('[data-face]').forEach(function (el) {
+        el.classList.toggle('is-picked', picked !== null && el.getAttribute('data-face') === picked);
+      });
+    }
+    root.querySelectorAll('.face-box[data-face]').forEach(function (box) {
+      box.addEventListener('click', function () { pick(box.getAttribute('data-face')); });
     });
 
     var resizing = null;

@@ -13,7 +13,9 @@
     under the frame otherwise, or when the table has more columns than the
     column can hold), so they are drawn from one place. -#}
 {% macro says_section() -%}
+  {% if source.claims or workbench %}
   <h2 id="says">What this record says</h2>
+  {% endif %}
   {% if source.claims %}
   {#- Three parts to a line (P7): a mark against the person's page, what it
       says, and what it supports and for whom. What differs comes first and
@@ -56,8 +58,8 @@
   {% if source.marks_used %}
   <p class="note mark-legend">{% for k in source.marks_used %}{% set m = source.marks[k] %}<span class="legend-item"><span class="mark-{{ k }}">{{ m.sign }}</span> {{ m.words }}</span>{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
   {% endif %}
-  {% else %}
-  <p class="empty">No claims recorded for this source.</p>
+  {% elif workbench %}
+  <div class="soft-box"><p>Nothing has been taken from this record yet.</p></div>
   {% endif %}
   {% if workbench %}
   <p><button class="btn btn-sm" data-wb-open="tpl-add-claim" data-wb-args='{{ {"source_id": source.source_id} | tojson }}'>Add a claim&hellip;</button>
@@ -72,7 +74,7 @@
 {%- endmacro %}
 {#- What it reads (P2): the record's own words, with a switch when there is
     a translation too (both, one under the other, without script). A page
-    heading that found its page of the scan says "See this page"; with script
+    heading that found its page of the scan says "See page 2"; with script
     on a wide screen the words and the scan turn together (vendor/fha-source.js). -#}
 {% macro reads_section() -%}
 <section class="source-reads" aria-labelledby="transcription" data-source-text>
@@ -93,21 +95,27 @@
   </div>
 </section>
 {%- endmacro %}
-{#- What it reads (P2) sits beside the scan, or takes the left with no
-    scan: a typed text, never a recording's, whose words follow along under
-    the frame. Then the facts go under the frame, full width. -#}
+{#- The record column holds the scan, or a recording's player where the
+    scan would go (P1). What it reads (P2) sits beside it, or takes the left
+    with no scan and no player: a typed text, never a recording's, whose
+    words follow along under the frame. -#}
+{% set has_record = source.scans or source.players %}
 {% set reads_here = source.transcript and (source.scans or not source.transcript.follow) %}
-{% set reads_beside = source.scans and reads_here %}
-{% set reads_left = reads_here and not source.scans %}
-{#- The facts go beside the scan only while they are short enough to stay
+{% set reads_left = reads_here and not has_record %}
+{% set has_facts = source.claims or source.people_named or workbench %}
+{#- The facts go beside the record only while they are short enough to stay
     level with it: more than 5 claims or 5 people named would leave the
-    scan's column empty far down the page, so then they go under the frame,
-    full width. -#}
-{% set side = source.scans and not reads_here and not (linked or workbench or source.has_play) and (source.claims | length) <= 5 and (source.people_named | length) <= 5 %}
+    record's column empty far down the page, so then they go under the frame,
+    full width. With words beside the record the facts sit in the frame
+    under both, so on a phone they come before the words: the reader meets
+    what the record says and who it names without scrolling through every
+    page of its text first. -#}
+{% set side = has_record and not reads_here and has_facts and not (linked or workbench or source.has_play) and (source.claims | length) <= 5 and (source.people_named | length) <= 5 %}
+{% set facts_below = reads_here and has_facts %}
 <article class="source">
   {#- Two columns in one frame (P3): the title, the facts and the citation
       first in the page, the record at the left on a wide screen. -#}
-  <div class="source-frame{% if source.scans or reads_left %} has-record{% endif %}{% if side %} has-facts{% endif %}{% if reads_beside %} has-reads{% endif %}">
+  <div class="source-frame{% if has_record or reads_left %} has-record{% endif %}{% if side %} has-facts{% endif %}{% if reads_here %} has-reads{% endif %}{% if reads_left %} reads-left{% endif %}{% if facts_below %} facts-below{% endif %}">
   <div class="source-head">
   <p class="page-kind">{{ source.kind_line }}</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ source.title }}</h1>
@@ -149,31 +157,46 @@
       address, the zoom and the turn kept as the pages turn. With no scan, the
       record's words take this place. Without script the first page shows
       and the strip is plain links to every page. -#}
-  {% if source.scans %}
+  {% if has_record %}
   <div class="source-record">
+  <div class="record-hold">
+  {#- A recording plays where a scan would show, its words under the frame. -#}
+  {% for f in source.players %}
+  <figure class="recording source-player">
+    <audio id="{{ f.audio_id }}" controls preload="metadata"><source src="{{ f.audio_href }}" type="{{ f.audio_type }}">Your browser cannot play this recording. <a href="{{ f.audio_href }}">Download it</a>.</audio>
+    <figcaption>{{ f.label }}{% if f.note %} <span class="note">{{ f.note }}</span>{% endif %}{% if workbench and f.path %} <a class="wb-fix" href="#" data-wb-open-file="{{ f.path }}">open</a>{% endif %}</figcaption>
+  </figure>
+  {% endfor %}
+  {% if source.players and source.transcript and not reads_here %}
+  <p class="player-words"><a href="#transcription">Read the words, and follow along</a></p>
+  {% endif %}
+  {% if source.scans %}
   <div class="ws" data-viewer data-viewer-noun="page" data-viewer-keep-zoom data-viewer-keep-turn data-viewer-remember>
     {{ viewer.stage(source.pictures, noun='page', label='Scan of ' ~ source.title, rotate=true, new_tab=true) }}
     {{ viewer.film(source.pictures, 'Pages of this record') }}
   </div>
+  {% endif %}
+  {#- A photo that is this record: the way back to its own page. -#}
+  {% if source.photo_href %}
+  <p class="record-photo-link"><a href="{{ source.photo_href }}">See the photo's page</a></p>
+  {% endif %}
   </div>
-  {% elif reads_left %}
-  <div class="source-record">
-  {{ reads_section() }}
   </div>
   {% endif %}
-  {#- What it reads, beside the scan: at the right, under the title and the
-      citation, scrolling inside itself on a wide screen and turning to the
-      page in view; under the scan on a phone. -#}
-  {% if reads_beside %}
-  {{ reads_section() }}
-  {% endif %}
-  {#- What this record says and who it names, in the column beside the scan
-      so the facts are in the first screen. -#}
-  {% if side %}
+  {#- What this record says and who it names: in the column beside the
+      record so the facts are in the first screen, or under the record and
+      its words, and before the words in the page. -#}
+  {% if side or facts_below %}
   <div class="source-facts">
   {{ says_section() }}
   {{ people_section() }}
   </div>
+  {% endif %}
+  {#- What it reads: at the right of the record, under the title and the
+      citation, scrolling inside itself on a wide screen and turning to the
+      page in view; with no record, at the left. On a phone, after the facts. -#}
+  {% if reads_here %}
+  {{ reads_section() }}
   {% endif %}
   </div>
 
@@ -221,7 +244,7 @@
   </section>
   {% endif %}
 
-  {% if not side %}
+  {% if not (side or facts_below) %}
   {{ says_section() }}
   {{ people_section() }}
   {% endif %}
@@ -231,7 +254,7 @@
       passage being spoken lit and in view. Its bar stays at the foot of the
       screen while the words are on it. A picture with no words says so. -#}
   {% if source.transcript and not reads_here %}
-  <h2 id="transcription">Transcription</h2>
+  <h2 id="transcription">What it reads</h2>
   <div class="follow-wrap">
   {{ text_block(source.transcript, source.language, source.text_dir, 'transcript') }}
   <p class="follow-along" data-follow hidden><input type="checkbox" id="follow-along" data-follow-toggle>
@@ -239,9 +262,6 @@
     <button type="button" class="follow-play" data-follow-play data-audio="{{ source.transcript.follow }}">Play</button>
     <a href="#transcription" class="follow-back" data-follow-back hidden>Back to the words</a></p>
   </div>
-  {% elif source.scans and not source.transcript and source.source_type not in ('photo', 'artifact') %}
-  <h2 id="transcription">Transcription</h2>
-  <p class="empty">Not transcribed yet.</p>
   {% endif %}
   {% if source.translation and not reads_here %}
   <h2 id="translation">Translation</h2>
@@ -256,12 +276,7 @@
   <h2>Files</h2>
   <ul class="files">
     {% for f in source.files %}
-    {% if f.audio_href %}<li class="recording-item">
-      <figure class="recording">
-        <audio id="{{ f.audio_id }}" controls preload="metadata"><source src="{{ f.audio_href }}" type="{{ f.audio_type }}">Your browser cannot play this recording. <a href="{{ f.audio_href }}">Download it</a>.</audio>
-        <figcaption>{{ f.label }}{% if f.note %} <span class="note">{{ f.note }}</span>{% endif %}{% if workbench and f.path %} <a class="wb-fix" href="#" data-wb-open-file="{{ f.path }}">open</a>{% endif %}</figcaption>
-      </figure>
-    </li>{% else %}<li{% if not f.thumb_href %} class="file-text"{% endif %}>
+    <li{% if not f.thumb_href %} class="file-text"{% endif %}>
       {% if f.thumb_href %}
       <a href="{{ f.link_href }}" target="_blank" rel="noopener"><img class="thumb" src="{{ f.thumb_href }}"{% if f.tile_size %} width="{{ f.tile_size[0] }}" height="{{ f.tile_size[1] }}"{% endif %} alt="{{ source.title }}{% if f.kind %} ({{ f.kind | lower }}){% endif %}" loading="lazy"></a>
       <span>{{ f.label }}</span>
@@ -270,7 +285,7 @@
       {% else %}{{ f.label }}{% endif %}
       {% if f.note %}<span class="note">{{ f.note }}</span>{% endif %}
       {% if workbench and f.path %}<a class="wb-fix" href="#" data-wb-open-file="{{ f.path }}">open</a>{% endif %}
-    </li>{% endif %}
+    </li>
     {% endfor %}
   </ul>
   {% endif %}{% if source.has_recordings %}
@@ -278,8 +293,10 @@
 
   {% if source.step %}
   <nav class="source-step" aria-label="Records in date order">
-    {% if source.step.prev %}<a class="step-prev" rel="prev" href="{{ source.step.prev.href }}"><small>Earlier record</small><span>{{ icon('prev') }}{{ source.step.prev.date }}{% if source.step.prev.date %}, {% endif %}{{ source.step.prev.title }}</span></a>{% endif %}
-    {% if source.step.next %}<a class="step-next" rel="next" href="{{ source.step.next.href }}"><small>Later record</small><span>{{ source.step.next.date }}{% if source.step.next.date %}, {% endif %}{{ source.step.next.title }}{{ icon('next') }}</span></a>{% endif %}
+    {#- The arrow keeps to its own side of the title, so a long title never
+        leaves it alone on a line. -#}
+    {% if source.step.prev %}<a class="step-prev" rel="prev" href="{{ source.step.prev.href }}"><small>Earlier record</small><span class="step-line">{{ icon('prev') }}<span>{{ source.step.prev.date }}{% if source.step.prev.date %}, {% endif %}{{ source.step.prev.title }}</span></span></a>{% endif %}
+    {% if source.step.next %}<a class="step-next" rel="next" href="{{ source.step.next.href }}"><small>Later record</small><span class="step-line"><span>{{ source.step.next.date }}{% if source.step.next.date %}, {% endif %}{{ source.step.next.title }}</span>{{ icon('next') }}</span></a>{% endif %}
   </nav>
   {% endif %}
 
