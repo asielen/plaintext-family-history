@@ -697,8 +697,12 @@ ul.pcards > li { margin: 0; }
 ul.pcards.pcards-strip { --strip-h: 9rem; display: flex; flex-wrap: wrap; gap: var(--space-2);
                          max-width: 60rem; margin-top: var(--space-3); }
 @media (max-width: 40rem) { ul.pcards.pcards-strip { --strip-h: 6.5rem; } }
-.pcard.is-strip { border: 0; background: var(--surface-sunken); height: var(--strip-h); max-width: 100%; }
-.pcard.is-strip .pcard-pic { position: relative; aspect-ratio: auto; height: 100%; }
+.pcard.is-strip { border: 0; background: var(--surface-sunken); height: calc(var(--strip-h) + var(--cap-h, 0px)); max-width: 100%; }
+.pcard.is-strip .pcard-pic { position: relative; aspect-ratio: auto; height: var(--strip-h); flex: none; }
+ul.pcards.pcards-strip.has-caps { --cap-h: 1.5rem; }
+.pcard.is-strip .pcard-cap { display: block; width: 0; min-width: 100%; height: var(--cap-h); line-height: var(--cap-h);
+  font-size: var(--text-sm); color: var(--ink-soft); background: var(--paper);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pcard.is-strip .pcard-pic > img { width: auto; height: 100%; max-width: 100%; object-fit: cover; transition: filter 0.15s; }
 .pcard.is-strip .pcard-pic.is-charm { width: var(--strip-h); }
 .pcard.is-strip .pcard-pic.is-charm > img.pcard-charm { height: 58%; object-fit: contain; }
