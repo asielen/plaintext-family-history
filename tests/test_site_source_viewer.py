@@ -32,6 +32,8 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import test_site_source_page as sp   # noqa: E402  (its fixture helpers)
+import test_site_photo_pages as tpp  # noqa: E402  (a photo page to check the shared parts against)
+from _cdp import Cdp                 # noqa: E402  (a real phone, and paper)
 
 site = sp.site
 MARGARET = sp.MARGARET
@@ -331,6 +333,151 @@ class RecordViewerBrowserTests(_Record):
                         q('[data-viewer-viewport]').dispatchEvent(new KeyboardEvent('keydown', {key: 'r', bubbles: true})); },
           function () { out.turned = q('.ws-item:not([hidden])').classList.contains('is-turned'); done(out); }''')
         self.assertEqual(out, {'chip': 'Page 2 of 3', 'turned': True})
+
+
+@unittest.skipUnless(site._PIL_AVAILABLE and CHROME, 'Pillow or Chrome is not installed')
+class RecordOnAPhoneTests(_Record):
+    """A real phone (a mobile viewport at 390, touch, three device pixels to a
+    CSS one) and a long record: the page is as wide as the screen, the strip
+    of pages scrolls inside itself, and the page in view stays in the strip."""
+
+    def phone(self, hash_=''):
+        cdp = Cdp(CHROME)
+        self.addCleanup(cdp.close)
+        cdp.phone()
+        cdp.open((self.out / 'sources' / f'{SID}.html').as_uri() + hash_)
+        return cdp
+
+    def test_a_record_of_twelve_pages_is_as_wide_as_the_phone(self):
+        self.seed(pages=12)
+        cdp = self.phone()
+        got = json.loads(cdp.value("""JSON.stringify({wide: document.documentElement.scrollWidth, inner: innerWidth,
+            film: (function () { var f = document.querySelector('.ws-film'); return [f.scrollWidth > f.clientWidth, f.clientWidth]; }()),
+            out: Array.prototype.filter.call(document.querySelectorAll('main *'), function (e) {
+                   var r = e.getBoundingClientRect(); return r.width && r.right > innerWidth + 1 && !e.closest('.ws-film'); }).length})"""))
+        self.assertEqual(got['inner'], 390)
+        self.assertEqual(got['wide'], 390, got)          # nothing runs off the right edge
+        self.assertEqual(got['out'], 0)
+        self.assertTrue(got['film'][0])                   # the strip scrolls inside itself
+        self.assertLessEqual(got['film'][1], 390)
+
+    def test_a_very_wide_scan_does_not_widen_the_phone(self):
+        self.seed(pages=3, size=(7000, 500))
+        cdp = self.phone()
+        self.assertEqual(cdp.value('document.documentElement.scrollWidth'), 390)
+
+    def test_the_words_stay_under_the_scan_on_the_phone(self):
+        self.seed(pages=12)
+        cdp = self.phone()
+        got = json.loads(cdp.value("""JSON.stringify((function () {
+            var r = document.querySelector('.source-record').getBoundingClientRect(),
+                w = document.querySelector('.source-reads').getBoundingClientRect();
+            return {below: w.top >= r.bottom - 1, fits: w.left >= 0 && w.right <= innerWidth}; }()))"""))
+        self.assertEqual(got, {'below': True, 'fits': True})
+
+    def test_the_strip_follows_the_page_in_view(self):
+        self.seed(pages=24, size=(200, 300))
+        cdp = self.phone(hash_='#page-20')
+        got = json.loads(cdp.value("""JSON.stringify((function () {
+            var f = document.querySelector('.ws-film'), a = f.querySelector('[aria-current]'),
+                fr = f.getBoundingClientRect(), ar = a.getBoundingClientRect();
+            return {page: a.getAttribute('data-viewer-show'), inside: ar.left >= fr.left - 1 && ar.right <= fr.right + 1,
+                    scrolled: f.scrollLeft > 0, y: scrollY}; }()))"""))
+        self.assertEqual(got['page'], '20')
+        self.assertTrue(got['inside'], got)
+        self.assertTrue(got['scrolled'])
+        self.assertEqual(got['y'], 0)                     # the window itself did not move
+
+    def test_the_strip_is_one_tab_stop_and_follows_the_arrows(self):
+        self.seed(pages=24, size=(200, 300))
+        cdp = self.phone()
+        stops = """document.querySelectorAll('.ws-film a:not([tabindex="-1"])').length"""
+        self.assertEqual(cdp.value(stops), 1)
+        cdp.value("""(function () { var a = document.querySelector('.ws-film a[aria-current]'); a.focus();
+            a.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true})); }())""")
+        got = json.loads(cdp.value("""JSON.stringify({stops: document.querySelectorAll('.ws-film a:not([tabindex="-1"])').length,
+            current: document.querySelector('.ws-film a[aria-current]').getAttribute('data-viewer-show'),
+            focus: document.activeElement.getAttribute('data-viewer-show')})"""))
+        self.assertEqual(got, {'stops': 1, 'current': '2', 'focus': '2'})
+
+
+@unittest.skipUnless(site._PIL_AVAILABLE and CHROME, 'Pillow or Chrome is not installed')
+class WordsBoxLooksLikeThePageTests(_Record):
+    """The scroll shadows at the ends of "What it reads" are cut from the
+    colour the words sit on, in light and in dark, so no grey band shows."""
+
+    def test_the_covers_are_the_colour_of_the_sheet(self):
+        self.seed()
+        for dark in (False, True):
+            cdp = Cdp(CHROME)
+            self.addCleanup(cdp.close)
+            if dark:
+                cdp.send('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': 'dark'}])
+            cdp.open((self.out / 'sources' / f'{SID}.html').as_uri())
+            got = json.loads(cdp.value(r"""JSON.stringify((function () {
+                var probe = document.createElement('div'); probe.style.background = 'var(--paper)';
+                document.body.appendChild(probe);
+                var paper = getComputedStyle(probe).backgroundColor; probe.remove();
+                var bg = getComputedStyle(document.querySelector('[data-reads-scroll]')).backgroundImage;
+                var covers = bg.match(/(?:linear|radial)-gradient\((?:[^()]|\([^()]*\))*\)/g).slice(0, 2).map(function (g) {
+                    return (g.match(/rgb\([^)]*\)/) || [''])[0]; });
+                return {paper: paper, covers: covers}; }()))"""))
+            self.assertEqual(got['covers'], [got['paper'], got['paper']], (dark, got))
+
+
+@unittest.skipUnless(site._PIL_AVAILABLE and CHROME, 'Pillow or Chrome is not installed')
+class PhotoPageOnPaperTests(tpp._PhotoPages):
+    """The record's print rules must not reach the photo page: its front alone
+    prints, with each face box on its face."""
+
+    def test_the_photo_prints_its_front_with_the_face_boxes_on_the_faces(self):
+        cdp = Cdp(CHROME)
+        self.addCleanup(cdp.close)
+        cdp.paper()
+        cdp.open((self.out / 'photos' / site.photo_page_name('g-family')).as_uri())
+        got = json.loads(cdp.value("""JSON.stringify((function () {
+            var items = Array.prototype.slice.call(document.querySelectorAll('.ws-item'));
+            var shown = items.filter(function (i) { return getComputedStyle(i).display !== 'none'; });
+            var frame = shown[0].querySelector('.ws-frame'), img = frame.querySelector('img');
+            var box = frame.querySelector('.face-box[data-face]'), ir = img.getBoundingClientRect(), br = box.getBoundingClientRect();
+            return {versions: items.length, shown: shown.length, position: getComputedStyle(frame).position,
+                    left: (br.left - ir.left) / ir.width, top: (br.top - ir.top) / ir.height}; }()))"""))
+        self.assertEqual(got['versions'], 3)
+        self.assertEqual(got['shown'], 1)                 # the front alone, as before
+        self.assertEqual(got['position'], 'relative')
+        self.assertAlmostEqual(got['left'], 0.40, delta=0.02)   # the face box where the tool put it
+        self.assertAlmostEqual(got['top'], 0.25, delta=0.02)
+
+    def test_the_photo_page_is_as_wide_as_the_phone_and_its_inspector_prints_whole(self):
+        cdp = Cdp(CHROME)
+        self.addCleanup(cdp.close)
+        cdp.phone()
+        url = (self.out / 'photos' / site.photo_page_name('g-family')).as_uri()
+        cdp.open(url)
+        self.assertEqual(cdp.value('document.documentElement.scrollWidth'), 390)
+        cdp.paper()
+        got = json.loads(cdp.value("""JSON.stringify(Array.prototype.map.call(document.querySelectorAll('.insp'), function (i) {
+            var c = getComputedStyle(i); return [c.overflowY, c.maxHeight]; }))"""))
+        for overflow, max_height in got:
+            self.assertEqual((overflow, max_height), ('visible', 'none'))
+
+
+@unittest.skipUnless(site._PIL_AVAILABLE and CHROME, 'Pillow or Chrome is not installed')
+class RecordOnPaperTests(_Record):
+    def test_every_page_of_a_record_prints_upright(self):
+        self.seed(pages=5)
+        cdp = Cdp(CHROME)
+        self.addCleanup(cdp.close)
+        cdp.paper()
+        cdp.open((self.out / 'sources' / f'{SID}.html').as_uri() + '#page-2-turn-1')
+        got = json.loads(cdp.value("""JSON.stringify(Array.prototype.map.call(document.querySelectorAll('.ws-item'), function (i) {
+            var r = i.querySelector('img').getBoundingClientRect();
+            return [getComputedStyle(i).display, getComputedStyle(i.querySelector('.ws-frame')).transform, r.width < r.height]; }))"""))
+        self.assertEqual(len(got), 5)
+        for display, transform, upright in got:
+            self.assertEqual(display, 'block')
+            self.assertEqual(transform, 'none')
+            self.assertTrue(upright)
 
 
 if __name__ == '__main__':

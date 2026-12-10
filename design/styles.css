@@ -1137,8 +1137,8 @@ article.source .source-reads h2 { margin-top: 0; }
 @media (min-width: 48rem) {
   .source-frame.has-reads .reads-scroll { max-height: min(62vh, 36rem); overflow-y: auto; padding-right: var(--space-3);
     background:
-      linear-gradient(var(--page) 30%, transparent) top / 100% 2rem no-repeat local,
-      linear-gradient(transparent, var(--page) 70%) bottom / 100% 2rem no-repeat local,
+      linear-gradient(var(--paper) 30%, transparent) top / 100% 2rem no-repeat local,
+      linear-gradient(transparent, var(--paper) 70%) bottom / 100% 2rem no-repeat local,
       radial-gradient(farthest-side at 50% 0, rgb(128 128 128 / 0.4), transparent) top / 100% 0.8rem no-repeat scroll,
       radial-gradient(farthest-side at 50% 100%, rgb(128 128 128 / 0.4), transparent) bottom / 100% 0.8rem no-repeat scroll; }
 }
@@ -1268,7 +1268,7 @@ article.source .source-reads h2 { margin-top: 0; }
    page the title comes first, so a screen reader and a phone meet it before
    the record; the columns put the record at the left from 48rem. The charm or tag beside the title hangs in the gap between
    the columns, which is wide enough for it from 80rem. */
-.source-frame { display: grid; gap: var(--space-5); margin: 0 0 var(--space-6); }
+.source-frame { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); margin: 0 0 var(--space-6); }
 .source-head h1 { font-size: var(--text-xl); margin: var(--space-1) 0 var(--space-3); }
 .source-head dl.meta { margin: var(--space-4) 0; max-width: none; }
 @media (min-width: 48rem) {
@@ -2418,7 +2418,8 @@ main select:focus { border-bottom-color: var(--ink); }
   .site-footer, .screen-only, .elsewhere,
   .place-map:has(> iframe) { display: none !important; }
   .print-only-inline { display: inline !important; }
-  .source-reads .reads-scroll, .insp { max-height: none; overflow: visible; background: none; padding-right: 0; }
+  .source-reads .reads-scroll { max-height: none; overflow: visible; background: none; padding-right: 0; }
+  .insp { max-height: none; overflow: visible; }
   /* A wide table prints whole rather than cut at the scroll edge. A census
      household fits the paper's width: its answers wrap onto a second line
      rather than run off the edge. */
@@ -2435,10 +2436,10 @@ main select:focus { border-bottom-color: var(--ink); }
   .ws-frame img { max-width: 100%; }
   /* Every page of a record prints, one under another and upright: Rotate is
      for reading on the screen, and a page is not cut across two sheets. */
-  [data-viewer-on] .ws-item[hidden] { display: block !important; }
-  .ws-item { width: auto !important; height: auto !important; margin: 0 0 var(--space-3); break-inside: avoid; }
-  .ws-item .ws-frame { position: static !important; transform: none !important; }
-  .ws-item .ws-frame img { width: auto !important; max-width: 100% !important; max-height: 8.5in !important; }
+  .source-record [data-viewer-on] .ws-item[hidden] { display: block !important; }
+  .source-record .ws-item { width: auto !important; height: auto !important; margin: 0 0 var(--space-3); break-inside: avoid; }
+  .source-record .ws-item .ws-frame { position: static !important; transform: none !important; }
+  .source-record .ws-item .ws-frame img { width: auto !important; max-width: 100% !important; max-height: 8.5in !important; }
   .insp { border: 0; padding: var(--space-3) 0 0; background: none; }
   /* Paper is white with black ink whatever the screen's theme; the colours
      that carry meaning in charts still print. */
