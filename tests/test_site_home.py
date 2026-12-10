@@ -17,10 +17,12 @@ Built from a synthetic .cache/index.sqlite, as tests/test_site.py does.
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -61,9 +63,11 @@ class _Home(base._Base):
             encoding='utf-8')
 
     def _article(self, sid, title, text, *, date='1883-12-20', source_type='newspaper',
-                 people=(), restricted=0, role='transcript', paper='Fairview Champion'):
+                 people=(), restricted=0, role='transcript', paper='Fairview Champion',
+                 scan=True):
         """A newspaper source with its transcription on disk, printed in
-        `paper` (its `newspaper:`) and kept in a family scrapbook."""
+        `paper` (its `newspaper:`) and kept in a family scrapbook; with
+        `scan`, the clipping's picture too, which a featured article needs."""
         self._seed_source(sid, title, source_type=source_type, restricted=restricted,
                           people=people,
                           frontmatter=(f'---\nid: {sid}\ntitle: "{title}"\n'
@@ -79,6 +83,16 @@ class _Home(base._Base):
             path.write_bytes(text.encode('utf-8'))
             self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                               (sid, rel, role))
+        if scan and site._PIL_AVAILABLE:
+            from PIL import Image
+            rel = f'documents/newspaper/{sid}.jpg'
+            img = self.archive_root / rel
+            img.parent.mkdir(parents=True, exist_ok=True)
+            Image.new('RGB', (300, 400), (230, 220, 200)).save(img)
+            old = time.time() - 3600       # settled: a file still being edited is never shown
+            os.utime(img, (old, old))
+            self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                              (sid, rel, 'clipping'))
 
     def _place(self, lid, name):
         self.conn.execute('INSERT INTO places(id, name) VALUES (?,?)', (lid, name))
@@ -107,6 +121,13 @@ class _Home(base._Base):
     def home(self) -> str:
         return self._read('index.html')
 
+    def card(self) -> str:
+        """The featured article's card, or '' when there is none. Its
+        title may also be among the newest newspaper stories further down
+        the page, which is not featuring it."""
+        m = re.search(r'<section class="featured-article".*?</section>', self.home(), re.S)
+        return m.group(0) if m else ''
+
     def featured_data(self) -> list | None:
         m = re.search(r'<script type="application/json" id="fha-featured-data">(.*?)</script>',
                       self.home(), re.S)
@@ -129,18 +150,32 @@ class FeaturedArticleTests(_Home):
         self.assertIn('Hunters return', home)
         self.assertIn('sources/s-1111111111.html', home)
         self.assertIn('220 words', home)
-        self.assertIn('Read the article', home)
+        self.assertIn('>Read it</a>', home)
+        # The clipping's small picture is the card's picture (T2).
+        card = re.search(r'<section class="featured-article".*?</section>', home, re.S).group(0)
+        self.assertRegex(card, r'<img src="media/thumbs/[^"]+" alt="" data-f="thumb"')
+        self.assertIn('Thomas Hartley', card)
         self.assertIn('Fairview Champion', home)
         self.assertIn('20 December 1883', home)
         # The opening lines, not the whole article.
         self.assertIn('The hunting party came home', home)
         self.assertNotIn(LONG_TEXT, home)
 
+    def test_an_article_with_no_scan_is_never_featured(self):
+        # The card shows the clipping itself, so a typed-up article with no
+        # picture of the page waits until one is added.
+        self._article('s-1111111111', 'No picture', LONG_TEXT, scan=False)
+        self._article('s-2222222222', 'With its clipping', LONG_TEXT, date='1890')
+        self._run()
+        self.assertNotIn('No picture', self.card())
+        self.assertIn('With its clipping', self.card())
+        self.assertIsNone(self.featured_data())
+
     def test_a_short_notice_is_never_featured(self):
         self._article('s-1111111111', 'Marriage notice', SHORT_TEXT, people=(THOMAS,))
         self._run()
-        self.assertNotIn('From the newspapers', self.home())
-        self.assertNotIn('Marriage notice', self.home())
+        self.assertNotIn('From the newspapers', self.card())
+        self.assertNotIn('Marriage notice', self.card())
 
     def test_the_bar_is_the_setting_and_defaults_to_150_words(self):
         self._article('s-1111111111', 'Just under', _words(149))
@@ -148,7 +183,7 @@ class FeaturedArticleTests(_Home):
         self._run()
         home = self.home()
         self.assertIn('Just at', home)
-        self.assertNotIn('Just under', home)
+        self.assertNotIn('Just under', self.card())
         self._config('  featured_article_min_words: 100\n')
         self._run()
         self.assertIn('Just under', self.home())
@@ -162,7 +197,7 @@ class FeaturedArticleTests(_Home):
                 res = self._run()
                 self.assertTrue(any('featured_article_min_words' in m and '150' in m
                                     for m in res['messages']), res['messages'])
-                self.assertNotIn('Just under', self.home())
+                self.assertNotIn('Just under', self.card())
 
     def test_whole_number_spellings_are_accepted(self):
         self._article('s-1111111111', 'Short piece', _words(120))
@@ -176,21 +211,21 @@ class FeaturedArticleTests(_Home):
     def test_only_newspapers_qualify(self):
         self._article('s-1111111111', 'A long letter', LONG_TEXT, source_type='letter')
         self._run()
-        self.assertNotIn('A long letter', self.home())
+        self.assertNotIn('A long letter', self.card())
 
     def test_a_scan_with_no_transcript_has_no_word_count(self):
         self._article('s-1111111111', 'Scan only', None)
         self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                           ('s-1111111111', 'documents/newspaper/scan.jpg', 'front'))
         self._run()
-        self.assertNotIn('Scan only', self.home())
+        self.assertNotIn('Scan only', self.card())
 
     def test_an_unchecked_ai_reading_does_not_count(self):
         text = (_words(40) + '\n<!-- AI-DRAFT 2026-12-01 claude -->\n' + _words(300)
                 + '\n<!-- /AI-DRAFT -->\n')
         self._article('s-1111111111', 'Mostly unchecked', text)
         self._run()
-        self.assertNotIn('Mostly unchecked', self.home())
+        self.assertNotIn('Mostly unchecked', self.card())
 
     def test_oldest_article_is_the_one_in_the_page_and_builds_match(self):
         self._article('s-2222222222', 'Later article', LONG_TEXT, date='1890-01-01')
@@ -210,7 +245,7 @@ class FeaturedArticleTests(_Home):
         self._run()
         self.assertIn('Only article', self.home())
         self.assertIsNone(self.featured_data())
-        self.assertNotIn('Show another', self.home())
+        self.assertNotIn('Show another', self.card())
 
 
 class FeaturedArticlePrivacyTests(_Home):
@@ -393,12 +428,15 @@ class FamilyLineTests(_Home):
         self._config()
         self._run()
         home = self.home()
-        section = re.search(r'<ul class="family-lines">.*?</ul>', home, re.S).group(0)
+        section = re.search(r'<ul class="pcards home-lines".*?</ul>', home, re.S).group(0)
         self.assertLess(section.index('Hartley'), section.index('Cole'))
         self.assertIn('Easton → Fairview', section)
         self.assertIn('from 1810', section)
         self.assertIn('surnames/hartley.html', section)
         self.assertIn('2 people', section)
+        # No one in the line has a portrait or a photo: the card shows a
+        # drawing chosen by the name, as a story with no photo does.
+        self.assertIn(f'assets/placeholders/{site.story_standin("Hartley")}.svg', section)
 
     def test_a_name_only_living_people_carry_is_not_a_line(self):
         self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
@@ -458,7 +496,8 @@ class WaysInTests(_Home):
 
     def test_search_examples_are_names_on_the_page(self):
         self._run()
-        self.assertIn('Try: <a href="search.html?q=Hartley">Hartley</a>', self.home())
+        self.assertIn('<span>Try:</span> <a class="pill" href="search.html?q=Hartley">Hartley</a>',
+                      self.home())
         self._config('  search: false\n')
         self._run()
         self.assertNotIn('Try:', self.home())
@@ -469,7 +508,9 @@ class WaysInTests(_Home):
         home = self.home()
         self.assertNotIn('id="pedigree"', home)
         self.assertNotIn('pedigree-home-wrap', home)
-        self.assertIn('href="charts.html"', home)
+        # By chart: four buttons, each opening the Charts page on its chart.
+        for kind in ('pedigree', 'fan', 'descendants'):
+            self.assertIn(f'href="charts.html#type={kind}"', home)
         charts = self._read('charts.html')
         self.assertIn('id="pedigree"', charts)
         self.assertIn('Thomas Hartley', charts)
@@ -482,7 +523,7 @@ class WaysInTests(_Home):
         res = self._run()
         charts = self._read('charts.html')
         self.assertNotIn('id="pedigree"', charts)
-        self.assertIn('href="charts.html"', self.home())
+        self.assertIn('href="charts.html#type=pedigree"', self.home())
         dry = self._run(dry_run=True)
         self.assertEqual(dry['pages'], res['pages'])
 
@@ -572,6 +613,368 @@ class OldHomeTextTests(_Home):
         self.assertEqual(findings, [])
 
 
+class HomeAuditTests(_Home):
+    """The audit of the home page (site human review, 9 Dec): one title, one
+    use of each portrait, the owner's words near the top, nothing empty."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._parent(THOMAS, CALEB)
+        self._born(THOMAS, 1840)
+        self._born(CALEB, 1810)
+
+    def test_recently_added_shows_no_month_unless_whats_new_is_on(self):
+        self.conn.execute("UPDATE claims SET reviewed = '2026-04-02'")
+        self._config()
+        self._run()
+        recent = re.search(r'<ul class="home-recent">.*?</ul>', self.home(), re.S)
+        self.assertIsNotNone(recent, 'Recently added shows by default')
+        self.assertNotIn('April 2026', recent.group(0))
+        # Each line carries its kind's drawing, drawn in the page itself.
+        self.assertIn('<svg class="icon', recent.group(0))
+        self.assertNotIn('<img', recent.group(0))
+        self._config('  whats_new: true\n')
+        self._run()
+        recent = re.search(r'<ul class="home-recent">.*?</ul>', self.home(), re.S).group(0)
+        self.assertIn('April 2026', recent)
+
+    def test_the_family_line_is_the_one_visible_title(self):
+        self._config('  archive_name: The Hartley Archive\n  hero:\n    title: The Hartley and Bradford families\n')
+        self._run()
+        home = self.home()
+        self.assertEqual(re.findall(r'<h1>(.*?)</h1>', home, re.S), ['The Hartley and Bradford families'])
+        self.assertEqual(home.count('The Hartley Archive</a>'), 1)    # the masthead keeps the name
+
+    def test_without_a_family_line_the_masthead_name_steps_aside_on_home(self):
+        self._config('  archive_name: The Hartley Archive\n')
+        self._run()
+        home = self.home()
+        self.assertEqual(re.findall(r'<h1>(.*?)</h1>', home, re.S), ['The Hartley Archive'])
+        header = re.search(r'<header class="site-header">.*?</header>', home, re.S).group(0)
+        self.assertNotIn('The Hartley Archive', header)
+        people = re.search(r'<header class="site-header">.*?</header>', self._read('people.html'), re.S)
+        self.assertIn('The Hartley Archive', people.group(0))
+
+    def test_a_portrait_is_shown_once(self):
+        from unittest import mock
+        files = {THOMAS: Path('thomas.jpg'), CALEB: Path('caleb.jpg')}
+        with mock.patch.object(site._SiteBuilder, '_profile_photo_file',
+                               lambda self, pid: files.get(pid)), \
+             mock.patch.object(site._SiteBuilder, '_profile_photo_href',
+                               lambda self, pid, page_dir: f'media/{pid}.jpg' if pid in files else None):
+            self._config(f'  featured_person: {CALEB}\n')
+            self._run()
+        home = self.home()
+        self.assertEqual(home.count(f'media/{CALEB}.jpg'), 1)
+        lines = re.search(r'<ul class="pcards home-lines".*?</ul>', home, re.S).group(0)
+        self.assertIn(f'media/{THOMAS}.jpg', lines)   # the next oldest face in the line
+
+    def test_a_line_with_no_picture_gets_a_drawing_chosen_by_its_name(self):
+        self._config()
+        self._run()
+        lines = re.search(r'<ul class="pcards home-lines".*?</ul>', self.home(), re.S).group(0)
+        self.assertIn(f'assets/placeholders/{site.story_standin("Hartley")}.svg', lines)
+        self.assertNotIn('page-family.svg', lines)
+
+    def test_no_places_means_no_by_place(self):
+        self._config()
+        self._run()
+        self.assertNotIn('By place', self.home())
+        self.assertNotIn('All 0 places', self.home())
+
+    def test_the_owners_words_sit_under_the_welcome(self):
+        (self.archive_root / 'notes').mkdir(parents=True, exist_ok=True)
+        (self.archive_root / 'notes' / 'home.md').write_text('Welcome, cousins.\n', encoding='utf-8')
+        self._config()
+        self._run()
+        home = self.home()
+        self.assertLess(home.index('Welcome, cousins.'), home.index('Start with a family line'))
+        self.assertLess(home.index('<h1>'), home.index('Welcome, cousins.'))
+
+
+class HomeTopTests(_Home):
+    """The top of the home page as one piece (owner, 9 Dec): no drawing
+    over the title, the banner photo as the top of the white sheet itself,
+    and the featured ancestor's picture in its own shape."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._born(THOMAS, 1840)
+
+    def _hero_config(self, hero_yaml: str, size=(1600, 900)) -> None:
+        from PIL import Image
+        img = self.archive_root / 'photos' / 'reunion.jpg'
+        img.parent.mkdir(parents=True, exist_ok=True)
+        Image.new('RGB', size, (120, 90, 60)).save(img)
+        (self.archive_root / 'fha.yaml').write_text(
+            f'roots:\n  photos: photos\nroot_person: {THOMAS}\nsite:\n  home_person: {THOMAS}\n'
+            f'  hero:\n{hero_yaml}', encoding='utf-8')
+
+    def test_no_drawing_hangs_over_the_title(self):
+        self._config()
+        self._run()
+        self.assertNotIn('curtain', self.home())
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertNotIn('home-curtain', css)
+
+    def test_the_banner_photo_is_the_top_of_the_sheet(self):
+        self._hero_config('    image: reunion.jpg\n    focus: center 30%\n')
+        res = self._run()
+        self.assertEqual(res['status'], 'ok', res['messages'])
+        home = self.home()
+        self.assertNotIn('site-hero', home)
+        main = home.index('<main')
+        article = home.index('<article class="home', main)
+        hero = home.index('<figure class="home-hero"', main)
+        # The first thing on the sheet, before the welcome.
+        self.assertLess(article, hero)
+        self.assertEqual(home[article:hero].count('<'), 1)
+        self.assertLess(hero, home.index('<h1>'))
+        figure = re.search(r'<figure class="home-hero".*?</figure>', home, re.S).group(0)
+        self.assertIn('style="object-position: center 30%"', figure)
+        self.assertRegex(figure, r'<img src="media/hero/[^"]+" width="1200" height="675"')
+
+    def test_the_sheet_does_not_ride_over_a_band(self):
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertNotIn('sheet-overlap', css)
+        self.assertNotIn('.site-hero', css)
+        hero = re.search(r'\n\.home-hero \{([^}]*)\}', css).group(1)
+        # Edge to edge: out through the sheet's own padding, no further.
+        self.assertIn('calc(-1 * var(--sheet-pad-x))', hero)
+        self.assertIn('calc(-1 * var(--sheet-pad-top))', hero)
+        img = re.search(r'\n\.home-hero img \{([^}]*)\}', css).group(1)
+        self.assertIn('max-height: min(30vh, 20rem)', img)
+        self.assertIn('min-height: 9rem', img)
+        self.assertIn('object-fit: cover', img)
+        main = re.search(r'\nmain \{([^}]*padding[^}]*)\}', css).group(1)
+        self.assertIn('var(--sheet-pad-top) var(--sheet-pad-x)', main)
+
+    def test_no_banner_photo_means_the_sheet_starts_with_the_welcome(self):
+        self._config('  hero:\n    title: The Hartley family\n')
+        self._run()
+        home = self.home()
+        self.assertNotIn('home-hero', home)
+        self.assertNotIn('site-hero', home)
+
+    def test_an_upright_banner_shows_whole_and_the_build_says_so(self):
+        # Round 3 audit: a portrait as the banner showed as a thin strip of
+        # forehead on a computer. It now shows whole, centred, and the
+        # build suggests a photo wider than tall.
+        self._hero_config('    image: reunion.jpg\n', size=(720, 1280))
+        res = self._run()
+        figure = re.search(r'<figure class="home-hero[^"]*"', self.home()).group(0)
+        self.assertEqual(figure, '<figure class="home-hero is-upright"')
+        self.assertEqual(sum('taller than wide' in m for m in res['messages']), 1, res['messages'])
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        rule = re.search(r'\.home-hero\.is-upright img \{([^}]*)\}', css).group(1)
+        self.assertIn('width: auto', rule)
+        self.assertIn('margin: 0 auto', rule)
+        # A photo wider than tall is not marked and draws no line.
+        self._hero_config('    image: reunion.jpg\n')
+        res = self._run()
+        self.assertIn('<figure class="home-hero"', self.home())
+        self.assertFalse(any('taller than wide' in m for m in res['messages']))
+
+    def test_an_upright_banner_has_a_known_height(self):
+        # Round 4 audit: with only a width the page jumped as the photo
+        # arrived. A set height keeps the words where they are.
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        rule = re.search(r'\.home-hero\.is-upright img \{([^}]*)\}', css).group(1)
+        self.assertRegex(rule, r'(?<![-\w])height: min\(30vh, 20rem\)')
+
+    def test_a_small_portrait_column_uses_a_smaller_name(self):
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        rule = re.search(r'\.home-top\.portrait-small \.home-ancestor-name \{([^}]*)\}', css).group(1)
+        self.assertIn('font-size: var(--text-lg)', rule)
+
+    def test_a_focus_that_is_not_a_position_is_left_out_with_a_warning(self):
+        self._hero_config('    image: reunion.jpg\n    focus: "red; background: url(x)"\n')
+        res = self._run()
+        self.assertNotIn('object-position', re.search(r'<figure class="home-hero".*?</figure>',
+                                                      self.home(), re.S).group(0))
+        self.assertTrue(any('site.hero.focus' in m for m in res['messages']), res['messages'])
+
+    def _featured_with(self, size):
+        from unittest import mock
+        from PIL import Image
+        pic = self.archive_root / 'portrait.jpg'
+        Image.new('RGB', size, (90, 90, 90)).save(pic)
+        with mock.patch.object(site._SiteBuilder, '_profile_photo_file',
+                               lambda self, pid: pic if pid == THOMAS else None), \
+             mock.patch.object(site._SiteBuilder, '_profile_photo_href',
+                               lambda self, pid, page_dir: 'media/t.jpg' if pid == THOMAS else None):
+            self._run()
+        return re.search(r'<img class="home-ancestor-photo"[^>]*>', self.home()).group(0)
+
+    def test_the_featured_picture_keeps_its_own_shape(self):
+        self._config()
+        for what, size in (('portrait', (300, 450)), ('square', (400, 400)),
+                           ('landscape', (450, 300))):
+            with self.subTest(what):
+                img = self._featured_with(size)
+                self.assertIn(f'width="{size[0]}" height="{size[1]}"', img)
+                self.assertNotIn('aspect-ratio', img)
+
+    def test_a_very_tall_or_wide_picture_is_cut_to_the_limit(self):
+        self._config()
+        img = self._featured_with((200, 500))
+        self.assertIn('width="200" height="500"', img)
+        self.assertIn('aspect-ratio: 2 / 3', img)
+        img = self._featured_with((600, 200))
+        self.assertIn('aspect-ratio: 3 / 2', img)
+
+    def test_the_owner_sets_the_featured_picture_size(self):
+        for setting, want in (('', 'medium'), ('    portrait_size: large\n', 'large'),
+                              ('    portrait_size: small\n', 'small')):
+            with self.subTest(want):
+                self._config('  hero:\n    title: The Hartleys\n' + setting)
+                self._run()
+                self.assertIn(f'<div class="home-top is-short portrait-{want}">', self.home())
+        self._config('  hero:\n    portrait_size: huge\n')
+        res = self._run()
+        self.assertIn('<div class="home-top is-short portrait-medium">', self.home())
+        self.assertTrue(any('portrait_size' in m for m in res['messages']), res['messages'])
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        for size, rem in (('small', '11rem'), ('medium', '15rem'), ('large', '19rem')):
+            self.assertRegex(css, r'\.home-top\.portrait-' + size + r' \{[^}]*--portrait-w: ' + rem)
+
+
+class HomeTopBalanceTests(_Home):
+    """Owner review of the 1440 shot (9 Dec): no white hole under the search
+    box. His home text sits in the welcome column beside the featured
+    ancestor; with little or none, the ancestor's picture is held lower."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._born(THOMAS, 1840)
+
+    def _home_md(self, text: str) -> None:
+        (self.archive_root / 'notes').mkdir(parents=True, exist_ok=True)
+        (self.archive_root / 'notes' / 'home.md').write_text(text, encoding='utf-8')
+
+    def welcome(self) -> str:
+        home = self.home()
+        start = home.index('<div class="home-welcome">')
+        return home[start:home.index('<div class="home-ancestor">', start)]
+
+    def test_the_owners_words_sit_in_the_welcome_column(self):
+        self._home_md('Welcome, cousins.\n')
+        self._config()
+        self._run()
+        welcome = self.welcome()
+        self.assertIn('Welcome, cousins.', welcome)
+        self.assertLess(welcome.index('home-search'), welcome.index('Welcome, cousins.'))
+
+    def test_a_short_welcome_holds_the_picture_lower(self):
+        self._home_md('Welcome, cousins.\n')
+        self._config()
+        self._run()
+        self.assertIn('<div class="home-top is-short portrait-medium">', self.home())
+        self._home_md(' '.join(['The family farmed the bottom land for three generations.'] * 8) + '\n')
+        self._run()
+        self.assertIn('<div class="home-top portrait-medium">', self.home())
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        rule = re.search(r'\.home-top\.is-short \.home-ancestor-photo \{([^}]*)\}', css).group(1)
+        # A known height, so nothing moves when the picture arrives, scaled
+        # with the owner's size; the width follows the picture's shape.
+        self.assertRegex(rule, r'(?<![-\w])height: min\(var\(--short-h\)')
+        self.assertNotIn('max-height', rule)
+        self.assertIn('width: auto', rule)
+        for size, rem in (('small', '12rem'), ('medium', '15rem'), ('large', '18rem')):
+            self.assertRegex(css, r'\.home-top\.portrait-' + size + r' \{[^}]*--short-h: ' + rem)
+        # Beside a short welcome the column narrows to the picture's drawn
+        # width (never under 11rem), so large is never smaller than small
+        # and no empty space sits beside it.
+        cols = re.search(r'\.home-top\.is-short \{([^}]*)\}', css).group(1)
+        self.assertIn('calc(var(--short-h) * var(--portrait-ratio, 0.8))', cols)
+        self.assertIn('max(11rem,', cols)
+
+    def test_a_short_row_knows_the_pictures_shape(self):
+        from unittest import mock
+        from PIL import Image
+        pic = self.archive_root / 'portrait.jpg'
+        Image.new('RGB', (300, 450), (90, 90, 90)).save(pic)
+        self._config('  hero:\n    portrait_size: large\n')
+        with mock.patch.object(site._SiteBuilder, '_profile_photo_file',
+                               lambda self, pid: pic if pid == THOMAS else None), \
+             mock.patch.object(site._SiteBuilder, '_profile_photo_href',
+                               lambda self, pid, page_dir: 'media/t.jpg' if pid == THOMAS else None):
+            self._run()
+        self.assertIn('<div class="home-top is-short portrait-large" style="--portrait-ratio: 0.667">',
+                      self.home())
+
+
+class HomeDeltaTests(_Home):
+    """The delta audit (9 Dec): four family cards with no picture differ,
+    the name boxes show their words, four periods fit a phone, no blank
+    under the story card, and a photo in the owner's words stays modest."""
+
+    CSS = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+
+    def test_a_stand_in_steps_on_past_the_ones_taken(self):
+        first = site.story_standin('Hartley')
+        second = site.story_standin('Hartley', {first})
+        third = site.story_standin('Hartley', {first, second})
+        self.assertEqual(len({first, second, third}), 3)
+        # Once every drawing is in use, the name's own comes back.
+        self.assertEqual(site.story_standin('Hartley', set(site._STORY_STANDINS)), first)
+
+    def test_family_cards_without_pictures_get_different_drawings(self):
+        for n, surname in enumerate(('Hartley', 'Bradford', 'Cole')):
+            pid = f'p-{"abc"[n] * 10}'
+            self._seed_person(pid, f'Ann {surname}', surname=surname)
+            self._born(pid, 1850 + n)
+        self._config(root='p-aaaaaaaaaa')
+        self._run()
+        lines = re.search(r'<ul class="pcards home-lines".*?</ul>', self.home(), re.S).group(0)
+        drawn = re.findall(r'assets/placeholders/(story-[a-z]+)\.svg', lines)
+        self.assertEqual(len(drawn), 3)
+        self.assertEqual(len(set(drawn)), 3, drawn)
+
+    def test_the_name_boxes_say_short_words_and_take_the_width(self):
+        template = (ROOT / 'tools' / 'templates' / 'index.html').read_text(encoding='utf-8')
+        self.assertIn("'A name'", template)
+        self.assertIn("'Another name'", template)
+        self.assertRegex(self.CSS, r'\.home-family-pick \.ctl-picker \{ flex: 1 1 100%;')
+
+    def test_four_periods_share_a_line_on_a_phone(self):
+        self.assertRegex(self.CSS, r'@media \(max-width: 40rem\) \{ \.home-way-time \.period-bar li '
+                                   r'\{ min-width: calc\(25% - 1px\); \} \}')
+
+    def test_the_newspaper_stories_sit_under_the_story_card(self):
+        rule = re.search(r'\n\.home-stories \{([^}]*)\}', self.CSS).group(1)
+        self.assertIn('grid-template-columns: minmax(0, 1fr);', rule)
+
+    def test_a_photo_in_the_owners_words_stands_beside_them(self):
+        rule = re.search(r'\n\.home-intro figure\.embed \{([^}]*)\}', self.CSS).group(1)
+        self.assertIn('float: right', rule)
+        self.assertIn('width: min(50%, 22rem)', rule)
+        home_md = (ROOT / 'example-archive' / 'notes' / 'home.md').read_text(encoding='utf-8')
+        self.assertNotIn('above', home_md)
+        self.assertFalse(home_md.lstrip().startswith('#'))
+
+
+class FeaturedOpeningTests(_Home):
+    def test_a_first_line_in_capitals_or_the_title_is_skipped(self):
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._config()
+        for n, first in enumerate(('HOME FROM THE MARSH CREEK.', 'Hunters return')):
+            with self.subTest(first):
+                sid = f's-11111111{n}1'
+                self._article(sid, 'Hunters return', f'{first}\n{LONG_TEXT}', date=f'188{n}')
+                self._run()
+                data = {a['title'] + a['date']: a for a in (self.featured_data() or [])}
+                opening = re.search(r'<p class="featured-opening" data-f="opening">(.*?)</p>',
+                                    self.home(), re.S).group(1)
+                if data:
+                    opening = data[f'Hunters return188{n}']['opening']
+                self.assertTrue(opening.startswith('The hunting party'), opening)
+
+
 @unittest.skipUnless(HAS_NODE, 'node is not installed')
 class HomeScriptTests(unittest.TestCase):
     """vendor/fha-home.js: a random pick, and "Show another" never repeats."""
@@ -598,6 +1001,14 @@ class HomeScriptTests(unittest.TestCase):
     def test_words_reads_as_the_page_does(self):
         out = self._run('console.log(JSON.stringify([H.words(1), H.words(1820)]));')
         self.assertEqual(out, ['1 word', '1,820 words'])
+
+
+    def test_the_pickers_say_why_they_cannot_help(self):
+        out = self._run('console.log(JSON.stringify(['
+                        ' H.familyNote("p-1", "p-1", false, false),'
+                        ' H.familyNote("p-1", "", true, false),'
+                        ' H.familyNote("p-1", "p-2", false, false)]));')
+        self.assertEqual(out, ['Pick two different people', 'No one by that name', ''])
 
 
 if __name__ == '__main__':
