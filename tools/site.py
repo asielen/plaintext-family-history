@@ -6072,6 +6072,21 @@ def _rel_href(target: Path, page_dir: Path) -> str:
         return target.resolve().as_uri()
 
 
+def _rebase_href(href: str, from_dir: Path, to_dir: Path) -> str:
+    """A relative link written from `from_dir`, rewritten to work from
+    `to_dir`. A photo's facts are written from photos/, so a page at the
+    site's root (the Photos page) needs `media/...` where a gallery needs
+    `../media/...`; without this its pictures open broken. An absolute
+    address (a `file://` preview link) is left as it is."""
+    if not href or '://' in href or href.startswith(('/', '#')):
+        return href
+    frag = ''
+    if '#' in href:
+        href, _, frag = href.partition('#')
+        frag = '#' + frag
+    return _rel_href(Path(os.path.normpath(from_dir / href)), to_dir) + frag
+
+
 def _role_note(role: str | None, copy: str | None, date_edtf: str | None = None,
                shared: bool = False) -> str | None:
     """Plain-language annotation for one source-page file entry: its `files:`
@@ -7686,11 +7701,11 @@ def _source_type_label(source_type) -> str:
 #
 # Small ready-drawn pictures that ship with the tools: a framed charm for each
 # kind of page (page-*.svg), a paper tag for each kind of record (record-*.svg),
-# a mark for a life's events (mark-*.svg), five rules and a curtain. They are
+# a mark for a life's events (mark-*.svg), five rules. They are
 # decoration: each sits beside words that say the same thing, carries no text
 # and is hidden from screen readers. A page links the file as an image, and the
 # builder copies into the site only the ones its pages show (`_symbol_href`).
-# The rules and the curtain ship for later use: the one divider the site draws
+# The rules ship for later use: the one divider the site draws
 # is in a transcript, which is evidence and keeps a plain line, and the home
 # page opens with its banner photo and title, with nothing hung over them.
 
@@ -8285,17 +8300,20 @@ def _decade_headings(counts: dict[int, int], small: int = _GALLERY_SMALL_DECADE)
     """Each decade's heading in a gallery, decided once at build time so
     it is the same at every width, on paper and with script off: "1880s",
     or "1860s and 1870s" for a decade with fewer than `small` photos and
-    the neighbour it shares with (the next decade, else the one before,
-    whichever is not already sharing). Never more than two decades under
-    one heading."""
+    the decade right beside it (the next, else the one before, whichever
+    is not already sharing). Only decades ten years apart share: "1880s
+    and 1930s" would hide fifty years. Never more than two decades under
+    one heading. vendor/fha-gallery.js works the same rule out again over
+    the photos a reader's choices leave, so a heading never names a
+    decade that has been filtered out."""
     order = sorted(counts)
     mate: dict[int, int] = {}
-    for i, d in enumerate(order):
+    for d in order:
         if d in mate or counts[d] >= small:
             continue
-        for j in (i + 1, i - 1):
-            if 0 <= j < len(order) and order[j] not in mate:
-                mate[d], mate[order[j]] = order[j], d
+        for other in (d + 10, d - 10):
+            if other in counts and other not in mate:
+                mate[d], mate[other] = other, d
                 break
     out = {}
     for d in order:
@@ -20142,8 +20160,7 @@ class _SiteBuilder:
                 album_counts[a] = album_counts.get(a, 0) + 1
         albums = sorted(album_counts, key=str.casefold)
         self._write_data_js(f'gallery-{gid}.js', 'FHA_GALLERY',
-                            {'v': 2, 'items': items, 'places': places,
-                             'heads': {str(d): h for d, h in heads.items()}},
+                            {'v': 2, 'items': items, 'places': places},
                             'the gallery cannot filter or show more than its first photos')
         lede = f'{n:,} photo{"" if n == 1 else "s"}'
         if files > n:
@@ -20278,6 +20295,9 @@ class _SiteBuilder:
                 n = len(g['keys'])
                 albums = {a for k in g['keys'] for a in groups_albums.get(k, ())}
                 years = sorted(int(y) for y in (self._group_year(k) for k in g['keys']) if y)
+                # The kind leads the line under the picture (photos.html writes
+                # it, `.pcard-kind`, hidden under its own heading): a badge
+                # over a cover would sit on whatever face the cover shows.
                 bits = [f'{n:,} photo{"" if n == 1 else "s"}']
                 if years:
                     bits.append(str(years[0]) if years[0] == years[-1] else f'{years[0]} to {years[-1]}')
@@ -20890,11 +20910,14 @@ class _SiteBuilder:
         href = _rel_href(self.photos_dir / photo_page_name(key), page_dir)
         if gallery and gallery in self._galleries():
             href += f'#in={gallery}'
-        item = {'h': href, 'w': facts['versions'][0]['href'], 'c': facts['title']}
+        # The facts' links are written from photos/ (`_photo_facts_now`).
+        def here(h: str) -> str:
+            return _rebase_href(h, self.photos_dir, page_dir)
+        item = {'h': href, 'w': here(facts['versions'][0]['href']), 'c': facts['title']}
         if facts['date_text']:
             item['d'] = facts['date_text']
         if len(facts['versions']) > 1:
-            item['v'] = [[v['label'], v['href']] for v in facts['versions']]
+            item['v'] = [[v['label'], here(v['href'])] for v in facts['versions']]
         people = []
         for p in facts['people']:
             pid = p['face']

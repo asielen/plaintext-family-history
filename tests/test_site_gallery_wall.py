@@ -112,6 +112,9 @@ class TileShapeTests(unittest.TestCase):
         self.assertEqual(site_mod._decade_headings({1900: 40, 1910: 7}), {1900: '1900s', 1910: '1910s'})
         self.assertEqual(site_mod._decade_headings({1900: 1}), {1900: '1900s'})
 
+    def test_only_neighbouring_decades_share_a_heading(self):
+        self.assertEqual(site_mod._decade_headings({1880: 2, 1930: 2}), {1880: '1880s', 1930: '1930s'})
+
     def test_a_photos_year_reads_a_decade_too(self):
         self.assertEqual(site_mod._photo_year('1901~'), '1901')
         self.assertEqual(site_mod._photo_year('[1880..1889]'), '1880')
@@ -123,11 +126,12 @@ class TileShapeTests(unittest.TestCase):
 class WallScriptTests(unittest.TestCase):
     """The browser's layout of the wall, and the order it hands on."""
 
-    def test_the_script_uses_the_builds_headings(self):
-        # The page's headings and the script's are the same ones; choosing
-        # a decade shows it under its own name.
-        got = _node('const cfg = g.galleryConfig({"1860": "1860s and 1870s", "1870": "1860s and 1870s"});'
-                    'const all = cfg.group("old", {}), one = cfg.group("old", {decade: "1870"});'
+    def test_the_script_works_headings_out_over_the_photos_left(self):
+        # The page's headings and the script's follow one rule; choosing a
+        # decade shows it under its own name.
+        got = _node('const cfg = g.galleryConfig();'
+                    'const list = [{d: 1860}, {d: 1870}];'
+                    'const all = cfg.group("old", {}, list), one = cfg.group("old", {decade: "1870"}, list);'
                     'return [all({d: 1870}), one({d: 1870}), all({})];')
         self.assertEqual(got, ['1860s and 1870s', '1870s', 'No date yet'])
 
@@ -317,7 +321,7 @@ class GalleryWallBuildTests(tg._Galleries):
         self.assertNotIn(' hidden', bar)
         self.assertIn(' inert', bar)
         head = html[:html.index('</head>')]
-        self.assertRegex(head, r'<noscript><style>\.fbar\[data-reserve\] \{ display: none; \}</style></noscript>')
+        self.assertRegex(head, r'<noscript><style>\.fbar\[data-reserve\] \{ display: none; \}[^<]*</style></noscript>')
 
     def test_a_tile_with_a_back_and_versions_says_so(self):
         family = next(t for t in self.tiles(THOMAS) if site_mod.photo_page_name('g-family') in t)
@@ -361,7 +365,9 @@ class GalleryWallBuildTests(tg._Galleries):
         srcs = re.findall(r'<img src="([^"]+)"', card)
         firsts = [i['t'].replace('../', '') for i in tg._data(self.out, THOMAS)[:3]]
         self.assertEqual(srcs, firsts)
-        self.assertIn('<span class="pcard-badge-words">Person</span>', card)
+        # Its kind leads the line under the cover; nothing sits over the picture.
+        self.assertRegex(card, r'<span class="pcard-sub"><span class="pcard-kind">Person · </span>')
+        self.assertNotIn('pcard-badge', card)
         # The "From the latest years" strip opens each photo through All photos.
         self.assertIn(f'#in={site_mod._ALL_PHOTOS_GALLERY}"', html)
 
