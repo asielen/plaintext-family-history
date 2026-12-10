@@ -312,6 +312,10 @@ class RoundTwoTests(_Lists):
         self.assertRegex(rules, r'main \.prow-face img[^{]*\{[^}]*width:\s*100% !important')
         self.assertRegex(rules, r'main \.prow-face img[^{]*\{[^}]*height:\s*100% !important')
         self.assertRegex(rules, r'main \.prow-face img[^{]*\{[^}]*max-height:\s*none !important')
+        # Every other round face on a main page keeps its box on paper too:
+        # the who chart's and the suggestion list's (search and map picker).
+        self.assertRegex(rules, r'main \.prow-face img, main \.who-face img')
+        self.assertRegex(rules, r'main img\.combo-face\s*\{[^}]*height:\s*1\.75rem !important')
         self.assertRegex(rules, r'\[aria-pressed="true"\][^{]*\{[^}]*(border|font-weight)')
 
     def test_s2_the_script_puts_every_row_on_paper(self):

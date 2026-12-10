@@ -438,10 +438,11 @@
 
   /* A text box that suggests as she types: the header search box, and the
    * person, place and record boxes on the index pages (vendor/fha-index.js).
-   * opts.options(query) gives [{text, detail, group, lead, kind}], `lead` a
-   * line above the group ("Did you mean Hartley?") and `kind` the search
-   * file's list it came from (people, places, ...), which draws its icon
-   * (KIND_ICONS); opts.choose(option) runs on
+   * opts.options(query) gives [{text, detail, group, lead, kind, face}],
+   * `lead` a line above the group ("Did you mean Hartley?"), `kind` the
+   * search file's list it came from (people, places, ...), which draws its
+   * icon (KIND_ICONS), and `face` a picture's address drawn small beside
+   * the words in place of the icon; opts.choose(option) runs on
    * Enter or a click. Up and Down move through the list; Enter
    * takes the highlighted one, or with none highlighted runs opts.enter()
    * (when given) or takes the first; Escape closes the list, and a second
@@ -503,7 +504,16 @@
         li.id = listId + '-' + i;
         li.setAttribute('role', 'option');
         li.setAttribute('aria-selected', 'false');
-        if (opt.kind && KIND_ICONS[opt.kind]) li.appendChild(kindIcon(KIND_ICONS[opt.kind]));
+        if (opt.face) {   // a face beside a name (the family map's person picker)
+          var face = el('img', 'combo-face');
+          face.setAttribute('src', opt.face);
+          face.setAttribute('alt', '');
+          face.setAttribute('width', '28');
+          face.setAttribute('height', '28');
+          li.appendChild(face);
+        } else if (opt.kind && KIND_ICONS[opt.kind]) {
+          li.appendChild(kindIcon(KIND_ICONS[opt.kind]));
+        }
         li.appendChild(el('span', 'combo-text', opt.text));
         if (opt.detail) li.appendChild(el('span', 'combo-detail', opt.detail));
         li.addEventListener('mousedown', function (ev) {
