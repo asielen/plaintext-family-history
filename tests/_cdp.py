@@ -25,11 +25,15 @@ class Cdp:
              f'--window-size={width},{height}', 'about:blank'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         port_file = Path(self.profile) / 'DevToolsActivePort'
-        for _ in range(200):
-            if port_file.exists() and port_file.read_text().strip():
+        port = None
+        for _ in range(300):
+            try:   # Chrome is still writing the file, or Windows has it locked a moment
+                port = int(port_file.read_text().split()[0])
                 break
-            time.sleep(0.1)
-        port = int(port_file.read_text().split()[0])
+            except (OSError, ValueError, IndexError):
+                time.sleep(0.1)
+        if port is None:
+            raise RuntimeError('Chrome did not open its debugging port')
         targets = json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json'))
         page = next(t for t in targets if t['type'] == 'page')
         host_path = page['webSocketDebuggerUrl'].split(f'127.0.0.1:{port}', 1)[1]
