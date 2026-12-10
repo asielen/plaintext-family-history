@@ -6,14 +6,14 @@
     {
       "path": ".agents/skills/README.md",
       "category": "operating",
-      "sha256": "6c6ae8ed5227522420f0b27e9a83717f50db69c5904c0b3f530cd4c87c3c1fdc",
+      "sha256": "d10fd0b1722bc48564632451ad493aad282319ccc0d4c8f672614d7b9a5598ac",
       "spec_version": "2.73",
       "src": ".claude/skills/README.md"
     },
     {
       "path": ".agents/skills/_STANDARD.md",
       "category": "operating",
-      "sha256": "1d1a9278ed3ac8b12443897a9c34d666ab7275cdced467cba717ba6355e3bcff",
+      "sha256": "956b2fae986d694706f2305d8be33c9c0e259ddefed54c4de59b3f1d52ff82b6",
       "spec_version": "2.73",
       "src": ".claude/skills/_STANDARD.md"
     },
@@ -137,6 +137,20 @@
       "src": ".claude/skills/share-and-export/SKILL.md"
     },
     {
+      "path": ".agents/skills/suggest-tags/GAP.md",
+      "category": "operating",
+      "sha256": "bb7e388296c7f50378bbd0997d7b8aedbc0d19abcc4e9d46b053acc394584020",
+      "spec_version": "2.73",
+      "src": ".claude/skills/suggest-tags/GAP.md"
+    },
+    {
+      "path": ".agents/skills/suggest-tags/SKILL.md",
+      "category": "operating",
+      "sha256": "34ce8fc2e1aa0dfe74666d986590a1aa07af40738bf04d45599ac0712137e32d",
+      "spec_version": "2.73",
+      "src": ".claude/skills/suggest-tags/SKILL.md"
+    },
+    {
       "path": ".agents/skills/today/SKILL.md",
       "category": "operating",
       "sha256": "ccdc9be03d004d0df9e1d8766c5f8aa03e1ece8db6aee02b7c87f1a3742d833b",
@@ -188,7 +202,7 @@
     {
       "path": ".agents/skills/write-biography/SKILL.md",
       "category": "operating",
-      "sha256": "1c5886a1f7e8309965fe4240d253d3f2734fbbb23cfb56d7ea09b97f3b3eb5d1",
+      "sha256": "b852569a6659aa1b56aba04b33fcd0ee957a08384752f69a4df1662d5fcfe18e",
       "spec_version": "2.73",
       "src": ".claude/skills/write-biography/SKILL.md"
     },
@@ -202,13 +216,13 @@
     {
       "path": ".claude/skills/README.md",
       "category": "operating",
-      "sha256": "6c6ae8ed5227522420f0b27e9a83717f50db69c5904c0b3f530cd4c87c3c1fdc",
+      "sha256": "d10fd0b1722bc48564632451ad493aad282319ccc0d4c8f672614d7b9a5598ac",
       "spec_version": "2.73"
     },
     {
       "path": ".claude/skills/_STANDARD.md",
       "category": "operating",
-      "sha256": "1d1a9278ed3ac8b12443897a9c34d666ab7275cdced467cba717ba6355e3bcff",
+      "sha256": "956b2fae986d694706f2305d8be33c9c0e259ddefed54c4de59b3f1d52ff82b6",
       "spec_version": "2.73"
     },
     {
@@ -314,6 +328,18 @@
       "spec_version": "2.73"
     },
     {
+      "path": ".claude/skills/suggest-tags/GAP.md",
+      "category": "operating",
+      "sha256": "bb7e388296c7f50378bbd0997d7b8aedbc0d19abcc4e9d46b053acc394584020",
+      "spec_version": "2.73"
+    },
+    {
+      "path": ".claude/skills/suggest-tags/SKILL.md",
+      "category": "operating",
+      "sha256": "34ce8fc2e1aa0dfe74666d986590a1aa07af40738bf04d45599ac0712137e32d",
+      "spec_version": "2.73"
+    },
+    {
       "path": ".claude/skills/today/SKILL.md",
       "category": "operating",
       "sha256": "ccdc9be03d004d0df9e1d8766c5f8aa03e1ece8db6aee02b7c87f1a3742d833b",
@@ -358,7 +384,7 @@
     {
       "path": ".claude/skills/write-biography/SKILL.md",
       "category": "operating",
-      "sha256": "1c5886a1f7e8309965fe4240d253d3f2734fbbb23cfb56d7ea09b97f3b3eb5d1",
+      "sha256": "b852569a6659aa1b56aba04b33fcd0ee957a08384752f69a4df1662d5fcfe18e",
       "spec_version": "2.73"
     },
     {
@@ -853,7 +879,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "e08064545acdf0678f61a992385635f402ec6b5164375e042306b02d0ac57d7f",
+      "sha256": "382222352429ba407e7f3dc194bc34e68e448148784b72eed7bc81b92bb3331b",
       "spec_version": "2.73",
       "src": "design/styles.css"
     },
@@ -1224,7 +1250,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "290de129a7cb926410ea8a880d91a163799119efb06256496dfc602b859e671a",
+      "sha256": "de44818fcb1390aeeef20bbc33165be372626ab13797ea0300e0e90a41b6af46",
       "spec_version": "2.73",
       "src": "docs/DESIGN.md"
     },
@@ -1812,7 +1838,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "9b58c618596b7eaf503df673ac1cc43a63e7a351e41cb6f7c2a0e104d3e778aa",
+      "sha256": "9bf03e6dfc79336dcea2a4b334ed08d8d4d9bdf2a7ce4d1d8014b6d79703b85d",
       "spec_version": "2.73",
       "src": "tools/site.py"
     },
@@ -2078,7 +2104,7 @@
     {
       "path": ".fha/tools/templates/photo-gallery.html",
       "category": "operating",
-      "sha256": "6c791e48da8b579dbc11e30ae6327e8a8b49a6423e681908f6b29c0286011d95",
+      "sha256": "c64510cc67b07e2eca121e80d1825d32353dcb1402a842c5218dad67d1e7d223",
       "spec_version": "2.73",
       "src": "tools/templates/photo-gallery.html"
     },
@@ -2092,7 +2118,7 @@
     {
       "path": ".fha/tools/templates/photos.html",
       "category": "operating",
-      "sha256": "bc5c227f692696524a608241b2304ae71358c4e0f3ff5b4673392921d38834f1",
+      "sha256": "1e692919d5ec56017bbe207279a43a0877d529aabd28a751c31badc1ca1bcb4c",
       "spec_version": "2.73",
       "src": "tools/templates/photos.html"
     },
@@ -2491,13 +2517,13 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "234e5c77caaabd4dac83af74df2e3428f53d9b25679cb77539eb8ebe59e164b6",
+      "sha256": "c92b2a254b6499f735f18a4806218629e961e7bb01b93c554133ae88da2b9712",
       "spec_version": "2.73"
     },
     {
       "path": "CLAUDE.md",
       "category": "operating",
-      "sha256": "76a0258b6ad72ffa8249d831678412221f32e8b6d68516d1878be1e23f145f3a",
+      "sha256": "95e591ec946fdec9df312d64b89ca4378ff66e28d3266f8fbc020be84fc546cc",
       "spec_version": "2.73"
     },
     {
@@ -2583,7 +2609,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "931833e623e017bda5cc8832e1fcd1439a6454c84ecddca8b96b710fb69db580",
+      "sha256": "252cbce683eed02907e7fcd464b269193e0c35c2d15f8a7fce29cb57afbbb7db",
       "spec_version": "2.73",
       "src": "TOOLING.md"
     },
