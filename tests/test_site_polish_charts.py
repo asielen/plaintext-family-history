@@ -342,6 +342,21 @@ class ChartScriptTests(unittest.TestCase):
             out(M.descendantRows(data, s).map(r => [r.kind, r.key, r.beside ? r.beside.key : null]));""")
         self.assertEqual(rows, [['person', 'af', 'am'], ['person', 'k', None]])
 
+    def test_a_co_parent_on_weak_proof_is_drawn_faded(self):
+        # The father's tie to the child is firm; the mother's rests on a
+        # family story. Her box and the couple's line are faded, and the key
+        # says what faded means.
+        got = node(CHARTS_JS, """
+            const data = {start: 'a', people: {
+              a: {n: 'Josiah', s: 'm'}, r: {n: 'Ruth', s: 'f'},
+              k: {n: 'Amos', p: [['a', '', '', 'm'], ['r', '', 'w', 'f']], b: 1866}}};
+            const d = M.draw(data, {root: 'a', type: 'descendants', gen: 4, dates: true, hide: false});
+            out({svg: d.svg, weak: d.marks.weak});""")
+        ruth = re.search(r'<g [^>]*>(?:(?!</g>).)*?Ruth', got['svg'], re.S).group(0)
+        self.assertIn('chart-weak', ruth.split('>', 1)[0])
+        self.assertRegex(got['svg'], r'class="chart-marriage[^"]*chart-line-weak')
+        self.assertTrue(got['weak'])
+
     def test_two_co_parents_of_one_kind_draw_no_couple(self):
         # Two adoptive mothers recorded beside the adoptive father: the ties
         # do not say which is his partner, so the child hangs from him alone.
@@ -441,6 +456,30 @@ class ChartsInChromeTests(_Site):
                                    capture_output=True, timeout=180)
                     sheets = len(re.findall(rb'/Type\s*/Page[^s]', pdf.read_bytes()))
                 self.assertEqual(sheets, 1)
+
+    def test_a_tall_relationship_tree_prints_on_one_sheet(self):
+        # Edith and her 5th great-grandfather: nine people in one column.
+        # The related page has no chart key above the drawing, so the print
+        # cap there is the sheet's height alone.
+        if not importlib.util.find_spec('pypdf'):
+            self.skipTest('pypdf is not installed')
+        import pypdf
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / 'related.pdf'
+            subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                            '--virtual-time-budget=4000', '--no-pdf-header-footer', f'--print-to-pdf={pdf}',
+                            (self.out / 'related.html').as_uri() + '#a=p-a0a0a00003&b=p-5e6f7g8h9j'],
+                           capture_output=True, timeout=180)
+            text = '\n'.join(p.extract_text() for p in pypdf.PdfReader(str(pdf)).pages)
+            sheets = len(re.findall(rb'/Type\s*/Page[^s]', pdf.read_bytes()))
+        self.assertIn('Elder Hartley 3', text)
+        self.assertEqual(sheets, 1)
+
+    def test_print_rules_never_lean_on_a_page_scoped_variable_alone(self):
+        # A var() with no fallback whose property is set only under a page's
+        # own selector voids the whole declaration on every other page.
+        css = CSS.read_text(encoding='utf-8')
+        self.assertNotRegex(css, r'var\(--chart-head-h\)')
 
     def test_the_charts_page_passes_its_title_to_the_save(self):
         js = CHARTS_JS.read_text(encoding='utf-8')

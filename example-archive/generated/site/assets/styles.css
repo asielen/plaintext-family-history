@@ -1755,7 +1755,9 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 .family-chart.chart-relate a:focus-visible rect { stroke: var(--link); stroke-width: 2.5; }
 .family-chart.chart-relate a:hover rect { stroke: var(--link); }
 .kin-see-how { font-size: var(--text-sm); white-space: nowrap; }
-@media print { .relate-tools, .relate-link, .kin-see-how { display: none !important; } }
+@media print { .relate-tools, .relate-link, .kin-see-how { display: none !important; }
+  .relate-page { --chart-head-h: 1.75in; }
+  .relate-page .index-lede { display: none; } }
 .family-chart .chart-selected rect, .family-chart .chart-selected path,
 .family-chart .chart-node:focus-visible rect, .family-chart .chart-node:focus-visible path { stroke: var(--link); stroke-width: 2.5; }
 .chart-print-head { display: none; border-top: 1px solid var(--ink); padding-top: var(--space-1);
@@ -2170,7 +2172,7 @@ a.ctl:hover { border-color: var(--ink); }
   .chart-sheet, .chart-sheet.chart-preview { border: 0; padding: 0; margin: 0; aspect-ratio: auto; max-width: none; display: block; }
   .chart-body { overflow: visible; }
   .chart-body svg, .chart-tile svg,
-  .chart-sheet.chart-preview .chart-body svg { max-height: calc(var(--chart-h, 6.6in) - var(--chart-head-h)); width: 100% !important;
+  .chart-sheet.chart-preview .chart-body svg { max-height: calc(var(--chart-h, 6.6in) - var(--chart-head-h, 0in)); width: 100% !important;
     max-width: 100% !important; min-width: 0 !important; height: auto; }
   .charts-page main { --chart-head-h: 1in; }
   .charts-page .crumbs { display: none !important; }

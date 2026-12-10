@@ -224,7 +224,8 @@
    * below the symbol). */
   function marriageMark(x1, x2, y, label, opts) {
     opts = opts || {};
-    var cls = 'chart-marriage' + (opts.dashed ? ' chart-marriage-step' : '') + (opts.guess ? ' chart-line-guess' : '');
+    var cls = 'chart-marriage' + (opts.dashed ? ' chart-marriage-step' : '') + (opts.weak ? ' chart-line-weak' : '') +
+      (opts.guess ? ' chart-line-guess' : '');
     var mid = (x1 + x2) / 2;
     var out = '<path class="' + cls + '" d="M' + x1 + ' ' + (y - 1.5) + 'H' + x2 + 'M' + x1 + ' ' + (y + 1.5) + 'H' + x2 + '">' +
       (opts.title ? '<title>' + esc(opts.title) + '</title>' : '') + '</path>';
@@ -483,7 +484,10 @@
         var u = others[other[0]];
         if (!u) {
           var born = (data.people[k[0]] || {}).b || 99999;
-          u = others[other[0]] = { key: other[0], year: '', tie: other[2] === 'h' ? 'h' : '', unwed: true,
+          // The other parent's own tie to the child carries its mark ('w'
+          // weak proof, 'h' a guess) onto that parent's box and the
+          // couple's line.
+          u = others[other[0]] = { key: other[0], year: '', tie: other[2] || '', unwed: true,
                                    first: born, when: born, kids: [] };
         }
         u.kids.push(k);
@@ -537,9 +541,9 @@
       // The double line from the person's box edge to the husband's or
       // wife's box, "m. 1898" over it.
       var mark = marriageMark(x + bw, x + bw + mw, y + bh / 2, m.year ? 'm. ' + m.year : '',
-        { guess: m.tie === 'h', sheet: owner === state.root && state.sheets ? state.sheets[m.key] : null });
+        { weak: m.tie === 'w', guess: m.tie === 'h', sheet: owner === state.root && state.sheets ? state.sheets[m.key] : null });
       lines.push(mark.svg);
-      box(m.key, x + bw + mw, y, 'chart-spouse', { guess: m.tie === 'h' });
+      box(m.key, x + bw + mw, y, 'chart-spouse', { weak: m.tie === 'w', guess: m.tie === 'h' });
       if (mark.sheet) boxes.push(mark.sheet);
       W = Math.max(W, x + 2 * bw + mw + 10);
     }
