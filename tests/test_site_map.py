@@ -213,7 +213,7 @@ class PinTests(_Base):
         self.assertNotIn(TOWNSHIP, [p['id'] for p in data['places']])
         page = self.page()
         self.assertRegex(page, r'(?s)no map position yet.*?'
-                               rf'<a href="places/{TOWNSHIP}\.html">Breton Township</a>')
+                               rf'<a href="places/{TOWNSHIP}\.html">Breton Township</a>.*?1 person')
 
     def test_a_cemetery_without_coordinates_counts_on_its_town(self):
         self.seed_family()
@@ -224,6 +224,18 @@ class PinTests(_Base):
         self.assertEqual(fairview['events'], 2)
         self.assertEqual(self.names(fairview), ['Thomas Edward Hartley'])
         self.assertIsNone(self.pin(CEMETERY))
+
+    def test_a_towns_count_is_its_names_and_the_more_it_says(self):
+        # A town whose cemetery has a pin of its own: the people buried there
+        # are counted on the town's page, so the panel's names plus "more"
+        # must still add up to the count it states.
+        self.seed_family()
+        self.conn.execute('UPDATE places SET lat = 39.81, lon = -95.61 WHERE id = ?', (CEMETERY,))
+        self.claim('c-aaaaaaaaaa', 'burial', [THOMAS], CEMETERY, roles={THOMAS: 'deceased'})
+        self.claim('c-bbbbbbbbbb', 'residence', [MARGARET], FAIRVIEW)
+        self.build()
+        fairview = next(p for p in self.data()['places'] if p['id'] == FAIRVIEW)
+        self.assertEqual(len(fairview['people']) + fairview['more_people'], fairview['count'])
 
     def test_a_claim_places_only_the_people_it_is_about(self):
         # A child named on his father's residence, and a father named on his

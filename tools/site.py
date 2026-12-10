@@ -7196,7 +7196,7 @@ def _place_tie_when(word: str, spans: list) -> str:
 # How many names a Key facts row on a place page lists before "and 6 more".
 _FACT_NAMES_MAX = 6
 # How many separate stretches the "Family here" row lists before it gives
-# the first and last year and the count instead.
+# the first and last year and "at several times" instead.
 _FAMILY_YEARS_MAX = 5
 
 
@@ -15225,6 +15225,14 @@ class _SiteBuilder:
                 # "buried Ada was buried ..." would read as nonsense).
                 'burial_date': self._date_html(burial['date_edtf']),
                 'burial_words': '' if burial['date_edtf'] else self._vital_when(burial),
+                # A full death date with a year-only burial in that same year
+                # reads "buried that year", not the year twice.
+                'burial_same_year': bool(
+                    death is not None and burial['date_edtf'] and death['date_edtf']
+                    and str(burial['date_edtf']).strip().isdigit()
+                    and len(str(burial['date_edtf']).strip()) == 4
+                    and str(death['date_edtf']).strip() != str(burial['date_edtf']).strip()
+                    and str(death['date_edtf']).strip().startswith(str(burial['date_edtf']).strip() + '-')),
                 'death_date': self._date_html(death['date_edtf']) if death is not None else '',
                 'death_words': ('' if death is None or death['date_edtf']
                                 else self._vital_when(death)),
@@ -15285,7 +15293,7 @@ class _SiteBuilder:
         # own record shows it on its page, so the row shows its small copy.
         return self._grave_record_picture(burial['source_id'], page_dir)
 
-    _GRAVE_WORDS_RE = re.compile(r'(?:grave|gravestone|headstone|tombstone|grave ?marker|memorial)', re.I)
+    _GRAVE_WORDS_RE = re.compile(r'\b(?:gravestones?|headstones?|tombstones?|grave ?markers?|graves?|memorial (?:stone|plaque|marker))\b', re.I)
 
     def _grave_record_picture(self, sid, page_dir: Path) -> str:
         """The small copy of the picture on a burial's own record when that
@@ -15532,6 +15540,9 @@ class _SiteBuilder:
         type word ("Halifax, 1828, residence")."""
         kinds = stop.get('what') or []
         verb = next((_STOP_VERBS[k] for k in _STOP_ORDER if k in kinds), 'Recorded in')
+        # A move is one date: a stop that runs over years is a stay.
+        if verb.startswith('Moved to') and stop.get('year_from') != stop.get('year_to'):
+            verb = _STOP_VERBS['residence']
         lid = stop['place']
         place = self._place_short_words(None, lid)[1] or self.place_names.get(lid) or fmt_id_display(lid)
         if verb.endswith(' to'):
@@ -15586,7 +15597,14 @@ class _SiteBuilder:
         def people_at(lid: str) -> int:
             return len(self._place_tally.get(lid, (set(), set()))[0] & shown_people)
 
-        places = [dict(p, count=people_at(p['id'])) for p in data['places']]
+        # The count and the tail of the panel's list are one measure: the
+        # names shown plus "and N more" make the count, even where the place
+        # page also counts people at places within it (a town's cemetery).
+        places = []
+        for p in data['places']:
+            count = people_at(p['id'])
+            places.append(dict(p, count=count,
+                               more_people=max(0, count - len(p['people']))))
         payload = {'version': 1, 'places': places, 'journeys': data['journeys'],
                    'undated_total': data['undated_total'],
                    'unplaced_total': data['unplaced_total']}
@@ -22815,7 +22833,7 @@ class _SiteBuilder:
             # one stay from the first to the last.
             if who['stretches'] > _FAMILY_YEARS_MAX:
                 family = (f"Records from {int(who['first_year'])} to {int(who['last_year'])}, "
-                          f"in {who['stretches']} separate stretches")
+                          f"at several times")
             else:
                 family = who['family_years']
             rows.append({'label': 'Family here', 'html': family})

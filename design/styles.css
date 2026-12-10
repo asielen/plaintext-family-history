@@ -2685,7 +2685,7 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
 /* The count after a name is lighter, as on the drawn maps; a name that had to
    stand out from its pin has a hairline back to it. */
 .map-label tspan { fill: var(--muted); font-weight: 400; }
-.map-leader { fill: none; stroke: var(--muted); stroke-width: calc(1px * var(--map-px, 1.4)); pointer-events: none; }
+.map-leader { fill: none; stroke: var(--ink-soft); stroke-width: calc(1px * var(--map-px, 1.4)); pointer-events: none; }
 .map-panel { border-top: var(--rule-heavy); padding-top: var(--space-2); }
 .map-panel h2 { margin-top: 0; }
 .map-people, .map-stops { padding-left: var(--space-5); }

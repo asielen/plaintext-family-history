@@ -34,6 +34,7 @@
       {%- set bits = [] %}
       {#- The same year said once: "died and buried 1917". -#}
       {%- if r.death_date and r.burial_date and r.death_date == r.burial_date %}{% set _ = bits.append('died and buried ' ~ r.death_date) %}
+      {%- elif r.burial_same_year %}{% set _ = bits.append('died ' ~ r.death_date) %}{% set _ = bits.append('buried that year') %}
       {%- else %}
       {%- if r.death_date %}{% set _ = bits.append('died ' ~ r.death_date) %}{% elif r.death_words %}{% set _ = bits.append(r.death_words) %}{% endif %}
       {%- if r.burial_date %}{% set _ = bits.append('buried ' ~ r.burial_date) %}{% elif r.burial_words %}{% set _ = bits.append(r.burial_words) %}{% endif %}
