@@ -23,10 +23,12 @@
  *   the pop-up through the group's photos in page order; a click with Ctrl,
  *   Shift or the middle button follows the link as usual.
  *
- *   Script: FhaPopup.open(items, at, opener, {title, gallery}), where
+ *   Script: FhaPopup.open(items, at, opener, {title, gallery, by}), where
  *   `items` is a list of photos or a function giving the current list (a
- *   gallery whose filters change it), `at` the one to show, and `opener`
- *   the element focus returns to.
+ *   gallery whose filters change it), `at` the one to show, `opener` the
+ *   element focus returns to, and `by` the gallery's choices as the text
+ *   after # ("decade=1880&sort=new"), carried to the photo's page so its
+ *   Previous and Next follow the same order.
  *
  * One photo is {h, w, c, d, v, p, l}: `h` its page, `w` its picture, `c`
  * its caption, `d` its date in words, `v` its versions [[label, picture],
@@ -204,7 +206,11 @@
       date.textContent = row.d || '';
       date.hidden = !row.d;
       var h = row.h || '';
-      if (opts.gallery && h.indexOf('#') < 0) h += '#in=' + opts.gallery;
+      // The gallery it was opened from, and the choices that ordered it
+      // there (`by`), so the photo page's Previous and Next follow them.
+      if (opts.gallery && h.indexOf('#') < 0) {
+        h += '#in=' + opts.gallery + (opts.by ? '&by=' + encodeURIComponent(opts.by) : '');
+      }
       open.href = h;
       clear(versions);
       versionsNote.hidden = vs.length < 2;

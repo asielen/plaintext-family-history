@@ -201,14 +201,23 @@ class GalleryTests(_Galleries):
     def test_tiles_are_oldest_first_under_decade_headings(self):
         html = self.page(f'galleries/{THOMAS}.html')
         groups = re.findall(r'class="index-group-name">([^<]+)<', html)
-        self.assertEqual(groups, ['1870s', '1900s', '1920s'])
+        # One photo a decade: the first two share a heading, never three.
+        self.assertEqual(groups, ['1870s and 1900s', '1920s'])
 
-    def test_tiles_have_fixed_dimensions_and_load_lazily(self):
+    def test_tiles_have_their_pictures_size_so_nothing_jumps(self):
+        # Each tile is its picture's own shape: the <img> carries the small
+        # picture's real width and height, and its <li> spans the grid rows
+        # that shape needs, so the wall is laid out before any picture loads.
         html = self.page(f'galleries/{THOMAS}.html')
-        tiles = re.findall(r'<img [^>]*>', html[html.index('gallery-grid'):])
-        self.assertTrue(tiles)
-        for t in tiles:
-            self.assertIn('width="160" height="160" loading="lazy"', t)
+        wall = html[html.index('is-wall'):]
+        tiles = re.findall(r'<li class="ptile" style="--span: (\d+)" data-span="\1">.*?<img src="([^"]+)" '
+                           r'alt="" width="(\d+)" height="(\d+)"', wall, re.S)
+        self.assertEqual(len(tiles), 3)
+        for span, src, w, h in tiles:
+            with Image.open(self.out / 'galleries' / src) as im:
+                self.assertEqual((int(w), int(h)), im.size)
+            ratio = max(0.5, min(2.0, int(w) / int(h)))
+            self.assertEqual(int(span), round(40 / ratio) + 1)
 
     def test_a_tile_is_one_small_picture(self):
         family = next(i for i in _data(self.out, THOMAS)
@@ -241,9 +250,15 @@ class GalleryTests(_Galleries):
 
     def test_the_photos_index_lists_every_gallery_with_its_count(self):
         html = self.page('photos.html')
-        self.assertIn(f'href="galleries/{THOMAS}.html">Thomas Hartley</a>', html)
-        self.assertIn('Person. 3 photos, 2 albums', html)
-        self.assertIn(f'href="galleries/{self.farm}.html">The Farm</a>', html)
+        # A picture card per gallery: its name, its kind for a screen reader
+        # (the corner badge says it for the eye), and under it the count.
+        card = html[html.index(f'href="galleries/{THOMAS}.html"'):]
+        card = card[:card.index('</a>')]
+        self.assertIn('<span class="pcard-title">Thomas Hartley</span>', card)
+        self.assertIn('<span class="visually-hidden">. Person</span>', card)
+        self.assertRegex(card, '<span class="pcard-sub">3\u00a0photos · [^<]*2\u00a0albums</span>')
+        self.assertIn(f'href="galleries/{self.farm}.html"', html)
+        self.assertIn('<span class="pcard-title">The Farm</span>', html)
         self.assertIn('/photos.html">Photos</a>', self.page('index.html'))
 
     def test_the_dry_run_counts_the_galleries(self):
@@ -301,7 +316,11 @@ class PagedGalleryTests(_Galleries):
 
     def test_the_page_holds_sixty_tiles_and_the_data_file_all(self):
         html = self.page(f'galleries/{THOMAS}.html')
-        self.assertEqual(html.count('class="gallery-tile"'), site_mod._GALLERY_PAGE_SIZE)
+        self.assertEqual(html.count('class="ptile"'), site_mod._GALLERY_PAGE_SIZE)
+        # The first screen's pictures come with the page; the rest wait
+        # until the reader scrolls to them.
+        imgs = re.findall(r'<img src="[^"]*thumbs[^>]*>', html[html.index('is-wall'):])
+        self.assertEqual(sum('loading="lazy"' not in i for i in imgs), site_mod._GALLERY_EAGER)
         self.assertIn(f'Showing 60 of {self.big + 3:,} photos', html)
         self.assertIn('data-index-more', html)
         self.assertEqual(len(_data(self.out, THOMAS)), self.big + 3)

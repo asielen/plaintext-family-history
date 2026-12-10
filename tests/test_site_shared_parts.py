@@ -93,7 +93,10 @@ class MacroTests(unittest.TestCase):
         ids = re.findall(r'\bid="([^"]+)"', html)
         self.assertEqual(sorted(ids), sorted(set(ids)), 'an id repeats')
         self.assertIn('id="phindex-q"', html)
-        self.assertIn('id="phpick-person"', html)
+        # A picker is named by its label, not by an id, so the namespace is
+        # given once, on the bar, and two pickers never clash.
+        self.assertNotIn('pick-person', html)
+        self.assertEqual(html.count('aria-label="Person"'), 2)
         self.assertIn('aria-controls="phfbar-more"', html)
         # The page size is given once, on the bar; the namespace and the
         # display keys ride on it too.
@@ -118,7 +121,10 @@ class MacroTests(unittest.TestCase):
                       a=a, b=[{'label': '3 people', 'icon': 'people'}, {'label': 'Portrait'}])
         self.assertIn('<a class="pcard is-overlay is-whole" href="p.html" data-f-type="Census"', card)
         self.assertEqual(card.count('class="pcard-badge"'), 2)
-        self.assertIn('<span class="pcard-badges">', card)
+        # The badges are drawn for the eye: what they say is in the card's
+        # words, so a screen reader does not hear it twice.
+        self.assertIn('<span class="pcard-badges" aria-hidden="true">', card)
+        self.assertIn('<span class="pcard-badge-words">3 people</span>', card)
 
     def test_a_picker_can_carry_its_own_choices(self):
         html = _parts('{{ parts.picker("person", "Person", "Any person", options=o) }}',

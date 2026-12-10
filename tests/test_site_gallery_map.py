@@ -199,9 +199,11 @@ class GalleryScriptTests(unittest.TestCase):
 
     def test_a_pin_shows_its_places_photos_and_the_none_line_the_rest(self):
         got = self.run_node(
-            'const rows = g.numbered([{l: [0]}, {l: [1]}, {l: [2]}, {}]);'
+            'const at = id => [["A place", "../places/" + id + ".html"]];'
+            'const rows = g.numbered([{l: [0], pl: at("l-aaaaaaaaaa")}, {l: [1], pl: at("l-bbbbbbbbbb")},'
+            ' {l: [2], pl: at("l-cccccccccc")}, {}]);'
             'const cfg = g.galleryConfig();'
-            'return [idx.select(rows, {place: "0,1"}, cfg).map(r => r.i),'
+            'return [idx.select(rows, {place: "l-aaaaaaaaaa,l-bbbbbbbbbb"}, cfg).map(r => r.i),'
             ' idx.select(rows, {place: "none"}, cfg).map(r => r.i)];')
         self.assertEqual(got, [[0, 1], [3]])
 
