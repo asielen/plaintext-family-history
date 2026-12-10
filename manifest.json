@@ -853,7 +853,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "4d26e27809f1fbbfc1820995aa7872722242783b6c8819ecedf65ae37b4ede4b",
+      "sha256": "45b2f176e3fef403901a10a710d58ae3aa2810338514099b9231534c683084e5",
       "spec_version": "2.73",
       "src": "design/styles.css"
     },
@@ -1819,7 +1819,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "feef1d32a58921f8f222ee0a8820bb1078cd5dfea89b9a0cf866baa542be4900",
+      "sha256": "1f6d405c296560b8a35ffe828a35d282e1bb74d0fd0bd0eea32589415f3851c6",
       "spec_version": "2.73",
       "src": "tools/site.py"
     },
@@ -1945,14 +1945,14 @@
     {
       "path": ".fha/tools/templates/born.html",
       "category": "operating",
-      "sha256": "ffb9af3aeaf8c3f1c78e94187935f6ec7212f28f760e3cab2327161f74f5fad4",
+      "sha256": "b51e1b0fcb9e371ef771201755f9814fde334b5b2a2eb87c72d66f3033a08d5b",
       "spec_version": "2.73",
       "src": "tools/templates/born.html"
     },
     {
       "path": ".fha/tools/templates/by-time.html",
       "category": "operating",
-      "sha256": "f15029b5e64a86014c3bc688c9d79c01aa3d894d793aeb68109791a5d39a5f34",
+      "sha256": "601832d8e9fd2667bcb83c1f14b6227496136e991f209432a50f408000acc6ae",
       "spec_version": "2.73",
       "src": "tools/templates/by-time.html"
     },
@@ -2029,7 +2029,7 @@
     {
       "path": ".fha/tools/templates/index.html",
       "category": "operating",
-      "sha256": "dd35e338f37f7d726f19d6506abdf7a663e0a3261cc9efd7df112720f9d749e1",
+      "sha256": "fe7e6cff8563f6dd095c1412c0c509d21a73a84d82c5b1966ddb40e47093ec37",
       "spec_version": "2.73",
       "src": "tools/templates/index.html"
     },
@@ -2071,7 +2071,7 @@
     {
       "path": ".fha/tools/templates/people.html",
       "category": "operating",
-      "sha256": "21f7d4284e7a9888ab6c5ea797a9f345253d40eb567f536a260aa29e0935e4dd",
+      "sha256": "4ba23888b0c66595e822254945b95ac3933308caffb28d72a0b31ee403b1ec85",
       "spec_version": "2.73",
       "src": "tools/templates/people.html"
     },
@@ -2190,7 +2190,7 @@
     {
       "path": ".fha/tools/templates/surname.html",
       "category": "operating",
-      "sha256": "64bc21ab23cb1acc053308f67d5dc05c9b80a5e41e4245c697874dafbe75011f",
+      "sha256": "ce64a22b80eecde480819e4dad8127e41fb8e41da128648d141a2444f4398d42",
       "spec_version": "2.73",
       "src": "tools/templates/surname.html"
     },
@@ -2253,7 +2253,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-index.js",
       "category": "operating",
-      "sha256": "1e8cfdba1a52e275d4c12be3718f9da203470c7eb8e91d69549543b5a88f194d",
+      "sha256": "51272eaffa5c9741b6589fe27442178464fbaa57c4f6649e5b6532808265a9c1",
       "spec_version": "2.73",
       "src": "tools/templates/vendor/fha-index.js"
     },
@@ -2295,7 +2295,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-results.js",
       "category": "operating",
-      "sha256": "43efdd8a606aaabc2cde2d9d87a078057ef73bd9d933c5db664bff0afaa005f2",
+      "sha256": "8fb45918739e8fc628675743fef3ab49385d7580409febafa0f19cb567bb8d02",
       "spec_version": "2.73",
       "src": "tools/templates/vendor/fha-results.js"
     },
@@ -2309,7 +2309,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-search.js",
       "category": "operating",
-      "sha256": "198341294442194d6153f3d930c21b0008fbbdb46ec9f1b6bfe40d2df1e7299a",
+      "sha256": "dc0d65eb18bb51ace36c415d83fa11ae0ad3c9308fb76805e869e309b96160e7",
       "spec_version": "2.73",
       "src": "tools/templates/vendor/fha-search.js"
     },
@@ -2590,7 +2590,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "fa595c877b80bd7b6e1d7d9594e10aaab9924d6dd1b35ea06c266a0b8693046b",
+      "sha256": "e84603f74df47dab3ae18bfed4b77bb4b346ab56689728660515fbf00f8d162f",
       "spec_version": "2.73",
       "src": "TOOLING.md"
     },

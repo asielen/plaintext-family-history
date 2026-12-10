@@ -12,7 +12,7 @@
 <article class="index-page index-time" data-index="time" data-years="{{ years }}" data-noun-one="person" data-noun="people"
          data-empty-text="Nobody here was born then, or has a name like that.">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}People by when they were born</h1>
-  <p class="index-lede">Everyone on this site with a known birth year, oldest first. Choose a period, or search by name.{% if not linked %} Living people are not listed.{% endif %}</p>
+  <p class="index-lede">Everyone on this site with a known birth year, oldest first. Choose a period, or search by name.</p>
   {{ period_switch(periods, 'People by when they were born', 'people.html', total) }}
   <noscript>
     <p>Choose a period to see everyone born then:</p>
@@ -33,6 +33,7 @@
   {%- endif %}
   <p><a href="people.html">Everyone, by family name</a></p>
 </article>
-{% if show_search %}<script src="data/search-data.js"></script>{% endif %}
-<script src="vendor/fha-index.js"></script>
+{#- Deferred, so the page's words arrive before the 200 KB name list does. -#}
+{% if show_search %}<script src="data/search-data.js" defer></script>{% endif %}
+<script src="vendor/fha-index.js" defer></script>
 {% endblock %}

@@ -754,6 +754,8 @@ ul.pcards { --card-min: 10rem; list-style: none; padding: 0; margin: 0; max-widt
 ul.pcards[data-size="s"], [data-view-tile="s"] ul.pcards { --card-min: 7rem; }
 ul.pcards[data-size="l"], [data-view-tile="l"] ul.pcards { --card-min: 15rem; }
 ul.pcards > li { margin: 0; }
+ul.pcards.home-lines { grid-template-columns: repeat(auto-fit, minmax(min(var(--card-min), 100%), 1fr)); }
+.home-lines-all { margin: var(--space-3) 0 0; }
 .pcard { display: flex; flex-direction: column; height: 100%; overflow: hidden; text-decoration: none; color: var(--ink);
          background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-md); }
 .pcard:hover { border-color: var(--ink); }

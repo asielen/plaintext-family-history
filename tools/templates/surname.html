@@ -68,7 +68,7 @@
     {%- endfor %}
   </ul>
   {% if records | length > 12 %}{{ parts.pager() }}{% endif %}
-  {% if more_records %}<p class="note">and {{ more_records }} more.</p>{% endif %}
+  {% if more_records %}<p class="note"><a href="{{ sources_search_href }}">{{ '{:,}'.format(more_records) }} more records name this family. Search them in the sources</a></p>{% endif %}
   </section>
   {% endif %}
   <p><a href="../people.html">All family names</a></p>

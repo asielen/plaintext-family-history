@@ -110,10 +110,13 @@
     <ul class="pcards home-lines" data-size="m">
       {% for line in family_lines %}<li>{{ parts.card(line.href, line.name,
           sub=(line.places | join(' → ')) ~ (' · ' if line.places and line.first else '') ~ (('from ' ~ line.first) if line.first else ''),
-          picture=line.picture, drawn=line.drawn, fit='whole' if line.drawn else 'cover',
+          picture=none if line.focus else line.picture,
+          pictures=[{'src': line.picture, 'focus': line.focus}] if line.focus else none,
+          drawn=line.drawn, fit='whole' if line.drawn else 'cover',
           lines=[line.count ~ (' person' if line.count == 1 else ' people')]) }}</li>
       {% endfor %}
     </ul>
+    {% if family_name_count > family_lines | length %}<p class="home-lines-all"><a href="people.html">All {{ '{:,}'.format(family_name_count) }} family names</a></p>{% endif %}
   </section>
   {% endif %}
 

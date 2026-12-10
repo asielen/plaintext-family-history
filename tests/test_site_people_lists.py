@@ -187,7 +187,7 @@ class ByTimeTests(_Lists):
         page = self.text('people-by-time.html')
         self.assertIn('data-index="time"', page)
         self.assertIn('data-filter="when"', page)
-        self.assertIn('<script src="data/search-data.js"></script>', page)
+        self.assertIn('<script src="data/search-data.js" defer></script>', page)
 
     def test_with_script_off_the_page_links_each_period_to_its_full_list(self):
         self.many()

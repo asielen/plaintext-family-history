@@ -7357,12 +7357,17 @@ _STRIP_ROW_PX = 144
 _STRIP_RATIO_MIN = 1 / 2
 _STRIP_RATIO_MAX = 2.0
 
+# A picture card's picture is drawn in a box this shape (width over height),
+# `.pcard-pic` in design/styles.css.
+_CARD_PIC_RATIO = 4 / 3
 # The People list holds this many of its largest family name's people in the
 # page itself; the rest come from the search file, or the name's own page.
 _PEOPLE_OPEN_ROWS = 12
 # A family name's page lists at most this many records, the ones naming most
-# of the family first.
-_SURNAME_RECORDS = 100
+# of the family first; a name with more links the Sources search for it. The
+# page pages them (`parts.pager`), so the cap is only the page's weight: a
+# record row is about 600 bytes.
+_SURNAME_RECORDS = 500
 
 
 def _strip_label(p: dict) -> str:
@@ -26632,7 +26637,7 @@ class _SiteBuilder:
             origin = self._picture_origin(href, page_dir)
             if href and origin not in used:
                 used.add(origin)
-                return {'picture': href, 'drawn': False}
+                return {'picture': href, 'drawn': False, 'focus': self._portrait_card_focus(pid)}
         galleries = self._galleries()
         keys = sorted({k for pid in grp['pids'] if pid in galleries
                        for k in galleries[pid]['keys']}, key=self._photo_sort_key)
@@ -26643,12 +26648,58 @@ class _SiteBuilder:
             origin = self._picture_origin(href, page_dir)
             if href and origin not in used:
                 used.add(origin)
-                return {'picture': href, 'drawn': False}
+                shape = self._gallery_tile_shape(row['path'], href, page_dir)
+                return {'picture': href, 'drawn': False,
+                        'focus': self._card_focus(shape['size'], self._face_boxes(row['path']))}
         # A drawing no other card above has, while any is left (the set of
         # stand-ins is shared with the story card below, in `used`).
         stem = story_standin(grp['display'], used)
         used.add(stem)
-        return {'picture': self._drawn_picture_href(stem, page_dir), 'drawn': True}
+        return {'picture': self._drawn_picture_href(stem, page_dir), 'drawn': True, 'focus': ''}
+
+    def _card_focus(self, size, faces) -> str:
+        """Where a picture of `size` (width, height) sits in a picture card's
+        box (`_CARD_PIC_RATIO`) so the faces marked on it show whole, as a CSS
+        object-position ('' to keep the middle: the shapes agree, or no face
+        is marked). The card is a fixed tile, so a tall portrait or a wide
+        group would otherwise be cut at its middle, through a forehead."""
+        if not size or not size[0] or not size[1]:
+            return ''
+        return _crop_focus(size[0] / size[1], _CARD_PIC_RATIO, faces)
+
+    def _portrait_card_focus(self, pid: str) -> str:
+        """`_card_focus` for a person's chosen portrait (the picture their page
+        shows), measured from the original as `_portrait_shape` is. A face cut
+        out of a photo (`faces/`) is already the face, so keeps the middle."""
+        f = self._profile_photo_file(pid)
+        if f is None:
+            return ''
+        src = self._derived_from.get(os.path.normcase(os.path.abspath(f)))
+        if src and Path(f).parent.name == 'faces':
+            return ''
+        original = Path(src) if src else Path(f)
+        return self._card_focus(_picture_size(original), self._face_boxes_of_file(original))
+
+    def _face_boxes_of_file(self, original: Path) -> list:
+        """`_face_boxes` for a photo given as a file on disk: the catalog
+        knows it by the path it was indexed under, which is matched here the
+        way `_faces_focus` does. [] without a catalog or a match."""
+        if self.photos_conn is None:
+            return []
+        want = os.path.normcase(os.path.abspath(original))
+        try:
+            paths = [r[0] for r in self.photos_conn.execute(
+                'SELECT DISTINCT path FROM photo_face_regions')]
+        except sqlite3.DatabaseError:
+            return []
+        for path in paths:
+            try:
+                if os.path.normcase(os.path.abspath(
+                        resolve_path(path, self.fha_config, self.archive_root))) == want:
+                    return self._face_boxes(path)
+            except Exception:  # noqa: BLE001 - an unresolvable row is not this photo
+                continue
+        return []
 
     def _home_place_map(self, ranked: list[dict]) -> dict:
         """"By place" as a drawn map (`_drawn_map`): every place
@@ -27010,7 +27061,8 @@ class _SiteBuilder:
             'featured_articles': (self._markup(_json_for_script(featured_articles))
                                   if len(featured_articles) > 1 else None),
             'featured_min_words': self.featured_min_words,
-            'family_lines': family_lines, 'home_places': home_places,
+            'family_lines': family_lines,
+            'family_name_count': len(self._surname_groups()), 'home_places': home_places,
             'home_map': self._home_place_map(ranked_places),
             'place_count': len(self.place_pages), 'periods': periods,
             'examples': examples, 'family_of': family_of,
@@ -28811,6 +28863,7 @@ class _SiteBuilder:
                 'also': grp['also'], 'count': len(rows), 'first': first, 'last': last,
                 'places': places, 'where': where, 'prose': self._surname_note(grp['slug'], page_dir),
                 'people': rows, 'records': records, 'more_records': more_records,
+                'sources_search_href': '../sources.html#q=' + _urlquote(grp['display']),
                 'kinds': [{'value': k, 'label': k, 'count': n}
                           for k, n in sorted(kinds.items(), key=lambda kv: (-kv[1], kv[0]))],
                 'nav_current': 'people'})

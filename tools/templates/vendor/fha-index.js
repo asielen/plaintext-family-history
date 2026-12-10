@@ -1317,7 +1317,7 @@
       head.textContent = '';
       head.appendChild(toggle);
       if (page) {
-        var about = el('a', 'sgroup-page', 'Name page');
+        var about = el('a', 'sgroup-page', 'About the name');
         about.href = page;
         about.setAttribute('aria-label', 'The ' + toggle.querySelector('.sgroup-name').textContent + ' page');
         head.appendChild(about);
