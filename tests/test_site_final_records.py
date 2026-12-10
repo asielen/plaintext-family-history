@@ -11,9 +11,12 @@ test_site_final_records.py: what a relative reads on a record's own page
   transcript follows.
 - A record that names a living relative and holds a fact the site keeps
   (his obituary, naming his living widow) has its page and its citation
-  (SPEC 21); the widow is never listed, linked or labelled on it. A record
-  left out only because it names a living person reads "Withheld", never
-  "Restricted", which is the owner's own mark.
+  (SPEC 21); the widow is never listed, linked or labelled on it, its own
+  words and pictures stay in the archive (they can print her address or
+  her birth date), and a title or citation naming her reads as a plain
+  label ("Interview, 1998") everywhere. A record left out only because it
+  names a living person reads "Withheld", never "Restricted", which is the
+  owner's own mark.
 
 Built from a synthetic index the way tests/test_site_search.py does.
 Invented names only.
@@ -221,9 +224,11 @@ class SourceNamingTheLivingTests(_Page):
         page = self.page(OBIT)
         self.assertIn('Obituary - Thomas Edward Hartley', page)
         self.assertIn('A citation.', page)
-        # The record's own words may print his name (SPEC 21).
-        self.assertIn('He leaves a son, Walter.', page)
-        # ...but the page never lists, links or labels him.
+        # Its own words stay in the archive (SPEC 21), and the page says so.
+        self.assertNotIn('He leaves a son', page)
+        self.assertNotIn('id="transcription"', page)
+        self.assertIn('own words and pictures are kept in the archive', page)
+        # ...and the page never lists, links or labels him.
         self.assertNotIn(LIVE, page)
         self.assertNotIn('Livesey', page)
         self.assertNotIn('is the son of', page)
@@ -386,6 +391,169 @@ class ListAndLabelStylesTests(unittest.TestCase):
 
     def test_the_moves_list_keeps_its_colon_on_the_line(self):
         self.assertIn('display: inline', self.rule('.map-moves .note'))
+
+
+AMY = 'p-mmmmmmmmmm'
+TALK = 's-tttttttttt'
+
+
+class KeptForTheDeadTests(_Page):
+    """A record kept for a dead man's facts while it names a living woman
+    (SPEC 21): its title and citation never name her anywhere, its own
+    words and pictures stay home, and it is listed and counted like any
+    record (delta audit MUST 1, MUST 2, SHOULD 3)."""
+
+    def seed(self, title='Talk with Amy Tillman', *, source_type='interview', extra=''):
+        self.seed_couple()
+        self.person(AMY, 'Amy Lynn Tillman', living='true')
+        self.source(TALK, title, source_type=source_type, date='1998', extra=extra)
+        self.conn.execute("UPDATE sources SET date_min = '1998-01-01' WHERE id = ?", (TALK,))
+        self.names(TALK, AMY)
+        self.claim('c-tttttttttt', TALK, 'occupation', '1890', [THOMAS])
+        self.conn.execute("UPDATE claims SET value = 'Thomas kept the store' "
+                          "WHERE id = 'c-tttttttttt'")
+
+    def site_text(self, out=None) -> str:
+        return ''.join(f.read_text(encoding='utf-8', errors='replace')
+                       for f in (out or self.out).rglob('*')
+                       if f.is_file() and f.suffix in ('.html', '.js', '.json', '.txt', '.xml'))
+
+    def test_a_title_naming_her_reads_as_a_plain_label_everywhere(self):
+        self.seed()
+        self.build()
+        text = self.site_text()
+        for word in ('Amy', 'Tillman', AMY):
+            self.assertNotIn(word, text)
+        page = self.page(TALK)
+        self.assertIn('Interview, 1998</h1>', page)
+        self.assertIn('<title>Interview, 1998 - ', page)
+        thomas = (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+        self.assertIn(f'{TALK}.html', thomas)
+        self.assertIn('Interview, 1998', thomas)
+        data = base._js_data((self.out / 'data' / 'sources-data.js').read_text(encoding='utf-8'),
+                             'FHA_SOURCES')['sources']
+        self.assertIn('Interview, 1998', [e['title'] for e in data])
+        # The owner's own preview keeps the title.
+        out = self.root / 'linked'
+        self.build(linked=True, out=out)
+        self.assertIn('Talk with Amy Tillman', self.page(TALK, out=out))
+
+    def test_a_surname_a_shown_relative_shares_is_kept(self):
+        self.seed('Tillman family store ledger')
+        self.person('p-hhhhhhhhhh', 'Henry Tillman', sex='M')
+        self.names(TALK, 'p-hhhhhhhhhh')
+        self.build()
+        self.assertIn('Tillman family store ledger</h1>', self.page(TALK))
+
+    def test_a_surname_only_she_carries_counts(self):
+        # Nobody the page shows is a Tillman, so the word points at her alone.
+        self.seed('Tillman family store ledger')
+        self.build()
+        self.assertIn('Interview, 1998</h1>', self.page(TALK))
+        self.assertNotIn('Tillman', self.site_text())
+
+    def test_a_given_name_a_nickname_and_a_variant_each_count(self):
+        self.conn.execute("INSERT INTO person_variants(person_id, variant) VALUES (?, 'Sunny')", (AMY,))
+        self.conn.execute("INSERT INTO person_variants(person_id, variant) VALUES (?, 'Ámy Lynne')",
+                          (AMY,))
+        for title in ('Letters from LYNN', 'Notes by Sunny', 'Diary of Amy Lynne', 'Talk with Ámy'):
+            with self.subTest(title):
+                self.conn.execute('DELETE FROM sources')
+                self.conn.execute('DELETE FROM claims')
+                self.conn.execute('DELETE FROM claim_persons')
+                self.conn.execute('DELETE FROM source_people')
+                self.conn.execute('DELETE FROM persons')
+                self.conn.execute('DELETE FROM relationships')
+                self.seed(title)
+                self.build()
+                self.assertIn('Interview, 1998</h1>', self.page(TALK))
+
+    def test_a_name_that_resolves_to_nobody_counts_as_living(self):
+        self.seed('Talk with Rosa', extra='people:\n  - "[[Rosa Delgado]]"')
+        self.build()
+        page = self.page(TALK)
+        self.assertNotIn('Rosa', self.site_text())
+        self.assertIn('Interview, 1998</h1>', page)
+
+    def test_a_citation_naming_her_reads_as_the_label(self):
+        self.seed('Store memories')
+        path = self.root / f'sources/interview/src_{TALK}.md'
+        path.write_text(path.read_text(encoding='utf-8').replace(
+            'citation: "A citation."', 'citation: "Interview of Amy L. Tillman by the owner, 1998."'),
+            encoding='utf-8')
+        self.build()
+        page = self.page(TALK)
+        self.assertIn('Store memories</h1>', page)
+        self.assertIn('<p class="cite-text" data-cite-text>Interview, 1998</p>', page)
+        self.assertNotIn('Tillman', self.site_text())
+
+    def test_words_pictures_files_and_argument_stay_home(self):
+        self.seed('Store memories', source_type='proof-argument')
+        self.body(TALK, f'\n## The question\n\nWho kept the store? Amy says [[{THOMAS}]].\n',
+                  'proof-argument')
+        self.file(TALK, 'documents/interviews/talk-transcript_s-tttttttttt.txt', 'transcript',
+                  'Amy: Grandpa kept the store. I was born 15 March 1955.\n')
+        self.file(TALK, 'documents/interviews/talk-notes_s-tttttttttt.md', '',
+                  'Amy lives at 88 Elm Street.\n')
+        names = ['talk-transcript_s-tttttttttt', 'talk-notes_s-tttttttttt']
+        if site._PIL_AVAILABLE:
+            from PIL import Image
+            img = self.root / 'documents' / 'interviews' / 'talk-scan_s-tttttttttt.jpg'
+            Image.new('RGB', (60, 40), (90, 90, 90)).save(img)
+            self.conn.execute('INSERT INTO source_files(source_id, path, role, is_primary) '
+                              'VALUES (?,?,?,1)', (TALK, 'documents/interviews/talk-scan_s-tttttttttt.jpg', None))
+            names.append('talk-scan_s-tttttttttt')
+        self.build()
+        page = self.page(TALK)
+        for gone in ('Grandpa kept the store', '15 March 1955', '1955', 'Elm Street',
+                     'Who kept the store', 'id="transcription"', 'id="argument"',
+                     'class="ws"', 'media/', *names):
+            self.assertNotIn(gone, page, gone)
+        self.assertIn('own words and pictures are kept in the archive', page)
+        self.assertIn('Thomas kept the store', page)       # its kept fact
+        self.assertFalse(list((self.out / 'media').rglob('*talk*')) if (self.out / 'media').exists() else [])
+        # A record naming nobody living keeps showing everything.
+        self.file('s-bbbbbbbbbb', 'documents/vital-record/reg_s-bbbbbbbbbb.txt', 'transcript',
+                  'Margaret Cole, born 1845.\n')
+        self.build()
+        self.assertIn('Margaret Cole, born 1845.', self.page('s-bbbbbbbbbb'))
+        self.assertNotIn('kept in the archive, because', self.page('s-bbbbbbbbbb'))
+
+    def test_it_is_listed_searched_and_counted_like_any_record(self):
+        self.seed('Store memories')
+        self.place(base.KANSAS, 'Fairview')
+        self.conn.execute("UPDATE claims SET place_id = ? WHERE id IN ('c-tttttttttt', 'c-cccccccccc')",
+                          (base.KANSAS,))
+        self.build()
+        data = base._js_data((self.out / 'data' / 'sources-data.js').read_text(encoding='utf-8'),
+                             'FHA_SOURCES')['sources']
+        listed = {_e['href'] for _e in data}
+        self.assertIn(f'sources/{TALK}.html', listed)
+        at_fairview = [e for e in data if e.get('l')]      # the list's place filter
+        place = (self.out / 'places' / f'{base.KANSAS}.html').read_text(encoding='utf-8')
+        self.assertEqual(len(set(re.findall(r'sources/(s-\w+)\.html', place))), 2)
+        self.assertIn('2 records', place)
+        self.assertIn('2 records', (self.out / 'places.html').read_text(encoding='utf-8'))
+        self.assertEqual(len(at_fairview), 2, at_fairview)
+
+
+class RecordsThroughShownTiesTests(_Page):
+    """A dead mother's Records list holds only records that name her in a
+    fact the site shows: not one whose only word about her is that she is
+    a living daughter's mother (delta audit SHOULD 4)."""
+
+    def test_a_withheld_tie_brings_no_record(self):
+        self.seed_couple()
+        self.person(AMY, 'Amy Lynn Tillman', living='true')
+        self.source(TALK, 'Store column', source_type='newspaper', date='1950')
+        self.claim('c-tttttttttt', TALK, 'occupation', '1890', [THOMAS])
+        self.claim('c-uuuuuuuuuu', TALK, 'relationship', None, [MARGARET, AMY],
+                   roles={MARGARET: 'parent', AMY: 'child'})
+        self.build()
+        margaret = (self.out / 'persons' / f'{MARGARET}.html').read_text(encoding='utf-8')
+        thomas = (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+        self.assertNotIn(f'{TALK}.html', margaret)
+        self.assertIn(f'{TALK}.html', thomas)
 
 
 class MapLifeTests(tm._JourneyBase):

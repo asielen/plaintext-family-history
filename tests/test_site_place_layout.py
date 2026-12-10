@@ -402,8 +402,10 @@ class ReviewRoundTests(unittest.TestCase):
     def test_the_source_count_matches_the_list(self):
         records = _section(self.page, 'records')
         # The obituary names the living widow but holds facts the site keeps:
-        # it is listed by its title, not as a withheld line (SPEC 21).
-        self.assertIn('Obituary - James Robert Bradford', records)
+        # it is listed, not as a withheld line, by its kind and year, since
+        # its title shares a living son's name (SPEC 21).
+        self.assertIn('Newspaper, 2015', records)
+        self.assertNotIn('Obituary - James Robert Bradford', records)
         self.assertNotIn('Restricted - not included', records)
         real = len(re.findall(r'<li class="rrow" id="fn-\d+">', records))
         count = int(re.match(r'(\d+) record', _text(_facts(self.page)['Sources'])).group(1))
@@ -426,14 +428,15 @@ class ReviewRoundTests(unittest.TestCase):
         self.assertIn('"name":"Fairview Masonic Lodge No. 12"', m.group(1))
         self.assertIn('"href":"sources/s-3m7k9n2p4q.html"', m.group(1))
 
-    def test_an_organization_the_search_cannot_find_is_not_linked(self):
-        # Its only record (an obituary naming the living widow) is left out
-        # of the search, so the search file has no entry for it: the name
-        # is plain words, never a link to an empty search.
+    def test_an_organization_on_a_kept_record_links_a_search_that_finds_it(self):
+        # Its only record, an obituary naming the living widow, is kept for
+        # the dead man's facts and found by its safe label (SPEC 21), so the
+        # club's name links a search that finds it, never an empty one.
         row = _facts(self.page)['Organizations']
         self.assertIn('Fairview Rotary Club', row)
-        self.assertNotIn('Rotary%20Club', row)
-        self.assertNotIn('Rotary Club', self.search)
+        self.assertIn('Rotary%20Club', row)
+        m = re.search(r'"organizations":\s*(\[.*?\])', self.search, re.S)
+        self.assertIn('"name":"Fairview Rotary Club"', m.group(1))
 
     def test_a_living_members_club_is_never_named(self):
         for text in ('Fairview Garden Club', 'Garden Club'):

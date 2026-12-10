@@ -198,8 +198,10 @@ class SharedFarmPageTests(unittest.TestCase):
 
     def test_a_withheld_source_is_never_listed(self):
         # The obituary names the living widow but holds facts the site keeps
-        # here, so it is listed (SPEC 21); the notes hold only Carol's claim.
-        self.assertIn('Obituary - James Robert Bradford', _section(self.farm, 'Sources'))
+        # here, so it is listed (SPEC 21) by its kind and year, its title
+        # sharing a living son's name; the notes hold only Carol's claim.
+        self.assertIn('Newspaper, 2015', _section(self.farm, 'Sources'))
+        self.assertNotIn('Obituary - James Robert Bradford', self.farm)
         self.assertNotIn('Bradford family genealogy notes', self.farm)
         self.assertNotIn('Restricted - not included', _section(self.farm, 'Sources'))
 
