@@ -366,7 +366,7 @@ class GalleryWallBuildTests(tg._Galleries):
         firsts = [i['t'].replace('../', '') for i in tg._data(self.out, THOMAS)[:3]]
         self.assertEqual(srcs, firsts)
         # Its kind leads the line under the cover; nothing sits over the picture.
-        self.assertRegex(card, r'<span class="pcard-sub">Person · ')
+        self.assertRegex(card, r'<span class="pcard-sub"><span class="pcard-kind">Person · </span>')
         self.assertNotIn('pcard-badge', card)
         # The "From the latest years" strip opens each photo through All photos.
         self.assertIn(f'#in={site_mod._ALL_PHOTOS_GALLERY}"', html)

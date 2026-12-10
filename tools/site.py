@@ -20156,9 +20156,10 @@ class _SiteBuilder:
                 n = len(g['keys'])
                 albums = {a for k in g['keys'] for a in groups_albums.get(k, ())}
                 years = sorted(int(y) for y in (self._group_year(k) for k in g['keys']) if y)
-                # The kind leads the line, under the picture: a badge over a
-                # cover would sit on whatever face the cover shows.
-                bits = [word, f'{n:,} photo{"" if n == 1 else "s"}']
+                # The kind leads the line under the picture (photos.html writes
+                # it, `.pcard-kind`, hidden under its own heading): a badge
+                # over a cover would sit on whatever face the cover shows.
+                bits = [f'{n:,} photo{"" if n == 1 else "s"}']
                 if years:
                     bits.append(str(years[0]) if years[0] == years[-1] else f'{years[0]} to {years[-1]}')
                 if albums and kind != 'album':

@@ -144,10 +144,10 @@ class WallTellsWhereItStopsTests(tg._Galleries):
     def test_a_long_gallery_says_it_shows_only_its_first_photos(self):
         page = self.page(f'galleries/{tg.THOMAS}.html')
         self.assertRegex(page, r'data-gallery-cut>Only the first 60 of 13\d photos are shown here')
-        self.assertIn('.gallery-cut { display: block; }', page)        # with script off
+        self.assertIn('p.gallery-cut[data-gallery-cut] { display: block; }', page)   # with script off
 
     def test_a_short_gallery_says_nothing(self):
-        self.assertNotIn('data-gallery-cut', self.page(f'galleries/{tg.site_mod._album_gallery_id("Holidays")}.html'))
+        self.assertNotIn('<p class="gallery-cut"', self.page(f'galleries/{tg.site_mod._album_gallery_id("Holidays")}.html'))
 
 
 @unittest.skipUnless(tg._PIL and CHROME, 'Pillow or Chrome is not installed')
@@ -191,6 +191,26 @@ class PhonePaperAndOwnerCardTests(tg._Galleries):
         self.assertEqual(got['pic'], 'none')
         self.assertLess(got['height'], 40 * got['rows'] / 3 + 200, got)
 
+    def test_with_script_off_the_cut_off_line_shows_on_screen(self):
+        # The page's own rule must beat the style sheet's `display: none`.
+        cdp = Cdp(CHROME)
+        self.addCleanup(cdp.close)
+        cdp.send('Emulation.setScriptExecutionDisabled', value=True)
+        cdp.send('Page.enable')
+        cdp.send('Page.navigate', url=(self.out / 'galleries' / f'{tg.THOMAS}.html').as_uri())
+        got = cdp.wait_for("document.readyState === 'complete' && (function () { var n = document.querySelector('[data-gallery-cut]');"
+                           " return n && getComputedStyle(n).display + '|' + n.textContent; }())", 20, 'the page')
+        self.assertRegex(got, r'^block\|Only the first 60 of 13\d photos are shown here\. The rest show when scripts')
+
+    def test_a_gallery_card_names_its_kind_only_where_no_heading_does(self):
+        cdp = self._open('photos.html')
+        got = json.loads(cdp.value("""JSON.stringify(function () {
+            var k = document.querySelector('.gallery-cards .pcard-kind'), ul = document.querySelector('.gallery-cards');
+            var shown = getComputedStyle(k).display;
+            Array.prototype.forEach.call(ul.querySelectorAll('.index-group'), function (g) { g.remove(); });
+            return [shown, getComputedStyle(k).display]; }())"""))
+        self.assertEqual(got, ['none', 'inline'])
+
     def test_on_screen_with_script_the_cut_off_line_stays_out_of_the_way(self):
         cdp = self._open(f'galleries/{tg.THOMAS}.html')
         self.assertEqual(cdp.value("getComputedStyle(document.querySelector('[data-gallery-cut]')).display"), 'none')
@@ -200,6 +220,19 @@ class PhonePaperAndOwnerCardTests(tg._Galleries):
         got = cdp.value("""(function () { var n = document.querySelector('[data-gallery-cut]');
             return getComputedStyle(n).display + '|' + n.textContent; }())""")
         self.assertRegex(got, r'^block\|Only the first 60 of 13\d photos are printed here')
+
+    def test_on_paper_a_decade_heading_holds_the_room_of_its_first_row(self):
+        # Chrome ignores `break-after: avoid` before a column-spanning
+        # heading, so the heading reserves a row's room itself: it is at
+        # least 5cm tall (a heading with less left on the sheet starts the
+        # next one), and the first row sits right under its rule anyway.
+        cdp = self._open(f'galleries/{tg.THOMAS}.html', paper=True)
+        got = json.loads(cdp.value("""JSON.stringify((function () {
+            var h = document.querySelector('ul.is-wall > .index-group'), t = document.querySelector('ul.is-wall > .ptile'),
+                hr = h.getBoundingClientRect();
+            return {height: hr.height, gap: t.getBoundingClientRect().top - hr.top}; }()))"""))
+        self.assertGreaterEqual(got['height'], 5 * 37.8 - 2, got)        # 5cm in CSS pixels
+        self.assertLess(got['gap'], 70, got)
 
     def test_the_owner_cards_years_sit_beside_the_name(self):
         cdp = self._open(f'galleries/{tg.THOMAS}.html')

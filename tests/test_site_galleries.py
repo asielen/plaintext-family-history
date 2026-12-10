@@ -255,7 +255,7 @@ class GalleryTests(_Galleries):
         card = html[html.index(f'href="galleries/{THOMAS}.html"'):]
         card = card[:card.index('</a>')]
         self.assertIn('<span class="pcard-title">Thomas Hartley</span>', card)
-        self.assertRegex(card, '<span class="pcard-sub">Person · 3\u00a0photos · [^<]*2\u00a0albums</span>')
+        self.assertRegex(card, '<span class="pcard-sub"><span class="pcard-kind">Person · </span>3\u00a0photos · [^<]*2\u00a0albums</span>')
         self.assertIn(f'href="galleries/{self.farm}.html"', html)
         self.assertIn('<span class="pcard-title">The Farm</span>', html)
         self.assertIn('/photos.html">Photos</a>', self.page('index.html'))
