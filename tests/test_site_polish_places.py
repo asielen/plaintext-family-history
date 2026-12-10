@@ -4,8 +4,8 @@ from the whole-site audit (part B).
 
 What a relative sees: the menu marks People, Places, Sources or Photos on a
 detail page; a mistyped address on a published site shows a 404 page with the
-menu and search; a place's records read in date order; every photo in its
-strip has a line of words; "Who was here" never states a stay the records do
+menu and search; a place's records read in date order; "Who was here"
+never states a stay the records do
 not give; the family map names its places and tells moves in the timeline's
 words; a short Places list is just there; a gravestone filed as a record shows
 on Graves to visit.
@@ -146,23 +146,6 @@ class PlacePageTests(SharedBuild):
     def setUp(self):
         self.page = _read(self.out, f'places/{FAIRVIEW}.html')
 
-    @unittest.skipUnless(shutil.which('exiftool'), 'exiftool is not installed')
-    def test_every_strip_photo_has_a_line_of_words(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pp._copy_example(Path(tmp))
-            for cmd in ('index', 'photoindex'):
-                subprocess.run([sys.executable, str(ROOT / 'tools' / 'fha.py'), cmd, '--root', str(root)],
-                               capture_output=True, check=True)
-            out = Path(tmp) / 'site'
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                site.run_site(root, out, linked=False)
-            page = _read(out, f'places/{FAIRVIEW}.html')
-            strip = re.search(r'<ul class="pcards pcards-strip.*?</ul>', page, re.S).group(0)
-            caps = re.findall(r'<span class="pcard-cap">(.*?)</span>', strip, re.S)
-            self.assertTrue(caps)
-            for c in caps:
-                self.assertTrue(c.strip())
-
     def test_sources_read_in_date_order_with_their_own_numbers(self):
         sec = re.search(r'<section id="records">.*?</section>', self.page, re.S).group(0)
         years = []
@@ -294,84 +277,56 @@ class GravestoneRecord(unittest.TestCase):
 
 
 class MapLabelPlacer(unittest.TestCase):
-    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
-    def test_the_busiest_places_are_always_named_and_no_two_names_overlap(self):
-        js = (ROOT / 'tools' / 'templates' / 'vendor' / 'fha-map.js').as_posix()
-        script = f"""
-const m = require({js!r});
-const items = [];
-for (let i = 0; i < 12; i++) items.push({{x: 300 + (i % 4) * 14, y: 200 + Math.floor(i / 4) * 12,
-  r: 6, n: 40 - i, w: 70, always: false}});
-const out = m.placeNames(items, {{w: 960, h: 540}}, 14, []);
-console.log(JSON.stringify(out));
-"""
-        res = subprocess.run(['node', '-e', script], capture_output=True, text=True, encoding='utf-8', check=True)
-        import json
-        out = json.loads(res.stdout)
-        self.assertTrue(all(out[i] for i in range(3)), 'the busiest three are always named')
-        boxes = []
-        for it, o in zip(range(12), out):
-            if not o:
-                continue
-            x0 = o['x'] - (70 if o['anchor'] == 'end' else 35 if o['anchor'] == 'middle' else 0)
-            boxes.append((x0, o['y'] - 12, x0 + 70, o['y'] + 3))
-        for i, a in enumerate(boxes):
-            for b in boxes[i + 1:]:
-                self.assertFalse(a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1])
+    """The map's hard rules: a name is drawn only within a short reach of its
+    own pin, touching no other name, pin or leader; otherwise it is not drawn."""
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
-    def test_in_a_crowd_no_leader_runs_through_another_name_or_leader(self):
+    def test_a_crowd_gets_only_near_clean_names(self):
         js = (ROOT / 'tools' / 'templates' / 'vendor' / 'fha-map.js').as_posix()
         script = f"""
 const m = require({js!r});
 const items = [];
 for (let i = 0; i < 16; i++) items.push({{x: 400 + (i % 4) * 9, y: 250 + Math.floor(i / 4) * 9,
-  r: 5, n: 60 - i, w: 64, always: i % 5 === 0}});
-items.sort((a, b) => (b.always - a.always) || (b.n - a.n));   // as the map does
-console.log(JSON.stringify([m.placeNames(items, {{w: 900, h: 500}}, 14, []), items]));
+  r: 5, n: 60 - i, w: 64}});
+console.log(JSON.stringify([m.placeNames(items, {{w: 900, h: 500}}, 14, 60), items]));
 """
         res = subprocess.run(['node', '-e', script], capture_output=True, text=True, encoding='utf-8', check=True)
         import json
         out, items = json.loads(res.stdout)
-        for it, o in zip(items, out):
-            if it['always']:
-                self.assertTrue(o, 'every pin that must be named is named')
+        self.assertTrue(any(out), 'some names fit')
+        self.assertFalse(all(out), 'a crowd of 16 pins in a 36 pixel square cannot all be named')
         boxes, leaders = [], []
-        for o in out:
+        for it, o in zip(items, out):
             if not o:
                 continue
-            name_box = (o['x'] - (64 if o['anchor'] == 'end' else 32 if o['anchor'] == 'middle' else 0),
-                        o['y'] - 12, 0, o['y'] + 3)
-            for pin in items:
-                x0 = name_box[0]
-                self.assertFalse(x0 < pin['x'] + 6 and x0 + 64 > pin['x'] - 6
-                                 and name_box[1] < pin['y'] + 6 and name_box[3] > pin['y'] - 6,
-                                 'a name stands over a pin')
             x0 = o['x'] - (64 if o['anchor'] == 'end' else 32 if o['anchor'] == 'middle' else 0)
-            boxes.append((x0, o['y'] - 12, x0 + 64, o['y'] + 3))
+            box = (x0, o['y'] - 12, x0 + 64, o['y'] + 3)
+            # never farther from its own pin than the reach
+            dx = max(box[0] - it['x'], 0, it['x'] - box[2])
+            dy = max(box[1] - it['y'], 0, it['y'] - box[3])
+            self.assertLessEqual((dx * dx + dy * dy) ** 0.5, 60)
+            for pin in items:
+                if pin is it:
+                    continue
+                self.assertFalse(box[0] < pin['x'] + 6 and box[2] > pin['x'] - 6
+                                 and box[1] < pin['y'] + 6 and box[3] > pin['y'] - 6,
+                                 'a name stands over another pin')
+            for other in boxes:
+                self.assertFalse(box[0] < other[2] and box[2] > other[0]
+                                 and box[1] < other[3] and box[3] > other[1], 'two names overlap')
+            boxes.append(box)
             if o['leader']:
                 l = o['leader']
                 leaders.append(((l['x1'], l['y1']), (l['x2'], l['y2'])))
+                self.assertLessEqual(((l['x2'] - l['x1']) ** 2 + (l['y2'] - l['y1']) ** 2) ** 0.5, 60)
 
         def turn(p, q, r):
             return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
-
-        def cross(a, b):
-            d1, d2 = turn(a[0], a[1], b[0]), turn(a[0], a[1], b[1])
-            d3, d4 = turn(b[0], b[1], a[0]), turn(b[0], b[1], a[1])
-            return d1 * d2 < 0 and d3 * d4 < 0
         for i, a in enumerate(leaders):
             for b in leaders[i + 1:]:
-                self.assertFalse(cross(a, b), 'two leaders cross')
-            for box in boxes:
-                (x1, y1), (x2, y2) = a
-                # sample along the leader, ending a pixel short of its own name
-                for t in range(0, 99):
-                    x, y = x1 + (x2 - x1) * t / 100, y1 + (y2 - y1) * t / 100
-                    inside = box[0] < x < box[2] and box[1] < y < box[3]
-                    own = abs(box[0] - x2) < 70 and abs(((box[1] + box[3]) / 2) - y2) < 16 and \
-                        (x2, y2) != (x1, y1) and (box[0] - 2 <= x2 <= box[2] + 2 and box[1] - 2 <= y2 <= box[3] + 2)
-                    self.assertFalse(inside and not own, 'a leader runs through a name')
+                d1, d2 = turn(a[0], a[1], b[0]), turn(a[0], a[1], b[1])
+                d3, d4 = turn(b[0], b[1], a[0]), turn(b[0], b[1], a[1])
+                self.assertFalse(d1 * d2 < 0 and d3 * d4 < 0, 'two leaders cross')
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_a_move_reads_in_the_timelines_words(self):
@@ -380,7 +335,136 @@ console.log(JSON.stringify([m.placeNames(items, {{w: 900, h: 500}}, 14, []), ite
                   "console.log(m.stopText({place:'l-x', year_from:1828, year_to:1828, what:['residence'],"
                   " words:'Living in Halifax'}, {name:'Halifax'}));")
         res = subprocess.run(['node', '-e', script], capture_output=True, text=True, encoding='utf-8', check=True)
-        self.assertEqual(res.stdout.strip(), '1828 \u00b7 Living in Halifax')
+        self.assertEqual(res.stdout.strip(), '1828 · Living in Halifax')
+
+
+EMIGRANT = 'p-cr00000001'
+
+
+def _crowded_county(root: Path) -> None:
+    """The example archive plus a crowded Breton County: 14 towns within a
+    third of a degree of Fairview, and one person who lived in them, with
+    Fairview three more times (a journey with piled stops)."""
+    import random
+    names = ['Kettle Creek', 'Glenrock', 'Dunmore', 'Ivydale', 'Norwood', 'Millbrook Junction', 'Easton',
+             'Ashby', 'Bellmont', 'Cobb Hill', 'Dover Flats', 'Elm Ridge', 'Foxton', 'Granger']
+    random.seed(4)
+    ids = [FAIRVIEW]
+    lines = []
+    for i, n in enumerate(names):
+        lid = f'l-cr{i:08d}'
+        ids.append(lid)
+        lines.append(f"- id: {lid}\n  name: {n}\n  kind: town\n  hierarchy: {n}, Breton County, Kansas, USA\n"
+                     f"  coords: [{39.8 + random.uniform(-0.3, 0.3):.4f}, {-95.6 + random.uniform(-0.3, 0.3):.4f}]\n")
+    with open(root / 'places' / 'places.yaml', 'a', encoding='utf-8', newline='\n') as f:
+        f.write('\n' + ''.join(lines))
+    (root / 'people' / 'stubs').mkdir(parents=True, exist_ok=True)
+    (root / 'people' / 'stubs' / f'walter_quill_{EMIGRANT}.md').write_text(
+        f'---\nid: {EMIGRANT}\naliases: [{EMIGRANT}, Walter Quill]\nname: Walter Quill\nsex: M\nliving: false\n'
+        f'created: 2026-12-01\n---\n\n# Walter Quill\n', encoding='utf-8', newline='\n')
+    order = [FAIRVIEW] + ids[1:6] + [FAIRVIEW] + ids[6:11] + [FAIRVIEW] + ids[11:14] + [FAIRVIEW]
+    claims = ''
+    for i, lid in enumerate(order):
+        claims += (f"- value: Walter Quill lived at stop {i}\n  id: c-cr{i:08d}\n  place: {lid}\n  type: residence\n"
+                   f"  persons:\n    - \"[[{EMIGRANT}|Walter Quill]]\"\n  date: '{1820 + i * 4}'\n"
+                   f"  status: accepted\n  reviewed: 2026-12-02\n  reviewed_by: human\n  confidence: high\n"
+                   f"  roles:\n    subject: {EMIGRANT}\n  information: primary\n  evidence: direct\n")
+    (root / 'sources' / 'other' / 's-cr00000001.md').write_text(
+        "---\nid: s-cr00000001\naliases: [s-cr00000001]\ntitle: Quill family notes\nsource_type: other\n"
+        "source_date: '1890'\nsource_class: original\ncitation: Test.\ncreated: 2026-12-02\n---\n\n"
+        f"## Claims\n```yaml\n{claims}```\n", encoding='utf-8', newline='\n')
+
+
+# Reads every drawn name, marker and pin on the map in screen pixels.
+_MEASURE = """(function () {
+  var out = {labels: [], pins: []};
+  document.querySelectorAll('.map-pin').forEach(function (g) {
+    var c = g.querySelector('circle').getBoundingClientRect();
+    var pin = {cx: c.left + c.width / 2, cy: c.top + c.height / 2, r: c.width / 2};
+    out.pins.push(pin);
+    var t = g.querySelector('text.map-label');
+    var m = g.querySelector('text.map-cluster');
+    [t, m].forEach(function (el) {
+      if (!el || (el === t && !el.classList.contains('is-named'))) return;
+      var b = el.getBoundingClientRect();
+      if (!b.width) return;
+      out.labels.push({text: el.textContent, l: b.left, t: b.top, r: b.right, b: b.bottom, pin: pin});
+    });
+  });
+  return JSON.stringify(out);
+})()"""
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
+class CrowdedMapInChrome(unittest.TestCase):
+    """At 390 and 1440, on a crowded county and an emigrant's journey, every
+    drawn name stays near its own pin and touches nothing; the numbered list
+    is there to name every stop."""
+
+    @classmethod
+    def setUpClass(cls):
+        import index as index_mod
+        cls._tmp = tempfile.TemporaryDirectory()
+        root = pp._copy_example(Path(cls._tmp.name))
+        _crowded_county(root)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            index_mod.build_index(root, {})
+            res = site.run_site(root, Path(cls._tmp.name) / 'site', linked=False)
+        assert res['status'] == 'ok', res['messages']
+        cls.url = (Path(cls._tmp.name) / 'site' / 'map.html').as_uri()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def _look(self, width, hash_=''):
+        import json
+        import time
+        from _cdp import Cdp
+        cdp = Cdp(CHROME, width, 1700)
+        try:
+            if width < 600:
+                cdp.phone(width, 844)
+            cdp.open(self.url + hash_)
+            cdp.wait_for("document.querySelectorAll('.map-label').length > 0", 20, 'the map to draw')
+            time.sleep(1.5)
+            data = json.loads(cdp.value(_MEASURE))
+            data['stops'] = cdp.value("(function () { var l = document.querySelector('.map-stops');"
+                                      " return l ? l.getBoundingClientRect().height + ',' + l.children.length : ''; })()")
+            return data
+        finally:
+            cdp.close()
+
+    def _check(self, data, label):
+        self.assertTrue(data['labels'], label + ': some names are drawn')
+        for lb in data['labels']:
+            # near its own pin: the box's nearest edge within the reach (and a pixel or two)
+            p = lb['pin']
+            dx = max(lb['l'] - p['cx'], 0, p['cx'] - lb['r'])
+            dy = max(lb['t'] - p['cy'], 0, p['cy'] - lb['b'])
+            self.assertLessEqual((dx * dx + dy * dy) ** 0.5, 44, (label, lb['text']))
+            for q in data['pins']:
+                if q is p:
+                    continue
+                self.assertFalse(lb['l'] < q['cx'] + q['r'] and lb['r'] > q['cx'] - q['r']
+                                 and lb['t'] < q['cy'] + q['r'] and lb['b'] > q['cy'] - q['r'],
+                                 (label, lb['text'], 'stands over another pin'))
+        for i, a in enumerate(data['labels']):
+            for b in data['labels'][i + 1:]:
+                self.assertFalse(a['l'] < b['r'] and a['r'] > b['l'] and a['t'] < b['b'] and a['b'] > b['t'],
+                                 (label, a['text'], b['text'], 'overlap'))
+
+    def test_the_county_names_are_near_and_clean_at_390_and_1440(self):
+        for width in (390, 1440):
+            self._check(self._look(width), f'county at {width}')
+
+    def test_the_emigrants_stops_are_near_clean_and_listed_at_390_and_1440(self):
+        for width in (390, 1440):
+            data = self._look(width, f'#person={EMIGRANT}')
+            self._check(data, f'journey at {width}')
+            height, count = data['stops'].split(',')
+            self.assertGreater(float(height), 100, f'the numbered list shows at {width}')
+            self.assertEqual(int(count), 17)
 
 
 if __name__ == '__main__':

@@ -16155,14 +16155,13 @@ class _SiteBuilder:
         # The lists under the map as place rows (plan W6): the place's first
         # photo or the place charm, where it is, how many events.
         charm = self._symbol_href('page-place', self.out_dir) or ''
-        grave_charm = self._symbol_href('page-graves', self.out_dir) or charm
 
         def place_row(p: dict) -> dict:
             glance = self._place_glance.get(p['id']) or {}
             kind = place_kind_key(str((self.place_meta.get(p['id']) or {'kind': ''})['kind'] or '').strip())
             people = people_at(p['id'])
             return {'href': p['href'], 'name': p['name'], 'pic': glance.get('pic') or '',
-                    'charm': grave_charm if kind == 'cemetery' else charm,
+                    'charm': (self._symbol_href('page-graves', self.out_dir) or charm) if kind == 'cemetery' else charm,
                     # Where it is: the places above it, never its own name
                     # again ("Washington County, New York, USA").
                     'line': ', '.join(self._place_where(p['id'])),
@@ -19723,10 +19722,8 @@ class _SiteBuilder:
         when the gallery holds photos the strip does not show; N counts
         what that tile opens, the gallery's photos less the ones shown.
         With `captions` (a place or an event page) each tile also carries
-        `cap`, the photo's caption for the line under
-        it (a photo with none is named the way the pop-up names it, "Photo
-        taken in Fairview"), and the strip `caps`, so every tile keeps that
-        line's room."""
+        `cap`, the photo's own caption ('' with none) for the line under
+        it, and the strip `caps`, so every tile keeps that line's room."""
         g = self._galleries().get(gid)
         in_gallery = set(g['keys']) if g else set()
         tiles, seen = [], set()
@@ -19760,7 +19757,7 @@ class _SiteBuilder:
                 popup['w'] = self._symbol_href('page-photo', page_dir) or ''
             tile['popup_json'] = json.dumps(popup, ensure_ascii=False) if popup else ''
             if captions:
-                tile['cap'] = p.get('caption') or (p.get('popup') or {}).get('c') or ''
+                tile['cap'] = p.get('caption') or ''
             out.append(tile)
         return {'tiles': out, 'more': more, 'gallery': gallery, 'caps': captions}
 
@@ -29115,7 +29112,6 @@ class _SiteBuilder:
         shown_people = {_href_id(e['href']) for e in entries['people']}
         shown_sources = {_href_id(e['href']) for e in entries['sources']}
         charm = self._symbol_href('page-place', self.out_dir) or ''
-        grave_charm = self._symbol_href('page-graves', self.out_dir) or charm
         where_of = {lid: self._place_where(lid) for lid in self.place_pages}
         tops = {w[-1] for w in where_of.values() if w}
         rows = []
@@ -29147,7 +29143,8 @@ class _SiteBuilder:
                 # A cemetery wears the grave charm, not the compass every
                 # other place does.
                 'pic': glance.get('pic') or '',
-                'charm': grave_charm if place_kind_key(kind_text) == 'cemetery' else charm,
+                'charm': ((self._symbol_href('page-graves', self.out_dir) or charm)
+                          if place_kind_key(kind_text) == 'cemetery' else charm),
                 'line': ' · '.join(line), 'years': ' · '.join(counts),
                 'group': group, 'kind': place_kind_key(kind_text) or _NO_KIND,
                 'people': people, 'records': records,

@@ -80,6 +80,13 @@ class SkipLinkAndTitleTests(unittest.TestCase):
                 continue
             m = re.search(r'<link rel="icon" type="image/svg\+xml" href="([^"]+)">', html)
             self.assertIsNotNone(m, p.name)
+            if p.name == '404.html':
+                # A host shows it at any depth, so its picture is written from
+                # the host's root (`/./assets/...`), which no path from the
+                # file can follow; it must name the same file the others use.
+                self.assertTrue(m.group(1).startswith('/'), m.group(1))
+                self.assertTrue((p.parent / m.group(1).lstrip('/.').lstrip('/')).is_file(), m.group(1))
+                continue
             self.assertTrue((p.parent / m.group(1)).resolve().is_file(), (p.name, m.group(1)))
 
     def test_titles_use_one_separator(self):
