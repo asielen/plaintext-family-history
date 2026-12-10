@@ -1144,9 +1144,8 @@ ul.files li.file-text { width: 100%; }
 img.thumb { height: auto; object-fit: contain; max-width: 10rem; max-height: 10rem; border-radius: var(--radius-md);
             background: var(--surface-sunken); }
 .full-size-link { display: block; font-size: var(--text-xs); margin-top: var(--space-1); }
-/* A family recording: a full-width player in the Files list, and a small
-   "play from 14:32" link beside each fact taken from it. */
-ul.files li.recording-item { width: 100%; }
+/* A family recording: a full-width player where a record's scan would
+   show, and a small "play from 14:32" link beside each fact taken from it. */
 .recording { margin: var(--space-2) 0; }
 .recording audio { width: 100%; max-width: 32rem; }
 .recording figcaption { font-size: var(--text-xs); color: var(--muted); margin-top: var(--space-1); }
@@ -1247,10 +1246,33 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
                        overflow-wrap: normal; word-break: normal; }
 [data-viewer-on] .face-box .face-name { transform: none; max-width: none; white-space: nowrap; line-height: 1.5;
                                         padding: 0 var(--space-1); text-align: left; }
+/* A long name that fits nowhere on one line goes in two (the viewer sets its width). */
+[data-viewer-on] .face-box .face-name.is-wrapped { white-space: normal; line-height: 1.3; }
 .face-box.face-unknown { border-style: dashed; }
 .face-box.is-lit { border-color: var(--table-lit); }
 .face-box.is-lit .face-name { background: #b3261e; }
-.faces-off .face-box:not(.is-lit) { opacity: 0; }
+.faces-off .face-box:not(.is-lit):not(.is-picked) { opacity: 0; }
+/* More names than fit without one covering a face or another name: the
+   frames alone, and the name of the face pointed at, tapped, or lit from the
+   People list. The viewer measures the names as drawn and decides at every
+   width (`faces-crowded`, vendor/fha-viewer.js). Without script the build
+   reckons a phone's drawing (`faces-crowded-small`), so only a phone hides
+   them; a wider screen has room for the names under their frames. */
+.faces-crowded .face-box { cursor: pointer; }
+.faces-crowded .face-box .face-name { visibility: hidden; }
+.faces-crowded .face-box:hover, .face-box.is-lit, .face-box.is-picked { z-index: 1; }
+.faces-crowded .face-box:hover .face-name, .faces-crowded .face-box.is-lit .face-name,
+.faces-crowded .face-box.is-picked .face-name { visibility: visible; }
+@media (max-width: 40rem) {
+  .faces-crowded-small .face-box .face-name { visibility: hidden; }
+  .faces-crowded-small .face-box:hover, .faces-crowded-small .face-box:focus-within { z-index: 1; }
+  .faces-crowded-small .face-box:hover .face-name, .faces-crowded-small .face-box.is-lit .face-name { visibility: visible; }
+}
+.face-box.is-picked { border-color: var(--table-lit); }
+.face-box.is-picked .face-name { background: #b3261e; }
+.photo-people .prow.is-picked { background: var(--surface); }
+.ws-hint { position: absolute; z-index: 2; right: var(--space-2); bottom: var(--space-2); margin: 0; padding: 2px var(--space-2);
+           border-radius: var(--radius-sm); background: rgb(0 0 0 / 0.7); color: #fff; font-size: var(--text-xs); }
 /* The inspector: what the file of the version in view says, as written, a
    label and its value a row. The row is as tall as the taller of the table
    and the inspector, the inspector capped at min(70vh, 40rem); past that it
@@ -1557,6 +1579,13 @@ article.source .source-reads h2 { margin-top: 0; }
 .transcript .tr-mark, .transcript .tr-blank, .transcript .tr-time { font-family: var(--font-sans); font-size: 0.85em; color: var(--muted); }
 .transcript .tr-table td, .transcript .tr-table th { white-space: pre-wrap; padding: var(--space-1) var(--space-2);
                                                      border-bottom: 1px solid var(--rule); text-align: start; }
+/* Columns the transcriber lined up with spaces (a census page, a register):
+   kept exactly as typed, in letters of one width so every answer stays under
+   its heading, scrolling sideways inside their own box when wider than the
+   column. Fidelity to the evidence, not a label style. */
+.transcript pre.tr-columns { font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.6;
+                             white-space: pre; tab-size: 8; overflow-x: auto; max-width: 100%;
+                             margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); }
 .transcript[dir="rtl"] { text-align: right; }
 /* A line in another script inside a right-to-left text (a date, a name in
    Latin letters) sets its own direction from its first letter. */
@@ -1695,7 +1724,26 @@ article.source .source-reads h2 { margin-top: 0; }
   .source-frame.has-facts, .source-frame.has-reads { grid-template-rows: auto 1fr; }
   .source-frame.has-facts .source-record, .source-frame.has-reads .source-record { grid-row: 1 / span 2; }
   .source-frame.has-facts .source-facts, .source-frame.has-reads .source-reads { grid-column: 2; grid-row: 2; }
+  /* With no scan and no player, the words take the left. */
+  .source-frame.reads-left .source-reads { grid-column: 1; grid-row: 1 / span 2; }
+  /* With words in the frame, what the record says and who it names come
+     under both columns, full width (and before the words in the page, so a
+     phone reaches them first). */
+  .source-frame.facts-below { grid-template-rows: auto 1fr auto; }
+  .source-frame.facts-below .source-facts { grid-column: 1 / -1; grid-row: 3; }
+  /* The scan stays beside the words while they scroll: it holds its place
+     in its column, down to the end of the words. */
+  .source-frame.has-reads .source-record { align-self: stretch; }
+  .source-frame.has-reads .record-hold { position: sticky; top: var(--space-4); }
+  /* A recording's words sit beside its player: no need for the way to them. */
+  .source-frame.has-listen .player-words { display: none; }
 }
+/* A recording's player where a scan would show, and the way to its words. */
+.source-player { margin: 0 0 var(--space-3); padding: var(--space-4); background: var(--surface);
+                 border: 1px solid var(--rule); border-radius: var(--radius-md); }
+.source-player audio { display: block; width: 100%; }
+.source-player figcaption { margin-top: var(--space-2); font-size: var(--text-sm); color: var(--ink-soft); }
+.player-words, .record-photo-link { margin: var(--space-2) 0 0; font-size: var(--text-sm); }
 @media (min-width: 80rem) { .source-frame.has-record { column-gap: var(--space-8); } }
 /* The sections of the page are a step under the frame's title, at every width. */
 article.source h2 { font-size: var(--text-lg); margin-top: var(--space-6); }
@@ -1727,12 +1775,22 @@ table.claims.says td.say-for { width: 32%; color: var(--ink-soft); font-size: va
   table.claims.says.says-bare td { border-bottom: none; }
   table.claims.says.says-bare tbody tr { border-bottom: 1px solid var(--rule); }
 }
+/* Beside the record the column is narrow at every width: each fact reads
+   as on a phone, what it supports under what it says, so a long name is
+   never squeezed into a third of the column. */
+.has-facts table.claims.says.says-bare tbody tr { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr);
+                                                  border-bottom: 1px solid var(--rule); }
+.has-facts table.claims.says.says-bare td { border-bottom: none; }
+.has-facts table.claims.says.says-bare td.say-for { grid-column: 2; width: auto; padding-top: 0; }
 /* The records before and after this one, at the page's foot. */
 .source-step { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-4);
                margin: var(--space-6) 0 0; padding-top: var(--space-3); border-top: 1px solid var(--rule); }
 .source-step a { display: block; max-width: 26rem; }
 .source-step small { display: block; color: var(--muted); font-size: var(--text-xs); }
 .source-step .step-next { margin-left: auto; text-align: right; }
+.source-step .step-line { display: flex; align-items: flex-start; gap: var(--space-1); }
+.source-step .step-next .step-line { justify-content: flex-end; }
+.source-step .step-line .icon { flex: none; margin-top: 0.2em; }
 .prow-face .icon { width: 100%; height: 100%; padding: 0.6rem; color: var(--muted); box-sizing: border-box; }
 /* A wide table scrolls sideways inside its own box rather than the page. */
 .table-scroll { overflow-x: auto; }
@@ -1891,7 +1949,10 @@ ul.says-list .says-page { color: var(--ink-soft); }
 .rrow > .set-aside-rows { margin: var(--space-1) 0 0; padding-left: 1.2em; font-size: var(--text-sm); color: var(--ink-soft); }
 ul.set-aside-only { list-style: none; padding-left: 1.6em; font-size: var(--text-sm); color: var(--ink-soft); }
 .set-aside-word { font-family: var(--font-sans); font-weight: 700; }
-@media print { .sources-filter, .says, .tl-thumb { display: none !important; } }
+/* The person page's "What this record says" panel is a screen tool; a
+   record page's own table of the same name (table.claims.says) is the
+   record, and prints. */
+@media print { .sources-filter, .says:not(table), .tl-thumb { display: none !important; } }
 /* A claim row a record number linked to, and the way back to the fact. */
 table.claims tr:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .row-back { display: none; margin-left: 0.5em; font-family: var(--font-sans); font-size: var(--text-xs); white-space: nowrap; }
@@ -3148,7 +3209,7 @@ a.fgs-down .icon { width: 1em; height: 1em; }
   .wb-bar, .wb-add, .wb-fix, .wb-record, .wb-pointer, .wb-fill, .wb-fill-note,
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
   .wb-add-hint, audio, .play-from, .page-menu,
-  .cite-copy, .household-open, .ws-tools, .ws-arrow, .ws-chip, .ws-film, .ws-top, .popup,
+  .cite-copy, .household-open, .ws-tools, .ws-arrow, .ws-chip, .ws-hint, .ws-film, .ws-top, .popup,
   .text-tools, .follow-along, .tr-page-link,
   .gallery-map, .home-examples, [data-featured-another], .print-page, .date-notation-link,
   .skip-link, .photo-strip-more, .badge-legend-note { display: none !important; }
@@ -3166,6 +3227,7 @@ a.fgs-down .icon { width: 1em; height: 1em; }
   .place-map:has(> iframe) { display: none !important; }
   .print-only-inline { display: inline !important; }
   .source-reads .reads-scroll { max-height: none; overflow: visible; background: none; padding-right: 0; }
+  .transcript pre.tr-columns { overflow: visible; font-size: 8.5pt; }
   .insp { max-height: none; overflow: visible; }
   /* A wide table prints whole rather than cut at the scroll edge. A census
      household fits the paper's width: its answers wrap onto a second line
@@ -3218,6 +3280,11 @@ a.fgs-down .icon { width: 1em; height: 1em; }
      of the sheet. */
   main img:not(.person-portrait) { max-height: 3.3in !important; width: auto; max-width: 100%; }
   main .ws-frame img { max-height: 8.5in !important; }
+  /* A photo's page starts its picture on the first sheet, under its title:
+     the workshop is a plain block that may split after the picture, and the
+     picture is no taller than the sheet has room for under the title. */
+  .photo-page .ws, .photo-page .ws-body { display: block; overflow: visible; }
+  main .photo-page .ws-frame img { max-height: 7in !important; }
   /* A record says what it is before its scan, on the same sheet: the kind
      line and title move above the scan, and the scan is capped so both fit
      on a Letter or A4 sheet under the site's name. */
@@ -3226,6 +3293,8 @@ a.fgs-down .icon { width: 1em; height: 1em; }
      article will not split, which once printed a first sheet with the site
      name alone. */
   .source-frame { display: block; }
+  .source-frame .record-hold { position: static; }
+  .player-words { display: none; }
   .source-head h1 { margin-bottom: var(--space-4); break-after: avoid; }
   .source-step { display: none; }
   main .source-record .ws-frame img { max-height: 6in !important; }

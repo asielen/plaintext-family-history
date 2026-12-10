@@ -91,7 +91,9 @@
         {%- endif %}
         <h2 class="insp-h">{% if photo.versions | length > 1 %}This version{% for v in photo.versions %}<span data-viewer-for="{{ v.index }}"> · {{ v.label }}</span>{% endfor %}{% else %}The file{% endif %}</h2>
         {%- for v in photo.versions %}
-        {%- if v.what %}<p class="insp-what" data-viewer-for="{{ v.index }}">{{ v.what }}</p>{% endif %}
+        {#- Each says which version it is, for a page without script, where
+            every version's line shows at once. #}
+        {%- if v.what %}<p class="insp-what" data-viewer-for="{{ v.index }}">{% if photo.versions | length > 1 %}<span class="insp-of">{{ v.label }}: </span>{% endif %}{{ v.what }}</p>{% endif %}
         {%- endfor %}
         <dl class="insp-kv">
           {%- for r in photo.inspector.secondary %}

@@ -2690,7 +2690,7 @@ class AssetTests(_Base):
         doc.write_text('a letter', encoding='utf-8')
         self.conn.execute(
             'INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
-            ('s-1111111111', 'documents/letters/note_s-1111111111.txt', 'transcript'))
+            ('s-1111111111', 'documents/letters/note_s-1111111111.txt', 'notes'))
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
         self.assertIn('original kept in the archive', html)      # not copied out of the archive
@@ -3333,11 +3333,12 @@ class DerivativeCacheTests(_Base):
         self._run(linked=False)
         block = self._read('sources/s-1111111111.html').split('<ul class="files">', 1)[1]
         block = block.split('</ul>', 1)[0]
-        self.assertIn('<span>Picture 1</span>', block)
-        self.assertIn('<span>Picture 2</span>', block)
+        # The pictures are the viewer's pages, so Files lists only the PDF.
+        self.assertNotIn('Picture', block)
         self.assertRegex(block, r'[>\s]PDF[<\s]')
         self.assertNotIn('letter-', re.sub(r'(href|src)="[^"]*"', '', block))
-        alts = re.findall(r'alt="([^"]*)"', block)
+        stage = self._read('sources/s-1111111111.html')
+        alts = re.findall(r'<img src="[^"]*" alt="([^"]*)"', stage[stage.index('data-viewer-stage'):stage.index('class="ws-film"')])
         self.assertEqual(len(alts), len(set(alts)), alts)
         # A scan page already says its number: "Page 2", not "Page 2, picture 2".
         html = self._read('sources/s-1111111111.html')
@@ -4973,7 +4974,8 @@ class SourcePortraitTests(_Base):
         self.assertIn('class="source-record"', html)
         self.assertIn('data-viewer-full', html)
         self.assertIn('media/', html)                    # a derivative, not the archive original
-        self.assertIn('full-size-link', html)             # the Files entry also links "full size"
+        # The viewer's Full size button opens it; Files does not list it again.
+        self.assertNotIn('full-size-link', html)
 
     def test_linked_portrait_uses_real_path(self):
         self._seed_source('s-1111111111', 'Photo Source', source_type='photo')
@@ -5126,12 +5128,15 @@ class FileOpeningLinkTargetTests(_Base):
             ('s-1111111111', 'photos/1880/pic.jpg', 'front'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        files_block = html[html.index('<h2>Files</h2>'):html.index('</ul>', html.index('<h2>Files</h2>'))]
-        self.assertIn('pic.jpg', files_block)
-        # thumbnail link + "full size" link, both new-tab.
-        self.assertEqual(files_block.count('target="_blank"'), 2)
-        self.assertEqual(files_block.count('rel="noopener"'), 2)
-        self.assertIn('full-size-link', files_block)
+        # The viewer's Full size button and the owner's Files list (which
+        # keeps every file in the linked preview) both open it in a new tab.
+        full = re.search(r'<a [^>]*data-viewer-full[^>]*>', html).group(0)
+        files = html[html.index('<h2>Files</h2>'):]
+        listed = re.search(r'<a href="[^"]*pic\.jpg"[^>]*>', files).group(0)
+        for link in (full, listed):
+            self.assertIn('pic.jpg', link)
+            self.assertIn('target="_blank"', link)
+            self.assertIn('rel="noopener"', link)
 
     def test_source_files_nonimage_link_opens_in_new_tab(self):
         self._seed_source('s-1111111111', 'Doc Source', source_type='letter')
@@ -5140,7 +5145,7 @@ class FileOpeningLinkTargetTests(_Base):
         doc.write_text('a letter', encoding='utf-8')
         self.conn.execute(
             'INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
-            ('s-1111111111', 'documents/letters/note_s-1111111111.txt', 'transcript'))
+            ('s-1111111111', 'documents/letters/note_s-1111111111.txt', 'notes'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
         files_block = html[html.index('<h2>Files</h2>'):html.index('</ul>', html.index('<h2>Files</h2>'))]

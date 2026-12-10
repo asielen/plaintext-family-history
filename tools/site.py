@@ -2981,6 +2981,9 @@ _TR_OL_RE = re.compile(r'^\s*(\d{1,4})[.)]\s+(.*)$')
 _TR_RULE_RE = re.compile(r'^\s*(?:-{3,}|\*{3,}|(?:\*\s+){2}\*)\s*$')
 _TR_TABLE_SEP_RE = re.compile(r'^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$')
 _TR_MARK_RE = re.compile(r'\[(?P<time>(?:\d{1,2}:)?\d{1,2}:\d{2})\]|\[[^\[\]\n]{1,300}\]|_{3,}')
+# A gap the transcriber typed to line up a column: three or more spaces, or a
+# tab, between words.
+_TR_COLUMN_GAP_RE = re.compile(r'\S(?: {3,}|\t)(?=\S)')
 _TR_BOLD_RE = re.compile(r'\*\*(?=\S)(.+?)(?<=\S)\*\*')
 _TR_ITALIC_RE = re.compile(r'(?<![*\w])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![*\w])')
 # Scripts written right to left: their transcription reads that way too.
@@ -3091,7 +3094,10 @@ def _transcript_to_html(text: str, *, play: dict | None = None,
     paragraph is its lines with their breaks; a blank line starts a new one.
     A transcript is evidence, so Markdown is read only where it is plain: a
     heading (`_transcript_heading`), a run of lines that is all list
-    (`_transcript_list`) or all `| a | b |` table rows, and a rule. A run of
+    (`_transcript_list`) or all `| a | b |` table rows, and a rule. A run in
+    which two or more lines line up columns with spaces (a gap of three or
+    more, or a tab) is kept exactly as typed (`<pre class="tr-columns">`),
+    so each answer stays under its heading. A run of
     lines is never split except at a heading or a page line. Nothing else
     changes: no curly quotes, no tidying, and HTML in the file shows as
     text. A plain or whisper transcript reads as its paragraphs."""
@@ -3158,6 +3164,13 @@ def _transcript_to_html(text: str, *, play: dict | None = None,
                 body.append('</tbody>')
             blocks.append('<div class="table-scroll"><table class="tr-table">'
                           + ''.join(body) + '</table></div>')
+            continue
+        if len(run) >= 2 and sum(1 for r in run if _TR_COLUMN_GAP_RE.search(r)) >= 2:
+            # Columns the transcriber lined up with spaces (a census page, a
+            # register): kept exactly as typed, in letters of one width, so
+            # every answer stays under its own heading.
+            blocks.append('<pre class="tr-columns">'
+                          + '\n'.join(_transcript_inline(r, play) for r in run) + '</pre>')
             continue
         found = _transcript_list(run)
         if found:
@@ -6106,6 +6119,66 @@ def _file_kind(role: str | None, copy: str | None) -> str:
     if copy:
         kind = f'{kind}, copy {copy}' if kind else f'Copy {copy}'
     return kind
+
+
+# A side of a record the viewer names as the record does ("Front", "Back,
+# copy b"), as the photo workshop names a photo's sides; any other page of
+# a record is "Page 2" there.
+_SCAN_SIDE_RE = re.compile(r'(front|back|reverse|inside|cover|envelope)(, copy \w+)?')
+
+# How a face's name is drawn without script (styles.css, `.face-name`), for
+# telling in the build whether the names of a photo would cover one another:
+# 13px letters about 7px wide, 17px a line, under the face's frame and no
+# wider than twice the frame or 7rem; the picture as a phone draws it, about
+# 300px wide and at most 500px tall.
+_FACE_NAME_CHAR_PX, _FACE_NAME_LINE_PX, _FACE_NAME_MIN_PX = 7.0, 17.0, 112.0
+_FACE_PHONE_W, _FACE_PHONE_H = 300.0, 500.0
+
+
+def _face_names_crowding(faces: list[dict], size: tuple[int, int] | None) -> str:
+    """How the build marks a photo's names for a page without script:
+    'faces-crowded-small' when they would cover a face or one another on a
+    phone (the frames alone there), '' when they fit. A wider screen always
+    shows the names: how big the picture is drawn there depends on the
+    screen's height as much as its width, so the build cannot tell a near
+    miss from a touch, and a name half under its neighbour still says who
+    is in the picture."""
+    return 'faces-crowded-small' if _face_names_crowd(faces, size) else ''
+
+
+def _face_names_crowd(faces: list[dict], size: tuple[int, int] | None,
+                      draw_w: float = _FACE_PHONE_W, draw_h: float = _FACE_PHONE_H) -> bool:
+    """Would the names of these faces, set under their frames as a page
+    without script sets them, cover another face or another name with the
+    picture drawn inside `draw_w` by `draw_h` (a phone's, by default)?
+    Then the page shows the frames alone and a name only for the face
+    pointed at (`_face_names_crowding`), so no name ever covers a face or
+    another name; with script the viewer measures the real names and
+    decides again at every width. `faces` are the viewer's boxes (percent
+    of the picture), `size` the picture's (width, height)."""
+    if len(faces) < 2:
+        return False
+    w, h = (size if size and size[0] and size[1] else (4, 3))
+    width = draw_w
+    height = width * h / w
+    if height > draw_h:
+        width, height = width * draw_h / height, draw_h
+    boxes, names = [], []
+    for f in faces:
+        bx, by = f['left'] / 100 * width, f['top'] / 100 * height
+        bw, bh = f['width'] / 100 * width, f['height'] / 100 * height
+        text = len(str(f.get('label') or '')) * _FACE_NAME_CHAR_PX + 4
+        lw = min(text, max(2 * bw, _FACE_NAME_MIN_PX))
+        lh = _FACE_NAME_LINE_PX * max(1, -(-int(text) // max(1, int(lw))))
+        boxes.append((bx, by, bw, bh))
+        names.append((bx + bw / 2 - lw / 2, by + bh + 3, lw, lh))
+
+    def hit(a, b) -> bool:
+        return (min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]) > 0
+                and min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]) > 0)
+
+    return any(hit(names[i], names[j]) or hit(names[i], boxes[j])
+               for i in range(len(faces)) for j in range(len(faces)) if i != j)
 
 
 def _file_word(path: str) -> str:
@@ -12014,8 +12087,23 @@ class _SiteBuilder:
         source_type = row['source_type'] or ''
         pictures = self._source_pictures(row['title'] or fmt_id_display(sid), scans, page_dir)
         transcript, translation = self._source_texts(sid)
-        transcript = self._source_text_view(transcript, scans, files, recordings)
-        translation = self._source_text_view(translation, scans, files, recordings, 'tl')
+        transcript = self._source_text_view(transcript, scans, files, recordings, pictures=pictures)
+        translation = self._source_text_view(translation, scans, files, recordings, 'tl',
+                                             pictures=pictures)
+        # A recording that plays has its player where a scan would show.
+        # On the family site Files lists only what the page does not already
+        # hold: not a scan the viewer shows (its Full size button opens the
+        # same picture), not a player, and not a text whose words are on the
+        # page. The owner's linked preview and workbench keep every file, by
+        # its file name, to find it by (and for the workbench's "open"
+        # buttons); a recording there is a link, its player is at the top.
+        players = [f for f in files if f.get('audio_href')]
+        shown_texts = {t['path'] for t in (transcript, translation) if t and t.get('path')}
+        if self.linked or self.workbench:
+            listed = list(files)
+        else:
+            listed = [f for f in files if not f.get('audio_href')
+                      and not (any(f is s for s in scans) or f.get('path') in shown_texts)]
 
         ctx = {
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
@@ -12035,7 +12123,10 @@ class _SiteBuilder:
                 {str(c['information'] or '').strip().lower() for c in shown_rows}),
             'reliability_label': 'Reliability' if self.linked else 'Kind of record',
             'places': [self._markup(str(p)) for p in places],
-            'source_class': row['source_class'] or '', 'claims': claims, 'files': files,
+            'source_class': row['source_class'] or '', 'claims': claims, 'files': listed,
+            'players': players,
+            # A photo that is this record: a link back to its own page.
+            'photo_href': self._source_photo_href(sid, page_dir),
             # The scans, largest first on the page: the record's main image,
             # then its front, then the rest in the record's order. The same
             # web copies the Files list made, so nothing here is checked twice.
@@ -12072,7 +12163,7 @@ class _SiteBuilder:
             'notes_html': notes_html,
             'notes_entries': notes_entries,
             'has_play': any(c['play'] for c in claims),
-            'has_recordings': any(f.get('audio_href') for f in files),
+            'has_recordings': bool(players),
         }
         # A photo that is this record shows the same facts on its own page,
         # read from here so the two pages never disagree. Its folder is one
@@ -12259,6 +12350,10 @@ class _SiteBuilder:
                 return
             add(('person', self._shown_row(meta)['id']), rs)
 
+        # Who is heard on the record's recordings (`speakers:`, SPEC A.10)
+        # comes first, as "Speaker", so the list says who is talking.
+        for pid in (self.recordings.get(sid) or {}).get('speakers', []):
+            add_person(normalize_id(str(pid)), ('speaker',))
         for c in shown_rows:
             shown = set(self._shown_claim_people(c['id']))
             pairs = claim_role_pairs(
@@ -12494,6 +12589,27 @@ class _SiteBuilder:
         return tuple(self._source_dated[i][2] if 0 <= i < len(self._source_dated) else None
                      for i in (at - 1, nxt))
 
+    def _source_photo_href(self, sid: str, page_dir: Path) -> str | None:
+        """The page of the photo that is this record, for a link back from
+        the record's page (the photo's page links to its record), or None
+        when no photo with a page of its own is this record. Read from the
+        photo catalog, as the photo pages themselves are chosen
+        (`_photo_page_groups`)."""
+        if self.__dict__.get('_photo_of_source') is None:
+            found: dict[str, str] = {}
+            pages = self._photo_page_groups()
+            for key, rows in sorted(self._catalog_rows_by_key().items()):
+                if key not in pages:
+                    continue
+                for r in rows:
+                    if r['source_id']:
+                        found.setdefault(normalize_id(str(r['source_id'])), key)
+            self._photo_of_source = found
+        key = self._photo_of_source.get(normalize_id(sid))
+        if key is None:
+            return None
+        return _rel_href(self.photos_dir / photo_page_name(key), page_dir)
+
     def _source_step(self, sid: str, row, page_dir: Path) -> dict | None:
         """The records just before and after this one in date order, for the
         foot of its page: {'prev': {'href', 'title', 'date'}, 'next': ...}.
@@ -12654,11 +12770,19 @@ class _SiteBuilder:
         nothing)."""
         items = []
         many = len(scans) > 1
+        # A side the record names ("Front", "Back") is the page's name in the
+        # chip and the strip, as the photo workshop names a photo's sides;
+        # any other page is "Page 2". Two pages with one name are both by number.
+        kinds = [(s.get('kind') or '') for s in scans]
+        sides = [k if k and not s.get('kind_by_type') and _SCAN_SIDE_RE.fullmatch(k.lower()) else ''
+                 for k, s in zip(kinds, scans)]
         for n, s in enumerate(scans, 1):
             kind = (s.get('kind') or '').lower()
+            side = sides[n - 1] if many and sides.count(sides[n - 1]) == 1 else ''
             # What the record says the page is, when that is more than the chip's
-            # own "Page 2" ("Page, copy p2056", "Back"): never a bare "page" or "scan".
-            said = (bool(kind) and not s.get('kind_by_type')
+            # own "Page 2" ("Page, copy p2056"): never a bare "page" or "scan",
+            # nor the side already named in the chip.
+            said = (bool(kind) and not s.get('kind_by_type') and not side
                     and not re.fullmatch(r'(page|scan|image|picture|file)( \d+)?', kind))
             size = None
             if s.get('path'):
@@ -12666,16 +12790,18 @@ class _SiteBuilder:
                     size = _drawn_size(resolve_path(s['path'], self.fha_config, self.archive_root), 10**9, 10**9)
                 except Exception:  # noqa: BLE001 - a size is a detail; leave it out
                     size = None
-            alt = (f'Page {n} of {title}' if many else f'Scan of {title}') + (f', {kind}' if said else '')
+            label = side or (f'Page {n}' if many else 'The record')
+            alt = (f'{label} of {title}' if many else f'Scan of {title}') + (f', {kind}' if said else '')
             items.append({
-                'index': n, 'src': s['thumb_href'], 'label': f'Page {n}' if many else 'The record',
+                'index': n, 'src': s['thumb_href'], 'label': label,
                 'alt': alt, 'size': size, 'caption': s['kind'] if said else '',
                 'thumb': self._photo_thumb(s['path'], page_dir) if many and s.get('path') else None,
             })
         return items
 
     def _source_text_view(self, text: dict | None, scans: list[dict], files: list[dict],
-                          recordings: list[dict], id_prefix: str = 'tr') -> dict | None:
+                          recordings: list[dict], id_prefix: str = 'tr',
+                          pictures: list[dict] | None = None) -> dict | None:
         """A transcription or translation as its source page shows it (#704):
         `text` (`_source_texts`) with `html`, its words formatted
         (`_transcript_to_html`), and `pages`, the page headings it holds.
@@ -12686,7 +12812,9 @@ class _SiteBuilder:
         without script still opens the right page. With no scan, a heading
         opens the record's PDF at that page (`#page=N`: its place among the
         headings; a plain "Page N" heading's own N, since "p. 2055" is the
-        record's folio, not a page of the PDF). A translation's headings
+        record's folio, not a page of the PDF). Each link names its page ("See
+        page 3", "See the back", by the viewer's name for it, `pictures`), so
+        a screen reader's list of links tells them apart. A translation's headings
         take `id_prefix` 'tl', so its anchors differ. A time in a
         transcript ("[00:14:32]") plays the record's recording from there
         when exactly one recording plays on the page, and `follow` names that
@@ -12711,15 +12839,19 @@ class _SiteBuilder:
             if k is None and not by_copy and n < len(scans):
                 k = n   # no page carries a label: the text's order is the scan's
             if k is not None:
+                name = (pictures[k]['label'] if pictures and k < len(pictures) else f'Page {k + 1}')
+                words = ('See the scan' if len(scans) == 1
+                         else f'See {name[:1].lower()}{name[1:]}' if re.fullmatch(r'Page \d+', name)
+                         else f'See the {name.lower()}')
                 return (f' <a class="tr-page-link" href="{html.escape(scans[k]["link_href"])}" '
-                        f'{link_attrs} data-scan-goto="{k}">See this page</a>')
+                        f'{link_attrs} data-scan-goto="{k}">{words}</a>')
             if pdf and not scans:
                 # Its place among the headings, unless it says plainly which
                 # page ("Page 3"): a folio ("p. 2055") is the record's own.
                 plain = re.fullmatch(r'\[?\s*page\s+(\d{1,4})\s*\]?', label.strip(), re.I)
                 number = int(plain.group(1)) if plain and int(plain.group(1)) > 0 else n + 1
                 return (f' <a class="tr-page-link" href="{html.escape(pdf)}#page={number}" '
-                        f'{link_attrs}>See this page</a>')
+                        f'{link_attrs}>See page {number}</a>')
             return ''
 
         body, pages = _transcript_to_html(text['text'], play=play, page_link=page_link,
@@ -12730,7 +12862,7 @@ class _SiteBuilder:
                 'follow': play['audio_id'] if play and 'class="play-from tr-time"' in body else None}
 
     def _source_texts(self, sid: str) -> tuple[dict | None, dict | None]:
-        """(transcription, translation) of a source, as `{'text', 'unchecked'}`
+        """(transcription, translation) of a source, as `{'text', 'unchecked', 'path'}`
         or None: the first file the record lists with `role: transcript`
         (else `extracted-text`, a PDF's own words) and the first with `role:
         translation` (SPEC §14), read as plain text.
@@ -12782,7 +12914,7 @@ class _SiteBuilder:
                 continue
             kept = re.sub(r'<!--.*?-->', '', kept, flags=re.S).strip()
             if kept:
-                out[slot] = {'text': kept, 'unchecked': 'AI-DRAFT' in text}
+                out[slot] = {'text': kept, 'unchecked': 'AI-DRAFT' in text, 'path': rel}
         return out['transcript'], out['translation']
 
     def _source_file_entries(self, sid: str, page_dir: Path) -> tuple[list[dict], list[dict]]:
@@ -20974,6 +21106,12 @@ class _SiteBuilder:
             row = self._person_row(p['face'], page_dir)
             if row is not None:
                 row = {**row, 'line': p['kin'] or row['line']}
+                # The narrow inspector says "born" once: "born 1828 in
+                # Springfield", not the place on one line and the year under it.
+                place = re.fullmatch(r'born in (.+)', row['line'] or '')
+                year = re.fullmatch(r'born (\S.*)', row['years'] or '')
+                if place and year:
+                    row = {**row, 'line': f'born {year.group(1)} in {place.group(1)}', 'years': ''}
             else:   # no page of their own: the name, as words
                 row = {'href': '', 'name': p['name'], 'years': '', 'line': p['kin'] or '',
                        'face': '', 'drawn': True}
@@ -20984,7 +21122,11 @@ class _SiteBuilder:
             items.append({'index': v['index'], 'src': v['href'], 'label': v['label'],
                           'what': v['what'], 'alt': f'{v["label"]}: {title}',
                           'thumb': self._photo_thumb(v['path'], page_dir),
-                          'faces': v['faces'], 'size': size})
+                          'faces': v['faces'], 'size': size,
+                          # Names that would cover a face or one another
+                          # without script: the frames alone, a name when
+                          # its face is pointed at (the viewer decides again).
+                          'crowded': _face_names_crowding(v['faces'], size)})
         trails = self._photo_trails(key, page_dir)
         ctx = {
             'key': key, 'title': title, 'pictures': items, 'versions': versions,
