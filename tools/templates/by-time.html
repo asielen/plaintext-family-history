@@ -2,6 +2,7 @@
 {% import "_parts.html" as parts %}
 {% from "_figures.html" import period_switch %}
 {% block title %}People by when they were born - {{ site_title }}{% endblock %}
+{% block head %}<noscript><style>.fbar[data-reserve] { display: none; }</style></noscript>{% endblock %}
 {% block content %}
 {#- People by time (TOOLING §12, "Indexes"): one page for everyone the site
     lists with a known birth year. The period bar is the control; the people
@@ -25,7 +26,7 @@
   {%- if show_search %}
   {%- call parts.filter_bar('Find a person born in this period',
         search={'label': 'Find a person by name', 'placeholder': 'Search these people by name', 'short': 'Search by name'},
-        size=50) %}
+        size=50, reserve=true) %}
     {{ parts.dropdown('sort', 'Order', [{'value': 'old', 'label': 'Oldest first'}, {'value': 'new', 'label': 'Youngest first'}, {'value': 'name', 'label': 'By name'}], icon_name='sort') }}
   {%- endcall %}
   <ul class="prows" data-index-list></ul>
@@ -33,7 +34,9 @@
   {%- endif %}
   <p><a href="people.html">Everyone, by family name</a></p>
 </article>
-{#- Deferred, so the page's words arrive before the 200 KB name list does. -#}
-{% if show_search %}<script src="data/search-data.js" defer></script>{% endif %}
-<script src="vendor/fha-index.js" defer></script>
+{#- Both start loading once the page has painted (the site's own lazy loader,
+    vendor/fha-site.js), so the 200 KB name list does not take the line from
+    the stylesheet and fonts the first words wait for. -#}
+{% if show_search %}<script type="fha/lazy" data-src="data/search-data.js"></script>{% endif %}
+<script type="fha/lazy" data-src="vendor/fha-index.js"></script>
 {% endblock %}

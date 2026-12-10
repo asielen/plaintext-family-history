@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import test_site_home as home_tests   # noqa: E402
 import test_site_people_lists as lists   # noqa: E402
+import test_site_indexes as idx   # noqa: E402
 from test_site_indexes import base_id   # noqa: E402
 
 site = lists.site
@@ -36,17 +37,49 @@ HAS_NODE = shutil.which('node') is not None
 class ScriptsWaitTests(lists._Lists):
     """S8: the page's words come first; the name list loads after them."""
 
-    def test_people_and_people_by_time_defer_both_scripts_in_order(self):
+    def test_both_scripts_start_after_the_page_has_painted_in_order(self):
         self.many()
         self.build()
         for rel in ('people.html', 'people-by-time.html'):
             page = self.text(rel)
-            data = '<script src="data/search-data.js" defer></script>'
-            index = '<script src="vendor/fha-index.js" defer></script>'
+            data = '<script type="fha/lazy" data-src="data/search-data.js"></script>'
+            index = '<script type="fha/lazy" data-src="vendor/fha-index.js"></script>'
             self.assertIn(data, page, rel)
             self.assertIn(index, page, rel)
             self.assertLess(page.index(data), page.index(index), rel)
-            self.assertNotRegex(page, r'<script src="[^"]*(search-data|fha-index)\.js"></script>')
+            # No plain or deferred script tag asks for them while the page paints.
+            self.assertNotRegex(page, r'<script src="[^"]*(search-data|fha-index)\.js"')
+
+    def test_the_search_box_has_its_room_from_the_first_paint(self):
+        self.many()
+        self.build()
+        for rel in ('people.html', 'people-by-time.html'):
+            page = self.text(rel)
+            self.assertRegex(page, r'<div class="fbar"[^>]*inert data-reserve', rel)
+            self.assertIn('<noscript><style>.fbar[data-reserve] { display: none; }</style></noscript>', page, rel)
+
+    def test_the_index_script_starts_at_once_when_the_page_is_already_loaded(self):
+        js = (VENDOR / 'fha-index.js').read_text(encoding='utf-8')
+        self.assertRegex(js, r"document\.readyState === 'complete'\) start\(\);\s*else document\.addEventListener\('DOMContentLoaded', start\);")
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_in_a_browser_the_lists_arrive_and_nothing_moves(self):
+        from _cdp import Cdp
+        self.many()
+        self.build()
+        c = Cdp(idx.CHROME, 1050, 900)
+        try:
+            c.send('Page.enable')
+            c.send('Page.addScriptToEvaluateOnNewDocument', source=(
+                "window.__cls=0;new PerformanceObserver(l=>{for(const e of l.getEntries())"
+                "if(!e.hadRecentInput)window.__cls+=e.value}).observe({type:'layout-shift',buffered:true})"))
+            for rel in ('people.html', 'people-by-time.html'):
+                c.open((self.out / rel).as_uri())
+                c.wait_for("document.querySelector('[data-index-q]') && !document.querySelector('.fbar[inert]')",
+                           20, 'the script to bind the search box')
+                self.assertLess(c.value('window.__cls'), 0.01, rel)
+        finally:
+            c.close()
 
     def test_the_largest_name_is_open_in_the_html_itself(self):
         self.many()
@@ -105,8 +138,35 @@ class SurnameRecordsTests(lists._Lists):
             self.build()
         page = self.text('surnames/wren.html')
         self.assertEqual(len(re.findall(r'<li class="rrow"', page)), 20)
-        self.assertRegex(page, r'<a href="\.\./sources\.html#q=Wren">[^<]*10 more[^<]*</a>')
+        self.assertRegex(page, r'Showing 20 of 30 records[^<]*<a href="\.\./sources\.html#q=Wren">Search all 30 in the sources</a>')
         self.assertNotRegex(page, r'<p class="note">and \d+ more\.</p>')
+
+    def test_a_long_list_prints_its_first_fifty_and_says_how_many_more(self):
+        self.records(70)
+        self.build()
+        page = self.text('surnames/wren.html')
+        self.assertIn('data-print-limit="50"', page)
+        self.assertIn('<p class="print-only">20 more records that mention this family are on the site.</p>', page)
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertIn('.index-embedded[data-print-limit] .rrows > li:nth-child(n+51) { display: none; }', css)
+        js = (VENDOR / 'fha-index.js').read_text(encoding='utf-8')
+        self.assertIn('cfg.printLimit ? Math.min(list.length, cfg.printLimit)', js)
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_on_paper_with_no_script_only_fifty_rows_print(self):
+        from _cdp import Cdp
+        self.records(70)
+        self.build()
+        c = Cdp(idx.CHROME, 1050, 900)
+        try:
+            c.send('Emulation.setScriptExecutionDisabled', value=True)
+            c.paper()
+            c.open((self.out / 'surnames' / 'wren.html').as_uri())
+            shown = c.value("Array.from(document.querySelectorAll('.rrows > li')).filter(l => l.offsetParent !== null).length")
+            self.assertEqual(shown, 50)
+            self.assertTrue(c.value("getComputedStyle(document.querySelector('.print-only')).display !== 'none'"))
+        finally:
+            c.close()
 
 
 class HomeFamilyLinesTests(home_tests._Home):
@@ -140,6 +200,10 @@ class HomeFamilyLinesTests(home_tests._Home):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
         self.assertRegex(css, r'ul\.pcards\.home-lines\s*\{[^}]*repeat\(auto-fit')
 
+    def test_a_few_names_do_not_stretch_into_huge_cards(self):
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertRegex(css, r'ul\.pcards\.home-lines\s*\{[^}]*repeat\(auto-fit, minmax\(min\(var\(--card-min\), 100%\), 18rem\)\)')
+
     def test_a_cropped_portrait_is_centred_on_the_tagged_face(self):
         from PIL import Image
         picture = self.archive_root / 'wide.jpg'
@@ -172,6 +236,75 @@ class HomeFamilyLinesTests(home_tests._Home):
             self._run()
         lines = re.search(r'<ul class="pcards home-lines".*?</ul>', self.home(), re.S).group(0)
         self.assertIn('<img src="media/wide.jpg" alt="" loading="lazy">', lines)
+
+
+class AvatarFocusTests(lists._Lists):
+    """A list row's round face shows the tagged face of a wide portrait."""
+
+    def test_the_row_and_the_search_file_carry_the_face_position(self):
+        self.many()
+        pid = 'p-001aaaaaaa'
+        with mock.patch.object(site._SiteBuilder, '_row_face_focus',
+                               lambda s_, p: '12% 50%' if p == pid else ''),              mock.patch.object(site._SiteBuilder, '_row_face',
+                               lambda s_, p, d: ('media/x.jpg', False)):
+            self.build()
+        page = self.text('surnames/ashbrook.html')
+        self.assertIn('<img src="media/x.jpg" alt="" width="40" height="40" loading="lazy" style="object-position: 12% 50%">', page)
+        self.assertEqual(page.count('object-position'), 1)
+        first = next(p for p in self.data()['people'] if p['href'].endswith(pid + '.html'))
+        self.assertEqual(first['fp'], '12% 50%')
+        self.assertNotIn('fp', next(p for p in self.data()['people'] if not p['href'].endswith(pid + '.html')))
+
+    def test_the_focus_is_worked_out_from_the_original_and_its_marked_faces(self):
+        from PIL import Image
+        self.many()
+        self.build()
+        picture = self.root / 'wide.jpg'
+        Image.new('RGB', (1200, 400), 'white').save(picture)
+        b = site._SiteBuilder.__new__(site._SiteBuilder)
+        b._row_focus_cache = {}
+        b._row_face_origin = {'p-x': picture}
+        b._profile_photo_file = lambda pid: picture
+        face = (0.9, 0.4, 0.1, 0.3)
+        b._face_boxes_of_file = lambda f: [face]
+        self.assertEqual(b._row_face_focus('p-x'), site._crop_focus(3.0, 1.0, [face]))
+        self.assertNotIn(b._row_face_focus('p-x'), ('', '50% 50%'))
+        b._row_focus_cache = {}
+        b._face_boxes_of_file = lambda f: []
+        self.assertEqual(b._row_face_focus('p-x'), '')
+
+    def test_the_browser_rows_use_it(self):
+        js = (VENDOR / 'fha-index.js').read_text(encoding='utf-8')
+        self.assertIn('img.style.objectPosition = p.focus', js)
+        self.assertIn('focus: e.fp', js)
+
+
+class EmptyListTests(idx._Indexes):
+    """A list that matches nothing says so once and offers one button."""
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_one_message_and_one_clear_button_and_the_block_is_centred(self):
+        from _cdp import Cdp
+        self.seed_couple()
+        for i in range(30):
+            sid = 's-' + base_id(i)
+            self.source(sid, f'Register page {i:03d}', date=str(1850 + i))
+            self.claim('c-' + base_id(i), sid, 'residence', str(1850 + i), [idx.THOMAS])
+        self.build()
+        c = Cdp(idx.CHROME, 1440, 900)
+        try:
+            c.open((self.out / 'sources.html').as_uri() + '#q=zzzz')
+            c.wait_for("document.querySelector('[data-index-empty]') && !document.querySelector('[data-index-empty]').hidden",
+                       20, 'the empty block')
+            self.assertEqual(c.value("document.querySelector('[data-index-count]').textContent.trim()"), '')
+            self.assertEqual(c.value("Array.from(document.querySelectorAll('main button')).filter(b => b.textContent.trim() === 'Clear filters' && b.offsetParent !== null).length"), 1)
+            self.assertEqual(c.value("(document.querySelector('main').textContent.match(/Nothing matches|No record matches/g) || []).length"), 1)
+            off = c.value("(function(){var r=document.querySelector('[data-index-empty]').getBoundingClientRect();"
+                          "var m=document.querySelector('main').getBoundingClientRect();"
+                          "return Math.abs((r.left+r.right)/2-(m.left+m.right)/2);})()")
+            self.assertLess(off, 2)
+        finally:
+            c.close()
 
 
 class SearchWordsTests(unittest.TestCase):

@@ -9384,6 +9384,8 @@ class _SiteBuilder:
         self._profile_photo_cache: dict[str, Path | None] = {}
         self._row_face_cache: dict[str, tuple[Path, bool] | None] = {}
         self._row_face_origin: dict[str, Path] = {}
+        self._row_focus_cache: dict[str, str] = {}
+        self._face_path_map: dict[str, str] | None = None
         # Each placeholder picture copied into assets/ once (`_placeholder_href`).
         self._placeholder_files: dict[str, Path | None] = {}
         # Who shows a face cut from a group photo, and which photo's source
@@ -26686,20 +26688,41 @@ class _SiteBuilder:
         way `_faces_focus` does. [] without a catalog or a match."""
         if self.photos_conn is None:
             return []
-        want = os.path.normcase(os.path.abspath(original))
-        try:
-            paths = [r[0] for r in self.photos_conn.execute(
-                'SELECT DISTINCT path FROM photo_face_regions')]
-        except sqlite3.DatabaseError:
-            return []
-        for path in paths:
+        if self._face_path_map is None:
+            # Read once: every list row asks, and there may be thousands.
+            found: dict[str, str] = {}
             try:
-                if os.path.normcase(os.path.abspath(
-                        resolve_path(path, self.fha_config, self.archive_root))) == want:
-                    return self._face_boxes(path)
-            except Exception:  # noqa: BLE001 - an unresolvable row is not this photo
-                continue
-        return []
+                paths = [r[0] for r in self.photos_conn.execute(
+                    'SELECT DISTINCT path FROM photo_face_regions')]
+            except sqlite3.DatabaseError:
+                paths = []
+            for path in paths:
+                try:
+                    found.setdefault(os.path.normcase(os.path.abspath(
+                        resolve_path(path, self.fha_config, self.archive_root))), path)
+                except Exception:  # noqa: BLE001 - an unresolvable row is not this photo
+                    continue
+            self._face_path_map = found
+        stored = self._face_path_map.get(os.path.normcase(os.path.abspath(original)))
+        return self._face_boxes(stored) if stored else []
+
+    def _row_face_focus(self, pid: str) -> str:
+        """Where the small round face in a list row (`_row_face`) sits so a
+        wide or tall portrait's marked face shows, not its middle: a CSS
+        object-position for the square avatar, '' to keep the middle (no
+        face marked, or the picture is already square or a face cut out of
+        a photo). Measured from the original, as the cards are
+        (`_portrait_card_focus`)."""
+        if pid in self._row_focus_cache:
+            return self._row_focus_cache[pid]
+        out = ''
+        origin = self._row_face_origin.get(pid)
+        if origin is not None and self._profile_photo_file(pid) is not None:
+            size = _picture_size(Path(origin))
+            if size and size[0] and size[1]:
+                out = _crop_focus(size[0] / size[1], 1.0, self._face_boxes_of_file(Path(origin)))
+        self._row_focus_cache[pid] = out
+        return out
 
     def _home_place_map(self, ranked: list[dict]) -> dict:
         """"By place" as a drawn map (`_drawn_map`): every place
@@ -27629,6 +27652,9 @@ class _SiteBuilder:
                 # A portrait cut down for rows is named for the person, so
                 # the file's address is not repeated in the list.
                 entry['f'] = 1 if face == f'media/faces-row/{normalize_id(pid)}.jpg' else face
+                focus = self._row_face_focus(pid)
+                if focus:
+                    entry['fp'] = focus
             elif face:
                 if face not in drawn_faces:
                     drawn_faces.append(face)
@@ -27991,7 +28017,8 @@ class _SiteBuilder:
         face, drawn = self._row_face(pid, page_dir)
         return {'href': _rel_href(self.persons_dir / _page_filename(shown['id']), page_dir),
                 'name': self._maiden_form(pid, name), 'years': years,
-                'line': self._distinguishing_line(pid), 'face': face, 'drawn': drawn}
+                'line': self._distinguishing_line(pid), 'face': face, 'drawn': drawn,
+                'focus': '' if drawn else self._row_face_focus(pid)}
 
 
     def _place_parent(self, lid: str) -> str | None:

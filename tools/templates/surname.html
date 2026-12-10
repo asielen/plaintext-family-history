@@ -49,9 +49,10 @@
   </section>
 
   {% if records %}
-  <section class="index-page index-embedded" data-index="records" data-noun-one="record" data-noun="records"
+  <section class="index-page index-embedded" data-index="records" data-noun-one="record" data-noun="records"{% if records | length > 50 %} data-print-limit="50"{% endif %}
            data-empty-text="No record matches these choices.">
   <h2>Records that mention them</h2>
+  {% if more_records %}<p class="note">Showing {{ '{:,}'.format(records | length) }} of {{ '{:,}'.format(records | length + more_records) }} records, the ones that name most of the family. <a href="{{ sources_search_href }}">Search all {{ '{:,}'.format(records | length + more_records) }} in the sources</a>.</p>{% endif %}
   {% if records | length > 12 %}
   {%- call parts.filter_bar('Choose which records to show',
         search={'label': 'Search the records', 'placeholder': 'Search titles and people', 'short': 'Search records'},
@@ -68,7 +69,7 @@
     {%- endfor %}
   </ul>
   {% if records | length > 12 %}{{ parts.pager() }}{% endif %}
-  {% if more_records %}<p class="note"><a href="{{ sources_search_href }}">{{ '{:,}'.format(more_records) }} more records name this family. Search them in the sources</a></p>{% endif %}
+  {% if records | length > 50 %}<p class="print-only">{{ '{:,}'.format(records | length + more_records - 50) }} more records that mention this family are on the site.</p>{% endif %}
   </section>
   {% endif %}
   <p><a href="../people.html">All family names</a></p>

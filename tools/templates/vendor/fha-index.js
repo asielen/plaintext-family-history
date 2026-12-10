@@ -571,6 +571,7 @@
     var moreEl = root.querySelector('[data-index-more]');
     var pagerEl = root.querySelector('[data-index-pager]');
     var clearEl = root.querySelector('[data-index-clear]');
+    var nothingShown = false;   // the empty block is showing
     var bar = root.querySelector('[data-fbar]');
     var doneEl = root.querySelector('[data-fbar-done]');
     var qEl = root.querySelector('[data-index-q]');
@@ -632,7 +633,7 @@
       var first = 0;
       var last;
       if (printing) {
-        last = list.length;
+        last = cfg.printLimit ? Math.min(list.length, cfg.printLimit) : list.length;
       } else if (pagerEl) {
         at.pages = Math.max(1, Math.ceil(list.length / size));
         at.page = Math.min(Math.max(1, parseInt(state.page, 10) || 1), at.pages);
@@ -679,9 +680,13 @@
       if (emptyEl) emptyEl.hidden = !nothing;
       listEl.hidden = nothing;
       root.querySelectorAll('.fbar-size').forEach(function (n) { n.hidden = nothing; });
+      nothingShown = nothing;
       if (countEl) {
-        countEl.textContent = pagerEl ? rangeText(first + 1, last, list.length, rows.length, cfg.noun)
-                                      : countText(last, list.length, cfg.noun, !qEl);
+        // The empty block below says "nothing matches" and offers the one
+        // "Clear filters"; the bar's count line says nothing then.
+        countEl.textContent = nothing ? ''
+          : pagerEl ? rangeText(first + 1, last, list.length, rows.length, cfg.noun)
+                    : countText(last, list.length, cfg.noun, !qEl);
       }
       if (moreEl) {
         moreEl.hidden = !!pagerEl || list.length <= last;
@@ -747,7 +752,7 @@
         if (v) root.setAttribute('data-view-' + k, v); else root.removeAttribute('data-view-' + k);
       });
       var set = chosenKeys(state, display).length;
-      if (clearEl) clearEl.hidden = !set;
+      if (clearEl) clearEl.hidden = !set || nothingShown;
       root.querySelectorAll('[data-fbar-set]').forEach(function (n) {
         n.textContent = set ? ' (' + set + ')' : '';
       });
@@ -1127,7 +1132,11 @@
     var li = el('li', 'prow');
     var face = el('span', 'prow-face' + (p.charm ? ' is-charm' : p.drawn ? ' is-drawn' : ''));
     face.setAttribute('aria-hidden', 'true');
-    if (p.charm || p.face) face.appendChild(picture(null, p.charm || p.face, 40, 40));
+    if (p.charm || p.face) {
+      var img = picture(null, p.charm || p.face, 40, 40);
+      if (p.focus && !p.charm) img.style.objectPosition = p.focus;
+      face.appendChild(img);
+    }
     else face.appendChild(personIcon());
     li.appendChild(face);
     var main = el('span', 'prow-main');
@@ -1192,7 +1201,8 @@
       : (e.f === 1 ? 'media/faces-row/' + idOf(e.href) + '.jpg' : e.f);
     return { href: fromRoot(e.href, prefix), name: e.full || e.name,
              years: e.yx !== undefined ? e.yx : listYears(e.years),
-             line: e.married || e.line || '', face: fromRoot(face, prefix), drawn: drawn };
+             line: e.married || e.line || '', face: fromRoot(face, prefix), drawn: drawn,
+             focus: e.fp || '' };
   }
   api.entryPerson = entryPerson;
   api.listYears = listYears;
@@ -1529,6 +1539,7 @@
       });
     }
     var view = lister(root, rows, {
+      printLimit: parseInt(root.getAttribute('data-print-limit'), 10) || 0,
       filters: filters, facet: facet, sorts: sorts, sortDefault: sortDefault,
       group: grouped ? function (key) {
         return key === sortDefault ? function (row) { return row.group; } : null;
@@ -1561,10 +1572,15 @@
   api.pages = pages;
   api.domPage = domPage;
 
-  document.addEventListener('DOMContentLoaded', function () {
+  function start() {
     document.querySelectorAll('.index-page[data-index]').forEach(function (root) {
       var own = pages[root.getAttribute('data-index')];
       if (own) own(root); else domPage(root);
     });
-  });
+  }
+  // A page that loads this after it has painted (the site's lazy loader)
+  // is past DOMContentLoaded already; one that loads it in the page (plain
+  // or deferred) still waits for it, so the page's other scripts have run.
+  if (document.readyState === 'complete') start();
+  else document.addEventListener('DOMContentLoaded', start);
 })();

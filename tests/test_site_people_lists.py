@@ -105,7 +105,7 @@ class PeopleListTests(_Lists):
         # The new per-person keys say nothing a row does not show.
         for p in data['people']:
             self.assertLessEqual(set(p), {'name', 'years', 'href', 't', 'm', 'born', 'line',
-                                          'full', 'yx', 'f', 'x', 's'})
+                                          'full', 'yx', 'f', 'x', 's', 'fp'})
 
     def test_a_row_without_a_portrait_gets_the_drawn_stand_in(self):
         self.many()
@@ -187,13 +187,13 @@ class ByTimeTests(_Lists):
         page = self.text('people-by-time.html')
         self.assertIn('data-index="time"', page)
         self.assertIn('data-filter="when"', page)
-        self.assertIn('<script src="data/search-data.js" defer></script>', page)
+        self.assertIn('<script type="fha/lazy" data-src="data/search-data.js"></script>', page)
 
     def test_with_script_off_the_page_links_each_period_to_its_full_list(self):
         self.many()
         self.build()
         page = self.text('people-by-time.html')
-        m = re.search(r'<noscript>(.*?)</noscript>', page, re.S)
+        m = re.search(r'<noscript>\s*(<p>Choose a period.*?)</noscript>', page, re.S)
         self.assertIsNotNone(m, 'no no-script list of the periods')
         self.assertRegex(m.group(1), r'<a href="born/\d{4}\.html">')
 

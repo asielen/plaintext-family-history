@@ -891,7 +891,7 @@ button.ctl:hover { border-color: var(--ink); }
 .list-more[hidden] { display: none; }
 /* Nothing matches: the page's charm, one plain sentence, "Clear filters",
    where the list would be. */
-.list-empty { max-width: 60rem; padding: var(--space-6) var(--space-3); text-align: center; color: var(--ink-soft);
+.list-empty { max-width: 60rem; margin-inline: auto; padding: var(--space-6) var(--space-3); text-align: center; color: var(--ink-soft);
               border-top: var(--rule-heavy); }
 .list-empty[hidden] { display: none; }
 .list-empty-charm { display: block; width: auto; height: 3.25rem; margin: 0 auto var(--space-3); opacity: 0.85; }
@@ -1063,7 +1063,7 @@ ul.pcards[data-size="l"], [data-view-tile="l"] ul.pcards { --card-min: 15rem; }
 ul.pcards > li { margin: 0; }
 /* The family lines on the home page are few: they stretch to fill the row
    instead of leaving half of it empty. */
-ul.pcards.home-lines { grid-template-columns: repeat(auto-fit, minmax(min(var(--card-min), 100%), 1fr)); }
+ul.pcards.home-lines { grid-template-columns: repeat(auto-fit, minmax(min(var(--card-min), 100%), 18rem)); }
 .home-lines-all { margin: var(--space-3) 0 0; }
 .pcard { display: flex; flex-direction: column; height: 100%; overflow: hidden; text-decoration: none; color: var(--ink);
          background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-md); }
@@ -3128,6 +3128,8 @@ a.ctl:hover { border-color: var(--ink); }
   /* People list on paper: the open name flows across pages, buttons and chevrons
      stay off, a family name's small map stays small. */
   .index-actions, .sgroup-chev, .list-more, .fbar { display: none; }
+  /* A family name's long record list prints its first 50 rows and a line saying how many more there are on the site. */
+  .index-embedded[data-print-limit] .rrows > li:nth-child(n+51) { display: none; }
   .sgroups > li { break-inside: auto; }
   .sgroup-head { break-after: avoid; }
   .surname-head.has-map { grid-template-columns: minmax(0, 1fr) 13rem; }

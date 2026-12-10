@@ -363,7 +363,7 @@
   {%- elif p.charm %}
   <span class="prow-face is-charm" aria-hidden="true"><img src="{{ p.charm }}" alt="" width="40" height="40" loading="lazy"></span>
   {%- else %}
-  <span class="prow-face{% if p.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if p.face %}<img src="{{ p.face }}" alt="" width="40" height="40" loading="lazy">{% else %}{{ icon('person') }}{% endif %}</span>
+  <span class="prow-face{% if p.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if p.face %}<img src="{{ p.face }}" alt="" width="40" height="40" loading="lazy"{% if p.focus %} style="object-position: {{ p.focus }}"{% endif %}>{% else %}{{ icon('person') }}{% endif %}</span>
   {%- endif %}
   <span class="prow-main">{% if p.href %}<a href="{{ p.href }}">{{ p.name }}</a>{% else %}<span class="prow-name">{{ p.name }}</span>{% endif %}{% if p.line %}<small>{{ p.line }}</small>{% endif %}</span>
   <span class="prow-years">{{ p.years }}</span>
