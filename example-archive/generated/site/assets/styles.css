@@ -230,7 +230,6 @@ main > :first-child, main > article > :first-child:not(.home-hero) { margin-top:
 .alt-names .alt-sep { color: var(--muted); font-style: normal; }
 .kin-line { margin: 0 0 var(--space-3); color: var(--ink-soft); }
 .kin-line .ahnentafel-no { font-size: var(--text-xs); color: var(--muted); white-space: nowrap; }
-.kin-line .note { color: var(--muted); font-size: var(--text-sm); }
 ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0;
                margin: calc(-1 * var(--space-2)) 0 var(--space-3); }
 .tag-pill { font-style: italic; font-size: var(--text-sm); color: var(--muted); margin: 0; }
@@ -1793,8 +1792,7 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 .family-chart.chart-relate a { cursor: pointer; }
 .family-chart.chart-relate a:focus-visible rect { stroke: var(--link); stroke-width: 2.5; }
 .family-chart.chart-relate a:hover rect { stroke: var(--link); }
-.kin-see-how { font-size: var(--text-sm); white-space: nowrap; }
-@media print { .relate-tools, .relate-link, .kin-see-how { display: none !important; }
+@media print { .relate-tools, .relate-link { display: none !important; }
   .relate-page { --chart-head-h: 1.75in; }
   .relate-page .index-lede { display: none; } }
 .family-chart .chart-selected rect, .family-chart .chart-selected path,
@@ -2527,12 +2525,8 @@ table.family-children th:nth-child(2) { width: 38%; }
   table.event-people td:empty { display: none; }
 }
 table.event-people { table-layout: fixed; }
-table.event-people .ep-who { width: 32%; }
-table.event-people .ep-part { width: 17%; }
-table.event-people .ep-age { width: 17%; }
+table.event-people .ep-who { width: 50%; }
+table.event-people .ep-part { width: 25%; }
+table.event-people .ep-age { width: 25%; }
 .event-people-rest table.event-people { border-top: 0; }
-table.event-people.no-kin .ep-who { width: 50%; }
-table.event-people.no-kin .ep-part { width: 25%; }
-table.event-people.no-kin .ep-age { width: 25%; }
-.ep-kin-line { display: block; color: var(--muted); font-size: var(--text-sm); }
 .record-top .drawn-map { max-width: 20rem; }

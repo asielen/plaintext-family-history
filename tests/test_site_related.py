@@ -395,8 +395,7 @@ class RelatedPageTests(_RelatedBase):
 
     def test_with_search_off_no_index_page_offers_the_page(self):
         # Without the site's list of names nobody can be picked, so the
-        # People, home and Charts pages do not offer the page; "See how" on
-        # a person page still opens it on the two people.
+        # People, home and Charts pages do not offer the page.
         self._line_family()
         (self.archive_root / 'fha.yaml').write_text(
             'roots: {}\nroot_person: p-aaaaaaaaaa\nsite:\n  search: false\n', encoding='utf-8')
@@ -405,8 +404,6 @@ class RelatedPageTests(_RelatedBase):
         for other in ('charts.html', 'people.html', 'index.html'):
             with self.subTest(page=other):
                 self.assertNotIn('related.html', self._read(other))
-        self.assertIn('href="../related.html#a=p-aaaaaaaaaa&amp;b=p-eeeeeeeeee">See how</a>',
-                      self._read('persons/p-eeeeeeeeee.html'))
 
     def test_shared_page_says_living_people_are_not_included(self):
         self._line_family()
@@ -455,14 +452,16 @@ class RelatedPageTests(_RelatedBase):
         self.assertIn("Thomas Hartley's wife", fallback)
         self.assertLess(fallback.index('Margaret Cole'), fallback.index('Baby Hartley'))
 
-    def test_person_page_links_see_how(self):
+    def test_a_person_page_leaves_the_answer_to_this_page(self):
+        # The owner: how someone is related to the home person is shown only
+        # here, when a reader asks; a person page neither says it nor links
+        # to an answer chosen for them.
         self._line_family()
         self._run(linked=False)
         page = self._read('persons/p-eeeeeeeeee.html')
-        self.assertIn("Thomas Hartley</a>'s granddaughter", page)
-        self.assertIn('href="../related.html#a=p-aaaaaaaaaa&amp;b=p-eeeeeeeeee">See how</a>', page)
-        # The home person's own page has no relationship line to explain.
-        self.assertNotIn('See how', self._read('persons/p-aaaaaaaaaa.html'))
+        self.assertNotIn("'s granddaughter", page)
+        self.assertNotIn('See how', page)
+        self.assertNotIn('related.html#a=', page)
 
 
 class RelatedDataPrivacyTests(_RelatedBase):

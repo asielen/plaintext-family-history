@@ -225,15 +225,13 @@ class EventPageTests(_Site):
             self.assertEqual(text.count('9 November 2015'), 1, text)
             self.assertNotIn('burial:', text.lower())
 
-    def test_a_mostly_empty_relationship_column_becomes_a_line_under_the_name(self):
-        page = self.page(f'events/{STRANGERS}.html')
-        self.assertIn('event-people no-kin', page)
-        self.assertNotIn('<th>Relationship</th>', page)
-
-    def test_a_guest_list_of_relatives_keeps_its_relationship_column(self):
-        # The test event's guests are mostly Hartleys: a page whose subject
-        # is their own kin keeps the column.
-        self.assertNotIn('no-kin', self.page(f'events/{WEDDING}.html'))
+    def test_no_guest_list_has_a_relationship_column(self):
+        # How a guest is related to the home person is the relationship
+        # page's answer, whether the guests are strangers or Hartleys.
+        for eid in (STRANGERS, WEDDING):
+            page = self.page(f'events/{eid}.html')
+            self.assertNotIn('<th>Relationship</th>', page)
+            self.assertNotIn('ep-kin', page)
 
 
 class FamilySheetTests(_Site):
@@ -273,7 +271,9 @@ class CountedGreatsOnEveryPageTests(_Site):
     def test_a_far_ancestor_is_a_3rd_great_grandfather_everywhere(self):
         pages = [self.page('persons/p-a0a0a00003.html'), self.page('people.html'),
                  (self.out / 'data' / 'search-data.js').read_text(encoding='utf-8')]
-        self.assertIn('3rd great-grandfather', pages[0])
+        # The person page says nothing of how he is related to the home
+        # person; where words are given, they count the greats.
+        self.assertNotIn('great-grandfather', pages[0])
         for text in pages:
             self.assertNotIn('great-great-great', text)
 

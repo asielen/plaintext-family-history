@@ -1303,7 +1303,7 @@
       });
     } else {
       Array.prototype.forEach.call(root.querySelectorAll('[data-relate-pick]'), function (input) { input.disabled = true; });
-      msg.textContent = 'This site has no list of names to pick from. Open a person’s page and use “See how” beside how they are related.';
+      msg.textContent = 'This site was built without its list of names, so no one can be picked here.';
     }
     show();
   }

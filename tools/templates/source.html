@@ -240,7 +240,7 @@
       {% for r in hh.rows %}
         <tr data-answers="{{ r.id }}">{% if hh.has_line %}<td>{{ r.line if r.line is not none else '' }}</td>{% endif %}
           <td class="household-name">{{ r.name_html }} <a class="household-open" href="#{{ r.id }}">answers</a>
-            {%- if r.kin %}<span class="note">{{ r.kin }}</span>{% elif r.not_in_tree %}<span class="note">Not in the tree yet</span>{% endif %}</td>
+            {%- if r.not_in_tree %}<span class="note">Not in the tree yet</span>{% endif %}</td>
           {%- for v in r.cells %}<td>{% if v is none %}<span class="not-typed" title="Not transcribed yet">&middot;</span>{% else %}{{ v }}{% endif %}</td>{% endfor %}</tr>
       {% endfor %}
       </tbody>

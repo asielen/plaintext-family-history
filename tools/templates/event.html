@@ -63,22 +63,18 @@
       about eight people a table keeps a long guest list easy to scan. -#}
   {% if event.people | length > 8 %}
   {%- set first = event.people[:12] %}{% set rest = event.people[12:] %}
-  {#- The Relationship column only when a fair share of the guests are kin
-      of the home person; otherwise the few ties sit under their names and
-      no near-empty column takes the room. -#}
-  {%- set kin_col = (event.people | selectattr('kin') | list | length) * 4 >= event.people | length %}
   {%- macro ep_row(p) -%}
-  <tr><td>{{ p.html }}{% if p.kin and not kin_col %}<small class="ep-kin-line">{{ p.kin }}</small>{% endif %}</td><td>{{ p.part }}</td><td>{{ p.age }}</td>{% if kin_col %}<td>{{ p.kin }}</td>{% endif %}</tr>
+  <tr><td>{{ p.html }}</td><td>{{ p.part }}</td><td>{{ p.age }}</td></tr>
   {%- endmacro %}
   {%- macro ep_head() -%}
-  <colgroup><col class="ep-who"><col class="ep-part"><col class="ep-age">{% if kin_col %}<col class="ep-kin">{% endif %}</colgroup>
+  <colgroup><col class="ep-who"><col class="ep-part"><col class="ep-age"></colgroup>
   {%- endmacro %}
   {#- The same column widths in both tables, so the names beyond the
       twelfth line up under the first twelve, on screen and on paper. -#}
   <div class="table-scroll" tabindex="0" role="region" aria-label="Who was there">
-  <table class="claims event-people{% if not kin_col %} no-kin{% endif %}">
+  <table class="claims event-people">
     {{ ep_head() }}
-    <thead><tr><th>Person</th><th>Part</th><th>Age</th>{% if kin_col %}<th>Relationship</th>{% endif %}</tr></thead>
+    <thead><tr><th>Person</th><th>Part</th><th>Age</th></tr></thead>
     <tbody>
     {% for p in first %}
       {{ ep_row(p) }}
@@ -90,9 +86,9 @@
   <details class="event-people-rest">
     <summary>Show the other {{ rest | length }} {{ 'person' if rest | length == 1 else 'people' }}</summary>
     <div class="table-scroll" tabindex="0" role="region" aria-label="Who was there">
-    <table class="claims event-people{% if not kin_col %} no-kin{% endif %}">
+    <table class="claims event-people">
       {{ ep_head() }}
-      <thead class="visually-hidden"><tr><th>Person</th><th>Part</th><th>Age</th>{% if kin_col %}<th>Relationship</th>{% endif %}</tr></thead>
+      <thead class="visually-hidden"><tr><th>Person</th><th>Part</th><th>Age</th></tr></thead>
       <tbody>
       {% for p in rest %}
         {{ ep_row(p) }}

@@ -19593,7 +19593,7 @@ def person_restricted(row, privacy: ExportPrivacy, lookup) -> bool:
     included, or a file that would not read).
 
     Narrower than `person_withheld`: a living or unknown relative is not
-    restricted. A walk over the family (a relationship line, an Ahnentafel
+    restricted. A walk over the family (a relationship answer, an Ahnentafel
     number) may pass through a living person, never named, but not through
     a restricted one (`export_tie_ok`). `row` and `lookup` are as for
     `merge_chain`."""
@@ -19636,7 +19636,7 @@ def export_tie_ok(conn: sqlite3.Connection, row, privacy: ExportPrivacy, lookup,
                   unclaimed_ok: bool = True) -> bool:
     """Whether a walk over the family may use this one tie (owner decision D16).
 
-    A relationship line or an Ahnentafel number may be worked out through a
+    A relationship answer or an Ahnentafel number may be worked out through a
     tie to a living or unknown relative, who is still never named. It may not
     pass through someone who asked to be left out: a tie with a restricted
     person at either end is cut (`person_restricted`, merges followed). And

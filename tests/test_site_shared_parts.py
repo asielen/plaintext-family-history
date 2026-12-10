@@ -328,15 +328,16 @@ class PersonRowTests(_Built):
         real = site._SiteBuilder.build_sources_index
 
         def spy(builder):
-            seen['b'] = builder
+            # Asked while the build is open: a row may read the index.
+            seen['rows'] = [builder._person_row(p, self.out)
+                            for p in (EDITH, idx.GRANDSON, 'p-zzzzzzzzzz')]
             return real(builder)
         with unittest.mock.patch.object(site._SiteBuilder, 'build_sources_index', spy):
             self.build()
-        b = seen['b']
-        row = b._person_row(EDITH, self.out)
+        row, grandson, nobody = seen['rows']
         self.assertEqual(row['href'], f'persons/{EDITH}.html')
-        self.assertIsNone(b._person_row(idx.GRANDSON, self.out))
-        self.assertIsNone(b._person_row('p-zzzzzzzzzz', self.out))
+        self.assertIsNone(grandson)
+        self.assertIsNone(nobody)
 
 
 class CrumbTests(_Built):

@@ -260,7 +260,7 @@ CODE MAP
                                  and half-sibling records fha relate's engine
                                  needs beside the chart data; vendor/fha-relate.js
                                  answers in the browser (_relate_kin_graph is
-                                 the same graph in Python, for "See how" and tests)
+                                 the same graph in Python, for the tests)
     _make_tree_ctx             - build a tree, write data/tree_*.json, return template ctx
     _copy_vendor               - copy the vendored renderer/adapter into the site
 
@@ -298,7 +298,6 @@ CODE MAP
       ._source_household       - a census household's table and every answer,
                                  withheld people's rows left out without a trace
       ._source_texts           - the transcription and translation a page may print
-      ._kin_line               - "Thomas Hartley's granddaughter", or ''
       ._person_shared_records  - the Family section's chart of everyone who
                                  shares records or photos with the person
                                  (`_shared_record_people`, `_shared_photo_counts`,
@@ -538,7 +537,7 @@ from _lib import (
     kin_relationship,
     person_life_dates,
     KinshipGraph, _kinship_graph_from_rows, _kin_bounds, _kin_life_reader, _kin_step_state,
-    kinship_answer, kinship_relatives,
+    kinship_relatives,
     resolve_root_generation,
     root_generation_seed_position,
     humanize_edtf as _lib_humanize_edtf,
@@ -9670,15 +9669,12 @@ class _SiteBuilder:
         # each person in it is a parent of (`_chart_children`).
         self._chart_cache: dict | None = None
         self._chart_kids: dict[str, list[str]] | None = None
-        # The relationship page's own data (`_relate_data`) and the graph and
-        # life dates built from it (`_relate_graph`), once per build.
+        # The relationship page's own data (`_relate_data`), once per build.
         self._relate_cache: dict | None = None
-        self._relate_graph_cache: tuple | None = None
         # Search's memos (`_vitals_cached`, `_public_other_names`).
         self._vitals_cache: dict[str, dict] = {}
         self._other_names_cache: dict[str, list[tuple[str, str]]] = {}
         self._kin_words_cache: dict[str, tuple[str, str | None] | None] = {}
-        self._kin_partner_cache: dict[str, str | None] = {}
         # place id -> (people, records) its page lists, filled as place pages
         # are built and read by the Places and Sources indexes.
         self._place_tally: dict[str, tuple[set[str], set[str]]] = {}
@@ -9724,7 +9720,7 @@ class _SiteBuilder:
         # The completeness engine's read of the index, made once on the first
         # person page that shows a ring (`_completeness_context`).
         self._completeness_ctx: dict | None = None
-        # Built on first use by `_kinship_context` (relationship line + number).
+        # Built on first use by `_kinship_context` (the family-tree numbers).
         self._kinship: dict | None = None
         # The shared-records chart's reading of the index, made once on the
         # first person page (`_shared_record_people`), and the family graph
@@ -13409,12 +13405,11 @@ class _SiteBuilder:
             if meta is not None:
                 person = self._shown_row(meta)['id']
                 name_html = self._person_link(person, page_dir)
-                kin = self._kin_line(person)
-                in_tree = bool(kin) or person in self.person_pages
+                in_tree = person in self.person_pages
                 claims_for = implied.get(pid, []) + (implied.get(person, []) if person != pid else [])
             else:   # the owner's preview: a name with no record
-                name_html, kin, in_tree, claims_for = _escape(r['person'] or ''), '', False, []
-            shown.append({'row': r, 'name_html': name_html, 'kin': kin,
+                name_html, in_tree, claims_for = _escape(r['person'] or ''), False, []
+            shown.append({'row': r, 'name_html': name_html,
                           'in_tree': in_tree, 'claims': claims_for})
         if not shown:
             return None
@@ -13448,7 +13443,7 @@ class _SiteBuilder:
                     'heading': heading, 'code': code, 'meaning': meaning, 'implies': implies})
             order = [*_CENSUS_GROUPS, _CENSUS_OTHER_GROUP]
             out_rows.append({
-                'id': f'answers-{n}', 'name_html': self._markup(s['name_html']), 'kin': s['kin'],
+                'id': f'answers-{n}', 'name_html': self._markup(s['name_html']),
                 'not_in_tree': not s['in_tree'], 'line': r['line'],
                 'cells': [answer(r, i) for i in visible],
                 'groups': [{'name': g, 'fields': groups[g]} for g in order if g in groups]})
@@ -13909,8 +13904,7 @@ class _SiteBuilder:
         shared reader lets the page name (`view.people`, subjects first),
         with the part their member claims give them in plain words
         ("Groom", "Witness", `_event_part_word`), how old they were that day
-        when the records say within a year (`_event_age_words`) and how they
-        are related to the home person (`_kin_line`). `person` is the dict
+        when the records say within a year (`_event_age_words`). `person` is the dict
         `person_row` draws (a portrait or the drawn placeholder; a person
         with no page of their own has the name and no link). Nobody the
         reader left out is listed or counted."""
@@ -13936,15 +13930,14 @@ class _SiteBuilder:
                            and bool(re.search(r'funeral|burial|memorial|wake|interment', str(view.kind or ''), re.I)))
             age = (_event_age_words(vitals.get('birth'), date, vitals.get('death'),
                                     own_funeral=own_funeral) if date and meta is not None else '')
-            kin = self._kin_line(pid) if pid in self.person_meta else ''
             person = self._person_row(pid, page_dir)
             if person is None:
                 name = html.unescape(re.sub('<[^>]+>', '', str(self._person_link(pid, page_dir))))
                 person = {'href': None, 'name': name, 'years': '', 'line': '', 'face': '',
                           'drawn': False}
-            person['line'] = ' · '.join(x for x in (part, age, kin) if x)
+            person['line'] = ' · '.join(x for x in (part, age) if x)
             rows.append({'html': self._markup(self._person_link(pid, page_dir)), 'part': part, 'role': part,
-                         'age': age, 'kin': kin, 'has_page': pid in self.person_pages,
+                         'age': age, 'has_page': pid in self.person_pages,
                          'person': person})
         return rows
 
@@ -14396,7 +14389,7 @@ class _SiteBuilder:
             'family_strip': (self._person_family_strip(pid, page_dir)
                              if self.workbench else None),
             'family_sentences': self._person_family_sentences(pid, page_dir),
-            'kinship': self._person_kinship(pid),
+            'ancestor_number': self._person_ancestor_number(pid),
             'family_tree': family_tree,
             # Under the tree: everyone who shares records with the person.
             'shared_records': self._person_shared_records(pid, page_dir),
@@ -17998,7 +17991,7 @@ class _SiteBuilder:
         the rule the family lists and charts use (`_tie_row_shown`), and no tie may run
         through a restricted or by-request person. A tie may run through a
         living or unknown parent, who is never named (owner decision D16,
-        the rule the relationship line follows): her brother is her brother
+        the rule `fha relate` follows): her brother is her brother
         even when their father's record is still marked unknown. The linked
         preview and the workbench show everything, parked claims flagged."""
         person_ok, claim_ok, edge_ok = self._family_filters()
@@ -19033,7 +19026,7 @@ class _SiteBuilder:
         unrecorded, or not shown, is listed with no "with". A stepchild is
         a tie the records call step, or a husband's or wife's child the
         dates prove was alive during the marriage (`_lib.kin_relationship`,
-        the rule `fha relate` and the relationship line use).
+        the rule `fha relate` uses).
 
         Returns one Markup per sentence, in a fixed order (parents,
         brothers and sisters, marriages, children, stepchildren), or an
@@ -21522,7 +21515,7 @@ class _SiteBuilder:
     def _photo_people(self, key: str, page_dir: Path) -> list[dict]:
         """Who the catalog says is in this photo (any version: a `p-`
         keyword, a face tag or a face's name), each linked when they have a
-        page, with how they are related to the home person. A private
+        page. A private
         person never reaches a shared build's list: the photo itself is
         withheld then, and this skips them again for safety."""
         try:
@@ -21533,21 +21526,12 @@ class _SiteBuilder:
         except sqlite3.DatabaseError:
             refs = []
         people = []
-        kc = self._kinship_context() if refs else None
         for pid in refs:
             meta = self.person_meta.get(pid)
             if meta is None or (not self.linked and self._person_is_redacted(meta)):
                 continue
             name = self._shown_row(meta)['name'] or fmt_id_display(pid)
-            kin = None
-            found = self._kin_words(pid)
-            anchor = kc['anchor'] if kc else None
-            if found is not None and anchor in self.person_meta:
-                home = self._shown_row(self.person_meta[anchor])['name'] or fmt_id_display(anchor)
-                kin = f"{home}'s {found[0]}"
-            elif anchor and pid == anchor:
-                kin = 'The home person of this site'
-            people.append({'face': pid, 'name': name, 'kin': kin,
+            people.append({'face': pid, 'name': name,
                            'link_html': self._markup(self._person_link(pid, page_dir))})
         people.sort(key=lambda p: (_index_plain(p['name']), p['face']))
         return people
@@ -22159,7 +22143,6 @@ class _SiteBuilder:
         for p in facts['people']:
             row = self._person_row(p['face'], page_dir)
             if row is not None:
-                row = {**row, 'line': p['kin'] or row['line']}
                 # The narrow inspector says "born" once: "born 1828 in
                 # Springfield", not the place on one line and the year under it.
                 place = re.fullmatch(r'born in (.+)', row['line'] or '')
@@ -22167,7 +22150,7 @@ class _SiteBuilder:
                 if place and year:
                     row = {**row, 'line': f'born {year.group(1)} in {place.group(1)}', 'years': ''}
             else:   # no page of their own: the name, as words
-                row = {'href': '', 'name': p['name'], 'years': '', 'line': p['kin'] or '',
+                row = {'href': '', 'name': p['name'], 'years': '', 'line': '',
                        'face': '', 'drawn': True}
             rows[p['face']] = row
         items = []
@@ -24409,9 +24392,8 @@ class _SiteBuilder:
         """The person's row for "Where the records differ": the same row as a list's,
         without the years, so the page names no one answer to the question it asks."""
         row = self._person_row(pid, page_dir)
-        # Nor the birthplace: two records often disagree on that too. How the
-        # person is related to the home person stays.
-        return {**row, 'years': '', 'line': self._kin_line(pid)} if row else row
+        # Nor the birthplace: two records often disagree on that too.
+        return {**row, 'years': '', 'line': ''} if row else row
 
     def _records_differ(self) -> list[dict]:
         """Every key fact whose records still disagree, grouped by person,
@@ -25111,10 +25093,10 @@ class _SiteBuilder:
             blank['private'] = True
         return blank
 
-    # - relationship line and family-tree number (under the person's name) -
+    # - family-tree number (under the person's name) and the home person -
 
     def _kinship_edge_ok(self, row: dict) -> bool:
-        """Which parent, spouse and sibling ties the relationship line and
+        """Which parent, spouse and sibling ties the relationship page and
         the family-tree number may be worked out through.
 
         A cousin reading a shared page is told "great-grandmother" and a
@@ -25192,9 +25174,8 @@ class _SiteBuilder:
         grandmother", or "father's wife" when the dates cannot settle a
         step tie) and the note the private builds print beside them; None
         for the home person and for anyone with no path. Worked out once per
-        person per build: the person page's relationship line and the lines
-        that tell two people of one name apart on the index pages and in
-        the pickers both ask."""
+        person per build, for the list the relationship page shows when its
+        script cannot run."""
         if pid in self._kin_words_cache:
             return self._kin_words_cache[pid]
         kc = self._kinship_context()
@@ -25212,143 +25193,15 @@ class _SiteBuilder:
         self._kin_words_cache[pid] = out
         return out
 
-    def _person_kinship(self, pid: str) -> dict | None:
-        """The line under a person's name: how they are related to the home
-        person ("Thomas Hartley's great-grandmother", "Your grandmother" in
-        the workbench) and, for a direct-line ancestor, their number in the
-        family numbering the folders use. None when there is nothing to say.
+    def _person_ancestor_number(self, pid: str) -> int | None:
+        """A direct-line ancestor's number in the family numbering the
+        folders use, for the line under the name; None for anyone else.
 
-        A step tie the dates cannot settle reads as its chain ("father's
-        wife"), never as "stepmother". The note ("other parent not recorded")
-        is printed only in the private builds."""
+        The page does not say how the person is related to the home person:
+        that is the relationship page's answer, shown when a reader asks
+        for it (related.html)."""
         kc = self._kinship_context()
-        number = kc['numbers'].get(pid) if pid != kc['anchor'] else None
-        lead = None
-        note = None
-        anchor = kc['anchor']
-        found = self._kin_words(pid)
-        if found is not None:
-            words, rel_note = found
-            if self.workbench and anchor == kc['root']:
-                lead = f'Your {_escape(words)}'
-            else:
-                meta = self.person_meta[anchor]
-                name = self._shown_row(meta)['name'] or fmt_id_display(anchor)
-                if anchor in self.person_pages:
-                    name_html = f'<a href="{_page_filename(anchor)}">{_escape(name)}</a>'
-                else:
-                    name_html = _escape(name)
-                lead = f"{name_html}'s {_escape(words)}"
-            note = rel_note if self.linked else None
-        if lead is None and number is None:
-            lead = self._kin_partner_lead(pid)
-            if lead is not None:
-                return {'lead_html': self._markup(lead), 'note': None,
-                        'ahnentafel': None, 'see_how': None}
-        if lead is None and number is None:
-            return None
-        # "See how" opens the relationship page on the two of them.
-        see_how = self._relate_see_how(pid) if lead else None
-        return {'lead_html': self._markup(lead) if lead else None,
-                'note': note, 'ahnentafel': number,
-                'see_how': f'../{see_how}' if see_how else None}
-
-    def _kin_partner_lead(self, pid: str) -> str | None:
-        """The relationship line for someone with no tie of their own to the
-        home person who had a child with someone who has a blood one: "Had a
-        child with Warren Calvin Hartley, Thomas Edward Hartley's grandson".
-
-        A husband or wife of a relative never needs this: the relationship
-        line already names them ("Thomas Edward Hartley's granddaughter-in-
-        law"). Two parents of one child whom no record shows married have no
-        such word, and "wife" would say more than the records do, so the line
-        says what they do show. One step only: the partner's own line must be
-        by blood, so a relative's husband's mother gets no line. With several,
-        the nearest relative wins (fewest steps in their line), then the one
-        whose first shared child was born earliest, then the id, so every
-        build says the same.
-
-        Everything is read off the graph the relationship line uses
-        (`_kinship_context`, under `_kinship_edge_ok`), so a tie the site may
-        not show is never used. The partner and the shared child must be
-        people the build shows, or the line would point at a living or
-        private person: with none, there is no line."""
-        if pid not in self._kin_partner_cache:
-            self._kin_partner_cache[pid] = self._kin_partner_lead_uncached(pid)
-        return self._kin_partner_cache[pid]
-
-    def _kin_partner_lead_uncached(self, pid: str) -> str | None:
-        kc = self._kinship_context()
-        anchor, graph = kc['anchor'], kc['graph']
-        if not anchor or graph is None or pid == anchor:
-            return None
-
-        def shown(p: str) -> bool:
-            meta = self.person_meta.get(p)
-            return meta is not None and self._shown_row(meta)['id'] == p and (
-                self.linked or not self._person_is_redacted(meta))
-
-        def life(p: str) -> dict:
-            return person_life_dates(self.conn, p, kc['life_cache'])
-
-        # co-parent -> the shown children they share, as (birth, id): an
-        # undated birth sorts after every dated one.
-        shared: dict[str, list[tuple[str, str]]] = {}
-        for child in sorted(graph.genetic_children(pid)):
-            if not shown(child):
-                continue
-            born = life(child)['born']
-            when = str(born[0]) if born and born[0] else '~'
-            for other in graph.genetic_parents.get(child, ()):
-                if other != pid:
-                    shared.setdefault(other, []).append((when, child))
-        best = None
-        for other, kids in sorted(shared.items()):
-            if other == anchor or not shown(other):
-                continue
-            rel = kin_relationship(graph, anchor, other, life=life)
-            if rel['kind'] != 'blood':
-                continue
-            key = (rel['path'].count("'s ") + 1, min(kids), other)
-            if best is None or key < best[0]:
-                best = (key, other, len(kids), rel['words'])
-        if best is None:
-            return None
-        _key, other, n_kids, words = best
-        verb = 'Had a child with' if n_kids == 1 else 'Had children with'
-        name = self._shown_row(self.person_meta[other])['name'] or fmt_id_display(other)
-        if other in self.person_pages:
-            other_html = f'<a href="{_page_filename(other)}">{_escape(name)}</a>'
-        else:
-            other_html = _escape(name)
-        words = _escape(_counted_greats(words))
-        if self.workbench and anchor == kc['root']:
-            return f'{verb} {other_html}, your {words}'
-        home = self._shown_row(self.person_meta[anchor])['name'] or fmt_id_display(anchor)
-        if anchor in self.person_pages:
-            home_html = f'<a href="{_page_filename(anchor)}">{_escape(home)}</a>'
-        else:
-            home_html = _escape(home)
-        return f"{verb} {other_html}, {home_html}'s {words}"
-
-    def _kin_line_share(self) -> str:
-        """How many of the people with a page here have a relationship line
-        under their name (`_person_kinship`), for the home page's sentence:
-        'all', 'most' (more than half) or '' (half or fewer, or no home
-        person). The home person's own page is not counted: there is no one
-        for it to say they are related to."""
-        anchor = self._kinship_context()['anchor']
-        if not anchor:
-            return ''
-        pages = [p for p in sorted(self.person_pages) if p != anchor]
-        if not pages:
-            return ''
-        # The two readers `_person_kinship` builds its line from.
-        with_line = sum(1 for p in pages
-                        if self._kin_words(p) is not None or self._kin_partner_lead(p))
-        if with_line == len(pages):
-            return 'all'
-        return 'most' if with_line * 2 > len(pages) else ''
+        return kc['numbers'].get(pid) if pid != kc['anchor'] else None
 
     # - who shares records with the person (the shared-records chart) -
 
@@ -25443,7 +25296,7 @@ class _SiteBuilder:
 
     def _swarm_kin(self):
         """The family graph the chart reads relationships from: the one the
-        relationship line under each name uses (`_kinship_context`, under
+        family-tree numbers are counted on (`_kinship_context`, under
         `_kinship_edge_ok`), or the same graph built here when the site has
         no home person to give one. Returns (graph, life cache)."""
         kc = self._kinship_context()
@@ -27000,35 +26853,6 @@ class _SiteBuilder:
         latest = max(r['date_max'] or '9999-12-31' for r in shown)
         return f"{earliest}/{'..' if latest == '9999-12-31' else latest}"
 
-    def _relate_graph(self) -> tuple | None:
-        """(graph, life) built from the page's two data files
-        (`_relate_kin_graph`, `_relate_life`): the graph the browser works
-        on, so the build can tell whether the page will find a tie."""
-        if self._relate_graph_cache is None:
-            data = self._relate_data()
-            chart = self._chart_people()
-            self._relate_graph_cache = (() if data is None or chart is None else
-                                        (_relate_kin_graph(chart, data), _relate_life(data)))
-        return self._relate_graph_cache or None
-
-    def _relate_see_how(self, pid: str) -> str | None:
-        """The "See how" link beside a person page's relationship line: the
-        relationship page opened on the home person and this person, or
-        None when the page would not find the tie the line names (the line
-        may run through people the page's data leaves out, SPEC §21)."""
-        data = self._relate_data()
-        built = self._relate_graph()
-        if not data or not built or not data['home'] or pid == data['home']:
-            return None
-        graph, life = built
-        card = (self._chart_people() or {}).get('people', {}).get(pid)
-        if card is None or card.get('pv'):
-            return None
-        answer = kinship_answer(graph, pid, data['home'], life=life)
-        if not (answer['blood'] or answer['by_marriage']):
-            return None
-        return f"related.html#a={_urlquote(data['home'])}&b={_urlquote(pid)}"
-
     def _relate_home_lines(self) -> tuple[str, list[dict]]:
         """What the relationship page shows with JavaScript off: the home
         person's name and their nearest relatives with a page, each with the
@@ -28103,7 +27927,7 @@ class _SiteBuilder:
         """The home page's "Featured ancestor": `site.featured_person` when
         the site may show them, else the home person when they have died,
         else the home person's nearest ancestor who has died (`_apex_ancestor`,
-        the rule the relationship line uses for a living home person). Only
+        the rule the family-tree numbers use for a living home person). Only
         someone with a page on this build is featured, so the card always
         opens a page.
 
@@ -28764,14 +28588,6 @@ class _SiteBuilder:
         # which the search box is sure to find.
         examples = ([line['name'] for line in family_lines[:2]]
                     + [p['name'] for p in home_places[:2]]) if self.show_search else []
-        kin = self._kinship_context()
-        anchor = kin['anchor']
-        family_of = None
-        if anchor:
-            if self.workbench and anchor == kin['root']:
-                family_of = 'you'
-            else:
-                family_of = self._shown_row(self.person_meta[anchor])['name'] or None
         featured_articles = self._featured_articles(page_dir)
         # "Stories" (T7): the first written story in the Stories & events
         # page's order as a wide picture card, then the newest short
@@ -28830,8 +28646,7 @@ class _SiteBuilder:
             'family_name_count': len(self._surname_groups()), 'home_places': home_places,
             'home_map': self._home_place_map(ranked_places),
             'place_count': len(self.place_pages), 'periods': periods,
-            'examples': examples, 'family_of': family_of,
-            'family_share': self._kin_line_share() if family_of else '',
+            'examples': examples,
             'home_story': home_story, 'news_rows': news_rows,
             'has_stories': self._stories_page_built(),
             'recent': recent, 'discovery_cards': discovery_cards,
@@ -29457,33 +29272,13 @@ class _SiteBuilder:
     def _distinguishing_line(self, pid: str) -> str:
         """The one line beside a name in the People index, the search box's
         suggestions and the pickers, so an archive with three Mary Hartleys
-        tells them apart: how she is related to the home person ("Thomas
-        Edward Hartley's granddaughter", "Your grandmother" in the
-        workbench), else where she was born ("born in Fairview"), else
-        nothing. Both come through the readers the person page uses
-        (`_kin_words`, `_surname_birthplace`), so the line says nothing her
-        own page does not."""
-        kin = self._kin_line(pid)
-        if kin:
-            return kin
+        tells them apart: where she was born ("born in Fairview"), else
+        nothing, through the reader the person page uses
+        (`_surname_birthplace`). How she is related to the home person is
+        not said here: that is the relationship page's answer, given when a
+        reader asks."""
         place = self._surname_birthplace(pid)
         return f'born in {place}' if place else ''
-
-    def _kin_line(self, pid: str) -> str:
-        """How `pid` is related to the home person, as one line ("Thomas
-        Edward Hartley's granddaughter", "Your grandmother" in the
-        workbench), or '' when there is no path (the home person included).
-        Read through `_kin_words`, so it says nothing her own page does
-        not."""
-        found = self._kin_words(pid)
-        if found is None:
-            return ''
-        kc = self._kinship_context()
-        anchor = kc['anchor']
-        if self.workbench and anchor == kc['root']:
-            return f'Your {found[0]}'
-        anchor_name = self._shown_row(self.person_meta[anchor])['name'] or fmt_id_display(anchor)
-        return f"{anchor_name}'s {found[0]}"
 
     def _link_sources(self, people: list[dict], places: list[dict], sources: list[dict]) -> None:
         """Add to each record entry the people (`p`) and places (`l`) the
@@ -30934,8 +30729,8 @@ class _SiteBuilder:
                 'has_charts': self._charts_page_built(),
                 # "How are two people related?" links: only when related.html
                 # is built and its pickers have the search list to choose
-                # from. With search off the page is still built for the
-                # "See how" links on person pages, which name both people.
+                # from. With search off the page is still built, but no
+                # page links to it.
                 'has_related': self.show_search and self._related_page_built(),
                 # The "Stories & events" link: only when stories.html is built.
                 'has_stories': self._stories_page_built(),
@@ -31407,11 +31202,7 @@ class _SiteBuilder:
             'alias': {k: v for k, v in aliases.items()},
             'kin:edge': grouped('SELECT person_id, rel, other_id, claim_id, date_start, date_end '
                                 'FROM relationships'),
-            # Every page that names someone may say how they are related to
-            # the home person (source, event and photo pages too).
-            'kin:words': {pid: h(self._kin_words(pid)) for pid in self.person_meta},
-            # Every relationship line names the home person ("Thomas
-            # Hartley's granddaughter").
+            # The family-tree numbers count from the home person.
             'kin:anchor': {'anchor': h((self._kinship_anchor(), self._kinship_anchor()
                                         and self._shown_row(self.person_meta[
                                             self._kinship_anchor()])['name']))},

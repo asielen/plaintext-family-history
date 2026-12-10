@@ -67,9 +67,9 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
   - every event page, and every new page.
 
 NOTED FOR THE NEXT FULL BUILD (reasons in the log):
-  - `kin`: the people whose relationship to the home person now reads
-    differently; the source pages that name them keep the old wording (`*`
-    when the home person or their name changed);
+  - `kin`: written by builds before the relationship line was taken off
+    every page; read so an old log still brings those source pages up to
+    date;
   - `related`: a source page that might list a changed record under "Related
     sources" (a record of the same event, or with a fact at the same small
     place); it keeps its old rows, and `fha lint` counts them;
@@ -461,18 +461,12 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     if changed_in('row:newspapers'):
         all_people = True
 
-    # Family ties and how people are related to the home person: every person
-    # page is rebuilt (its tree, kin line and charts), and the other pages that
-    # print a changed person's relationship (source pages) are noted.
-    if changed_in('kin:anchor'):
+    # Family ties and the home person: every person page is rebuilt (its
+    # tree, its family-tree number and charts). No other page says how
+    # anyone is related to the home person; the relationship page, which
+    # does when asked, is a shared page and always rebuilt.
+    if changed_in('kin:anchor') or changed_in('kin:edge'):
         all_people = True
-        deferred.append(('*', 'kin'))
-    if changed_in('kin:edge'):
-        all_people = True
-    reworded = changed_in('kin:words')
-    if reworded:
-        all_people = True
-        deferred += [(pid, 'kin') for pid in sorted(reworded)]
 
     old_inputs = manifest.get('inputs') or {}
     changed = sorted(rel for rel in set(inputs) | set(old_inputs)

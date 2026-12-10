@@ -133,8 +133,9 @@ class HouseholdTableTests(_SourcePage):
         self.assertNotIn('Name', heads[1:])
         self.assertIn('Highest grade completed', heads)
         self.assertIn(f'persons/{THOMAS}.html">Thomas Edward Hartley</a>', table)
-        # How Roland is related to the home person sits under his name.
-        self.assertIn("Thomas Edward Hartley&#39;s son", table)
+        # How Roland is related to the home person is the relationship
+        # page's answer, not the table's.
+        self.assertNotIn("Thomas Edward Hartley&#39;s son", table)
         # Roland's last two answers were never typed in: a dot, and a note.
         self.assertEqual(table.count('title="Not transcribed yet"'), 2)
         self.assertIn('has not been typed in from the page yet', page)

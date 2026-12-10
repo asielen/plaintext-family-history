@@ -361,7 +361,6 @@ main > :first-child, main > article > :first-child:not(.home-hero) { margin-top:
 .alt-names .alt-sep { color: var(--muted); font-style: normal; }
 .kin-line { margin: 0 0 var(--space-3); color: var(--ink-soft); }
 .kin-line .ahnentafel-no { font-size: var(--text-xs); color: var(--muted); white-space: nowrap; }
-.kin-line .note { color: var(--muted); font-size: var(--text-sm); }
 
 /* The owner's tags under a person's name (SPEC §9 `tags:`): italic words
    between middots, never pills, each a link to the page of everyone who
@@ -2548,8 +2547,7 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 .family-chart.chart-relate a { cursor: pointer; }
 .family-chart.chart-relate a:focus-visible rect { stroke: var(--link); stroke-width: 2.5; }
 .family-chart.chart-relate a:hover rect { stroke: var(--link); }
-.kin-see-how { font-size: var(--text-sm); white-space: nowrap; }
-@media print { .relate-tools, .relate-link, .kin-see-how { display: none !important; }
+@media print { .relate-tools, .relate-link { display: none !important; }
   /* A tall tree keeps the title, the answer and the key under it on the one
      sheet: the drawing leaves them room (the print cap's --chart-head-h),
      and the how-to line, which is about choosing people, is left off. */
@@ -3623,14 +3621,8 @@ table.family-children th:nth-child(2) { width: 38%; }
 
 /* "Who was there" as a table: one set of widths for both halves. */
 table.event-people { table-layout: fixed; }
-table.event-people .ep-who { width: 32%; }
-table.event-people .ep-part { width: 17%; }
-table.event-people .ep-age { width: 17%; }
+table.event-people .ep-who { width: 50%; }
+table.event-people .ep-part { width: 25%; }
+table.event-people .ep-age { width: 25%; }
 .event-people-rest table.event-people { border-top: 0; }
-/* With no Relationship column the name takes the room it leaves; the odd
-   guest who is kin says so under their name. */
-table.event-people.no-kin .ep-who { width: 50%; }
-table.event-people.no-kin .ep-part { width: 25%; }
-table.event-people.no-kin .ep-age { width: 25%; }
-.ep-kin-line { display: block; color: var(--muted); font-size: var(--text-sm); }
 .record-top .drawn-map { max-width: 20rem; }

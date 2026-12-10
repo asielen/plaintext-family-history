@@ -666,7 +666,7 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 **The rule.** The person page's chart of who shares records with the person draws only people the shared site would draw on its other charts. A living, unknown, restricted or by-request person is not a bubble at all, and nothing counts them. The groups come from `fha relate`'s own reading of the family, and in-laws count as close family only one marriage away.
 
-**Why.** A bubble says that someone is close to the person and shares many of their records, which is the tie the shared site keeps private even when no name is printed. Leaving the person out says nothing. Reading the groups from `fha relate` keeps the chart's words the same as the relationship line under each name.
+**Why.** A bubble says that someone is close to the person and shares many of their records, which is the tie the shared site keeps private even when no name is printed. Leaving the person out says nothing. Reading the groups from `fha relate` keeps the chart's words the same as the answers on the relationship page.
 
 **Rejected.**
 

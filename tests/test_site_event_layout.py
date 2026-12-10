@@ -188,12 +188,13 @@ class SharedEventTests(unittest.TestCase):
             self.assertNotIn('<iframe', page)
             self.assertNotIn('openstreetmap.org/export/embed', page)
 
-    def test_a_stub_is_linked_with_her_relationship(self):
-        # Margaret is a stub: she has a page like anyone the site shows.
+    def test_a_stub_is_linked_and_no_relationship_to_the_home_person_is_given(self):
+        # Margaret is a stub: she has a page like anyone the site shows. How
+        # she is related to the home person is the relationship page's answer.
         cards = _section(self.wedding, 'who-was-there')
         rows = [_text(r) for r in re.findall(r'<li class="prow">(.*?)</li>', cards, re.S)]
         margaret = next(r for r in rows if r.startswith('Margaret A.'))
-        self.assertIn("Thomas Edward Hartley's wife", margaret)
+        self.assertNotIn("Thomas Edward Hartley's wife", margaret)
         self.assertNotIn('no page yet', margaret.lower())
         self.assertIn('persons/p-cd795c61e0.html">Margaret A.', cards)
         self.assertNotIn('Not in the tree', self.wedding)
