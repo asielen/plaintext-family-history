@@ -326,7 +326,7 @@ main > :first-child, main > article > :first-child:not(.home-hero) { margin-top:
 /* An upright photo would be cut to a thin strip across a wide screen, so
    from 40rem up it shows whole at the top's height, centred on the sheet. */
 @media (min-width: 40rem) {
-  .home-hero.is-upright img { width: auto; max-width: 100%; margin: 0 auto; }
+  .home-hero.is-upright img { width: auto; height: min(30vh, 20rem); max-width: 100%; margin: 0 auto; }
 }
 
 /* The footer: centred lines of quiet links and the privacy line. */
@@ -394,9 +394,9 @@ ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0;
    sheet; the welcome takes the rest. */
 .home-top { display: grid; grid-template-columns: minmax(0, 1fr) min(var(--portrait-w), 40%);
             gap: var(--space-5) var(--space-7); align-items: start; }
-.home-top.portrait-small { --portrait-w: 11rem; --portrait-w-phone: 6.5rem; }
-.home-top.portrait-medium { --portrait-w: 15rem; --portrait-w-phone: 8rem; }
-.home-top.portrait-large { --portrait-w: 19rem; --portrait-w-phone: 10rem; }
+.home-top.portrait-small { --portrait-w: 11rem; --portrait-w-phone: 6.5rem; --short-h: 12rem; }
+.home-top.portrait-medium { --portrait-w: 15rem; --portrait-w-phone: 8rem; --short-h: 15rem; }
+.home-top.portrait-large { --portrait-w: 19rem; --portrait-w-phone: 10rem; --short-h: 18rem; }
 .home-top.is-alone { grid-template-columns: minmax(0, 1fr); }
 .home-welcome { display: flex; flex-direction: column; }
 .home-welcome h1 { margin: 0 0 var(--space-3); line-height: 1.1; }
@@ -439,8 +439,18 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
   .home-ancestor .home-ancestor-text { padding-top: 0; }
 }
 /* Beside a short welcome (no home text, or a few lines) the picture is held
-   to 12rem tall in its own shape, so the ancestor ends near the welcome. */
-.home-top.is-short .home-ancestor-photo { width: auto; max-width: 100%; max-height: 12rem; }
+   lower in its own shape (12, 15 or 18rem tall for small, medium or large),
+   so the ancestor ends near the welcome. The height is set, so nothing moves
+   when the picture arrives, and the column narrows to the picture's drawn
+   width (the builder writes its shape as --portrait-ratio), never under 11rem. */
+.home-top.is-short { grid-template-columns: minmax(0, 1fr)
+                       min(var(--portrait-w), 40%, max(11rem, calc(var(--short-h) * var(--portrait-ratio, 0.8)))); }
+.home-top.is-short .home-ancestor-photo { width: auto; max-width: 100%;
+                                          height: min(var(--short-h), calc(var(--portrait-w) / var(--portrait-ratio, 0.8))); }
+@media (max-width: 40rem) {
+  .home-top.is-short { grid-template-columns: minmax(0, 1fr); }
+  .home-top.is-short .home-ancestor-photo { width: 100%; height: auto; }
+}
 .home-ancestor-none { display: flex; align-items: center; justify-content: center; aspect-ratio: 4 / 5;
                       color: var(--muted); font-style: italic; font-size: var(--text-sm); }
 .home-ancestor-text { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-2); }

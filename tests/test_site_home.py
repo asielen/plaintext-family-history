@@ -778,6 +778,13 @@ class HomeTopTests(_Home):
         self.assertIn('<figure class="home-hero"', self.home())
         self.assertFalse(any('taller than wide' in m for m in res['messages']))
 
+    def test_an_upright_banner_has_a_known_height(self):
+        # Round 4 audit: with only a width the page jumped as the photo
+        # arrived. A set height keeps the words where they are.
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        rule = re.search(r'\.home-hero\.is-upright img \{([^}]*)\}', css).group(1)
+        self.assertRegex(rule, r'(?<![-\w])height: min\(30vh, 20rem\)')
+
     def test_a_small_portrait_column_uses_a_smaller_name(self):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
         rule = re.search(r'\.home-top\.portrait-small \.home-ancestor-name \{([^}]*)\}', css).group(1)
@@ -872,8 +879,33 @@ class HomeTopBalanceTests(_Home):
         self.assertIn('<div class="home-top portrait-medium">', self.home())
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
         rule = re.search(r'\.home-top\.is-short \.home-ancestor-photo \{([^}]*)\}', css).group(1)
-        self.assertIn('max-height: 12rem', rule)
-        self.assertIn('width: auto', rule)    # held lower in its own shape, not cropped
+        # A known height, so nothing moves when the picture arrives, scaled
+        # with the owner's size; the width follows the picture's shape.
+        self.assertRegex(rule, r'(?<![-\w])height: min\(var\(--short-h\)')
+        self.assertNotIn('max-height', rule)
+        self.assertIn('width: auto', rule)
+        for size, rem in (('small', '12rem'), ('medium', '15rem'), ('large', '18rem')):
+            self.assertRegex(css, r'\.home-top\.portrait-' + size + r' \{[^}]*--short-h: ' + rem)
+        # Beside a short welcome the column narrows to the picture's drawn
+        # width (never under 11rem), so large is never smaller than small
+        # and no empty space sits beside it.
+        cols = re.search(r'\.home-top\.is-short \{([^}]*)\}', css).group(1)
+        self.assertIn('calc(var(--short-h) * var(--portrait-ratio, 0.8))', cols)
+        self.assertIn('max(11rem,', cols)
+
+    def test_a_short_row_knows_the_pictures_shape(self):
+        from unittest import mock
+        from PIL import Image
+        pic = self.archive_root / 'portrait.jpg'
+        Image.new('RGB', (300, 450), (90, 90, 90)).save(pic)
+        self._config('  hero:\n    portrait_size: large\n')
+        with mock.patch.object(site._SiteBuilder, '_profile_photo_file',
+                               lambda self, pid: pic if pid == THOMAS else None), \
+             mock.patch.object(site._SiteBuilder, '_profile_photo_href',
+                               lambda self, pid, page_dir: 'media/t.jpg' if pid == THOMAS else None):
+            self._run()
+        self.assertIn('<div class="home-top is-short portrait-large" style="--portrait-ratio: 0.667">',
+                      self.home())
 
 
 class HomeDeltaTests(_Home):

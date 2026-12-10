@@ -24846,8 +24846,8 @@ class _SiteBuilder:
     def _portrait_shape(self, pid: str) -> dict | None:
         """Caleb's portrait on the home page in its own shape: a tall
         studio portrait shows his head and shoulders whole, a snapshot
-        across stays across. {'width', 'height', 'cut', 'focus'}, or None
-        when he has no portrait or it cannot be measured.
+        across stays across. {'width', 'height', 'cut', 'focus', 'ratio'}, or
+        None when he has no portrait or it cannot be measured.
 
         `width` and `height` are the web copy's, so the page keeps its place
         while the picture loads. Between 2:3 upright and 3:2 across the
@@ -24855,8 +24855,9 @@ class _SiteBuilder:
         limit (`cut` '2 / 3' or '3 / 2', a CSS aspect-ratio) around `focus`,
         a CSS position: the faces marked on the photo when there are any,
         else near the top of a tall picture (where a head is) or the middle
-        of a wide one. Measured from the original, as the copy may still be
-        being made."""
+        of a wide one. `ratio` is the shape as drawn (width over height, after
+        any cut), so a short row can narrow its column to the picture.
+        Measured from the original, as the copy may still be being made."""
         f = self._profile_photo_file(pid)
         if f is None:
             return None
@@ -24870,11 +24871,13 @@ class _SiteBuilder:
             width, height = size
         ratio = width / height
         if _PORTRAIT_TALLEST <= ratio <= _PORTRAIT_WIDEST:
-            return {'width': width, 'height': height, 'cut': None, 'focus': None}
+            return {'width': width, 'height': height, 'cut': None, 'focus': None,
+                    'ratio': f'{round(ratio, 3):g}'}
         tall = ratio < _PORTRAIT_TALLEST
         focus = self._faces_focus(Path(src) if src else Path(f), tall)
         return {'width': width, 'height': height, 'cut': '2 / 3' if tall else '3 / 2',
-                'focus': focus or ('50% 15%' if tall else '50% 50%')}
+                'focus': focus or ('50% 15%' if tall else '50% 50%'),
+                'ratio': f'{round(2 / 3 if tall else 3 / 2, 3):g}'}
 
     def _faces_focus(self, original: Path, tall: bool) -> str | None:
         """Where the faces marked on a photo are, as the CSS position that

@@ -30,7 +30,7 @@
       set (site.hero.portrait_size), as tall as its own shape. -#}
   {#- `is-short`: his words are short or missing, so the featured
       picture is held lower and the welcome beside it leaves no hole. -#}
-  <div class="home-top{% if not featured_person %} is-alone{% elif not intro_long %} is-short{% endif %} portrait-{{ hero.portrait_size }}">
+  <div class="home-top{% if not featured_person %} is-alone{% elif not intro_long %} is-short{% endif %} portrait-{{ hero.portrait_size }}"{% if featured_person and not intro_long and featured_person.shape %} style="--portrait-ratio: {{ featured_person.shape.ratio }}"{% endif %}>
     <div class="home-welcome">
       {#- One visible title: the family line when there is one (the masthead
           keeps the archive's name), else the archive's name (the masthead
