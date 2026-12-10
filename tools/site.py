@@ -7998,7 +7998,7 @@ def _scan_rank(is_primary, role) -> int:
 
 
 # Claim types that are their own subject's dated happening, never a date
-# borrowed from the record (`_withhold_claims_dated_as_withheld`).
+# borrowed from the record (`_year_only_facts`).
 _OWN_DAY_TYPES = frozenset({'birth', 'baptism', 'christening', 'death', 'burial',
                             'marriage', 'divorce'})
 
@@ -10044,11 +10044,13 @@ class _SiteBuilder:
         # twin's (`_decide_places`).
         # The photo catalog first: its face tags say who a record's pictures
         # name, which the privacy decision counts (`_source_extra_named_pids`).
+        self._drop_year_only_facts()
         self._open_photos()
         if self.linked:
             self._decide_places()
         self._decide_privacy()
         if not self.linked:
+            self._year_only_facts()
             self._decide_places()
         # Who gets a page (TOOLING §12): everyone the build may show, stub or
         # curated alike. A stub's parents, wife and children are named on the
@@ -10199,7 +10201,6 @@ class _SiteBuilder:
                 if verdict in (CLAIM_UNWORDED, CLAIM_WITHHELD):
                     self._claim_verdicts[cid] = verdict
             self._hidden_births = self._hidden_birth_claims(people, types, redacted_ids)
-            self._withhold_claims_dated_as_withheld()
 
             # The source of a kept claim gets its page and its citation,
             # like any other (SPEC §21): the census is part of the dead
@@ -10342,33 +10343,55 @@ class _SiteBuilder:
                 out.add(cid)
         return out
 
-    def _withhold_claims_dated_as_withheld(self) -> None:
-        """A claim on the record of a hidden person's own birth or baptism
-        (`_hidden_births`) dated that day or month is withheld too: the
-        father's occupation on his living daughter's birth certificate is
-        dated her birthday, and shown, the site would state it (SPEC §21,
-        "not even as a day and month"). A year alone is left, as the
-        record's own date is."""
-        withheld = set(self._hidden_births)
-        if not withheld:
+    def _year_only_facts(self) -> None:
+        """On the record of a hidden person's own birth or baptism
+        (`_hidden_births`), every other fact gives its date as years only
+        ("1950", "1950 to 1955"), wherever it is shown: the father's
+        occupation on his living daughter's birth certificate is often dated
+        her birthday, or from it, or by its month, and the site never states
+        that day (SPEC §21). Another person's own vital on the same register
+        (a twin's birth, `_OWN_DAY_TYPES`) is their own day and keeps it.
+
+        Every page, list, data file and sort key reads a claim's date from
+        the index's `claims` table, so a shared build puts a temporary view
+        of that name in front of it, holding the cut dates (SQLite finds a
+        `temp` object before a `main` one of the same name). The index file
+        is never written, and the next build on this connection starts
+        from the real table (`_drop_year_only_facts`)."""
+        if not self._hidden_births:
             return
-        by_source: dict[str, list] = {}
-        for row in self.conn.execute(
-                'SELECT id, source_id, type, date_edtf FROM claims WHERE source_id IS NOT NULL'):
-            by_source.setdefault(row['source_id'], []).append(row)
-        for rows in by_source.values():
-            dates = {r['date_edtf'] for r in rows
-                     if normalize_id(str(r['id'])) in withheld or r['id'] in withheld}
-            dates = {d for d in dates if d and re.search(r'\d{4}-\d{2}', str(d))}
-            if not dates:
+        rows = list(self.conn.execute(
+            'SELECT id, source_id, type, date_edtf, date_min, date_max FROM main.claims '
+            'WHERE source_id IS NOT NULL'))
+        sids = {r['source_id'] for r in rows if r['id'] in self._hidden_births}
+        cut = []
+        for r in rows:
+            if (r['source_id'] not in sids or r['id'] in self._hidden_births
+                    or str(r['type'] or '').lower() in _OWN_DAY_TYPES
+                    or not (r['date_edtf'] or r['date_min'] or r['date_max'])):
                 continue
-            for r in rows:
-                # Another person's own vital on a register (a twin's birth)
-                # is their own fact, dated by itself; only a fact borrowing
-                # the record's day (an occupation, a residence) is held.
-                if (r['date_edtf'] in dates and r['id'] not in withheld
-                        and str(r['type'] or '').lower() not in _OWN_DAY_TYPES):
-                    self._claim_verdicts[r['id']] = CLAIM_WITHHELD
+            cut.append((r['id'],
+                        _edtf_years_only(r['date_edtf']) if r['date_edtf'] else r['date_edtf'],
+                        f"{str(r['date_min'])[:4]}-01-01" if r['date_min'] else r['date_min'],
+                        f"{str(r['date_max'])[:4]}-12-31" if r['date_max'] else r['date_max']))
+        if not cut:
+            return
+        columns = [c[1] for c in self.conn.execute('PRAGMA main.table_info(claims)')]
+        # `rowid` too: some reads keep the index's order by it.
+        picked = ', '.join(['c.rowid AS rowid'] + [
+            f'COALESCE(y.{c}, c.{c}) AS {c}' if c in ('date_edtf', 'date_min', 'date_max')
+            else f'c.{c} AS {c}' for c in columns])
+        self.conn.execute('CREATE TEMP TABLE fha_year_only_claims('
+                          'id TEXT PRIMARY KEY, date_edtf TEXT, date_min TEXT, date_max TEXT)')
+        self.conn.executemany('INSERT INTO temp.fha_year_only_claims VALUES (?,?,?,?)', cut)
+        self.conn.execute(f'CREATE TEMP VIEW claims AS SELECT {picked} FROM main.claims c '
+                          'LEFT JOIN temp.fha_year_only_claims y ON y.id = c.id')
+
+    def _drop_year_only_facts(self) -> None:
+        """Take away an earlier shared build's view of cut dates
+        (`_year_only_facts`), so this build reads the index as it is."""
+        self.conn.execute('DROP VIEW IF EXISTS temp.claims')
+        self.conn.execute('DROP TABLE IF EXISTS temp.fha_year_only_claims')
 
     def _year_only_kept_dates(self) -> None:
         """A record of a hidden person's own birth or baptism
@@ -30337,6 +30360,11 @@ class _SiteBuilder:
                 if sid not in self.source_pages:
                     continue
                 if not self._claim_row_is_publishable(r['id'], r['source_id'], r['status']):
+                    continue
+                # Only a fact the site shows ties the record to the family,
+                # as on a person's own Records list (`_person_sources`): not
+                # a dead mother's withheld tie to her living child's birth.
+                if self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD:
                     continue
                 counts.setdefault(sid, set()).add(pid)
         ranked = sorted(counts, key=lambda sid: (-len(counts[sid]),

@@ -374,8 +374,9 @@ CREATE TABLE IF NOT EXISTS claim_persons(
 );
 -- claim_role_people: a person a claim's `roles:` names who is missing from
 -- its `persons:` (lint's W133, a broken map). Nothing derives from them, but
--- a shared site must still know the record names them (SPEC §21), so a
--- living informant named only there keeps the record's words home.
+-- a shared site must still know the record names them (SPEC §21): a living
+-- informant named only there is never listed, and the claim shows without
+-- its wording.
 CREATE TABLE IF NOT EXISTS claim_role_people(
   claim_id TEXT,
   person_id TEXT,

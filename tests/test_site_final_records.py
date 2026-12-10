@@ -551,11 +551,45 @@ class KeptRecordDatesAndPeopleTests(_Page):
         self.build(linked=True, out=out)
         self.assertRegex(self.page(CERT, out=out), r'April 1950|1950-04-03')
 
-    def test_a_fact_dated_the_withheld_birthday_is_withheld(self):
-        self._certificate('1950-04-03')
+    def assert_fact_by_year(self):
+        # The father's fact shows, with only its year, on the record's page
+        # and on his own, in text and attributes alike.
         self.assert_no_birthday()
         thomas = (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
-        self.assertNotIn('Thomas kept the store', thomas)
+        for page in (thomas, self.page(CERT)):
+            self.assertIn('Thomas kept the store', page)
+            self.assertIn('1950', page)
+            self.assertNotIn('3 April', page)
+
+    def test_a_fact_dated_the_withheld_birthday_shows_its_year_only(self):
+        self._certificate('1950-04-03')
+        self.assert_fact_by_year()
+
+    def test_a_fact_dated_from_the_withheld_birthday_shows_its_years_only(self):
+        # Delta audit 3: a residence from the birthday on read "3 April 1950
+        # to 1955", on the page and in its title attribute.
+        self._certificate('1950-04-03/1955')
+        self.assert_fact_by_year()
+        self.assertIn('1955', self.page(CERT))
+
+    def test_a_fact_dated_the_withheld_birth_month_shows_its_year_only(self):
+        # Delta audit 3: an occupation in the birth month read "April 1950".
+        self._certificate('1950-04')
+        self.assert_fact_by_year()
+
+    def test_a_family_name_page_takes_no_record_through_a_withheld_tie(self):
+        # Delta audit 3: the dead mother's only link to her living
+        # daughter's birth certificate is the withheld claim that she is the
+        # mother; her family's page listed the certificate under her name.
+        self._certificate('1950')
+        self.claim('c-ffffffffff', CERT, 'relationship', None, [MARGARET, AMY],
+                   roles={MARGARET: 'parent', AMY: 'child'})
+        self.build()
+        cole = (self.out / 'surnames' / 'cole.html').read_text(encoding='utf-8')
+        hartley = (self.out / 'surnames' / 'hartley.html').read_text(encoding='utf-8')
+        self.assertNotIn(f'{CERT}.html', cole)
+        self.assertNotIn('Birth certificate', cole)
+        self.assertIn(f'{CERT}.html', hartley)
 
     def test_a_person_named_only_under_roles_counts(self):
         # A living informant under `roles:` alone (W133): the claim is kept
