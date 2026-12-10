@@ -249,12 +249,15 @@
   function svgRole(state) { return state.links != null ? 'group' : 'img'; }
 
   /* Years in words for a box with room for them, as the person page says
-   * them: "1876 to 1914". A one-sided "b. 1840" or a spelled-out range
-   * ("b. 1918–1920, d. 1990") is left as it is; the fan keeps the short
-   * dash, its cells being narrow. */
+   * them: "1876 to 1914", "born about 1840", "born 1918 to 1920, died
+   * 1990". The fan keeps the short forms ("b. abt. 1840"), its cells being
+   * narrow. */
   function wordYears(y) {
     y = String(y || '');
-    return /^[bd]\. /.test(y) ? y : y.replace('–', ' to ');
+    var spelled = /^[bd]\. /.test(y);
+    y = y.replace(/\babt\. /g, 'about ').replace(/\bbef\. /g, 'before ').replace(/\baft\. /g, 'after ')
+      .replace(/^b\. /, 'born ').replace(/(^|, )d\. /, '$1died ');
+    return spelled ? y.replace(/–/g, ' to ') : y.replace('–', ' to ');
   }
 
   /* The fan: the start person at the hub and the ancestors in rings, over
@@ -966,7 +969,7 @@
     }
     var p = data.people[key];
     var pron = p.s === 'm' ? 'his' : p.s === 'f' ? 'her' : 'their';
-    var out = '<b>' + esc(p.n) + '</b>' + (p.y ? ' <span class="note">' + esc(p.y) + '</span>' : '');
+    var out = '<b>' + esc(p.n) + '</b>' + (p.y ? ' <span class="note">' + esc(wordYears(p.y)) + '</span>' : '');
     if (key === state.root) out += ' <span class="note">(the chart starts here)</span>';
     out += p.u ? ' <a href="' + esc(p.u) + '">Open ' + pron + ' page</a>' :
       ' <span class="note">No page of ' + pron + ' own yet.</span>';
