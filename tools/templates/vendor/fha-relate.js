@@ -1218,6 +1218,10 @@
         var input = inputs[k];
         if (input && doc.activeElement !== input) input.value = state[k] ? chart.people[state[k]].n : '';
       });
+      Array.prototype.forEach.call(root.querySelectorAll('[data-relate-pair]'), function (b) {
+        var ids = (b.getAttribute('data-relate-pair') || '').split(' ');
+        b.setAttribute('aria-pressed', String(!state.third && state.a === ids[0] && state.b === ids[1]));
+      });
       q('[data-relate-third]').hidden = !state.third;
       q('[data-relate-add]').hidden = state.third;
       q('[data-relate-remove]').hidden = !state.third;
@@ -1242,6 +1246,15 @@
       state.b = a;
       state.r = 0;
       change();
+    });
+    // A ready pair: one click sets both people.
+    Array.prototype.forEach.call(root.querySelectorAll('[data-relate-pair]'), function (b) {
+      b.addEventListener('click', function () {
+        var ids = (b.getAttribute('data-relate-pair') || '').split(' ');
+        if (!usable(chart, ids[0]) || !usable(chart, ids[1])) return;
+        state.a = ids[0]; state.b = ids[1]; state.c = ''; state.third = false; state.r = 0;
+        change();
+      });
     });
     q('[data-relate-add]').addEventListener('click', function () {
       state.third = true;
