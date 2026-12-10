@@ -146,7 +146,7 @@
     {
       "path": ".agents/skills/suggest-tags/SKILL.md",
       "category": "operating",
-      "sha256": "f9b057e5d3f3c543d4e6196911ee675622c3a677ba9fdd518778b47284aa8f6b",
+      "sha256": "34ce8fc2e1aa0dfe74666d986590a1aa07af40738bf04d45599ac0712137e32d",
       "spec_version": "2.73",
       "src": ".claude/skills/suggest-tags/SKILL.md"
     },
@@ -202,7 +202,7 @@
     {
       "path": ".agents/skills/write-biography/SKILL.md",
       "category": "operating",
-      "sha256": "2be745ba1fb4f50a6529d169911af7f74c375a0d0c9b0fe22a30c312749902ff",
+      "sha256": "b852569a6659aa1b56aba04b33fcd0ee957a08384752f69a4df1662d5fcfe18e",
       "spec_version": "2.73",
       "src": ".claude/skills/write-biography/SKILL.md"
     },
@@ -336,7 +336,7 @@
     {
       "path": ".claude/skills/suggest-tags/SKILL.md",
       "category": "operating",
-      "sha256": "f9b057e5d3f3c543d4e6196911ee675622c3a677ba9fdd518778b47284aa8f6b",
+      "sha256": "34ce8fc2e1aa0dfe74666d986590a1aa07af40738bf04d45599ac0712137e32d",
       "spec_version": "2.73"
     },
     {
@@ -384,7 +384,7 @@
     {
       "path": ".claude/skills/write-biography/SKILL.md",
       "category": "operating",
-      "sha256": "2be745ba1fb4f50a6529d169911af7f74c375a0d0c9b0fe22a30c312749902ff",
+      "sha256": "b852569a6659aa1b56aba04b33fcd0ee957a08384752f69a4df1662d5fcfe18e",
       "spec_version": "2.73"
     },
     {
