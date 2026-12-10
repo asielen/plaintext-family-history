@@ -422,6 +422,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     PLACE_SPAN_MAX_GAP,
+    TRANSCRIPT_TEXT_SUFFIXES,  # the typed-text kinds a record's words are read from
     format_size,
     read_page_sections,        # SPEC §9 `page_sections:` (the map, the roles panel)
     external_profile_links,    # SPEC A.7: the "Elsewhere" links
@@ -1031,6 +1032,12 @@ _DM_MIN_SPAN = 0.4
 # border tell a reader where two dots are, so it is drawn once the map covers
 # about a country (this many degrees across); below that the grid stands alone.
 _DM_LAND_MIN_SPAN = 10.0
+# A map of one place draws out, a step at a time, until a coast, a lake or a
+# border shows: Fairview, Kansas at 10 degrees is a red dot on plain land,
+# which tells a reader nothing of where it is. Past the last step it stays.
+_DM_ONE_PLACE_SPANS = (_DM_LAND_MIN_SPAN, 20.0, 30.0, 40.0)
+# A land outline that is only the picture's own edge, all land in view.
+_DM_ALL_LAND_RE = re.compile(r'M-?\d+ -?\d+l(?:-?\d+ -?\d+ ?){1,4}z')
 _DM_LABEL_CHARS = 18
 # How many of a map's busiest places are always named, even where pins
 # crowd: a map whose biggest pins carry no name tells her nothing.
@@ -1408,6 +1415,19 @@ def _drawn_map(places: list[dict], max_pins: int = _DM_MAX_PINS, wide: bool = Fa
     return out
 
 
+def _one_place_map(place: dict) -> dict:
+    """`_drawn_map` for a single place (an event's): its land drawn around
+    the pin, and drawn out (`_DM_ONE_PLACE_SPANS`) until a coastline, a
+    lake or a border falls inside the picture, so the reader sees where the
+    place is and not a dot on a plain grey square."""
+    for span in _DM_ONE_PLACE_SPANS:
+        m = _drawn_map([place], min_span=span)
+        if not m['variants'] or not all(
+                not v['land'] or _DM_ALL_LAND_RE.fullmatch(v['land']) for v in m['variants']):
+            return m
+    return m
+
+
 def _list_years(years: str) -> str:
     """The search file's short years ("1872-1950", "b. 1898") as a list row
     writes them ("1872 to 1950", "born 1898"), which is what the script does
@@ -1484,6 +1504,12 @@ _RESTRICTED_LABEL = 'Restricted - not included in this publication'
 # source citation on a page collapses to one entry, so the count/identity of the
 # restricted sources is never revealed and the label never repeats inline.
 _RESTRICTED_FN = '\x00restricted'
+# A source the shared site leaves out only because it names a living person
+# is not "Restricted", which is the owner's own mark: it has its own shared
+# entry, as plain and as silent about which records stand behind it.
+_WITHHELD_LABEL = 'Withheld from this publication'
+_WITHHELD_FN = '\x00withheld'
+_WITHHELD_KEYS = (_RESTRICTED_FN, _WITHHELD_FN)
 
 # The claims a linked/workbench page shows: accepted ones, plus the ones a
 # reviewer looked at and could not settle yet - still `suggested`, but carrying
@@ -2101,6 +2127,7 @@ def _rendered_boundary_char(rendered: str) -> str:
 
 _HEADING_RE = re.compile(r'^(#{1,6})\s+(.*)$')
 _LIST_RE = re.compile(r'^\s*[-*]\s+(.*)$')
+_NUMBERED_RE = re.compile(r'^\s{0,3}\d{1,3}[.)]\s+(.*)$')
 # A photo embed on its own line: `![[S-id|Caption]]` (Obsidian embed syntax).
 # Renders as a figure; the id resolves to a photo through the index. Caption optional.
 _EMBED_RE = re.compile(r'^!\[\[\s*([^\]|]+?)\s*(?:\|\s*([^\]]*?)\s*)?\]\]\s*$')
@@ -2841,7 +2868,7 @@ def _scrub_internal_encoding(text: str, next_char: str | None = None) -> str:
 
 
 def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: bool = False,
-                   keep_event=None) -> str:
+                   keep_event=None, numbered: bool = False) -> str:
     """Convert a simple markdown block to HTML using only the stdlib.
 
     The profile prose format is deliberately simple (TOOLING §12: "headings,
@@ -2851,6 +2878,10 @@ def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: 
     `_inline_html`. Headings below the page H1 render as `<h3>` so they sit
     under the section's own `<h2>` ("Biography", "Stories") without competing
     with it.
+
+    `numbered=True` also reads a numbered list ("1. The 1880 census …",
+    its wrapped lines indented under it) as one, for a proof argument's
+    evidence; a biography keeps its paragraphs as they always read.
 
     `drop_private=True` (a public/standalone build) strips `<!-- private -->…
     <!-- /private -->` fenced prose before rendering; the linked preview keeps
@@ -2906,9 +2937,25 @@ def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: 
                 i += 1
             blocks.append('<ul>' + ''.join(items) + '</ul>')
             continue
+        if numbered and _NUMBERED_RE.match(line):
+            entries: list[list[str]] = []
+            while i < n and lines[i].strip():
+                item = _NUMBERED_RE.match(lines[i])
+                if item:
+                    entries.append([item.group(1).strip()])
+                elif lines[i][:1].isspace() and entries:
+                    entries[-1].append(lines[i].strip())   # a wrapped line of the item
+                else:
+                    break
+                i += 1
+            blocks.append('<ol>' + ''.join(
+                f'<li>{_inline_html(" ".join(e), render_token)}</li>' for e in entries) + '</ol>')
+            continue
         # Paragraph: gather consecutive non-blank, non-heading, non-list lines.
         para: list[str] = []
-        while i < n and lines[i].strip() and not _HEADING_RE.match(lines[i]) and not _LIST_RE.match(lines[i]):
+        while (i < n and lines[i].strip() and not _HEADING_RE.match(lines[i])
+               and not _LIST_RE.match(lines[i])
+               and not (numbered and _NUMBERED_RE.match(lines[i]))):
             para.append(lines[i].strip())
             i += 1
         blocks.append(f'<p>{_inline_html(" ".join(para), render_token)}</p>')
@@ -3166,14 +3213,16 @@ def _transcript_to_html(text: str, *, play: dict | None = None,
             if has_head:
                 body[0] = f'<thead>{body[0]}</thead><tbody>'
                 body.append('</tbody>')
-            blocks.append('<div class="table-scroll"><table class="tr-table">'
+            blocks.append('<div class="table-scroll" tabindex="0" role="region" '
+                          'aria-label="Table in the words"><table class="tr-table">'
                           + ''.join(body) + '</table></div>')
             continue
         if len(run) >= 2 and sum(1 for r in run if _TR_COLUMN_GAP_RE.search(r)) >= 2:
             # Columns the transcriber lined up with spaces (a census page, a
             # register): kept exactly as typed, in letters of one width, so
             # every answer stays under its own heading.
-            blocks.append('<pre class="tr-columns">'
+            blocks.append('<pre class="tr-columns" tabindex="0" role="region" '
+                          'aria-label="Columns as typed">'
                           + '\n'.join(_transcript_inline(r, play) for r in run) + '</pre>')
             continue
         found = _transcript_list(run)
@@ -6306,20 +6355,26 @@ _SCAN_SIDE_RE = re.compile(r'(front|back|reverse|inside|cover|envelope)(, copy \
 # telling in the build whether the names of a photo would cover one another:
 # 13px letters about 7px wide, 17px a line, under the face's frame and no
 # wider than twice the frame or 7rem; the picture as a phone draws it, about
-# 300px wide and at most 500px tall.
+# 300px wide and at most 500px tall; and as a laptop draws it, in a stage
+# at most 70vh tall, about 900px wide and 640px tall.
 _FACE_NAME_CHAR_PX, _FACE_NAME_LINE_PX, _FACE_NAME_MIN_PX = 7.0, 17.0, 112.0
 _FACE_PHONE_W, _FACE_PHONE_H = 300.0, 500.0
+_FACE_LAPTOP_W, _FACE_LAPTOP_H = 900.0, 640.0
 
 
 def _face_names_crowding(faces: list[dict], size: tuple[int, int] | None) -> str:
     """How the build marks a photo's names for a page without script:
     'faces-crowded-small' when they would cover a face or one another on a
-    phone (the frames alone there), '' when they fit. A wider screen always
-    shows the names: how big the picture is drawn there depends on the
-    screen's height as much as its width, so the build cannot tell a near
-    miss from a touch, and a name half under its neighbour still says who
-    is in the picture."""
-    return 'faces-crowded-small' if _face_names_crowd(faces, size) else ''
+    phone (the frames alone there), '' when they fit. When they would meet
+    even as a laptop draws the picture, 'faces-crowded-wide' too, and every
+    width shows the frames alone and the name of the face pointed at: two
+    tags run together read as one wrong name ("Chastina August"), and the
+    People list beside the picture names everyone in it."""
+    if not _face_names_crowd(faces, size):
+        return ''
+    if _face_names_crowd(faces, size, _FACE_LAPTOP_W, _FACE_LAPTOP_H):
+        return 'faces-crowded-small faces-crowded-wide'
+    return 'faces-crowded-small'
 
 
 def _face_names_crowd(faces: list[dict], size: tuple[int, int] | None,
@@ -10102,14 +10157,17 @@ class _SiteBuilder:
                 if verdict in (CLAIM_UNWORDED, CLAIM_WITHHELD):
                     self._claim_verdicts[cid] = verdict
 
-            # The source of a record kept that way gets its page and its
-            # citation, like any other (owner decision 2026-11-23): the
-            # census is part of his story. The page may show the record's
-            # own text and scan, which can print the living son's name, but
-            # never lists, links or labels him (`build_source_page` names
-            # only the people `_shown_claim_people` allows). A source with no
-            # such accepted record, or naming a restricted person, keeps the
-            # rule above: a living son's own birth certificate gets no page.
+            # The source of a kept claim gets its page and its citation,
+            # like any other (SPEC §21): the census is part of the dead
+            # father's story, and so is his obituary that names his living
+            # widow, whether the kept claim names her (a census kept without
+            # its wording) or only him (his death). The page may show the
+            # record's own text and scan, which can print the living
+            # people's names, but never lists, links or labels them
+            # (`build_source_page` names only the people
+            # `_shown_claim_people` allows). A source with no kept claim,
+            # or naming a restricted person, keeps the rule above: a living
+            # son's own birth certificate gets no page.
             # Nor does a photograph naming a living person: its picture is of
             # him, not a record that prints his name, and SPEC §21 withholds
             # the photos naming him (the photo catalog's living-tag check
@@ -10125,7 +10183,8 @@ class _SiteBuilder:
                 stype = (meta['source_type'] or '').strip().lower() if meta is not None else ''
                 if stype not in _REPUBLISHABLE_SOURCE_TYPES:
                     continue
-                if (self._claim_verdicts.get(row['id']) == CLAIM_UNWORDED
+                if (self._claim_verdicts.get(row['id']) != CLAIM_WITHHELD
+                        and row['id'] in people
                         and normalize_id(str(row['id'])) not in restricted_claim_ids
                         and row['source_id'] not in self.restricted_person_sources):
                     if row['source_id'] in source_living:
@@ -11663,6 +11722,16 @@ class _SiteBuilder:
             return None
         return row['source_id'] if row and row['source_id'] else None
 
+    def _withheld_entry(self, sid: str | None) -> tuple[str, str]:
+        """(shared footnote key, label) for a source the shared site leaves
+        out: "Restricted" for one the owner made private (restricted, DNA,
+        `publication_ok: false`, naming a restricted person), "Withheld"
+        for one left out only because it names a living person. Unsure is
+        "Restricted", the stricter word."""
+        if sid and not self._source_hard_restricted(sid) and sid in self.source_meta:
+            return _WITHHELD_FN, _WITHHELD_LABEL
+        return _RESTRICTED_FN, _RESTRICTED_LABEL
+
     def _cite_source(self, sid: str | None, page_dir: Path, in_display: str | None = None) -> str:
         """One source citation, used everywhere a source is referenced.
 
@@ -11681,8 +11750,9 @@ class _SiteBuilder:
         if row is None:
             return ''
         restricted = not self.linked and sid not in self.source_pages
+        withheld_key, withheld_label = self._withheld_entry(sid)
         if self._footnotes is not None:
-            key = _RESTRICTED_FN if restricted else sid
+            key = withheld_key if restricted else sid
             n = self._footnote_number(key)
             page = None if restricted or sid not in self.source_pages else html.escape(
                 _rel_href(self.sources_dir / _page_filename(sid), page_dir), quote=True)
@@ -11693,9 +11763,9 @@ class _SiteBuilder:
             # own row on it where the claim is known (`_cite_claim`). Only
             # the shared "Restricted" note always stays on the page.
             return self._fn_ref(n, f'#fn-{n}' if self._fn_on_page else (page or f'#fn-{n}'),
-                                None if restricted else sid)
+                                None if restricted else sid, withheld_label)
         if restricted:
-            return f'<span class="redacted">{_RESTRICTED_LABEL}</span>'
+            return f'<span class="redacted">{withheld_label}</span>'
         title = _escape(in_display or row['title'] or fmt_id_display(sid))
         if sid in self.source_pages:
             href = html.escape(_rel_href(self.sources_dir / _page_filename(sid), page_dir), quote=True)
@@ -12363,7 +12433,7 @@ class _SiteBuilder:
             if key == ('', '') or key in seen_places:
                 continue
             seen_places.add(key)
-            places.append(self._place_html(text, lid, page_dir))
+            places.append(self._place_html(None if lid else text, lid, page_dir))
             place_parts.append(claim_place_parts(self._place_label(text, lid)))
         # The most exact place only: "New York" is left out when another
         # fact of the record is at "Easton, Washington County, New York".
@@ -12371,7 +12441,21 @@ class _SiteBuilder:
                   if not any(j != i and len(o) > len(place_parts[i]) and place_parts[i]
                              and o[len(o) - len(place_parts[i]):] == place_parts[i]
                              for j, o in enumerate(place_parts))]
+        # Where the record itself is set, when it says (`places:`, SPEC §14):
+        # a census taken in Fairview is a Fairview record, even though the
+        # birthplaces it gives are in New York. Named as the registry names
+        # it, as every other page does.
+        set_in: list[str] = []
+        for r in self.conn.execute(
+                'SELECT place_id FROM source_places WHERE source_id = ? ORDER BY rowid', (sid,)):
+            _text, lid = self._shared_place(None, r['place_id'])
+            if lid and lid in self.place_meta and lid not in set_in:
+                set_in.append(lid)
+        if set_in:
+            places = [self._place_html(None, lid, page_dir) for lid in set_in]
         source_type = row['source_type'] or ''
+        argument = (self._proof_argument_html(record_body, row['path'], page_dir)
+                    if source_type == 'proof-argument' else [])
         pictures = self._source_pictures(row['title'] or fmt_id_display(sid), scans, page_dir)
         transcript, translation = self._source_texts(sid)
         transcript = self._source_text_view(transcript, scans, files, recordings, pictures=pictures)
@@ -12433,6 +12517,9 @@ class _SiteBuilder:
             'step': self._source_step(sid, row, page_dir),
             'transcript': transcript, 'translation': translation, 'language': language,
             'text_dir': _text_direction(language),
+            # A proof argument's written parts (SPEC §14: its body is the
+            # argument), each under its own heading.
+            'argument': argument,
             # The weddings and funerals this record tells of, each linking its
             # page: only events the shared reader shows (SPEC §21a).
             'events': [self._markup(self._event_link(eid, page_dir))
@@ -12471,6 +12558,48 @@ class _SiteBuilder:
         self._write_page(self.sources_dir / _page_filename(sid), 'source.html',
                          {'source': ctx, 'root_prefix': '..', 'linked': self.linked,
                           'page_symbol_stem': record_tag(source_type, subtype)})
+
+    # A proof argument's sections that are not the argument: its claims, and
+    # the owner's working notes, which stay in the workbench.
+    _PROOF_SKIPPED_SECTIONS = frozenset({'claims', 'notes', 'research notes'})
+
+    def _proof_argument_html(self, body: str, path: str, page_dir: Path) -> list[dict]:
+        """The written parts of a proof argument (SPEC §14: "the body *is*
+        the argument"), as [{'heading', 'html'}] in the record's order: every
+        `## ` section but Claims, Notes and Research Notes, so a relative
+        reads why the conclusion holds, not only the conclusion.
+
+        The prose goes through the rules a biography does on the same
+        build: private fences and unaccepted `<!-- AI-DRAFT … -->` spans are
+        cut in one pass over the whole body, a damaged marker withholds the
+        whole argument with a warning naming the file, and every `[[id]]`
+        goes through `render_token`, so a living person reads "Living
+        Person" and a withheld record is cited as withheld."""
+        if not body:
+            return []
+        kept, problem = withhold_private_and_drafts(body, drop_private=not self.linked)
+        if problem is not None:
+            self.messages.append(
+                f'WARNING: a draft marker in {path} is damaged ({problem}) - fix the marker or '
+                'remove the draft, then rebuild. Until then the argument is not shown on the '
+                "record's page.")
+            return []
+        render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
+        embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
+        out: list[dict] = []
+        for m in re.finditer(r'^##[ \t]+(.+?)[ \t]*\r?$\n(.*?)(?=^## |\Z)', kept, re.M | re.S):
+            heading = m.group(1).strip().rstrip('#').strip()
+            if heading.casefold() in self._PROOF_SKIPPED_SECTIONS:
+                continue
+            text = m.group(2).strip()
+            if not text or text in ('*(none yet)*', '(none yet)'):
+                continue
+            html_text = _prose_to_html(text, render, embed, drop_private=not self.linked,
+                                       keep_event=self._event_public, numbered=True)
+            if html_text:
+                out.append({'heading': self._markup(_inline_html(heading, render)),
+                            'html': self._markup(html_text)})
+        return out
 
     def _claim_marks(self, c, pairs, about: list[str]) -> dict[str, str]:
         """How one claim on a source page compares with the conclusion on
@@ -13176,11 +13305,15 @@ class _SiteBuilder:
                             for f in files)
         if has_recording and not self._recording_is_public(sid):
             return None, None
-        wanted = {'transcript': 0, 'extracted-text': 1, 'translation': 0}
+        # A typed record with no role (an obituary kept as a text file) is
+        # the record's own words (SPEC §6), so it shows them too, after any
+        # transcript a scan carries.
+        wanted = {'transcript': 0, 'transcription': 0, 'extracted-text': 1, '': 2,
+                  'translation': 0}
         best: dict[str, tuple[int, str]] = {}
         for f in files:
             role = (f['role'] or '').strip().lower()
-            if role not in wanted or Path(f['path'] or '').suffix.lower() not in ('.txt', '.md'):
+            if role not in wanted or Path(f['path'] or '').suffix.lower() not in TRANSCRIPT_TEXT_SUFFIXES:
                 continue
             slot = 'translation' if role == 'translation' else 'transcript'
             if slot not in best or wanted[role] < best[slot][0]:
@@ -13361,7 +13494,7 @@ class _SiteBuilder:
         height are the copy's, so the page keeps its place while it loads
         (unknown only in the owner's linked preview, which links the file)."""
         for sid in (self._footnote_seq or []):
-            if sid == _RESTRICTED_FN or sid not in view.sources:
+            if sid in _WITHHELD_KEYS or sid not in view.sources:
                 continue
             thumb = self._record_thumb(sid, page_dir)
             if not thumb:
@@ -13539,10 +13672,9 @@ class _SiteBuilder:
         coords = self._place_coords(lid)
         if coords is None:
             return None
-        drawn = _drawn_map([{'name': self.place_names.get(lid) or fmt_id_display(lid),
-                             'href': _rel_href(self.places_dir / _page_filename(lid), page_dir),
-                             'count': people or 1, 'lat': coords[0], 'lon': coords[1]}],
-                            min_span=_DM_LAND_MIN_SPAN)
+        drawn = _one_place_map({'name': self.place_names.get(lid) or fmt_id_display(lid),
+                                'href': _rel_href(self.places_dir / _page_filename(lid), page_dir),
+                                'count': people or 1, 'lat': coords[0], 'lon': coords[1]})
         return drawn if drawn['variants'] else None
 
     def _event_year(self, eid: str) -> int | None:
@@ -13695,7 +13827,7 @@ class _SiteBuilder:
                 self._footnote_number(sid)
         sources = self._footnote_list(page_dir)
         # The shared "Restricted" line is not a record a reader can open.
-        record_count = sum(1 for sid in self._footnote_seq if sid != _RESTRICTED_FN)
+        record_count = sum(1 for sid in self._footnote_seq if sid not in _WITHHELD_KEYS)
         # The member records as record rows (its tag or its scan, its date,
         # kind and where it is held), each the target of its footnote number.
         record_rows = []
@@ -15482,7 +15614,8 @@ class _SiteBuilder:
                 else html.escape(self._claim_row_href(cid, page_dir), quote=True))
         return self._fn_ref(n, href, row_sid)
 
-    def _fn_ref(self, n: int, href: str, sid: str | None) -> str:
+    def _fn_ref(self, n: int, href: str, sid: str | None,
+                withheld_label: str = _RESTRICTED_LABEL) -> str:
         """A record number (`.fn-ref`) as a link that says where it goes:
         a screen reader's list of links reads "Source 1: 1880 U.S. Census -
         Hartley household, Fairview, Kansas", not "1". The title is the one
@@ -15492,7 +15625,7 @@ class _SiteBuilder:
         if row is not None:
             label = f"Source {n}: {row['title'] or fmt_id_display(sid)}"
         else:
-            label = f'Source {n}: {_RESTRICTED_LABEL}'
+            label = f'Source {n}: {withheld_label}'
         return (f'<sup class="fn-ref"><a href="{href}" aria-label="{html.escape(label, quote=True)}">'
                 f'{n}</a></sup>')
 
@@ -15730,7 +15863,8 @@ class _SiteBuilder:
         """The record's name as a note shows it, escaped."""
         sid = normalize_id(str(rec.get('source_id') or ''))
         if not self.linked and sid not in self.source_pages:
-            return 'a restricted record'
+            return ('a restricted record' if self._withheld_entry(sid)[0] == _RESTRICTED_FN
+                    else 'a record withheld from this publication')
         row = self.source_meta.get(sid)
         return _escape((row['title'] if row is not None else '') or fmt_id_display(sid))
 
@@ -15740,8 +15874,9 @@ class _SiteBuilder:
         shared "Restricted" entry in Sources."""
         sid = normalize_id(str(rec.get('source_id') or ''))
         if not self.linked and sid not in self.source_pages:
-            n = self._footnote_number(_RESTRICTED_FN)
-            return f'<a href="#fn-{n}">{_RESTRICTED_LABEL}</a>'
+            key, label = self._withheld_entry(sid)
+            n = self._footnote_number(key)
+            return f'<a href="#fn-{n}">{label}</a>'
         title = self._fact_note_title(rec)
         href = self._claim_row_href(rec['id'], page_dir)
         if href is None and sid in self.source_pages:
@@ -16229,17 +16364,29 @@ class _SiteBuilder:
     def _map_life(self, pid: str) -> str:
         """The years of a life for the map's journey picker, from the birth
         and death the person page's summary shows: "1840-1941", "born 1840",
-        "died 1941", or ''."""
+        "died 1941", or ''. A year the records give only roughly keeps its
+        word, as the person's page does: "born about 1840", "about 1840 to
+        1941"."""
         vitals = self._person_picked_vitals(pid)
 
-        def year(kind: str) -> int | None:
+        def year(kind: str) -> str:
             row = vitals.get(kind)
-            when = row and _journey_when(row['date_edtf'], row['date_min'], row['date_max'])
-            return when[0] if when else None
+            if not row:
+                return ''
+            edtf = str(row['date_edtf'] or '').strip()
+            if edtf and not re.fullmatch(r'\d{4}(-\d{2}){0,2}', edtf):
+                words = _humanize_edtf(edtf)
+                if words:
+                    return words
+            when = _journey_when(row['date_edtf'], row['date_min'], row['date_max'])
+            return str(when[0]) if when else ''
 
         born, died = year('birth'), year('death')
         if born and died:
-            return f'{born}-{died}'
+            if born.isdigit() and died.isdigit():
+                return f'{born}-{died}'
+            ranged = any(' to ' in v or ' or ' in v or ' and ' in v for v in (born, died))
+            return f'born {born}, died {died}' if ranged else f'{born} to {died}'
         if born:
             return f'born {born}'
         return f'died {died}' if died else ''
@@ -17912,7 +18059,8 @@ class _SiteBuilder:
             sid = s.get('sid')
             if not sid:
                 restricted.append({'num': s['num'], 'id': f'fn-{s["num"]}', 'restricted': True,
-                                   'title': _RESTRICTED_LABEL, 'set_aside': s.get('set_aside') or []})
+                                   'title': s.get('withheld_label') or _RESTRICTED_LABEL,
+                                   'set_aside': s.get('set_aside') or []})
                 continue
             row = dict(self._record_row(sid, page_dir))
             if sid not in self.source_pages:
@@ -18065,9 +18213,10 @@ class _SiteBuilder:
         withheld source (its identity and count never show)."""
         out: list[dict] = []
         for sid in (self._footnote_seq or []):
-            if sid == _RESTRICTED_FN:      # the single shared "restricted source" entry
-                out.append({'num': self._footnotes[sid],
-                            'html': self._markup(f'<span class="redacted">{_RESTRICTED_LABEL}</span>')})
+            if sid in _WITHHELD_KEYS:      # a shared "restricted" or "withheld" entry
+                label = _RESTRICTED_LABEL if sid == _RESTRICTED_FN else _WITHHELD_LABEL
+                out.append({'num': self._footnotes[sid], 'withheld_label': label,
+                            'html': self._markup(f'<span class="redacted">{label}</span>')})
                 continue
             row = self.source_meta.get(sid)
             if row is None:
@@ -23547,7 +23696,7 @@ class _SiteBuilder:
             self._footnote_number(sid)
         sources = self._footnote_list(page_dir)
         # The shared "Restricted" line is not a record a reader can open.
-        record_count = sum(1 for sid in self._footnote_seq if sid != _RESTRICTED_FN)
+        record_count = sum(1 for sid in self._footnote_seq if sid not in _WITHHELD_KEYS)
         self._footnotes = None
         self._footnote_seq = []
 
@@ -23856,7 +24005,7 @@ class _SiteBuilder:
                 held(why or 'its heading names a record or fact that is not on the shared site.')
                 continue
             heading_html = _inline_html(info['heading'], render)
-            if _LIVING_LABEL in heading_html or _RESTRICTED_LABEL in heading_html:
+            if any(w in heading_html for w in (_LIVING_LABEL, _RESTRICTED_LABEL, _WITHHELD_LABEL)):
                 held('its heading names someone who is living or private.')
                 continue
             found.append((info['heading'], info['file'], {
@@ -24047,7 +24196,9 @@ class _SiteBuilder:
                  if normalize_id(str(rec.get('source_id') or '')) not in hidden]
         parts = [self._version_records(shown, page_dir)] if shown else []
         if hidden:
-            parts.append('a restricted record' if len(hidden) == 1 else 'restricted records')
+            word = ('restricted' if all(self._withheld_entry(s)[0] == _RESTRICTED_FN for s in hidden)
+                    else 'withheld')
+            parts.append(f'a {word} record' if len(hidden) == 1 else f'{word} records')
         return ', '.join(parts)
 
     def build_records_differ_page(self) -> None:
@@ -29267,7 +29418,11 @@ class _SiteBuilder:
         order, and a number for each sort."""
         entries = self._search_entries()
         shown_people = {_href_id(e['href']) for e in entries['people']}
-        shown_sources = {_href_id(e['href']) for e in entries['sources']}
+        # A record kept only for a dead man's facts while naming his living
+        # widow is left out of search, but his town's page lists it: the
+        # count here is the page's own (one count, one rule).
+        shown_sources = ({_href_id(e['href']) for e in entries['sources']}
+                         | self._sources_naming_living)
         charm = self._symbol_href('page-place', self.out_dir) or ''
         where_of = {lid: self._place_where(lid) for lid in self.place_pages}
         tops = {w[-1] for w in where_of.values() if w}
@@ -29381,7 +29536,8 @@ class _SiteBuilder:
         kind, so an archive that has not given kinds sees no pills."""
         entries = self._search_entries()
         shown_people = {_href_id(e['href']) for e in entries['people']}
-        shown_sources = {_href_id(e['href']) for e in entries['sources']}
+        shown_sources = ({_href_id(e['href']) for e in entries['sources']}
+                         | self._sources_naming_living)   # as the page counts (`_place_rows`)
         by_kind: dict[str, list[dict]] = {}
         written: dict[str, str] = {}   # folded word -> the first spelling met, A to Z by place
         for lid in sorted(self.place_pages,

@@ -70,7 +70,7 @@
   {%- endmacro %}
   {#- The same column widths in both tables, so the names beyond the
       twelfth line up under the first twelve, on screen and on paper. -#}
-  <div class="table-scroll">
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Who was there">
   <table class="claims event-people{% if not kin_col %} no-kin{% endif %}">
     {{ ep_head() }}
     <thead><tr><th>Person</th><th>Part</th><th>Age</th>{% if kin_col %}<th>Relationship</th>{% endif %}</tr></thead>
@@ -84,7 +84,7 @@
   {%- if rest %}
   <details class="event-people-rest">
     <summary>Show the other {{ rest | length }} {{ 'person' if rest | length == 1 else 'people' }}</summary>
-    <div class="table-scroll">
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Who was there">
     <table class="claims event-people{% if not kin_col %} no-kin{% endif %}">
       {{ ep_head() }}
       <thead class="visually-hidden"><tr><th>Person</th><th>Part</th><th>Age</th>{% if kin_col %}<th>Relationship</th>{% endif %}</tr></thead>

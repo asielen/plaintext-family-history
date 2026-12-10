@@ -298,8 +298,8 @@
         name.setAttribute('data-side', p.side);
       });
       var full = crowded(places);
-      // The build's guess for a phone without script gives way to the measure.
-      item.classList.remove('faces-crowded-small');
+      // The build's guess for a page without script gives way to the measure.
+      item.classList.remove('faces-crowded-small', 'faces-crowded-wide');
       item.classList.toggle('faces-crowded', full);
       if (full && !hint && stage) {
         hint = document.createElement('p');
