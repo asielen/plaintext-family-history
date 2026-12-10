@@ -364,7 +364,7 @@ class TranscriptionTests(_SourcePage):
         # The heading's own number, not its place among the headings.
         self.assertRegex(page, r'id="tr-page-2" data-tr-page="1" dir="auto">Page 4 <a class="tr-page-link" '
                                r'href="[^"]+\.pdf#page=4" target="_blank" rel="noopener" lang="en" '
-                               r'dir="ltr">See this page</a>')
+                               r'dir="ltr">See page 4</a>')
 
     def test_a_record_page_number_is_not_a_page_of_the_pdf(self):
         # "p. 2055" is the register's own folio; the PDF holds two pages.
@@ -389,7 +389,8 @@ class TranscriptionTests(_SourcePage):
         self.assertIn('the spring Walter was born', self.page('s-eeeeeeeeee', out=out))
 
     @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
-    def test_a_scan_with_no_transcription_says_so(self):
+    def test_a_scan_with_no_transcription_has_no_bare_heading(self):
+        # Nothing to read is left out, never a heading over "Not transcribed yet".
         from PIL import Image
         self.seed_letter()
         img = self.root / 'documents' / 'letters' / 'letter_s-eeeeeeeeee.jpg'
@@ -398,7 +399,9 @@ class TranscriptionTests(_SourcePage):
         self.conn.execute('INSERT INTO source_files(source_id, path, role, is_primary) '
                           'VALUES (?,?,?,1)', ('s-eeeeeeeeee', 'documents/letters/letter_s-eeeeeeeeee.jpg', None))
         self.build()
-        self.assertIn('Not transcribed yet.', self.page('s-eeeeeeeeee'))
+        page = self.page('s-eeeeeeeeee')
+        self.assertNotIn('Not transcribed yet', page)
+        self.assertNotIn('id="transcription"', page)
 
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
 class ReadAlongsideTests(_SourcePage):
@@ -429,17 +432,17 @@ class ReadAlongsideTests(_SourcePage):
 
     def test_what_it_reads_sits_beside_the_scan_and_the_facts_go_under_the_frame(self):
         page = self.seed_pages(['p1'], '## p. 1' + chr(10) + 'Dear sister' + chr(10) + ('Line' + chr(10)) * 40)
-        frame = page[page.index('<div class="source-frame'):page.index('id="says"')]
+        frame = page[page.index('<div class="source-frame'):page.index('</article>')]
         self.assertIn('has-reads', frame)
+        self.assertIn('facts-below', frame)
         self.assertNotIn('has-facts', frame)
-        # The scan, then the words, are in the frame, the words after the scan
-        # (a phone reads the scan first and the words under it).
-        self.assertLess(frame.index('class="source-record"'), frame.index('class="source-reads"'))
+        # In the page: the scan, then what the record says, then the words, so
+        # a phone (one column) reaches the facts before every page of the text;
+        # on a wide screen the facts sit under both columns, full width.
+        self.assertLess(frame.index('class="source-record"'), frame.index('id="says"'))
+        self.assertLess(frame.index('id="says"'), frame.index('class="source-reads"'))
         self.assertIn('<h2 id="transcription">What it reads</h2>', frame)
         self.assertIn('class="transcript"', frame)
-        # The facts follow the frame, full width, before the files.
-        self.assertIn('<h2 id="says">', page)
-        self.assertLess(page.index('class="source-reads"'), page.index('id="says"'))
         self.assertNotIn('class="source-top', page)
 
     def test_a_record_with_no_scan_gives_the_left_to_its_words(self):
@@ -450,9 +453,11 @@ class ReadAlongsideTests(_SourcePage):
                   text='Dear sister')
         self.build()
         page = self.page('s-eeeeeeeeee')
-        self.assertIn('source-frame has-record"', page)
-        record = page[page.index('class="source-record"'):page.index('id="says"')]
-        self.assertIn('<h2 id="transcription">What it reads</h2>', record)
+        self.assertIn('source-frame has-record has-reads reads-left facts-below"', page)
+        self.assertNotIn('class="source-record"', page)
+        self.assertIn('<h2 id="transcription">What it reads</h2>', page)
+        # What the record says comes before its words in the page.
+        self.assertLess(page.index('id="says"'), page.index('id="transcription"'))
         self.assertNotIn('data-viewer', page)
         self.assertNotIn('vendor/fha-viewer.js', page)
 
@@ -523,7 +528,10 @@ class ReadAlongsideTests(_SourcePage):
                                r'data-scan-goto="1">')
         # A page's picture is described in words, never by the `role:` key.
         self.assertIn('alt="Page 2 of Letter from Margaret, page, copy p2055"', page)
-        self.assertIn('data-scan-goto="0">See this page</a>', page)
+        # Each link names its page, so a screen reader's list tells them apart.
+        self.assertIn('data-scan-goto="0">See page 1</a>', page)
+        self.assertIn('data-scan-goto="1">See page 2</a>', page)
+        self.assertNotIn('See this page', page)
         # There is no "read alongside" switch to offer: the words sit beside
         # the scan already, and turn with it.
         self.assertNotIn('data-alongside', page)
@@ -542,7 +550,7 @@ class ReadAlongsideTests(_SourcePage):
     def test_without_labels_the_headings_take_the_pages_in_order(self):
         page = self.seed_pages([None, None], 'Dear sister\n\n[Page 1]\nOne\n\n[Page 2]\nTwo\n')
         self.assertIn('<span class="tr-mark">[Page 1]</span> <a class="tr-page-link"', page)
-        self.assertIn('data-scan-goto="1">See this page</a>', page)
+        self.assertIn('data-scan-goto="1">See page 2</a>', page)
 
     def test_a_text_with_no_page_headings_has_no_page_links(self):
         page = self.seed_pages([None, None], 'Dear sister,\nthe wheat is in.\n')
@@ -784,7 +792,11 @@ class HeadTests(_SourcePage):
         page = self.page('s-bbbbbbbbbb', out=out)
         pages = re.findall(r'<a href="[^"]*?([\w-]+\.jpg)" data-viewer-show="\d+"', page)
         self.assertEqual(pages, ['front.jpg', 'back.jpg', 'page-2.jpg'])
-        self.assertIn('Page 1 of 3', page)
+        # A side the record names is named in the chip and the strip, as the
+        # photo workshop names a photo's sides; any other page by its number.
+        self.assertIn('Front · 1 of 3', page)
+        self.assertEqual(re.findall(r'<span class="ws-film-label">([^<]+)</span>', page),
+                         ['Front', 'Back', 'Page 3'])
         self.assertIn('data-viewer-zoom="in"', page)
 
 

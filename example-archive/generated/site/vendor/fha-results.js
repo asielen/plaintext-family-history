@@ -123,7 +123,15 @@
         return true;
       },
       after: function (state, list) {
-        if (pills) pills.hidden = false;
+        if (pills) {
+          pills.hidden = false;
+          // A kind with no results ("Places 0") is not offered: a pill
+          // that can only open an empty list is noise. One already chosen
+          // stays, so it can be let go of.
+          pills.querySelectorAll('[data-value]').forEach(function (p) {
+            if (p.getAttribute('data-value')) p.hidden = p.classList.contains('is-empty');
+          });
+        }
         if (!near) return;
         if (spelled && list.length) {
           near.textContent = '';
