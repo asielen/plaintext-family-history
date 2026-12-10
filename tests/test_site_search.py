@@ -45,6 +45,8 @@ sys.modules['fha_site_search'] = site
 _spec.loader.exec_module(site)
 
 SEARCH_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-search.js'
+INDEX_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-index.js'
+RESULTS_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-results.js'
 
 MARGARET = 'p-aaaaaaaaaa'   # deceased, married Thomas
 THOMAS = 'p-bbbbbbbbbb'     # deceased
@@ -357,9 +359,10 @@ class PrivacyTests(_Base):
         self.assertEqual(self.person_entry('Edith Brown').get('m', []), [])
         # No count of anyone left out, anywhere in the data or on the page.
         data = self.data()
-        self.assertEqual(set(data), {'v', 'fold', 'people', 'places', 'sources'})
+        self.assertLessEqual(set(data), {'v', 'fold', 'people', 'places', 'sources', 'faces'})
         for p in data['people']:
-            self.assertLessEqual(set(p), {'name', 'years', 'href', 't', 'm', 'born', 'line', 'full'})
+            self.assertLessEqual(set(p), {'name', 'years', 'href', 't', 'm', 'born', 'line', 'full',
+                                          'yx', 'f', 'x', 's'})
         for s in data['sources']:
             # `n` counts the claims the record's own page shows, never one it
             # holds back, and `x` those of them marked as differing; `dt` is
@@ -371,7 +374,8 @@ class PrivacyTests(_Base):
             page = (self.out / s['href']).read_text(encoding='utf-8')
             self.assertEqual(s.get('n', 0), len(re.findall(r'<td class="claim-mark', page)))
         page = (self.out / 'search.html').read_text(encoding='utf-8')
-        self.assertNotRegex(page, r'\b[0-9]+ (more|other|hidden|living)\b')
+        # ("Show 50 more" is the list's own button, not a count of anyone.)
+        self.assertNotRegex(page, r'(?<!Show )\b[0-9]+ (more|other|hidden|living)\b')
 
     def test_a_restricted_name_variant_is_not_a_search_token(self):
         self.person(MARGARET, 'Margaret Cole', extra=(
@@ -634,18 +638,17 @@ class QueryTests(_Base):
         self.assertIn('copy the whole site folder again', m.group(1))
         # The page shows it when the list did not load.
         script = (
-            'const nodes = {"search-q": {value: "", addEventListener() {}},'
-            ' "search-results": {firstChild: null, removeChild() {}, appendChild() {},'
-            '   querySelector() { return null; }},'
-            ' "search-missing": {hidden: true}};'
+            'const nodes = {"search-missing": {hidden: true}};'
             'let ready = null;'
-            'global.window = {location: {search: "?q=cole"}};'
+            'const root = {getAttribute: n => n === "data-index" ? "search" : null,'
+            ' querySelector: () => null};'
+            'global.window = {location: {search: "?q=cole", hash: ""}};'
             'global.document = {getElementById: id => nodes[id] || null,'
-            ' querySelectorAll: () => [],'
+            ' querySelectorAll: () => [root],'
             ' addEventListener: (ev, fn) => { ready = fn; }};'
-            'require(process.argv[1]); ready();'
+            'require(process.argv[1]); require(process.argv[2]); ready();'
             'process.stdout.write(JSON.stringify(nodes["search-missing"].hidden));')
-        r = subprocess.run(['node', '-e', script, str(SEARCH_JS)],
+        r = subprocess.run(['node', '-e', script, str(INDEX_JS), str(RESULTS_JS)],
                            capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), False)

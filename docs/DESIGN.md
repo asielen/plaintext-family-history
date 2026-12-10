@@ -427,6 +427,19 @@ It returns `{apply, view, reveal}`: `apply()` redraws, `view.get()` and `view.se
 
 ---
 
+### Lists of people, and the pages built on them
+
+Every person in every list is the same row (`parts.person_row`, and `personRow` in `fha-index.js` for rows made in the browser): a round picture, the name as her page gives it, one line that says how she is related, and her years as exactly as they are known ("1872 to 1950", "born 1898"). The picture is her portrait cut to 96 px (`media/faces-row/{p-id}.jpg`), else the drawn stand-in her page shows. Lists that come from `data/search-data.js` find the same things in the entry: `yx` (exact years), `f` or `x` (picture), `s` (family name).
+
+- **People** (`data-index="people"`): a boxed search, the sort drop-down only while there are search results, then one row per family name. A name opens in place (`.sgroup`, a toggle button with `aria-expanded`); the largest is open to start, and its first rows are in the page so nothing needs a script. "No family name recorded" is the last group. Charts, How are two people related? and People by when they were born are buttons (`.index-actions`).
+- **A family name's page**: a facts row with icons (`.surname-facts`) beside a small drawn map, then the people and the records that mention them. Each list has a filter bar once it passes a dozen rows.
+- **People by time** (`data-index="time"`): the period bar as a switch (`period_switch` in `_figures.html`, a `data-filter="when"` segment per half century with its count), the choice kept in the address. `born/{start}.html` is the same period as a plain list, for paper and for no script; with a script it forwards here.
+- **Search** (`data-index="search"`, `fha-results.js`): kind pills with counts and a result row per match, with a kind line, a thumbnail, tag or drawn charm, and the matched word in bold.
+- **A soft box** (`.soft-box`) says that a list or page has nothing to show, in one quiet panel, never a bare heading over nothing.
+- **A table of marks** (`table.date-marks`, "How to read the dates"): three columns, what you see, what it means, an example; on a phone each row stacks into a card.
+
+On paper the buttons, chevrons and filter bars are left off and an open family name runs across pages.
+
 ## Genealogy patterns
 
 These are the details specific to family history. They are where the design is allowed to be bold; everything else stays plain so they stand out.

@@ -1421,7 +1421,8 @@ class PersonPageTests(_Base):
         self.assertIn('<p class="date-notation-note">', html)
         start = html.index('<p class="date-notation-note">')
         self.assertNotIn('<p class="date-notation-note">', html[start + 1:])
-        return html[start:html.index('</p>', start)]
+        # The note and the table of marks under it, up to the end of the article.
+        return html[start:html.index('</article>', start)]
 
     def _date_link_target(self, relpath):
         """The page a built page's "How to read the dates" line opens,
@@ -13374,7 +13375,7 @@ class VendoredLibraryTests(_Base):
     # The project's own vendored code (MIT, part of Plaintext Family History)
     # needs no third-party licence file.
     OWN_CODE = {'fha-charts.js', 'fha-facts.js', 'fha-gallery.js', 'fha-home.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-popup.js',
-                'fha-records.js', 'fha-save-chart.js', 'fha-relate.js', 'fha-search.js', 'fha-site.js', 'fha-source.js', 'fha-swarm.js',
+                'fha-records.js', 'fha-save-chart.js', 'fha-relate.js', 'fha-results.js', 'fha-search.js', 'fha-site.js', 'fha-source.js', 'fha-swarm.js',
                 'fha-tree.js', 'fha-viewer.js', 'tree-adapter.js'}
 
     def _readme_entries(self):

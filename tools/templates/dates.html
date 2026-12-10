@@ -6,19 +6,26 @@
     page of its own; every other page's footer links here ("How to read the
     dates", base.html). `fha site` prints a claim's date exactly as the
     record stores it, so every form SPEC.md 11 allows is a form a visitor can
-    meet: each one gets a sentence and a worked example here, because a mark
-    nobody explains reads as a typo. A new row in that table needs a new
-    sentence here. -#}
+    meet: each one gets a row here (what you see, what it means, an example),
+    because a mark nobody explains reads as a typo. A new row in that table
+    needs a new row here. -#}
 <article class="dates-page">
   <h1 id="how-to-read-the-dates">How to read the dates</h1>
-  <p class="date-notation-note">Dates here are sometimes marked to show how certain they are.
-  A <strong>~</strong> means "about this year" - close, but not exact (<strong>1891~</strong>).
-  A <strong>?</strong> means the year is probably right but has not been confirmed
-  (<strong>1891?</strong>). An <strong>X</strong> in place of the last digit means only the
-  decade is known (<strong>193X</strong> = sometime in the 1930s). A <strong>/</strong> between
-  two dates marks a range - the real date falls somewhere between the two, not two separate
-  dates (<strong>1871-02/1871-03</strong> = February or March 1871). And
-  <strong>[..1920]</strong> means "some time before 1920", and <strong>[1920..]</strong>
-  means "some time after 1920".</p>
+  <p class="date-notation-note">Dates here are sometimes marked to show how certain they are. A date with no mark is exactly as the record gives it. These are the marks you may meet.</p>
+  <div class="table-wrap">
+  <table class="date-marks">
+    <caption class="visually-hidden">The words a date can carry, and how they are written in the files</caption>
+    <thead><tr><th scope="col">What you see</th><th scope="col">What it means</th><th scope="col">As written in the files</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><strong>about 1891</strong></th><td>About this year: close, but not exact.</td><td>1891~</td></tr>
+      <tr><th scope="row"><strong>1891 (unconfirmed)</strong></th><td>Probably this year, but it has not been confirmed.</td><td>1891?</td></tr>
+      <tr><th scope="row"><strong>1930s</strong></th><td>Only the decade is known: some time in the 1930s.</td><td>193X</td></tr>
+      <tr><th scope="row"><strong>1880 to 1882</strong></th><td>A range: the real date falls somewhere between the two. It is not two separate dates.</td><td>1880/1882</td></tr>
+      <tr><th scope="row"><strong>before 1920</strong></th><td>Some time before that year.</td><td>[..1920]</td></tr>
+      <tr><th scope="row"><strong>after 1920</strong></th><td>Some time after that year.</td><td>[1920..]</td></tr>
+      <tr><th scope="row"><strong>between 1772 and 1774</strong></th><td>One of the years from the first to the last; the records do not say which.</td><td>[1772..1774]</td></tr>
+    </tbody>
+  </table>
+  </div>
 </article>
 {% endblock %}

@@ -310,7 +310,7 @@ class PeriodBarTests(unittest.TestCase):
         html = str(_figures().period_bar(site._period_bar(self._periods(1, 6)), 'People by time'))
         self.assertIn('<nav class="period-bar" aria-label="People by time">', html)
         self.assertIn('aria-label="1700 to 1749, 1 person"', html)
-        self.assertIn('href="born/1750.html"', html)
+        self.assertIn("href=\"born/1750.html\"", html)
 
 
 class _Built(unittest.TestCase):
