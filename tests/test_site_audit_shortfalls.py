@@ -378,14 +378,15 @@ class FilesListKeepsItsPlaceTests(unittest.TestCase):
         # The test build has no photo catalog, so no strips: the committed
         # showcase (rebuilt and checked by CI) has Thomas's.
         html = (ROOT / 'example-archive' / 'generated' / 'site' / THOMAS).read_text(encoding='utf-8')
-        strip = re.split(r'<div class="photo-strip"[^>]*>', html, maxsplit=1)[1].split('</div>', 1)[0]
-        imgs = re.findall(r'<img class="thumb" ([^>]*)>', strip)
+        strip = re.split(r'<ul class="pcards pcards-strip"[^>]*>', html, maxsplit=1)[1].split('</ul>', 1)[0]
+        imgs = re.findall(r'<span class="pcard-pic"><img ([^>]*)>', strip)
         self.assertTrue(imgs)
         for img in imgs:
             w = int(re.search(r'width="(\d+)"', img).group(1))
             h = int(re.search(r'height="(\d+)"', img).group(1))
-            self.assertLessEqual(w, 144)                   # the strip is 9rem wide
-            self.assertLessEqual(h, 160)
+            # One row (9rem) tall, as wide as its shape between 2:3 and 16:9.
+            self.assertEqual(h, 144)
+            self.assertTrue(96 <= w <= 256, w)
 
 
 class OneLinePerEventTests(unittest.TestCase):
@@ -420,7 +421,8 @@ class OneLinePerEventTests(unittest.TestCase):
         return e
 
     def shown(self, e) -> str:
-        return self.template.render(e={**e, 'source_html': ''})
+        # No record pictures here (see test_every_part_of_the_line_is_checked).
+        return self.template.render(e={**e, 'source_html': ''}, tl_thumb=lambda t: '')
 
     # A pair for each part of the line: (what both lines share, what the
     # second line has instead).
@@ -442,9 +444,11 @@ class OneLinePerEventTests(unittest.TestCase):
 
     def test_every_part_of_the_line_is_checked(self):
         # `sentence` and `family_tie` belong to event, family and place
-        # history lines, never an own line.
+        # history lines, never an own line. The record's small picture
+        # (`record_thumb`) is chosen after lines merge, from the merged
+        # line's records, so it never tells two apart.
         used = (set(re.findall(r'\be\.(\w+)', self.template_line))
-                - {'source_html', 'kind', 'sentence', 'family_tie'})
+                - {'source_html', 'kind', 'sentence', 'family_tie', 'record_thumb'})
         self.assertEqual(used, set(self.PARTS))
 
     def test_lines_a_reader_could_tell_apart_stay_apart(self):
@@ -579,7 +583,8 @@ class OneLinePerEventPageTests(base._Base):
         self.build()
         html = (self.out / 'persons' / f'{base.THOMAS}.html').read_text(encoding='utf-8')
         timeline = html.split('<div class="timeline">', 1)[1]
-        return re.findall(r'<li[^>]*>(.*?)</li>', timeline.split('</section>', 1)[0], re.S)
+        timeline = timeline.split('</section>', 1)[0].split('<h2 id="records">', 1)[0]
+        return re.findall(r'<li[^>]*>(.*?)</li>', timeline, re.S)
 
     def numbers(self, line: str) -> list[str]:
         return re.findall(r'class="fn-ref"><a[^>]*>(\d+)</a>', line)
@@ -671,6 +676,7 @@ class OneLinePerEventPageTests(base._Base):
                         'Thomas E. Hartley born about 1840 in New York')
         self.build(linked=True)
         html = (self.out / 'persons' / f'{base.THOMAS}.html').read_text(encoding='utf-8')
+        html = html.split('<h2 id="records">', 1)[0]    # the timeline, not what each record says
         self.assertEqual(len(re.findall(r'Born in New York', html)), 2)
 
     def test_his_name_spelled_two_ways_with_anything_else_different_stays_two_lines(self):

@@ -162,6 +162,7 @@ from _lib import (
     build_ahnentafel_map,    # index BFS {P-id → position}; shared with fha person promote,
     claim_is_own_vital,   # is this vital claim a record OF this person? (roles:, #126),
     edtf_bounds,          # a date's earliest and latest day, to put siblings in birth order,
+    AFTER_LIFE_EVENT_KINDS,  # no age at a person's own funeral
     age_phrase,           # '5 or 6' for the timeline's family lines,
     age_between,          # a person's age at an event line, the site's rule,
     family_life_events,   # the relatives' births, marriages, deaths inside a life,
@@ -1573,6 +1574,11 @@ def _event_age_text(ev: dict, birth: dict | None, death: dict | None) -> str:
     recorded birth, at their own birth, or when the event may fall after
     their death (no age at their own funeral, dated "November 2015")."""
     if birth is None or not ev['date_edtf'] or normalize_id(str(birth['id'])) in ev['claims']:
+        return ''
+    # Their own funeral or memorial comes after their life, death recorded
+    # or not.
+    if (ev.get('role') == 'subject'
+            and str(ev.get('kind_word') or '').strip().lower() in AFTER_LIFE_EVENT_KINDS):
         return ''
     if (death is not None and death['date_max'] and ev['date_max']
             and ev['date_max'] > death['date_max']):

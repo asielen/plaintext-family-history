@@ -178,15 +178,19 @@ class PeopleIndexTests(_Indexes):
         self.build()
         page = self.text('people.html')
         # Family names with their counts, each linking its surname page.
-        self.assertIn('<a class="nm" href="surnames/hartley.html">Hartley</a>', page)
-        self.assertRegex(page, r'surnames/hartley\.html">Hartley</a><span class="dots"></span>'
-                               r'<span class="ct">2 people</span>')
-        self.assertRegex(page, r'surnames/cole\.html">Cole</a>.*?1 person</span>')
+        self.assertIn('<a class="sgroup-name" href="surnames/hartley.html">Hartley</a>', page)
+        self.assertRegex(page, r'surnames/hartley\.html">Hartley</a><span class="sgroup-n">2 people</span>')
+        self.assertRegex(page, r'surnames/cole\.html">Cole</a><span class="sgroup-n">1 person</span>')
         # The A to Z row links only the letters that have a family name.
         self.assertIn('<a href="#letter-h">H</a>', page)
         self.assertIn('<span>Z</span>', page)
-        # No person's own page is linked from the static page.
-        self.assertNotIn('persons/', page)
+        # The largest name is open to start, with its people as rows (so a
+        # reader with no script still reaches them); the smaller names stay
+        # closed and list nobody until opened (script) or on their own page.
+        self.assertIn('id="name-hartley" data-slug="hartley" data-count="2"', page)
+        self.assertRegex(page, r'<li class="sgroup is-open" id="name-hartley"')
+        self.assertIn(f'persons/{EDITH}.html', page)
+        self.assertNotIn(f'persons/{MARGARET}.html', page)
         # The box, sort and results are there for the script, hidden without it.
         self.assertIn('data-index-tools hidden', page)
         self.assertIn('placeholder="Search 3 people by name"', page)
@@ -198,9 +202,13 @@ class PeopleIndexTests(_Indexes):
         self.build()
         page = self.text('people.html')
         self.assertEqual(page.count('Living people are not listed.'), 1)
-        for hidden in ('Livesey', 'Unwin', 'Sequester', 'Walter', 'Bradford'):
+        for hidden in ('Livesey', 'Unwin', 'Sequester', 'Walter'):
             self.assertNotIn(hidden, page)
-        # Bradford is carried only by the living grandson: no letter B link.
+        # Bradford is carried by the living grandson and, as a married name, by
+        # Edith, who is listed under Hartley by the name her page gives her:
+        # there is no Bradford family name to open, and no letter B link.
+        self.assertNotIn('surnames/bradford', page)
+        self.assertNotIn('Walter Bradford', page)
         self.assertIn('<span>B</span>', page)
         self.assertNotRegex(page, r'\b\d+ (other|hidden|living)\b|\band \d+ more\b')
 
@@ -248,11 +256,15 @@ class SurnamePageTests(_Indexes):
         page = self.text('surnames/hartley.html')
         self.assertIn('Edith Louise (Hartley) Bradford</a>', page)
         self.assertIn('Thomas Edward Hartley&#39;s daughter', page)
-        # Birth order: Thomas (1840) before Edith (1872).
+        # Birth order: Thomas (1840) before Edith (1872), each with the years
+        # as exact as known.
         self.assertLess(page.index('Thomas Edward Hartley</a>'),
                         page.index('Edith Louise (Hartley) Bradford</a>'))
+        self.assertIn('<span class="prow-years">1872 to 1950</span>', page)
+        self.assertIn('<span class="prow-years">born 1840</span>', page)
         self.assertIn('data-index="surname"', page)
-        self.assertIn('data-index-more hidden', page)
+        # Two people need no "Show 50 more" button.
+        self.assertNotIn('data-index-more', page)
         self.assertIn('<script src="../vendor/fha-index.js"></script>', page)
         self.assertIn('<a href="../people.html">All family names</a>', page)
         self.assertNotIn('Walter', page)
@@ -440,11 +452,14 @@ class ReviewFixTests(_Indexes):
         self.conn.execute("UPDATE persons SET surname = NULL WHERE id = 'p-qqqqqqqqqq'")
         self.build()
         page = self.text('people.html')
-        self.assertIn('<h2 id="letter-none" class="index-letter">No family name</h2>', page)
+        # A last group of its own, after every family name, open with no script.
+        self.assertIn('id="name-none"', page)
+        self.assertIn('No family name recorded</span>', page)
         self.assertIn('<a href="persons/p-qqqqqqqqqq.html">Cher</a>', page)
-        self.assertIn('<a href="#letter-none">No family name</a>', page)
+        self.assertLess(page.index('name-sequester' if 'name-sequester' in page else 'name-hartley'),
+                        page.index('id="name-none"'))
         # Everyone else is on a surname page, so only Cher is under it.
-        section = page.split('id="letter-none"', 1)[1]
+        section = page.split('id="name-none"', 1)[1]
         self.assertEqual(section.count('persons/'), 1)
 
     def test_an_empty_site_says_so_once(self):

@@ -471,6 +471,7 @@ class WaysInTests(_Home):
         self._run()
         home = self.home()
         self.assertIn('href="born/1800.html"', home)
+        self.assertNotIn('people-by-time.html#when', home)
         self.assertIn('1800 to 1849', home)
         page = self._read('born/1800.html')
         self.assertIn('People born 1800 to 1849', page)

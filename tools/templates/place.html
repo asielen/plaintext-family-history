@@ -210,10 +210,11 @@
   </section>
   {% endif %}
 
-  {% if place.photos %}
+  {% if place.strip and place.strip.tiles %}
   <section id="photos">
-  <h2>Photographs</h2>
-  {{ photo_strip(place.photos, place.gallery, place.name) }}
+  <div class="sect-head"><h2>Photographs</h2>
+    {%- if place.strip.gallery and place.strip.gallery.count > 1 %}<a class="sect-more" href="{{ place.strip.gallery.href }}">All {{ '{:,}'.format(place.strip.gallery.count) }} photos <span aria-hidden="true">&rarr;</span></a>{% endif %}</div>
+  {{ photo_strip(place.strip, place.name) }}
   </section>
   {% endif %}
 
@@ -236,7 +237,7 @@
 
   {{ cite_line(place.cite_name, site_title, place.last_updated) }}
 </article>
-{%- if place.photos | selectattr('popup') | list %}
+{%- if place.strip and place.strip.tiles | selectattr('popup_json') | list %}
 <script src="{{ root_prefix }}/vendor/fha-popup.js" defer></script>
 {%- endif %}
 {% endblock %}

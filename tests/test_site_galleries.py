@@ -219,7 +219,10 @@ class GalleryTests(_Galleries):
 
     def test_the_person_page_links_its_gallery(self):
         html = self.page(f'persons/{THOMAS}.html')
-        self.assertIn(f'<a href="../galleries/{THOMAS}.html">See all 3 photos</a>', html)
+        # "All 3 photos" on the heading's line; no "See all" line under the strip.
+        self.assertIn(f'<a class="sect-more" href="../galleries/{THOMAS}.html">All 3 photos '
+                      '<span aria-hidden="true">&rarr;</span></a>', html)
+        self.assertNotIn('See all', html)
 
     def test_a_listed_album_is_a_gallery_of_its_own(self):
         items = _data(self.out, self.farm)
@@ -305,10 +308,13 @@ class PagedGalleryTests(_Galleries):
 
     def test_the_person_page_strip_stays_short(self):
         html = self.page(f'persons/{THOMAS}.html')
-        strip = html[html.index('class="photo-strip"'):]
-        strip = strip[:strip.index('</div>')]
-        self.assertEqual(strip.count('<figure>'), site_mod._STRIP_MAX)
-        self.assertIn(f'See all {self.big + 3:,} photos', html)
+        strip = html[html.index('class="pcards pcards-strip"'):]
+        strip = strip[:strip.index('</ul>')]
+        # Seven photos, then a last tile that opens the gallery.
+        self.assertEqual(strip.count('class="pcard is-strip"'), site_mod._STRIP_MAX - 1)
+        self.assertIn(f'+{self.big + 3 - (site_mod._STRIP_MAX - 1):,} more', strip)
+        self.assertIn(f'href="../galleries/{THOMAS}.html"><span class="pcard-body">', strip)
+        self.assertIn(f'All {self.big + 3:,} photos', html)
 
     @unittest.skipUnless(HAS_NODE, 'node is not installed')
     def test_the_browser_filters_sorts_and_pages_the_whole_list(self):

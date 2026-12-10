@@ -1,50 +1,87 @@
 {% extends "base.html" %}
-{% import "_index.html" as idx %}
+{% import "_parts.html" as parts %}
+{% from "_icons.html" import icon %}
 {% block title %}People - {{ site_title }}{% endblock %}
 {% block content %}
-{#- The People index (TOOLING 12, "Indexes"). Nobody is listed until the
-    visitor types a name or opens a family name, so the page stays small
-    however many people the site holds. Every name and count here is one the
-    site already shows; nothing counts who was left out. -#}
-<article class="index-page" data-index="people">
+{#- The People index (TOOLING 12, "Indexes"; docs/DESIGN.md, "Shared parts").
+    A search box over every name, then each family name as a row that opens
+    in place to show its people (the largest open to start). The page holds
+    only the family names, the largest one's first rows and the people on no
+    family name's page; vendor/fha-index.js fills in the rest from the search
+    file when a row opens. With no script each family name is a link to its
+    own page, which lists everyone under it. Every name and count here is one
+    the site already shows; nothing counts who was left out. -#}
+<article class="index-page index-people" data-index="people" data-noun-one="person" data-noun="people"
+         data-empty-text="Nobody here has a name like that. Try fewer letters, or just the family name.">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}People</h1>
   <p class="index-lede">{% if show_search %}Find someone by name, or open a family name to see everyone who carried it.{% else %}Open a family name to see everyone who carried it.{% endif %}{% if not linked %} Living people are not listed.{% endif %}</p>
-  {% if has_related %}<p class="relate-link"><a href="related.html">How are two people related?</a></p>{% endif %}
+  {%- if has_related or charts_href or has_by_time %}
+  <p class="index-actions">
+    {%- if charts_href %}<a class="ctl" href="{{ charts_href }}">{{ icon('chart') }}Charts</a>{% endif %}
+    {%- if has_related %}<a class="ctl" href="related.html">{{ icon('swap') }}How are two people related?</a>{% endif %}
+    {%- if has_by_time %}<a class="ctl" href="people-by-time.html">{{ icon('date') }}People by when they were born</a>{% endif %}
+  </p>
+  {%- endif %}
   {% if show_search %}
-  <div class="index-tools" data-index-tools hidden>
-    {{ idx.search_box('Find a person by name', 'Search ' ~ ('{:,}'.format(count)) ~ (' person' if count == 1 else ' people') ~ ' by name') }}
-    {{ idx.sort_links([{'value': '', 'label': 'Best match'}, {'value': 'born', 'label': 'Year of birth'}]) }}
-  </div>
+  {%- call parts.filter_bar('Find a person by name',
+        search={'label': 'Find a person by name',
+                'placeholder': 'Search ' ~ ('{:,}'.format(count)) ~ (' person' if count == 1 else ' people') ~ ' by name',
+                'short': 'Search by name'},
+        count='', display='open') %}
+    <span class="people-sort" data-people-sort hidden>
+      {{ parts.dropdown('sort', 'Order', [{'value': 'best', 'label': 'Best match'}, {'value': 'born', 'label': 'Year of birth'}], icon_name='sort') }}
+    </span>
+  {%- endcall %}
   <div class="index-results" data-index-results hidden>
-    {{ idx.count_line('') }}
-    <ul class="index-rows" data-index-list></ul>
-    {{ idx.more_link() }}
+    <ul class="prows" data-index-list></ul>
+    {{ parts.more(50) }}
   </div>
   {% endif %}
   <div class="index-browse" data-index-browse>
   {% if groups %}
     <p class="index-az" aria-label="Family names by first letter">
       {%- for l in letters %}{% if l.present %}<a href="#letter-{{ l.key }}">{{ l.letter }}</a>{% else %}<span>{{ l.letter }}</span>{% endif %}{% if not loop.last %} {% endif %}{% endfor -%}
-      {%- if no_surname %} <a href="#letter-none">No family name</a>{% endif -%}
+      {%- if no_surname %} <a href="#name-none">No family name</a>{% endif -%}
     </p>
     {% for g in groups %}
     <h2 id="letter-{{ g.key }}" class="index-letter">{{ g.letter }}</h2>
-    <ul class="leaders index-surnames">
-      {% for n in g.names %}<li><a class="nm" href="{{ n.href }}">{{ n.display }}</a><span class="dots"></span><span class="ct">{{ '{:,}'.format(n.count) }} {{ 'person' if n.count == 1 else 'people' }}</span></li>
+    <ul class="sgroups">
+      {% for n in g.names %}
+      <li class="sgroup{% if n.open %} is-open{% endif %}" id="name-{{ n.slug }}" data-slug="{{ n.slug }}" data-count="{{ n.count }}">
+        <p class="sgroup-head"><a class="sgroup-name" href="{{ n.href }}">{{ n.display }}</a><span class="sgroup-n">{{ '{:,}'.format(n.count) }} {{ 'person' if n.count == 1 else 'people' }}</span></p>
+        {%- if n.open %}
+        <div class="sgroup-body">
+          <ul class="prows">
+            {%- for p in n.rows %}
+            {{ parts.person_row(p) }}
+            {%- endfor %}
+          </ul>
+          {%- if n.more %}<p class="sgroup-rest"><a href="{{ n.href }}">All {{ '{:,}'.format(n.count) }} on the {{ n.display }} page</a></p>{% endif %}
+        </div>
+        {%- endif %}
+      </li>
       {% endfor %}
     </ul>
     {% endfor %}
     {% if no_surname %}
-    <h2 id="letter-none" class="index-letter">No family name</h2>
-    <ul class="index-rows">
-      {% for p in no_surname %}<li class="index-row"><span class="index-year">{{ p.years }}</span><span class="index-main"><a href="{{ p.href }}">{{ p.name }}</a></span></li>
-      {% endfor %}
+    <ul class="sgroups sgroups-last">
+      <li class="sgroup is-open" id="name-none" data-slug="_none" data-count="{{ no_surname | length }}" data-open-without-script>
+        <p class="sgroup-head"><span class="sgroup-name">No family name recorded</span><span class="sgroup-n">{{ '{:,}'.format(no_surname | length) }} {{ 'person' if no_surname | length == 1 else 'people' }}</span></p>
+        <div class="sgroup-body">
+          <ul class="prows">
+            {%- for p in no_surname %}
+            {{ parts.person_row(p) }}
+            {%- endfor %}
+          </ul>
+        </div>
+      </li>
     </ul>
     {% endif %}
   {% elif everyone %}
-    <ul class="index-rows">
-      {% for p in everyone %}<li class="index-row"><span class="index-year">{{ p.years }}</span><span class="index-main"><a href="{{ p.href }}">{{ p.name }}</a></span></li>
-      {% endfor %}
+    <ul class="prows">
+      {%- for p in everyone %}
+      {{ parts.person_row(p) }}
+      {%- endfor %}
     </ul>
   {% else %}
     <p class="empty">No people are published yet.</p>

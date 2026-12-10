@@ -3,7 +3,7 @@
  * A cousin types a name, a place or a record title in the box at the top of
  * any page and sees suggestions as she types, grouped as People, Places,
  * Records and Events; Enter on the words alone opens the search page with
- * every match. It works from a USB stick with no internet: the words to
+ * every match (that page's list is vendor/fha-results.js). It works from a USB stick with no internet: the words to
  * search are in data/search-data.js (window.FHA_SEARCH: people, places,
  * events) and data/sources-data.js (window.FHA_SOURCES: records), written by
  * fha site from the pages this site already shows. The header box loads
@@ -336,8 +336,33 @@
     return parts.join(', ');
   }
 
+  /* `text` cut into [{text, hit}] so the words the query found can be set
+   * in bold: a word of the text is a hit when it starts with one of the
+   * query's words, spelled as the box folds them ("Kowalsky" lights
+   * "Kowalski"). Spaces and punctuation stay between the words, unmarked. */
+  function matchSegments(text, query, table) {
+    var words = queryWords(query, table);
+    var out = [];
+    String(text == null ? '' : text).split(/([^\s,()]+)/).forEach(function (part, i) {
+      if (!part) return;
+      var hit = false;
+      if (i % 2 === 1) {
+        var folded = fold(part, table);
+        hit = words.length > 0 && folded.some(function (f) {
+          return words.some(function (forms) {
+            return forms.some(function (form) { return f.indexOf(form) === 0; });
+          });
+        });
+      }
+      var last = out[out.length - 1];
+      if (last && last.hit === hit) last.text += part; else out.push({ text: part, hit: hit });
+    });
+    return out;
+  }
+
   var api = { fold: fold, search: search, nearMatches: nearMatches, collect: collect,
-              suggestions: suggestions, detailOf: detailOf, longEnough: longEnough };
+              suggestions: suggestions, detailOf: detailOf, longEnough: longEnough,
+              matchSegments: matchSegments };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   window.FhaSearch = api;
@@ -586,116 +611,7 @@
     });
   }
 
-  function resultItem(entry, kind) {
-    var li = el('li');
-    var a = el('a', null, (kind === 'sources' || kind === 'events') ? entry.title : entry.name);
-    a.href = entry.href;
-    li.appendChild(a);
-    var extra = '';
-    if (kind === 'people') {
-      if (entry.years) extra += ' (' + entry.years + ')';
-      if (entry.married) extra += ', ' + entry.married;
-      else if (entry.line) extra += ', ' + entry.line;
-    } else if (kind === 'places') {
-      if (entry.within) extra += ', ' + entry.within;
-    } else if (kind === 'organizations') {
-      if (entry.line) extra += ', ' + entry.line;
-    } else if (entry.year && entry.title.indexOf(entry.year) < 0) {
-      extra += ' (' + entry.year + ')';
-    }
-    if (extra) li.appendChild(document.createTextNode(extra));
-    return li;
-  }
-
-  function group(title, list, kind) {
-    var section = el('section', 'search-group');
-    section.appendChild(el('h2', null, title));
-    var ul = el('ul', 'search-list');
-    list.forEach(function (entry, i) {
-      var li = resultItem(entry, kind);
-      if (i >= GROUP_LIMIT) li.hidden = true;
-      ul.appendChild(li);
-    });
-    section.appendChild(ul);
-    if (list.length > GROUP_LIMIT) {
-      var more = el('button', 'btn search-more', 'Show all ' + list.length);
-      more.type = 'button';
-      more.addEventListener('click', function () {
-        ul.querySelectorAll('li[hidden]').forEach(function (li) { li.hidden = false; });
-        more.remove();
-      });
-      section.appendChild(more);
-    }
-    return section;
-  }
-
-  function show(box, results, data, query) {
-    while (results.firstChild) results.removeChild(results.firstChild);
-    if (!data) {
-      // search.html carries the message, with the People page link and the fix.
-      var missing = document.getElementById('search-missing');
-      if (missing) missing.hidden = false;
-      return;
-    }
-    if (!longEnough(query, data.fold)) return;
-    var found = search(data, query);
-    var any = false;
-    KINDS.forEach(function (kind) {
-      if (!found[kind].length) return;
-      any = true;
-      results.appendChild(group(GROUP_TITLES[kind], found[kind], kind));
-    });
-    var near = any ? null : nearMatches(data, query);
-    if (near) {
-      // A slip of the keys: say what she probably meant, then show it.
-      var guess = el('p', 'search-near');
-      guess.appendChild(document.createTextNode('Nothing on this site is spelled "' +
-        query.trim() + '". Did you mean '));
-      var again = el('a', null, near.words);
-      again.href = 'search.html?q=' + encodeURIComponent(near.words);
-      guess.appendChild(again);
-      guess.appendChild(document.createTextNode('?'));
-      results.appendChild(guess);
-      KINDS.forEach(function (kind) {
-        if (near[kind].length) results.appendChild(group(GROUP_TITLES[kind], near[kind], kind));
-      });
-      return;
-    }
-    if (!any) {
-      var p = el('p', 'empty');
-      p.appendChild(document.createTextNode('Nothing on this site matches "' + query.trim() +
-        '". Try fewer letters, or just the surname. Everyone on the site is also listed by family name on the '));
-      var people = el('a', null, 'People page');
-      people.href = 'people.html';
-      p.appendChild(people);
-      p.appendChild(document.createTextNode('.'));
-      results.appendChild(p);
-    }
-  }
-
   document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('form.site-search').forEach(header);
-    var box = document.getElementById('search-q');
-    var results = document.getElementById('search-results');
-    if (!box || !results) return;
-    var data = collect(window);
-    var timer = null;
-    function run() {
-      clearTimeout(timer);
-      show(box, results, data, box.value);
-    }
-    box.value = new URLSearchParams(window.location.search).get('q') || '';
-    run();
-    box.addEventListener('input', function () {
-      clearTimeout(timer);
-      timer = setTimeout(run, DEBOUNCE_MS);
-    });
-    box.addEventListener('keydown', function (ev) {
-      if (ev.key !== 'Enter') return;
-      ev.preventDefault();
-      run();
-      var first = results.querySelector('.search-list a');
-      if (first) window.location.href = first.href;
-    });
   });
 })();

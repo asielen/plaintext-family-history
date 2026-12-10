@@ -217,8 +217,11 @@ class _Base(unittest.TestCase):
         """Just the timeline's own lines: the place strip beside it and the
         life story's chapters repeat places and lines from it."""
         start = html.index('<div class="timeline">')
-        end = html.find('<p class="note glance-note', start)
-        part = html[start:end if end != -1 else len(html)]
+        # Up to the note under it, else up to Records, whose panel repeats
+        # what each record says.
+        ends = [e for e in (html.find('<p class="note glance-note', start),
+                            html.find('<h2 id="records">', start)) if e != -1]
+        part = html[start:min(ends) if ends else len(html)]
         # The places run down the timeline's edge, inside it (plan A).
         return re.sub(r'<p class="tl-place[^"]*"[^>]*>.*?</p>', '', part, flags=re.S)
 
@@ -568,7 +571,7 @@ class PersonPageTests(_Base):
         self.assertIn('Life story</h2>', html)
         self.assertIn('Life at a glance</h2>', html)
         self.assertIn('Husband of', html)        # the family sentences
-        self.assertIn('Sources</h2>', html)
+        self.assertIn('Records</h2>', html)
         # Summary block from accepted vitals
         self.assertIn('Born', html)
         self.assertIn('Married', html)
@@ -1353,9 +1356,9 @@ class PersonPageTests(_Base):
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Husband of', html)
         self.assertIn('Margaret Cole', html)
-        # Sources are a numbered footnote list of human names, not raw [S-id] chips,
+        # Records are a numbered list of human names, not raw [S-id] chips,
         # and inline citations are superscript refs into it.
-        self.assertIn('<ol class="footnotes">', html)
+        self.assertIn('<ul class="rrows rrows-person">', html)
         self.assertIn('id="fn-1"', html)
         self.assertIn('>Census</a>', html)                       # source shown by name
         self.assertIn('class="fn-ref"', html)                    # inline superscript ref
@@ -1418,7 +1421,8 @@ class PersonPageTests(_Base):
         self.assertIn('<p class="date-notation-note">', html)
         start = html.index('<p class="date-notation-note">')
         self.assertNotIn('<p class="date-notation-note">', html[start + 1:])
-        return html[start:html.index('</p>', start)]
+        # The note and the table of marks under it, up to the end of the article.
+        return html[start:html.index('</article>', start)]
 
     def _date_link_target(self, relpath):
         """The page a built page's "How to read the dates" line opens,
@@ -2361,6 +2365,19 @@ class ResilienceTests(_Base):
         self.conn = sqlite3.connect(':memory:')
 
 
+def _small_picture() -> bytes:
+    """A small real JPEG: the person strip shows a file it cannot read as a
+    picture as the drawn stand-in, so a test about the strip's links needs
+    a picture. Without Pillow any bytes do (nothing is read)."""
+    if not site._PIL_AVAILABLE:
+        return b'not-a-real-image-but-exists'
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new('RGB', (40, 30), (120, 110, 90)).save(buf, 'JPEG')
+    return buf.getvalue()
+
+
 class AssetTests(_Base):
     def _make_photos_db(self):
         conn = sqlite3.connect(str(self.archive_root / '.cache' / 'photos.sqlite'))
@@ -2388,10 +2405,10 @@ class AssetTests(_Base):
 
     def test_linked_photo_strip(self):
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
-        # A real (dummy) file on disk; linked mode only checks existence + links it.
+        # A small real picture on disk; linked mode links the file itself.
         img = self.archive_root / 'photos' / '1880' / 'jane.jpg'
         img.parent.mkdir(parents=True, exist_ok=True)
-        img.write_bytes(b'not-a-real-image-but-exists')
+        img.write_bytes(_small_picture())
         pconn = self._make_photos_db()
         pconn.execute(
             'INSERT INTO photos(path, group_id, is_primary, caption) VALUES (?,?,?,?)',
@@ -2404,7 +2421,7 @@ class AssetTests(_Base):
         self._make_photos_fresh()
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Photographs', html)
+        self.assertIn('Photos &amp; media', html)
         self.assertIn('Jane in 1880', html)
         self.assertIn('jane.jpg', html)
 
@@ -2415,7 +2432,7 @@ class AssetTests(_Base):
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
         img = self.archive_root / 'photos' / '1880' / 'jane.jpg'
         img.parent.mkdir(parents=True, exist_ok=True)
-        img.write_bytes(b'not-a-real-image-but-exists')
+        img.write_bytes(_small_picture())
         pconn = self._make_photos_db()
         pconn.execute(
             'INSERT INTO photos(path, group_id, is_primary, caption) VALUES (?,?,?,?)',
@@ -2430,11 +2447,11 @@ class AssetTests(_Base):
         html = self._read('persons/p-aaaaaaaaaa.html')
         # Just the strip: slicing to the end of the document would let any
         # target="_blank" further down the page satisfy the assertion.
-        strip_start = html.index('class="photo-strip"')
-        strip = html[strip_start:html.index('</figure>', strip_start)]
+        strip_start = html.index('class="pcards pcards-strip"')
+        strip = html[strip_start:html.index('</li>', strip_start)]
         self.assertIn('jane.jpg', strip)
         page = 'photos/' + site.photo_page_name('g1')
-        self.assertIn(f'<a href="../{page}" data-popup=', strip)   # a plain link, and the pop-up's
+        self.assertRegex(strip, f'<a class="pcard is-strip[^"]*" href="../{page}"[^>]* data-popup="')
         self.assertNotIn('target="_blank"', strip)
         photo = self._read(page)
         self.assertRegex(photo, r'<a class="ib ib-dark" href="[^"]*jane\.jpg" aria-label="Open the picture at full size"')
@@ -2448,7 +2465,7 @@ class AssetTests(_Base):
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
         back = self.archive_root / 'photos' / '1880' / 'jane-back.jpg'
         back.parent.mkdir(parents=True, exist_ok=True)
-        back.write_bytes(b'not-a-real-image-but-exists')
+        back.write_bytes(_small_picture())
         pconn = self._make_photos_db()
         pconn.execute(
             'INSERT INTO photos(path, group_id, is_primary, caption) VALUES (?,?,?,?)',
@@ -2704,7 +2721,7 @@ class AssetTests(_Base):
         # unredacted developer preview, like every other asset rule here).
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
-        self.assertNotIn('class="source-scan"', html)
+        self.assertNotIn('data-viewer', html)
         self.assertIn('image kept in the archive', html)
 
     def test_living_tagged_note_keeps_date_and_role(self):
@@ -3266,7 +3283,7 @@ class DerivativeCacheTests(_Base):
         self._make_photos_fresh()
         self._run(linked=False)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        strip = html.split('<div class="photo-strip', 1)[1].split('</div>', 1)[0]
+        strip = html.split('<ul class="pcards pcards-strip', 1)[1].split('</ul>', 1)[0]
         imgs = re.findall(r'<img [^>]*>', strip)
         self.assertTrue(imgs, strip)
         for img in imgs:
@@ -3298,8 +3315,8 @@ class DerivativeCacheTests(_Base):
         warn = [m for m in res['messages'] if 'could not build a small picture' in m]
         self.assertTrue(warn, res['messages'])
         self.assertTrue(all('a photo strip shows the larger picture instead' in m for m in warn), warn)
-        strip = self._read('persons/p-aaaaaaaaaa.html').split('<div class="photo-strip', 1)[1]
-        self.assertIn('media/people/', strip.split('</div>', 1)[0])
+        strip = self._read('persons/p-aaaaaaaaaa.html').split('<ul class="pcards pcards-strip', 1)[1]
+        self.assertIn('media/people/', strip.split('</ul>', 1)[0])
 
     def test_files_with_no_role_are_named_by_type_and_numbered(self):
         # A record whose files: list gives no role: used to show "Picture",
@@ -3324,7 +3341,7 @@ class DerivativeCacheTests(_Base):
         self.assertEqual(len(alts), len(set(alts)), alts)
         # A scan page already says its number: "Page 2", not "Page 2, picture 2".
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('alt="Page 2"', html)
+        self.assertIn('alt="Page 2 of Letter bundle"', html)
         self.assertNotRegex(html, r'alt="Page \d, picture')
 
     def test_a_held_back_picture_with_no_role_is_named_without_its_file_name(self):
@@ -3676,7 +3693,7 @@ class UprightWebPictureTests(_Base):
         pconn.close()
         self._make_photos_fresh()
         self._run(linked=False)
-        self.assertIn('class="photo-strip"', self._read('persons/p-aaaaaaaaaa.html'))
+        self.assertIn('class="pcards pcards-strip"', self._read('persons/p-aaaaaaaaaa.html'))
         self.assert_media_upright()
 
     def test_a_portrait_is_upright(self):
@@ -4953,8 +4970,8 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1880/pic.jpg', 'front'))
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('class="source-scan"', html)
-        self.assertIn('>Full size<', html)
+        self.assertIn('class="source-record"', html)
+        self.assertIn('data-viewer-full', html)
         self.assertIn('media/', html)                    # a derivative, not the archive original
         self.assertIn('full-size-link', html)             # the Files entry also links "full size"
 
@@ -4968,7 +4985,7 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1880/pic.jpg', 'front'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('class="source-scan"', html)
+        self.assertIn('class="source-record"', html)
         self.assertIn('pic.jpg', html)                    # the real archive path, no derivative
 
     def test_portrait_prefers_front_role_over_first(self):
@@ -4985,8 +5002,8 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1880/second.jpg', 'front'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        start = html.index('class="source-scan"')
-        block = html[start:start + 400]
+        start = html.index('class="source-record"')
+        block = html[start:start + 2500]
         self.assertIn('second.jpg', block)
         self.assertNotIn('first.jpg', block)
 
@@ -5008,8 +5025,8 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1950/farm.jpg', 'farm-01400'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        start = html.index('class="source-scan"')
-        block = html[start:start + 400]
+        start = html.index('class="source-record"')
+        block = html[start:start + 2500]
         self.assertIn('farm.jpg', block)
         self.assertNotIn('farm-back.jpg', block)
 
@@ -5027,8 +5044,8 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1880/second.jpg', 'page-2'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        start = html.index('class="source-scan"')
-        block = html[start:start + 400]
+        start = html.index('class="source-record"')
+        block = html[start:start + 2500]
         self.assertIn('first.jpg', block)
         self.assertNotIn('second.jpg', block)
 
@@ -5042,13 +5059,13 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'documents/letters/note_s-1111111111.txt', 'transcript'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        self.assertNotIn('class="source-scan"', html)
+        self.assertNotIn('data-viewer', html)
 
     def test_portrait_absent_when_no_files_at_all(self):
         self._seed_source('s-1111111111', 'No Files Source')
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        self.assertNotIn('class="source-scan"', html)
+        self.assertNotIn('data-viewer', html)
 
     def test_no_pillow_degrades_gracefully_no_portrait(self):
         # Standalone with Pillow unavailable: the page still builds, the
@@ -5070,7 +5087,7 @@ class SourcePortraitTests(_Base):
         self.assertEqual(res['status'], 'ok')
         self.assertTrue((self.out_dir / 'sources' / 's-1111111111.html').exists())
         html = self._read('sources/s-1111111111.html')
-        self.assertNotIn('class="source-scan"', html)
+        self.assertNotIn('data-viewer', html)
         self.assertIn('Pillow not installed', html)
 
 
@@ -5093,13 +5110,11 @@ class FileOpeningLinkTargetTests(_Base):
             ('s-1111111111', 'photos/1880/pic.jpg', 'front'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('class="source-scan"', html)
-        # Both the image wrapper and the caption link the same full_href.
-        portrait_block = html[html.index('class="source-scan"'):]
-        figure_end = portrait_block.index('</figure>')
-        figure_html = portrait_block[:figure_end]
-        self.assertEqual(figure_html.count('target="_blank"'), 2)
-        self.assertEqual(figure_html.count('rel="noopener"'), 2)
+        self.assertIn('class="source-record"', html)
+        # The viewer's full-size link opens the file in a new tab.
+        full = re.search(r'<a [^>]*data-viewer-full[^>]*>', html).group(0)
+        self.assertIn('target="_blank"', full)
+        self.assertIn('rel="noopener"', full)
 
     def test_source_files_image_links_open_in_new_tab(self):
         self._seed_source('s-1111111111', 'Photo Source', source_type='photo')
@@ -13357,8 +13372,8 @@ class VendoredLibraryTests(_Base):
     LICENCES = VENDOR / 'licenses'
     # The project's own vendored code (MIT, part of Plaintext Family History)
     # needs no third-party licence file.
-    OWN_CODE = {'fha-charts.js', 'fha-facts.js', 'fha-gallery.js', 'fha-home.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-popup.js', 'fha-save-chart.js',
-                'fha-relate.js', 'fha-search.js', 'fha-site.js', 'fha-source.js', 'fha-swarm.js',
+    OWN_CODE = {'fha-charts.js', 'fha-facts.js', 'fha-gallery.js', 'fha-home.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-popup.js',
+                'fha-records.js', 'fha-save-chart.js', 'fha-relate.js', 'fha-results.js', 'fha-search.js', 'fha-site.js', 'fha-source.js', 'fha-swarm.js',
                 'fha-tree.js', 'fha-viewer.js', 'tree-adapter.js'}
 
     def _readme_entries(self):
@@ -14097,13 +14112,14 @@ class MarkedLivingAfterTaggingTests(unittest.TestCase):
 
     def test_the_build_says_the_check_used_the_out_of_date_catalog(self):
         # The other profile photos still publish, checked only against the
-        # tags the catalog held at its last scan - and the build has to say so.
-        # (The example's newspaper clipping is a document scan the photo
-        # catalog never holds, so the build also says that one went
-        # unchecked; that is the other wording, not this one.)
+        # tags the catalog held at its last scan - and the build has to say so,
+        # once. A record's scan filed under documents/ (the example's newspaper
+        # clipping) is one the catalog never holds, so it is checked as with a
+        # fresh catalog and never makes the build say the catalog missed it.
         warnings = [m for m in self.after['messages']
                     if 'checked for tags naming living people only against' in m]
         self.assertEqual(len(warnings), 1, self.after['messages'])
+        self.assertFalse([m for m in self.after['messages'] if 'never seen' in m], self.after['messages'])
         self.assertIn('out of date', warnings[0])
         self.assertIn('fha photoindex', warnings[0])
         self.assertIn('home page', warnings[0])
@@ -15514,7 +15530,7 @@ class PersonPageHeadAuditTests(_Base):
         html = self._read(f'persons/{self.PID}.html')
         summary = re.search(r'<p class="person-summary">(.*?)</p>', html, re.S).group(1)
         num = re.search(r'<sup class="fn-ref"><a href="[^"]*"[^>]*>(\d+)<', summary).group(1)
-        self.assertIn(f'<li id="fn-{num}">', html)
+        self.assertRegex(html, f'<li class="rrow[^"]*" id="fn-{num}"')
         self.assertIn('Railroad pay ledger', html.split('id="records"', 1)[1])
 
     def test_last_checked_never_comes_from_a_hidden_record(self):
