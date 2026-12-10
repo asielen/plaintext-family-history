@@ -129,6 +129,10 @@
     var img = el('img', 'popup-img');
     var fwd = iconButton('next', 'Next photo', 'ws-arrow is-next');
     var chip = el('p', 'ws-chip');
+    // The edge arrows are for the mouse and the finger: the bar's Previous and
+    // Next do the same for the keyboard and a screen reader, so each is heard
+    // and tabbed to once.
+    [back, fwd].forEach(function (b) { b.tabIndex = -1; b.setAttribute('aria-hidden', 'true'); });
     [back, img, fwd, chip].forEach(function (n) { stage.appendChild(n); });
     sheet.appendChild(stage);
 
@@ -241,7 +245,7 @@
         var stops = Array.prototype.filter.call(
           box.querySelectorAll('button, a[href]'),
           function (n) {
-            if (n.disabled) return false;
+            if (n.disabled || n.tabIndex < 0) return false;
             for (var p = n; p && p !== box; p = p.parentNode || p.parent) if (p.hidden) return false;
             return true;
           });

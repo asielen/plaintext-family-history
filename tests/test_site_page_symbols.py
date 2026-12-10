@@ -89,11 +89,11 @@ def _outside_media(css: str) -> str:
 
 class ShippedFilesTests(unittest.TestCase):
 
-    def test_all_fifty_two_drawings_ship_with_the_tools(self):
+    def test_all_fifty_one_drawings_ship_with_the_tools(self):
         want = ({f'page-{k}.svg' for k in PAGE_KINDS} | {f'record-{k}.svg' for k in RECORD_KINDS}
                 | {f'mark-{k}.svg' for k in MARKS} | {f'rule-{k}.svg' for k in RULES}
-                | {'curtain.svg'})
-        self.assertEqual(len(want), 52)
+                )
+        self.assertEqual(len(want), 51)
         self.assertEqual({f.name for f in SYMBOLS.iterdir()}, want)
         # Every one ships into an archive with the tools.
         import json
@@ -127,14 +127,14 @@ class ShippedFilesTests(unittest.TestCase):
     def test_every_symbol_the_tools_name_ships(self):
         named = (set(site._PAGE_SYMBOLS.values()) | set(site._RECORD_TAGS.values())
                  | set(site._CLAIM_TYPE_MARKS.values()) | set(site._EVENT_KIND_MARKS.values())
-                 | {'record-passenger-list', 'curtain'})
+                 | {'record-passenger-list'})
         for stem in named:
             self.assertTrue((SYMBOLS / f'{stem}.svg').is_file(), stem)
 
     def test_every_page_symbol_has_a_kind_of_page(self):
         # The home page opens with its banner photo and title, nothing hung
         # over them; a photo's page has the photo beside its title. Both
-        # charms, and the curtain the home page once had, ship for later use.
+        # charms ship for later use.
         self.assertEqual({v for v in site._PAGE_SYMBOLS.values()},
                          {f'page-{k}' for k in PAGE_KINDS if k not in ('home', 'photo')})
 

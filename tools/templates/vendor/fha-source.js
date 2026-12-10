@@ -5,7 +5,7 @@
  * pages, the page kept in the address). Here, "What it reads" sits beside it
  * on a wide screen, scrolling inside its own box: turning a page of the scan
  * moves the words to that page's part, and reading down the words turns the
- * scan to the page being read. "See this page" beside a page heading turns
+ * scan to the page being read. "See page 2" beside a page heading turns
  * the scan there; on a narrow screen, where the scan sits above the words
  * and nothing would visibly move, it opens the page as it does without
  * script. A record with a translation switches between the two. A recording's

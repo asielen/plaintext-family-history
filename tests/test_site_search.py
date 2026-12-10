@@ -647,7 +647,7 @@ class QueryTests(_Base):
             'global.window = {location: {search: "?q=cole", hash: ""}};'
             'global.document = {getElementById: id => nodes[id] || null,'
             ' querySelectorAll: () => [root],'
-            ' addEventListener: (ev, fn) => { ready = fn; }};'
+            ' readyState: "loading", addEventListener: (ev, fn) => { ready = fn; }};'
             'require(process.argv[1]); require(process.argv[2]); ready();'
             'process.stdout.write(JSON.stringify(nodes["search-missing"].hidden));')
         r = subprocess.run(['node', '-e', script, str(INDEX_JS), str(RESULTS_JS)],

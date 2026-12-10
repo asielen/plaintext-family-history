@@ -2985,6 +2985,9 @@ _TR_OL_RE = re.compile(r'^\s*(\d{1,4})[.)]\s+(.*)$')
 _TR_RULE_RE = re.compile(r'^\s*(?:-{3,}|\*{3,}|(?:\*\s+){2}\*)\s*$')
 _TR_TABLE_SEP_RE = re.compile(r'^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$')
 _TR_MARK_RE = re.compile(r'\[(?P<time>(?:\d{1,2}:)?\d{1,2}:\d{2})\]|\[[^\[\]\n]{1,300}\]|_{3,}')
+# A gap the transcriber typed to line up a column: three or more spaces, or a
+# tab, between words.
+_TR_COLUMN_GAP_RE = re.compile(r'\S(?: {3,}|\t)(?=\S)')
 _TR_BOLD_RE = re.compile(r'\*\*(?=\S)(.+?)(?<=\S)\*\*')
 _TR_ITALIC_RE = re.compile(r'(?<![*\w])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![*\w])')
 # Scripts written right to left: their transcription reads that way too.
@@ -3095,7 +3098,10 @@ def _transcript_to_html(text: str, *, play: dict | None = None,
     paragraph is its lines with their breaks; a blank line starts a new one.
     A transcript is evidence, so Markdown is read only where it is plain: a
     heading (`_transcript_heading`), a run of lines that is all list
-    (`_transcript_list`) or all `| a | b |` table rows, and a rule. A run of
+    (`_transcript_list`) or all `| a | b |` table rows, and a rule. A run in
+    which two or more lines line up columns with spaces (a gap of three or
+    more, or a tab) is kept exactly as typed (`<pre class="tr-columns">`),
+    so each answer stays under its heading. A run of
     lines is never split except at a heading or a page line. Nothing else
     changes: no curly quotes, no tidying, and HTML in the file shows as
     text. A plain or whisper transcript reads as its paragraphs."""
@@ -3163,6 +3169,13 @@ def _transcript_to_html(text: str, *, play: dict | None = None,
             blocks.append('<div class="table-scroll"><table class="tr-table">'
                           + ''.join(body) + '</table></div>')
             continue
+        if len(run) >= 2 and sum(1 for r in run if _TR_COLUMN_GAP_RE.search(r)) >= 2:
+            # Columns the transcriber lined up with spaces (a census page, a
+            # register): kept exactly as typed, in letters of one width, so
+            # every answer stays under its own heading.
+            blocks.append('<pre class="tr-columns">'
+                          + '\n'.join(_transcript_inline(r, play) for r in run) + '</pre>')
+            continue
         found = _transcript_list(run)
         if found:
             ordered, items = found
@@ -3218,7 +3231,30 @@ def _decade_header(date_edtf: str | None) -> str | None:
     try:
         return f'{(int(edtf[:4]) // 10) * 10}s'
     except (ValueError, IndexError):
-        return None
+        pass
+    # Any other shape that names a year ("../1891", "{1897,1898}") goes
+    # in the decade of its earliest year rather than under "no date".
+    years = _shown_years(date_edtf)
+    return f'{(years[0] // 10) * 10}s' if years else None
+
+
+_YEAR_TOKEN = re.compile(r'(?<![\dXx])\d{2}[\dXx]{2}(?![\dXx])')
+_EDTF_CHARS = re.compile(r'[\dXxTZ:+ ~?%\[\]{},./-]+')
+
+
+def _shown_years(date_edtf) -> tuple[int, int] | None:
+    """The earliest and latest real years an EDTF date names, whatever its
+    shape: a one-of or all-of set ("[1889,1890]", "{1897,1898}"), a year
+    marked ~, ? or %, a decade ("189X", its first year), a span, or a span
+    open at one end ("../1891" is 1891). The year-1 and year-9999 stand-ins
+    the index stores for an open or unparsed end never count, so a line
+    sorts by the year its reader sees. None when no year is named."""
+    text = str(date_edtf or '').strip()
+    if not _EDTF_CHARS.fullmatch(text):
+        return None     # words ("circa 1870") are not a date the site reads
+    years = [int(y.replace('X', '0').replace('x', '0')) for y in _YEAR_TOKEN.findall(text)]
+    years = [y for y in years if 1 < y < 9999]
+    return (min(years), max(years)) if years else None
 
 
 # ── Places ──────────────────────────────────────────────────────────────────
@@ -4851,6 +4887,36 @@ def _hourglass_height(model: dict, width: int) -> int:
     return math.ceil(max_y + 16 + 12)
 
 
+# The room the Family section has on the widest screen when Friends &
+# associates sits beside it (the 68.125rem sheet, less the Friends column
+# and the gap between).
+_PTREE_PAIRED_WIDTH = 720
+_HG_MARRIAGE_W, _HG_KIDS_GAP = 56, 24
+
+
+def _hourglass_min_width(model: dict, width: int) -> int:
+    """At least how wide `hourglassSvg` draws `model` for a screen `width`
+    wide: the line of boxes and marriages, or the children's blocks side
+    by side under it, whichever is wider. Close enough to tell a tree
+    that fits beside Friends & associates from one (three marriages, each
+    with children) that does not."""
+    line = model.get('line') or []
+    unions = [c for c in line if c['type'] == 'union']
+    marriages = [c for c in unions if c.get('kind') == 'marriage' and c.get('children')]
+    own = sum(len(c.get('children') or []) for c in unions if c.get('kind') != 'marriage')
+    groups = len(marriages) + (1 if own else 0)
+    boxes = sum(1 for c in line if c['type'] == 'box')
+    row = boxes * _HG_BOX_W + sum(_HG_MARRIAGE_W for c in unions if c.get('kind') == 'marriage')
+
+    def block(n: int) -> int:
+        cols = _hg_columns(n, width, groups)
+        return cols * _HG_BOX_W + (cols - 1) * _HG_GAP
+
+    blocks = [block(len(c['children'])) for c in marriages] + ([block(own)] if own else [])
+    under = sum(blocks) + _HG_KIDS_GAP * max(0, len(blocks) - 1)
+    return max(row, under)
+
+
 def _hourglass_key(model: dict) -> str:
     """`personKey` in vendor/fha-charts.js for the hourglass as the page
     opens: the line under it that names the kinds of box it draws."""
@@ -4886,6 +4952,74 @@ def _chart_lifespan(dates: dict | None, join: str) -> str:
             return f'b. {b}, d. {d}'
         return f'{b}{join}{d}'
     return f'b. {b}' if b else (f'd. {d}' if d else '')
+
+
+def _plain_year(edtf) -> str:
+    """A date's year as a reader of a person's header, a family sentence or
+    a citation sees it, in words and never the charts' short forms: "about
+    1840", "before 1920", "after 1880", "1850s", "1918 to 1920", "1919
+    (unconfirmed)" (the dates page's words for `1919?`), or the bare year.
+    '' when the date has no year."""
+    if not edtf:
+        return ''
+    s = str(edtf).strip()
+    if '/' in s:
+        lo, hi = (part.strip() for part in s.split('/', 1))
+        a, b = _chart_bare_year(lo), _chart_bare_year(hi)
+        if lo in ('', '..') and b:
+            return f'before {b}'
+        if hi in ('', '..') and a:
+            return f'after {a}'
+        if a and b:
+            return a if a == b else f'{a} to {b}'
+        return a or b
+    m = re.fullmatch(r'\[\.\.(\d{4})[-\d]*\]', s)
+    if m:
+        return f'before {m.group(1)}'
+    m = re.fullmatch(r'\[(\d{4})[-\d]*\.\.\]', s)
+    if m:
+        return f'after {m.group(1)}'
+    m = re.fullmatch(r'\[(\d{4})[-\d]*(\.\.|,)(\d{4})[-\d]*\]', s)
+    if m:
+        # "[1838..1841]" is a span; "[1889,1890]" is one of two years.
+        joint = ' to ' if m.group(2) == '..' else ' or '
+        return m.group(1) if m.group(1) == m.group(3) else f'{m.group(1)}{joint}{m.group(3)}'
+    m = re.fullmatch(r'(\d{2})(\d)X|(\d{2})XX', s)
+    if m:
+        return f'{m.group(1)}{m.group(2)}0s' if m.group(1) else f'{m.group(3)}00s'
+    year = _chart_bare_year(s)
+    if not year:
+        return ''
+    about = '~' in s or '%' in s
+    unsure = '?' in s or '%' in s
+    return f'{"about " if about else ""}{year}{" (unconfirmed)" if unsure else ""}'
+
+
+def _plain_lifespan(dates: dict | None) -> str:
+    """A person's years in words (`_plain_year`) for their page's header,
+    a family sentence, a tree box, the home page and the citation: "1879 to
+    about 1969", "born about 1840", "died 1911", or "born before 1850, died
+    1920" when one side is itself a range or an open end, so it never reads
+    as one span. '' with neither year."""
+    dates = dates or {}
+    b, d = _plain_year(dates.get('birth')), _plain_year(dates.get('death'))
+    if b and d:
+        if any(' to ' in v or ' or ' in v or v.startswith(('before ', 'after ')) or '(' in v
+               for v in (b, d)):
+            return f'born {b}, died {d}'
+        return f'{b} to {d}'
+    return f'born {b}' if b else (f'died {d}' if d else '')
+
+
+def _bracketed_years(years: str) -> str:
+    """A person's years set in brackets after their name ("Thomas Hartley
+    (born 1919, unconfirmed, died 1990)"), with no bracket inside the
+    brackets: an unconfirmed year's "(unconfirmed)" becomes ", unconfirmed".
+    '' when there are no years."""
+    if not years:
+        return ''
+    inner = years.replace(' (unconfirmed),', ', unconfirmed,').replace(' (unconfirmed)', ', unconfirmed')
+    return f'({inner})'
 
 
 def _fan_rings(n: int, span: float, r0: float = _FAN_R0) -> list[tuple[str, float, float]]:
@@ -6063,6 +6197,21 @@ def _rel_href(target: Path, page_dir: Path) -> str:
         return target.resolve().as_uri()
 
 
+def _rebase_href(href: str, from_dir: Path, to_dir: Path) -> str:
+    """A relative link written from `from_dir`, rewritten to work from
+    `to_dir`. A photo's facts are written from photos/, so a page at the
+    site's root (the Photos page) needs `media/...` where a gallery needs
+    `../media/...`; without this its pictures open broken. An absolute
+    address (a `file://` preview link) is left as it is."""
+    if not href or '://' in href or href.startswith(('/', '#')):
+        return href
+    frag = ''
+    if '#' in href:
+        href, _, frag = href.partition('#')
+        frag = '#' + frag
+    return _rel_href(Path(os.path.normpath(from_dir / href)), to_dir) + frag
+
+
 def _role_note(role: str | None, copy: str | None, date_edtf: str | None = None,
                shared: bool = False) -> str | None:
     """Plain-language annotation for one source-page file entry: its `files:`
@@ -6110,6 +6259,66 @@ def _file_kind(role: str | None, copy: str | None) -> str:
     if copy:
         kind = f'{kind}, copy {copy}' if kind else f'Copy {copy}'
     return kind
+
+
+# A side of a record the viewer names as the record does ("Front", "Back,
+# copy b"), as the photo workshop names a photo's sides; any other page of
+# a record is "Page 2" there.
+_SCAN_SIDE_RE = re.compile(r'(front|back|reverse|inside|cover|envelope)(, copy \w+)?')
+
+# How a face's name is drawn without script (styles.css, `.face-name`), for
+# telling in the build whether the names of a photo would cover one another:
+# 13px letters about 7px wide, 17px a line, under the face's frame and no
+# wider than twice the frame or 7rem; the picture as a phone draws it, about
+# 300px wide and at most 500px tall.
+_FACE_NAME_CHAR_PX, _FACE_NAME_LINE_PX, _FACE_NAME_MIN_PX = 7.0, 17.0, 112.0
+_FACE_PHONE_W, _FACE_PHONE_H = 300.0, 500.0
+
+
+def _face_names_crowding(faces: list[dict], size: tuple[int, int] | None) -> str:
+    """How the build marks a photo's names for a page without script:
+    'faces-crowded-small' when they would cover a face or one another on a
+    phone (the frames alone there), '' when they fit. A wider screen always
+    shows the names: how big the picture is drawn there depends on the
+    screen's height as much as its width, so the build cannot tell a near
+    miss from a touch, and a name half under its neighbour still says who
+    is in the picture."""
+    return 'faces-crowded-small' if _face_names_crowd(faces, size) else ''
+
+
+def _face_names_crowd(faces: list[dict], size: tuple[int, int] | None,
+                      draw_w: float = _FACE_PHONE_W, draw_h: float = _FACE_PHONE_H) -> bool:
+    """Would the names of these faces, set under their frames as a page
+    without script sets them, cover another face or another name with the
+    picture drawn inside `draw_w` by `draw_h` (a phone's, by default)?
+    Then the page shows the frames alone and a name only for the face
+    pointed at (`_face_names_crowding`), so no name ever covers a face or
+    another name; with script the viewer measures the real names and
+    decides again at every width. `faces` are the viewer's boxes (percent
+    of the picture), `size` the picture's (width, height)."""
+    if len(faces) < 2:
+        return False
+    w, h = (size if size and size[0] and size[1] else (4, 3))
+    width = draw_w
+    height = width * h / w
+    if height > draw_h:
+        width, height = width * draw_h / height, draw_h
+    boxes, names = [], []
+    for f in faces:
+        bx, by = f['left'] / 100 * width, f['top'] / 100 * height
+        bw, bh = f['width'] / 100 * width, f['height'] / 100 * height
+        text = len(str(f.get('label') or '')) * _FACE_NAME_CHAR_PX + 4
+        lw = min(text, max(2 * bw, _FACE_NAME_MIN_PX))
+        lh = _FACE_NAME_LINE_PX * max(1, -(-int(text) // max(1, int(lw))))
+        boxes.append((bx, by, bw, bh))
+        names.append((bx + bw / 2 - lw / 2, by + bh + 3, lw, lh))
+
+    def hit(a, b) -> bool:
+        return (min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]) > 0
+                and min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]) > 0)
+
+    return any(hit(names[i], names[j]) or hit(names[i], boxes[j])
+               for i in range(len(faces)) for j in range(len(faces)) if i != j)
 
 
 def _file_word(path: str) -> str:
@@ -6206,8 +6415,10 @@ def _json_for_script(obj) -> str:
     let the rest be parsed as HTML - an injection vector. Escaping `<`, `>`, and
     `&` as JSON unicode escapes keeps the value valid JSON while making a
     `</script>` sequence impossible. The result is read back via
-    `JSON.parse(scriptEl.textContent)`, never fetched (file:// has no network)."""
-    return (json.dumps(obj, ensure_ascii=False)
+    `JSON.parse(scriptEl.textContent)`, never fetched (file:// has no network).
+    Written without the spaces after `,` and `:`, which only a person reading
+    the page's source would see: a tenth off a family tree's data."""
+    return (json.dumps(obj, ensure_ascii=False, separators=(',', ':'))
             .replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026'))
 
 
@@ -6883,6 +7094,23 @@ def _set_aside_opening_name(text: str, names_by_person: dict[str, list[str]]
 # place strip and Lived in on their own (TOOLING §12). Records of any other
 # kind open one only when, at one place, they run over two or more years.
 _HOME_CLAIM_TYPES = frozenset(('residence', 'census', 'birth', 'death'))
+# The records that may place a person in a stay at all: the home records
+# above, and the person's own job and marriage.
+_STAY_CLAIM_TYPES = _HOME_CLAIM_TYPES | {'marriage', 'occupation'}
+
+
+def _is_home_record(claim_type, source_type) -> bool:
+    """Whether a record is a sign of where the person lived, so it may open
+    or extend a stay on the person page's strip, its places map and its
+    Lived in fact (`_person_place_spans` with `homes`, which also asks
+    that it be the person's own and judges it run by run): a residence,
+    census, birth, death, marriage or occupation claim, or any claim from
+    a directory. A mention ("mentioned in the Millbrook Herald"), an event
+    they attended or any other kind of record never is: a man the Herald
+    mentions in 1914 and 1918 still lived in Springvale, where the
+    censuses put him."""
+    return (str(claim_type or '').strip().lower() in _STAY_CLAIM_TYPES
+            or str(source_type or '').strip().lower() == 'directory')
 
 # Buildings no one lives in (SPEC §12 place kinds, and the same words as
 # the last word of a name): a birth or death there counts for its town.
@@ -7484,12 +7712,17 @@ _STRIP_ROW_PX = 144
 _STRIP_RATIO_MIN = 1 / 2
 _STRIP_RATIO_MAX = 2.0
 
+# A picture card's picture is drawn in a box this shape (width over height),
+# `.pcard-pic` in design/styles.css.
+_CARD_PIC_RATIO = 4 / 3
 # The People list holds this many of its largest family name's people in the
 # page itself; the rest come from the search file, or the name's own page.
 _PEOPLE_OPEN_ROWS = 12
 # A family name's page lists at most this many records, the ones naming most
-# of the family first.
-_SURNAME_RECORDS = 100
+# of the family first; a name with more links the Sources search for it. The
+# page pages them (`parts.pager`), so the cap is only the page's weight: a
+# record row is about 600 bytes.
+_SURNAME_RECORDS = 500
 
 
 def _strip_label(p: dict) -> str:
@@ -7640,11 +7873,11 @@ def _source_type_label(source_type) -> str:
 #
 # Small ready-drawn pictures that ship with the tools: a framed charm for each
 # kind of page (page-*.svg), a paper tag for each kind of record (record-*.svg),
-# a mark for a life's events (mark-*.svg), five rules and a curtain. They are
+# a mark for a life's events (mark-*.svg), five rules. They are
 # decoration: each sits beside words that say the same thing, carries no text
 # and is hidden from screen readers. A page links the file as an image, and the
 # builder copies into the site only the ones its pages show (`_symbol_href`).
-# The rules and the curtain ship for later use: the one divider the site draws
+# The rules ship for later use: the one divider the site draws
 # is in a transcript, which is evidence and keeps a plain line, and the home
 # page opens with its banner photo and title, with nothing hung over them.
 
@@ -8247,17 +8480,20 @@ def _decade_headings(counts: dict[int, int], small: int = _GALLERY_SMALL_DECADE)
     """Each decade's heading in a gallery, decided once at build time so
     it is the same at every width, on paper and with script off: "1880s",
     or "1860s and 1870s" for a decade with fewer than `small` photos and
-    the neighbour it shares with (the next decade, else the one before,
-    whichever is not already sharing). Never more than two decades under
-    one heading."""
+    the decade right beside it (the next, else the one before, whichever
+    is not already sharing). Only decades ten years apart share: "1880s
+    and 1930s" would hide fifty years. Never more than two decades under
+    one heading. vendor/fha-gallery.js works the same rule out again over
+    the photos a reader's choices leave, so a heading never names a
+    decade that has been filtered out."""
     order = sorted(counts)
     mate: dict[int, int] = {}
-    for i, d in enumerate(order):
+    for d in order:
         if d in mate or counts[d] >= small:
             continue
-        for j in (i + 1, i - 1):
-            if 0 <= j < len(order) and order[j] not in mate:
-                mate[d], mate[order[j]] = order[j], d
+        for other in (d + 10, d - 10):
+            if other in counts and other not in mate:
+                mate[d], mate[other] = other, d
                 break
     out = {}
     for d in order:
@@ -9255,6 +9491,9 @@ class _SiteBuilder:
         self._place_glance: dict[str, dict] = {}
         # `_person_place_spans`'s memo: (p-id, fold addresses) -> spans.
         self._place_spans_cache: dict[tuple[str, bool], list[dict]] = {}
+        # The claims that mark a stay on each person's strip, for their
+        # places map (`_person_place_spans` with `homes`).
+        self._stay_claims: dict[str, set] = {}
         self._place_parents: set[str] | None = None
         # `_search_organizations`'s memo, read by the place pages and the search file.
         self._organizations_cache: list[dict] | None = None
@@ -9518,6 +9757,8 @@ class _SiteBuilder:
         self._profile_photo_cache: dict[str, Path | None] = {}
         self._row_face_cache: dict[str, tuple[Path, bool] | None] = {}
         self._row_face_origin: dict[str, Path] = {}
+        self._row_focus_cache: dict[str, str] = {}
+        self._face_path_map: dict[str, str] | None = None
         # Each placeholder picture copied into assets/ once (`_placeholder_href`).
         self._placeholder_files: dict[str, Path | None] = {}
         # Who shows a face cut from a group photo, and which photo's source
@@ -9556,6 +9797,11 @@ class _SiteBuilder:
         # renders as a plain named link. Reset per page.
         self._footnotes: dict[str, int] | None = None
         self._footnote_seq: list[str] = []
+        # On a person page every record number goes to the row of the same
+        # number in its Records list (docs/DESIGN.md, "Source citations"):
+        # the list turns to that row's page, and without script the row is
+        # on the page already. Elsewhere a number opens the record.
+        self._fn_on_page = False
         # A shared build's anonymizer for place-page prose (made on first use,
         # after prepare(), from the same rules the event pages use).
         self._prose_anonymizer = None
@@ -11363,10 +11609,12 @@ class _SiteBuilder:
                 _rel_href(self.sources_dir / _page_filename(sid), page_dir), quote=True)
             if in_display and page:
                 return f'<a href="{page}">{_escape(in_display)}</a>'   # author named it in prose
-            # Every record number opens the record: its page here, or the
-            # claim's own row on it where the claim is known (`_cite_claim`).
-            # Only the shared "Restricted" note stays on this page.
-            return self._fn_ref(n, page or f'#fn-{n}', None if restricted else sid)
+            # On a person page every number goes to its row in Records;
+            # elsewhere it opens the record: its page here, or the claim's
+            # own row on it where the claim is known (`_cite_claim`). Only
+            # the shared "Restricted" note always stays on the page.
+            return self._fn_ref(n, f'#fn-{n}' if self._fn_on_page else (page or f'#fn-{n}'),
+                                None if restricted else sid)
         if restricted:
             return f'<span class="redacted">{_RESTRICTED_LABEL}</span>'
         title = _escape(in_display or row['title'] or fmt_id_display(sid))
@@ -12047,8 +12295,23 @@ class _SiteBuilder:
         source_type = row['source_type'] or ''
         pictures = self._source_pictures(row['title'] or fmt_id_display(sid), scans, page_dir)
         transcript, translation = self._source_texts(sid)
-        transcript = self._source_text_view(transcript, scans, files, recordings)
-        translation = self._source_text_view(translation, scans, files, recordings, 'tl')
+        transcript = self._source_text_view(transcript, scans, files, recordings, pictures=pictures)
+        translation = self._source_text_view(translation, scans, files, recordings, 'tl',
+                                             pictures=pictures)
+        # A recording that plays has its player where a scan would show.
+        # On the family site Files lists only what the page does not already
+        # hold: not a scan the viewer shows (its Full size button opens the
+        # same picture), not a player, and not a text whose words are on the
+        # page. The owner's linked preview and workbench keep every file, by
+        # its file name, to find it by (and for the workbench's "open"
+        # buttons); a recording there is a link, its player is at the top.
+        players = [f for f in files if f.get('audio_href')]
+        shown_texts = {t['path'] for t in (transcript, translation) if t and t.get('path')}
+        if self.linked or self.workbench:
+            listed = list(files)
+        else:
+            listed = [f for f in files if not f.get('audio_href')
+                      and not (any(f is s for s in scans) or f.get('path') in shown_texts)]
 
         ctx = {
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
@@ -12068,7 +12331,10 @@ class _SiteBuilder:
                 {str(c['information'] or '').strip().lower() for c in shown_rows}),
             'reliability_label': 'Reliability' if self.linked else 'Kind of record',
             'places': [self._markup(str(p)) for p in places],
-            'source_class': row['source_class'] or '', 'claims': claims, 'files': files,
+            'source_class': row['source_class'] or '', 'claims': claims, 'files': listed,
+            'players': players,
+            # A photo that is this record: a link back to its own page.
+            'photo_href': self._source_photo_href(sid, page_dir),
             # The scans, largest first on the page: the record's main image,
             # then its front, then the rest in the record's order. The same
             # web copies the Files list made, so nothing here is checked twice.
@@ -12105,7 +12371,7 @@ class _SiteBuilder:
             'notes_html': notes_html,
             'notes_entries': notes_entries,
             'has_play': any(c['play'] for c in claims),
-            'has_recordings': any(f.get('audio_href') for f in files),
+            'has_recordings': bool(players),
         }
         # A photo that is this record shows the same facts on its own page,
         # read from here so the two pages never disagree. Its folder is one
@@ -12292,6 +12558,10 @@ class _SiteBuilder:
                 return
             add(('person', self._shown_row(meta)['id']), rs)
 
+        # Who is heard on the record's recordings (`speakers:`, SPEC A.10)
+        # comes first, as "Speaker", so the list says who is talking.
+        for pid in (self.recordings.get(sid) or {}).get('speakers', []):
+            add_person(normalize_id(str(pid)), ('speaker',))
         for c in shown_rows:
             shown = set(self._shown_claim_people(c['id']))
             pairs = claim_role_pairs(
@@ -12527,6 +12797,27 @@ class _SiteBuilder:
         return tuple(self._source_dated[i][2] if 0 <= i < len(self._source_dated) else None
                      for i in (at - 1, nxt))
 
+    def _source_photo_href(self, sid: str, page_dir: Path) -> str | None:
+        """The page of the photo that is this record, for a link back from
+        the record's page (the photo's page links to its record), or None
+        when no photo with a page of its own is this record. Read from the
+        photo catalog, as the photo pages themselves are chosen
+        (`_photo_page_groups`)."""
+        if self.__dict__.get('_photo_of_source') is None:
+            found: dict[str, str] = {}
+            pages = self._photo_page_groups()
+            for key, rows in sorted(self._catalog_rows_by_key().items()):
+                if key not in pages:
+                    continue
+                for r in rows:
+                    if r['source_id']:
+                        found.setdefault(normalize_id(str(r['source_id'])), key)
+            self._photo_of_source = found
+        key = self._photo_of_source.get(normalize_id(sid))
+        if key is None:
+            return None
+        return _rel_href(self.photos_dir / photo_page_name(key), page_dir)
+
     def _source_step(self, sid: str, row, page_dir: Path) -> dict | None:
         """The records just before and after this one in date order, for the
         foot of its page: {'prev': {'href', 'title', 'date'}, 'next': ...}.
@@ -12687,11 +12978,19 @@ class _SiteBuilder:
         nothing)."""
         items = []
         many = len(scans) > 1
+        # A side the record names ("Front", "Back") is the page's name in the
+        # chip and the strip, as the photo workshop names a photo's sides;
+        # any other page is "Page 2". Two pages with one name are both by number.
+        kinds = [(s.get('kind') or '') for s in scans]
+        sides = [k if k and not s.get('kind_by_type') and _SCAN_SIDE_RE.fullmatch(k.lower()) else ''
+                 for k, s in zip(kinds, scans)]
         for n, s in enumerate(scans, 1):
             kind = (s.get('kind') or '').lower()
+            side = sides[n - 1] if many and sides.count(sides[n - 1]) == 1 else ''
             # What the record says the page is, when that is more than the chip's
-            # own "Page 2" ("Page, copy p2056", "Back"): never a bare "page" or "scan".
-            said = (bool(kind) and not s.get('kind_by_type')
+            # own "Page 2" ("Page, copy p2056"): never a bare "page" or "scan",
+            # nor the side already named in the chip.
+            said = (bool(kind) and not s.get('kind_by_type') and not side
                     and not re.fullmatch(r'(page|scan|image|picture|file)( \d+)?', kind))
             size = None
             if s.get('path'):
@@ -12699,16 +12998,18 @@ class _SiteBuilder:
                     size = _drawn_size(resolve_path(s['path'], self.fha_config, self.archive_root), 10**9, 10**9)
                 except Exception:  # noqa: BLE001 - a size is a detail; leave it out
                     size = None
-            alt = (f'Page {n} of {title}' if many else f'Scan of {title}') + (f', {kind}' if said else '')
+            label = side or (f'Page {n}' if many else 'The record')
+            alt = (f'{label} of {title}' if many else f'Scan of {title}') + (f', {kind}' if said else '')
             items.append({
-                'index': n, 'src': s['thumb_href'], 'label': f'Page {n}' if many else 'The record',
+                'index': n, 'src': s['thumb_href'], 'label': label,
                 'alt': alt, 'size': size, 'caption': s['kind'] if said else '',
                 'thumb': self._photo_thumb(s['path'], page_dir) if many and s.get('path') else None,
             })
         return items
 
     def _source_text_view(self, text: dict | None, scans: list[dict], files: list[dict],
-                          recordings: list[dict], id_prefix: str = 'tr') -> dict | None:
+                          recordings: list[dict], id_prefix: str = 'tr',
+                          pictures: list[dict] | None = None) -> dict | None:
         """A transcription or translation as its source page shows it (#704):
         `text` (`_source_texts`) with `html`, its words formatted
         (`_transcript_to_html`), and `pages`, the page headings it holds.
@@ -12719,7 +13020,9 @@ class _SiteBuilder:
         without script still opens the right page. With no scan, a heading
         opens the record's PDF at that page (`#page=N`: its place among the
         headings; a plain "Page N" heading's own N, since "p. 2055" is the
-        record's folio, not a page of the PDF). A translation's headings
+        record's folio, not a page of the PDF). Each link names its page ("See
+        page 3", "See the back", by the viewer's name for it, `pictures`), so
+        a screen reader's list of links tells them apart. A translation's headings
         take `id_prefix` 'tl', so its anchors differ. A time in a
         transcript ("[00:14:32]") plays the record's recording from there
         when exactly one recording plays on the page, and `follow` names that
@@ -12744,15 +13047,19 @@ class _SiteBuilder:
             if k is None and not by_copy and n < len(scans):
                 k = n   # no page carries a label: the text's order is the scan's
             if k is not None:
+                name = (pictures[k]['label'] if pictures and k < len(pictures) else f'Page {k + 1}')
+                words = ('See the scan' if len(scans) == 1
+                         else f'See {name[:1].lower()}{name[1:]}' if re.fullmatch(r'Page \d+', name)
+                         else f'See the {name.lower()}')
                 return (f' <a class="tr-page-link" href="{html.escape(scans[k]["link_href"])}" '
-                        f'{link_attrs} data-scan-goto="{k}">See this page</a>')
+                        f'{link_attrs} data-scan-goto="{k}">{words}</a>')
             if pdf and not scans:
                 # Its place among the headings, unless it says plainly which
                 # page ("Page 3"): a folio ("p. 2055") is the record's own.
                 plain = re.fullmatch(r'\[?\s*page\s+(\d{1,4})\s*\]?', label.strip(), re.I)
                 number = int(plain.group(1)) if plain and int(plain.group(1)) > 0 else n + 1
                 return (f' <a class="tr-page-link" href="{html.escape(pdf)}#page={number}" '
-                        f'{link_attrs}>See this page</a>')
+                        f'{link_attrs}>See page {number}</a>')
             return ''
 
         body, pages = _transcript_to_html(text['text'], play=play, page_link=page_link,
@@ -12763,7 +13070,7 @@ class _SiteBuilder:
                 'follow': play['audio_id'] if play and 'class="play-from tr-time"' in body else None}
 
     def _source_texts(self, sid: str) -> tuple[dict | None, dict | None]:
-        """(transcription, translation) of a source, as `{'text', 'unchecked'}`
+        """(transcription, translation) of a source, as `{'text', 'unchecked', 'path'}`
         or None: the first file the record lists with `role: transcript`
         (else `extracted-text`, a PDF's own words) and the first with `role:
         translation` (SPEC §14), read as plain text.
@@ -12815,7 +13122,7 @@ class _SiteBuilder:
                 continue
             kept = re.sub(r'<!--.*?-->', '', kept, flags=re.S).strip()
             if kept:
-                out[slot] = {'text': kept, 'unchecked': 'AI-DRAFT' in text}
+                out[slot] = {'text': kept, 'unchecked': 'AI-DRAFT' in text, 'path': rel}
         return out['transcript'], out['translation']
 
     def _source_file_entries(self, sid: str, page_dir: Path) -> tuple[list[dict], list[dict]]:
@@ -13364,6 +13671,7 @@ class _SiteBuilder:
         page_dir = self.persons_dir
         self._footnotes = {}          # start this page's source-footnote numbering
         self._footnote_seq = []
+        self._fn_on_page = True
 
         # The quote sits at the top of the page, so it takes the first
         # footnote number.
@@ -13433,12 +13741,12 @@ class _SiteBuilder:
                    if r['label'] in (_VITAL_LABELS['death'], _VITAL_LABELS['burial'])), len(summary))
         summary[at:at] = self._family_fact_rows(pid, lived, page_dir)
         # The stories and photographs the page shows (none takes a footnote).
-        written_stories = [
-            dict(link, years=_story_years(self._story_views()[slug]['date']))
-            for slug, link in zip(self._stories_mentioning('people', pid),
-                                  self._story_links(self._stories_mentioning('people', pid),
-                                                    page_dir))]
-        newspaper_stories = self._person_newspapers(pid, page_dir)
+        # The written stories as the Stories page's picture cards, and the
+        # clippings as its record rows with the newspaper tag, so a
+        # story looks the same wherever the reader meets it.
+        written_stories = self._story_cards(self._stories_mentioning('people', pid), page_dir)
+        newspaper_stories = self._newspaper_rows(
+            page_dir, self._person_newspapers(pid, page_dir))
         # Every photo of the person, and every photo placed in their life
         # story or stories, each once (plan B2).
         photos = self._photo_strip(self._person_photo_rows(pid) + self._embed_photo_rows(),
@@ -13529,6 +13837,7 @@ class _SiteBuilder:
             'tags': [{'text': t, 'href': self._tag_href(t, page_dir)}
                      for t in self._person_tags(pid)],
             'portrait': self._profile_photo_href(pid, page_dir),
+            'portrait_shape': self._person_portrait_shape(pid),
             'portrait_note': self._portrait_note(pid, page_dir),
             # No portrait: one of the ready-drawn pictures in its place.
             'placeholder': (None if self._profile_photo_file(pid) is not None
@@ -13555,7 +13864,8 @@ class _SiteBuilder:
             'set_aside_only': set_aside_only,
             # The page header (#606): one line of years and age, the
             # owner's summary, and a page with almost nothing on it says so.
-            'years': _chart_lifespan(vitals, ' to '),
+            'years': _plain_lifespan(vitals),
+            'years_bracketed': _bracketed_years(_plain_lifespan(vitals)),
             'age_text': _age_at_death_text(vitals),
             'summary_line': summary_line_html,
             # A birth or later name keeps its word (née, later); the other
@@ -13588,6 +13898,10 @@ class _SiteBuilder:
             'research_items': research_items[:_NOTE_ITEMS_MAX],
             'question_items': question_items[:_NOTE_ITEMS_MAX],
             'questions_more': self._person_questions_more(pid, len(question_items[:_NOTE_ITEMS_MAX])),
+            # How many lines past four each list leaves off, said in one
+            # quiet line under it, so nothing goes without a word.
+            'research_left': max(0, len(research_items) - _NOTE_ITEMS_MAX),
+            'questions_left': max(0, len(question_items) - _NOTE_ITEMS_MAX),
             # The workbench shows every line of the profile's own Open
             # Questions, for the owner at work.
             'question_items_all': question_items if self.workbench else [],
@@ -13644,6 +13958,7 @@ class _SiteBuilder:
         self._write_page(self.persons_dir / _page_filename(pid), 'person.html',
                          {'person': ctx, 'root_prefix': '..'})
         self._footnotes = None        # footnotes are strictly person-page-scoped
+        self._fn_on_page = False
 
     def _person_page_sections(self, pid: str) -> list[str]:
         """The optional sections the owner turned on for this person's page
@@ -13878,13 +14193,18 @@ class _SiteBuilder:
         hidden_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.place_id, c.source_id, c.date_edtf, c.date_min, "
-            "c.date_max FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
+            "c.date_max, s.source_type FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
+            "LEFT JOIN sources s ON s.id = c.source_id "
             "WHERE cp.person_id = ? AND c.place_id IS NOT NULL AND c.place_id != '' "
             "AND COALESCE(c.negated, 0) = 0 AND c.status = 'accepted' "
             f"{hidden_filter} ORDER BY {claim_date_order_sql('c')}", (pid,)).fetchall()
         entries = []
         for c in rows:
             if c['place_id'] not in self.place_meta:
+                continue
+            # Only where they lived, by the strip's own rule: a mention in
+            # the next town's paper or a one-year job away is not a move.
+            if c['id'] not in self._person_stay_claims(pid):
                 continue
             if not self.linked and (self._source_hard_restricted(c['source_id'])
                                     or normalize_id(str(c['id'])) in self.restricted_claims):
@@ -15016,9 +15336,11 @@ class _SiteBuilder:
                 + '#' + self._claim_row_anchor(cid))
 
     def _cite_claim(self, cid, sid, page_dir: Path) -> str:
-        """A record number for one claim (#705): on a person page, the
-        record's number in the Sources list, linking to the claim's own row
-        on the record's page, so a reader lands on the line that says it.
+        """A record number for one claim (#705): the record's number in the
+        page's Sources list. On a person page it goes to the row of that
+        number in Records (`_fn_on_page`); on an event, place or story page
+        it opens the claim's own row on the record's page, so a reader
+        lands on the line that says it.
         Anywhere the row is not on the page (a withheld record, a claim the
         page does not show, no Sources list), the record as `_cite_source`
         cites it."""
@@ -15028,7 +15350,8 @@ class _SiteBuilder:
         if row_sid is None or (sid and normalize_id(str(sid)) != row_sid):
             return self._cite_source(sid, page_dir)
         n = self._footnote_number(row_sid)
-        href = html.escape(self._claim_row_href(cid, page_dir), quote=True)
+        href = (f'#fn-{n}' if self._fn_on_page
+                else html.escape(self._claim_row_href(cid, page_dir), quote=True))
         return self._fn_ref(n, href, row_sid)
 
     def _fn_ref(self, n: int, href: str, sid: str | None) -> str:
@@ -15239,6 +15562,9 @@ class _SiteBuilder:
             "WHERE cp.person_id = ? AND c.status IN ('disputed', 'superseded') "
             f"AND COALESCE(c.negated, 0) = 0 {living_filter} "
             "ORDER BY COALESCE(c.date_min, '9999'), c.id", (pid,)).fetchall()
+        # By the year a reader sees: a set's year-1 date_min sorts first.
+        rows.sort(key=lambda r: (_shown_years(r['date_edtf']) or _shown_years(r['date_min'])
+                                 or (9999,))[0])
         groups: dict[str, dict] = {}
         for r in rows:
             sid = normalize_id(str(r['source_id'] or ''))
@@ -16247,16 +16573,30 @@ class _SiteBuilder:
 
         # Own rows keep the SQL order; a family row goes after own rows on
         # the same day, in source and claim id order, so two builds match.
+        # Each line goes by the year a reader sees, then its exact date, so
+        # "1899 (unconfirmed)" and "about 1899" sit among the other 1899
+        # lines, not before September 1898 where their widened earliest
+        # date would put them. Every shape goes by its earliest real year
+        # (`_shown_years`): a set or a "1895%" has only the year-1 stand-in
+        # for a widened date, which must never reach the key.
+        def order(edtf, lo, hi) -> str:
+            years = _shown_years(edtf) or _shown_years(lo) or _shown_years(hi)
+            if years is None:
+                return ''
+            lo = str(lo or '')
+            return f'{years[0]:04d} {lo if _shown_years(lo) else ""}'
+
         items: list[tuple] = []
         for seq, r in enumerate(rows):
-            bound = (r['date_max'] if (r['date_edtf'] or '').startswith('[..')
-                     else r['date_min'])
-            items.append(((0 if r['date_min'] else 1, bound or '', 0, (seq,)), r, None))
+            key = order(r['date_edtf'], r['date_min'], r['date_max'])
+            items.append(((0 if key else 1, key, 0, (seq,)), r, None))
         for ev in family['events']:
-            items.append(((0, ev['sort_key'][1], 1, ev['sort_key'][3:]), None, ev))
+            items.append(((0, order(ev['date_edtf'], ev['date_min'], ev['date_max']), 1,
+                           ev['sort_key'][3:]), None, ev))
         for seq, (eid, role, view) in enumerate(event_lines, start=len(rows)):
             date, lo, hi = self._event_date(view)
-            items.append(((0 if lo else 1, lo or '', 0, (seq,)), None,
+            key = order(date, lo, hi)
+            items.append(((0 if key else 1, key, 0, (seq,)), None,
                           {'kind': 'event-record', 'eid': eid, 'role': role, 'view': view,
                            'date_edtf': date, 'date_min': lo, 'date_max': hi}))
         # Place-history context rows: when a place the person was recorded at
@@ -16269,7 +16609,8 @@ class _SiteBuilder:
         if keep:
             context = [c for c in context if keep(c['place_id'])]
         for c in context:
-            items.append((c['sort_key'], c, None))
+            key = c['sort_key']
+            items.append(((key[0], order(key[1], key[1], key[1]), *key[2:]), c, None))
         items.sort(key=lambda item: item[0])
 
         def _decade_sort_key(decade: str | None) -> tuple[int, int]:
@@ -16302,6 +16643,8 @@ class _SiteBuilder:
                 e['year'] = year
         if entries:
             groups.append({'decade': None if current == '\x00' else current, 'entries': entries})
+        self._fold_child_ties(pid, groups, page_dir)
+        groups = [g for g in groups if g['entries']]
         if not self.linked:
             for group in groups:
                 group['entries'] = _merge_agreeing_lines(group['entries'])
@@ -16442,12 +16785,20 @@ class _SiteBuilder:
             'unconfirmed': r['status'] == 'suggested',
             'parked': r['reviewed'] or '',
             'kind': 'own',
-            'age_text': self._own_age_text(pid, r, own_birth, own_death),
+            # A tie line names a relative first ("Daughter Ethel Hartley, with
+            # Margaret Cole"), so its age says whose it is, as a family
+            # row's does: "Thomas was 39", never "aged 39" after Margaret.
+            'age_text': (self._family_age_words(pid, self._own_age_text(pid, r, own_birth, own_death))
+                         if family_tie else self._own_age_text(pid, r, own_birth, own_death)),
             # "listen": the minute this was said, when its recording plays.
             'listen': self._listen_link(r['source_id'], r['anchor'], page_dir, players),
             # The drawn mark for a birth, a marriage, a move and so on.
             'mark': self._symbol_href(mark, page_dir) if mark else None,
             'family_tie': family_tie,
+            # The child a tie line is about, for `_fold_child_ties`.
+            'child_tie': (self._child_tie(pid, r['id'])
+                          if family_tie and composed is not None else None),
+            'source_id': normalize_id(str(r['source_id'])) if r['source_id'] else None,
             'same_as': same_as,
             'value_key': aside[0] if aside else None,
             # The name written as the page title gives it: the wording a
@@ -16649,14 +17000,10 @@ class _SiteBuilder:
                 if record_says_more(value_text, 'relationship', names=names):
                     return None
             if set(by_rel) == {'child'} and len(by_rel['child']) == 1:
-                child = by_rel['child'][0]
+                child, co = self._child_tie(pid, r['id'])
                 word = _family_word_for('child', self._person_sex(child), nature)
-                co = [x['other_id'] for x in self.conn.execute(
-                    "SELECT DISTINCT other_id FROM relationships WHERE claim_id = ? "
-                    "AND person_id = ? AND rel = 'parent' ORDER BY other_id", (r['id'], child))
-                    if normalize_id(str(x['other_id'])) != pid]
                 return tie_line_html(word, [link(child)], joiner=' ',
-                                     company=[link(normalize_id(str(o))) for o in co])
+                                     company=[link(o) for o in co])
             if set(by_rel) == {'parent'}:
                 parents = self._by_name(by_rel['parent'])
                 # "Born to" only on the day of the birth: a census naming
@@ -16682,6 +17029,72 @@ class _SiteBuilder:
             return None
         return None
 
+    def _child_tie(self, pid: str, claim_id: str) -> tuple[str, list[str]] | None:
+        """(child, the child's other parents) when the claim ties the person
+        to exactly one child and nothing else, else None."""
+        rels = self.conn.execute(
+            'SELECT DISTINCT rel, other_id FROM relationships WHERE claim_id = ? AND person_id = ?',
+            (claim_id, pid)).fetchall()
+        if len(rels) != 1 or rels[0]['rel'] != 'child':
+            return None
+        child = normalize_id(str(rels[0]['other_id']))
+        co = [normalize_id(str(x['other_id'])) for x in self.conn.execute(
+            "SELECT DISTINCT other_id FROM relationships WHERE claim_id = ? "
+            "AND person_id = ? AND rel = 'parent' ORDER BY other_id", (claim_id, child))]
+        return child, [o for o in co if o != pid]
+
+    def _fold_child_ties(self, pid: str, groups: list[dict], page_dir: Path) -> None:
+        """A child's birth and the person's tie to that child from one
+        record are one line: "Daughter Ethel Hartley born in Fairview, with
+        Margaret Cole", not that line and "Daughter Ethel Hartley, with
+        Margaret Cole" beside it, which reads as twice the children. The
+        tie line goes; the birth line takes its "with" when it has one.
+        This holds per child: a second record that also gives the child's
+        birth folds its tie into the same birth line, which then cites that
+        record too ("¹,²"), whichever record the line itself cites. A tie
+        from a record with no birth of the child (a census, a letter), and a
+        birth with no tie, are left alone."""
+        births = {}
+        for g in groups:
+            for e in g['entries']:
+                if e.get('kind') == 'family' and e.get('type') == 'birth' and e.get('relative_id'):
+                    births.setdefault(e['relative_id'], e)
+        if not births:
+            return
+        for g in groups:
+            kept = []
+            for e in g['entries']:
+                tie = e.get('child_tie')
+                birth = births.get(tie[0]) if tie else None
+                sid = e.get('source_id')
+                if birth is None or (sid != birth.get('source_id')
+                                     and not self._record_gives_birth(sid, tie[0])):
+                    kept.append(e)
+                    continue
+                if tie[1] and not birth.get('with'):
+                    birth['with'] = tie[1]
+                    birth['sentence'] = self._markup(
+                        f'{birth["sentence"]}, with '
+                        + _and_list([self._person_link(o, page_dir) for o in tie[1]]))
+                cite = str(e.get('source_html') or '')
+                have = set(re.findall(r'href="#fn-(\d+)"', str(birth.get('source_html') or '')))
+                new = set(re.findall(r'href="#fn-(\d+)"', cite))
+                if sid != birth.get('source_id') and cite and not new <= have:
+                    birth['source_html'] = self._markup(
+                        f'{birth.get("source_html") or ""}<sup class="fn-sep">,</sup>{cite}')
+            g['entries'] = kept
+
+    def _record_gives_birth(self, sid: str | None, child: str) -> bool:
+        """Does this record give the child's own birth (accepted, not a
+        record of some other birth that merely names the child)?"""
+        if not sid:
+            return False
+        rows = self.conn.execute(
+            "SELECT DISTINCT c.id FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id "
+            "WHERE c.source_id = ? AND c.type = 'birth' AND c.status = 'accepted' "
+            "AND COALESCE(c.negated, 0) = 0 AND cp.person_id = ?", (sid, child)).fetchall()
+        return any(self._claim_is_own_vital(child, r['id'], 'birth') for r in rows)
+
     def _is_census_line(self, r) -> bool:
         """A census claim, or a residence claim from a census record: where
         the person was living, which the place strip shows, not an event the
@@ -16701,14 +17114,15 @@ class _SiteBuilder:
         is 1885, "[..1920]" is 1920, a decade "188X" its first year).
         None for an undated record."""
         years = [int(y.replace('X', '0').replace('x', '0'))
-                 for y in re.findall(r'(?<!\d)\d{2}[\dXx]{2}(?![\dXx])', str(date_edtf or ''))]
+                 for y in _YEAR_TOKEN.findall(str(date_edtf or ''))]
+        years = [y for y in years if 1 < y < 9999]
         if '/' in str(date_edtf or '') and len(years) >= 2:
             return (min(years[0], years[-1]), max(years[0], years[-1]))
         if years:
-            return (years[0], years[0])
-        if date_min and str(date_min)[:4].isdigit():
-            return (int(str(date_min)[:4]),) * 2
-        return None
+            # A set ("[1889,1890]") goes by its earliest year.
+            return (min(years), min(years)) if str(date_edtf).lstrip()[:1] in '[{' else (years[0], years[0])
+        lo = _shown_years(str(date_min or '')[:4])
+        return (lo[0], lo[0]) if lo else None
 
     def _person_places_lived(self, pid: str, page_dir: Path) -> list[dict]:
         """Where the person lived, as the place strip beside the timeline and
@@ -16749,9 +17163,12 @@ class _SiteBuilder:
             if (years is None or not home['lo'] <= years[0] <= home['hi']
                     or self._strip_key(r['place_text'], r['place_id']) != home['key']):
                 continue
-            found.append(r)
+            found.append((years[0], r))
         if not found:
             return None
+        # By the year each names, not the SQL's date_min: a set's stand-in
+        # year-1 date_min would put it first.
+        found = [r for _y, r in sorted(found, key=lambda x: x[0])]
         homes = [x for x in found if x['type'] in ('residence', 'census')] or found[:1]
         r = homes[0]
         family = self._family_events(pid)
@@ -16832,6 +17249,14 @@ class _SiteBuilder:
             return self._markup(f'<a href="{href}"{tip}>{_escape(short)}</a>')
         return self._markup(_escape(short))
 
+    def _person_stay_claims(self, pid: str) -> set:
+        """The claims that mark a stay on the person's strip (the rule of
+        `_person_place_spans` with `homes`), so the places map, the strip
+        and Lived in never disagree about where the person lived."""
+        if pid not in self._stay_claims:
+            self._person_place_spans(pid, homes=True)
+        return self._stay_claims.get(pid, set())
+
     def _person_place_spans(self, pid: str, fold_addresses: bool = True, *,
                             homes: bool = False) -> list[dict]:
         """The marks and spans of `_lib.place_spans` (TOOLING §12, "Where
@@ -16854,17 +17279,22 @@ class _SiteBuilder:
         address counts as the town it is in. An address's own page asks with
         it off, so the house's page can draw who lived at the house.
 
-        With `homes` (the person page's strip and its Lived in fact) only
-        the places the person lived count, judged run by run: a run of
-        records at one place, in date order, is a stay when it holds a
-        residence, census, birth or death record or runs over two or more
-        years (an occupation from 1978 to 2012). Every record in the run
-        marks it, so the 1871 wedding in Fairview opens the Fairview stay
-        the 1880 census continues. A one-year job, a week's hunting trip or
-        a degree on its own gives no mark, even where the person lives at
-        another time, so it never opens or splits a stay; a burial or
-        cremation never marks a home, and a building no one lives in counts
-        as its town.
+        With `homes` (the person page's strip, its places map and its Lived
+        in fact) only the places the person lived count. Only a sign of
+        where they lived may mark (`_is_home_record`: their own residence,
+        census, birth, death, marriage or occupation, or any record from a
+        directory); a newspaper mention, an event they attended (a hunting
+        trip) or a record about someone else never does, so it never opens,
+        extends or splits a stay, and its line sits inside the stay and
+        says its own town. The marks are then judged run by run: a run of
+        them at one place, in date order, is a stay when it holds a
+        residence, census, birth, death or directory record or runs over
+        two or more years (an occupation from 1978 to 2012). Every record in
+        the run marks it, so the 1871 wedding in Fairview opens the Fairview
+        stay the 1880 census continues; a one-year job or a wedding far from
+        home on its own gives no mark. A burial or cremation never marks a
+        home, and a building no one lives in counts as its town. The claims
+        that mark a stay are kept (`_stay_claims`) for the places map.
 
         Returns [{'key', 'label' ((text, l-id)), 'lo', 'hi', 'count'}];
         `key` is the l-id when the place is registered. Memoized per build."""
@@ -16874,7 +17304,8 @@ class _SiteBuilder:
         living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.date_edtf, c.date_min, c.place_id, c.place_text, "
-            "c.source_id FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
+            "c.source_id, s.source_type FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
+            "LEFT JOIN sources s ON s.id = c.source_id "
             "WHERE cp.person_id = ? AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
             "AND c.date_edtf IS NOT NULL AND c.date_edtf != '' "
             "AND ((c.place_id IS NOT NULL AND c.place_id != '') "
@@ -16887,7 +17318,15 @@ class _SiteBuilder:
             if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
                                     or self._source_hard_restricted(r['source_id'])):
                 continue
-            if homes and r['type'] in ('burial', 'cremation'):
+            if homes and not _is_home_record(r['type'], r['source_type']):
+                continue
+            if homes and r['type'] not in _VITAL_LABELS and pid not in claim_subjects(
+                    r['type'], claim_role_pairs(
+                        (p['person_id'], p['role']) for p in self.conn.execute(
+                            'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                            'ORDER BY position', (r['id'],)))):
+                # Someone else's job or home (he was the informant or the
+                # employer) says nothing of where he lived.
                 continue
             if r['type'] in _VITAL_LABELS or r['type'] == 'divorce':
                 if not claim_is_own_vital(self.conn, pid, r['id'], r['type'],
@@ -16936,7 +17375,9 @@ class _SiteBuilder:
             key = lid or ' '.join(str(text).lower().split())
             marks.append({'key': key, 'lo': years[0], 'hi': years[1],
                           'when': r['date_min'] or '',
-                          'home': r['type'] in _HOME_CLAIM_TYPES,
+                          'home': (r['type'] in _HOME_CLAIM_TYPES
+                                   or str(r['source_type'] or '').strip().lower() == 'directory'),
+                          'cid': r['id'],
                           'label': (text if own_words and lid == (r['place_id'] or None)
                                     else None, lid)})
         if homes:
@@ -16959,8 +17400,11 @@ class _SiteBuilder:
                      if any(m['home'] for m in run)
                      or max(m['hi'] for m in run) > min(m['lo'] for m in run)
                      for m in run]
+            if fold_addresses:
+                self._stay_claims[pid] = {m['cid'] for m in marks}
         for m in marks:
             m.pop('home', None)
+            m.pop('cid', None)
         spans = place_spans(marks)
         self._place_spans_cache[memo_key] = spans
         return spans
@@ -17097,6 +17541,15 @@ class _SiteBuilder:
         return own_line_age_text(self.conn, pid, r, own_birth, own_death,
                                  self._vital_subjects)
 
+    def _family_age_words(self, pid: str, aged: str) -> str:
+        """An own line's "aged 21 or 22" as a family line says it: "Thomas
+        was 21 or 22", the page's person named so the age is not read as
+        the relative's. '' stays ''."""
+        if not aged.startswith('aged '):
+            return aged
+        row = self.person_meta.get(pid)
+        return f'{_invite_name(str(row["name"] if row is not None else "") or "")} was {aged[5:]}'
+
     def _family_entry(self, pid: str, ev: dict, page_dir: Path) -> dict:
         """One family row as a timeline entry: "Father Caleb Comstock Hartley
         died in Easton", with "Margaret was 5 or 6" (the person's age then)
@@ -17134,6 +17587,8 @@ class _SiteBuilder:
             age_text = f'{_invite_name(str(row["name"] if row is not None else "") or "")} was {age_phrase(ev["age"])}'
         return {
             'kind': 'family', 'date': self._date_html(ev['date_edtf']), 'type': ev['type'],
+            'relative_id': normalize_id(str(ev['relative_id'])) if ev.get('relative_id') else None,
+            'source_id': normalize_id(str(ev['source_id'])) if ev['source_id'] else None,
             'place_key': self._strip_key(ev['place_text'], ev['place_id']),
             'sentence': self._markup(sentence),
             'source_html': (self._markup(self._cite_claim(ev.get('claim_id'), ev['source_id'], page_dir))
@@ -17272,6 +17727,21 @@ class _SiteBuilder:
             self._footnote_number(sid)          # ensure every person-source is numbered
         return self._footnote_list(page_dir)
 
+    def _about_others(self, pid: str, others: list[str]) -> str:
+        """What a Records row says in place of its count of facts when the
+        record says nothing about the page's person and does not name them
+        (his wife's death certificate, cited for the family sentences):
+        "About Margaret Quarles", the first person it is about who has a
+        page, else "No facts about Hiram", so no row is left blank."""
+        for other in others:
+            meta = self.person_meta.get(other)
+            if meta is not None and other in self.person_pages and other != pid:
+                name = self._shown_row(meta)['name']
+                if name:
+                    return f'About {name}'
+        row = self.person_meta.get(pid)
+        return f'No facts about {_invite_name(str(row["name"] if row is not None else "") or "")}'
+
     def _person_records(self, pid: str, sources: list[dict], page_dir: Path) -> dict:
         """The person page's Records table (plan G, docs/DESIGN.md "Building
         a list"): one record row per entry of the numbered Sources list
@@ -17341,6 +17811,7 @@ class _SiteBuilder:
             ctx = self._source_page_ctx.get(sid) or {}
             says = []
             named = False
+            others: list[str] = []      # whom the record is about, when not them
             for c in ctx.get('claims') or []:
                 # Only what the page itself stands on: a claim still waiting
                 # for review (the owner's preview lists it on the record's
@@ -17352,6 +17823,7 @@ class _SiteBuilder:
                 # their facts: the row says only that they are named.
                 if pid not in (c.get('about') or []):
                     named = named or pid in (c.get('named') or [])
+                    others.extend(p for p in c.get('about') or [] if p not in others)
                     continue
                 if c.get('type') == 'burial':
                     age = ''          # his burial is after his life: no age at it
@@ -17372,7 +17844,8 @@ class _SiteBuilder:
                 'num': s['num'], 'id': f'fn-{s["num"]}', 'age': age,
                 'date': row['date'] or 'No date',
                 'facts': len(says), 'differ': sum(1 for x in says if x['mark'] == 'conflicts'),
-                'named': 'Named in this record' if named and not says else '',
+                'named': ('Named in this record' if named else self._about_others(pid, others))
+                         if not says else '',
                 'says': says, 'set_aside': s.get('set_aside') or [],
                 'year': year, 'decade': f'{year[:3]}0' if year else 'undated',
                 'sort_date': mid.replace('-', '') if year else '', 'first_day': lo})
@@ -18135,8 +18608,8 @@ class _SiteBuilder:
     def _child_text(self, kid: str, page_dir: Path) -> str:
         """A child's link, with the years the charts show ("(1872 to 1949)")
         when the records give any."""
-        years = _chart_lifespan(self._vitals_cached(kid), ' to ')
-        return self._person_link(kid, page_dir) + (f' ({_escape(years)})' if years else '')
+        years = _plain_lifespan(self._vitals_cached(kid))
+        return self._person_link(kid, page_dir) + (f' {_escape(_bracketed_years(years))}' if years else '')
 
     def _marriage_start(self, pid: str, spouse: str) -> str | None:
         """The earliest date the records give the marriage of `pid` and
@@ -18347,7 +18820,7 @@ class _SiteBuilder:
             up = self._family_href(fa, mo, page_dir)
         face, drawn = self._family_face(pid, page_dir)
         return {'name': me['name'], 'url': me['url'], 'face': face, 'drawn': drawn,
-                'years': _life_words(me.get('dates')),
+                'years': _plain_lifespan(me.get('dates')),
                 'father': father, 'mother': mother, 'parents_family': up,
                 'father_word': father['word'] if father else 'Father',
                 'mother_word': mother['word'] if mother else 'Mother'}
@@ -18404,8 +18877,8 @@ class _SiteBuilder:
             face, drawn = self._family_face(ch['id'], page_dir)
             rows.append({'name': ch.get('name') or '', 'url': ch.get('url'),
                          'face': face, 'drawn': drawn,
-                         'born': _year_words(dates.get('birth')),
-                         'died': _year_words(dates.get('death')),
+                         'born': _plain_year(dates.get('birth')),
+                         'died': _plain_year(dates.get('death')),
                          'nature': {'adoptive': 'adopted'}.get(nature, nature),
                          'married': married, 'families': families})
         return rows, private
@@ -18554,7 +19027,11 @@ class _SiteBuilder:
                 'plain': self._tree_plain(parents, unions, sheets),
                 'heights': [(band, _hourglass_height(model, width) if model else 0)
                             for band, width in _PTREE_WIDTHS],
-                'key': _hourglass_key(model) if model else ''}
+                'key': _hourglass_key(model) if model else '',
+                # Too wide to sit beside Friends & associates: the
+                # tree takes the sheet's width and Friends goes under it.
+                'wide': bool(model) and _hourglass_min_width(
+                    model, _PTREE_WIDTHS[-1][1]) > _PTREE_PAIRED_WIDTH}
 
     def _tree_plain(self, parents: list, unions: list, sheets: dict) -> list[dict]:
         """The family as plain lines, for the Family section before (or
@@ -18696,7 +19173,7 @@ class _SiteBuilder:
             # is marked so it is never read as a sourced one.
             return {'kind': 'shown' if entry.get('url') else 'stub',
                     'name': entry.get('name') or '', 'url': entry.get('url'),
-                    'years': _chart_lifespan(entry.get('dates'), ' to '),
+                    'years': _plain_lifespan(entry.get('dates')),
                     'me': me, 'step': step, 'hypothesis': bool(entry.get('hypothesis')),
                     'sex': self._tree_sex(entry.get('pid') or entry.get('id'))}
         return node
@@ -20122,8 +20599,7 @@ class _SiteBuilder:
                 album_counts[a] = album_counts.get(a, 0) + 1
         albums = sorted(album_counts, key=str.casefold)
         self._write_data_js(f'gallery-{gid}.js', 'FHA_GALLERY',
-                            {'v': 2, 'items': items, 'places': places,
-                             'heads': {str(d): h for d, h in heads.items()}},
+                            {'v': 2, 'items': items, 'places': places},
                             'the gallery cannot filter or show more than its first photos')
         lede = f'{n:,} photo{"" if n == 1 else "s"}'
         if files > n:
@@ -20258,6 +20734,9 @@ class _SiteBuilder:
                 n = len(g['keys'])
                 albums = {a for k in g['keys'] for a in groups_albums.get(k, ())}
                 years = sorted(int(y) for y in (self._group_year(k) for k in g['keys']) if y)
+                # The kind leads the line under the picture (photos.html writes
+                # it, `.pcard-kind`, hidden under its own heading): a badge
+                # over a cover would sit on whatever face the cover shows.
                 bits = [f'{n:,} photo{"" if n == 1 else "s"}']
                 if years:
                     bits.append(str(years[0]) if years[0] == years[-1] else f'{years[0]} to {years[-1]}')
@@ -20870,11 +21349,14 @@ class _SiteBuilder:
         href = _rel_href(self.photos_dir / photo_page_name(key), page_dir)
         if gallery and gallery in self._galleries():
             href += f'#in={gallery}'
-        item = {'h': href, 'w': facts['versions'][0]['href'], 'c': facts['title']}
+        # The facts' links are written from photos/ (`_photo_facts_now`).
+        def here(h: str) -> str:
+            return _rebase_href(h, self.photos_dir, page_dir)
+        item = {'h': href, 'w': here(facts['versions'][0]['href']), 'c': facts['title']}
         if facts['date_text']:
             item['d'] = facts['date_text']
         if len(facts['versions']) > 1:
-            item['v'] = [[v['label'], v['href']] for v in facts['versions']]
+            item['v'] = [[v['label'], here(v['href'])] for v in facts['versions']]
         people = []
         for p in facts['people']:
             pid = p['face']
@@ -21086,6 +21568,12 @@ class _SiteBuilder:
             row = self._person_row(p['face'], page_dir)
             if row is not None:
                 row = {**row, 'line': p['kin'] or row['line']}
+                # The narrow inspector says "born" once: "born 1828 in
+                # Springfield", not the place on one line and the year under it.
+                place = re.fullmatch(r'born in (.+)', row['line'] or '')
+                year = re.fullmatch(r'born (\S.*)', row['years'] or '')
+                if place and year:
+                    row = {**row, 'line': f'born {year.group(1)} in {place.group(1)}', 'years': ''}
             else:   # no page of their own: the name, as words
                 row = {'href': '', 'name': p['name'], 'years': '', 'line': p['kin'] or '',
                        'face': '', 'drawn': True}
@@ -21096,7 +21584,11 @@ class _SiteBuilder:
             items.append({'index': v['index'], 'src': v['href'], 'label': v['label'],
                           'what': v['what'], 'alt': f'{v["label"]}: {title}',
                           'thumb': self._photo_thumb(v['path'], page_dir),
-                          'faces': v['faces'], 'size': size})
+                          'faces': v['faces'], 'size': size,
+                          # Names that would cover a face or one another
+                          # without script: the frames alone, a name when
+                          # its face is pointed at (the viewer decides again).
+                          'crowded': _face_names_crowding(v['faces'], size)})
         trails = self._photo_trails(key, page_dir)
         ctx = {
             'key': key, 'title': title, 'pictures': items, 'versions': versions,
@@ -26559,19 +27051,33 @@ class _SiteBuilder:
                 if resolved is None:
                     continue
                 if self.linked:
-                    return ('file', resolved)
+                    return ('file', resolved, resolved)
                 if not _PIL_AVAILABLE:
                     return None
                 dest = self._media_dest(self._display_path(resolved), 'thumbs')
                 if self._derive(resolved, dest, max_px=_THUMB_MAX_PX):
-                    return ('thumb', dest)
+                    return ('thumb', dest, resolved)
             return None
-        made = self._memo(self._story_pictures, slug, find)
+
+        def found() -> tuple | None:
+            made = find()
+            if made is None:
+                return None
+            kind, target, original = made
+            # The card's 4:3 tile crops the photo; it keeps the marked
+            # faces in view, as the photo strips do (`_crop_focus`). Its
+            # shape is read from the original: the small copy may still be
+            # with the picture workers, and two builds must crop alike.
+            size = _drawn_size(Path(original), _THUMB_MAX_PX, _THUMB_MAX_PX)
+            faces = self._face_boxes(self._catalog_path(Path(original)) or '')
+            focus = _crop_focus(size[0] / size[1], 4 / 3, faces) if size and faces else ''
+            return (kind, target, focus)
+        made = self._memo(self._story_pictures, slug, found)
         if made is not None:
-            kind, target = made
+            kind, target, focus = made
             src = self._asset_href(target, page_dir) if kind == 'file' else _rel_href(target, page_dir)
-            return {'src': src, 'drawn': False}
-        return {'src': self._drawn_picture_href(story_standin(slug), page_dir), 'drawn': True}
+            return {'src': src, 'drawn': False, 'focus': focus}
+        return {'src': self._drawn_picture_href(story_standin(slug), page_dir), 'drawn': True, 'focus': ''}
 
     def _story_cards(self, slugs: list[str], page_dir: Path) -> list[dict]:
         """The cards for the given stories (U2): title, summary, the years
@@ -26627,16 +27133,22 @@ class _SiteBuilder:
             del r['sort']
         return rows
 
-    def _newspaper_rows(self, page_dir: Path) -> list[dict]:
-        """The short newspaper stories (`_newspaper_stories`) as record rows
-        (U4): the clipping's small picture or the newspaper tag, the date,
-        the headline, the paper and who it is about (the names the search
-        file gives, so the row names no one the site leaves out)."""
-        entries = self._search_entries()
-        people = entries['people']
-        names = {_href_id(e['href']): _people_words(e, people) for e in entries['sources']}
+    def _newspaper_rows(self, page_dir: Path, stories: list[dict] | None = None) -> list[dict]:
+        """The short newspaper stories (`_newspaper_stories`, or the given
+        few of them: a person page's) as record rows (U4): the clipping's
+        small picture or the newspaper tag, the date, the headline, the
+        paper and who it is about (the names the search file gives, so the
+        row names no one the site leaves out). A person page's rows leave
+        the names off: the page is about that person, and the search file
+        is made once, after the place pages it reads from, so a person page
+        must not be the one to make it."""
+        names: dict[str, str] = {}
+        if stories is None:
+            entries = self._search_entries()
+            people = entries['people']
+            names = {_href_id(e['href']): _people_words(e, people) for e in entries['sources']}
         rows = []
-        for n in self._newspaper_stories(page_dir):
+        for n in (self._newspaper_stories(page_dir) if stories is None else stories):
             sid = n['sid']
             row = self._record_row(sid, page_dir)
             year = _search_year(self.source_meta[sid]['date_edtf'])
@@ -26753,6 +27265,60 @@ class _SiteBuilder:
         return {'width': width, 'height': height, 'cut': '2 / 3' if tall else '3 / 2',
                 'focus': focus or ('50% 15%' if tall else '50% 50%'),
                 'ratio': f'{round(2 / 3 if tall else 3 / 2, 3):g}'}
+
+    def _person_portrait_shape(self, pid: str) -> dict | None:
+        """A person page's portrait in its own shape (the owner's rule for
+        every picture): a tall studio portrait stays tall, a porch photo
+        stays across, and only one longer than 1:2 or 2:1 is cut, to that
+        limit, around the faces marked on it (`_crop_focus`, as the photo
+        strips and galleries cut), else near the top of a tall picture.
+        The page draws it at a fixed width with the height following, and
+        reserves that room from the start.
+
+        {'width', 'height' (the web copy's), 'ratio' (the drawn shape, a CSS
+        aspect-ratio "w / h"), 'focus' (a CSS object-position, '' for the
+        centre)}, or None with no portrait or one that cannot be measured."""
+        f = self._profile_photo_file(pid)
+        if f is None:
+            return None
+        src = self._derived_from.get(os.path.normcase(os.path.abspath(f)))
+        if src and Path(f).parent.name == 'faces':
+            width = height = _FACE_MAX_PX     # a face is cut square (`_face_box`)
+        else:
+            size = _drawn_size(Path(src) if src else Path(f), _PROFILE_MAX_PX, _PROFILE_MAX_PX)
+            if not size:
+                return None
+            width, height = size
+        ratio = width / height
+        drawn = min(max(ratio, _STRIP_RATIO_MIN), _STRIP_RATIO_MAX)
+        focus = ''
+        if abs(drawn - ratio) > 1e-6:
+            stored = None if Path(f).parent.name == 'faces' else self._catalog_path(Path(src) if src else Path(f))
+            focus = _crop_focus(ratio, drawn, self._face_boxes(stored or ''))
+            if not focus and ratio < drawn:
+                focus = '50% 15%'      # no face marked: a head is near the top
+        return {'width': width, 'height': height, 'ratio': f'{round(drawn, 4):g}', 'focus': focus}
+
+    def _catalog_path(self, original: Path) -> str | None:
+        """The photo catalog's own path for a picture on disk, so its marked
+        faces can be read (`_face_boxes`); None when the catalog has no faces
+        marked on it, or there is no catalog."""
+        if self.photos_conn is None:
+            return None
+        want = os.path.normcase(os.path.abspath(original))
+        try:
+            paths = [r[0] for r in self.photos_conn.execute(
+                'SELECT DISTINCT path FROM photo_face_regions')]
+        except sqlite3.DatabaseError:
+            return None
+        for path in paths:
+            try:
+                if os.path.normcase(os.path.abspath(
+                        resolve_path(path, self.fha_config, self.archive_root))) == want:
+                    return path
+            except Exception:  # noqa: BLE001 - an unresolvable row is not this photo
+                continue
+        return None
 
     def _faces_focus(self, original: Path, tall: bool) -> str | None:
         """Where the faces marked on a photo are, as the CSS position that
@@ -26883,7 +27449,7 @@ class _SiteBuilder:
         return {
             'name': name,
             'href': _rel_href(self.persons_dir / _page_filename(chosen), page_dir),
-            'years': _chart_lifespan(self._vitals_cached(chosen), ' to '),
+            'years': _plain_lifespan(self._vitals_cached(chosen)),
             'sentence': sentence,
             'portrait': self._profile_photo_href(chosen, page_dir),
             'shape': self._portrait_shape(chosen),
@@ -27097,7 +27663,7 @@ class _SiteBuilder:
             origin = self._picture_origin(href, page_dir)
             if href and origin not in used:
                 used.add(origin)
-                return {'picture': href, 'drawn': False}
+                return {'picture': href, 'drawn': False, 'focus': self._portrait_card_focus(pid)}
         galleries = self._galleries()
         keys = sorted({k for pid in grp['pids'] if pid in galleries
                        for k in galleries[pid]['keys']}, key=self._photo_sort_key)
@@ -27108,12 +27674,79 @@ class _SiteBuilder:
             origin = self._picture_origin(href, page_dir)
             if href and origin not in used:
                 used.add(origin)
-                return {'picture': href, 'drawn': False}
+                shape = self._gallery_tile_shape(row['path'], href, page_dir)
+                return {'picture': href, 'drawn': False,
+                        'focus': self._card_focus(shape['size'], self._face_boxes(row['path']))}
         # A drawing no other card above has, while any is left (the set of
         # stand-ins is shared with the story card below, in `used`).
         stem = story_standin(grp['display'], used)
         used.add(stem)
-        return {'picture': self._drawn_picture_href(stem, page_dir), 'drawn': True}
+        return {'picture': self._drawn_picture_href(stem, page_dir), 'drawn': True, 'focus': ''}
+
+    def _card_focus(self, size, faces) -> str:
+        """Where a picture of `size` (width, height) sits in a picture card's
+        box (`_CARD_PIC_RATIO`) so the faces marked on it show whole, as a CSS
+        object-position ('' to keep the middle: the shapes agree, or no face
+        is marked). The card is a fixed tile, so a tall portrait or a wide
+        group would otherwise be cut at its middle, through a forehead."""
+        if not size or not size[0] or not size[1]:
+            return ''
+        return _crop_focus(size[0] / size[1], _CARD_PIC_RATIO, faces)
+
+    def _portrait_card_focus(self, pid: str) -> str:
+        """`_card_focus` for a person's chosen portrait (the picture their page
+        shows), measured from the original as `_portrait_shape` is. A face cut
+        out of a photo (`faces/`) is already the face, so keeps the middle."""
+        f = self._profile_photo_file(pid)
+        if f is None:
+            return ''
+        src = self._derived_from.get(os.path.normcase(os.path.abspath(f)))
+        if src and Path(f).parent.name == 'faces':
+            return ''
+        original = Path(src) if src else Path(f)
+        return self._card_focus(_picture_size(original), self._face_boxes_of_file(original))
+
+    def _face_boxes_of_file(self, original: Path) -> list:
+        """`_face_boxes` for a photo given as a file on disk: the catalog
+        knows it by the path it was indexed under, which is matched here the
+        way `_faces_focus` does. [] without a catalog or a match."""
+        if self.photos_conn is None:
+            return []
+        if self._face_path_map is None:
+            # Read once: every list row asks, and there may be thousands.
+            found: dict[str, str] = {}
+            try:
+                paths = [r[0] for r in self.photos_conn.execute(
+                    'SELECT DISTINCT path FROM photo_face_regions')]
+            except sqlite3.DatabaseError:
+                paths = []
+            for path in paths:
+                try:
+                    found.setdefault(os.path.normcase(os.path.abspath(
+                        resolve_path(path, self.fha_config, self.archive_root))), path)
+                except Exception:  # noqa: BLE001 - an unresolvable row is not this photo
+                    continue
+            self._face_path_map = found
+        stored = self._face_path_map.get(os.path.normcase(os.path.abspath(original)))
+        return self._face_boxes(stored) if stored else []
+
+    def _row_face_focus(self, pid: str) -> str:
+        """Where the small round face in a list row (`_row_face`) sits so a
+        wide or tall portrait's marked face shows, not its middle: a CSS
+        object-position for the square avatar, '' to keep the middle (no
+        face marked, or the picture is already square or a face cut out of
+        a photo). Measured from the original, as the cards are
+        (`_portrait_card_focus`)."""
+        if pid in self._row_focus_cache:
+            return self._row_focus_cache[pid]
+        out = ''
+        origin = self._row_face_origin.get(pid)
+        if origin is not None and self._profile_photo_file(pid) is not None:
+            size = _picture_size(Path(origin))
+            if size and size[0] and size[1]:
+                out = _crop_focus(size[0] / size[1], 1.0, self._face_boxes_of_file(Path(origin)))
+        self._row_focus_cache[pid] = out
+        return out
 
     def _home_place_map(self, ranked: list[dict]) -> dict:
         """"By place" as a drawn map (`_drawn_map`): every place
@@ -27475,7 +28108,8 @@ class _SiteBuilder:
             'featured_articles': (self._markup(_json_for_script(featured_articles))
                                   if len(featured_articles) > 1 else None),
             'featured_min_words': self.featured_min_words,
-            'family_lines': family_lines, 'home_places': home_places,
+            'family_lines': family_lines,
+            'family_name_count': len(self._surname_groups()), 'home_places': home_places,
             'home_map': self._home_place_map(ranked_places),
             'place_count': len(self.place_pages), 'periods': periods,
             'examples': examples, 'family_of': family_of,
@@ -28045,6 +28679,9 @@ class _SiteBuilder:
                 # A portrait cut down for rows is named for the person, so
                 # the file's address is not repeated in the list.
                 entry['f'] = 1 if face == f'media/faces-row/{normalize_id(pid)}.jpg' else face
+                focus = self._row_face_focus(pid)
+                if focus:
+                    entry['fp'] = focus
             elif face:
                 if face not in drawn_faces:
                     drawn_faces.append(face)
@@ -28407,7 +29044,8 @@ class _SiteBuilder:
         face, drawn = self._row_face(pid, page_dir)
         return {'href': _rel_href(self.persons_dir / _page_filename(shown['id']), page_dir),
                 'name': self._maiden_form(pid, name), 'years': years,
-                'line': self._distinguishing_line(pid), 'face': face, 'drawn': drawn}
+                'line': self._distinguishing_line(pid), 'face': face, 'drawn': drawn,
+                'focus': '' if drawn else self._row_face_focus(pid)}
 
 
     def _place_parent(self, lid: str) -> str | None:
@@ -29286,6 +29924,7 @@ class _SiteBuilder:
                 'also': grp['also'], 'count': len(rows), 'first': first, 'last': last,
                 'places': places, 'where': where, 'prose': self._surname_note(grp['slug'], page_dir),
                 'people': rows, 'records': records, 'more_records': more_records,
+                'sources_search_href': '../sources.html#q=' + _urlquote(grp['display']),
                 'kinds': [{'value': k, 'label': k, 'count': n}
                           for k, n in sorted(kinds.items(), key=lambda kv: (-kv[1], kv[0]))],
                 'nav_current': 'people'})
@@ -29369,7 +30008,7 @@ class _SiteBuilder:
                 b = _search_year(vitals.get('birth'))
                 name = self.person_meta[pid]['name'] or fmt_id_display(pid)
                 rows.append({'sort': (b or '9999', name.lower(), pid),
-                             'years': _chart_lifespan(vitals, ' to '),
+                             'years': _plain_lifespan(vitals),
                              'html': self._markup(self._person_link(pid, page_dir))})
             rows.sort(key=lambda r: r['sort'])
             self._write_page(page_dir / f'{grp["slug"]}.html', 'tag.html', {

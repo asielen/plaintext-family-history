@@ -612,7 +612,8 @@
    * in site.py), so a crowded family map names its places the way a small
    * one does. `items` are the pins, biggest first: {x, y, r, n, w, always}
    * (position and radius in the drawing's units, `n` the size that orders
-   * them, `w` the name's length, `always` for a pin that must be named).
+   * them, `w` the name's length, `always` for a pin that must be named,
+   * `rows` for a name that takes several lines).
    * `view` is {w, h}, `font` the type's height, `fixed` boxes already taken
    * ([x0, y0, x1, y1], a followed stop's number). Each name takes the first
    * free side of its pin, then a spot further out joined by a leader line,
@@ -645,7 +646,20 @@
       return true;
     }
     function spot(q, tw, d, way) {
-      var x = q.x, y = q.y, up = font * 0.85, down = font * 0.25, k = d * 0.7, ty, x0;
+      var x = q.x, y = q.y, up = font * 0.85, down = font * 0.25 + ((q.rows || 1) - 1) * font * 1.15,
+          k = d * 0.7, ty, x0;
+      if (typeof way === 'number') {   // any bearing, in degrees, for a crowd
+        var ca = Math.cos(way * Math.PI / 180), sa = Math.sin(way * Math.PI / 180);
+        var ex = x + d * ca, ey = y + d * sa;
+        ty = sa > 0.3 ? ey + up : sa < -0.3 ? ey - down : ey + font * 0.35;
+        // A block of several lines beside its pile is centred on it.
+        if ((q.rows || 1) > 1 && Math.abs(ca) >= 0.3) ty = ey - (up + down) / 2 + up;
+        x0 = ca >= 0.3 ? ex : ca <= -0.3 ? ex - tw : ex - tw / 2;
+        var nb = [x0, ty - up, x0 + tw, ty + down];
+        return {box: nb, x: ca >= 0.3 ? nb[0] : ca <= -0.3 ? nb[2] : ex, y: ty,
+                anchor: ca >= 0.3 ? 'start' : ca <= -0.3 ? 'end' : 'middle',
+                end: [Math.min(Math.max(x, nb[0]), nb[2]), Math.min(Math.max(y, nb[1]), nb[3])]};
+      }
       if (way === 'right' || way === 'left') {
         ty = y + font * 0.35;
         x0 = way === 'right' ? x + d : x - d - tw;
@@ -675,10 +689,18 @@
       NAME_STEPS.forEach(function (step) {
         sides.concat(corners).forEach(function (w) { tries.push([gap + font * step, w, false]); });
       });
+      if ((q.rows || 1) > 1) {   // a block stands beside its pile, centred on it
+        var side = [];
+        [0, 1, 2, 4, 8].forEach(function (st) {
+          [0, 180, 20, -20, 160, 200].forEach(function (a) { side.push([gap + font * st, a, false]); });
+        });
+        tries = side.concat(tries);
+      }
       var must = q.always || rank < NAMES_ALWAYS;
       if (must) {
         NAME_STEPS_FAR.forEach(function (step) {
           sides.concat(corners).forEach(function (w) { tries.push([gap + font * step, w, false]); });
+          for (var a = 11; a < 360; a += 22.5) tries.push([gap + font * step, a, false]);
         });
         // Last, the same spots with the leader allowed over other pins: a
         // name never sits under a pin, but its line may pass one.
@@ -966,6 +988,7 @@
       // A stop's number stands in front of its name, so a pile of stops in one
       // county is read as a list of "7, 13 Fairview", each by its own pin.
       numbers.selectAll('text').style('display', null);
+      pins.selectAll('.map-cluster, .map-cluster-leader').remove();
       var items = [];
       var fixed = [];
       pins.each(function (d) {
@@ -1002,7 +1025,82 @@
       // name is the one that gives way.
       items.sort(function (a, b) { return (b.always - a.always) || (b.n - a.n); });
       var font = items.length ? items[0].tall : 14;
-      var spots = placeNames(items, {w: VIEW_W, h: VIEW_H}, font, fixed);
+      var view0 = {w: VIEW_W, h: VIEW_H};
+      var spots = placeNames(items, view0, font, fixed);
+      // Followed stops in a pile that found no clean place for their names:
+      // the whole pile is listed in one block beside it, each stop by its
+      // number ("4 Ivydale"), with one leader to the pile, so every number on
+      // the map can be matched to a name. The block is placed before the
+      // other names, which then fit round it.
+      var lost = [];
+      items.forEach(function (it, i) { if (!spots[i] && it.always && nums[it.d.id]) lost.push(it); });
+      if (lost.length) {
+        var cx = 0, cy = 0;
+        lost.forEach(function (it) { cx += it.x / lost.length; cy += it.y / lost.length; });
+        var reach = 0;
+        lost.forEach(function (it) { reach = Math.max(reach, Math.hypot(it.x - cx, it.y - cy)); });
+        var members = items.filter(function (it) {
+          return it.always && nums[it.d.id] && Math.hypot(it.x - cx, it.y - cy) <= reach + font * 1.5;
+        });
+        members.sort(function (a, b) { return parseInt(nums[a.d.id], 10) - parseInt(nums[b.d.id], 10); });
+        var host = members[0];
+        var kk = host.m.a || 1;
+        var text = d3.select(host.el).append('text').attr('class', 'map-label map-cluster is-named')
+          .style('display', 'inline');
+        members.forEach(function (it) {
+          text.append('tspan').attr('x', 0).attr('class', 'map-label-num').text(nums[it.d.id] + ' ');
+          text.append('tspan').attr('class', 'map-cluster-name').text(it.d.name);
+        });
+        var colW = (text.node().getBBox().width || 0) * kk;   // the widest row
+        var gapW = font * 1.2, lh = font * 1.15;
+        // A long list stands in as few columns as keep it inside the map.
+        var cols = 1;
+        while (cols < members.length &&
+               (Math.ceil(members.length / cols) * lh > VIEW_H * 0.8 ||
+                cols * colW + (cols - 1) * gapW > VIEW_W * 0.85)) {
+          cols++;
+          if (cols * colW + (cols - 1) * gapW > VIEW_W * 0.85) break;
+        }
+        var rowsN = Math.ceil(members.length / cols);
+        text.selectAll('tspan.map-label-num').each(function (_d, r) {
+          d3.select(this).attr('data-col', Math.floor(r / rowsN))
+            .attr('dy', r % rowsN ? lh / kk : (r ? -(rowsN - 1) * lh / kk : 0));
+        });
+        var rad = 0;
+        members.forEach(function (it) { rad = Math.max(rad, Math.hypot(it.x - cx, it.y - cy) + it.r); });
+        var block = {x: cx, y: cy, r: rad + 2, n: 1e9, w: colW * cols + gapW * (cols - 1) + 3,
+                     always: true, rows: rowsN};
+        text.style('display', null);
+        var others = items.filter(function (it) { return members.indexOf(it) < 0; });
+        members.forEach(function (it) {
+          var plain = it.label.querySelector('tspan.map-label-num');
+          if (plain) it.label.removeChild(plain);
+        });
+        var again = placeNames([block].concat(others), view0, font, fixed);
+        var at0 = again[0];
+        if (at0) {
+          // The rows line up on their left edge, wherever the block stands.
+          var left = at0.x - (at0.anchor === 'middle' ? block.w / 2 : at0.anchor === 'end' ? block.w : 0);
+          text.attr('x', (left - host.x) / kk).attr('y', (at0.y - host.y) / kk).attr('dy', null)
+            .attr('text-anchor', null);
+          text.selectAll('tspan.map-label-num').attr('x', function () {
+            return (left + (+this.getAttribute('data-col')) * (colW + gapW) - host.x) / kk;
+          });
+          if (at0.leader) {
+            d3.select(host.el).insert('path', 'text.map-label').attr('class', 'map-leader map-cluster-leader')
+              .attr('d', 'M' + (at0.leader.x1 - host.x) / kk + ' ' + (at0.leader.y1 - host.y) / kk
+                     + 'L' + (at0.leader.x2 - host.x) / kk + ' ' + (at0.leader.y2 - host.y) / kk);
+          }
+          members.forEach(function (it) {
+            numbers.selectAll('g').filter(function (n) { return n && n.id === it.d.id; })
+              .select('text').style('display', 'none');
+          });
+          items = others;
+          spots = again.slice(1);
+        } else {
+          text.remove();   // nothing is drawn badly: the numbers stay on the pins
+        }
+      }
       items.forEach(function (it, i) {
         var at = spots[i];
         if (!at) {

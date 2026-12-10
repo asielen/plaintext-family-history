@@ -198,16 +198,16 @@ class PeopleIndexTests(_Indexes):
         self.assertIn(f'persons/{EDITH}.html', page)
         self.assertNotIn(f'persons/{MARGARET}.html', page)
         # The box, sort and results are there for the script, hidden without it.
-        self.assertIn('data-index-tools hidden', page)
+        self.assertIn('data-index-tools data-reserve data-wake', page)
         self.assertIn('placeholder="Search 3 people by name"', page)
-        self.assertIn('<script src="data/search-data.js"></script>', page)
-        self.assertIn('<script src="vendor/fha-index.js"></script>', page)
+        self.assertIn('<script type="fha/lazy" data-src="data/search-data.js"></script>', page)
+        self.assertIn('<script type="fha/lazy" data-src="vendor/fha-index.js"></script>', page)
 
-    def test_living_people_are_not_listed_said_once_and_never_counted(self):
+    def test_living_people_are_left_out_quietly_and_never_counted(self):
         self.seed_family()
         self.build()
         page = self.text('people.html')
-        self.assertEqual(page.count('Living people are not listed.'), 1)
+        self.assertNotIn('Living people are not listed', page)   # applied quietly (P12)
         for hidden in ('Livesey', 'Unwin', 'Sequester', 'Walter'):
             self.assertNotIn(hidden, page)
         # Bradford is carried by the living grandson and, as a married name, by
@@ -719,7 +719,7 @@ class BrowserHalfTests(_Indexes):
                   ' place: I.pickerOptions(n, n.places, "places", "fairv")}));')
         out = _node(script, self.payload())
         self.assertEqual([o['text'] for o in out['edith']], ['Edith Louise Hartley'])
-        self.assertEqual(out['edith'][0]['detail'], "1872-1950, Thomas Edward Hartley's daughter")
+        self.assertEqual(out['edith'][0]['detail'], "1872 to 1950, Thomas Edward Hartley's daughter")
         self.assertEqual(out['edith'][0]['value'], EDITH)
         self.assertEqual(out['none'], [], 'a living person can never be picked')
         self.assertEqual(out['one'], [], 'one letter suggests nothing')

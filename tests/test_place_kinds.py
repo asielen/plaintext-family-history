@@ -24,6 +24,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -309,7 +310,9 @@ class SiteKindTests(unittest.TestCase):
         out = tmp / 'site'
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             index_mod.build_index(root, {})
-            res = site.run_site(root, out)
+            # The kind pills are part of the filter bar, which a short list leaves out.
+            with unittest.mock.patch.object(site, '_LIST_BAR_FROM', 0):
+                res = site.run_site(root, out)
         assert res['status'] == 'ok', res['messages']
         cls.cemetery_page = (out / 'places' / f'{CEMETERY}.html').read_text(encoding='utf-8')
         cls.fairview_page = (out / 'places' / f'{FAIRVIEW}.html').read_text(encoding='utf-8')

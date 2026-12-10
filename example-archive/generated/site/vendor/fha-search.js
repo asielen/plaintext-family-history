@@ -316,6 +316,17 @@
     return out;
   }
 
+  /* A person's years in the lists' words ("1902 to 1909", "born 1840"),
+   * the same as vendor/fha-index.js's `listYears`, so a suggestion and the
+   * row it leads to read alike. `yx`, where the entry has it, says more
+   * ("1902 to about 1909") and is used as it stands. */
+  function listYears(years) {
+    var y = String(years || '');
+    if (/^b\. /.test(y)) return 'born ' + y.slice(3);
+    if (/^d\. /.test(y)) return 'died ' + y.slice(3);
+    return y.replace('-', ' to ');
+  }
+
   /* The short grey words after a match, so two people of one name can be
    * told apart: a person's years and how they are related (or where they
    * were born), a place's larger places, a record's kind and date, an event's year when
@@ -323,7 +334,8 @@
   function detailOf(entry, kind) {
     var parts = [];
     if (kind === 'people') {
-      if (entry.years) parts.push(entry.years);
+      var years = entry.yx !== undefined ? entry.yx : listYears(entry.years);
+      if (years) parts.push(years);
       if (entry.married) parts.push(entry.married);
       else if (entry.line) parts.push(entry.line);
     } else if (kind === 'places') {

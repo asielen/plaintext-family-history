@@ -163,19 +163,25 @@
              the script binds them, so the list under it never drops when
              the script arrives. The page must then hide it when script is
              off (a <noscript> style in its head, as photo-gallery.html
-             does); without reserve the bar stays hidden until bound -#}
-{%- macro filter_bar(label, search=none, pills=none, sizes=none, size=none, count='', ns='', display=none, reserve=false) -%}
-<div class="fbar" role="group" aria-label="{{ label }}" data-fbar data-index-tools {% if reserve %}inert data-reserve{% else %}hidden{% endif %}
+             does); without reserve the bar stays hidden until bound.
+    wake     with reserve, only the other controls are inert; reaching for the search box (a tap, a click, a Tab)
+             starts the page's lazy scripts at once (vendor/fha-site.js,
+             `data-wake`), so a reader on a slow line does not wait for the
+             page to finish loading before the box works. The box stays
+             writable (a phone opens its keyboard); what is typed before the
+             list is ready is searched once the list binds -#}
+{%- macro filter_bar(label, search=none, pills=none, sizes=none, size=none, count='', ns='', display=none, reserve=false, wake=false) -%}
+<div class="fbar" role="group" aria-label="{{ label }}" data-fbar data-index-tools {% if reserve %}{% if not wake %}inert {% endif %}data-reserve{% if wake %} data-wake{% endif %}{% else %}hidden{% endif %}
   {%- if ns %} data-ns="{{ ns }}"{% endif %}{% if size %} data-page-size="{{ size }}"{% endif %}{% if display %} data-display="{{ display }}"{% endif %}>
   <div class="fbar-main">
-    <div class="fbar-more" id="{{ ns }}fbar-more">
+    <div class="fbar-more" id="{{ ns }}fbar-more"{% if wake %} inert{% endif %}>
       {%- if pills %}{{ pill_filter(pills.key, pills.label, pills.options, pills.all_count, pills.keep or 5) }}{% endif %}
       {%- if caller is defined %}<div class="fbar-ctls">{{ caller() }}</div>{% endif %}
       <button type="button" class="ctl fbar-done" data-fbar-done>Show the list</button>
     </div>
     <div class="fbar-find">
       {%- if search %}<span class="ctl ctl-search">{{ icon('research') }}<label for="{{ ns }}index-q" class="visually-hidden">{{ search.label }}</label><input id="{{ ns }}index-q" type="search" data-index-q placeholder="{{ search.placeholder }}"{% if search.short %} data-short-placeholder="{{ search.short }}"{% endif %} autocomplete="off"></span>{% endif %}
-      <button type="button" class="ctl fbar-toggle" aria-expanded="false" aria-controls="{{ ns }}fbar-more" data-fbar-toggle>{{ icon('filter') }}Filters<span class="fbar-set" data-fbar-set></span></button>
+      <button type="button" class="ctl fbar-toggle" aria-expanded="false" aria-controls="{{ ns }}fbar-more" data-fbar-toggle{% if wake %} inert{% endif %}>{{ icon('filter') }}Filters<span class="fbar-set" data-fbar-set></span></button>
     </div>
   </div>
   <div class="fbar-foot">
@@ -233,7 +239,9 @@
                     wedding")
     drawn           True when `picture` is one of our drawings (a story's
                     stand-in): shown whole on the soft ground, never cropped
-    shape           a photo drawn in its own shape, or none for a card. Its
+    focus           where a cropped `picture` sits (a CSS object-position,
+                    `_crop_focus`), so a story card keeps its faces in view
+    shape          a photo drawn in its own shape, or none for a card. Its
                     'in' says where:
                     'wall'   a gallery tile (`_gallery_tile` in site.py): use
                              tile() below, which wraps the card in the <li>
@@ -256,7 +264,7 @@
                              whose file cannot be read)
                     Either way `focus` is `_crop_focus`'s, so both crop
                     around the faces the same way. -#}
-{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none, pictures=none, spoken=none, text=none, lines=none, drawn=false, shape=none) -%}
+{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none, pictures=none, spoken=none, text=none, lines=none, drawn=false, shape=none, focus=none) -%}
 {%- set marks = (badges or []) + ([{'label': badge, 'icon': badge_icon}] if badge else []) %}
 {%- if shape and shape['in'] == 'strip' %}
 {%- set cap = shape.get('cap') %}
@@ -272,7 +280,7 @@
 <a class="pcard{% if overlay or tile %} is-overlay{% endif %}{% if tile %} is-tile{% if tile.cap_top %} cap-top{% endif %}{% endif %}{% if fit == 'whole' %} is-whole{% endif %}" href="{{ href }}"{% if tile %} aria-label="{{ tile.name }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
   <span class="pcard-pic{% if not pics %} is-charm{% elif pics | length > 1 %} is-mosaic n-{{ pics | length }}{% endif %}{% if drawn %} is-drawn{% endif %}">
     {%- if tile %}<img src="{{ pics[0] }}" alt="" width="{{ tile.size[0] }}" height="{{ tile.size[1] }}"{% if not tile.eager %} loading="lazy"{% endif %}{% if tile.focus %} style="object-position: {{ tile.focus }}"{% endif %}>
-    {%- elif pics %}{% for p in pics %}{% if p is mapping %}<img src="{{ p.src }}" alt="" loading="lazy"{% if p.focus %} style="object-position: {{ p.focus }}"{% endif %}>{% else %}<img src="{{ p }}" alt="" loading="lazy">{% endif %}{% endfor %}
+    {%- elif pics %}{% for p in pics %}{% if p is mapping %}<img src="{{ p.src }}" alt="" loading="lazy"{% if p.focus %} style="object-position: {{ p.focus }}"{% endif %}>{% else %}<img src="{{ p }}" alt="" loading="lazy"{% if focus and pics | length == 1 %} style="object-position: {{ focus }}"{% endif %}>{% endif %}{% endfor %}
     {%- elif charm %}<img class="pcard-charm" src="{{ charm }}" alt="" aria-hidden="true" width="46" height="52" loading="lazy">{% endif %}
     {%- if marks %}<span class="pcard-badges" aria-hidden="true">{% for b in marks %}<span class="pcard-badge{% if b.end %} is-end{% endif %}">{% if b.icon %}{{ icon(b.icon) }}{% endif %}<span class="pcard-badge-words">{{ b.label }}</span></span>{% endfor %}</span>{% endif -%}
   </span>
@@ -363,7 +371,7 @@
   {%- elif p.charm %}
   <span class="prow-face is-charm" aria-hidden="true"><img src="{{ p.charm }}" alt="" width="40" height="40" loading="lazy"></span>
   {%- else %}
-  <span class="prow-face{% if p.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if p.face %}<img src="{{ p.face }}" alt="" width="40" height="40" loading="lazy">{% else %}{{ icon('person') }}{% endif %}</span>
+  <span class="prow-face{% if p.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if p.face %}<img src="{{ p.face }}" alt="" width="40" height="40" loading="lazy"{% if p.focus %} style="object-position: {{ p.focus }}"{% endif %}>{% else %}{{ icon('person') }}{% endif %}</span>
   {%- endif %}
   <span class="prow-main">{% if p.href %}<a href="{{ p.href }}">{{ p.name }}</a>{% else %}<span class="prow-name">{{ p.name }}</span>{% endif %}{% if p.line %}<small>{{ p.line }}</small>{% endif %}</span>
   <span class="prow-years">{{ p.years }}</span>

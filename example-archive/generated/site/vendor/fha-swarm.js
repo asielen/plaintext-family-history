@@ -159,6 +159,19 @@
     return lines;
   }
 
+  /* The smallest a name inside the chart may be drawn on the screen, in
+     CSS pixels: anything smaller is not drawn (the tip, the screen
+     reader's words and the list without script name everyone). */
+  var MIN_LABEL_PX = 12;
+
+  /* The font size, in the drawing's own units, that comes out `px` CSS
+     pixels tall when the 900-wide drawing is shown `shown` pixels wide. */
+  function unitsFor(px, shown) { return px * W / Math.max(1, shown || W); }
+
+  /* Whether a name `width` units long fits across a bubble of radius `r`,
+     with a little room each side. */
+  function fitsBubble(width, r) { return width <= 2 * r - 6; }
+
   function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
 
   /* "3 shared sources, 1 photograph", as the list without script says it. */
@@ -226,17 +239,34 @@
       .attr('class', 'swarm-ring').attr('cx', CX).attr('cy', CY).attr('r', function (d) { return d; });
     var hub = svg.append('g').attr('class', 'swarm-hub').attr('transform', 'translate(' + CX + ',' + CY + ')');
     hub.append('circle').attr('r', HUB);
-    var lines = hubLines(data.name);
+    // Names are drawn at least 12px tall on the screen, whatever width the
+    // chart is shown at; one that would then not fit is left off.
+    var shown = chart.getBoundingClientRect ? chart.getBoundingClientRect().width : W;
+    var least = unitsFor(MIN_LABEL_PX, shown);
     var room = HUB * 2 - 16;
-    lines.forEach(function (line, i) {
-      var t = hub.append('text').attr('y', 4 + (i - (lines.length - 1) / 2) * 14)
-        .attr('font-size', 13).text(line);
-      var wide = t.node().getComputedTextLength ? t.node().getComputedTextLength() : 0;
-      if (wide > room) {
-        var size = Math.max(9, 13 * room / wide);
-        t.attr('font-size', size);
-        if (wide * size / 13 > room) t.attr('textLength', room).attr('lengthAdjust', 'spacingAndGlyphs');
-      }
+    var hubSize = Math.max(13, least);
+    // The whole name as it wraps, then a word a line, then the first and
+    // last names, then the first name alone: the first that fits at 12px.
+    var words = String(data.name || '').split(/\s+/).filter(Boolean);
+    var tries = [hubLines(data.name)];
+    if (words.length > 1 && words.length <= 3) tries.push(words);
+    if (words.length > 2) tries.push([words[0], words[words.length - 1]]);
+    if (words.length > 1) tries.push([words[0]]);
+    tries.some(function (lines) {
+      var hubTexts = lines.map(function (line, i) {
+        return hub.append('text').attr('y', (0.35 + (i - (lines.length - 1) / 2) * 1.1) * hubSize + 'px')
+          .attr('font-size', hubSize).text(line);
+      });
+      var widest = hubTexts.reduce(function (m, t) {
+        return Math.max(m, t.node().getComputedTextLength ? t.node().getComputedTextLength() : 0);
+      }, 0);
+      if (widest <= room && lines.length * hubSize * 1.1 <= room) return true;
+      var fit = Math.min(hubSize * room / Math.max(widest, 1), room / (lines.length * 1.1));
+      if (fit < least) { hubTexts.forEach(function (t) { t.remove(); }); return false; }
+      hubTexts.forEach(function (t, i) {
+        t.attr('font-size', fit).attr('y', (0.35 + (i - (lines.length - 1) / 2) * 1.1) * fit + 'px');
+      });
+      return true;
     });
 
     var node = svg.append('g').selectAll('g').data(people).join('g')
@@ -245,8 +275,14 @@
       .attr('role', function (d) { return bubbleAttrs(d).role; })
       .attr('aria-label', ariaLabel);
     node.append('circle').attr('r', function (d) { return d.r; });
-    node.filter(function (d) { return d.r >= 18; }).append('text').attr('dy', '0.35em')
-      .text(function (d) { return d.n.split(' ')[0]; });
+    var labelSize = Math.max(11, least);
+    node.filter(function (d) { return 2 * d.r - 6 >= labelSize * 2; }).append('text').attr('dy', '0.35em')
+      .attr('font-size', labelSize)
+      .text(function (d) { return d.n.split(' ')[0]; })
+      .each(function (d) {
+        var wide = this.getComputedTextLength ? this.getComputedTextLength() : 0;
+        if (!fitsBubble(wide, d.r)) this.remove();
+      });
 
     function show(ev, d) {
       var lines = tipLines(d);
@@ -294,7 +330,8 @@
 
   var api = { GROUPS: GROUPS, FLOOR: FLOOR, RINGS: RINGS, W: W, H: H, HUB: HUB,
               sized: sized, simulation: simulation, layout: layout, extent: extent, hubLines: hubLines,
-              countsText: countsText,
+              countsText: countsText, unitsFor: unitsFor, fitsBubble: fitsBubble,
+              MIN_LABEL_PX: MIN_LABEL_PX,
               relText: relText, ariaLabel: ariaLabel, tipLines: tipLines,
               bubbleAttrs: bubbleAttrs, target: target };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
