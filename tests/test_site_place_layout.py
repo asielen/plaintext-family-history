@@ -154,13 +154,18 @@ class SharedFairviewTests(unittest.TestCase):
         self.assertIn('depot clock', _section(self.page, 'history'))
 
     def test_who_was_here_draws_the_same_years_as_the_persons_own_page(self):
-        strip = re.search(r'<ol class="lived-strip".*?</ol>', self.thomas, re.S).group(0)
-        at_fairview = [_text(y) for y, place in re.findall(
-            r'<span class="lived-years">(.*?)</span> <span class="lived-place">(.*?)</span>',
-            strip, re.S) if _text(place) == 'Fairview']
+        # The places down his timeline's edge: "In Fairview<br>1871 to 80".
+        at_fairview = [_text(y) for place, y in re.findall(
+            r'<p class="tl-place[^"]*"><span><span class="visually-hidden">In </span>(.*?)<br>'
+            r'<span class="tl-place-years">(.*?)</span>', self.thomas, re.S)
+            if _text(place) == 'Fairview']
         self.assertTrue(at_fairview)
+        # His page draws one stay, 1871 to 85 (the 1883 hunting trip is
+        # inside it); the place page marks his records here, "1871 to 80,
+        # 1885", the hunt elsewhere between. Both run from 1871 to 1885.
+        self.assertEqual(at_fairview, ['1871 to 85'])
         row = _row_of(self.page, 'Thomas Edward Hartley')
-        self.assertTrue(row.startswith('Thomas Edward Hartley ' + ', '.join(at_fairview)), row)
+        self.assertTrue(row.startswith('Thomas Edward Hartley 1871 to 80, 1885'), row)
 
     def test_a_bar_for_a_span_and_a_dot_for_one_record(self):
         who = _section(self.page, 'who-was-here')
@@ -209,13 +214,17 @@ class SharedFairviewTests(unittest.TestCase):
 
     def test_the_source_count_is_the_list_it_links_to(self):
         count = int(re.match(r'(\d+) record', _text(_facts(self.page)['Sources'])).group(1))
-        listed = len(re.findall(r'<li id="fn-\d+"><a ', _section(self.page, 'records')))
+        listed = len(re.findall(r'<li class="rrow" id="fn-\d+">', _section(self.page, 'records')))
         self.assertEqual(count, listed)
 
     def test_the_wedding_is_one_line_on_the_timeline(self):
+        # The event and its record are one line, in the person page's words
+        # ("A married B", plan W2), linking to the event's page.
         timeline = _section(self.page, 'timeline')
-        self.assertIn('Hartley-Cole wedding', timeline)
-        self.assertNotIn('Thomas Hartley married Margaret A. Cole', timeline)
+        lines = [li for li in re.findall(r'<li[^>]*>.*?</li>', timeline, re.S)
+                 if 'married' in _text(li) and 'Margaret A. Cole' in li]
+        self.assertEqual(len(lines), 1)
+        self.assertIn('href="../events/', lines[0])
 
     def test_the_towns_old_name_waits_behind_the_switch(self):
         timeline = _section(self.page, 'timeline')
@@ -229,7 +238,7 @@ class SharedFairviewTests(unittest.TestCase):
     def test_citations_are_numbered_in_page_order(self):
         first = re.search(r'<sup class="fn-ref"><a href="[^"]*"[^>]*>(\d+)<', self.page).group(1)
         self.assertEqual(first, '1')
-        self.assertIn('<li id="fn-1">', _section(self.page, 'records'))
+        self.assertIn('id="fn-1"', _section(self.page, 'records'))
 
     def test_the_menu_lists_only_sections_on_the_page(self):
         menu = re.search(r'<nav class="page-menu".*?</nav>', self.page, re.S).group(0)
@@ -392,7 +401,7 @@ class ReviewRoundTests(unittest.TestCase):
     def test_the_source_count_leaves_out_the_restricted_line(self):
         records = _section(self.page, 'records')
         self.assertIn('Restricted - not included', records)    # the withheld obituary
-        real = len(re.findall(r'<li id="fn-\d+"><a ', records))
+        real = len(re.findall(r'<li class="rrow" id="fn-\d+">', records))
         count = int(re.match(r'(\d+) record', _text(_facts(self.page)['Sources'])).group(1))
         self.assertEqual(count, real)
 
@@ -483,10 +492,11 @@ class TimelineLineTests(unittest.TestCase):
         return next(li for li in re.findall(r'<li[^>]*>.*?</li>', timeline, re.S) if words in li)
 
     def test_no_spaced_hyphen_stands_in_for_punctuation(self):
-        self.assertTrue(_text(self._line('Hartley household residing')).startswith(
-            'June 1880: Hartley household residing'))
-        self.assertTrue(_text(self._line('Called Fairview')).startswith(
-            'Place history 1858 to 1861: Called'))
+        # The date stands alone in its own column (plan W2), with no
+        # punctuation joining it to the line.
+        self.assertRegex(_text(self._line('living here')),
+                         r'^June 1880 Thomas Edward Hartley ?, Margaret A\. Cole')
+        self.assertRegex(_text(self._line('Called Fairview')), r'^1858 to 1861 Place history Called')
         template = PLACE_TEMPLATE.read_text(encoding='utf-8')
         self.assertNotIn('{% if e.date %} - {% endif %}', template)
         self.assertNotIn('}} - {{ e.html }}', template)
@@ -501,11 +511,12 @@ class TimelineLineTests(unittest.TestCase):
         self.assertEqual(first_seen[0], 1)
 
     def test_an_events_line_keeps_its_records_low_confidence(self):
-        self.assertIn('low confidence', self._line('Hartley-Cole wedding'))
+        self.assertIn('low confidence', self._line('married Margaret A. Cole'))
 
     def test_an_events_line_cites_a_withheld_member_record_as_restricted(self):
         records = _section(self.page, 'records')
-        restricted = re.search(r'<li id="fn-(\d+)"><span class="redacted">', records).group(1)
+        restricted = re.search(r'<li class="rrow is-withheld" id="fn-(\d+)">.*?<span class="redacted">',
+                               records, re.S).group(1)
         self.assertIn(f'href="#fn-{restricted}"', self._line('Funeral of James Robert Bradford'))
 
 

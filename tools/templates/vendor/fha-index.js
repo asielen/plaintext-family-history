@@ -24,9 +24,8 @@
  *   sources  - sources.html: every record, from data/sources-data.js, in
  *              the filter bar's reference form: kind pills, person and
  *              place pickers, decade and order drop-downs, search, pages.
- *   places   - places.html: places as a tree, with a box that finds one.
- *   any other word (events, surname, a person's records): a list already
- *              in the page, run from its rows' data-f-* / data-s-* /
+ *   any other word (places, events, surname, a person's records): a list
+ *              already in the page, run from its rows' data-f-* / data-s-* /
  *              data-text (domPage). A page with its own data file adds
  *              its word to FhaIndex.pages (docs/DESIGN.md, "Building a
  *              list").
@@ -300,42 +299,6 @@
     return null;
   }
 
-  /* Which places of the tree to show for the words typed. `nodes` are
-   * {name, page, parent} in page order (parent another node, or null). A
-   * place whose name holds every word is shown with the larger places
-   * around it opened, and so is everything under it: searching "Breton"
-   * shows Breton County and the towns in it. With no words everything
-   * shows. `places` and `total` count only places with a page, never the
-   * headings that are only words of a place's name. */
-  function placeMatches(nodes, query) {
-    var words = plain(query || '').split(/\s+/).filter(Boolean);
-    var visible = nodes.map(function () { return !words.length; });
-    var open = nodes.map(function () { return false; });
-    var index = new Map();
-    nodes.forEach(function (n, i) { index.set(n, i); });
-    var hit = nodes.map(function (n) {
-      var name = plain(n.name);
-      return words.length > 0 && words.every(function (w) { return name.indexOf(w) >= 0; });
-    });
-    nodes.forEach(function (n, i) {
-      if (!words.length) return;
-      for (var up = n.parent; up; up = up.parent) {
-        if (hit[index.get(up)]) { visible[i] = true; break; }
-      }
-      if (!hit[i]) return;
-      visible[i] = true;
-      for (var anc = n.parent; anc; anc = anc.parent) {
-        var j = index.get(anc);
-        visible[j] = true;
-        open[j] = true;
-      }
-      open[i] = true;
-    });
-    var total = nodes.filter(function (n) { return n.page; }).length;
-    var places = nodes.filter(function (n, i) { return n.page && (words.length ? visible[i] : true); }).length;
-    return { visible: visible, open: open, places: places, total: total, words: words };
-  }
-
   /* What a picker suggests for `query` among `list` (people, places or
    * records from data/search-data.js and data/sources-data.js): the best
    * matches first, at most eight, each with its years or larger place and
@@ -413,7 +376,7 @@
   var api = { parseHash: parseHash, hashOf: hashOf, select: select, plain: plain,
               countText: countText, rangeText: rangeText, groupCounts: groupCounts,
               sourceConfig: sourceConfig, peopleConfig: peopleConfig,
-              pickerOptions: pickerOptions, idOf: idOf, placeMatches: placeMatches,
+              pickerOptions: pickerOptions, idOf: idOf,
               peopleWords: peopleWords, heldKey: heldKey, facets: facets,
               scoped: scoped, unscoped: unscoped, readAddress: readAddress,
               localOptions: localOptions, chosenKeys: chosenKeys,
@@ -621,6 +584,7 @@
     var display = (cfg.display || []).concat(attr('data-display').split(/\s+/).filter(Boolean));
     if (!cfg.noun) cfg.noun = [attr('data-noun-one') || 'entry', attr('data-noun') || 'entries'];
     var timer = null;
+    var printing = false;   // paper holds the whole list, not the page the screen shows
     var at = { page: 1, pages: 1, first: 0, list: [] };
     var emptyEl = root.querySelector('[data-index-empty]');
 
@@ -667,7 +631,9 @@
       var size = sizeOf(state);
       var first = 0;
       var last;
-      if (pagerEl) {
+      if (printing) {
+        last = list.length;
+      } else if (pagerEl) {
         at.pages = Math.max(1, Math.ceil(list.length / size));
         at.page = Math.min(Math.max(1, parseInt(state.page, 10) || 1), at.pages);
         first = (at.page - 1) * size;
@@ -1011,6 +977,14 @@
       if (id) { reveal(id); return; }
       apply();
     });
+    // Paper gets every row the list holds, not the 50 the screen shows, so a
+    // printed period or family never stops short without saying so. A list
+    // of pictures says cfg.printAll false (a gallery): pictures not yet
+    // fetched would print as empty boxes, so paper shows the tiles drawn.
+    if (cfg.printAll !== false) {
+      window.addEventListener('beforeprint', function () { printing = true; apply(); });
+      window.addEventListener('afterprint', function () { printing = false; apply(); });
+    }
     root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; t.removeAttribute('inert'); });
     apply();
     var start = addressAnchor();
@@ -1129,18 +1103,41 @@
   }
   api.recordRow = recordRow;
 
+  /* The small drawn person (`icon('person')` in _parts.html), for a row
+   * with no picture. */
+  function personIcon() {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    var attrs = {'class': 'icon icon-person', viewBox: '0 0 20 20', width: '18', height: '18',
+      'aria-hidden': 'true', focusable: 'false', fill: 'none', stroke: 'currentColor',
+      'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round'};
+    Object.keys(attrs).forEach(function (k) { svg.setAttribute(k, attrs[k]); });
+    var path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17');
+    svg.appendChild(path);
+    return svg;
+  }
+
   /* A person row (`person_row` in _parts.html): `p` has href, name, years,
-   * line, face and drawn. */
+   * line, face and drawn, or `charm` (a drawn charm's address) for a place,
+   * an event or the like in a mixed list. With no href the name is plain
+   * words (someone the tree has no page for); with no face the drawn person
+   * stands in. */
   function personRow(p) {
     var li = el('li', 'prow');
-    var face = el('span', 'prow-face' + (p.drawn ? ' is-drawn' : ''));
+    var face = el('span', 'prow-face' + (p.charm ? ' is-charm' : p.drawn ? ' is-drawn' : ''));
     face.setAttribute('aria-hidden', 'true');
-    if (p.face) face.appendChild(picture(null, p.face, 40, 40));
+    if (p.charm || p.face) face.appendChild(picture(null, p.charm || p.face, 40, 40));
+    else face.appendChild(personIcon());
     li.appendChild(face);
     var main = el('span', 'prow-main');
-    var a = el('a', null, p.name);
-    a.href = p.href;
-    main.appendChild(a);
+    if (p.href) {
+      var a = el('a', null, p.name);
+      a.href = p.href;
+      main.appendChild(a);
+    } else {
+      main.appendChild(el('span', 'prow-name', p.name));
+    }
     if (p.line) main.appendChild(el('small', null, p.line));
     li.appendChild(main);
     li.appendChild(el('span', 'prow-years', p.years || ''));
@@ -1172,39 +1169,270 @@
     return view;
   }
 
-  /* A row of the People page's results: years, the name as the family knew
-   * her ("Edith Louise (Hartley) Bradford"), and how she is related. */
-  function peopleIndexRow(row) {
-    var li = el('li', 'index-row');
-    li.appendChild(el('span', 'index-year', row.years || ''));
-    var main = el('span', 'index-main');
-    var a = el('a', null, row.full || row.name);
-    a.href = row.href;
-    main.appendChild(a);
-    var line = row.married || row.line;
-    if (line) main.appendChild(el('span', 'index-line', line));
-    li.appendChild(main);
-    return li;
+  /* An entry of data/search-data.js as the dict a person row draws: the
+   * name as the family knew her ("Edith Louise (Hartley) Bradford"), how
+   * she is related (or the married name a search found her by), her years as
+   * exact as known (`yx`, else `years` in the row's words) and her small
+   * round face: the portrait `f`, else one of the drawn pictures `faces[x]`.
+   * `prefix` is the way from the page to the site's root ('' on a page at
+   * the root); an address that is already absolute is left as it is. */
+  function listYears(years) {
+    var y = String(years || '');
+    if (/^b\. /.test(y)) return 'born ' + y.slice(3);
+    if (/^d\. /.test(y)) return 'died ' + y.slice(3);
+    return y.replace('-', ' to ');
   }
+  function fromRoot(path, prefix) {
+    if (!path) return '';
+    return /^(\/|[a-z][a-z0-9+.-]*:)/i.test(path) ? path : (prefix ? prefix + '/' : '') + path;
+  }
+  function entryPerson(e, names, prefix) {
+    var drawn = e.f === undefined;
+    var face = drawn ? ((names && names.faces && e.x !== undefined && names.faces[e.x]) || '')
+      : (e.f === 1 ? 'media/faces-row/' + idOf(e.href) + '.jpg' : e.f);
+    return { href: fromRoot(e.href, prefix), name: e.full || e.name,
+             years: e.yx !== undefined ? e.yx : listYears(e.years),
+             line: e.married || e.line || '', face: fromRoot(face, prefix), drawn: drawn };
+  }
+  api.entryPerson = entryPerson;
+  api.listYears = listYears;
 
+  /* The people of one family name (or of none: the entries with no `s`),
+   * in birth order, as the page builds them. */
+  function peopleOf(names, slug) {
+    var out = names.people.filter(function (e) { return (e.s || '_none') === slug; });
+    out.sort(function (a, b) {
+      return bornOf(a) - bornOf(b) || compare(a.name, b.name) || (a.href < b.href ? -1 : 1);
+    });
+    return out;
+  }
+  api.peopleOf = peopleOf;
+
+  /* The People page: a search box, then each family name as a row that
+   * opens in place. The page holds the names, the largest one's first rows
+   * and the people with no family name; the rest come from the search file
+   * as a row is opened. Which are open is kept in the address
+   * ("#open=hartley,cole"; none given means the largest only). */
   function peoplePage(root) {
     var names = window.FHA_SEARCH;
     var browse = root.querySelector('[data-index-browse]');
     var results = root.querySelector('[data-index-results]');
+    var sortBox = root.querySelector('[data-people-sort]');
     if (!names) return;
     var cfg = peopleConfig(names);
-    cfg.render = peopleIndexRow;
+    cfg.render = function (row) { return personRow(entryPerson(row, names, '')); };
+    cfg.sortDefault = 'best';
+    var groups = [];
+    var largest = '';
+    var shownNames = 0;
+    var total = names.people.length;
+    var view = null;
+
+    function setOpen(g, open) {
+      g.li.classList.toggle('is-open', open);
+      if (g.toggle) g.toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (g.body) g.body.hidden = !open;
+    }
+
+    /* "Show 50 more" under a row's people, when the search file holds more
+     * than are drawn. */
+    function addRest(g) {
+      var list = peopleOf(names, g.slug);
+      if (g.rest) { g.rest.remove(); g.rest = null; }
+      if (list.length <= g.shown) return;
+      g.rest = el('p', 'sgroup-rest');
+      var more = el('button', 'ctl', 'Show ' + number(Math.min(PAGE_SIZE, list.length - g.shown)) + ' more');
+      more.type = 'button';
+      more.addEventListener('click', function () {
+        var was = g.shown;
+        fill(g, was + PAGE_SIZE);
+        var link = g.ul.children[was] && g.ul.children[was].querySelector('a');
+        if (link) link.focus({ preventScroll: true });
+      });
+      g.rest.appendChild(more);
+      g.body.appendChild(g.rest);
+    }
+
+    /* A row's people from the search file, `n` of them. */
+    function fill(g, n) {
+      var list = peopleOf(names, g.slug);
+      if (!g.body) {
+        g.body = el('div', 'sgroup-body');
+        g.body.id = 'sg-' + g.slug;
+        g.ul = el('ul', 'prows');
+        g.body.appendChild(g.ul);
+        g.li.appendChild(g.body);
+        g.toggle.setAttribute('aria-controls', g.body.id);
+      }
+      while (g.ul.firstChild) g.ul.removeChild(g.ul.firstChild);
+      list.slice(0, n).forEach(function (e) { g.ul.appendChild(personRow(entryPerson(e, names, ''))); });
+      g.shown = Math.min(n, list.length);
+      addRest(g);
+    }
+
+    function openSlugs(state) {
+      if (state.open === undefined) return [largest];
+      return state.open === 'none' ? [] : state.open.split(',');
+    }
+
+    function sync(state) {
+      var open = openSlugs(state);
+      groups.forEach(function (g) {
+        var want = open.indexOf(g.slug) >= 0;
+        if (want && !g.body) fill(g, PAGE_SIZE);
+        setOpen(g, want);
+      });
+    }
+
+    function toggled() {
+      var state = view.get();
+      var open = groups.filter(function (g) { return g.li.classList.contains('is-open'); })
+        .map(function (g) { return g.slug; });
+      var same = open.length === 1 && open[0] === largest;
+      if (same) delete state.open; else state.open = open.length ? open.join(',') : 'none';
+      view.set(state, true);
+    }
+
+    root.querySelectorAll('.sgroup').forEach(function (li) {
+      var g = { li: li, slug: li.getAttribute('data-slug'), body: li.querySelector('.sgroup-body'),
+                ul: null, rest: null, shown: 0, toggle: null };
+      g.ul = g.body && g.body.querySelector('.prows');
+      g.shown = g.ul ? g.ul.children.length : 0;
+      if (g.slug !== '_none' && li.classList.contains('is-open')) largest = g.slug;
+      var head = li.querySelector('.sgroup-head');
+      var nameEl = li.querySelector('.sgroup-name');
+      var count = li.querySelector('.sgroup-n');
+      var page = nameEl && nameEl.tagName === 'A' ? nameEl.getAttribute('href') : '';
+      var toggle = el('button', 'sgroup-toggle');
+      toggle.type = 'button';
+      toggle.appendChild(el('span', 'sgroup-chev'));
+      toggle.lastChild.setAttribute('aria-hidden', 'true');
+      toggle.appendChild(el('span', 'sgroup-name', nameEl ? nameEl.textContent : ''));
+      if (count) toggle.appendChild(count);
+      toggle.setAttribute('aria-expanded', li.classList.contains('is-open') ? 'true' : 'false');
+      if (g.body) {
+        g.body.id = 'sg-' + g.slug;
+        toggle.setAttribute('aria-controls', g.body.id);
+      }
+      head.textContent = '';
+      head.appendChild(toggle);
+      if (page) {
+        var about = el('a', 'sgroup-page', 'Name page');
+        about.href = page;
+        about.setAttribute('aria-label', 'The ' + toggle.querySelector('.sgroup-name').textContent + ' page');
+        head.appendChild(about);
+      }
+      g.toggle = toggle;
+      // The page's "All 138 on the Hartley page" link gives way to a
+      // button, now that the script has the rest of the people.
+      var rest = g.body && g.body.querySelector('.sgroup-rest');
+      if (rest) rest.remove();
+      toggle.addEventListener('click', function () {
+        var open = !li.classList.contains('is-open');
+        if (open && !g.body) fill(g, PAGE_SIZE);
+        setOpen(g, open);
+        toggled();
+      });
+      if (g.body && g.slug !== '_none') addRest(g);
+      groups.push(g);
+      if (g.slug !== '_none') shownNames += 1;
+    });
+
     cfg.idle = function (state, act) {
       if (!act) return !state.q;
       if (browse) browse.hidden = false;
       if (results) results.hidden = true;
+      if (sortBox) sortBox.hidden = true;
+      var countEl = root.querySelector('[data-index-count]');
+      if (countEl) {
+        countEl.textContent = shownNames ? number(total) + (total === 1 ? ' person' : ' people') +
+          ' in ' + number(shownNames) + (shownNames === 1 ? ' family name' : ' family names')
+          : number(total) + (total === 1 ? ' person' : ' people');
+      }
+      sync(state);
       return true;
     };
     cfg.after = function () {
       if (browse) browse.hidden = true;
       if (results) results.hidden = false;
+      if (sortBox) sortBox.hidden = false;
     };
-    return lister(root, names.people, cfg);
+    cfg.display = ['open'];
+    var made = lister(root, names.people, cfg);
+    view = made.view;
+    // On paper every open name lists all of its people.
+    var kept = null;
+    window.addEventListener('beforeprint', function () {
+      kept = groups.map(function (g) { return g.shown; });
+      groups.forEach(function (g) {
+        if (g.body && g.li.classList.contains('is-open')) fill(g, 1e9);
+      });
+    });
+    window.addEventListener('afterprint', function () {
+      if (!kept) return;
+      groups.forEach(function (g, i) { if (g.body && kept[i]) fill(g, kept[i]); });
+      kept = null;
+    });
+    // The A to Z strip's "No family name" lands on a row that opens.
+    window.addEventListener('hashchange', function () {
+      var m = /^#name-(.+)$/.exec(window.location.hash);
+      if (!m) return;
+      groups.forEach(function (g) {
+        if (g.slug === m[1] || (m[1] === 'none' && g.slug === '_none')) {
+          if (!g.li.classList.contains('is-open')) { g.toggle.click(); }
+        }
+      });
+    });
+    // The no-script page shows the people of no family name; with script
+    // they open like the others, closed to start.
+    sync(view.get());
+    return made;
+  }
+
+  /* People by when they were born: everyone the search file gives a birth
+   * year, a period (the bar across the top) at a time, searched and sorted
+   * in the browser. The bar's links, which go to a complete list for a
+   * reader with no script, become buttons. */
+  function timePage(root) {
+    var names = window.FHA_SEARCH;
+    if (!names) return;
+    var years = parseInt(root.getAttribute('data-years'), 10) || 50;
+    root.querySelectorAll('.period-bar a[data-value]').forEach(function (a) {
+      var b = el('button', a.className);
+      b.type = 'button';
+      Array.prototype.forEach.call(a.attributes, function (at) {
+        if (at.name !== 'href' && at.name !== 'class') b.setAttribute(at.name, at.value);
+      });
+      while (a.firstChild) b.appendChild(a.firstChild);
+      b.setAttribute('aria-pressed', 'false');
+      a.parentNode.replaceChild(b, a);
+    });
+    var rows = names.people.filter(function (e) { return /^\d+$/.test(String(e.born || '')); });
+    function start(row) { return String(Math.floor(parseInt(row.born, 10) / years) * years); }
+    var view = null;
+    var cfg = {
+      filters: { when: function (row, v) { return start(row) === v; } },
+      facet: { when: start },
+      query: function (list, q) {
+        var api = searchApi();
+        return api ? api.search({ fold: names.fold, people: list }, q).people : [];
+      },
+      sorts: {
+        old: function (a, b) { return bornOf(a) - bornOf(b) || compare(a.name, b.name); },
+        'new': function (a, b) { return bornOf(b) - bornOf(a) || compare(a.name, b.name); },
+        name: function (a, b) { return compare(a.name, b.name) || bornOf(a) - bornOf(b); }
+      },
+      sortDefault: 'old',
+      group: function (sort) {
+        if (view && view.view.get().when) return null;
+        if (sort === 'name') return null;
+        return function (row) { var s = parseInt(start(row), 10); return s + ' to ' + (s + years - 1); };
+      },
+      render: function (row) { return personRow(entryPerson(row, names, '')); },
+      noun: ['person', 'people']
+    };
+    view = lister(root, rows, cfg);
+    return view;
   }
 
   /* A list already on the page (events, a surname's people, a person's
@@ -1221,7 +1449,17 @@
    *   the search field    every word typed in the row's data-text, else
    *                       its text
    * The first sort option is the order with none chosen, unless the root
-   * says data-sort-default. */
+   * says data-sort-default.
+   * A root with data-grouped keeps its rows under group headings (the
+   * Places list's "USA › Kansas", the Photos page's "Albums"): each row's data-group is its heading and
+   * data-group-order the heading's place in the list. The first sort keeps
+   * the headings, sorting inside each group; any other sort ("Most
+   * people") ranks every row as one list without headings. The headings
+   * the page was built with (li.index-group, for a reader with no script)
+   * are dropped and drawn again with the counts of what shows; words typed
+   * in the search field list the matches without headings, in the first
+   * sort's order over the whole list (A to Z), so they read in an order
+   * the reader can see. */
   function domPage(root) {
     var listEl = root.querySelector('[data-index-list]');
     if (!listEl) return null;
@@ -1231,12 +1469,13 @@
       if (v === null && li.firstElementChild) v = li.firstElementChild.getAttribute(name);
       return v;
     }
-    // A group heading the page built for a reader with no script
-    // (li.index-group) is not a row: the lister draws its own headings.
+    var grouped = root.hasAttribute('data-grouped');
     var rows = Array.prototype.slice.call(listEl.children).filter(function (li) {
-      return !(li.classList && li.classList.contains('index-group'));
+      return !li.classList.contains('index-group');
     }).map(function (li, i) {
-      return { el: li, order: i, text: plain(own(li, 'data-text') || li.textContent) };
+      return { el: li, order: i, text: plain(own(li, 'data-text') || li.textContent),
+               group: grouped ? own(li, 'data-group') || '' : '',
+               gorder: grouped ? parseFloat(own(li, 'data-group-order')) || 0 : 0 };
     });
     function word(row, key) { return own(row.el, 'data-f-' + key) || ''; }
     var filters = {};
@@ -1256,13 +1495,24 @@
       filters[key] = function (row, v) { return word(row, key).split(/\s+/).indexOf(v) >= 0; };
     });
     var sorts = {};
+    var flat = {};
     function bySort(key, field, desc) {
-      sorts[key] = function (x, y) {
+      flat[key] = function (x, y) {
         var a1 = parseFloat(own(x.el, 'data-s-' + field));
         var b1 = parseFloat(own(y.el, 'data-s-' + field));
         if (isNaN(a1)) a1 = desc ? -Infinity : Infinity;
         if (isNaN(b1)) b1 = desc ? -Infinity : Infinity;
         return (desc ? b1 - a1 : a1 - b1) || x.order - y.order;
+      };
+      sorts[key] = function (x, y) {
+        var a1 = parseFloat(own(x.el, 'data-s-' + field));
+        var b1 = parseFloat(own(y.el, 'data-s-' + field));
+        if (isNaN(a1)) a1 = desc ? -Infinity : Infinity;
+        if (isNaN(b1)) b1 = desc ? -Infinity : Infinity;
+        // Only the first order keeps the headings; "Most people" ranks
+        // every row, so the busiest places come first wherever they are.
+        var held = key === sortDefault ? (x.gorder - y.gorder) : 0;
+        return held || (desc ? b1 - a1 : a1 - b1) || x.order - y.order;
       };
     }
     var sortDefault = root.getAttribute('data-sort-default') || '';
@@ -1278,20 +1528,20 @@
         if (!sortDefault && i === 0) sortDefault = o.value;
       });
     }
-    // Group headings: under the sorts the root names (data-group-sorts,
-    // "kind"), each row under its data-group words ("Albums").
-    var groupSorts = (root.getAttribute('data-group-sorts') || '').split(/\s+/).filter(Boolean);
     var view = lister(root, rows, {
       filters: filters, facet: facet, sorts: sorts, sortDefault: sortDefault,
-      group: groupSorts.length ? function (sort) {
-        if (groupSorts.indexOf(sort) < 0) return null;
-        return function (row) { return own(row.el, 'data-group') || ''; };
+      group: grouped ? function (key) {
+        return key === sortDefault ? function (row) { return row.group; } : null;
       } : null,
       query: function (list, q) {
         var words = plain(q).split(/\s+/).filter(Boolean);
-        return list.filter(function (row) {
+        var found = list.filter(function (row) {
           return words.every(function (w) { return row.text.indexOf(w) >= 0; });
         });
+        // A grouped list drops its headings while searching, so the matches
+        // follow the first sort over the whole list, not the hidden groups.
+        if (grouped && flat[sortDefault]) found.sort(flat[sortDefault]);
+        return found;
       },
       anchor: function (row, id) {
         return row.el.id === id || !!row.el.querySelector('[id="' + id.replace(/["\\]/g, '') + '"]');
@@ -1303,96 +1553,11 @@
     return view;
   }
 
-  /* The places tree: the box shows the places whose name holds the words,
-   * with the larger places around them opened; the sort puts the places
-   * with the most people first at every level. */
-  function placesPage(root) {
-    var tree = root.querySelector('[data-place-tree]');
-    var qEl = root.querySelector('[data-index-q]');
-    var countEl = root.querySelector('[data-index-count]');
-    if (!tree) return;
-    var items = Array.prototype.slice.call(tree.querySelectorAll('li[data-name]'));
-    var nodes = items.map(function (li) {
-      return { el: li, name: li.getAttribute('data-name'), page: li.hasAttribute('data-page') };
-    });
-    nodes.forEach(function (n) {
-      var up = n.el.parentElement && n.el.parentElement.closest('li[data-name]');
-      n.parent = up ? nodes[items.indexOf(up)] : null;
-    });
-    var original = new Map();
-    // The tree's own list too, so the sort reorders the countries as well
-    // as the places inside them.
-    [tree].concat(Array.prototype.slice.call(tree.querySelectorAll('ul'))).forEach(function (ul) {
-      original.set(ul, Array.prototype.slice.call(ul.children));
-    });
-
-    function apply() {
-      var state = addressState();
-      var seen = placeMatches(nodes, state.q);
-      nodes.forEach(function (n, i) {
-        n.el.hidden = !seen.visible[i];
-        if (seen.open[i]) {
-          var details = n.el.querySelector(':scope > details');
-          if (details) details.open = true;
-        }
-      });
-      var words = seen.words;
-      var shown = seen.places;
-      var total = seen.total;
-      original.forEach(function (children, ul) {
-        var order = children.slice();
-        if (state.sort === 'people') {
-          order.sort(function (a, b) {
-            return (parseInt(b.getAttribute('data-people'), 10) || 0) -
-                   (parseInt(a.getAttribute('data-people'), 10) || 0);
-          });
-        }
-        order.forEach(function (li) { ul.appendChild(li); });
-      });
-      if (countEl) {
-        countEl.textContent = words.length
-          ? (shown ? countText(shown, shown, ['place matches', 'places match'])
-                   : 'No place matches. Try fewer letters.')
-          : countText(total, total, ['place', 'places']);
-      }
-      if (qEl && document.activeElement !== qEl) qEl.value = state.q || '';
-      root.querySelectorAll('[data-sort]').forEach(function (a) {
-        var on = (state.sort || 'name') === a.getAttribute('data-sort');
-        if (on) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
-      });
-    }
-
-    root.querySelectorAll('[data-sort]').forEach(function (a) {
-      a.addEventListener('click', function (ev) {
-        ev.preventDefault();
-        var next = addressState();
-        next.sort = a.getAttribute('data-sort') === 'name' ? '' : a.getAttribute('data-sort');
-        setState(next);
-      });
-    });
-    var timer = null;
-    if (qEl) {
-      qEl.addEventListener('input', function () {
-        clearTimeout(timer);
-        timer = setTimeout(function () {
-          var next = addressState();
-          next.q = qEl.value.trim();
-          setState(next, true);
-          apply();
-        }, 120);
-      });
-      if (qEl.form) qEl.form.addEventListener('submit', function (ev) { ev.preventDefault(); });
-    }
-    window.addEventListener('hashchange', apply);
-    root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; t.removeAttribute('inert'); });
-    apply();
-  }
-
   /* What runs each list root (`.index-page[data-index=kind]`): a page with
    * a list from its own data file adds its kind here, in a script loaded
    * after this one (FhaIndex.pages.photos = function (root) {...}); any
    * other kind is a list already in the page (domPage). */
-  var pages = { sources: sourcesPage, people: peoplePage, places: placesPage };
+  var pages = { sources: sourcesPage, people: peoplePage, time: timePage };
   api.pages = pages;
   api.domPage = domPage;
 

@@ -3,8 +3,8 @@
 What a relative sees: the People page opens with a small framed charm in the
 margin beside its title, a census page with a census tag, and Thomas Edward
 Hartley's timeline with a star beside his birth and two rings beside his
-wedding; his Key facts show the same star beside "Born". The home page has a
-curtain over its welcome. The symbols are decoration: the page still says
+wedding; his Key facts show the same star beside "Born". The home page has
+no drawing over its title. The symbols are decoration: the page still says
 what it is in words, a screen reader skips them, a title wraps exactly as it
 would without them, a phone gets none and paper gets none. Only the drawings
 a build's pages show are copied into the site (docs/DESIGN.md, "Symbols";
@@ -39,7 +39,7 @@ RULES = ('beads', 'contour', 'lights', 'moons', 'stitch')
 # An <img> that a screen reader skips (empty alt text and aria-hidden), with
 # the width and height that save its room before the file loads.
 DECORATION = (r'<img class="{cls}" src="([^"]+)" width="(\d+)" height="(\d+)" '
-              r'alt="" aria-hidden="true">')
+              r'alt="" aria-hidden="true"(?: loading="lazy")?>')
 # A page's charm, or a source's record tag.
 PAGE_SYMBOL = r'page-symbol(?: record-tag)?'
 
@@ -132,14 +132,15 @@ class ShippedFilesTests(unittest.TestCase):
             self.assertTrue((SYMBOLS / f'{stem}.svg').is_file(), stem)
 
     def test_every_page_symbol_has_a_kind_of_page(self):
-        # The home page's drawing is its curtain; a photo's page has the
-        # photo beside its title. Both charms ship for later use.
+        # The home page opens with its banner photo and title, nothing hung
+        # over them; a photo's page has the photo beside its title. Both
+        # charms, and the curtain the home page once had, ship for later use.
         self.assertEqual({v for v in site._PAGE_SYMBOLS.values()},
                          {f'page-{k}' for k in PAGE_KINDS if k not in ('home', 'photo')})
 
     def test_which_pages_have_no_charm(self):
         # A person's own page: beside a portrait the framed figure reads as a
-        # missing photo. The home page has its curtain; a photo page its
+        # missing photo. The home page has its banner photo; a photo page its
         # photo; dates.html is a note on how dates are written.
         for template in ('person.html', 'index.html', 'photo.html', 'dates.html'):
             self.assertNotIn(template, site._PAGE_SYMBOLS)
@@ -298,13 +299,15 @@ class SitePageTests(_Base):
         self._run()
         timeline = self._timeline_part(self._read(f'persons/{self.PID}.html'))
         born = re.search(r'<li class="tl-marked">' + DECORATION.format(cls='tl-mark')
-                         + r'<span class="date-words" title="1840~">about 1840</span> - Thomas born',
+                         + r'<span class="tl-date"><span class="date-words" title="1840~">about 1840'
+                         r'</span></span><span class="tl-what">Born',
                          timeline)
         self.assertIsNotNone(born, timeline)
         self.assertEqual(born.group(1), '../assets/symbols/mark-born.svg')
         self.assertEqual(_symbol_size(timeline, 'tl-mark'), [(15, 15)])
         # A relationship has no mark and keeps its plain bullet.
-        self.assertIn('<li>1880 - Thomas is a son', timeline)
+        self.assertIn('<li><span class="tl-date">1880</span><span class="tl-what">Thomas is a son',
+                      timeline)
         self.assertEqual(len(_symbol_src(timeline, 'tl-mark')), 1)
 
     def test_a_residence_line_keeps_its_bullet(self):
@@ -315,7 +318,9 @@ class SitePageTests(_Base):
                          date_edtf='1885', place_text='Fairview', persons=(self.PID,))
         self._run()
         timeline = self._timeline_part(self._read(f'persons/{self.PID}.html'))
-        self.assertIn('<li>1885 - Thomas lived in Fairview', timeline)
+        # Said short, verb first, without his name (plan A).
+        self.assertIn('<li><span class="tl-date">1885</span><span class="tl-what">Living in Fairview',
+                      timeline)
         self.assertNotIn('mark-moved', timeline)
 
     def test_key_facts_show_the_timelines_marks(self):
@@ -337,16 +342,15 @@ class SitePageTests(_Base):
         self.assertIn('{% call key_facts(place.facts) %}', text)
         self.assertNotIn('key_facts(place.facts, symbol)', text)
 
-    def test_the_home_page_has_the_curtain_and_no_charm(self):
+    def test_the_home_page_has_no_drawing_over_its_title(self):
+        # Owner, 9 Dec: the swag over the title looked awkward. Nothing
+        # takes its place, and the build copies no curtain into the site.
         self._seed_life()
         self._run()
         html = self._read('index.html')
-        self.assertEqual(_symbol_src(html, 'home-curtain'), ['assets/symbols/curtain.svg'])
-        self.assertEqual(_symbol_size(html, 'home-curtain'), [(520, 82)])
+        self.assertNotIn('curtain', html)
         self.assertNotIn('page-symbol', html)
-        # It hangs over the welcome column, clear of the featured ancestor.
-        welcome = html.split('<div class="home-welcome">', 1)[1]
-        self.assertLess(welcome.index('home-curtain'), welcome.index('<h1'))
+        self.assertFalse((self.out_dir / 'assets' / 'symbols' / 'curtain.svg').exists())
 
     def test_index_pages_show_what_they_list(self):
         self._seed_life()
@@ -431,15 +435,18 @@ class RolesMarkTests(_Person):
         page = self.page()
         timeline = self._timeline_part(page)
         mark = DECORATION.format(cls='tl-mark')
-        for stem, line in (('mark-joined', '1882 - Member, Fairview Lodge'),
-                           ('mark-worked', '1870 - Worked for the railroad')):
+        for stem, line in (('mark-joined', '<span class="tl-date">1882</span>'
+                                           '<span class="tl-what">Member, Fairview Lodge'),
+                           ('mark-worked', '<span class="tl-date">1870</span>'
+                                           '<span class="tl-what">Worked for the railroad')):
             with self.subTest(stem):
                 found = re.search(r'<li class="tl-marked">' + mark + re.escape(line), timeline)
                 self.assertIsNotNone(found, timeline)
                 self.assertEqual(found.group(1), f'../assets/symbols/{stem}.svg')
                 self.assertIn(f'src="../assets/symbols/{stem}.svg"', _roles_panel(page))
         # A family tie is no role and keeps its bullet.
-        self.assertIn('<li>1860 - Son of the household', timeline)
+        self.assertIn('<li><span class="tl-date">1860</span><span class="tl-what">Son of the household',
+                      timeline)
 
 
 def _print_blocks(css: str) -> list[str]:
@@ -453,7 +460,7 @@ class StylesheetTests(unittest.TestCase):
         from test_site_print import _hidden_selectors
         css = STYLES.read_text(encoding='utf-8')
         hidden = [s for b in _print_blocks(css) for s in _hidden_selectors(b)]
-        for selector in ('.page-symbol', '.tl-mark', '.home-curtain'):
+        for selector in ('.page-symbol', '.tl-mark'):
             self.assertIn(selector, hidden)
         # A handout's Key facts and Roles keep their marks, like the line
         # icons they stand in for.
@@ -472,27 +479,25 @@ class StylesheetTests(unittest.TestCase):
             self.assertNotIn('tl-mark', block)
         self.assertEqual(len(_media_blocks(css, 'screen and (prefers-color-scheme: dark)')), 1)
 
-    def test_the_charm_shows_at_every_width_and_the_curtain_only_on_a_wide_screen(self):
+    def test_the_charm_shows_at_every_width(self):
         # Plan item Q1: a phone reader sees what kind of page it is too. The
         # charm sits small before the title's first word everywhere and hangs
-        # in the margin on a wide screen; the curtain, which would take room
-        # the words use, shows only there (rem, so text size counts).
+        # in the margin on a wide screen (rem, so text size counts).
         css = _css()
         everywhere = _outside_media(css)
         # From where the sheet's side padding (5vw, up to 4rem) is full: the
         # 3rem tag, its 0.5rem gap and 0.5rem of paper beside it.
         wide = ''.join(_media_blocks(css, '(min-width: 80rem)'))
-        self.assertIn('padding: var(--space-6) clamp(1rem, 5vw, 4rem) var(--space-7)', css)
+        self.assertIn('padding: var(--sheet-pad-top) var(--sheet-pad-x) var(--space-7)', css)
+        self.assertIn('--sheet-pad-x:   clamp(1rem, 5vw, 4rem);', css)
         self.assertNotIn('(min-width: 75rem)', css)
         inline = re.search(r'(?m)^\.page-symbol \{([^}]*)\}', everywhere).group(1)
         self.assertIn('display: inline-block', inline)
         self.assertIn('height: 0.85em', inline)
-        self.assertRegex(everywhere, r'(?m)^\.home-curtain \{ display: none; \}')
-        for cls in ('.page-symbol', '.home-curtain'):
-            with self.subTest(cls):
-                rule = re.search(r'(?m)^\s*' + re.escape(cls) + r' \{([^}]*)\}', wide).group(1)
-                self.assertIn('display: block', rule)
-                self.assertIn('position: absolute', rule)
+        rule = re.search(r'(?m)^\s*\.page-symbol \{([^}]*)\}', wide).group(1)
+        self.assertIn('display: block', rule)
+        self.assertIn('position: absolute', rule)
+        self.assertNotIn('curtain', css)
 
     def test_the_charm_hangs_in_the_margin_beside_the_title(self):
         css = _css()
@@ -515,13 +520,6 @@ class StylesheetTests(unittest.TestCase):
         # No second rule nudges it on pages with a kind line.
         self.assertNotIn('.page-kind + .page-symbol', css)
 
-    def test_the_curtain_hangs_from_the_titles_left_edge(self):
-        wide = ''.join(_media_blocks(_css(), '(min-width: 80rem)'))
-        rule = re.search(r'\.home-curtain \{([^}]*)\}', wide).group(1)
-        self.assertIn('left: 0', rule)
-        self.assertNotIn('transform', rule)
-        self.assertIn('width: min(32.5rem, 100%)', rule)
-
     def test_a_timeline_mark_sits_in_the_bullets_place(self):
         rule = re.search(r'(?m)^\.tl-mark \{([^}]*)\}', _outside_media(_css())).group(1)
         self.assertIn('position: absolute', rule)
@@ -530,7 +528,7 @@ class StylesheetTests(unittest.TestCase):
 
     def test_marks_are_turned_light_on_a_dark_screen(self):
         dark = ''.join(_media_blocks(_css(), 'screen and (prefers-color-scheme: dark)'))
-        for cls in ('.tl-mark', '.icon-mark', '.home-curtain'):
+        for cls in ('.tl-mark', '.icon-mark'):
             self.assertRegex(dark, re.escape(cls) + r'[^{]*\{ filter: invert\(1\)')
         # A charm keeps its colours, with a thin light edge for its outline.
         # The record tags and charms in lists, cards and person rows (a

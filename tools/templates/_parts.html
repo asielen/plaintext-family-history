@@ -14,6 +14,8 @@
     picker(key, ...)       choose one person or place by typing a name
     dropdown(key, ...)     a drop-down, for a decade or a sort
     switch(key, ...)       a joined switch: two to four buttons, one pressed
+    view_switch(...)       the same switch made of links, for two views that
+                           are two pages (List / Map)
     icon_button(name, ...) a square button showing one icon, named in words
     pager()                Previous, "Page 2 of 5", Next, under the list
     more(step)             "Show 60 more", under a list that grows instead
@@ -111,6 +113,16 @@
 <span class="seg" role="group" aria-label="{{ label }}" data-switch="{{ key }}"{% if value is not none %} data-default="{{ value }}"{% endif %}>
   {%- for o in options %}<button type="button" data-value="{{ o.value }}" aria-pressed="{{ 'true' if value is not none and o.value | string == value | string else 'false' }}">{% if o.icon %}{{ icon(o.icon) }}{% endif %}{{ o.label }}</button>{% endfor -%}
 </span>
+{%- endmacro %}
+
+{#- The same joined switch, made of links, for two views that are two pages
+    (the Places list and the family map): each option {'href', 'label',
+    'icon'}, the page she is on marked with aria-current. It works with no
+    script, since each half is a link. -#}
+{%- macro view_switch(label, options, current) -%}
+<nav class="seg seg-links" aria-label="{{ label }}">
+  {%- for o in options %}<a href="{{ o.href }}"{% if o.value == current %} aria-current="page"{% endif %}>{% if o.icon %}{{ icon(o.icon) }}{% endif %}{{ o.label }}</a>{% endfor -%}
+</nav>
 {%- endmacro %}
 
 {#- A square button showing one icon. `label` is what it does, for a
@@ -213,23 +225,61 @@
                     picture's bottom edge on a dark fade, for a photo tile
     fit             'cover' crops the picture to the square; 'whole' shows
                     all of it on a soft ground (a tall letter, a panorama)
-    tile            a gallery tile in its own shape (`_gallery_tile` in
-                    site.py): use tile() below, which wraps the card in the
-                    <li> that holds its place in the wall
     attrs           more attributes for the link: {'data-f-person': ...,
-                    'data-text': ...} for a list already in the page -#}
-{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none, pictures=none, spoken=none, tile=none) -%}
+                    'data-text': ...} for a list already in the page
+    text            a sentence or two under the title, in the body's ink
+                    (a story's summary)
+    lines           more muted lines under `sub` ("Tells of: the Hartley-Cole
+                    wedding")
+    drawn           True when `picture` is one of our drawings (a story's
+                    stand-in): shown whole on the soft ground, never cropped
+    shape           a photo drawn in its own shape, or none for a card. Its
+                    'in' says where:
+                    'wall'   a gallery tile (`_gallery_tile` in site.py): use
+                             tile() below, which wraps the card in the <li>
+                             that holds its place in the wall; the title and
+                             `sub` over the picture, the link named by
+                             shape.name
+                    'strip'  a tile in a page's photo strip (ul.pcards
+                             .pcards-strip, `_strip_tile_shape`): the picture
+                             alone, one row tall and as wide as its own
+                             shape, its title the link's name and tooltip;
+                             shape.size the (width, height) it is drawn at,
+                             shape.cropped True when it is clamped, and
+                             shape.focus where its picture sits then (a CSS
+                             object-position around its faces); shape.cap
+                             one line under it ('' for an empty line that
+                             keeps the row's height, none for no line). With
+                             no picture, the words alone on the soft ground
+                             ("+5 more", "Open gallery"); with `charm` and no
+                             picture, that drawing as a stand-in (a photo
+                             whose file cannot be read)
+                    Either way `focus` is `_crop_focus`'s, so both crop
+                    around the faces the same way. -#}
+{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none, pictures=none, spoken=none, text=none, lines=none, drawn=false, shape=none) -%}
 {%- set marks = (badges or []) + ([{'label': badge, 'icon': badge_icon}] if badge else []) %}
+{%- if shape and shape['in'] == 'strip' %}
+{%- set cap = shape.get('cap') %}
+<a class="pcard is-strip{% if not picture and not charm %} is-words{% endif %}{% if shape.get('cropped') %} is-cropped{% endif %}" href="{{ href }}"{% if picture or charm %} title="{{ title }}" aria-label="{{ title }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
+  {%- if picture %}<span class="pcard-pic"><img src="{{ picture }}" alt="" {% set w, h = shape.get('size') or (192, 144) %}width="{{ w }}" height="{{ h }}" style="aspect-ratio: {{ w }} / {{ h }}{% if shape.get('focus') %}; object-position: {{ shape.focus }}{% endif %}" loading="lazy"></span>
+  {%- elif charm %}<span class="pcard-pic is-charm"><img class="pcard-charm" src="{{ charm }}" alt="" width="144" height="144" loading="lazy"></span>
+  {%- else %}<span class="pcard-body"><span class="pcard-title">{{ title }}</span>{% if sub %}<span class="pcard-sub">{{ sub }}</span>{% endif %}</span>{% endif -%}
+  {%- if cap is not none and (picture or charm) %}<span class="pcard-cap">{{ cap }}</span>{% endif -%}
+</a>
+{%- else %}
+{%- set tile = shape if shape and shape['in'] == 'wall' else none %}
 {%- set pics = pictures or ([picture] if picture else []) %}
 <a class="pcard{% if overlay or tile %} is-overlay{% endif %}{% if tile %} is-tile{% if tile.cap_top %} cap-top{% endif %}{% endif %}{% if fit == 'whole' %} is-whole{% endif %}" href="{{ href }}"{% if tile %} aria-label="{{ tile.name }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
-  <span class="pcard-pic{% if not pics %} is-charm{% elif pics | length > 1 %} is-mosaic n-{{ pics | length }}{% endif %}">
+  <span class="pcard-pic{% if not pics %} is-charm{% elif pics | length > 1 %} is-mosaic n-{{ pics | length }}{% endif %}{% if drawn %} is-drawn{% endif %}">
     {%- if tile %}<img src="{{ pics[0] }}" alt="" width="{{ tile.size[0] }}" height="{{ tile.size[1] }}"{% if not tile.eager %} loading="lazy"{% endif %}{% if tile.focus %} style="object-position: {{ tile.focus }}"{% endif %}>
     {%- elif pics %}{% for p in pics %}{% if p is mapping %}<img src="{{ p.src }}" alt="" loading="lazy"{% if p.focus %} style="object-position: {{ p.focus }}"{% endif %}>{% else %}<img src="{{ p }}" alt="" loading="lazy">{% endif %}{% endfor %}
-    {%- elif charm %}<img class="pcard-charm" src="{{ charm }}" alt="" aria-hidden="true" width="46" height="52">{% endif %}
+    {%- elif charm %}<img class="pcard-charm" src="{{ charm }}" alt="" aria-hidden="true" width="46" height="52" loading="lazy">{% endif %}
     {%- if marks %}<span class="pcard-badges" aria-hidden="true">{% for b in marks %}<span class="pcard-badge{% if b.end %} is-end{% endif %}">{% if b.icon %}{{ icon(b.icon) }}{% endif %}<span class="pcard-badge-words">{{ b.label }}</span></span>{% endfor %}</span>{% endif -%}
   </span>
-  <span class="pcard-body"{% if tile %} aria-hidden="true"{% endif %}><span class="pcard-title">{{ title }}</span>{% if spoken %}<span class="visually-hidden">. {{ spoken }}</span>{% endif %}{% if sub %}<span class="pcard-sub">{{ sub }}</span>{% endif %}</span>
+  <span class="pcard-body"{% if tile %} aria-hidden="true"{% endif %}><span class="pcard-title">{{ title }}</span>{% if spoken %}<span class="visually-hidden">. {{ spoken }}</span>{% endif %}{% if text %}<span class="pcard-text">{{ text }}</span>{% endif %}{% if sub %}<span class="pcard-sub">{{ sub }}</span>{% endif %}
+    {%- for ln in lines or [] %}<span class="pcard-sub">{{ ln }}</span>{% endfor %}</span>
 </a>
+{%- endif %}
 {%- endmacro %}
 
 {#- A gallery tile: one photo in its own shape in a wall of equal columns
@@ -240,7 +290,7 @@
     link is one stop for a keyboard, named by the caption, date and badges
     once; the words over the picture are for the eye. `attrs` as card's. -#}
 {%- macro tile(href, picture, t, attrs=none) -%}
-<li class="ptile" style="--span: {{ t.span }}" data-span="{{ t.span }}">{{ card(href, t.caption, t.date, picture=picture, badges=t.badges, tile=t, attrs=attrs) }}</li>
+<li class="ptile" style="--span: {{ t.span }}" data-span="{{ t.span }}">{{ card(href, t.caption, t.date, picture=picture, badges=t.badges, shape=t, attrs=attrs) }}</li>
 {%- endmacro %}
 
 {#- One record in a list (ul.rrows). `r` is the dict `_record_row` in
@@ -251,22 +301,39 @@
     a scan the row shows it with the tag as a corner badge; without one,
     the tag is the picture. `attrs` adds attributes to the row, for a list
     already in the page: {'data-f-kind': 'Census', 'data-s-year': 1880,
-    'data-text': 'census 1880 hartley'}. -#}
+    'data-text': 'census 1880 hartley'}. A record with no page here (no
+    href) keeps its title, unlinked. A numbered row (a person page's own)
+    says a fact differs from "this page"; one that names the person in
+    someone else's fact (an informant) says `named` ("Named in this
+    record") where the count would be. Called with {% call %}, the block's
+    contents end the row (a person page's set-aside versions and the
+    words its panel shows). A row that is not a record (an
+    event) may give `mark` (True: `tag` is a drawn life mark, the wedding
+    rings), `count_text` ("2 people") for the last column, and `story`
+    ({'href', 'title'}: "Story: …" under its line). -#}
 {%- macro record_row(r, attrs=none) -%}
 <li class="rrow{% if not r.thumb and not r.tag %} no-pic{% endif %}"{% if r.id %} id="{{ r.id }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
   {%- if r.thumb or r.tag %}
   <span class="rrow-pic{% if not r.thumb %} is-tag{% endif %}" aria-hidden="true">
     {%- if r.thumb %}<img class="rrow-thumb" src="{{ r.thumb }}" alt="" width="48" height="48" loading="lazy">{% if r.tag %}<img class="rrow-badge" src="{{ r.tag }}" alt="" width="17" height="22" loading="lazy">{% endif %}
+    {%- elif r.mark %}<img class="rrow-mark" src="{{ r.tag }}" alt="" width="30" height="30" loading="lazy">
     {%- elif r.tag %}<img class="rrow-tag" src="{{ r.tag }}" alt="" width="34" height="44" loading="lazy">{% endif -%}
   </span>
   {%- endif %}
   <span class="rrow-date">{% if r.num %}<span class="rrow-num">{{ r.num }}</span>{% endif %}<b>{{ r.date }}</b>{% if r.age %}<small>{{ r.age }}</small>{% endif %}</span>
-  <span class="rrow-main"><a href="{{ r.href }}">{{ r.title }}</a>
-    {%- set line = [r.kind, r.held, r.people] | select | join(' · ') %}{% if line %}<small class="rrow-line">{{ line }}</small>{% endif %}</span>
-  {%- if r.facts or r.differ %}
-  <span class="rrow-n">{% if r.facts %}{{ r.facts }} {{ 'fact' if r.facts == 1 else 'facts' }}{% endif %}
-    {%- if r.differ %}{% if r.facts %} {% endif %}<span class="rrow-differ" title="{{ r.differ }} {{ 'fact here differs' if r.differ == 1 else 'facts here differ' }} from what a person's page says">⚠ {{ r.differ }}<span class="visually-hidden"> {{ 'differs' if r.differ == 1 else 'differ' }} from a person's page</span></span>{% endif %}</span>
+  <span class="rrow-main">{% if r.href %}<a href="{{ r.href }}">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}
+    {%- set line = [r.kind, r.held, r.people] | select | join(' · ') %}{% if line %}<small class="rrow-line">{{ line }}</small>{% endif %}
+    {%- if r.story %}<small class="rrow-line">Story: <a href="{{ r.story.href }}">{{ r.story.title }}</a></small>{% endif %}</span>
+  {%- if r.named and not (r.facts or r.differ) %}
+  <span class="rrow-n rrow-named">{{ r.named }}</span>
   {%- endif %}
+  {%- if r.count_text %}
+  <span class="rrow-n">{{ r.count_text }}</span>
+  {%- elif r.facts or r.differ %}
+  <span class="rrow-n">{% if r.facts %}{{ r.facts }} {{ 'fact' if r.facts == 1 else 'facts' }}{% endif %}
+    {%- if r.differ %}{% if r.facts %} {% endif %}<span class="rrow-differ" title="{{ r.differ }} {{ 'fact here differs' if r.differ == 1 else 'facts here differ' }} from what {% if r.num %}this page{% else %}a person's page{% endif %} says">⚠ {{ r.differ }}<span class="visually-hidden"> {{ 'differs' if r.differ == 1 else 'differ' }} from {% if r.num %}this page{% else %}a person's page{% endif %}</span></span>{% endif %}</span>
+  {%- endif %}
+  {%- if caller is defined %}{{ caller() }}{% endif %}
 </li>
 {%- endmacro %}
 
@@ -280,17 +347,23 @@
     site.py makes, and personRow() in vendor/fha-index.js reads the same
     keys: href, name, years, line (how they are related, or where born),
     face (a portrait or the drawn placeholder) and drawn (true for the
-    placeholder). `attrs` adds attributes to the row, as for record_row.
+    placeholder). With no `href` the name is plain words and the face a
+    small person icon: someone the page names who has no page of their
+    own. `attrs` adds attributes to the row, as for record_row.
     A row for a place, an event, an album or a story in a mixed list
     ("Where this photo appears") gives `charm`, the page charm of its kind,
-    in place of a face. Without `href` the name is plain words (a face
-    nobody has named). -#}
+    in place of a face; one with a photo of its own (a place's first
+    photo) gives `pic`, shown in a rounded square. Without `href` the name
+    is plain words (a face nobody has named). `line` and `years` may be
+    markup (a footnote, a link). -#}
 {%- macro person_row(p, attrs=none) -%}
 <li class="prow"{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
-  {%- if p.charm %}
+  {%- if p.pic %}
+  <span class="prow-face is-pic" aria-hidden="true"><img src="{{ p.pic }}" alt="" width="40" height="40" loading="lazy"></span>
+  {%- elif p.charm %}
   <span class="prow-face is-charm" aria-hidden="true"><img src="{{ p.charm }}" alt="" width="40" height="40" loading="lazy"></span>
   {%- else %}
-  <span class="prow-face{% if p.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if p.face %}<img src="{{ p.face }}" alt="" width="40" height="40" loading="lazy">{% endif %}</span>
+  <span class="prow-face{% if p.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if p.face %}<img src="{{ p.face }}" alt="" width="40" height="40" loading="lazy">{% else %}{{ icon('person') }}{% endif %}</span>
   {%- endif %}
   <span class="prow-main">{% if p.href %}<a href="{{ p.href }}">{{ p.name }}</a>{% else %}<span class="prow-name">{{ p.name }}</span>{% endif %}{% if p.line %}<small>{{ p.line }}</small>{% endif %}</span>
   <span class="prow-years">{{ p.years }}</span>

@@ -175,13 +175,15 @@ class ExampleSiteTests(unittest.TestCase):
     def test_timeline_lines_read_as_a_life_not_as_records(self):
         html = self.page(f'persons/{THOMAS_EA}.html')
         timeline = _words(_between(html, 'id="timeline"', 'class="note glance-note'))
-        self.assertIn('June 1880 - bookkeeper, Plains Junction Railroad', timeline)
-        self.assertIn('February or March 1871 - Hartley-Cole wedding', timeline)
+        self.assertIn('June 1880 Bookkeeper, Plains Junction Railroad', timeline)
+        # His own wedding says whom he married (plan A).
+        self.assertIn('February or March 1871 Married Margaret A. Cole in Fairview', timeline)
         for machine in ('occupation:', 'relationship:', 'event:', 'birth:', 'residence:',
                         '(undated)', '1880-06'):
             self.assertNotIn(machine, timeline)
-        # The undated lines still sit under their own heading.
-        self.assertIn('Undated', timeline)
+        # A family page leaves undated lines out (plan A); the workbench
+        # keeps them.
+        self.assertNotIn('Undated', timeline)
 
     def test_place_timeline_drops_the_type_word_the_line_already_says(self):
         html = self.page(f'places/{FAIRVIEW_EA}.html')
@@ -190,7 +192,8 @@ class ExampleSiteTests(unittest.TestCase):
         self.assertNotIn('wedding: Hartley-Cole wedding', timeline)
         self.assertNotIn('funeral: Funeral of', timeline)
         self.assertNotIn('Thomas Hartley - occupation:', timeline)
-        self.assertIn('February or March 1871: Hartley-Cole wedding', timeline)
+        # The wedding reads as the person page says it (plan W2).
+        self.assertIn('February or March 1871 Thomas Edward Hartley married Margaret A. Cole', timeline)
 
     def test_source_page_dates_read_in_words(self):
         html = self.page(f'sources/{MARRIAGE_NOTICE}.html')
@@ -226,7 +229,8 @@ class ExampleSiteTests(unittest.TestCase):
         html = self.page('discoveries.html')
         text = _words(html)
         self.assertIn('class="index-lede"', html)
-        self.assertIn('3 July 2026: Proved the parents', text)
+        # A card: the day in words, then the headline.
+        self.assertIn('3 July 2026 Proved the parents', text)
         self.assertNotIn('2026-07-03', text)
         self.assertRegex(text, r'See: Thomas Edward Hartley · Parents of Thomas Edward Hartley')
         self.assertIn('3 July 2026', _words(self.page('index.html')))
@@ -240,13 +244,16 @@ class ExampleSiteTests(unittest.TestCase):
         # Ida Mae Castle is the one Castle on the site.
         html = self.page('surnames/castle.html')
         text = _words(html)
-        self.assertIn('1 person on this site carries this name, from 1881 to 1962.', text)
+        self.assertIn('1 person on this site carries this name', text)
+        # Her years are in her one row, so the facts line does not say them again.
+        self.assertEqual(text.count('1881 to 1962'), 1)
+        self.assertNotIn('From 1881', text)
         self.assertNotIn('Most often found in', text)
         self.assertNotIn('data-index-count', html)
         # Thomas's estimated birth year is never printed as a span of one year.
         text = _words(self.page('surnames/hartley.html'))
         self.assertNotIn('from 1840 to 1840', text)
-        self.assertIn('b. abt. 1840', text)
+        self.assertIn('born about 1840', text)
 
     def test_menu_leaves_out_records_differ_when_nothing_differs(self):
         for rel in ('index.html', f'persons/{THOMAS_EA}.html'):
@@ -395,7 +402,7 @@ class RecordsDifferContactTests(unittest.TestCase):
         html = case.page()
         self.assertIn('href="mailto:keeper@example.com?subject=', html)
         self.assertIn('Tell me what you know', html)
-        self.assertIn('>Records differ</a>', case.page('index.html'))
+        self.assertIn('>Where the records differ</a>', case.page('index.html'))
 
     def test_without_an_address_the_page_says_whom_to_tell(self):
         case = self._build('')

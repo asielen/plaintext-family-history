@@ -39,6 +39,11 @@ class AgeBetweenTests(unittest.TestCase):
             # before she was born, so no "under a year old" / "not yet 2".
             (('1871~', '1870'), None),
             (('1871~', '1871'), None),
+            # Past a plain human span (`LIVING_CUTOFF_YEARS`): a record
+            # written long after, never an age ("age 186" on a 2026 proof).
+            (('1840', '1950'), (109, 110)),
+            (('1840', '1951'), None),
+            (('1840-03-03', '2026-07-03'), None),
         ]
         for (birth, event), expected in cases:
             with self.subTest(birth=birth, event=event):
@@ -46,7 +51,7 @@ class AgeBetweenTests(unittest.TestCase):
 
     def test_age_phrase(self):
         self.assertEqual(_lib.age_phrase((0, 0)), 'under a year old')
-        self.assertEqual(_lib.age_phrase((0, 1)), 'not yet 2')
+        self.assertEqual(_lib.age_phrase((0, 1)), 'under 2')
         self.assertEqual(_lib.age_phrase((6, 6)), '6')
         self.assertEqual(_lib.age_phrase((5, 6)), '5 or 6')
 
@@ -109,6 +114,30 @@ class FamilyLifeEventsTests(unittest.TestCase):
         out = self.events()
         self.assertEqual(out['window'], ('1871-01-01', '1902-12-31'))
         self.assertNotIn('c-ed', [e['claim_id'] for e in out['events']])
+
+    def test_no_age_at_her_own_burial_even_with_no_death_recorded(self):
+        # Buried is something done after she died: "aged 51 or 52" there
+        # would be an age she never reached alive in the records' eyes.
+        self.conn.execute("DELETE FROM claims WHERE id='c-md'")
+        self.conn.execute("DELETE FROM claim_persons WHERE claim_id='c-md'")
+        self.claim('c-mbu', 's-5', 'burial', '1923', {M: 'deceased'})
+        self.claim('c-mre', 's-6', 'residence', '1910', {M: 'subject'})
+        birth = self.events()['birth']
+        row = lambda cid: self.conn.execute('SELECT * FROM claims WHERE id = ?', (cid,)).fetchone()
+        self.assertEqual(_lib.own_line_age_text(self.conn, M, row('c-mbu'), birth, None), '')
+        self.assertEqual(_lib.own_line_age_text(self.conn, M, row('c-mre'), birth, None), 'aged 38 or 39')
+
+    def test_no_age_at_her_own_funeral_even_with_no_death_recorded(self):
+        import views
+        birth = self.events()['birth']
+        funeral = {'date_edtf': '1923', 'date_max': '1923-12-31', 'claims': [],
+                   'role': 'subject', 'kind_word': 'Funeral'}
+        self.assertEqual(views._event_age_text(funeral, birth, None), '')
+        # A funeral she went to is one of her own days: her age stands.
+        self.assertEqual(views._event_age_text(dict(funeral, role='attendee'), birth, None),
+                         'aged 51 or 52')
+        reunion = dict(funeral, kind_word='reunion')
+        self.assertEqual(views._event_age_text(reunion, birth, None), 'aged 51 or 52')
 
     def test_no_dated_records_no_window(self):
         conn = self.conn

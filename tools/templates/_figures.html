@@ -2,7 +2,7 @@
     "Period bar"). Both are plain markup, so they need no script and no
     connection, and they print.
 
-    Use:  {% from "_figures.html" import drawn_map, period_bar %}
+    Use:  {% from "_figures.html" import drawn_map, period_bar, period_switch %}
           {{ drawn_map(home_map, 'Where the family lived') }}
           {{ period_bar(periods, 'People by when they were born') }}
 
@@ -14,7 +14,9 @@
     is built. Each pin is a link to the place, named for a screen reader as
     "Fairview, 9 people". Two layouts are written, a narrow and a wide one, so
     the words stay readable at any width; the style sheet shows the one that
-    fits. `one`/`many` are the words for what the count counts. The note
+    fits; a wide map (`_drawn_map(..., wide=True)`, across the top of a list
+    page) adds a third, wide and short. `one`/`many` are the words for what
+    the count counts. The note
     under the map counts what it leaves out: places with no coordinates and
     places beyond the page's pin limit. With nothing to draw, `fallback` (a
     list of {name, href, count}) is shown as a short named list instead, so
@@ -22,7 +24,7 @@
 {% macro drawn_map(m, label, one='person', many='people', fallback=none) -%}
 {%- if m -%}
 {%- if m.variants %}
-<figure class="drawn-map">
+<figure class="drawn-map{% if m.wide %} dm-wide{% endif %}">
   <div class="dm-box">
   {%- for v in m.variants %}
   <svg class="dm-svg dm-{{ v.key }}" viewBox="0 0 {{ v.w }} {{ v.h }}" role="group" aria-label="{{ label }}" focusable="false">
@@ -33,9 +35,18 @@
     <a href="{{ pin.href }}" aria-label="{{ pin.name }}, {{ pin.count_text }} {{ one if pin.count == 1 else many }}">
       {%- if pin.tap > pin.r %}<circle class="h" cx="{{ pin.x }}" cy="{{ pin.y }}" r="{{ pin.tap }}"/>{% endif %}
       <circle class="dm-dot" cx="{{ pin.x }}" cy="{{ pin.y }}" r="{{ pin.r }}"/>
-      {%- if pin.label %}<text x="{{ pin.label.x }}" y="{{ pin.label.y }}"{% if pin.label.anchor != 'start' %} text-anchor="{{ pin.label.anchor }}"{% endif %}>{{ pin.label.text }} <tspan>{{ pin.count_text }}</tspan></text>
-      {%- else %}<title>{{ pin.name }}, {{ pin.count_text }} {{ one if pin.count == 1 else many }}</title>{% endif %}
+      {%- if not pin.label %}<title>{{ pin.name }}, {{ pin.count_text }} {{ one if pin.count == 1 else many }}</title>{% endif %}
     </a>
+    {%- endfor %}
+    {#- The names after all the pins, so no pin is ever drawn over a letter;
+        a name set a little way off is joined to its pin by a thin line.
+        Each name is a link too, kept out of the tab order and away from a
+        screen reader, which already has the pin's name. #}
+    {%- for pin in v.pins if pin.label and pin.label.leader %}
+    <path class="dm-leader" d="{{ pin.label.leader }}"/>
+    {%- endfor %}
+    {%- for pin in v.pins if pin.label %}
+    <a href="{{ pin.href }}" tabindex="-1" aria-hidden="true"><text x="{{ pin.label.x }}" y="{{ pin.label.y }}"{% if pin.label.anchor != 'start' %} text-anchor="{{ pin.label.anchor }}"{% endif %}>{{ pin.label.text }} <tspan>{{ pin.count_text }}</tspan></text></a>
     {%- endfor %}
   </svg>
   {%- endfor %}
@@ -77,5 +88,24 @@
     {%- endfor %}
   </ul>
 </nav>
+{%- endif -%}
+{%- endmacro %}
+
+{#- The same bar as a control (People by time): each segment is a link to a
+    complete list of its period for a reader with no script, and the page's
+    script turns it into a button that shows that period on the page,
+    pressed while it is chosen. `all_href` is where "Everyone" goes with no
+    script. Every segment keeps its count (`data-count`), which the script
+    updates as a name is searched. Use with `data-filter="when"`. -#}
+{% macro period_switch(segments, label, all_href, all_count, one='person', many='people') -%}
+{%- if segments -%}
+<div class="period-bar is-switch" role="group" aria-label="{{ label }}" data-filter="when">
+  <ul>
+    <li class="pb-all"><a href="{{ all_href }}" data-value="" data-label="Everyone" aria-label="Everyone, {{ '{:,}'.format(all_count) }} {{ many }}"><span class="pb-count" data-count>{{ '{:,}'.format(all_count) }}</span><span class="pb-label">Everyone</span></a></li>
+    {%- for s in segments %}
+    <li style="flex-grow: {{ s.count }}"><a href="{{ s.href }}" data-value="{{ s.value }}" data-label="{{ s.label }}" aria-label="{{ s.label }}, {{ s.count_text }} {{ one if s.count == 1 else many }}"><span class="pb-count" data-count>{{ s.count_text }}</span><span class="pb-label">{{ s.label }}</span></a></li>
+    {%- endfor %}
+  </ul>
+</div>
 {%- endif -%}
 {%- endmacro %}

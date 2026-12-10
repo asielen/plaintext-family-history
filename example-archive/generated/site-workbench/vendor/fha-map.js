@@ -21,14 +21,21 @@
  *
  * Journeys: faint lines show how each person who has died moved, from the
  * place of one record to the next in date order (fha site works the stops
- * out; this file only draws them). Picking a person in the "Show one
- * person's moves" list, or the Show moves button beside their name in a
- * pin's panel, draws their line in the accent colour, numbers the stops,
+ * out; this file only draws them). Typing a name in "Follow one person's
+ * moves" and choosing them (the list shows each face and their years), or
+ * the Show moves button beside their name in a pin's panel, draws their
+ * line in the accent colour, numbers the stops,
  * puts an arrow halfway along each move, and lists the stops as text in
  * the panel, the form a screen reader gets. Each move is drawn
  * as the shortest route over the globe, so a crossing from Europe curves.
  * Past FAINT_MAX journeys the faint lines are left out (too many to read,
  * and slow); the picked one still draws.
+ *
+ * The panel is never blank: until a pin or a person is chosen it sums up
+ * the map (how many places and people, the busiest places, the longest
+ * move), each name in it a button. The address keeps what is open
+ * (#person=p-..., #place=l-...), so a place page's "On the family map"
+ * link opens its pin and a reload keeps the view.
  *
  * Years: when there are lines, a slider under the map runs from the first
  * year on any line to the last. Dragging it back shows where the family
@@ -240,6 +247,75 @@
     return parts.length ? 'Not on this line: ' + parts.join(' and ') + '.' : '';
   }
 
+  /* The panel before anything is chosen (plan W6: never blank): how many
+   * places and people the map holds, the busiest places and the longest
+   * move any line makes. Plain data, so node can test it:
+   * {places, people, busiest: [place], longest: {journey, from, to, year}
+   * or null}. People are those the pins and lines name. */
+  function mapSummary(data) {
+    var byId = {};
+    var people = {};
+    data.places.forEach(function (p) {
+      byId[p.id] = p;
+      (p.people || []).forEach(function (person) { people[person.href] = true; });
+    });
+    (data.journeys || []).forEach(function (j) { people[j.href] = true; });
+    var busiest = data.places.slice().sort(function (a, b) {
+      return b.events - a.events || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    }).slice(0, 3);
+    var longest = null;
+    (data.journeys || []).forEach(function (j) {
+      for (var i = 1; i < j.stops.length; i++) {
+        var a = byId[j.stops[i - 1].place];
+        var b = byId[j.stops[i].place];
+        if (!a || !b || a === b) continue;
+        var far = arc(a, b);
+        if (!longest || far > longest.far) {
+          longest = {far: far, journey: j, from: a, to: b, year: j.stops[i].year_from};
+        }
+      }
+    });
+    return {places: data.places.length, people: Object.keys(people).length,
+            busiest: busiest, longest: longest};
+  }
+
+  /* The angle between two pins over the globe, in radians. */
+  function arc(a, b) {
+    var rad = Math.PI / 180;
+    var dLat = (b.lat - a.lat) * rad;
+    var dLon = (b.lon - a.lon) * rad;
+    var h = Math.pow(Math.sin(dLat / 2), 2)
+      + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.pow(Math.sin(dLon / 2), 2);
+    return 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+
+  /* The people the picker offers for what she has typed: every word must
+   * start a word of the name (accents and case ignored), at most `limit`,
+   * in the list's own order. Empty words offer the first `limit`. */
+  function fold(text) {
+    var s = String(text || '').toLowerCase();
+    return s.normalize ? s.normalize('NFD').replace(/[̀-ͯ]/g, '') : s;
+  }
+  function pickerMatches(journeys, query, limit) {
+    var words = fold(query).split(/[^a-z0-9']+/).filter(Boolean);
+    var out = [];
+    for (var i = 0; i < journeys.length && out.length < limit; i++) {
+      var parts = fold(journeys[i].name).split(/[^a-z0-9']+/);
+      var ok = words.every(function (w) {
+        return parts.some(function (p) { return p.indexOf(w) === 0; });
+      });
+      if (ok) out.push(i);
+    }
+    return out;
+  }
+
+  /* The key a journey has in the address (#person=...): its page's name
+   * without ".html", the same id its own page uses. */
+  function journeyKey(journey) {
+    var name = String(journey.href || '').split('/').pop();
+    return name.replace(/\.html$/, '');
+  }
+
   function el(tag, text, cls) {
     var node = document.createElement(tag);
     if (text != null) node.appendChild(document.createTextNode(text));
@@ -292,6 +368,45 @@
     var p = el('p');
     p.appendChild(link(place.href, 'Open the page for ' + place.name));
     panel.appendChild(p);
+  }
+
+  /* Fill the panel with the summary (mapSummary), each place in it a
+   * button that opens that pin, the longest move one that follows it. */
+  function showSummary(panel, data, choosePlace, followJourney) {
+    clear(panel);
+    var s = mapSummary(data);
+    panel.appendChild(el('h2', 'The family on this map'));
+    panel.appendChild(el('p', plural(s.places, 'place') + (s.people
+      ? ', ' + s.people + (s.people === 1 ? ' person' : ' people') + ' named on the pins and lines.'
+      : '.')));
+    if (s.busiest.length) {
+      panel.appendChild(el('h3', 'Busiest places'));
+      var list = el('ul', null, 'map-busiest');
+      s.busiest.forEach(function (p) {
+        var li = el('li');
+        var b = el('button', p.name, 'map-follow');
+        b.setAttribute('type', 'button');
+        b.addEventListener('click', function () { choosePlace(p); });
+        li.appendChild(b);
+        li.appendChild(document.createTextNode(', ' + plural(p.events, 'event')));
+        list.appendChild(li);
+      });
+      panel.appendChild(list);
+    }
+    if (s.longest) {
+      panel.appendChild(el('h3', 'Longest move'));
+      var line = el('p');
+      var go = el('button', s.longest.journey.name, 'map-follow');
+      go.setAttribute('type', 'button');
+      go.addEventListener('click', function () { followJourney(s.longest.journey); });
+      line.appendChild(go);
+      line.appendChild(document.createTextNode(', ' + s.longest.from.name + ' to '
+        + s.longest.to.name + ' by ' + s.longest.year + '.'));
+      panel.appendChild(line);
+    }
+    panel.appendChild(el('p', (data.journeys && data.journeys.length
+      ? 'Choose a pin, or type a name above to follow one person.'
+      : 'Choose a pin to see the place and the people the records put there.'), 'note'));
   }
 
   /* Fill the panel with one person's journey: who, their years, each stop
@@ -554,21 +669,34 @@
     }
 
     var followed = -1;
+    function summary() {
+      showSummary(panel, data, function (p) { choose(p); },
+                  function (j) { follow(journeys.indexOf(j)); });
+    }
+    /* Keep what is open in the address (#person=, #place=), so a link or a
+     * reload opens the same view. */
+    function remember(hash) {
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', hash ? '#' + hash : window.location.pathname
+                                                + window.location.search);
+      }
+    }
     function follow(index) {
       var was = followed;
       followed = index;
       svg.classed('map-following', index >= 0);
-      if (picker) picker.value = index >= 0 ? String(index) : '';
+      if (picker) picker.value = index >= 0 ? journeys[index].name : '';
       drawFollowed();
       if (index < 0) {
         if (was >= 0) {   // the journey's text goes with its line
-          clear(panel);
-          panel.appendChild(el('p', 'Choose a pin to see the place and the people the records put there.', 'note'));
+          summary();
+          remember('');
         }
         return;
       }
       pins.classed('is-active', false);
       showJourney(panel, journeys[index], byId);
+      remember('person=' + encodeURIComponent(journeyKey(journeys[index])));
     }
 
     /* The followed journey's line and numbers, as far as the year slider
@@ -617,25 +745,49 @@
       return function () { follow(journeyOf[href]); };
     }
 
+    /* The person picker: she types a name and chooses from a list with
+     * each person's face and years (vendor/fha-search.js draws the list).
+     * Emptying the box, or Escape twice, goes back to everyone. */
+    function startPicker() {
+      var box = picker.closest ? picker.closest('.map-journey-picker') : picker.parentNode;
+      window.FhaSearch.combobox(picker, {
+        focus: function (render) { render(); },
+        options: function (query) {
+          return pickerMatches(journeys, query, 12).map(function (i) {
+            var j = journeys[i];
+            return {text: j.name, detail: j.life || '', face: j.face || '', index: i};
+          });
+        },
+        choose: function (opt) { follow(opt.index); },
+        clear: function () { follow(-1); }
+      });
+      picker.addEventListener('input', function () {
+        if (!picker.value && followed >= 0) follow(-1);
+      });
+      if (box) box.hidden = false;
+    }
     if (picker && journeys.length) {
-      if (journeys.length > FAINT_MAX && picker.options.length) {
-        picker.options[0].textContent = 'Choose a person';
+      if (window.FhaSearch && window.FhaSearch.combobox) {
+        startPicker();
+      } else {
+        // The header search box may not have loaded the suggestion list
+        // (a site with no search): load it once, beside this file.
+        var mine = document.querySelector('script[data-src$="fha-map.js"],script[src$="fha-map.js"]');
+        var src = mine && (mine.getAttribute('src') || mine.getAttribute('data-src'));
+        if (src) {
+          var tag = document.createElement('script');
+          tag.src = src.replace(/fha-map\.js$/, 'fha-search.js');
+          tag.onload = function () { if (window.FhaSearch) startPicker(); };
+          document.head.appendChild(tag);
+        }
       }
-      journeys.forEach(function (j, i) {
-        var option = el('option', j.life ? j.name + ' (' + j.life + ')' : j.name);
-        option.value = String(i);
-        picker.appendChild(option);
-      });
-      picker.addEventListener('change', function () {
-        follow(picker.value === '' ? -1 : Number(picker.value));
-      });
-      if (picker.parentNode) picker.parentNode.hidden = false;
     }
 
     function choose(d) {
       if (followed >= 0) follow(-1);
       pins.classed('is-active', function (x) { return x === d; });
       showPlace(panel, d, journeys.length ? followButton : null);
+      remember('place=' + encodeURIComponent(d.id));
     }
     pins.on('click', function (event, d) { choose(d); });
     pins.on('keydown', function (event, d) {
@@ -664,6 +816,21 @@
         svg.call(zoom.transform, d3.zoomIdentity);
       });
     }
+    // Open what the address names (a link from a place page, a reload),
+    // else the summary.
+    var asked = /^#(person|place)=(.+)$/.exec(window.location.hash || '');
+    var key = asked ? decodeURIComponent(asked[2]) : '';
+    var opened = false;
+    if (asked && asked[1] === 'person') {
+      journeys.forEach(function (j, i) {
+        if (!opened && journeyKey(j) === key) { follow(i); opened = true; }
+      });
+    } else if (asked) {
+      places.forEach(function (p) {
+        if (!opened && p.id === key) { choose(p); opened = true; }
+      });
+    }
+    if (!opened) summary();
   }
 
   /* The map on a person's page: their places as numbered pins joined by
@@ -722,7 +889,8 @@
                       stopNumbers: stopNumbers, leftOutText: leftOutText,
                       pinYears: pinYears, shownBy: shownBy, yearText: yearText,
                       playStart: playStart, nextPlayYear: nextPlayYear,
-                      motionReduced: motionReduced};
+                      motionReduced: motionReduced, mapSummary: mapSummary,
+                      pickerMatches: pickerMatches, journeyKey: journeyKey};
     return;
   }
 

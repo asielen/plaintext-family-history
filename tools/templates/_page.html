@@ -11,8 +11,8 @@
                            adds rows
     page_menu(items)       the page's own menu, [(anchor, label)], drawn only
                            when it lists three sections or more
-    photo_strip(photos, gallery, alt)
-                           the small pictures and "See all N photos"
+    photo_strip(strip, title)
+                           the page's photo strip, its own shapes, "+N more"
     sources_list(sources)  the numbered Sources list footnotes point into
     cite_line(title, site_title, last_updated)
                            how to cite the page, and when its facts were checked -#}
@@ -39,21 +39,31 @@
 {%- endif %}
 {%- endmacro %}
 
-{%- macro photo_strip(photos, gallery, alt) -%}
-{#- A photo with a page of its own opens in the photo pop-up
-    (vendor/fha-popup.js, which the page loads), Previous and Next running
-    through the strip; without script the tile is a link to that page. -#}
-<div class="photo-strip" data-popup-group data-popup-title="{{ alt }}"{% if gallery %} data-popup-gallery="{{ gallery.id }}"{% endif %}>
-  {%- for p in photos %}
-  <figure>
-    {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}"{% if p.popup %} data-popup='{{ p.popup | tojson }}'{% endif %}>{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}"{% if p.size %} width="{{ p.size[0] }}" height="{{ p.size[1] }}"{% endif %} alt="{{ p.caption or alt }}" loading="lazy"></a>{% endif %}
-    {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}
-  </figure>
+{#- A page's photo strip (person, place, event; docs/DESIGN.md "Picture
+    card"): `strip` is `_strip_from`'s {'tiles', 'more', 'gallery'}. One
+    row height, each picture as wide as its own shape between 1:2 and 2:1
+    (the owner's clamp), cropped only past that so every face it shows is
+    whole (`_strip_tile_shape`); each tile with a page opens in the photo
+    pop-up (vendor/fha-popup.js, which the page loads), else its picture
+    in a new tab; a photo that cannot be read is the drawn stand-in. With
+    `strip.caps` (a place or an event page) each picture has one line of
+    its caption under it, empty with none, so the row keeps one height. More
+    than fit end in a "+N more" tile that opens the gallery. `title` names
+    the pop-up's run of pictures. -#}
+{%- macro photo_strip(strip, title) -%}
+<ul class="pcards pcards-strip{% if strip.caps %} has-caps{% endif %}" data-popup-group data-popup-title="{{ title }}"{% if strip.gallery %} data-popup-gallery="{{ strip.gallery.id }}"{% endif %}>
+  {%- for p in strip.tiles %}
+  <li>{{ parts.card(p.page_href or p.full_href, p.label or 'A photo', picture=(none if p.standin else p.href),
+                    charm=(p.charm if p.standin else none),
+                    shape={'in': 'strip', 'size': p.box, 'cropped': p.cropped, 'focus': p.focus,
+                           'cap': (p.cap or '') if strip.caps else none},
+                    attrs=({'data-popup': p.popup_json} if p.popup_json else none) if p.page_href
+                          else {'target': '_blank', 'rel': 'noopener'}) }}</li>
   {%- endfor %}
-</div>
-{%- if gallery %}
-<p class="photo-strip-more"><a href="{{ gallery.href }}">{% if gallery.count == 1 %}See the photo{% else %}See all {{ '{:,}'.format(gallery.count) }} photos{% endif %}</a></p>
-{%- endif %}
+  {%- if strip.more %}
+  <li>{{ parts.card(strip.gallery.href, '+' ~ '{:,}'.format(strip.more) ~ ' more', 'Open gallery', shape={'in': 'strip'}) }}</li>
+  {%- endif %}
+</ul>
 {%- endmacro %}
 
 {%- macro sources_list(sources) -%}

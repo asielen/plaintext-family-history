@@ -301,16 +301,20 @@ class PageTests(_Base):
         pages = sum(1 for _ in self.out.rglob('*.html'))
         self.assertEqual(result['pages'], pages)
 
-    def test_the_map_is_linked_from_every_page_and_counted(self):
+    def test_the_map_is_linked_from_home_and_places_and_counted(self):
+        # The map sits under Places, not in the menu of seven (decision 17):
+        # the Places page's List / Map switch and the home page open it.
         self.seed_family()
         self.claim('c-aaaaaaaaaa', 'residence', [THOMAS], FAIRVIEW)
         result = self.build()
         self.assertTrue((self.out / 'map.html').is_file())
+        for rel in ('index.html', 'places.html'):
+            with self.subTest(rel):
+                self.assertIn('href="map.html"', (self.out / rel).read_text(encoding='utf-8'))
         for page in self.out.rglob('*.html'):
-            rel = page.relative_to(self.out)
-            prefix = '..' if len(rel.parts) > 1 else '.'
-            with self.subTest(str(rel)):
-                self.assertIn(f'href="{prefix}/map.html"', page.read_text(encoding='utf-8'))
+            nav = re.search(r'<nav class="site-nav"[^>]*>(.*?)</nav>', page.read_text(encoding='utf-8'), re.S)
+            with self.subTest(str(page.relative_to(self.out))):
+                self.assertTrue(nav is None or 'map.html' not in nav.group(1))
         self.assertEqual(result['pages'], sum(1 for _ in self.out.rglob('*.html')))
         preview = self.build(dry_run=True)
         self.assertEqual(preview['pages'], result['pages'])
@@ -365,7 +369,9 @@ class PageTests(_Base):
         self.claim('c-bbbbbbbbbb', 'birth', [MARGARET], 'l-eeeeeeeeee')
         self.build()
         page = self.page()
-        self.assertRegex(page, r'(?s)<h3>Poland</h3>.*Suwałki.*<h3>USA</h3>.*Fairview')
+        # Under a group heading per country, each place a row (plan W6).
+        self.assertRegex(page, r'(?s)<span class="index-group-name">Poland</span>.*Suwałki.*'
+                               r'<span class="index-group-name">USA</span>.*Fairview')
 
 
 class PrivacyTests(_Base):

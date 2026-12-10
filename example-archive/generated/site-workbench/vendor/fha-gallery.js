@@ -26,15 +26,14 @@
  * shape makes it: the tile's <li> spans `s` rows of a grid whose rows are a
  * fortieth of a column's width (design/styles.css, "A gallery wall"), so
  * the browser lays it out in reading order with no script and nothing moves
- * as pictures arrive. This file adds, on top of the page:
+ * as pictures arrive. Columns end where their photos end: nothing is
+ * cropped to make them level, and no script moves a tile once it is
+ * drawn (the decade headings are decided by the build, `heads`). This
+ * file adds, on top of the page:
  *   - the shared filter bar's lister (vendor/fha-index.js) over the whole
  *     list: album pills with counts, person and place pickers, decade, with
  *     a back or several versions, order, Grid or Map, the tile size, and
  *     "Show 60 more" as she scrolls, all kept after the # in the address.
- *   - even column ends: at the end of each decade the last photo of a
- *     shorter column grows a little (a crop of at most BALANCE_CROP of its
- *     height, around its faces) when that brings its column level with the
- *     longest; otherwise the column is left short rather than cut more.
  *   - a Map view: the photos pinned where they were taken, over the family
  *     map's own world outline (vendor/fha-map.js, no internet). Pins closer
  *     than CLUSTER_PX on screen are drawn as one pin with the total.
@@ -55,7 +54,6 @@
 
   var CLUSTER_PX = 28;     // pins closer than this on the map's drawing are one pin
   var UNITS = 40;          // grid rows to a column's width (site.py _TILE_UNITS)
-  var BALANCE_CROP = 0.2;  // the most of a tile that evening a column may crop
   var EAGER = 6;           // tiles whose pictures load with the page
   var NO_DATE = 'No date yet';
   var NO_ALBUM = 'No album';
@@ -86,8 +84,11 @@
    * `row.i` is the row's place in the data file (oldest first), the tie
    * break that keeps one order on every reload. The place filter is a
    * comma-separated list of place ids (one pin may be several places), or
-   * "none" for the photos with no place on the map. */
-  function galleryConfig() {
+   * "none" for the photos with no place on the map. `heads` is the data
+   * file's heading for each decade ("1860s and 1870s" for two small ones,
+   * decided by the build, so the page and the script agree); with a
+   * decade chosen, its heading names that decade alone. */
+  function galleryConfig(heads) {
     return {
       filters: {
         album: function (row, v) { return !!row.a && row.a.indexOf(v) >= 0; },
@@ -121,11 +122,18 @@
         }
       },
       sortDefault: 'old',
-      group: function (sort) {
+      group: function (sort, state) {
         if (sort === 'album') return function (row) { return firstAlbum(row) || NO_ALBUM; };
-        return function (row) { return row.d === undefined ? NO_DATE : row.d + 's'; };
+        var one = !!(state && state.decade);
+        return function (row) {
+          if (row.d === undefined) return NO_DATE;
+          return (!one && heads && heads[String(row.d)]) || row.d + 's';
+        };
       },
       display: ['view', 'tile'],
+      // Paper shows the tiles drawn: a thousand pictures fetched for the
+      // printer would still print as empty boxes.
+      printAll: false,
       noun: ['photo', 'photos']
     };
   }
@@ -226,114 +234,6 @@
              focus: row.f || '', capTop: !!row.ct };
   }
 
-  /* Where the browser puts each tile of one stretch of the wall (between
-   * two headings), given the rows each spans and the number of columns:
-   * the CSS grid's own placement, which keeps reading order (each tile
-   * goes to the first column, from where the last one went, that is free
-   * at that height). Returns {col, row} per tile and each column's foot. */
-  function wallPlaces(spans, cols) {
-    cols = Math.max(1, cols | 0);
-    var foot = [];
-    for (var k = 0; k < cols; k++) foot.push(0);
-    var r = 0, c = -1;
-    var out = spans.map(function (span) {
-      for (;;) {
-        c += 1;
-        if (c >= cols) {
-          c = 0;
-          r = Math.max(r + 1, Math.min.apply(null, foot));
-        }
-        if (r >= foot[c]) break;
-      }
-      foot[c] = r + span;
-      return { col: c, row: r };
-    });
-    return { places: out, foot: foot };
-  }
-
-  /* Rows to add to (or, below zero, take from) the last tile of each
-   * column of one stretch so the columns end level. Each last tile may
-   * lose at most `most` of what shows of it to the crop, whether it grows
-   * (cropping its sides) or shrinks (cropping its top and foot), so the level
-   * chosen is the one the most columns can reach, the lowest of those
-   * that the fewest tiles are changed for; a column that cannot reach it
-   * is left as it is. Nothing changes when the change would move any tile
-   * to another column. Returns the rows per tile (0 for most). */
-  function wallEven(spans, cols, most) {
-    var limit = most === undefined ? BALANCE_CROP : most;
-    var placed = wallPlaces(spans, cols);
-    var extra = spans.map(function () { return 0; });
-    if (spans.length < 2) return extra;
-    var last = {};
-    placed.places.forEach(function (p, i) { last[p.col] = i; });
-    var ends = Object.keys(last).map(function (col) {
-      var i = last[col], drawn = spans[i] - 1, foot = placed.foot[col];
-      // Shrinking by d crops d / drawn; growing by d crops d / (drawn + d).
-      return { i: i, foot: foot, lo: foot - Math.floor(drawn * limit),
-               hi: foot + Math.floor(drawn * limit / (1 - limit)) };
-    });
-    var best = null;
-    ends.forEach(function (e) {
-      [e.lo, e.foot, e.hi].forEach(function (level) {
-        var reach = 0, moved = 0;
-        ends.forEach(function (f) {
-          if (f.lo <= level && level <= f.hi) {
-            reach += 1;
-            if (f.foot !== level) moved += 1;
-          }
-        });
-        if (!best || reach > best.reach || (reach === best.reach && (moved < best.moved ||
-            (moved === best.moved && level < best.level)))) {
-          best = { level: level, reach: reach, moved: moved };
-        }
-      });
-    });
-    ends.forEach(function (e) {
-      if (e.lo <= best.level && best.level <= e.hi) extra[e.i] = best.level - e.foot;
-    });
-    var after = wallPlaces(spans.map(function (n, i) { return n + extra[i]; }), cols).places;
-    var same = after.every(function (p, i) { return p.col === placed.places[i].col; });
-    return same ? extra : spans.map(function () { return 0; });
-  }
-
-  /* Which headings of the wall to keep, given each group's {label,
-   * count} in order and the wall's columns: neighbouring groups too small
-   * to fill three rows are read as one stretch under one heading, so a
-   * decade of three photos leaves no band of empty columns beside it.
-   * "No date yet" and "No album" stand alone. A stretch still short at
-   * the end joins the one before. Returns one {from, to, label, count} per stretch
-   * (from and to index the groups). */
-  function joinGroups(groups, cols) {
-    var enough = 3 * Math.max(1, cols | 0);
-    var alone = function (g) { return g.label === NO_DATE || g.label === NO_ALBUM; };
-    var out = [];
-    groups.forEach(function (g, i) {
-      var open = out[out.length - 1];
-      if (open && open.count < enough && !alone(g) && !alone(groups[open.from])) {
-        open.to = i;
-        open.count += g.count;
-      } else {
-        out.push({ from: i, to: i, count: g.count });
-      }
-    });
-    // A stretch still short (the last, or one before "No date yet") joins the one before.
-    for (var k = out.length - 1; k > 0; k--) {
-      var run = out[k], before = out[k - 1];
-      if (run.count < enough && !alone(groups[run.from]) && !alone(groups[before.to])) {
-        before.to = run.to;
-        before.count += run.count;
-        out.splice(k, 1);
-      }
-    }
-    out.forEach(function (run) {
-      var names = groups.slice(run.from, run.to + 1).map(function (g) { return g.label; });
-      if (names.length === 1) run.label = names[0];
-      else if (/^\d{4}s$/.test(names[0])) run.label = names[0] + ' to ' + names[names.length - 1];
-      else run.label = names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
-    });
-    return out;
-  }
-
   /* The choices that decide which photos show and in what order, as the
    * text after `by=` on the photo page: filters, words and sort, never the
    * look of the wall (Grid or Map, tile size, how many are shown). */
@@ -368,9 +268,7 @@
               placeCounts: placeCounts, clusterPins: clusterPins,
               captionLine: captionLine, popupItem: popupItem,
               labelsAll: labelsAll, tileModel: tileModel, idOf: idOf,
-              wallPlaces: wallPlaces, wallEven: wallEven, joinGroups: joinGroups, orderKey: orderKey,
-              trailOf: trailOf, CLUSTER_PX: CLUSTER_PX, UNITS: UNITS,
-              BALANCE_CROP: BALANCE_CROP };
+              orderKey: orderKey, trailOf: trailOf, CLUSTER_PX: CLUSTER_PX, UNITS: UNITS };
   if (typeof module === 'object' && module.exports) {
     module.exports = api;
     return;
@@ -423,56 +321,6 @@
     a.appendChild(body);
     li.appendChild(a);
     return li;
-  }
-
-  /* Join the wall's small groups under one heading (`joinGroups`) and even
-   * the column ends of each stretch (`wallEven`), for the columns the wall
-   * has at its width now. */
-  function evenWall(list, more) {
-    var cols = window.getComputedStyle(list).gridTemplateColumns.split(' ').filter(Boolean).length;
-    var heads = [], runs = [[]];
-    Array.prototype.forEach.call(list.children, function (li) {
-      if (li.classList.contains('index-group')) {
-        var name = li.querySelector('.index-group-name');
-        var count = li.querySelector('.index-group-count');
-        if (!li.hasAttribute('data-label')) {
-          li.setAttribute('data-label', name ? name.textContent : '');
-          li.setAttribute('data-count', count ? count.textContent : '');
-        }
-        heads.push(li);
-        runs.push([]);
-      } else if (li.hasAttribute('data-span')) runs[runs.length - 1].push(li);
-    });
-    // Tiles before the first heading (none in practice) stand as their own stretch.
-    var stretches = [runs[0]];
-    if (heads.length) {
-      var groups = heads.map(function (li, n) {
-        return { label: li.getAttribute('data-label'), count: runs[n + 1].length };
-      });
-      joinGroups(groups, cols).forEach(function (run) {
-        var first = heads[run.from];
-        first.hidden = false;
-        first.querySelector('.index-group-name').textContent = run.label;
-        first.querySelector('.index-group-count').textContent =
-          run.from === run.to ? first.getAttribute('data-count') : run.count.toLocaleString();
-        var tiles = [];
-        for (var n = run.from; n <= run.to; n++) {
-          if (n > run.from) heads[n].hidden = true;
-          tiles = tiles.concat(runs[n + 1]);
-        }
-        stretches.push(tiles);
-      });
-    }
-    stretches.forEach(function (run, n) {
-      var spans = run.map(function (li) { return parseInt(li.getAttribute('data-span'), 10) || 1; });
-      // The last stretch goes on when more photos are still to come.
-      var extra = n === stretches.length - 1 && more ? spans.map(function () { return 0; })
-        : wallEven(spans, cols);
-      run.forEach(function (li, i) {
-        li.style.setProperty('--span', String(spans[i] + extra[i]));
-        li.classList.toggle('is-evened', extra[i] !== 0);
-      });
-    });
   }
 
   /* The address after #, with `changes` made: a new history entry, so the
@@ -570,7 +418,7 @@
     if (!data || !data.items || !index || !index.lister) return;
     var kind = root.getAttribute('data-gallery-kind') || '';
     var rows = numbered(data.items);
-    var cfg = galleryConfig();
+    var cfg = galleryConfig(data.heads);
     var current = rows;
     var grid = root.querySelector('[data-index-list]');
     var moreEl = root.querySelector('[data-index-more]');
@@ -581,27 +429,20 @@
         icons[n.getAttribute('data-icon')] = n.firstElementChild;
       });
     }
+    // The script's first draw replaces the page's own tiles, so its first
+    // EAGER pictures load at once, as the page's did (they are already in
+    // hand); every later draw, and every photo "Show more" adds, waits for
+    // the scroll. The flag drops after that first draw, in `after`.
     var drawn = 0;
-    cfg.render = function (row) { drawn += 1; return tileOf(row, kind, icons, drawn <= EAGER); };
+    var firstDraw = true;
+    cfg.render = function (row) { drawn += 1; return tileOf(row, kind, icons, firstDraw && drawn <= EAGER); };
     cfg.after = function (state, list) {
       current = list;
       drawn = 0;
-      evenWall(grid, moreEl && !moreEl.hidden);
+      firstDraw = false;
     };
     var view = index.lister(root, rows, cfg);
     index.bindPickers(root);
-
-    // Even the wall again when the window's width changes its columns.
-    var cols = 0;
-    var resized = null;
-    window.addEventListener('resize', function () {
-      clearTimeout(resized);
-      resized = setTimeout(function () {
-        var now = window.getComputedStyle(grid).gridTemplateColumns.split(' ').length;
-        if (now !== cols) { cols = now; evenWall(grid, moreEl && !moreEl.hidden); }
-      }, 150);
-    });
-    cols = window.getComputedStyle(grid).gridTemplateColumns.split(' ').length;
 
     // The rows for the map: the filters she chose, except the place.
     function listed(withoutPlace) {

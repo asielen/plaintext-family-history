@@ -61,7 +61,8 @@ class GroupingTests(_Surnames):
         self.build()
         self.assertEqual(self.files(), ['brown.html', 'kowalski.html'])
         text = self.page()
-        self.assertIn('2 people on this site carry this name, from 1790 to 1852', text)
+        self.assertIn('2 people on this site carry this name', text)
+        self.assertIn('From 1790 to 1852', text)
         self.assertIn('Jan Kowalski', text)
         self.assertIn('Anna Kowalski', text)
 
@@ -82,14 +83,14 @@ class GroupingTests(_Surnames):
         self.assertEqual(self.files(), ['kowalski.html'])
         text = self.page()
         self.assertIn('Anna Kowalska', text)
-        self.assertIn('Also written Kowalska.', text)
+        self.assertIn('Also written Kowalska<', text)
 
     def test_novakova_joins_novak(self):
         self.person(P[0], 'Marie Nováková')
         self.person(P[1], 'Josef Novak', sex='M')
         self.build()
         self.assertEqual(self.files(), ['novak.html'])
-        self.assertIn('Also written Nováková.', self.page('novak'))
+        self.assertIn('Also written Nováková<', self.page('novak'))
 
     def test_slug_collision_gets_a_suffix(self):
         # Two different surnames that fold to one file name.
@@ -180,7 +181,7 @@ class NoteTests(_Surnames):
         text = self.page()
         self.assertIn('The name means smith, from kowal.', text)
         self.assertIn('Pawel Kowalsky', text)
-        self.assertIn('Also written Kowalsky.', text)
+        self.assertIn('Also written Kowalsky<', text)
 
     def test_also_moves_only_the_spelling_it_names(self):
         # Listing Kowalska on the Kowalsky note must not drag every Kowalski
@@ -276,7 +277,7 @@ class PrivacyTests(_Surnames):
         self.assertIn('surnames/kowalski.html', self.home())
         self.assertNotIn('surnames/livesey.html', self.home())
         people = (self.out / 'people.html').read_text(encoding='utf-8')
-        self.assertIn('<a class="nm" href="surnames/kowalski.html">Kowalski</a>', people)
+        self.assertIn('<a class="sgroup-name" href="surnames/kowalski.html">Kowalski</a>', people)
         self.assertNotRegex(people, r'(?i)livesey|unwin|quayle|rupert|lucy')
         self.assertIn('<a href="./people.html">People</a>', self.home())
 
@@ -312,7 +313,7 @@ class PrivacyTests(_Surnames):
         self.conn.execute("UPDATE claims SET place_id = 'l-bbbbbbbbbb' WHERE id = 'c-hhhhhhhhhh'")
         self.build()
         text = self.page()
-        self.assertRegex(text, r'Elm Creek</a> \(2 people\)')
+        self.assertRegex(text, r'Elm Creek</a> \((2 people)\)')
         self.assertNotIn('Oak Hill', text)
 
 
@@ -321,7 +322,7 @@ class SwitchTests(_Surnames):
         self.seed_kowalskis()
         self.build()
         # The family name is one of the home page's family lines.
-        self.assertIn('<a class="family-line" href="surnames/kowalski.html">', self.home())
+        self.assertIn('<a class="pcard is-whole" href="surnames/kowalski.html">', self.home())
         self.assertIn('<a href="./people.html">People</a>', self.home())
         self.assertNotIn('surnames/index.html', self.home())
         # An old bookmark to the family names list lands on the People page.

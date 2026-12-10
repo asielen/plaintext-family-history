@@ -82,9 +82,26 @@ class TileShapeTests(unittest.TestCase):
         # A pair close together on the right beats one alone on the left.
         pair = [(0.1, 0.5, 0.06, 0.2), (0.7, 0.5, 0.06, 0.2), (0.8, 0.5, 0.06, 0.2)]
         self.assertEqual(site_mod._tile_shape((3200, 700), pair)['focus'], '94% 50%')
+        # A 3:1 panorama of three people where only two fit: the pair is
+        # shown with the third left wholly out, not cut through at the edge
+        # (centring the pair would show a sliver of the third face).
+        three = [(0.15, 0.5, 0.1, 0.2), (0.65, 0.5, 0.1, 0.2), (0.77, 0.5, 0.1, 0.2)]
+        at = site_mod._tile_shape((3000, 1000), three)['focus']
+        left = int(at.split('%')[0]) / 100 * (1 - 2 / 3)
+        self.assertLessEqual(left, 0.1)                 # the first face whole
+        self.assertGreaterEqual(left + 2 / 3, 0.7)      # the second whole
+        self.assertLessEqual(left + 2 / 3, 0.72 + 0.005)  # the third not cut
         # Faces that all fit are centred together.
         both = [(0.4, 0.5, 0.06, 0.2), (0.6, 0.5, 0.06, 0.2)]
         self.assertEqual(site_mod._tile_shape((3200, 700), both)['focus'], '50% 50%')
+
+    def test_one_rule_says_when_a_small_copy_is_too_short(self):
+        # The wall and the strips ask the same question of a picture's small
+        # copy (at most 320 on its long side, never enlarged).
+        self.assertTrue(site_mod._small_copy_too_short((3200, 700), 144))   # 320 by 70
+        self.assertFalse(site_mod._small_copy_too_short((800, 600), 144))   # 320 by 240
+        self.assertTrue(site_mod._small_copy_too_short((320, 80), 160))
+        self.assertFalse(site_mod._small_copy_too_short(None, 144))
 
     def test_a_small_decade_shares_its_heading_with_one_neighbour(self):
         # Decided by the build, never more than two decades to a heading.
@@ -112,6 +129,11 @@ class WallScriptTests(unittest.TestCase):
                     'const all = cfg.group("old", {}), one = cfg.group("old", {decade: "1870"});'
                     'return [all({d: 1870}), one({d: 1870}), all({})];')
         self.assertEqual(got, ['1860s and 1870s', '1870s', 'No date yet'])
+
+    def test_paper_shows_the_tiles_drawn_not_every_photo(self):
+        # The lists print every row; a wall of pictures not yet fetched
+        # would print as empty boxes, so the gallery opts out.
+        self.assertIs(_node('return g.galleryConfig().printAll;'), False)
 
     def test_no_script_moves_a_tile_once_it_is_drawn(self):
         # The owner's rule: no cropping to even the columns, so nothing in
@@ -318,10 +340,10 @@ class PlaceStripPopupTests(tg._Galleries):
 
     def test_the_place_strip_opens_in_the_pop_up(self):
         html = self.page(f'places/{tg.tep.FAIRVIEW}.html')
-        strip = html[html.index('class="photo-strip"'):]
-        strip = strip[:strip.index('</div>')]
+        strip = html[html.index('class="pcards pcards-strip'):]
+        strip = strip[:strip.index('</ul>')]
         self.assertIn(f'data-popup-gallery="{tg.tep.FAIRVIEW}"', strip)
-        self.assertIn("data-popup='", strip)
+        self.assertIn('data-popup="', strip)
         self.assertIn('vendor/fha-popup.js', html)
 
 

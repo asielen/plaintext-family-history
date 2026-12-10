@@ -1,0 +1,8 @@
+{#- "Related sources" on a source page: at most four records, as shared
+    record rows (`_parts.html`). Drawn by `_fill_related_sources` once every
+    source page is built, since each row counts the other record's facts. -#}
+{% import "_parts.html" as parts %}
+<section class="source-related" aria-labelledby="related">
+  <h2 id="related">Related sources</h2>
+  <ul class="rrows">{% for r in rows %}{{ parts.record_row(r) }}{% endfor %}</ul>
+</section>

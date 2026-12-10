@@ -130,7 +130,7 @@ class SharedBuildTests(unittest.TestCase):
         # place is the restricted house, which shows as Fairview (SPEC 15).
         page = (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
         line = next(ln for ln in page.splitlines() if '214 North 5th Street' in ln)
-        self.assertIn(f'at <a href="../places/{FAIRVIEW}.html">Fairview</a>', line)
+        self.assertIn(f'214 North 5th Street, <a href="../places/{FAIRVIEW}.html">Fairview</a>', line)
         self.assertNotIn(MARKED, line)
         self.assertNotIn('Fairview, Kansas', line)   # the house's written place_text
 

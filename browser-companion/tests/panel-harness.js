@@ -308,9 +308,14 @@ async function settle() { for (let i = 0; i < 20; i++) await tick(); }
 // panel wrote. Without it the store starts empty, as on a fresh install.
 // `beforePanel(window)` runs after the libraries load, before panel.js.
 // `titleFor(url)` is the title a tab shows once a batch sends it to `url`.
+// `loadFor(url, n)` says how the n-th load of `url` (1 = the first, 2 = the
+// next after a reload) goes: 'ok' (the default), 'never' (a slow connection:
+// no "complete" ever comes), or 'quiet' (the page is complete but the
+// "complete" event was missed); a number is a page that finishes that many
+// milliseconds later. `reloads` lists every tabs.reload.
 // `sharedStore` is a chrome.storage.local two panels (two windows) share, used
 // as it is - with its one service worker (`p.worker`).
-async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage, beforePanel, titleFor,
+async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage, beforePanel, titleFor, loadFor,
   sharedStore, waitReady = true }) {
   const getHolds = new Map(); // tab id -> promise the next tabs.get answer waits on
   const doc = makeDocument();
@@ -333,6 +338,22 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
   const storageReads = []; // the keys of every get (the service worker's too)
   prof.readLogs.push(storageReads);
   const navigations = []; // { id, url } of every tabs.update
+  const reloads = []; // the tab id of every tabs.reload
+  const loadCount = new Map(); // url -> loads so far
+  function load(id, url) {
+    const n = (loadCount.get(url) || 0) + 1;
+    loadCount.set(url, n);
+    const t = tabs.get(id);
+    const how = loadFor ? loadFor(url, n) : 'ok';
+    t.status = how === 'never' || how === 'stuck' || typeof how === 'number' ? 'loading' : 'complete';
+    if (how === 'ok' || typeof how === 'number') {
+      setTimeout(() => {
+        t.status = 'complete';
+        fireUpdated(id, { status: 'complete' });
+      }, how === 'ok' ? 0 : how);
+    }
+    return how;
+  }
   const downloads = []; // chrome.downloads.download calls (the ledger's reading copy)
   const ports = []; // this panel's ports to the service worker
   const opened = []; // the addresses of the tabs the panel opened (tabs.create)
@@ -425,10 +446,20 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
           chrome.runtime.lastError = undefined;
           return;
         }
-        t.url = props.url;
-        t.title = titleFor ? titleFor(props.url) : t.title;
+        // A page that has not started to arrive ('never') has not committed:
+        // as in Chrome, the tab still holds the previous page's address and title.
+        if (load(id, props.url) !== 'never') {
+          t.url = props.url;
+          t.title = titleFor ? titleFor(props.url) : t.title;
+        }
         if (cb) cb(t);
-        setTimeout(() => fireUpdated(id, { status: 'complete' }), 0);
+      },
+      reload: (id, props, cb) => {
+        reloads.push(id);
+        const t = tabs.get(id);
+        if (typeof props === 'function') cb = props;
+        if (cb) cb();
+        load(id, t.url);
       },
     },
     scripting: { executeScript: async () => {} },
@@ -589,7 +620,7 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
   let nextTabId = 8;
   return {
     doc, $, tab, sent, sentTo, written, filed, writeFails, sendFails, external, fetched, ready,
-    storage: store, storageReads, navigations, downloads, opened, window, chrome, hostLists, listCalls,
+    storage: store, storageReads, navigations, reloads, downloads, opened, window, chrome, hostLists, listCalls,
     get worker() { return worker(); },
     // A write the browser refuses: fn(key) gives the reason, or null.
     setStorageFault(fn) { prof.fault = fn; },

@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.70, 2026-12-09**
+**Version 2.73, 2026-12-09**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -317,8 +317,10 @@ birth: 1840~                     # optional PROVISIONAL estimate (unsourced); ED
 birth_place: Easton, New York    #   birth/death claim. Linter tracks these toward a source.
 death: 1941                      #   birth_place / death_place: optional, as written, unsourced,
 death_place: Riverton, California   # going with the estimate beside them
-tags: [brick-wall]               # optional; the owner's own labels for finding and grouping people
-                                 #   (research status, a project) - never facts; shown on the site
+tags: [Railroad worker]          # optional; the owner's own labels for grouping people (a trade,
+                                 #   a lodge, a project) - never facts; the site shows them under the
+                                 #   name, each linking to a page of everyone carrying it, so research
+                                 #   status belongs in ## Research Notes, not here
 summary: Railroad bookkeeper who raised three children in Fairview.   # optional; who this person
                                  #   was, in one sentence of the owner's words; reads as story (below)
 page_sections: map, roles        # optional; extra parts of THIS person's site page the owner
@@ -593,8 +595,11 @@ views:
 site:                         # `fha site` presentation
   archive_name: The Hartley Family Archive   # site title (default "Family History Archive")
   hero: hartley-portrait-1895.jpg   # homepage banner: a photo reference, or a mapping
-                              #   {image:, title:, tagline:}; a photo that cannot be published is
-                              #   replaced by the default banner
+                              #   {image:, title:, tagline:, focus:, portrait_size:}; focus is the
+                              #   part of the photo kept in view ("center 30%"), portrait_size how
+                              #   wide the featured ancestor's picture stands (small | medium |
+                              #   large, default medium); with no photo, or one that cannot be
+                              #   published, the homepage has no banner photo
   home_person: p-xxxxxxxxxx   # whose pedigree the family chart page shows (default: root_person)
   home_pedigree_generations: 5   # generations of that pedigree (default 5, at most 8)
   featured_person: p-xxxxxxxxxx   # the homepage's featured ancestor (default: the home person
@@ -905,7 +910,7 @@ A single `places/places.yaml` holds all places and every structured fact about t
 - A word on neither list, or a value that is not a single word of text (a list, a number), is the owner's to keep or change: the linter warns about it, names the place and the word, and rewrites nothing. The site shows a word as written.
 - No tool assigns a kind. The owner writes it, or an AI proposes one from what the archive says about the place (its name, notes, history, claims and sources, never the name alone) and writes it only on the owner's yes. When no word fits, the AI proposes a word for `place_kinds:` and does not write one of its own.
 - A kind does not change whether a place is restricted (§19). The derived address rule above reads `within:` and what is recorded there, never `kind:`, and `restricted: false` is still the way to turn it off.
-- The site shows the kind on the place's page with the two places nearest above it: the places it sits `within:`, then the parts of the outermost one's `hierarchy:` above that place's own name ("Cemetery, Fairview, Breton County" for a cemetery `within:` Fairview; "Cemetery, Breton County, Kansas" for one registered by its hierarchy alone). The Places index gathers places by kind: the listed words in list order, then any other word as its own group, then the places with no kind.
+- The site shows the kind on the place's page with the two places nearest above it: the places it sits `within:`, then the parts of the outermost one's `hierarchy:` above that place's own name ("Cemetery, Fairview, Breton County" for a cemetery `within:` Fairview; "Cemetery, Breton County, Kansas" for one registered by its hierarchy alone). The Places index lets the reader narrow it to one kind: one choice per word in use, the most used first, then the places with no kind.
 
 **Place notes (Obsidian link mode).** With `links: obsidian` (§18), `fha views places` (and `fha views refresh`) writes one generated note per registered place: `places/{slug}_{l-id}.md`, the slug being the place's `name` folded to lowercase letters, digits and hyphens. The note exists so a place link has a file Obsidian can follow and each place is one node in its graph. It opens with frontmatter whose `aliases:` hold the place's ID, `name` and `alt_names`, and, for a place with coords, `location: [lat, lon]`, the property Obsidian's map views read; then the `<!-- GENERATED … -->` header and the purpose block (§16a), then what the registry says: the hierarchy, the place it sits `within`, the coords, the other names, the dated `history:` and the `notes:`. Every registered place without a page gets one. It lists no people or sources: Obsidian's backlinks show what mentions the place. `places.yaml` stays the only truth: the note is rebuilt from it and never read back, a change is made in `places.yaml`, and a place renamed there gets a note under its new name while the old note is removed and links naming the old file are pointed at the new one. A file in `places/` without the header is the human's: it is never overwritten or removed, and it is a link target only when it is that place's page (below). `fha views clean` removes the notes and never a page, and in `id` mode no notes are written. The note adds nothing an export can carry: `fha site` builds its place pages from the registry, the index and the place's page, and no export copies `places/`.
 
@@ -1068,6 +1073,9 @@ Per the filename grammars of §13, a person, stub or curated alike (§9), has, i
 ## Research Notes
 (hunches, leads, brick walls - see §16b; a question goes in the research file or `notes/questions.md`, §17b)
 
+## Open Questions
+(optional, never scaffolded: a short list of what the family still wonders about this person, for relatives to read - see §16b)
+
 ## Friends & Family
 (non-relative connections and context - the FAN club)
 ```
@@ -1085,6 +1093,8 @@ Every document a tool writes or scaffolds (a profile, a source record, a generat
 Every profile carries its own `## Research Notes` section (above): free prose for hunches, leads and brick walls, the lightweight default home for working notes on this person.
 
 A research file holds what outgrows that: `## Research Notes` (the overflow, not a duplicate of the profile's section) and `## Open Questions` (this person's questions and working answers, in the §17b entry form). **It exists only once something is written in it.** No tool scaffolds an empty one: `fha person new`, `fha stubs` and `fha person promote` never create it, and a tool that writes this person's first question or overflow note creates the file at that moment. A research file holding nothing but its scaffold is clutter and may be deleted. A person with both keeps the profile's `## Research Notes` as the short version; tooling never reconciles the two.
+
+A profile may also carry a short `## Open Questions` list of its own: plain lines a relative can read (`- When and where did he die?`), not §17b entries. No tool reads it as a question, scaffolds it, or adds to it. The site shows the profile's `## Research Notes` and `## Open Questions` together at the foot of the person page, at most four lines of each (list items, or paragraphs when there is no list), private and AI-draft text withheld as anywhere else (§16c); a section the profile does not have shows nothing.
 
 The `## Sources` section is never hand-maintained; it is generated from cited claims (§21b).
 

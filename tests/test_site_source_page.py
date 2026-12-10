@@ -426,6 +426,77 @@ class ReadAlongsideTests(_SourcePage):
         self.build()
         return self.page('s-eeeeeeeeee')
 
+    def test_the_transcription_is_full_width_and_the_facts_sit_beside_the_scan(self):
+        page = self.seed_pages(['p1'], '## p. 1' + chr(10) + 'Dear sister' + chr(10) + ('Line' + chr(10)) * 40)
+        frame = page[page.index('<div class="source-frame'):page.index('data-source-text')]
+        self.assertIn('has-facts', frame)
+        frame = frame[:frame.rindex('<section')]
+        # The scan, the facts and who is named are in the frame; the words are not.
+        self.assertIn('data-scan', frame)
+        self.assertIn('id="says"', frame)
+        self.assertIn('id="people-named"', frame)
+        self.assertNotIn('class="transcript"', frame)
+        self.assertLess(page.index('id="says"'), page.index('data-source-text'))
+        self.assertNotIn('class="source-top', page)
+        # The linked copy's table has more columns than a half-width column
+        # holds, so its facts go under the frame, full width.
+        out = self.root / 'linked'
+        self.build(linked=True, out=out)
+        wide = self.page('s-eeeeeeeeee', out)
+        self.assertNotIn('has-facts', wide)
+        self.assertGreater(wide.index('id="says"'), wide.index('class="source-record"'))
+
+    def _claims_in_page(self, page):
+        says = page[page.index('id="says"'):]
+        return says[:says.index('</table>')].count('<tr') - 1
+
+    def test_a_long_list_of_facts_goes_under_the_frame_not_beside_a_short_scan(self):
+        self.seed_pages(['p1'], 'Dear sister')
+        self.build()
+        base = self._claims_in_page(self.page('s-eeeeeeeeee'))
+        # Five claims still sit beside the scan; the sixth moves them under it.
+        for n in range(5 - base):
+            self.claim(f'c-longlist{n}', 's-eeeeeeeeee', 'residence', '1880', [MARGARET])
+        self.build()
+        page = self.page('s-eeeeeeeeee')
+        self.assertEqual(self._claims_in_page(page), 5)
+        self.assertIn('has-facts', page)
+        self.claim('c-longlist-six', 's-eeeeeeeeee', 'residence', '1881', [MARGARET])
+        self.build()
+        page = self.page('s-eeeeeeeeee')
+        self.assertEqual(self._claims_in_page(page), 6)
+        self.assertNotIn('has-facts', page)
+        self.assertGreater(page.index('id="says"'), page.index('class="source-record"'))
+        self.assertLess(page.index('id="says"'), page.index('data-source-text'))
+
+    def test_a_short_list_stays_beside_the_scan(self):
+        page = self.seed_pages(['p1'], 'Dear sister')
+        self.assertIn('has-facts', page)
+
+    def test_a_tie_that_is_not_family_never_reads_family_tie(self):
+        import _lib
+        for nature in sorted(_lib.RELATIONSHIP_NATURES):
+            word = site._claim_supports_word('relationship', nature)
+            kin = nature not in (_lib.SOCIAL_TIE_SUBTYPES | {'member-of', 'employer', 'employee',
+                                                            'enslaver', 'enslaved-by'})
+            with self.subTest(nature):
+                self.assertEqual(word == 'Family tie', kin, word)
+        self.assertEqual(site._claim_supports_word('relationship', None), 'Family tie')
+        self.assertEqual(site._claim_supports_word('relationship', 'member-of'), 'Membership')
+
+    def test_a_lodge_roster_page_has_no_family_tie(self):
+        from example_site import example_site
+        out, _ = example_site(site)
+        roster = (out / 'sources' / 's-3m7k9n2p4q.html').read_text(encoding='utf-8')
+        self.assertIn('Membership', roster)
+        self.assertNotIn('Family tie', roster)
+
+    def test_sections_are_a_step_under_the_title_and_lists_end_with_the_facts(self):
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertRegex(css, r'article\.source h2 \{ font-size: var\(--text-lg\)')
+        self.assertRegex(css, r'article\.source ul\.prows, article\.source ul\.rrows \{ max-width: none; \}')
+        self.assertIn('.mark-legend .legend-item { white-space: nowrap; }', css)
+
     def test_a_heading_finds_its_page_by_the_label_the_record_gives_it(self):
         page = self.seed_pages(['p2056', 'p2055'], '## p. 2055\nDear sister\n\n## p. 2056\nYour Margaret\n')
         self.assertRegex(page, r'id="tr-page-1" data-tr-page="0" dir="auto">p\. 2055 <a class="tr-page-link" '
@@ -675,9 +746,9 @@ class HeadTests(_SourcePage):
         self.assertIn('Held at</dt><dd>National Archives</dd>', page)
         # A relative reads what kind of record it is and who said it, not
         # the genealogist's "secondhand information".
-        self.assertIn('About this record</dt><dd>The original record. Some of what it says came '
-                      'from people who were there, some from people who heard it from others.</dd>',
-                      page)
+        self.assertIn('Kind of record</dt><dd>Original record · some told by people who were '
+                      'there, some heard from others</dd>', page)
+        self.assertNotIn('About this record', page)
         self.assertNotIn('Reliability', page)
         self.assertNotIn('secondhand', page)
         self.assertIn('data-cite-copy hidden', page)
@@ -789,15 +860,15 @@ class ClaimMarkTests(_SourcePage):
         self.build()
         self.assertEqual(_marks(self.page('s-aaaaaaaaaa')), {'birth 1840-03-03': 'agrees'})
         census = self.page(CENSUS)
-        self.assertEqual(_marks(census), {'birth 1840~': 'less', 'residence 1850': 'agrees'})
-        self.assertIn('agrees, but says less than the person&#39;s page', census)
+        self.assertEqual(_marks(census), {'birth 1840~': 'less', 'residence 1850': ''})
+        self.assertIn('agrees, but less exact than the person&#39;s page', census)
         self.assertEqual(_marks(self.page('s-eeeeeeeeee')), {'birth 1838': 'conflicts'})
         obituary = self.page('s-eeeeeeeeee')
         # Never colour alone: the words are there for a screen reader, and a
         # legend names only the marks the table uses.
-        self.assertIn('<span class="visually-hidden">conflicts with the person&#39;s page</span>', obituary)
+        self.assertIn('<span class="visually-hidden">differs from the person&#39;s page</span>', obituary)
         legend = re.search(r'<p class="note mark-legend">(.*?)</p>', obituary, re.S).group(1)
-        self.assertIn('conflicts', legend)
+        self.assertIn('differs from', legend)
         self.assertNotIn('agrees', legend)
 
     def test_a_claim_is_used_on_the_page_of_whose_fact_it_is(self):
@@ -808,8 +879,8 @@ class ClaimMarkTests(_SourcePage):
                    roles={THOMAS: 'child', MARGARET: 'parent', LIVE: 'godparent'})
         self.build()
         page = self.page('s-aaaaaaaaaa')
-        row = page[page.index('<td>Baptism</td>'):]
-        used_on = re.findall(r'<td>(.*?)</td>', row, re.S)[1]
+        row = page[page.index('<span class="say-type">Baptism</span>'):]
+        used_on = row[:row.index('</td>')]
         self.assertIn('Thomas Edward Hartley', used_on)
         self.assertNotIn('Margaret', used_on)
         self.assertNotIn('Livesey', page)
@@ -827,6 +898,142 @@ class ClaimMarkTests(_SourcePage):
         self.assertNotIn('class="claim-mark mark-', page)
 
 
+class RedesignedSourcePageTests(_SourcePage):
+    """The page of one record as the redesign lays it out: what differs
+    first and saying what the person's page has, the most exact place only,
+    people named by their part in the record, related records as shared
+    rows (at most four), and the records before and after in date order."""
+
+    dated = ClaimMarkTests.dated
+    seed_births = ClaimMarkTests.seed_births
+
+    def test_what_differs_comes_first_and_says_what_the_persons_page_has(self):
+        self.seed_births()
+        # A second claim on the obituary that agrees, dated before the
+        # differing one, must still come after it.
+        self.dated('c-ffffffffff', 's-eeeeeeeeee', 'residence', '1850', '1850-01-01', '1850-12-31', [THOMAS])
+        self.conn.execute("UPDATE claims SET date_min = '1830-01-01' WHERE id = 'c-ffffffffff'")
+        self.build()
+        page = self.page('s-eeeeeeeeee')
+        says = page[page.index('<h2 id="says">'):]
+        self.assertLess(says.index('birth 1838'), says.index('residence 1850'))
+        self.assertRegex(says, r'say-instead">[^<]*<a href="\.\./persons/' + THOMAS + r'\.html">Thomas Edward Hartley</a>'
+                               r'&rsquo;s page has <time datetime="1840-03-03">3 March 1840</time> in Easton')
+        # A claim that agrees says nothing of the sort.
+        census = self.page(CENSUS)
+        self.assertNotIn('say-instead', census)
+
+    def test_two_places_are_told_apart(self):
+        self.seed_births()
+        self.conn.execute("UPDATE claims SET place_text = 'Columbus, Ohio' WHERE id = 'c-cccccccccc'")
+        self.conn.execute("UPDATE claims SET place_text = 'Fairview' WHERE id = 'c-bbbbbbbbbb'")
+        self.build()
+        page = self.page(CENSUS)
+        self.assertRegex(page, r'<dd>[^<]*(Columbus, Ohio · Fairview|Fairview · Columbus, Ohio)')
+
+    def test_a_line_nothing_is_compared_with_has_no_mark(self):
+        self.seed_births()
+        self.build()
+        census = self.page(CENSUS)
+        # Residence is not compared with the person's page: no tick.
+        self.assertEqual(census.count('class="claim-mark mark-agrees"'), 0)
+        self.assertNotIn('agrees with the person', census)
+
+    def test_a_tie_between_associates_is_named_for_what_it_is(self):
+        self.seed_births()
+        self.person(MARGARET, 'Margaret Cole')
+        self.claim('c-gggggggggg', CENSUS, 'relationship', '1850', [THOMAS, MARGARET],
+                   roles={THOMAS: 'associate', MARGARET: 'associate'})
+        self.conn.execute("UPDATE claims SET subtype = 'associate' WHERE id = 'c-gggggggggg'")
+        self.claim('c-hhhhhhhhhh', CENSUS, 'relationship', '1850', [THOMAS, MARGARET],
+                   roles={THOMAS: 'spouse', MARGARET: 'spouse'})
+        self.build()
+        page = self.page(CENSUS)
+        self.assertIn('<span class="say-type">Associate</span>', page)
+        self.assertEqual(page.count('<span class="say-type">Family tie</span>'), 1)
+
+    def test_the_most_exact_place_only(self):
+        self.seed_births()
+        self.conn.execute("UPDATE claims SET place_text = 'Easton, Washington County, New York' "
+                          "WHERE id = 'c-cccccccccc'")
+        self.build()
+        page = self.page(CENSUS)
+        facts = page[page.index('<dl class="meta">'):page.index('</dl>')]
+        self.assertIn('<dt>', facts)
+        self.assertIn('Easton, Washington County, New York', facts)
+        self.assertNotRegex(facts, r'<dd>New York, ')
+        self.assertIn('>Place<', facts.replace('</svg>', '>').replace('</dt>', '<'))
+
+    def test_people_named_are_shared_person_rows_with_their_part_only(self):
+        self.seed_census()
+        self.build()
+        page = self.page()
+        named = page[page.index('<h2 id="people-named">'):]
+        named = named[:named.index('</ul>')]
+        self.assertNotIn('Livesey', named)
+        self.assertEqual(named.count('<li class="prow">'), 3)
+        self.assertIn('<small>Head of household, parent</small>', named)
+
+    def test_a_person_row_with_no_page_is_plain_words_and_not_a_link(self):
+        import jinja2
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(ROOT / 'tools' / 'templates')),
+                                 autoescape=True)
+        out = env.from_string('{% import "_parts.html" as parts %}{{ parts.person_row(p) }}').render(
+            p={'href': '', 'name': 'Ida Wren', 'years': '', 'line': 'Witness · not in the tree yet',
+               'face': '', 'drawn': False})
+        self.assertIn('<span class="prow-name">Ida Wren</span>', out)
+        self.assertNotIn('<a ', out)
+        self.assertIn('not in the tree yet', out)
+
+    def test_related_records_are_shared_rows_nearest_first_and_at_most_four(self):
+        self.seed_census()
+        for n, year in enumerate(('1941', '1942', '1943', '1944', '1945')):
+            sid = f's-{"vwxyz"[n] * 10}'
+            self.source(sid, f'{year} census, Hartley household', source_type='census', date=year)
+            self.claim(f'c-{"vwxyz"[n] * 10}', sid, 'residence', year, [THOMAS], roles={THOMAS: 'head'})
+        self.build()
+        page = self.page()
+        related = page[page.index('<h2 id="related">'):]
+        related = related[:related.index('</section>')]
+        self.assertEqual(related.count('<li class="rrow'), 4)
+        self.assertIn('Same household', related)
+        self.assertNotIn('1945 census', related)    # the farthest in time is the one left out
+        self.assertNotIn('fha-related', page)         # the marker is always replaced
+
+    def test_a_record_naming_a_living_person_is_not_related_or_next_on_a_shared_site(self):
+        self.seed_census()
+        self.source('s-ffffffffff', '1950 census, Hartley household', source_type='census', date='1950')
+        self.claim('c-ffffffffff', 's-ffffffffff', 'residence', '1950', [THOMAS, LIVE],
+                   roles={THOMAS: 'head', LIVE: 'household_member'})
+        self.build()
+        page = self.page()
+        self.assertNotIn('1950 census', page)
+        out = self.root / 'linked'
+        self.build(linked=True, out=out)
+        self.assertIn('1950 census', self.page(out=out))
+
+    def test_previous_and_next_in_date_order(self):
+        self.seed_census()
+        for sid, title, date in (('s-gggggggggg', 'Wedding notice', '1930'),
+                                 ('s-hhhhhhhhhh', 'Obituary', '1950')):
+            self.source(sid, title, source_type='newspaper', date=date)
+            self.claim('c-' + sid[2:], sid, 'death', date, [THOMAS])
+            self.conn.execute('UPDATE sources SET date_min = ? WHERE id = ?', (date + '-01-01', sid))
+        self.conn.execute("UPDATE sources SET date_min = '1940-04-01' WHERE id = ?", (CENSUS,))
+        self.build()
+        page = self.page()
+        step = page[page.index('<nav class="source-step"'):]
+        self.assertIn('Wedding notice', step[:step.index('step-next')])
+        self.assertIn('Obituary', step[step.index('step-next'):])
+
+    def test_the_citation_is_a_soft_box_with_an_icon_copy_button(self):
+        self.seed_census()
+        self.build()
+        page = self.page()
+        self.assertIn('<div class="cite-box">', page)
+        self.assertRegex(page, r'data-cite-copy hidden><button type="button" class="ib" aria-label="Copy the citation"')
+
+
 class PeopleNamedTests(_SourcePage):
     def test_everyone_the_page_may_name_with_their_part_and_tie(self):
         self.seed_census()
@@ -837,15 +1044,200 @@ class PeopleNamedTests(_SourcePage):
         self.build()
         page = self.page()
         named = page[page.index('<h2 id="people-named">'):]
-        named = named[:named.index('</dl>')]
+        named = named[:named.index('</ul>')]
         self.assertIn('Head of household', named)
-        self.assertIn("Child, household member. Thomas Edward Hartley&#39;s son", named)
+        # The part in this record only, never how they are kin to anyone.
+        self.assertIn('<small>Child, household member</small>', named)
+        self.assertNotIn('son</', named)
         # A stub has a page like anyone the shared site shows.
         self.assertIn(f'<a href="../persons/{STUB}.html">Stella Stubb</a>', named)
         self.assertNotIn('Not in the tree yet', named)
         for hidden in ('Livesey', 'Walter', LIVE):
             self.assertNotIn(hidden, page)
-        self.assertEqual(named.count('<dt>'), 4)   # Thomas, Margaret, Roland, Stella
+        self.assertEqual(named.count('<li class="prow">'), 4)   # Thomas, Margaret, Roland, Stella
+
+
+class PeopleNotInTheTreeTests(_SourcePage):
+    """A list of lodge members names people who have no record. The page
+    lists them by the name the record gives, as plain words, and never
+    prints a code."""
+
+    GHOST1, GHOST2, GHOST3 = 'p-zzzzzzzza1', 'p-zzzzzzzza2', 'p-zzzzzzzza3'
+
+    def seed(self):
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        extra = (f'people:\n  - "[[{THOMAS}]]"\n  - "Jonas Pike"\n'
+                 f'  - "[[{self.GHOST1}|Hiram Coombs]]"\n  - "[[{self.GHOST3}]]"\n')
+        self.source('s-lodgelist1', 'Lodge picnic list', source_type='other',
+                    date='1885', extra=extra)
+        self.claim('c-lodgelist1', 's-lodgelist1', 'residence', '1885',
+                   [THOMAS, self.GHOST1, self.GHOST2, self.GHOST3],
+                   roles={self.GHOST2: 'witness'})
+
+    def named(self, page):
+        named = page[page.index('<h2 id="people-named">'):]
+        return named[:named.index('</ul>')]
+
+    def test_a_name_the_record_gives_is_listed_with_no_link_on_both_builds(self):
+        self.seed()
+        self.build()
+        linked = self.root / 'linked'
+        self.build(linked=True, out=linked)
+        for out in (self.out, linked):
+            named = self.named(self.page('s-lodgelist1', out))
+            self.assertIn('Jonas Pike', named)
+            self.assertIn('Hiram Coombs', named)
+            self.assertEqual(named.count('<li class="prow">'), 3)   # Thomas, Jonas, Hiram
+            self.assertNotIn('<a href="../persons/p-zzz', named)
+            self.assertIn('Not in the tree yet', named)
+
+    def test_no_page_prints_a_code_or_a_dangling_mark(self):
+        self.seed()
+        self.build()
+        page = self.page('s-lodgelist1')
+        for ghost in (self.GHOST1, self.GHOST2, self.GHOST3):
+            self.assertNotIn(ghost, page)
+        self.assertNotRegex(page, r'<mark>\[p-')
+        self.assertNotIn('[p-', page)
+
+
+class SamePlaceAndTimeTests(_SourcePage):
+    """Two records are "Same place and time" when facts in them are at the
+    same small place within five years of each other, by the facts' own
+    dates, not the dates of the papers they are written on."""
+
+    TOWN, HOUSE = 'l-tttttttttt', 'l-hhhhhhhhhh'
+    ANNA = 'p-aaaaaaaaaa'
+
+    def seed(self, place_kind, fact_a='1880', fact_b='1955', persons_b=None):
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.person(MARGARET, 'Margaret Cole')
+        self.place(self.TOWN, 'Fairview')
+        self.conn.execute('UPDATE places SET kind = ? WHERE id = ?', (place_kind, self.TOWN))
+        self.source('s-letterlett', 'Letter written in 1950', source_type='letter', date='1950')
+        self.claim('c-letterlett', 's-letterlett', 'residence', fact_a, [THOMAS])
+        self.source('s-certcertif', 'Birth certificate, 1955', source_type='vital-record', date='1955')
+        self.claim('c-certcertif', 's-certcertif', 'birth', fact_b, persons_b or [MARGARET])
+        self.conn.execute('UPDATE claims SET place_id = ?', (self.TOWN,))
+
+    def related(self, sid):
+        page = self.page(sid)
+        return page[page.index('<h2 id="related">'):] if '<h2 id="related">' in page else ''
+
+    def test_records_near_in_date_in_one_town_are_not_related_by_the_town(self):
+        self.seed('town')
+        self.build()
+        self.assertNotIn('Same place and time', self.related('s-letterlett'))
+        self.assertNotIn('Same place and time', self.related('s-certcertif'))
+
+    def test_the_papers_own_date_is_not_the_facts_date(self):
+        self.seed('address', fact_a='1880', fact_b='1955')
+        self.build()
+        self.assertNotIn('Birth certificate', self.related('s-letterlett'))
+
+    def test_two_facts_at_one_address_in_the_same_years_are_related(self):
+        self.seed('address', fact_a='1953', fact_b='1955')
+        self.build()
+        rel = self.related('s-letterlett')
+        self.assertIn('Birth certificate, 1955', rel)
+        self.assertIn('Same place and time', rel)
+
+    def test_a_town_relates_records_that_name_the_same_person(self):
+        self.seed('town', fact_a='1953', fact_b='1955', persons_b=[THOMAS])
+        self.build()
+        self.assertIn('Same place and time', self.related('s-letterlett'))
+
+    def test_equal_distance_records_come_in_date_order(self):
+        self.seed('address', fact_a='1950', fact_b='1952')
+        for n, (title, yr) in enumerate((('Zed record', '1948'), ('Abe record', '1952'))):
+            sid = f's-orderorde{n}'
+            self.source(sid, title, source_type='letter', date=yr)
+            self.claim(f'c-orderorde{n}', sid, 'residence', yr, [MARGARET])
+            self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', (self.TOWN, f'c-orderorde{n}'))
+        self.build()
+        rel = self.related('s-letterlett')
+        self.assertLess(rel.index('Zed record'), rel.index('Abe record'))
+
+
+class RelatedPassTests(_SourcePage):
+    """"Related sources" needs other pages' fact counts, so it is drawn after
+    every source page is built. That pass must not read the pages back from
+    disk (it once took minutes on a big archive), and the small pictures it
+    makes belong to the page that shows them."""
+
+    def seed(self):
+        from PIL import Image
+        self.seed_census()
+        self.source('s-vvvvvvvvvv', '1930 census, Hartley household', source_type='census', date='1930')
+        self.claim('c-vvvvvvvvvv', 's-vvvvvvvvvv', 'residence', '1930', [THOMAS], roles={THOMAS: 'head'})
+        rel = 'documents/census/1930_s-vvvvvvvvvv.jpg'
+        img = self.root / rel
+        img.parent.mkdir(parents=True, exist_ok=True)
+        Image.new('RGB', (60, 40), (90, 90, 20)).save(img)
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          ('s-vvvvvvvvvv', rel, 'front'))
+
+    def test_no_page_is_read_back_and_every_page_has_its_rows(self):
+        self.seed()
+        reads = []
+        real = Path.read_text
+
+        def counting(path, *a, **kw):
+            if path.suffix == '.html' and path.parent.name == 'sources':
+                reads.append(path.name)
+            return real(path, *a, **kw)
+        with unittest.mock.patch.object(Path, 'read_text', counting):
+            self.build()
+        self.assertEqual(reads, [])
+        page = self.page()
+        self.assertIn('1930 census, Hartley household', page)
+        self.assertNotIn('fha-related', page)
+
+    def test_a_picture_first_made_for_a_related_row_is_the_pages_own_file(self):
+        self.seed()
+        self.build()
+        import site_changes
+        units = site_changes.load_manifest(self.root, self.out)['units']
+        thumbs = [f for f in units[f's:{CENSUS}']['files'] if f.startswith('media/thumbs/')]
+        self.assertTrue(thumbs, units[f's:{CENSUS}']['files'])
+
+
+@unittest.skipUnless(__import__('os').environ.get('FHA_SCALE_TESTS') == '1',
+                     'scale test, run only on request: set FHA_SCALE_TESTS=1')
+class RelatedPassScaleTests(unittest.TestCase):
+    """On a made-up archive of hundreds of people and thousands of records,
+    drawing every page's related sources takes a small part of the time the
+    pages take to build."""
+
+    def test_the_related_pass_is_a_small_part_of_building_the_pages(self):
+        import tempfile
+        import time
+        import make_large_archive
+        from index import build_index
+        from _lib import load_fha_yaml
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'archive'
+            make_large_archive.make_archive(root, people=600, sources=3000)
+            build_index(root, load_fha_yaml(root))
+            spent = {'pages': 0.0, 'related': 0.0}
+
+            def timed(key, fn):
+                def wrapper(*a, **kw):
+                    started = time.monotonic()
+                    try:
+                        return fn(*a, **kw)
+                    finally:
+                        spent[key] += time.monotonic() - started
+                return wrapper
+            cls = site._SiteBuilder
+            with unittest.mock.patch.object(cls, 'build_source_page',
+                                            timed('pages', cls.build_source_page)),                     unittest.mock.patch.object(cls, '_fill_related_sources',
+                                               timed('related', cls._fill_related_sources)):
+                site.run_site(root, Path(tmp) / 'site')
+        self.assertGreater(spent['pages'], 0)
+        self.assertLess(spent['related'], 0.25 * spent['pages'], spent)
 
 
 class RelatedSourcesTests(_SourcePage):
@@ -866,7 +1258,8 @@ class RelatedSourcesTests(_SourcePage):
         related = census[census.index('<h2 id="related">'):]
         related = related[:related.index('</ul>')]
         self.assertIn('1930 census, Hartley household', related)
-        self.assertIn('Same household. Census', related)
+        self.assertIn('Same household · Census', related)
+        self.assertIn('class="rrow', related)   # the shared record row
         notice = self.page('s-gggggggggg')
         self.assertNotIn('Obituary of Thomas', notice)
         self.assertNotIn('Same newspaper', notice)
@@ -959,6 +1352,15 @@ class ScriptTests(unittest.TestCase):
     def test_the_script_parses(self):
         r = subprocess.run(['node', '--check', str(SOURCE_JS)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_the_browsers_person_row_draws_a_name_with_no_page_as_the_macro_does(self):
+        js = (ROOT / 'tools' / 'templates' / 'vendor' / 'fha-index.js').read_text(encoding='utf-8')
+        row = js[js.index('function personRow'):js.index('api.personRow')]
+        self.assertIn("'prow-name'", row)
+        self.assertIn('personIcon()', row)
+        self.assertIn('if (p.href)', row)
+        macro = (ROOT / 'tools' / 'templates' / '_parts.html').read_text(encoding='utf-8')
+        self.assertIn('<span class="prow-name">', macro)
 
 
 if __name__ == '__main__':

@@ -14,9 +14,13 @@ people:
 places:
   - "[[l-7c1a9f4e22|Fairview]]"
 files:
-  - file: documents/vital-record/calvin-hartley-marriage-1898_s-fb2345678c.txt
+  - file: documents/vital-record/calvin-hartley-marriage-1898_s-fb2345678c/calvin-hartley-marriage-1898_s-fb2345678c.txt
+    role: transcript
     is_primary: true
     original_filename: calvin-harriet-marriage-1898.txt
+  - file: documents/vital-record/calvin-hartley-marriage-1898_s-fb2345678c/calvin-hartley-marriage-1898_s-fb2345678c.jpg
+    role: front
+    original_filename: calvin-harriet-marriage-1898.jpg
 created: 2026-06-14
 ---
 

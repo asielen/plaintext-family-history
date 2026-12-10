@@ -97,7 +97,10 @@ class PersonPagePictureTests(_Base):
         self._seed_person('p-agg57k0gwy', 'Ida Mae Castle', surname='Castle', sex='F',
                           living='true')
         self._run()
-        self.assertEqual(self._copied(), {f'{expected_stem("p-de957bcda1", "male")}.svg'})
+        # The person pictures only: the home page's Hartley family line,
+        # with no photo, also uses one of the story drawings.
+        people = {f for f in self._copied() if not f.startswith('story-')}
+        self.assertEqual(people, {f'{expected_stem("p-de957bcda1", "male")}.svg'})
         self.assertFalse((self.out_dir / 'persons' / 'p-agg57k0gwy.html').exists())
 
     def test_two_builds_give_the_same_picture(self):

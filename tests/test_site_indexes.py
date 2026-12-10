@@ -71,6 +71,50 @@ def _node(script: str, payload: dict) -> object:
     return json.loads(r.stdout)
 
 
+def _text(markup: str) -> str:
+    """The words of a piece of markup, spaces closed up."""
+    return ' '.join(re.sub(r'<[^>]+>', ' ', markup).split())
+
+
+def _place_list(page: str) -> str:
+    """The Places list's own <ul> (plan W1), or '' when there is none."""
+    m = re.search(r'<ul class="prows place-rows" data-index-list[^>]*>(.*?)</ul>', page, re.S)
+    return m.group(1) if m else ''
+
+
+def _place_groups(page: str) -> list[str]:
+    """The group headings of the Places list, without their counts."""
+    return [_text(h) for h in re.findall(
+        r'<li class="index-group"><span class="index-group-name">(.*?)</span>', _place_list(page))]
+
+
+def _place_rows_text(page: str) -> dict[str, str]:
+    """Each place row's words, by the place's name."""
+    out = {}
+    for row in re.findall(r'<li class="prow"[^>]*>(.*?)</li>', _place_list(page), re.S):
+        name = re.search(r'<a href="places/[^"]+">(.*?)</a>', row)
+        if name:
+            out[_text(name.group(1))] = _text(row)
+    return out
+
+
+def _place_row_names(page: str) -> list[str]:
+    """The places listed, in the list's order."""
+    return [_text(n) for n in re.findall(r'<li class="prow"[^>]*>.*?<a href="places/[^"]+">(.*?)</a>',
+                                         _place_list(page), re.S)]
+
+
+def _place_row_counts(page: str) -> dict[str, str]:
+    """Each place row's counts ("2 people · 1 record"), by name."""
+    out = {}
+    for row in re.findall(r'<li class="prow"[^>]*>(.*?)</li>', _place_list(page), re.S):
+        name = re.search(r'<a href="places/[^"]+">(.*?)</a>', row)
+        counts = re.search(r'<span class="prow-years">(.*?)</span>', row, re.S)
+        if name and counts:
+            out[_text(name.group(1))] = _text(counts.group(1))
+    return out
+
+
 class _Indexes(base._Base):
     def text(self, rel: str) -> str:
         return (self.out / rel).read_text(encoding='utf-8')
@@ -134,15 +178,19 @@ class PeopleIndexTests(_Indexes):
         self.build()
         page = self.text('people.html')
         # Family names with their counts, each linking its surname page.
-        self.assertIn('<a class="nm" href="surnames/hartley.html">Hartley</a>', page)
-        self.assertRegex(page, r'surnames/hartley\.html">Hartley</a><span class="dots"></span>'
-                               r'<span class="ct">2 people</span>')
-        self.assertRegex(page, r'surnames/cole\.html">Cole</a>.*?1 person</span>')
+        self.assertIn('<a class="sgroup-name" href="surnames/hartley.html">Hartley</a>', page)
+        self.assertRegex(page, r'surnames/hartley\.html">Hartley</a><span class="sgroup-n">2 people</span>')
+        self.assertRegex(page, r'surnames/cole\.html">Cole</a><span class="sgroup-n">1 person</span>')
         # The A to Z row links only the letters that have a family name.
         self.assertIn('<a href="#letter-h">H</a>', page)
         self.assertIn('<span>Z</span>', page)
-        # No person's own page is linked from the static page.
-        self.assertNotIn('persons/', page)
+        # The largest name is open to start, with its people as rows (so a
+        # reader with no script still reaches them); the smaller names stay
+        # closed and list nobody until opened (script) or on their own page.
+        self.assertIn('id="name-hartley" data-slug="hartley" data-count="2"', page)
+        self.assertRegex(page, r'<li class="sgroup is-open" id="name-hartley"')
+        self.assertIn(f'persons/{EDITH}.html', page)
+        self.assertNotIn(f'persons/{MARGARET}.html', page)
         # The box, sort and results are there for the script, hidden without it.
         self.assertIn('data-index-tools hidden', page)
         self.assertIn('placeholder="Search 3 people by name"', page)
@@ -154,9 +202,13 @@ class PeopleIndexTests(_Indexes):
         self.build()
         page = self.text('people.html')
         self.assertEqual(page.count('Living people are not listed.'), 1)
-        for hidden in ('Livesey', 'Unwin', 'Sequester', 'Walter', 'Bradford'):
+        for hidden in ('Livesey', 'Unwin', 'Sequester', 'Walter'):
             self.assertNotIn(hidden, page)
-        # Bradford is carried only by the living grandson: no letter B link.
+        # Bradford is carried by the living grandson and, as a married name, by
+        # Edith, who is listed under Hartley by the name her page gives her:
+        # there is no Bradford family name to open, and no letter B link.
+        self.assertNotIn('surnames/bradford', page)
+        self.assertNotIn('Walter Bradford', page)
         self.assertIn('<span>B</span>', page)
         self.assertNotRegex(page, r'\b\d+ (other|hidden|living)\b|\band \d+ more\b')
 
@@ -204,11 +256,15 @@ class SurnamePageTests(_Indexes):
         page = self.text('surnames/hartley.html')
         self.assertIn('Edith Louise (Hartley) Bradford</a>', page)
         self.assertIn('Thomas Edward Hartley&#39;s daughter', page)
-        # Birth order: Thomas (1840) before Edith (1872).
+        # Birth order: Thomas (1840) before Edith (1872), each with the years
+        # as exact as known.
         self.assertLess(page.index('Thomas Edward Hartley</a>'),
                         page.index('Edith Louise (Hartley) Bradford</a>'))
+        self.assertIn('<span class="prow-years">1872 to 1950</span>', page)
+        self.assertIn('<span class="prow-years">born 1840</span>', page)
         self.assertIn('data-index="surname"', page)
-        self.assertIn('data-index-more hidden', page)
+        # Two people need no "Show 50 more" button.
+        self.assertNotIn('data-index-more', page)
         self.assertIn('<script src="../vendor/fha-index.js"></script>', page)
         self.assertIn('<a href="../people.html">All family names</a>', page)
         self.assertNotIn('Walter', page)
@@ -298,18 +354,15 @@ class PlacesIndexTests(_Indexes):
                           "VALUES ('l-ffffffffff', 'Sealed Farm', 'Sealed Farm, Ash County, Kansas, USA', NULL, 'true')")
         self.build()
         page = self.text('places.html')
-        names = re.findall(r'<li data-name="([^"]+)"', page)
-        # USA > Kansas > Ash County > Millbrook, then Breton County > Fairview
-        # > 12 Elm Street: each county once, under the one Kansas.
-        self.assertEqual(names, ['USA', 'Kansas', 'Ash County', 'Millbrook', 'Breton County',
-                                 'Fairview', '12 Elm Street'])
-        self.assertRegex(page, r'(?s)data-name="Kansas".*<ul>.*data-name="Breton County".*<ul>.*'
-                               r'data-name="Fairview".*<ul>.*data-name="12 Elm Street"')
-        self.assertIn('<span class="place-heading">Kansas</span>', page)
+        # One list grouped by country and state (plan W1): every place with
+        # a page is a row under "USA › Kansas", whichever way it was hung
+        # (hierarchy or `within:`), so each heading is there once.
+        self.assertEqual(_place_groups(page), ['USA › Kansas'])
+        self.assertEqual(sorted(_place_row_names(page)), ['12 Elm Street', 'Fairview', 'Millbrook'])
         self.assertIn(f'<a href="places/{FAIRVIEW}.html">Fairview</a>', page)
         # Fairview counts Thomas and Edith (the house is within it).
-        self.assertRegex(page, r'>Fairview</a> <span class="ct">2 people, 1 record</span>')
-        self.assertRegex(page, r'>12 Elm Street</a> <span class="ct">1 person, 1 record</span>')
+        self.assertEqual(_place_row_counts(page)['Fairview'], '2 people · 1 record')
+        self.assertEqual(_place_row_counts(page)['12 Elm Street'], '1 person · 1 record')
         # A private house is no node; nor is a restricted farm.
         self.assertNotIn('9 Hidden Lane', page)
         self.assertNotIn(PRIVATE_ST, page)
@@ -370,16 +423,19 @@ class ReviewFixTests(_Indexes):
         self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-ssssssssss'", (FAIRVIEW,))
         self.build()
         page = self.text('places.html')
-        self.assertEqual(re.findall(r'<li data-name="([^"]+)"', page), ['USA', 'Kansas', 'Fairview'])
+        # Kansas (hung by `within:`) is one row under USA, and Fairview
+        # (hung by its hierarchy) is under that same one Kansas: no
+        # heading or row is there twice.
+        self.assertEqual(_place_groups(page), ['USA', 'USA › Kansas'])
+        self.assertEqual(_place_row_names(page), ['Kansas', 'USA', 'Fairview'])
         self.assertIn('<a href="places/l-gggggggggg.html">Kansas</a>', page)
 
     def test_the_places_count_counts_places_not_headings(self):
         self.seed_family()
         self.build()
         page = self.text('places.html')
-        pages = len(re.findall(r'<li data-name="[^"]+" data-people="\d+" data-page>', page))
-        self.assertEqual(pages, 3)    # Fairview, the house, Millbrook
-        self.assertIn('<p class="index-count" data-index-count aria-live="polite">3 places</p>', page)
+        self.assertEqual(len(_place_row_names(page)), 3)    # Fairview, the house, Millbrook
+        self.assertRegex(page, r'<span class="fbar-count" data-index-count[^>]*>3 places</span>')
 
     def test_without_surname_pages_everyone_is_listed_even_with_the_box(self):
         self.seed_family()
@@ -396,11 +452,14 @@ class ReviewFixTests(_Indexes):
         self.conn.execute("UPDATE persons SET surname = NULL WHERE id = 'p-qqqqqqqqqq'")
         self.build()
         page = self.text('people.html')
-        self.assertIn('<h2 id="letter-none" class="index-letter">No family name</h2>', page)
+        # A last group of its own, after every family name, open with no script.
+        self.assertIn('id="name-none"', page)
+        self.assertIn('No family name recorded</span>', page)
         self.assertIn('<a href="persons/p-qqqqqqqqqq.html">Cher</a>', page)
-        self.assertIn('<a href="#letter-none">No family name</a>', page)
+        self.assertLess(page.index('name-sequester' if 'name-sequester' in page else 'name-hartley'),
+                        page.index('id="name-none"'))
         # Everyone else is on a surname page, so only Cher is under it.
-        section = page.split('id="letter-none"', 1)[1]
+        section = page.split('id="name-none"', 1)[1]
         self.assertEqual(section.count('persons/'), 1)
 
     def test_an_empty_site_says_so_once(self):
@@ -487,10 +546,13 @@ class CodexFixTests(_Indexes):
             self.claim(cid, 's-aaaaaaaaaa', 'residence', '1880', [pid])
             self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', (lid, cid))
         self.build()
-        names = lambda dom: [n for n in re.findall(r'<li data-name="([^"]+)"', dom)
-                             if n in ('Canada', 'USA')]
-        self.assertEqual(names(self.chrome_dom('places.html')), ['Canada', 'USA'])
-        self.assertEqual(names(self.chrome_dom('places.html#sort=people')), ['USA', 'Canada'])
+        # A to Z keeps the country headings (plan W1); "Most people" ranks
+        # every place as one list, so Fairview's two people come first.
+        self.assertEqual(_place_row_names(self.chrome_dom('places.html')), ['Ottawa', 'Fairview'])
+        self.assertEqual(_place_groups(self.chrome_dom('places.html')), ['Canada', 'USA'])
+        self.assertEqual(_place_row_names(self.chrome_dom('places.html#sort=people')),
+                         ['Fairview', 'Ottawa'])
+        self.assertEqual(_place_groups(self.chrome_dom('places.html#sort=people')), [])
 
     def chrome_dom(self, rel: str) -> str:
         url = (self.out / rel.split('#')[0]).as_uri() + ('#' + rel.split('#')[1] if '#' in rel else '')
@@ -519,16 +581,11 @@ class PathNotNameTests(_Indexes):
         self.conn.execute("UPDATE claims SET place_id = 'l-jjjjjjjjjj' WHERE id = 'c-wwwwwwwwww'")
         self.build()
         page = self.text('places.html')
-        depth, at = 0, {}
-        for m in re.finditer(r'<ul[ >]|</ul>|<li data-name="([^"]+)"', page):
-            if m.group(0) == '</ul>':
-                depth -= 1
-            elif m.group(0).startswith('<ul'):
-                depth += 1
-            else:
-                at[m.group(1)] = depth
-        self.assertEqual(at['Oak Street'], at['Fairview'] + 1, 'Oak Street sits inside Fairview')
-        self.assertEqual(page.count('data-name="Fairview"'), 1)
+        # Oak Street's row says it is in Fairview, the public town, and
+        # Fairview is listed once (the private farmhouse is no row).
+        rows = _place_rows_text(page)
+        self.assertIn('Fairview', rows['Oak Street'])
+        self.assertEqual(_place_row_names(page).count('Fairview'), 1)
         self.assertNotIn('l-hhhhhhhhhh', page)
 
     def test_a_birthplace_sharing_a_private_name_or_held_back_only_by_the_address_rule_shows(self):
@@ -563,7 +620,7 @@ class NavAndCountTests(_Indexes):
                 self.assertIn(f'<a href="{prefix}/people.html"', page)
                 self.assertIn(f'<a href="{prefix}/places.html"', page)
                 self.assertIn(f'<a href="{prefix}/sources.html"', page)
-                self.assertNotIn('/events.html', page, 'no events, no Events link')
+                self.assertNotIn('/events.html', page, 'events live on Stories & events')
                 self.assertNotIn('Surnames</a>', page)
         self.assertIn('href="./people.html" aria-current="page"', self.text('people.html'))
         self.assertFalse((self.out / 'events.html').exists())
@@ -675,25 +732,18 @@ class BrowserHalfTests(_Indexes):
         self.assertTrue(all(o['href'] for o in out))
 
     def test_searching_a_larger_place_shows_the_places_inside_it(self):
-        # Kansas > Breton County (a heading) > Fairview (a page) > the house.
-        nodes = [{'name': 'Kansas', 'page': False, 'parent': None},
-                 {'name': 'Breton County', 'page': False, 'parent': 0},
-                 {'name': 'Fairview', 'page': True, 'parent': 1},
-                 {'name': '12 Elm Street', 'page': True, 'parent': 2},
-                 {'name': 'Ash County', 'page': False, 'parent': 0},
-                 {'name': 'Millbrook', 'page': True, 'parent': 4}]
-        script = ('const nodes = input.nodes.map(n => Object.assign({}, n));'
-                  'nodes.forEach(n => { n.parent = n.parent === null ? null : nodes[n.parent]; });'
-                  'process.stdout.write(JSON.stringify(['
-                  ' I.placeMatches(nodes, "breton"), I.placeMatches(nodes, ""),'
-                  ' I.placeMatches(nodes, "elm")]));')
-        breton, everything, elm = _node(script, {'nodes': nodes})
-        self.assertEqual(breton['visible'], [True, True, True, True, False, False])
-        self.assertEqual(breton['places'], 2)
-        self.assertEqual(everything['visible'], [True] * 6)
-        self.assertEqual(everything['total'], 3, 'headings are not counted as places')
-        self.assertEqual(elm['visible'], [True, True, True, True, False, False])
-        self.assertEqual(elm['open'][:3], [True, True, True])
+        # Each row's search words carry the places above it (plan W1), so
+        # typing "Breton" finds Fairview and the house inside it, and not
+        # Millbrook in Ash County.
+        self.seed_family()
+        self.build()
+        page = self.text('places.html')
+        words = {_text(m.group(2)): m.group(1).lower() for m in re.finditer(
+            r'<li class="prow"[^>]*data-text="([^"]*)"[^>]*>.*?<a href="places/[^"]+">(.*?)</a>',
+            page, re.S)}
+        self.assertEqual(sorted(n for n, w in words.items() if 'breton' in w),
+                         ['12 Elm Street', 'Fairview'])
+        self.assertNotIn('breton', words['Millbrook'])
 
     def test_a_broken_address_is_read_as_far_as_it_makes_sense(self):
         out = _node('process.stdout.write(JSON.stringify(['

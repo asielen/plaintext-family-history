@@ -131,6 +131,9 @@
         };
       },
       display: ['view', 'tile'],
+      // Paper shows the tiles drawn: a thousand pictures fetched for the
+      // printer would still print as empty boxes.
+      printAll: false,
       noun: ['photo', 'photos']
     };
   }

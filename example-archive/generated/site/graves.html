@@ -16,19 +16,15 @@
 <body>
 <a class="skip-link" href="#main">Skip to the page</a>
 
-<header class="site-header">
-  <a class="home-link" href="./index.html">The Hartley Family Archive</a>
+<header class="site-header"><a class="home-link" href="./index.html">The Hartley Family Archive</a>
   <nav class="site-nav" aria-label="Primary">
     <a href="./index.html">Home</a>
     <a href="./people.html">People</a>
-    <a href="./places.html">Places</a>
-    <a href="./map.html">Map</a>
+    <a href="./places.html" aria-current="page">Places</a>
     <a href="./sources.html">Sources</a>
     <a href="./photos.html">Photos</a>
     <a href="./charts.html">Charts</a>
-    <a href="./stories.html">Stories</a>
-    <a href="./events.html">Events</a>
-    <a href="./discoveries.html">Discoveries</a>
+    <a href="./stories.html">Stories &amp; events</a>
   </nav>
   <form class="site-search" action="./search.html" method="get" role="search" data-root=".">
     <label for="site-q" class="visually-hidden">Search this site</label>
@@ -36,28 +32,51 @@
     <button type="submit" class="visually-hidden" tabindex="-1">Search</button>
   </form>
 </header>
-
 <main id="main" tabindex="-1">
 <nav class="crumbs" aria-label="Where this is"><a href="index.html">Home</a></nav>
-
 <article class="graves">
   <h1 class="has-symbol"><img class="page-symbol" src="assets/symbols/page-graves.svg" width="37" height="42" alt="" aria-hidden="true">Graves to visit</h1>
-  <p class="note graves-map-note">Map links open OpenStreetMap and need an internet connection.</p>
+  <p class="index-lede">1 grave in the family's records, by the place each one is in.</p>
+  <div class="view-row screen-only">
+    <a class="ctl ctl-link" href="places.html"><svg class="icon icon-place" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17.5C10 17.5 15 12.5 15 8A5 5 0 0 0 5 8C5 12.5 10 17.5 10 17.5ZM11.5 8A1.5 1.5 0 1 1 8.5 8A1.5 1.5 0 1 1 11.5 8Z"/></svg>All places</a>
+  </div>
   
-  <section class="grave-place">
-    <h2><a href="places/l-7c1a9f4e22.html">Fairview</a></h2>
-    
-    <p class="note">Breton County, Kansas, USA</p>
-    <p class="screen-only"><a href="https://www.openstreetmap.org/?mlat=39.8&amp;mlon=-95.6#map=16/39.8/-95.6">Map</a> &middot; <a href="https://www.openstreetmap.org/directions?to=39.8%2C-95.6">Directions</a></p>
-    
-    
-    <ul class="index-list">
-      <li><a href="persons/p-2b3c4d5e6f.html">James Robert Bradford</a>, Fairview Cemetery, Fairview, Kansas, buried <time datetime="2015-11-09">9 November 2015</time>, died <time datetime="2015-11-03">3 November 2015</time> <span class="redacted">Restricted - not included in this publication</span></li>
-      
+  <section class="grave-place" id="grave-place-1">
+    <div class="grave-place-head">
+      <h2><a href="places/l-7c1a9f4e22.html">Fairview</a></h2>
+      <div class="grave-place-tools screen-only"><a class="ctl" href="https://www.openstreetmap.org/directions?to=39.8%2C-95.6"><svg class="icon icon-place" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17.5C10 17.5 15 12.5 15 8A5 5 0 0 0 5 8C5 12.5 10 17.5 10 17.5ZM11.5 8A1.5 1.5 0 1 1 8.5 8A1.5 1.5 0 1 1 11.5 8Z"/></svg>Directions</a>
+        <button type="button" class="ctl grave-print" data-print-block hidden>Print this list</button>
+      </div>
+    </div><p class="note">Breton County, Kansas, USA</p>
+    <ul class="prows grave-rows">
+      <li class="prow">
+  <span class="prow-face is-charm" aria-hidden="true"><img src="assets/symbols/mark-buried.svg" alt="" width="40" height="40" loading="lazy"></span>
+  <span class="prow-main"><a href="persons/p-2b3c4d5e6f.html">James Robert Bradford</a><small>died <time datetime="2015-11-03">3 November 2015</time> · buried <time datetime="2015-11-09">9 November 2015</time> · Fairview Cemetery, Fairview, Kansas</small></span>
+  <span class="prow-years"><span class="redacted">Restricted - not included in this publication</span></span>
+</li>
     </ul>
   </section>
   
-</article>
+</article><script>
+(function () {
+  var buttons = document.querySelectorAll('[data-print-block]');
+  Array.prototype.forEach.call(buttons, function (b) {
+    b.hidden = false;
+    b.addEventListener('click', function () {
+      var block = b.closest('.grave-place');
+      document.documentElement.classList.add('print-one');
+      block.classList.add('is-printing');
+      var done = function () {
+        document.documentElement.classList.remove('print-one');
+        block.classList.remove('is-printing');
+        window.removeEventListener('afterprint', done);
+      };
+      window.addEventListener('afterprint', done);
+      window.print();
+    });
+  });
+})();
+</script>
 
 <div class="print-foot">
   <p class="print-only">Printed from The Hartley Family Archive.</p>
@@ -65,9 +84,10 @@
 </main>
 <footer class="site-footer">
 
-  <p>Generated by fha site. Living people and restricted material are excluded from this snapshot.</p>
-
-  <p class="date-notation-link"><a href="./dates.html">How to read the dates</a></p>
+  <p class="footer-row">
+    <span class="footer-line"></span>
+    <span class="footer-line"> <span class="footer-item"><a href="./discoveries.html">Discoveries</a></span> <span class="footer-item date-notation-link"><a href="./dates.html">How to read the dates</a></span>
+</span> <span class="footer-line"><span class="footer-item footer-note">Living people and private records are left out of this copy.</span></span></p>
 </footer>
 
 <script src="./vendor/fha-site.js" defer></script>

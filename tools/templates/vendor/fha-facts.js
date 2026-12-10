@@ -10,9 +10,9 @@
  * Esc (which puts focus back on the word). Without script, or on paper,
  * the word is a plain link to the note, and the note links back.
  *
- * The Sources list's filter ("Used on this page" / "All records, including
- * set aside") shows the versions the owner set aside under their record.
- * A note's link to them turns it on.
+ * The Records switch ("Used on this page" / "Including set aside") shows
+ * the versions the owner set aside under their record. A note's link to
+ * them turns it on.
  *
  * The open/close rules are the pure `reduce` below, so tests can run them
  * without a browser. No network, no storage; it only reads and adds
@@ -162,13 +162,16 @@
       if (e.key === 'Escape' && state.open !== null) dispatch({type: 'escape'});
     });
 
-    // The Sources filter. Hidden without script, where the fold stands in.
-    var filter = doc.querySelector('.sources-filter');
+    // The Records switch ("Used on this page" / "Including set aside"), a
+    // joined switch in the list's bar or over a short list. Hidden without
+    // script, where the fold stands in.
+    var filter = doc.querySelector('[data-aside-switch]');
     function showSetAside(on) {
       if (!filter) return;
       doc.body.classList.toggle('show-set-aside', !!on);
-      var radio = filter.querySelector('input[value="' + (on ? 'all' : 'used') + '"]');
-      if (radio) radio.checked = true;
+      Array.prototype.forEach.call(filter.querySelectorAll('button[data-aside]'), function (b) {
+        b.setAttribute('aria-pressed', (b.getAttribute('data-aside') === 'all') === !!on ? 'true' : 'false');
+      });
       if (on) {
         var heading = doc.getElementById('records');
         if (heading) heading.scrollIntoView();
@@ -176,7 +179,10 @@
     }
     if (filter) {
       filter.hidden = false;
-      filter.addEventListener('change', function (e) { showSetAside(e.target.value === 'all'); });
+      filter.addEventListener('click', function (e) {
+        var b = e.target.closest && e.target.closest('button[data-aside]');
+        if (b) showSetAside(b.getAttribute('data-aside') === 'all');
+      });
       doc.querySelectorAll('a[href="#set-aside"]').forEach(function (a) {
         a.addEventListener('click', function () { showSetAside(true); });
       });
