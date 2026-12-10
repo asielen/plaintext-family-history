@@ -97,6 +97,33 @@ class _Site(unittest.TestCase):
             f'date: 1899-06\nplace: "[[l-7c1a9f4e22|Fairview]]"\nsubjects:\n  - "[[{CHARLEY}|Subject]]"\n'
             f'people:\n{guests}claims:\n  - "[[c-60730c8524]]"\ncreated: 2026-12-09\n---\n\n## Story\nA dinner.\n',
             encoding='utf-8', newline='')
+        # Four generations of Hartleys above Caleb, so Thomas has a
+        # great-great-great-grandfather.
+        line = ['p-075114a0f8'] + [f'p-a0a0a0{n:04d}' for n in range(4)]
+        claims = ''
+        for n, pid in enumerate(line[1:]):
+            (root / 'people' / 'connections' / f'hartley__elder{n}_{pid}.md').write_text(
+                f'---\nid: {pid}\naliases: [{pid}, Elder Hartley {n}]\nname: Elder Hartley {n}\nsex: M\n'
+                f'living: false\nbirth: {1780 - 30 * n}\ndeath: {1850 - 30 * n}\ncreated: 2026-12-09\ntier: curated\n'
+                f'---\n\n# Elder Hartley {n}\n', encoding='utf-8', newline='')
+            claims += (f'- value: {line[n]} is a child of {pid}\n  id: c-a0a0a0{n:04d}\n  type: relationship\n'
+                       f'  persons:\n    - "[[{line[n]}|Child]]"\n    - "[[{pid}|Elder Hartley {n}]]"\n'
+                       f'  status: accepted\n  reviewed: 2026-12-09\n  reviewed_by: human\n  confidence: high\n'
+                       f'  subtype: biological\n  roles:\n    child: {line[n]}\n    parent: [{pid}]\n'
+                       f'  information: primary\n  evidence: direct\n')
+        (root / 'sources' / 'other' / 'elder-hartleys_s-a0a0a00001.md').write_text(
+            '---\nid: s-a0a0a00001\naliases: [s-a0a0a00001]\ntitle: Hartley family Bible\nsource_type: other\n'
+            'source_class: original\ncitation: Test record.\ncreated: 2026-12-09\n---\n\n## Claims\n\n```yaml\n'
+            + claims + '```\n', encoding='utf-8', newline='')
+        # A long story naming fourteen people, with three figures.
+        named = ''.join(f'  - "[[{p}|Someone]]"\n' for p in brothers + [THOMAS, 'p-cd795c61e0'])
+        paras = '\n\n'.join(f'Paragraph {n}. ' + 'The lodge met on the first Monday of the month above the bank. ' * 8
+                            for n in range(24))
+        fig = '\n\n![[s-a4pr5tpsmt|Thomas Edward Hartley, about 1895]]\n\n'
+        (root / 'notes' / 'narratives' / 'the-lodge-years.md').write_text(
+            f'---\ntitle: The lodge years\nsummary: Thomas and the men of the Fairview lodge.\nauthor: Alex Bradford\n'
+            f'date: 1880/1900\nshare: true\npeople:\n{named}created: 2026-12-09\n---\n\n# The lodge years\n\n'
+            f'StoryStartsHere. {paras[:4000]}{fig}{paras[4000:9000]}{fig}{paras[9000:]}{fig}', encoding='utf-8', newline='')
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             index_mod.build_index(root, {})
             cls.out = tmp / 'site'
@@ -125,6 +152,16 @@ class EventPageTests(_Site):
             self.assertNotRegex(text, r'(?i)\bmarriage:', 'no archive type word')
             self.assertNotIn('Feb/Mar', text, 'the date is said once, in words')
             self.assertEqual(text.count('Fairview'), 1, text)
+
+    def test_a_burial_says_its_date_once(self):
+        page = self.page('events/e-p2kzccfeth.html')
+        records = page.split('id="what-the-records-say"', 1)[1].split('</section>', 1)[0]
+        rows = re.findall(r'<li>(.*?)</li>', records, re.S)
+        self.assertTrue(rows)
+        for row in rows:
+            text = re.sub(r'<[^>]+>', '', re.sub(r'<sup.*?</sup>', '', row, flags=re.S))
+            self.assertEqual(text.count('9 November 2015'), 1, text)
+            self.assertNotIn('burial:', text.lower())
 
     def test_a_mostly_empty_relationship_column_becomes_a_line_under_the_name(self):
         page = self.page(f'events/{STRANGERS}.html')
@@ -164,7 +201,19 @@ class TagPageTests(_Site):
         self.assertIn('are marked', main)
         self.assertNotIn('carry this tag', main)
         self.assertNotIn('b. abt.', main)
-        self.assertIn('born about 1840', main)
+        self.assertIn('about 1840', main)
+        thomas = main.split('Thomas Edward Hartley</a>', 1)[1].split('</li>', 1)[0]
+        self.assertEqual(re.sub(r'<[^>]+>', ' ', thomas).count('born'), 1, 'born is said once')
+
+
+class CountedGreatsOnEveryPageTests(_Site):
+
+    def test_a_far_ancestor_is_a_3rd_great_grandfather_everywhere(self):
+        pages = [self.page('persons/p-a0a0a00003.html'), self.page('people.html'),
+                 (self.out / 'data' / 'search-data.js').read_text(encoding='utf-8')]
+        self.assertIn('3rd great-grandfather', pages[0])
+        for text in pages:
+            self.assertNotIn('great-great-great', text)
 
 
 class StoryPageTests(_Site):
@@ -172,6 +221,20 @@ class StoryPageTests(_Site):
     def test_a_storys_sources_are_record_rows(self):
         page = self.page(STORY)
         self.assertIn('<li class="rrow" id="fn-1">', page)
+
+    @unittest.skipUnless(CHROME and importlib.util.find_spec('pypdf'), 'Chrome or pypdf is not installed')
+    def test_a_long_story_starts_on_its_first_sheet(self):
+        # The panel of fourteen people and the story share sheet 1: the
+        # story's first words are on it, not on a later sheet.
+        import pypdf
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / 'story.pdf'
+            subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                            '--virtual-time-budget=4000', '--no-pdf-header-footer', f'--print-to-pdf={pdf}',
+                            (self.out / 'stories' / 'the-lodge-years.html').as_uri()], capture_output=True, timeout=180)
+            first = pypdf.PdfReader(str(pdf)).pages[0].extract_text()
+        self.assertIn('Lodge Brother', first)
+        self.assertIn('StoryStartsHere', first)
 
     def test_a_story_prints_its_panel_first_and_its_pictures_small(self):
         css = CSS.read_text(encoding='utf-8')
@@ -280,9 +343,79 @@ class ChartsInChromeTests(_Site):
         self.assertIn('From the archive.', got)
         self.assertNotIn('Georgia', got)
 
+    def test_a_printed_chart_and_its_key_fit_one_sheet(self):
+        # Letter landscape, the default paper: the chart, its title, key and
+        # credit on sheet 1, never a blank first sheet.
+        for frag in (f'start={BRADFORD}&type=pedigree&gen=6', 'start=p-075114a0f8&type=descendants&gen=4',
+                     'start=p-075114a0f8&type=descendants&gen=6', f'start={BRADFORD}&type=fan&gen=6'):
+            with self.subTest(chart=frag):
+                with tempfile.TemporaryDirectory() as tmp:
+                    pdf = Path(tmp) / 'chart.pdf'
+                    subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                                    '--virtual-time-budget=4000', '--no-pdf-header-footer', f'--print-to-pdf={pdf}',
+                                    (self.out / 'charts.html').as_uri() + '#' + frag],
+                                   capture_output=True, timeout=180)
+                    sheets = len(re.findall(rb'/Type\s*/Page[^s]', pdf.read_bytes()))
+                self.assertEqual(sheets, 1)
+
     def test_the_charts_page_passes_its_title_to_the_save(self):
         js = CHARTS_JS.read_text(encoding='utf-8')
         self.assertRegex(js, r'var caption = \[chartTitle\(data, state\)')
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
+class StripInChromeTests(unittest.TestCase):
+    """The shared photo strip, drawn by the real card macro and stylesheet
+    on a bare page: pictures of the given widths (144 tall), with or
+    without a "+N more" tile."""
+
+    def strip(self, widths, more=False, width=1050, script=''):
+        import jinja2
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(ROOT / 'tools' / 'templates')),
+                                 autoescape=True)
+        body = env.from_string(
+            "{% import '_parts.html' as parts %}<main id=main style='padding:0 20px'>"
+            "<ul class='pcards pcards-strip has-caps'>{% for w in widths %}<li>"
+            "{{ parts.card('x.html', 'Photo ' ~ loop.index, picture=pic, shape={'in': 'strip', 'size': (w, 144), 'cap': 'A caption'}) }}"
+            "</li>{% endfor %}{% if more %}<li>{{ parts.card('g.html', '+5 more', sub='Open gallery', shape={'in': 'strip'}) }}</li>{% endif %}"
+            "</ul></main>").render(widths=widths, more=more, pic='p.svg')
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / 'p.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
+                                       encoding='utf-8')
+            (out / 'page.html').write_text(
+                f'<!doctype html><html><head><meta name="viewport" content="width=device-width">'
+                f'<link rel="stylesheet" href="{CSS.as_uri()}"></head><body>{body}'
+                f'<script src="{(VENDOR / "fha-site.js").as_uri()}"></script></body></html>', encoding='utf-8')
+            return measure(out, 'page.html', '''
+                var u = d.querySelector('ul.pcards-strip'), ub = u.getBoundingClientRect();
+                var tiles = [].slice.call(u.querySelectorAll('.pcard.is-strip:not(.is-words)'));
+                var more = u.querySelector('.pcard.is-words');
+                var res = {sw: u.scrollWidth, cw: u.clientWidth, seen: [], cover: false, room: 99};
+                tiles.forEach(function (t) {
+                  t.focus();
+                  var b = t.getBoundingClientRect(), r = more && more.getBoundingClientRect();
+                  res.seen.push(b.left >= ub.left - 0.5 && b.right <= ub.right + 0.5);
+                  res.room = Math.min(res.room, b.top - ub.top, b.left - ub.left, ub.right - b.right);
+                  if (r && b.right > r.left + 0.5 && b.left < r.right - 0.5) res.cover = true;
+                });
+            ''' + script + 'return res;', width=width)
+
+    def test_photos_that_nearly_fit_a_phone_fit_with_no_scrolling(self):
+        for n in (1, 2, 3):
+            with self.subTest(photos=n):
+                got = self.strip([110, 72, 175][:n], width=390)
+                self.assertLessEqual(got['sw'], got['cw'], got)
+
+    def test_every_tile_shows_whole_with_room_for_its_focus_ring_when_focused(self):
+        got = self.strip([200, 110, 190, 150, 220, 130, 200, 160], more=True, width=1050)
+        self.assertGreater(got['sw'], got['cw'], 'the long strip scrolls')
+        self.assertTrue(all(got['seen']), got)
+        self.assertGreaterEqual(got['room'], 3.9, 'room for a 2px ring 2px out')
+
+    def test_the_more_tile_never_covers_a_picture(self):
+        got = self.strip([200, 110, 190, 150, 220, 130, 200, 160], more=True, width=1050)
+        self.assertFalse(got['cover'], got)
 
 
 class PrintAndStripRulesTests(unittest.TestCase):

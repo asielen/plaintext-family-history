@@ -22,6 +22,16 @@
  * it or prints. Then `fha:lazy-loaded` is sent on the document (and
  * window.FHA_LAZY_LOADED set) for a page script that was waiting. Plain
  * script tags, so it works from a USB stick (file://) as on the web. */
+/* For someone moving through a photo strip by keyboard: a picture that
+ * takes focus while partly past the strip's edge scrolls fully into view
+ * (the browser scrolls only one that is wholly out of sight). */
+document.addEventListener('focusin', function (e) {
+  var t = e.target;
+  if (t && t.closest && t.closest('ul.pcards-strip') && t.scrollIntoView) {
+    t.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+});
+
 (function () {
   var tags = Array.prototype.slice.call(document.querySelectorAll('script[type="fha/lazy"][data-src]'));
   if (!tags.length) return;

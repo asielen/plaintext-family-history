@@ -6992,6 +6992,10 @@ def _cut_own_date(text: str, pattern: re.Pattern, where: str) -> str:
         # date phrase with a comma or another place phrase straight after.
         rx = (rf'\s+(?:in|on)\s+(?P<d>{core})'
               r'(?=\s*,|\s+(?:in|at|on|near|of|to|from|with|by)\s)')
+    elif where == 'bare':
+        # "to be buried 9 November 2015, Fairview Cemetery": the date on
+        # its own before a comma (an event page's record row only).
+        rx = rf'\s+(?P<d>{core})(?=\s*,)'
     else:
         rx = rf'(?:,\s*|\s+(?:on|in|of)\s+|\s+)(?P<d>{core})\s*\.?\s*$'
     m = re.search(rx, text, re.IGNORECASE)
@@ -7013,7 +7017,7 @@ def _cut_own_date(text: str, pattern: re.Pattern, where: str) -> str:
         new = text[m.end():]
     elif where == 'verb':
         new = m.group('v') + ' ' + text[m.end():]
-    elif where == 'mid':
+    elif where in ('mid', 'bare'):
         new = text[:m.start()] + text[m.end():]
     else:
         new = text[:m.start()]
@@ -13240,6 +13244,9 @@ class _SiteBuilder:
             value_html = str(self._value_html(raw, page_dir))
             if not self.workbench:
                 value_html = strip_own_words(value_html, (), c['date_edtf'])
+                own = _own_date_re(c['date_edtf'])
+                if own is not None:
+                    value_html = _cut_own_date(value_html, own, 'bare')
             value = self._markup(value_html)
             place = self._place_html(c['place_text'], c['place_id'], page_dir)
             place_text, place_id = self._shared_place(c['place_text'], c['place_id'])
@@ -24016,7 +24023,9 @@ class _SiteBuilder:
                 life=lambda p: person_life_dates(self.conn, p, kc['life_cache']))
             if rel['kind'] != 'none':
                 words = rel['path'] if (rel['kind'] == 'step' and rel['note']) else rel['words']
-                out = (words, rel['note'])
+                # Counted past great-great ("4th great-grandfather"), the
+                # same words on every page; `_lib` keeps its own spelling.
+                out = (_counted_greats(words), rel['note'])
         self._kin_words_cache[pid] = out
         return out
 
@@ -24178,7 +24187,7 @@ class _SiteBuilder:
         rel = kin_relationship(graph, pid, other, life=life)
         if rel['kind'] == 'none':
             return 'other', ''
-        words = rel['path'] if (rel['kind'] == 'step' and rel['note']) else rel['words']
+        words = _counted_greats(rel['path'] if (rel['kind'] == 'step' and rel['note']) else rel['words'])
         # A parent who raised the child is immediate family, whatever the
         # paper calls the tie: adoptive, foster or step, recorded as such,
         # or a step-parent the records show as a parent's husband or wife.
@@ -28309,9 +28318,13 @@ class _SiteBuilder:
         name = shown['name'] or fmt_id_display(pid)
         years = self._exact_years(pid)
         face, drawn = self._row_face(pid, page_dir)
+        line = self._distinguishing_line(pid)
+        # "born in New York" beside "born about 1840" says born once.
+        if line.startswith('born in ') and str(years or '').startswith('born '):
+            years = str(years)[len('born '):]
         return {'href': _rel_href(self.persons_dir / _page_filename(shown['id']), page_dir),
                 'name': self._maiden_form(pid, name), 'years': years,
-                'line': self._distinguishing_line(pid), 'face': face, 'drawn': drawn}
+                'line': line, 'face': face, 'drawn': drawn}
 
 
     def _place_parent(self, lid: str) -> str | None:

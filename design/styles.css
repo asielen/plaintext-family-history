@@ -1123,14 +1123,20 @@ ul.pcards.pcards-strip.has-caps { --cap-h: 1.5rem; }
 .pcard.is-words:hover .pcard-sub { text-decoration: underline; }
 @media print { .pcard.is-strip .pcard-pic::after { display: none; } }
 /* The strip stays one row however wide its pictures are: past the column
-   it scrolls sideways, and its "+N more" tile keeps to the row's right
-   edge over the pictures it passes, so the way to the rest is always in
-   view and never left alone on a second row. On paper the pictures wrap
+   it scrolls sideways, the "+N more" tile in its own place at the end, so
+   it is never left alone on a second row and never covers a picture. A
+   row that misses the column by a little (three photos on a phone) fits
+   it instead: each picture may give up to a tenth of its width, cut from
+   its sides (--ar is the picture's shape, on the tile). The few pixels of
+   padding keep the keyboard focus ring inside the scrolling box, and a
+   tile taking focus scrolls fully into view. On paper the pictures wrap
    and the tile, a way to another page, is left off. */
-ul.pcards.pcards-strip { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
-ul.pcards.pcards-strip > li { flex: none; }
-ul.pcards.pcards-strip > li:has(> .pcard.is-words):last-child { position: sticky; right: 0; margin-left: auto;
-  box-shadow: calc(-1 * var(--space-2)) 0 0 var(--paper); }
+ul.pcards.pcards-strip { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
+  padding: 4px; margin-inline: -4px; scroll-padding-inline: 4px; }
+ul.pcards.pcards-strip > li { flex: 0 1 auto; }
+ul.pcards.pcards-strip > li:has(> .pcard.is-words) { flex: none; }
+ul.pcards.pcards-strip .pcard.is-strip[style*="--ar"] { min-width: calc(0.9 * var(--strip-h) * var(--ar)); }
+ul.pcards.pcards-strip .pcard.is-strip[style*="--ar"] .pcard-pic > img { width: 100%; }
 /* A caption runs to two short lines under its picture, so a narrow
    portrait still says what it shows; a picture with no caption keeps the
    room empty and unmarked. */
@@ -2970,8 +2976,13 @@ a.ctl:hover { border-color: var(--ink); }
   /* The screen's zoom (an inline width) never reaches the paper: the
      chart fills the sheet's width or its height, whichever it meets first. */
   .chart-body svg, .chart-tile svg,
-  .chart-sheet.chart-preview .chart-body svg { max-height: var(--chart-h, 6.6in); width: 100% !important;
+  .chart-sheet.chart-preview .chart-body svg { max-height: calc(var(--chart-h, 6.6in) - var(--chart-head-h)); width: 100% !important;
     max-width: 100% !important; min-width: 0 !important; height: auto; }
+  /* The chart and its key share one sheet: the drawing leaves room for the
+     key's three short lines (two for the key itself when it wraps), and
+     the page's "Home" link is left off, as its title is. */
+  .charts-page main { --chart-head-h: 1in; }
+  .charts-page .crumbs { display: none !important; }
   /* The chart's own lines under it name the archive and the date once; the
      site's general "Printed from" line would say it a second time, alone
      on a sheet of its own. */
@@ -3063,7 +3074,7 @@ ul.prows-cards .prow-name { font-weight: 700; }
   .story-panel { order: -1; flex: none; width: 100%; columns: 3 12rem; column-gap: var(--space-5); font-size: var(--text-xs); }
   .story-panel > h2 { column-span: all; }
   .story-panel .rail-head { break-after: avoid; margin-top: 0; }
-  .story-panel ul { break-inside: avoid; }
+  .story-panel li { break-inside: avoid; }
   .story-body figure.embed { break-inside: avoid; }
   .story-body figure.embed .embed-img { max-height: 3.2in; }
   /* A story card keeps its picture filling the card's frame on paper; the
