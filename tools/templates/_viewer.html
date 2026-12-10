@@ -25,6 +25,7 @@
     noun    what one item is ("version", "page"), for the arrows' names
     faces   draw the Face tags button (the pictures have faces)
     rotate  draw the Rotate button (key R); a turn is for reading only
+    new_tab the Full size link opens the file in a new tab (a record's scan)
 
     On the root, `data-viewer-keep-zoom` keeps the zoom when the picture
     changes (pages of one record), else each picture opens fitted; and
@@ -45,7 +46,7 @@
 {%- if it.size and it.size[0] and it.size[1] %}{{ it.size[0] }} / {{ it.size[1] }}{% else %}4 / 3{% endif -%}
 {%- endmacro %}
 
-{%- macro stage(items, noun='version', faces=false, label='The picture', rotate=false) -%}
+{%- macro stage(items, noun='version', faces=false, label='The picture', rotate=false, new_tab=false) -%}
 <div class="ws-table">
 <div class="ws-stage" data-viewer-stage style="--ar: {{ _ar(items[0]) }}">
   <div class="ws-tools" role="toolbar" aria-label="Picture tools">
@@ -58,7 +59,7 @@
     {{ parts.icon_button('zoom-out', 'Zoom out', data={'viewer-zoom': 'out'}, tone='dark', hidden=true) }}
     {{ parts.icon_button('zoom', 'Zoom in', data={'viewer-zoom': 'in'}, tone='dark', hidden=true) }}
     {{ parts.icon_button('fit', 'Fit to the frame', data={'viewer-zoom': 'fit'}, tone='dark', hidden=true) }}
-    {{ parts.icon_button('full-size', 'Open the picture at full size', tone='dark', href=items[0].src, data={'viewer-full': ''}) }}
+    {{ parts.icon_button('full-size', 'Open the picture at full size', tone='dark', href=items[0].src, new_tab=new_tab, data={'viewer-full': ''}) }}
   </div>
   {%- if items | length > 1 %}
   <button type="button" class="ws-arrow is-prev" data-viewer-step="-1" aria-label="Previous {{ noun }}" title="Previous {{ noun }}" hidden>{{ icon('prev') }}</button>

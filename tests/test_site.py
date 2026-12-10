@@ -2696,7 +2696,7 @@ class AssetTests(_Base):
         # unredacted developer preview, like every other asset rule here).
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
-        self.assertNotIn('class="source-scan"', html)
+        self.assertNotIn('data-viewer', html)
         self.assertIn('image kept in the archive', html)
 
     def test_living_tagged_note_keeps_date_and_role(self):
@@ -3316,7 +3316,7 @@ class DerivativeCacheTests(_Base):
         self.assertEqual(len(alts), len(set(alts)), alts)
         # A scan page already says its number: "Page 2", not "Page 2, picture 2".
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('alt="Page 2"', html)
+        self.assertIn('alt="Page 2 of Letter bundle"', html)
         self.assertNotRegex(html, r'alt="Page \d, picture')
 
     def test_a_held_back_picture_with_no_role_is_named_without_its_file_name(self):
@@ -4943,8 +4943,8 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1880/pic.jpg', 'front'))
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('class="source-scan"', html)
-        self.assertIn('>Full size<', html)
+        self.assertIn('class="source-record"', html)
+        self.assertIn('data-viewer-full', html)
         self.assertIn('media/', html)                    # a derivative, not the archive original
         self.assertIn('full-size-link', html)             # the Files entry also links "full size"
 
@@ -4958,7 +4958,7 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1880/pic.jpg', 'front'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('class="source-scan"', html)
+        self.assertIn('class="source-record"', html)
         self.assertIn('pic.jpg', html)                    # the real archive path, no derivative
 
     def test_portrait_prefers_front_role_over_first(self):
@@ -4975,8 +4975,8 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1880/second.jpg', 'front'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        start = html.index('class="source-scan"')
-        block = html[start:start + 400]
+        start = html.index('class="source-record"')
+        block = html[start:start + 2500]
         self.assertIn('second.jpg', block)
         self.assertNotIn('first.jpg', block)
 
@@ -4998,8 +4998,8 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1950/farm.jpg', 'farm-01400'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        start = html.index('class="source-scan"')
-        block = html[start:start + 400]
+        start = html.index('class="source-record"')
+        block = html[start:start + 2500]
         self.assertIn('farm.jpg', block)
         self.assertNotIn('farm-back.jpg', block)
 
@@ -5017,8 +5017,8 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1880/second.jpg', 'page-2'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        start = html.index('class="source-scan"')
-        block = html[start:start + 400]
+        start = html.index('class="source-record"')
+        block = html[start:start + 2500]
         self.assertIn('first.jpg', block)
         self.assertNotIn('second.jpg', block)
 
@@ -5032,13 +5032,13 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'documents/letters/note_s-1111111111.txt', 'transcript'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        self.assertNotIn('class="source-scan"', html)
+        self.assertNotIn('data-viewer', html)
 
     def test_portrait_absent_when_no_files_at_all(self):
         self._seed_source('s-1111111111', 'No Files Source')
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        self.assertNotIn('class="source-scan"', html)
+        self.assertNotIn('data-viewer', html)
 
     def test_no_pillow_degrades_gracefully_no_portrait(self):
         # Standalone with Pillow unavailable: the page still builds, the
@@ -5060,7 +5060,7 @@ class SourcePortraitTests(_Base):
         self.assertEqual(res['status'], 'ok')
         self.assertTrue((self.out_dir / 'sources' / 's-1111111111.html').exists())
         html = self._read('sources/s-1111111111.html')
-        self.assertNotIn('class="source-scan"', html)
+        self.assertNotIn('data-viewer', html)
         self.assertIn('Pillow not installed', html)
 
 
@@ -5083,13 +5083,11 @@ class FileOpeningLinkTargetTests(_Base):
             ('s-1111111111', 'photos/1880/pic.jpg', 'front'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('class="source-scan"', html)
-        # Both the image wrapper and the caption link the same full_href.
-        portrait_block = html[html.index('class="source-scan"'):]
-        figure_end = portrait_block.index('</figure>')
-        figure_html = portrait_block[:figure_end]
-        self.assertEqual(figure_html.count('target="_blank"'), 2)
-        self.assertEqual(figure_html.count('rel="noopener"'), 2)
+        self.assertIn('class="source-record"', html)
+        # The viewer's full-size link opens the file in a new tab.
+        full = re.search(r'<a [^>]*data-viewer-full[^>]*>', html).group(0)
+        self.assertIn('target="_blank"', full)
+        self.assertIn('rel="noopener"', full)
 
     def test_source_files_image_links_open_in_new_tab(self):
         self._seed_source('s-1111111111', 'Photo Source', source_type='photo')

@@ -115,8 +115,8 @@
     is for a button over a photo; `hidden` hides it until a script shows
     it. With `href` it is a link drawn the same way, for a tool that opens
     a file (the picture at full size), and works without script. -#}
-{%- macro icon_button(name, label, pressed=none, data=none, tone=none, href=none, hidden=false) -%}
-{%- if href %}<a class="ib{% if tone %} ib-{{ tone }}{% endif %}" href="{{ href }}" aria-label="{{ label }}" title="{{ label }}"
+{%- macro icon_button(name, label, pressed=none, data=none, tone=none, href=none, hidden=false, new_tab=false) -%}
+{%- if href %}<a class="ib{% if tone %} ib-{{ tone }}{% endif %}" href="{{ href }}" aria-label="{{ label }}" title="{{ label }}"{% if new_tab %} target="_blank" rel="noopener"{% endif %}
   {%- if data %}{% for k, v in data.items() %} data-{{ k }}="{{ v }}"{% endfor %}{% endif %}{% if hidden %} hidden{% endif %}>{{ icon(name) }}</a>
 {%- else %}<button type="button" class="ib{% if tone %} ib-{{ tone }}{% endif %}" aria-label="{{ label }}" title="{{ label }}"
   {%- if pressed is not none %} aria-pressed="{{ 'true' if pressed else 'false' }}"{% endif %}

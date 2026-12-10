@@ -278,7 +278,11 @@ class RecordViewerBrowserTests(_Record):
                                at: Math.round(h.getBoundingClientRect().top - box.getBoundingClientRect().top)};
                         var third = qa('.tr-page')[2];
                         box.scrollTop = third.getBoundingClientRect().top - box.getBoundingClientRect().top
-                                        + box.scrollTop; },
+                                        + box.scrollTop;
+                        // The page stays quiet a moment after it moves the words itself; let it pass.
+                        var was = Date.now; Date.now = function () { return was.call(Date) + 60000; };
+                        // A headless page draws no frame to send the scroll event: send it.
+                        box.dispatchEvent(new Event('scroll')); },
           function () { out.chip = chip(); out.after = reading(); done(out); }''')
         self.assertEqual(out['now'], [False, True, False])
         self.assertTrue(out['scrolled'])

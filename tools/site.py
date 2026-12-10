@@ -12050,7 +12050,7 @@ class _SiteBuilder:
             size = None
             if s.get('path'):
                 try:
-                    size = _picture_size(resolve_path(s['path'], self.fha_config, self.archive_root))
+                    size = _drawn_size(resolve_path(s['path'], self.fha_config, self.archive_root), 10**9, 10**9)
                 except Exception:  # noqa: BLE001 - a size is a detail; leave it out
                     size = None
             alt = (f'Page {n} of {title}' if many else f'Scan of {title}') + (f', {kind}' if said else '')
