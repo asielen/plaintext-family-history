@@ -114,6 +114,7 @@
     var shown = [];
     var heads = [];
     var quietUntil = 0;   // a move we made is not the reader reading
+    var quietEnds = 0;    // ...however slowly the machine glides it: never past here
     // Only the words on screen count (the translation may be switched off).
     function measure() {
       shown = links.filter(function (a) { return a.offsetParent !== null; });
@@ -132,6 +133,7 @@
       var box = scroller.getBoundingClientRect();
       var top = heads[n].getBoundingClientRect().top - box.top + scroller.scrollTop;
       quietUntil = Date.now() + 600;
+      quietEnds = Date.now() + 3000;
       var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (scroller.scrollTo) scroller.scrollTo({ top: top, behavior: calm ? 'auto' : 'smooth' });
       else scroller.scrollTop = top;
@@ -143,7 +145,14 @@
     // The words read: the scan turns to the page at the top of the box.
     var reading = false;
     scroller.addEventListener('scroll', function () {
-      if (!wide() || Date.now() < quietUntil) return;
+      if (!wide()) return;
+      var now = Date.now();
+      if (now < quietUntil) {
+        // Our own glide is still sending scroll events (a slow machine draws it
+        // slowly): stay quiet until it stops, so it is never read as the reader.
+        quietUntil = Math.max(quietUntil, Math.min(now + 200, quietEnds));
+        return;
+      }
       var box = scroller.getBoundingClientRect();
       var tops = heads.map(function (h) { return h.getBoundingClientRect().top - box.top; });
       var page = pageToRead(tops, pages(), box.height * 0.3);

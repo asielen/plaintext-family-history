@@ -106,14 +106,34 @@ class Cdp:
     def paper(self):
         self.send('Emulation.setEmulatedMedia', media='print')
 
-    def open(self, url, settle=1.0):
+    def open(self, url, timeout=60):
+        """Go to `url` and wait until the page asked for is the page that has
+        loaded: its address is the one given, it is complete, its fonts are
+        in and every picture has arrived or failed (never a fixed pause)."""
         self.send('Page.enable')
         self.send('Page.navigate', url=url)
-        for _ in range(100):
-            if self.value('document.readyState') == 'complete':
-                break
-            time.sleep(0.1)
-        time.sleep(settle)
+        want = url.split('#')[0]
+        self.wait_for("location.href.split('#')[0] === " + json.dumps(want) +
+                      " && document.readyState === 'complete'", timeout, 'the page to load')
+        self.value('document.fonts.ready.then(function () { return true; })')
+        self.wait_for("Array.prototype.every.call(document.images, function (i) { return i.complete || i.loading === 'lazy'; })",
+                      timeout, 'the pictures to arrive')
+
+    def wait_for(self, expression, timeout=10, what='the page to settle'):
+        """Poll `expression` in the page until it is truthy; return its value.
+        On timeout fail with what was last measured."""
+        end = time.time() + timeout
+        got = None
+        while time.time() < end:
+            got = self.value(expression)
+            if got:
+                return got
+            time.sleep(0.05)
+        raise AssertionError(f'timed out after {timeout}s waiting for {what}: {expression} -> {got!r}')
+
+    def throttle(self, rate=4):
+        """A slow machine: the page's own code runs `rate` times slower."""
+        self.send('Emulation.setCPUThrottlingRate', rate=rate)
 
     def value(self, expression):
         r = self.send('Runtime.evaluate', expression=expression, returnByValue=True, awaitPromise=True)

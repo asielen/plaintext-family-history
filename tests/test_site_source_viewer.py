@@ -272,25 +272,46 @@ class RecordViewerBrowserTests(_Record):
         self.assertEqual(out['now'], [False, False, True])   # and the words are at its part
 
     def test_turning_the_page_moves_the_words_and_reading_the_words_turns_the_page(self):
+        # Real time and a real scroll, on a laptop-sized window: every target is
+        # measured from where the page's parts are drawn, and every wait polls
+        # for the state it expects (never a fixed pause or a faked clock).
         self.seed()
-        out = self.chrome('''
-          function () { q('[data-viewer-step="1"]').click(); },
-          function () { var box = q('[data-reads-scroll]'), h = qa('.tr-page')[1];
-                        out = {now: reading(), scrolled: box.scrollTop > 100,
-                               at: Math.round(h.getBoundingClientRect().top - box.getBoundingClientRect().top)};
-                        var third = qa('.tr-page')[2];
-                        box.scrollTop = third.getBoundingClientRect().top - box.getBoundingClientRect().top
-                                        + box.scrollTop;
-                        // The page stays quiet a moment after it moves the words itself; let it pass.
-                        var was = Date.now; Date.now = function () { return was.call(Date) + 60000; };
-                        // A headless page draws no frame to send the scroll event: send it.
-                        box.dispatchEvent(new Event('scroll')); },
-          function () { out.chip = chip(); out.after = reading(); done(out); }''')
-        self.assertEqual(out['now'], [False, True, False])
-        self.assertTrue(out['scrolled'])
-        self.assertLessEqual(abs(out['at']), 4)         # the page's part sits at the top of the box
-        self.assertEqual(out['chip'], 'Page 3 of 3')
-        self.assertEqual(out['after'], [False, False, True])
+        for rate in (1, 4):                      # an ordinary machine and a slow one
+            with self.subTest(cpu_slowdown=rate):
+                cdp = Cdp(CHROME)
+                self.addCleanup(cdp.close)
+                cdp.send('Emulation.setDeviceMetricsOverride', width=1050, height=900,
+                         deviceScaleFactor=1, mobile=False)
+                if rate > 1:
+                    cdp.throttle(rate)
+                cdp.open((self.out / 'sources' / f'{SID}.html').as_uri())
+                probe = """(function () { var box = document.querySelector('[data-reads-scroll]'),
+                    heads = Array.prototype.slice.call(document.querySelectorAll('.tr-page')),
+                    chip = document.querySelector('[data-viewer-chip]');
+                    return {chip: chip.textContent, top: box.scrollTop, max: box.scrollHeight - box.clientHeight,
+                            at: heads.map(function (h) { return Math.round(h.getBoundingClientRect().top - box.getBoundingClientRect().top); }),
+                            reading: heads.map(function (h) { return h.classList.contains('is-reading'); })}; }())"""
+                # Turn the scan to page 2: the words glide until page 2's part is at the top of the box.
+                cdp.value("document.querySelector('[data-viewer-step=\"1\"]').click()")
+                cdp.wait_for("(function () { var m = " + probe + "; return m.chip === 'Page 2 of 3' && Math.abs(m.at[1]) <= 4; }())",
+                             20, 'the words to reach page 2')
+                m = cdp.value('JSON.stringify(' + probe + ')')
+                m = json.loads(m)
+                self.assertEqual(m['reading'], [False, True, False], m)
+                self.assertGreater(m['top'], 100, m)
+                self.assertLessEqual(abs(m['at'][1]), 4, m)
+                # Read down to page 3: put its part at the top of the box. A move the page
+                # made itself keeps it quiet for a moment, so nudge by a pixel until the
+                # scan answers (a reader's scroll is never exactly one event).
+                target = m['top'] + m['at'][2]
+                self.assertLessEqual(target, m['max'] + 1, m)     # the part can reach the top
+                cdp.wait_for("(function () { var box = document.querySelector('[data-reads-scroll]');"
+                             " box.scrollTop = " + str(target) + " + (Math.random() < 0.5 ? 0 : 1);"
+                             " return " + probe + ".chip === 'Page 3 of 3'; }())",
+                             20, 'the scan to turn to page 3 as the words are read')
+                m = json.loads(cdp.value('JSON.stringify(' + probe + ')'))
+                self.assertEqual(m['chip'], 'Page 3 of 3', m)
+                self.assertEqual(m['reading'], [False, False, True], m)
 
     def test_the_words_sit_beside_the_scan_on_a_laptop_and_under_it_on_a_phone(self):
         self.seed()
