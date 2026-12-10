@@ -14,6 +14,14 @@
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}People by when they were born</h1>
   <p class="index-lede">Everyone on this site with a known birth year, oldest first. Choose a period, or search by name.{% if not linked %} Living people are not listed.{% endif %}</p>
   {{ period_switch(periods, 'People by when they were born', 'people.html', total) }}
+  <noscript>
+    <p>Choose a period to see everyone born then:</p>
+    <ul>
+      {%- for s in periods %}
+      <li><a href="{{ s.href }}">{{ s.label }}</a> ({{ s.count_text }} {{ 'person' if s.count == 1 else 'people' }})</li>
+      {%- endfor %}
+    </ul>
+  </noscript>
   {%- if show_search %}
   {%- call parts.filter_bar('Find a person born in this period',
         search={'label': 'Find a person by name', 'placeholder': 'Search these people by name', 'short': 'Search by name'},

@@ -470,8 +470,8 @@ class WaysInTests(_Home):
     def test_by_time_pages_list_the_people_born_then(self):
         self._run()
         home = self.home()
-        self.assertIn('href="people-by-time.html#when=1800"', home)
-        self.assertNotIn('href="born/1800.html"', home)
+        self.assertIn('href="born/1800.html"', home)
+        self.assertNotIn('people-by-time.html#when', home)
         self.assertIn('1800 to 1849', home)
         page = self._read('born/1800.html')
         self.assertIn('People born 1800 to 1849', page)

@@ -26050,7 +26050,7 @@ class _SiteBuilder:
         family_lines = self._family_lines(page_dir, used_pictures)
         ranked_places = self._home_places_ranked()
         home_places = ranked_places[:_HOME_PLACES]
-        periods = _period_bar([{'label': p['label'], 'href': f"people-by-time.html#when={p['start']}",
+        periods = _period_bar([{'label': p['label'], 'href': p['file'],
                                  'count': len(p['people'])}
                                for p in self._birth_periods()])
         # "Try:" searches: the first family names and places shown above,

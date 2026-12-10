@@ -189,6 +189,14 @@ class ByTimeTests(_Lists):
         self.assertIn('data-filter="when"', page)
         self.assertIn('<script src="data/search-data.js"></script>', page)
 
+    def test_with_script_off_the_page_links_each_period_to_its_full_list(self):
+        self.many()
+        self.build()
+        page = self.text('people-by-time.html')
+        m = re.search(r'<noscript>(.*?)</noscript>', page, re.S)
+        self.assertIsNotNone(m, 'no no-script list of the periods')
+        self.assertRegex(m.group(1), r'<a href="born/\d{4}\.html">')
+
     def test_an_old_born_page_forwards_and_still_lists_everyone(self):
         self.many()
         self.build()
