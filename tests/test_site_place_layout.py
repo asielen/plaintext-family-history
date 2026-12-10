@@ -399,9 +399,12 @@ class ReviewRoundTests(unittest.TestCase):
         for page in self.out.rglob('*.html'):
             self.assertNotIn('family home', page.read_text(encoding='utf-8').lower(), page)
 
-    def test_the_source_count_leaves_out_the_restricted_line(self):
+    def test_the_source_count_matches_the_list(self):
         records = _section(self.page, 'records')
-        self.assertIn('Restricted - not included', records)    # the withheld obituary
+        # The obituary names the living widow but holds facts the site keeps:
+        # it is listed by its title, not as a withheld line (SPEC 21).
+        self.assertIn('Obituary - James Robert Bradford', records)
+        self.assertNotIn('Restricted - not included', records)
         real = len(re.findall(r'<li class="rrow" id="fn-\d+">', records))
         count = int(re.match(r'(\d+) record', _text(_facts(self.page)['Sources'])).group(1))
         self.assertEqual(count, real)
@@ -424,8 +427,9 @@ class ReviewRoundTests(unittest.TestCase):
         self.assertIn('"href":"sources/s-3m7k9n2p4q.html"', m.group(1))
 
     def test_an_organization_the_search_cannot_find_is_not_linked(self):
-        # Its only record has no page here, so the search file has no entry
-        # for it: the name is plain words, never a link to an empty search.
+        # Its only record (an obituary naming the living widow) is left out
+        # of the search, so the search file has no entry for it: the name
+        # is plain words, never a link to an empty search.
         row = _facts(self.page)['Organizations']
         self.assertIn('Fairview Rotary Club', row)
         self.assertNotIn('Rotary%20Club', row)
@@ -514,11 +518,15 @@ class TimelineLineTests(unittest.TestCase):
     def test_an_events_line_keeps_its_records_low_confidence(self):
         self.assertIn('low confidence', self._line('married Margaret A. Cole'))
 
-    def test_an_events_line_cites_a_withheld_member_record_as_restricted(self):
+    def test_an_events_line_cites_its_member_record_by_its_row(self):
+        # The funeral's obituary names the living widow; it keeps its row
+        # and its number, and the event's line points at it (SPEC 21).
         records = _section(self.page, 'records')
-        restricted = re.search(r'<li class="rrow is-withheld" id="fn-(\d+)">.*?<span class="redacted">',
-                               records, re.S).group(1)
-        self.assertIn(f'href="#fn-{restricted}"', self._line('Funeral of James Robert Bradford'))
+        obit = re.search(r'<li class="rrow" id="fn-(\d+)">(?:(?!</li>).)*?s-fe5678901f\.html',
+                         records, re.S).group(1)
+        line = self._line('Funeral of James Robert Bradford')
+        self.assertIn('href="../sources/s-fe5678901f.html"', line)
+        self.assertIn(f'>{obit}</a></sup>', line)
 
 
 if __name__ == '__main__':

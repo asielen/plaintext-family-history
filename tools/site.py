@@ -28911,7 +28911,9 @@ class _SiteBuilder:
         and on a shared build not restricted, not on a hard-restricted
         source, not withheld for a living person's sake (so a living
         member's club is never named) and not shown without its wording, on
-        a source with a page. Grouped by name, case and spacing aside, the
+        a source with a page that is not one kept only for a dead person's
+        facts while it names a living one (`_sources_naming_living`, which
+        the search leaves out). Grouped by name, case and spacing aside, the
         first spelling kept. Sorted by name. Worked out once per build: the
         place pages ask which names it holds, so they link only those."""
         if self._organizations_cache is not None:
@@ -28927,8 +28929,11 @@ class _SiteBuilder:
             sid = normalize_id(str(r['source_id'])) if r['source_id'] else None
             if not sid or sid not in self.source_pages:
                 continue
+            # A record kept for a dead man's facts but naming a living one
+            # (SPEC 21) stays out of the search, so it is no club's entry.
             if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
                                     or self._source_hard_restricted(sid)
+                                    or sid in self._sources_naming_living
                                     or self._claim_unworded(r['id'])):
                 continue
             name = ' '.join(str(r['value_org']).split())
