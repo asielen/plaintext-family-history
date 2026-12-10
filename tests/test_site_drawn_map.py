@@ -215,7 +215,7 @@ class PeriodBarTests(unittest.TestCase):
         html = str(_figures().period_bar(site._period_bar(self._periods(1, 6)), 'People by time'))
         self.assertIn('<nav class="period-bar" aria-label="People by time">', html)
         self.assertIn('aria-label="1700 to 1749, 1 person"', html)
-        self.assertIn('href="born/1750.html"', html)
+        self.assertIn("href=\"born/1750.html\"", html)
 
 
 class _Built(unittest.TestCase):
@@ -264,7 +264,7 @@ class HomeMapRulesTests(_Built):
     def test_the_text_list_is_gone_and_the_link_to_all_places_stays(self):
         home = self.shared['index.html']
         self.assertNotIn('class="leaders"', home)
-        self.assertRegex(home, r'All \d+ places? &rarr;')
+        self.assertRegex(home, r'All \d+ places?</a>')
 
 
 if __name__ == '__main__':

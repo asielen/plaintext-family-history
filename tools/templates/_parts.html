@@ -197,16 +197,23 @@
     fit             'cover' crops the picture to the square; 'whole' shows
                     all of it on a soft ground (a tall letter, a panorama)
     attrs           more attributes for the link: {'data-f-person': ...,
-                    'data-text': ...} for a list already in the page -#}
-{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none) -%}
+                    'data-text': ...} for a list already in the page
+    text            a sentence or two under the title, in the body's ink
+                    (a story's summary)
+    lines           more muted lines under `sub` ("Tells of: the Hartley-Cole
+                    wedding")
+    drawn           True when `picture` is one of our drawings (a story's
+                    stand-in): shown whole on the soft ground, never cropped -#}
+{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none, text=none, lines=none, drawn=false) -%}
 {%- set marks = (badges or []) + ([{'label': badge, 'icon': badge_icon}] if badge else []) %}
 <a class="pcard{% if overlay %} is-overlay{% endif %}{% if fit == 'whole' %} is-whole{% endif %}" href="{{ href }}"{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
-  <span class="pcard-pic{% if not picture %} is-charm{% endif %}">
+  <span class="pcard-pic{% if not picture %} is-charm{% endif %}{% if drawn %} is-drawn{% endif %}">
     {%- if picture %}<img src="{{ picture }}" alt="" loading="lazy">
-    {%- elif charm %}<img class="pcard-charm" src="{{ charm }}" alt="" aria-hidden="true" width="46" height="52">{% endif %}
+    {%- elif charm %}<img class="pcard-charm" src="{{ charm }}" alt="" aria-hidden="true" width="46" height="52" loading="lazy">{% endif %}
     {%- if marks %}<span class="pcard-badges">{% for b in marks %}<span class="pcard-badge">{% if b.icon %}{{ icon(b.icon) }}{% endif %}{{ b.label }}</span>{% endfor %}</span>{% endif -%}
   </span>
-  <span class="pcard-body"><span class="pcard-title">{{ title }}</span>{% if sub %}<span class="pcard-sub">{{ sub }}</span>{% endif %}</span>
+  <span class="pcard-body"><span class="pcard-title">{{ title }}</span>{% if text %}<span class="pcard-text">{{ text }}</span>{% endif %}{% if sub %}<span class="pcard-sub">{{ sub }}</span>{% endif %}
+    {%- for ln in lines or [] %}<span class="pcard-sub">{{ ln }}</span>{% endfor %}</span>
 </a>
 {%- endmacro %}
 
@@ -218,19 +225,26 @@
     a scan the row shows it with the tag as a corner badge; without one,
     the tag is the picture. `attrs` adds attributes to the row, for a list
     already in the page: {'data-f-kind': 'Census', 'data-s-year': 1880,
-    'data-text': 'census 1880 hartley'}. -#}
+    'data-text': 'census 1880 hartley'}. A row that is not a record (an
+    event) may give `mark` (True: `tag` is a drawn life mark, the wedding
+    rings), `count_text` ("2 people") for the last column, and `story`
+    ({'href', 'title'}: "Story: …" under its line). -#}
 {%- macro record_row(r, attrs=none) -%}
 <li class="rrow{% if not r.thumb and not r.tag %} no-pic{% endif %}"{% if r.id %} id="{{ r.id }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
   {%- if r.thumb or r.tag %}
   <span class="rrow-pic{% if not r.thumb %} is-tag{% endif %}" aria-hidden="true">
     {%- if r.thumb %}<img class="rrow-thumb" src="{{ r.thumb }}" alt="" width="48" height="48" loading="lazy">{% if r.tag %}<img class="rrow-badge" src="{{ r.tag }}" alt="" width="17" height="22" loading="lazy">{% endif %}
+    {%- elif r.mark %}<img class="rrow-mark" src="{{ r.tag }}" alt="" width="30" height="30" loading="lazy">
     {%- elif r.tag %}<img class="rrow-tag" src="{{ r.tag }}" alt="" width="34" height="44" loading="lazy">{% endif -%}
   </span>
   {%- endif %}
   <span class="rrow-date">{% if r.num %}<span class="rrow-num">{{ r.num }}</span>{% endif %}<b>{{ r.date }}</b>{% if r.age %}<small>{{ r.age }}</small>{% endif %}</span>
   <span class="rrow-main"><a href="{{ r.href }}">{{ r.title }}</a>
-    {%- set line = [r.kind, r.held, r.people] | select | join(' · ') %}{% if line %}<small class="rrow-line">{{ line }}</small>{% endif %}</span>
-  {%- if r.facts or r.differ %}
+    {%- set line = [r.kind, r.held, r.people] | select | join(' · ') %}{% if line %}<small class="rrow-line">{{ line }}</small>{% endif %}
+    {%- if r.story %}<small class="rrow-line">Story: <a href="{{ r.story.href }}">{{ r.story.title }}</a></small>{% endif %}</span>
+  {%- if r.count_text %}
+  <span class="rrow-n">{{ r.count_text }}</span>
+  {%- elif r.facts or r.differ %}
   <span class="rrow-n">{% if r.facts %}{{ r.facts }} {{ 'fact' if r.facts == 1 else 'facts' }}{% endif %}
     {%- if r.differ %}{% if r.facts %} {% endif %}<span class="rrow-differ" title="{{ r.differ }} {{ 'fact here differs' if r.differ == 1 else 'facts here differ' }} from what a person's page says">⚠ {{ r.differ }}<span class="visually-hidden"> {{ 'differs' if r.differ == 1 else 'differ' }} from a person's page</span></span>{% endif %}</span>
   {%- endif %}

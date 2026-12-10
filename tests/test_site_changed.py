@@ -265,7 +265,7 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_matches_full()
 
     def test_home_page_edited(self) -> None:
-        self.edit(HOME, '# The Hartley Family\n', '# The Hartley Family\n\nWelcome, cousins.\n')
+        self.edit(HOME, 'A record of the Hartley family', 'Welcome, cousins.\n\nA record of the Hartley family')
         result = self.changed_build()
         self.assert_targeted(result)
         self.assertEqual([k for k in result['rebuilt'] if not k.startswith('e:')], [])
@@ -274,7 +274,7 @@ class TestChangedBuildBattery(_ArchiveCase):
     def test_a_quick_build_keeps_the_phone_copy_of_the_banner(self) -> None:
         """The home page is rebuilt on every quick build; its smaller banner
         copy comes back from the saved pictures, not from the original."""
-        self.edit(HOME, '# The Hartley Family\n', '# The Hartley Family\n\nWelcome, cousins.\n')
+        self.edit(HOME, 'A record of the Hartley family', 'Welcome, cousins.\n\nA record of the Hartley family')
         from unittest import mock
         with mock.patch.object(site, '_make_derivative', wraps=site._make_derivative) as spy:
             self.changed_build()
@@ -453,7 +453,7 @@ class TestChangedBuildBattery(_ArchiveCase):
         before the next, and be rebuilt."""
         self.edit(THOMAS, '# Thomas Edward Hartley\n', '# Thomas Edward Hartley\n\nHe kept bees.\n')
         self.assert_targeted(self.changed_build())
-        self.edit('documents/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p.txt',
+        self.edit('documents/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p/1883-hunters-return-fairview_s-ge9ac9h64p.txt',
                   'Fairview', 'Fair View')
         result = self.changed_build()
         self.assert_targeted(result)
@@ -885,7 +885,7 @@ class TestChangedBuildPhotoByName(_ArchiveCase):
         self.edit(JAMES, '\n## Stories', '\n![[late-arrival.jpg]]\n\n## Stories')
 
     def test_photo_arrives_after_an_unrelated_changed_build(self) -> None:
-        self.edit(HOME, '# The Hartley Family\n', '# The Hartley Family\n\nWelcome.\n')
+        self.edit(HOME, 'A record of the Hartley family', 'Welcome.\n\nA record of the Hartley family')
         self.assertNotIn('p:p-2b3c4d5e6f', self.changed_build()['rebuilt'])
         late = self.root / 'photos' / '1960' / 'late-arrival.jpg'
         late.parent.mkdir(parents=True, exist_ok=True)
@@ -1059,7 +1059,13 @@ class TestChangedBuildMenu(_ArchiveCase):
         if not m:
             return None
         nav = re.sub(rb' aria-current="page"', b'', m.group(0))
-        return re.sub(rb'href="[./]*', b'href="', nav).decode('utf-8')
+        nav = re.sub(rb'href="[./]*', b'href="', nav).decode('utf-8')
+        # Records differ is a footer link; the rest of the footer row
+        # changes from page to page, so only that link is compared.
+        foot = re.search(rb'<p class="footer-row">.*?</p>', data, re.S)
+        if foot and b'records-differ.html' in foot.group(0):
+            nav += ' footer: Records differ'
+        return nav
 
     def test_a_fact_that_starts_to_differ_is_noted_and_its_pages_get_the_link(self) -> None:
         menus = {self.menu(d) for r, d in site_files(self.out).items() if r.endswith('.html')}

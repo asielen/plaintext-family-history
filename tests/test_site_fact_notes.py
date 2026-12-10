@@ -390,6 +390,8 @@ class FactNotesPageTests(base._Base):
         outside = page.replace(_key_facts(page), '')
         notes = re.search(r'<ul class="fact-notes">.*?</ul>\s*(?=<h2)', page, re.S).group(0)
         outside = outside.replace(notes, '')
+        # The footer's link to the "Where the records differ" page is not a note.
+        outside = re.sub(r'<p class="footer-row">.*?</p>', '', outside, flags=re.S)
         self.assertNotIn('fact-word', outside)
         self.assertNotIn('records differ', outside)
         self.assertNotIn('settled', outside.lower().replace('unsettled', ''))

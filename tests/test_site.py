@@ -1419,7 +1419,7 @@ class PersonPageTests(_Base):
         site from a folder would. Exactly one such line per page."""
         import re
         html = self._read(relpath)
-        links = re.findall(r'<p class="date-notation-link"><a href="([^"]+)">How to read the dates</a></p>', html)
+        links = re.findall(r'<span class="footer-item date-notation-link"><a href="([^"]+)">How to read the dates</a></span>', html)
         self.assertEqual(len(links), 1, relpath)
         page = (self.out_dir / relpath).parent / links[0]
         self.assertTrue(page.resolve().is_file(), f'{relpath} links to a missing {links[0]}')
@@ -3752,7 +3752,7 @@ class HomeBannerSizesTests(_Base):
 
     def banner_html(self) -> str:
         html = self._read('index.html')
-        return re.search(r'<div class="site-hero"[^>]*>\s*(<picture>.*?</picture>)', html, re.S).group(1)
+        return re.search(r'<figure class="home-hero[^"]*"[^>]*>(<picture>.*?</picture>)</figure>', html, re.S).group(1)
 
     def sizes(self) -> dict:
         from PIL import Image
@@ -3783,7 +3783,7 @@ class HomeBannerSizesTests(_Base):
             'ordinary 3:2': ((3000, 2000), (800, 533)),
             'square': ((1600, 1600), (800, 800)),
             'long strip': ((2850, 500), None),
-            'wide 2:1': ((4000, 2000), (800, 400)),
+            'wide 2:1': ((4000, 2000), None),
             'upright': ((1500, 2000), None),
             'small': ((700, 400), None),
         }
@@ -3797,10 +3797,9 @@ class HomeBannerSizesTests(_Base):
 
     def test_the_band_sizes_are_the_stylesheets(self):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
-        rule = re.search(r'\.site-hero \{[^}]*\}', css).group(0)
-        self.assertIn('min-height: clamp(7.5rem, 22vw, 15.625rem)', rule)
-        self.assertEqual(site._HERO_PHONE_BAND_CSS, 7.5 * 16)
-        self.assertLess(site._HERO_PHONE_BAND_CSS, 0.22 * site._HERO_PHONE_MAX_CSS * 1.1)
+        rule = re.search(r'\.home-hero img \{[^}]*\}', css).group(0)
+        self.assertIn('min-height: 9rem', rule)
+        self.assertEqual(site._HERO_PHONE_BAND_CSS, 9 * 16)
 
     def test_a_long_strip_upright_or_small_banner_keeps_one_copy(self):
         for name, size in (('strip.png', (2850, 500)), ('upright.png', (1500, 2000)),
@@ -4082,7 +4081,7 @@ class ParallelPictureTests(_Base):
         pconn = self._make_photos_db()
         for rel in ('photos/1880/private.png', 'photos/1890/jane.png', 'photos/1900/public.png'):
             pconn.execute('INSERT INTO photos(path, group_id, is_primary, caption) VALUES (?,?,?,?)',
-                          (rel, rel, 1, ''))
+                          (rel, rel, 1, 'The sealed portrait' if 'private' in rel else ''))
         pconn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
                       ('photos/1890/jane.png', 'p-aaaaaaaaaa', 'pid-keyword'))
         pconn.commit()
@@ -4098,7 +4097,10 @@ class ParallelPictureTests(_Base):
         self.assertEqual(len(self._cache_notes()), 1, 'only the public picture may be made')
         self.assertIn('image kept in the archive',
                       self._read('sources/s-2222222222.html'))
-        self.assertNotIn('private', self._read('index.html'))
+        # Neither the withheld file's name nor its caption reaches the home page.
+        home = self._read('index.html')
+        self.assertNotIn('private.png', home)
+        self.assertNotIn('The sealed portrait', home)
 
     # - the switch, and workers that cannot work -
 
@@ -5714,21 +5716,21 @@ class DiscoveriesTests(_Base):
             '# Discoveries Log\n\n## 2026-06-01\nFirst win.\n\n## 2026-06-02\nSecond win.\n')
         self._run(linked=True)
         home = self._read('index.html')
-        self.assertIn('Recent discoveries', home)
+        self.assertIn('<h2 id="home-discoveries">Discoveries</h2>', home)
         self.assertIn('Second win.', home)
-        self.assertIn('discoveries.html', home)                  # link to full page
+        self.assertIn('<a href="discoveries.html">All discoveries</a>', home)  # the full page
 
     def test_missing_discoveries_file_is_fine(self):
         self._seed_person('p-aaaaaaaaaa', 'Dan')
         res = self._run(linked=True)
         self.assertEqual(res['status'], 'ok')
         self.assertIn('No discoveries', self._read('discoveries.html'))
-        self.assertNotIn('Recent discoveries', self._read('index.html'))
+        self.assertNotIn('id="home-discoveries"', self._read('index.html'))
 
     def test_discoveries_nav_link_present_with_zero_entries(self):
         # Issue #121: build_discoveries_page() always builds discoveries.html,
         # but with zero entries the home teaser above (its only other inbound
-        # link) renders nothing at all - so the persistent site nav is the
+        # link) renders nothing at all - so the footer on every page is the
         # page's sole route in on a fresh or quiet archive. Check it from both
         # a top-level page (home) and a nested one (a person page), since the
         # two use different root_prefix values.
@@ -5737,9 +5739,9 @@ class DiscoveriesTests(_Base):
         self.assertTrue((self.out_dir / 'discoveries.html').is_file())
         for relpath, prefix in (('index.html', '.'), ('persons/p-aaaaaaaaaa.html', '..')):
             html = self._read(relpath)
-            nav_block = html[html.index('site-nav'):html.index('</nav>')]
-            self.assertIn(f'href="{prefix}/discoveries.html"', nav_block, relpath)
-            self.assertIn('Discoveries', nav_block, relpath)
+            footer = html[html.index('class="footer-row"'):]
+            footer = footer[:footer.index('</p>')]
+            self.assertIn(f'href="{prefix}/discoveries.html">Discoveries</a>', footer, relpath)
 
     def test_cp1252_discoveries_file_reports_instead_of_crashing(self):
         # #68 in the one place in site.py that never went through
@@ -5761,7 +5763,7 @@ class DiscoveriesTests(_Base):
         self.assertEqual(res['status'], 'ok')
         # Fails closed: nothing from the file reaches either surface.
         self.assertIn('No discoveries', self._read('discoveries.html'))
-        self.assertNotIn('Recent discoveries', self._read('index.html'))
+        self.assertNotIn('id="home-discoveries"', self._read('index.html'))
         messages = res['messages']
         hits = [m for m in messages if 'notes/discoveries.md' in m]
         self.assertTrue(
@@ -14084,7 +14086,11 @@ class MarkedLivingAfterTaggingTests(unittest.TestCase):
     def test_the_build_says_the_check_used_the_out_of_date_catalog(self):
         # The other profile photos still publish, checked only against the
         # tags the catalog held at its last scan - and the build has to say so.
-        warnings = [m for m in self.after['messages'] if 'tags naming living people' in m]
+        # (The example's newspaper clipping is a document scan the photo
+        # catalog never holds, so the build also says that one went
+        # unchecked; that is the other wording, not this one.)
+        warnings = [m for m in self.after['messages']
+                    if 'checked for tags naming living people only against' in m]
         self.assertEqual(len(warnings), 1, self.after['messages'])
         self.assertIn('out of date', warnings[0])
         self.assertIn('fha photoindex', warnings[0])
