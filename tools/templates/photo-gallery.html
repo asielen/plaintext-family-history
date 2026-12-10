@@ -5,7 +5,7 @@
 {#- The filter bar takes its place from the first paint (reserve=true), so
     the wall does not drop when the script arrives on a slow line. With
     script off its controls would never work, so it is not drawn at all. -#}
-{% block head %}<noscript><style>.fbar[data-reserve] { display: none; }</style></noscript>{% endblock %}
+{% block head %}<noscript><style>.fbar[data-reserve] { display: none; } .gallery-cut { display: block; }</style></noscript>{% endblock %}
 {% block content %}
 {#- One photo gallery (TOOLING 12, "Galleries"): every photo of a person,
     place, event or album, or every photo the site shows, one tile per
@@ -65,6 +65,9 @@
   </div>
   {%- if gallery.more %}
   {{ parts.more(gallery.page_size, auto=True) }}
+  {#- With script off, and on paper, the wall stops at its first photos:
+      say so, so nobody takes the page for the whole family's photos. -#}
+  <p class="gallery-cut" data-gallery-cut>Only the first {{ '{:,}'.format(gallery.page_size) }} of {{ '{:,}'.format(gallery.total) }} photos are shown here. The rest are on the family site, in a browser with scripts turned on.</p>
   {%- endif %}
   {#- The badges' icons for the tiles the script draws; each with the word it
       stands for, as every icon on the site has (the script copies the icon). -#}

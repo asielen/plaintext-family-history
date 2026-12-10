@@ -1390,6 +1390,17 @@ ul.pcards.is-wall > .ptile { grid-row: span var(--span, 31); min-width: 0; paddi
   .pcard.is-tile .pcard-body { opacity: 1; }
   [data-view-tile="s"] .pcard.is-tile .pcard-body { display: none; }
 }
+/* Under a finger the caption is always there, so it stays to one line and a
+   short fade: on a wide photo about 4rem tall a two-line caption and the year
+   would cover the faces. A tile under 7rem tall shows the caption alone,
+   without the year (the year is in its name for a screen reader, and on the
+   photo's page). */
+@media screen and (hover: none) {
+  .pcard.is-tile { container-type: size; }
+  .pcard.is-tile .pcard-body { padding-top: var(--space-4); }
+  .pcard.is-tile .pcard-title { -webkit-line-clamp: 1; }
+  @container (max-height: 7rem) { .pcard-sub { display: none; } }
+}
 /* A decade's heading runs across the wall, --hs rows tall. A small decade
    shares its heading with one neighbour ("1860s and 1870s"), decided by
    the build (`_decade_headings` in site.py), the same at every width. */
@@ -1420,6 +1431,14 @@ ul.pcards.is-wall > .index-group:first-child { grid-row: span calc(var(--hs) - 4
 /* The page a gallery belongs to, as one small card under the title. */
 ul.prows.gallery-owner { border-top: 0; max-width: 28rem; margin: var(--space-2) 0 0; }
 ul.prows.gallery-owner .prow { border-bottom: 0; padding: 0; }
+/* The years sit beside the name, not at the far edge of the row. */
+@media (min-width: 40.01rem) {
+  ul.prows.gallery-owner .prow { grid-template-columns: 2.5rem minmax(0, max-content) auto; justify-content: start; }
+  ul.prows.gallery-owner .prow-years { text-align: left; }
+}
+/* Said under a wall that stops at its first photos: with script off, and on
+   paper, where the rest are never drawn. Script rewrites the numbers. */
+.gallery-cut { display: none; margin: var(--space-3) 0 0; color: var(--ink-soft); font-size: var(--text-sm); }
 /* The Photos page: the latest photos in one row shared out by shape (a wide
    photo takes more of it), so every photo is whole and the row ends flush;
    fewer of them on a narrow screen. */
@@ -1446,8 +1465,8 @@ ul.photo-row a:hover .photo-row-cap, ul.photo-row a:focus-visible .photo-row-cap
 @container (max-width: 44rem) { ul.photo-row > li:nth-child(n+6) { display: none; } }
 @container (max-width: 26rem) { ul.photo-row > li:nth-child(n+4) { display: none; } }
 h2.photos-galleries-h { font-size: var(--text-xl); margin: var(--space-5) 0 0; }
-/* A gallery card: the cover (one photo, or a mosaic of up to four), its
-   kind in the top left corner and its count in the top right. */
+/* A gallery card: the cover (one photo, or a mosaic of up to four) with its
+   kind, count and years in the line under it, nothing over the picture. */
 ul.pcards.gallery-cards { --card-min: 13rem; gap: var(--space-4) var(--space-3); }
 @media (max-width: 40em) { ul.pcards.gallery-cards { --card-min: 9rem; gap: var(--space-3) var(--space-2); } }
 ul.pcards.gallery-cards > .index-group { grid-column: 1 / -1; padding-top: var(--space-3); border-bottom: var(--rule-heavy); }
@@ -1659,8 +1678,17 @@ article.source .source-reads h2 { margin-top: 0; }
   .pcard.is-tile .pcard-title, .pcard.is-tile .pcard-sub { color: #000; }
   .pcard.is-tile .pcard-title { display: block; -webkit-line-clamp: none; }
   .pcard.is-tile .pcard-badges, .photos-latest { display: none !important; }
-  ul.pcards.gallery-cards .pcard-pic > img { width: 100%; height: 100%; max-width: none; object-fit: cover; }
-  ul.pcards.gallery-cards > li { break-inside: avoid; }
+  ul.pcards.is-wall > .index-group { break-after: avoid; }
+  .gallery-cut:not([hidden]) { display: block; }
+  /* The Photos page's galleries on paper: a name list in three columns (a
+     card each would run to dozens of sheets), each with its kind, count and
+     years; a heading stays with its first names. */
+  ul.pcards.gallery-cards { display: block; columns: 3; column-gap: 14pt; }
+  ul.pcards.gallery-cards > li { break-inside: avoid; margin: 0 0 4pt; }
+  ul.pcards.gallery-cards > .index-group { column-span: all; break-after: avoid; margin-top: 10pt; }
+  ul.pcards.gallery-cards .pcard { display: block; height: auto; border: 0; border-radius: 0; background: none; }
+  ul.pcards.gallery-cards .pcard-pic { display: none; }
+  ul.pcards.gallery-cards .pcard-body { padding: 0; }
   /* No picture column on paper: the date, title and facts take the line. */
   .rrow { grid-template-columns: 8.5rem minmax(0, 1fr) auto; grid-template-areas: "date main n"; }
   .icon-mark { filter: none !important; }
