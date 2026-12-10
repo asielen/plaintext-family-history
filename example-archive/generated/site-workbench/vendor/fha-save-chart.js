@@ -23,7 +23,10 @@
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var XHTMLNS = 'http://www.w3.org/1999/xhtml';
-  var FONT = "Georgia, 'Times New Roman', serif";
+  // The saved file is drawn in the screen's own letters: its font-family
+  // is copied as computed. A file opened where the site's own font is not
+  // installed falls back along the same list, to Helvetica or Arial.
+  var CAPTION_FONT = "'Lato', 'Helvetica Neue', Arial, sans-serif";
   var BTN_PNG = 'Save as a picture (PNG)';
   var BTN_SVG = 'Save as a drawing (SVG)';
   var NO_PICS = 'Pictures of people are left out of the saved chart.';
@@ -75,7 +78,7 @@
       for (var i = 0; i < STYLE_PROPS.length; i++) {
         var p = STYLE_PROPS[i];
         var v = cs.getPropertyValue(p);
-        if (v) copy.style.setProperty(p, p === 'font-family' ? FONT : v);
+        if (v) copy.style.setProperty(p, v);
       }
       if (live.namespaceURI === XHTMLNS && cs.display !== 'inline') {
         copy.style.setProperty('width', cs.width);
@@ -157,7 +160,30 @@
     return function () { root.removeAttribute('data-fha-light'); };
   }
 
-  function buildCopy(live) {
+  /* Lines under the saved chart (the Charts page passes its title and the
+   * archive's name), so a picture sent on by email still says what it is
+   * and where it came from: a band added below the drawing, its first line
+   * in bold. */
+  function addCaption(copy, vb, lines) {
+    lines = (lines || []).filter(function (s) { return s; });
+    if (!lines.length) return vb;
+    var size = Math.max(12, Math.min(18, vb[2] / 60));
+    var gap = size * 1.5, top = vb[1] + vb[3] + size * 0.8;
+    lines.forEach(function (line, i) {
+      var text = global.document.createElementNS(SVGNS, 'text');
+      text.setAttribute('x', String(vb[0] + size));
+      text.setAttribute('y', String(top + size + i * gap));
+      text.setAttribute('font-family', CAPTION_FONT);
+      text.setAttribute('font-size', String(i ? size * 0.85 : size));
+      if (!i) text.setAttribute('font-weight', '700');
+      text.setAttribute('fill', i ? '#555555' : '#1a1a1a');
+      text.textContent = line;
+      copy.appendChild(text);
+    });
+    return [vb[0], vb[1], vb[2], vb[3] + size * 0.8 + lines.length * gap + size * 0.5];
+  }
+
+  function buildCopy(live, caption) {
     var vb = viewBoxOf(live);
     if (!vb) return null;
     var copy = live.cloneNode(true);
@@ -177,6 +203,7 @@
     drop.forEach(function (el) { if (el.parentNode) el.parentNode.removeChild(el); });
     cleanCopy(copy);
     copy.removeAttribute('style');
+    vb = addCaption(copy, vb, caption);
     copy.setAttribute('xmlns', SVGNS);
     copy.setAttribute('viewBox', vb.join(' '));
     copy.setAttribute('width', String(Math.ceil(vb[2])));
@@ -214,16 +241,16 @@
     return null;
   }
 
-  function saveSvg(name, say) {
+  function saveSvg(name, say, caption) {
     var live = findChart(name);
-    var built = live && buildCopy(live);
+    var built = live && buildCopy(live, caption);
     if (!built) { say(FAILED); return; }
     download(new global.Blob([svgText(built.svg)], { type: 'image/svg+xml' }), name + '.svg');
   }
 
-  function savePng(name, say) {
+  function savePng(name, say, caption) {
     var live = findChart(name);
-    var built = live && buildCopy(live);
+    var built = live && buildCopy(live, caption);
     if (!built) { say(FAILED); return; }
     var scale = pngScale(built.width, built.height);
     var img = new global.Image();
@@ -275,9 +302,9 @@
   }
 
   // svgFor is also how a check can read exactly what would be saved.
-  function svgFor(name) {
+  function svgFor(name, caption) {
     var live = findChart(name);
-    var built = live && buildCopy(live);
+    var built = live && buildCopy(live, caption);
     return built ? svgText(built.svg) : null;
   }
 

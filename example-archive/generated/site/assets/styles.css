@@ -801,6 +801,19 @@ ul.pcards.pcards-strip.has-caps { --cap-h: 1.5rem; }
 .pcard.is-words:hover { outline: 1px solid var(--ink); }
 .pcard.is-words:hover .pcard-sub { text-decoration: underline; }
 @media print { .pcard.is-strip .pcard-pic::after { display: none; } }
+ul.pcards.pcards-strip { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+ul.pcards.pcards-strip > li { flex: none; }
+ul.pcards.pcards-strip > li:has(> .pcard.is-words):last-child { position: sticky; right: 0; margin-left: auto;
+  box-shadow: calc(-1 * var(--space-2)) 0 0 var(--paper); }
+ul.pcards.pcards-strip.has-caps { --cap-h: 2.5rem; }
+ul.pcards.pcards-strip .pcard.is-strip .pcard-cap { white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: none;
+  line-height: 1.2rem; font-size: var(--text-xs); padding-top: 0.1rem; box-sizing: border-box;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+@media print {
+  ul.pcards.pcards-strip { flex-wrap: wrap; overflow: visible; }
+  ul.pcards.pcards-strip > li:has(> .pcard.is-words) { display: none; }
+  .event #photos .sect-more { display: none; }
+}
 .pcard-text { display: block; margin-top: var(--space-1); color: var(--ink-soft); font-size: var(--text-sm); }
 .pcard-pic.is-drawn { background: var(--surface); }
 .story-pcards .pcard-pic > img { object-position: center 30%; }
@@ -1396,7 +1409,12 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .series-list li.series-this { font-weight: 700; }
 .series-date { display: block; color: var(--muted); font-size: var(--text-xs); font-weight: 400;
                font-variant-numeric: tabular-nums; }
-.event-claims { padding-left: 1.2em; }
+.event-claims { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: 52rem; }
+.event-claims li { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); align-items: baseline;
+                   padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
+.event-claims .ec-date { flex: 0 0 13rem; font-variant-numeric: tabular-nums; }
+.event-claims .ec-what { flex: 1 1 18rem; }
+@media (max-width: 40rem) { .event-claims .ec-date { flex-basis: 100%; } }
 .status { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; }
 .status::before { content: "\2022\00a0"; font-size: 0.8em; }
 .status-accepted     { color: var(--status-accepted-fg); }
@@ -2090,7 +2108,10 @@ a.ctl:hover { border-color: var(--ink); }
   .chart-sheet, .chart-sheet.chart-preview { border: 0; padding: 0; margin: 0; aspect-ratio: auto; max-width: none; display: block; }
   .chart-body { overflow: visible; }
   .chart-body svg, .chart-tile svg,
-  .chart-sheet.chart-preview .chart-body svg { max-height: var(--chart-h, 6.6in); width: 100%; max-width: 100%; }
+  .chart-sheet.chart-preview .chart-body svg { max-height: var(--chart-h, 6.6in); width: 100% !important;
+    max-width: 100% !important; min-width: 0 !important; height: auto; }
+  .charts-page .print-only { display: none !important; }
+  .chart-print-head { break-inside: avoid; break-before: avoid; }
   .chart-sheet.chart-preview .chart-body { display: block; overflow: visible; }
   .chart-print-head { display: block; }
   .family-chart { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
@@ -2112,6 +2133,11 @@ ul.prows-cards .prow-name { font-weight: 700; }
 .event-story.has-evidence > .prose { flex: 999 1 26rem; min-width: 0; }
 .event-people-rest > summary { cursor: pointer; padding: var(--space-3) 0; color: var(--link); font-size: var(--text-sm); }
 @media print { .event-people-rest:not([open]) > :not(summary) { display: block; } .event-people-rest > summary { display: none; } }
+@media print {
+  table.event-people tr { break-inside: avoid; }
+  table.event-people thead, table.event-people tbody tr:nth-child(-n+3) { break-after: avoid; }
+  #who-was-there > h2 { break-after: avoid; }
+}
 .event-evidence { flex: 1 1 12rem; max-width: 20rem; margin: 0; }
 .event-evidence a { display: block; }
 .event-evidence img { display: block; width: auto; max-width: 100%; height: auto; border: 1px solid var(--rule);
@@ -2126,7 +2152,7 @@ ul.prows-cards .prow-name { font-weight: 700; }
 .story-rail li { display: flex; gap: var(--space-2); align-items: baseline; padding: var(--space-2) 0; border-bottom: 1px solid var(--rule);
                  font-size: var(--text-sm); }
 .story-rail li > .icon { flex: none; width: 1.05em; height: 1.05em; color: var(--muted); align-self: center; }
-.story-panel .rail-head { margin: var(--space-4) 0 var(--space-1); font-size: var(--text-xs); text-transform: uppercase;
+.story-panel .rail-head { margin: var(--space-4) 0 var(--space-1); font-family: var(--font-sans); font-size: var(--text-xs); text-transform: uppercase;
                           letter-spacing: var(--tracking-caps); color: var(--muted); font-weight: 700; display: flex; gap: var(--space-2); align-items: center; }
 .story-panel .rail-head .icon { width: 1.05em; height: 1.05em; }
 .story-panel ul.prows { border-top: 0; }
@@ -2149,6 +2175,19 @@ ul.prows-cards .prow-name { font-weight: 700; }
 .story-nav .next small { justify-content: flex-end; }
 .story-nav b { font-family: var(--font-serif); color: var(--link); }
 @media print { .story-nav, .story-body figure.embed a::after { display: none; } }
+@media print {
+  .story-layout { display: flex; flex-direction: column; gap: var(--space-3); }
+  .story-body { flex: none; width: 100%; max-width: none; }
+  .story-body p, .story-body li { max-width: none; }
+  .story-panel { order: -1; flex: none; width: 100%; columns: 3 12rem; column-gap: var(--space-5); font-size: var(--text-xs); }
+  .story-panel > h2 { column-span: all; }
+  .story-panel .rail-head { break-after: avoid; margin-top: 0; }
+  .story-panel ul { break-inside: avoid; }
+  .story-body figure.embed { break-inside: avoid; }
+  .story-body figure.embed .embed-img { max-height: 3.2in; }
+  main .story-pcards .pcard-pic > img { width: 100% !important; height: 100% !important; max-height: none !important; }
+  .story-pcards .pcard-pic { max-height: 2.4in; }
+}
 .sheet-tools { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: var(--space-3) 0 var(--space-5); }
 .sheet-tools .ctl { text-decoration: none; cursor: pointer; }
 .sheet-tools a.ctl:hover { border-color: var(--ink); }
@@ -2186,8 +2225,13 @@ ul.prows-cards .prow-name { font-weight: 700; }
 .fgs-kid-face .icon { width: 1.1rem; height: 1.1rem; color: var(--muted); }
 .fgs-life { display: inline-flex; align-items: center; gap: var(--space-1); margin-right: var(--space-3); white-space: nowrap; }
 .fgs-life .icon { width: 1.1rem; height: 1.1rem; }
-a.fgs-down { display: flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+.fgs-spouse { display: block; }
+.fgs-spouse + .fgs-spouse { margin-top: var(--space-1); }
+a.fgs-down { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; margin-left: var(--space-2);
+  font-size: var(--text-sm); }
 a.fgs-down .icon { width: 1em; height: 1em; }
+table.family-children th:nth-child(2) { width: 38%; }
+@media print { a.fgs-down { display: none; } }
 @media screen and (max-width: 40rem) {
   .family-children, .family-children tbody, .family-children tr, .family-children td { display: block; width: auto; }
   .family-children thead, .family-children td:first-child { display: none; }
@@ -2196,7 +2240,7 @@ a.fgs-down .icon { width: 1em; height: 1em; }
   .family-children td:empty { display: none; }
   .family-children td.date-cell { padding-left: 2.75rem; }
   .family-children td:nth-child(4)::before { content: "Married "; color: var(--muted); }
-  .family-children td:nth-child(4), .family-children td:nth-child(5) { padding-left: 2.75rem; }
+  .family-children td:nth-child(4) { padding-left: 2.75rem; }
 }
 .fgs-held { color: var(--muted); font-size: var(--text-sm); margin: var(--space-2) 0 0; }
 @media print { .sheet-tools, .fgs-up { display: none !important; } .fgs { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); } }
@@ -2359,4 +2403,8 @@ table.event-people .ep-who { width: 32%; }
 table.event-people .ep-part { width: 17%; }
 table.event-people .ep-age { width: 17%; }
 .event-people-rest table.event-people { border-top: 0; }
+table.event-people.no-kin .ep-who { width: 50%; }
+table.event-people.no-kin .ep-part { width: 25%; }
+table.event-people.no-kin .ep-age { width: 25%; }
+.ep-kin-line { display: block; color: var(--muted); font-size: var(--text-sm); }
 .record-top .drawn-map { max-width: 20rem; }
