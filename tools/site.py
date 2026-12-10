@@ -8447,10 +8447,31 @@ _APPROXIMATE_SPAN_DAYS = 3 * 366
 # Census …)." A link with its own words (`[[s-…|the census]]`) reads as part
 # of the sentence and is left alone, as is one that opens a paragraph. A
 # citation wrapped onto the next line of the file reads as on the same line.
+# A link counts in any form the archive writes it (`[[s-…]]`, a file stem,
+# `[[stem|s-…]]`): it is a bare record citation when `link_parts` reads it
+# as a source id with no words of its own, so every link mode builds the
+# same page.
+_PROOF_LINK = r'\[\[[^\[\]|\n]+(?:\|[^\[\]|\n]*)?\]\]'
 _PROOF_CITATION_RUN = re.compile(
     r'(?<=[^\s(\[])([ \t]+|[ \t]*\r?\n[ \t]*)'
-    r'(\[\[[sS]-[0-9A-Za-z]{10}\]\](?:[ \t]*[,;]?[ \t]*\[\[[sS]-[0-9A-Za-z]{10}\]\])*)'
+    r'(' + _PROOF_LINK + r'(?:[ \t]*[,;]?[ \t]*' + _PROOF_LINK + r')*)'
     r'(?=[ \t]*(?:[.,;:!?]|\r?\n|$))')
+_PROOF_ONE_LINK = re.compile(r'\[\[([^\[\]|\n]+?)(?:\|([^\[\]|\n]*))?\]\]')
+
+
+def _proof_citations_in_brackets(text: str) -> str:
+    """A proof argument's runs of bare record citations at the end of a
+    clause, in parentheses (`_PROOF_CITATION_RUN`)."""
+    def bare_source(m) -> bool:
+        target, display = link_parts(m.group(1).split('#', 1)[0], m.group(2))
+        return display is None and bool(re.fullmatch(r'[sS]-[0-9A-Za-z]{10}', target))
+
+    def wrap(m):
+        links = list(_PROOF_ONE_LINK.finditer(m.group(2)))
+        if links and all(bare_source(x) for x in links):
+            return f'{m.group(1)}({m.group(2)})'
+        return m.group(0)
+    return _PROOF_CITATION_RUN.sub(wrap, text)
 
 # Records that only look back on a life, written after it: a Records row
 # gives no age on their date.
@@ -12861,7 +12882,7 @@ class _SiteBuilder:
             text = m.group(2).strip()
             if not text or text in ('*(none yet)*', '(none yet)'):
                 continue
-            text = _PROOF_CITATION_RUN.sub(r'\1(\2)', text)
+            text = _proof_citations_in_brackets(text)
             html_text = _prose_to_html(text, render, embed, drop_private=not self.linked,
                                        keep_event=self._event_public, numbered=True)
             if html_text:

@@ -5536,7 +5536,7 @@ class PlacePageTests(_Base):
         self.assertIn('Kansas Territory', html)                  # dated history
         # The claim's line in the person page's words, without the page's
         # own place (plan W2).
-        self.assertIn('Jane Doe</a> living here <sup', html)
+        self.assertIn('Jane Doe</a> living here <sup', html)
         self.assertIn('../persons/p-aaaaaaaaaa.html', html)      # associated person linked
         self.assertIn('"l-2222222222.html"', html)               # micro-place (within:) linked (same places/ dir)
 

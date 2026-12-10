@@ -457,14 +457,14 @@ class TwoMarriagesTests(_TreeBase):
         svg = draw(self._page(self.IDA), 'descendants')['svg']
         names = [n for n in re.findall(r'aria-label="([^",]+)', svg)
                  if not n.startswith('Family group sheet')]
-        # Ida, Arthur beside her, their children (Paul with Helen beside
-        # him and Emily under them; Mary Ann with both husbands; James),
-        # then her marriage to Harold and Joan under it. Stepchildren are
-        # not her descendants.
-        self.assertEqual(names[1:5], ['Ida Castle', 'Arthur Penrose', 'Paul Penrose', 'Helen Dorsey'])
-        order = [names.index(n) for n in ('Emily Penrose', 'Mary Ann Penrose', 'Walter Briggs',
-                                          'Frank Odell', 'James Penrose', 'Harold Lindqvist',
-                                          'Joan Lindqvist')]
+        # Ida, Arthur beside her, their children (none dated, so by name as
+        # on the person page: James; Mary Ann with both husbands; Paul with
+        # Helen beside him and Emily under them), then her marriage to
+        # Harold and Joan under it. Stepchildren are not her descendants.
+        self.assertEqual(names[1:5], ['Ida Castle', 'Arthur Penrose', 'James Penrose', 'Mary Ann Penrose'])
+        order = [names.index(n) for n in ('James Penrose', 'Mary Ann Penrose', 'Walter Briggs',
+                                          'Frank Odell', 'Paul Penrose', 'Helen Dorsey',
+                                          'Emily Penrose', 'Harold Lindqvist', 'Joan Lindqvist')]
         self.assertEqual(order, sorted(order))
         self.assertNotIn('Carl Lindqvist', svg)
         self.assertEqual(len(re.findall(r'class="chart-marriage[ "]', svg)), 5)
