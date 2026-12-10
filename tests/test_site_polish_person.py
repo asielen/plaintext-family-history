@@ -200,8 +200,10 @@ class TimelineFamilyLinesTests(_Base):
 
 
 class StaysTests(_Base):
-    """S7: only a record of where the person lived opens or extends a stay,
-    on the strip, the places map and Lived in alike."""
+    """S7: a newspaper mention or an event the person merely appears in is
+    never a move, on the strip, the places map and Lived in alike. (Their
+    own job and marriage still are: test_site_person_audit's round-5
+    tests.)"""
 
     SPRING, MILL = 'l-aaaaaaaaaa', 'l-bbbbbbbbbb'
 
@@ -244,6 +246,35 @@ class StaysTests(_Base):
         self.assertEqual(page.count('Mentioned in the Millbrook Herald'), 3)
         stops = page[page.index('<ol class="person-map-stops">'):] if 'person-map-stops' in page else ''
         self.assertNotIn('Millbrook', stops[:stops.find('</ol>')])
+
+
+    def test_two_mentions_in_another_town_between_two_censuses_make_no_stay(self):
+        # The audit's case: censuses put Hiram in Springvale in 1910 and
+        # 1920; the Millbrook Herald mentions him in 1914 and 1918.
+        self._seed_person(TOM, 'Hiram Ashwell', surname='Ashwell',
+                          frontmatter_extra='page_sections: map')
+        for lid, name, lat in ((self.SPRING, 'Springvale', 40.0), (self.MILL, 'Millbrook', 41.0)):
+            self.conn.execute('INSERT INTO places(id, name, hierarchy, lat, lon) VALUES (?,?,?,?,?)',
+                              (lid, name, f'{name}, Ohio, USA', lat, -83.0))
+        self._seed_source(SRC, 'Census', source_type='census', people=(TOM,))
+        self._seed_source('s-2222222222', 'Millbrook Herald', source_type='newspaper',
+                          people=(TOM,))
+        rows = (('c-0000000001', SRC, 'census', 'Living in Springvale', '1910', self.SPRING),
+                ('c-0000000002', 's-2222222222', 'event', 'Mentioned in the Millbrook Herald',
+                 '1914', self.MILL),
+                ('c-0000000003', 's-2222222222', 'event', 'Mentioned in the Millbrook Herald',
+                 '1918', self.MILL),
+                ('c-0000000004', SRC, 'census', 'Living in Springvale', '1920', self.SPRING))
+        for cid, sid, ctype, value, year, lid in rows:
+            self._seed_claim(cid, sid, ctype, value, date_edtf=year, persons=(TOM,))
+            self.conn.execute('UPDATE claims SET place_id = ?, date_max = ? WHERE id = ?',
+                              (lid, f'{year}-12-31', cid))
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        boxes = re.findall(r'<p class="tl-place[^"]*">(.*?)</p>', page, re.S)
+        named = [' '.join(re.sub(r'<[^>]+>', ' ', b).split()) for b in boxes]
+        self.assertEqual([b for b in named if b], ['In Springvale 1910 to 20'], boxes)
+        self.assertNotIn('Millbrook', ' '.join(named))
 
 
 class PortraitShapeTests(_Base):

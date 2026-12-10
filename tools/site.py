@@ -6870,16 +6870,22 @@ def _set_aside_opening_name(text: str, names_by_person: dict[str, list[str]]
 # place strip and Lived in on their own (TOOLING §12). Records of any other
 # kind open one only when, at one place, they run over two or more years.
 _HOME_CLAIM_TYPES = frozenset(('residence', 'census', 'birth', 'death'))
+# The records that may place a person in a stay at all: the home records
+# above, and the person's own job and marriage.
+_STAY_CLAIM_TYPES = _HOME_CLAIM_TYPES | {'marriage', 'occupation'}
 
 
 def _is_home_record(claim_type, source_type) -> bool:
-    """Whether a record says where the person lived, so it may open or
-    extend a stay on the person page's strip, its places map and its Lived
-    in fact: a residence, census, birth or death claim, or any claim from a
-    directory. A newspaper mention, an event, a job or a wedding in another
-    town does not: a man the Millbrook Herald mentions in 1914 and 1918
-    still lived in Springvale, where the censuses put him."""
-    return (str(claim_type or '').strip().lower() in _HOME_CLAIM_TYPES
+    """Whether a record is a sign of where the person lived, so it may open
+    or extend a stay on the person page's strip, its places map and its
+    Lived in fact (`_person_place_spans` with `homes`, which also asks
+    that it be the person's own and judges it run by run): a residence,
+    census, birth, death, marriage or occupation claim, or any claim from
+    a directory. A mention ("mentioned in the Millbrook Herald"), an event
+    they attended or any other kind of record never is: a man the Herald
+    mentions in 1914 and 1918 still lived in Springvale, where the
+    censuses put him."""
+    return (str(claim_type or '').strip().lower() in _STAY_CLAIM_TYPES
             or str(source_type or '').strip().lower() == 'directory')
 
 # Buildings no one lives in (SPEC §12 place kinds, and the same words as
@@ -9217,6 +9223,9 @@ class _SiteBuilder:
         self._place_glance: dict[str, dict] = {}
         # `_person_place_spans`'s memo: (p-id, fold addresses) -> spans.
         self._place_spans_cache: dict[tuple[str, bool], list[dict]] = {}
+        # The claims that mark a stay on each person's strip, for their
+        # places map (`_person_place_spans` with `homes`).
+        self._stay_claims: dict[str, set] = {}
         self._place_parents: set[str] | None = None
         # `_search_organizations`'s memo, read by the place pages and the search file.
         self._organizations_cache: list[dict] | None = None
@@ -13745,9 +13754,9 @@ class _SiteBuilder:
         for c in rows:
             if c['place_id'] not in self.place_meta:
                 continue
-            # Only where they lived, as on the strip beside the timeline: a
-            # mention in the next town's paper is not a move.
-            if not _is_home_record(c['type'], c['source_type']):
+            # Only where they lived, by the strip's own rule: a mention in
+            # the next town's paper or a one-year job away is not a move.
+            if c['id'] not in self._person_stay_claims(pid):
                 continue
             if not self.linked and (self._source_hard_restricted(c['source_id'])
                                     or normalize_id(str(c['id'])) in self.restricted_claims):
@@ -16680,6 +16689,14 @@ class _SiteBuilder:
             return self._markup(f'<a href="{href}"{tip}>{_escape(short)}</a>')
         return self._markup(_escape(short))
 
+    def _person_stay_claims(self, pid: str) -> set:
+        """The claims that mark a stay on the person's strip (the rule of
+        `_person_place_spans` with `homes`), so the places map, the strip
+        and Lived in never disagree about where the person lived."""
+        if pid not in self._stay_claims:
+            self._person_place_spans(pid, homes=True)
+        return self._stay_claims.get(pid, set())
+
     def _person_place_spans(self, pid: str, fold_addresses: bool = True, *,
                             homes: bool = False) -> list[dict]:
         """The marks and spans of `_lib.place_spans` (TOOLING §12, "Where
@@ -16702,15 +16719,22 @@ class _SiteBuilder:
         address counts as the town it is in. An address's own page asks with
         it off, so the house's page can draw who lived at the house.
 
-        With `homes` (the person page's strip and its Lived in fact) only
-        the places the person lived count: only a record that says where
-        they lived (`_is_home_record`: a residence, census, birth or death,
-        or any record from a directory) opens or extends a stay. A
-        newspaper mention, a wedding, a job or a hunting trip in another
-        town gives no mark, so it never opens, extends or splits a stay;
-        its line sits inside the stay and says its own town. A burial or
-        cremation never marks a home, and a building no one lives in counts
-        as its town.
+        With `homes` (the person page's strip, its places map and its Lived
+        in fact) only the places the person lived count. Only a sign of
+        where they lived may mark (`_is_home_record`: their own residence,
+        census, birth, death, marriage or occupation, or any record from a
+        directory); a newspaper mention, an event they attended (a hunting
+        trip) or a record about someone else never does, so it never opens,
+        extends or splits a stay, and its line sits inside the stay and
+        says its own town. The marks are then judged run by run: a run of
+        them at one place, in date order, is a stay when it holds a
+        residence, census, birth, death or directory record or runs over
+        two or more years (an occupation from 1978 to 2012). Every record in
+        the run marks it, so the 1871 wedding in Fairview opens the Fairview
+        stay the 1880 census continues; a one-year job or a wedding far from
+        home on its own gives no mark. A burial or cremation never marks a
+        home, and a building no one lives in counts as its town. The claims
+        that mark a stay are kept (`_stay_claims`) for the places map.
 
         Returns [{'key', 'label' ((text, l-id)), 'lo', 'hi', 'count'}];
         `key` is the l-id when the place is registered. Memoized per build."""
@@ -16735,6 +16759,14 @@ class _SiteBuilder:
                                     or self._source_hard_restricted(r['source_id'])):
                 continue
             if homes and not _is_home_record(r['type'], r['source_type']):
+                continue
+            if homes and r['type'] not in _VITAL_LABELS and pid not in claim_subjects(
+                    r['type'], claim_role_pairs(
+                        (p['person_id'], p['role']) for p in self.conn.execute(
+                            'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                            'ORDER BY position', (r['id'],)))):
+                # Someone else's job or home (he was the informant or the
+                # employer) says nothing of where he lived.
                 continue
             if r['type'] in _VITAL_LABELS or r['type'] == 'divorce':
                 if not claim_is_own_vital(self.conn, pid, r['id'], r['type'],
@@ -16783,8 +16815,36 @@ class _SiteBuilder:
             key = lid or ' '.join(str(text).lower().split())
             marks.append({'key': key, 'lo': years[0], 'hi': years[1],
                           'when': r['date_min'] or '',
+                          'home': (r['type'] in _HOME_CLAIM_TYPES
+                                   or str(r['source_type'] or '').strip().lower() == 'directory'),
+                          'cid': r['id'],
                           'label': (text if own_words and lid == (r['place_id'] or None)
                                     else None, lid)})
+        if homes:
+            # Judged run by run, never over the whole life: a run of marks
+            # at one place, in date order, is a stay when it holds a home
+            # record or runs over two or more years (a job from 1978 to
+            # 2012, two jobs in different years). Every mark in such a run
+            # is the stay's, so a wedding next to a census stretches it. A
+            # run that is neither (an 1875 job at Topeka between two
+            # Fairview censuses, even when Topeka is home in 1890) gives no
+            # mark: it opens nothing and splits nothing.
+            marks.sort(key=lambda m: (m['lo'], m['when'], m['hi']))
+            runs: list[list[dict]] = []
+            for m in marks:
+                if runs and runs[-1][0]['key'] == m['key']:
+                    runs[-1].append(m)
+                else:
+                    runs.append([m])
+            marks = [m for run in runs
+                     if any(m['home'] for m in run)
+                     or max(m['hi'] for m in run) > min(m['lo'] for m in run)
+                     for m in run]
+            if fold_addresses:
+                self._stay_claims[pid] = {m['cid'] for m in marks}
+        for m in marks:
+            m.pop('home', None)
+            m.pop('cid', None)
         spans = place_spans(marks)
         self._place_spans_cache[memo_key] = spans
         return spans
