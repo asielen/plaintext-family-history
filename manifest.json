@@ -853,7 +853,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "4d26e27809f1fbbfc1820995aa7872722242783b6c8819ecedf65ae37b4ede4b",
+      "sha256": "af2c89d448753b347e7edb4515f3a27ee8e1add6dde94bbf778998a3f7e8acce",
       "spec_version": "2.73",
       "src": "design/styles.css"
     },
@@ -1231,7 +1231,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "2ea91bd2e948f8cd7555682450e4e289f6feca62eee2d99a35d261c1648d4e4c",
+      "sha256": "3141670a97a79b647cc9e2eae1a2f089144d48e9750ce5e0b1fb2cf577616f99",
       "spec_version": "2.73",
       "src": "docs/DESIGN.md"
     },
@@ -1819,7 +1819,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "feef1d32a58921f8f222ee0a8820bb1078cd5dfea89b9a0cf866baa542be4900",
+      "sha256": "04a7b6fd5a4285915fd72a8e69ea0fb394c9241f7db7f0ee435e242c10a51f72",
       "spec_version": "2.73",
       "src": "tools/site.py"
     },
@@ -2078,7 +2078,7 @@
     {
       "path": ".fha/tools/templates/person.html",
       "category": "operating",
-      "sha256": "12956a715fe743b137029c415d0a7dafd05d07d6ff8442d9028162f4ec06a299",
+      "sha256": "820badf27589e19eb813de6e7846afd3cadc0243e913640411874a4d404d0459",
       "spec_version": "2.73",
       "src": "tools/templates/person.html"
     },
@@ -2225,7 +2225,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-charts.js",
       "category": "operating",
-      "sha256": "01b35113b06276cbf0cdf3731d39078cf0b740a35221bce0d7bd3b2bc88e2d81",
+      "sha256": "f2d51de23c51853e4ee07a2935ab47fbcdc984537d1d11274164fcd6bd70242a",
       "spec_version": "2.73",
       "src": "tools/templates/vendor/fha-charts.js"
     },
@@ -2330,7 +2330,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-swarm.js",
       "category": "operating",
-      "sha256": "60129958757f6bc17c7563fff9dc70cb9874f9edb84650ac0ab620dde611f99e",
+      "sha256": "2af4be6cd5d7a91a5b8878e36a74424f69639426626ae0d2d1baa68652ddd278",
       "spec_version": "2.73",
       "src": "tools/templates/vendor/fha-swarm.js"
     },
@@ -2590,7 +2590,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "fa595c877b80bd7b6e1d7d9594e10aaab9924d6dd1b35ea06c266a0b8693046b",
+      "sha256": "e0b4297f0a0a18a4d9bc884f9f4ec9387905c7e77d1dc7911134b1214a6b0735",
       "spec_version": "2.73",
       "src": "TOOLING.md"
     },
