@@ -433,6 +433,47 @@ class PeopleOnPaperTests(unittest.TestCase):
         self.assertIn('Avery', first)
         self.assertIn('Bradford', first)
 
+    def test_with_script_off_paper_still_names_everyone(self):
+        # Delta audit: with script off the closed family names printed as
+        # bare headings with a count.
+        import json as _json
+        import pypdf
+        import tempfile
+        data = (self.out / 'data' / 'search-data.js').read_text(encoding='utf-8')
+        people = _json.loads(data[data.index('{'):data.rindex('}') + 1])['people']
+        # Headless Chrome will not print with script switched off, so the
+        # page is printed with its scripts taken out.
+        page = (self.out / 'people.html').read_text(encoding='utf-8')
+        with tempfile.TemporaryDirectory() as tmp:
+            bare = self.out / 'people-no-script.html'
+            bare.write_text(re.sub(r'<script\b[^>]*>.*?</script>', '', page, flags=re.S), encoding='utf-8')
+            pdf = Path(tmp) / 'people.pdf'
+            try:
+                subprocess.run([str(CHROME), '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                                '--no-pdf-header-footer', f'--print-to-pdf={pdf}', bare.as_uri()],
+                               capture_output=True, timeout=120)
+            finally:
+                bare.unlink()
+            text = ' '.join(' '.join(p.extract_text().split()) for p in pypdf.PdfReader(pdf).pages)
+        self.assertEqual(len(people), 42)
+
+        def named(name):
+            # A married woman prints as "Margaret A. (Cole) Hartley".
+            words = name.split()
+            return name in text or bool(re.search(
+                r'\s+'.join(map(re.escape, words[:-1])) + r'\s+\(' + re.escape(words[-1]) + r'\)', text))
+        self.assertEqual([e['name'] for e in people if not named(e['name'])], [])
+
+    def test_the_screen_never_shows_the_paper_lines(self):
+        # Without script they are print-only; with it the script takes them
+        # out, so paper gets the full rows once.
+        page = (self.out / 'people.html').read_text(encoding='utf-8')
+        self.assertIn('<ul class="sgroup-paper print-only">', page)
+        from test_site_event_story_family_fixes import measure
+        r = measure(self.out, 'people.html', 'return {late: !w.FHA_LAZY_LOADED,'
+                    ' left: d.querySelectorAll(".sgroup-paper").length};', wait=4000, budget=9000)
+        self.assertEqual(r, {'late': False, 'left': 0})
+
     def test_paper_gets_every_family_name_open_with_all_its_people(self):
         from test_site_event_story_family_fixes import measure
         script = ('var before = d.querySelectorAll(".sgroup.is-open").length;'

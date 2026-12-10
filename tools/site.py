@@ -28993,12 +28993,12 @@ class _SiteBuilder:
         "Indexes"): a search box over every name (in the browser, over
         `data/search-data.js`), then every family name with a page, each a
         row that opens in place to show its people (the largest open to
-        start). The page itself holds only the family names, the largest
-        one's first rows and the people who are on no family name's page, so
-        it stays small however many people the site holds; the other names'
-        people come from the search file when a row is opened. With
+        start). The page itself holds the family names, the largest one's
+        first rows and the people who are on no family name's page; the other
+        names' people come from the search file when a row is opened. With
         JavaScript off every family name is a link to its own page, which
-        lists everyone under it. A shared build says once that living people
+        lists everyone under it, and paper gets everyone as one short line
+        each (name and years, print only). A shared build says once that living people
         are not listed, and no number anywhere counts who was left out."""
         self._page_label = 'people.html'
         entries = self._search_entries()['people']
@@ -29015,6 +29015,20 @@ class _SiteBuilder:
         def rows_for(pids: list[str]) -> list[dict]:
             return [r for r in (self._person_row(pid, self.out_dir) for pid in pids) if r]
 
+        # Paper with no script still names everyone: a closed family name
+        # carries its people as one plain line each (name and years, no
+        # picture or link), shown only in print; the script takes them out
+        # and prints the full rows itself.
+        def paper_for(pids: list[str]) -> list[dict]:
+            out = []
+            for pid in pids:
+                meta = self.person_meta.get(pid)
+                if meta is None or pid not in self.person_pages:
+                    continue
+                name = self._shown_row(meta)['name'] or fmt_id_display(pid)
+                out.append({'name': self._maiden_form(pid, name), 'years': self._exact_years(pid)})
+            return out
+
         by_letter: dict[str, list[dict]] = {}
         sized = [g for g in groups if any(pid in by_pid for pid in g['pids'])]
         biggest = max(sized, key=lambda g: (len([p for p in g['pids'] if p in by_pid]), g['slug']),
@@ -29028,7 +29042,8 @@ class _SiteBuilder:
                 'display': g['display'], 'slug': g['slug'], 'count': len(shown),
                 'href': f'surnames/{g["slug"]}.html', 'open': is_open,
                 'rows': rows_for(shown[:_PEOPLE_OPEN_ROWS]) if is_open else [],
-                'more': max(0, len(shown) - _PEOPLE_OPEN_ROWS) if is_open else 0})
+                'more': max(0, len(shown) - _PEOPLE_OPEN_ROWS) if is_open else 0,
+                'paper': paper_for(shown[_PEOPLE_OPEN_ROWS:] if is_open else shown)})
         alphabet = [chr(c) for c in range(ord('A'), ord('Z') + 1)] + (['#'] if '#' in by_letter else [])
         letters = [{'letter': ch, 'key': 'other' if ch == '#' else ch.lower(),
                     'present': ch in by_letter} for ch in alphabet]

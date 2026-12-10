@@ -879,7 +879,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "a7d5e4925175e8ffaa93ed2d3264517d2e261f9e86a9a4197b91d84177cbd107",
+      "sha256": "71fc77e7295347464b4c12c68cba07e08451ba784483050df5fa0e44af20f907",
       "spec_version": "2.74",
       "src": "design/styles.css"
     },
@@ -1250,7 +1250,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "ab0a0895ace4ec72abd5d1980b8ad44a71009fa793010e76ac060bda718632cc",
+      "sha256": "c4f57adaf4d41f549858246d220c6cb7abb3713d99c9e703713e05cf102f6ae3",
       "spec_version": "2.74",
       "src": "docs/DESIGN.md"
     },
@@ -1838,7 +1838,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "6dc253ffe5a2acbd0018dda6688521b99f3e095f80bb300b28052bafd267bdd0",
+      "sha256": "1f4c748862cc16d1614634529572025edee004af477c61faf1c6fc97ba61eddb",
       "spec_version": "2.74",
       "src": "tools/site.py"
     },
@@ -2097,7 +2097,7 @@
     {
       "path": ".fha/tools/templates/people.html",
       "category": "operating",
-      "sha256": "f5f6b92b09d424d847ef47cded3d5e0554421c82205507d6a466e3c01638a7ff",
+      "sha256": "67215abc1ccce2b340a1028bba0bdaa7d855b36797387a29b46596dbfbd7bc1f",
       "spec_version": "2.74",
       "src": "tools/templates/people.html"
     },
@@ -2251,7 +2251,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-charts.js",
       "category": "operating",
-      "sha256": "2f64a53e867e4481acab6785d79992eeb8a3c07fdc131e0bebd4c1af5b98cf0a",
+      "sha256": "69c6070013841c1157c143aa8311f9244dc595c36571b7ee571b45060ccd960a",
       "spec_version": "2.74",
       "src": "tools/templates/vendor/fha-charts.js"
     },
@@ -2279,7 +2279,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-index.js",
       "category": "operating",
-      "sha256": "baaa17c3bf16eab55a133b5ee72ba531eb174b026280359bb76ae454765165f2",
+      "sha256": "0119b93fd1f4c54fc1eb8a7cbe670a5883b831f6049c5300829f62d80cad728f",
       "spec_version": "2.74",
       "src": "tools/templates/vendor/fha-index.js"
     },

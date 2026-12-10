@@ -756,7 +756,7 @@ class NoScriptWordsTests(unittest.TestCase):
         dates = re.findall(r'<span class="ped-dates">([^<]*)</span>', page)
         self.assertTrue(dates)
         for d in dates:
-            self.assertNotRegex(d, r'(?:b|d|abt|bef|aft)\.')
+            self.assertNotRegex(d, r'\b(?:b|d|abt|bef|aft)\.')
         self.assertIn('born about 1840', dates)
 
     def test_search_holds_no_blank_space_with_script_off(self):

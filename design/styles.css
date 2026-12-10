@@ -998,6 +998,9 @@ ul.sgroups { list-style: none; padding: 0; margin: 0; max-width: 60rem; border-t
 .sgroup-body ul.prows { max-width: none; border-top: 1px solid var(--rule); }
 .sgroup-body .prow:last-child { border-bottom: 0; }
 .sgroup-rest { margin: var(--space-2) 0 0; font-size: var(--text-sm); }
+ul.sgroup-paper { list-style: none; margin: 0 0 var(--space-3); padding: 0 0 0 var(--space-5); }
+.sgroup-paper li { padding: var(--space-1) 0; border-bottom: 1px solid var(--rule); }
+.sgroup-paper span { color: var(--muted); font-size: var(--text-sm); }
 .index-people .people-sort[hidden] { display: none; }
 /* Filters on a phone hold only the sort, which is there only for results. */
 @media (max-width: 40rem) {

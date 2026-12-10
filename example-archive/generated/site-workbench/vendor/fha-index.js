@@ -1315,6 +1315,9 @@
       view.set(state, true);
     }
 
+    // The page's plain lines for paper with no script: the script prints
+    // the full rows itself (beforeprint, below).
+    root.querySelectorAll('.sgroup-paper').forEach(function (ul) { ul.remove(); });
     root.querySelectorAll('.sgroup').forEach(function (li) {
       var g = { li: li, slug: li.getAttribute('data-slug'), body: li.querySelector('.sgroup-body'),
                 ul: null, rest: null, shown: 0, toggle: null };

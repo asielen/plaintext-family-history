@@ -628,8 +628,8 @@ class FinalAuditChartScriptTests(unittest.TestCase):
                     const s = {root: 'p1', type: 'pedigree', gen: G, dates: true, hide: false, paper: 'letter'};
                     const plan = M.pedigreePrintPlan(data, s);
                     const marks = () => ({});
-                    const svgs = plan.halves ? [1, 2].map(h => M.pedigreeSvg(data, s, marks(), {paper: true, half: h}))
-                                             : [M.pedigreeSvg(data, s, marks(), {paper: true})];
+                    const svgs = plan.halves ? [1, 2].map(h => M.pedigreeSvg(data, s, marks(), {paper: true, half: h, bw: plan.bw}))
+                                             : [M.pedigreeSvg(data, s, marks(), {paper: true, bw: plan.bw})];
                     const years = svgs[0].match(/class="chart-years"[^>]*font-size="([\d.]+)"/);
                     out({plan: plan, scales: svgs.map(v => M.paperScale(v, 'letter', plan.orient)),
                          years: years ? years[1] : null});""")
@@ -638,6 +638,37 @@ class FinalAuditChartScriptTests(unittest.TestCase):
                 for scale in got['scales']:
                     self.assertGreaterEqual(12 * scale * 0.75, 7.99)
                     self.assertGreaterEqual(float(got['years']) * scale * 0.75, 6.99)
+
+
+    def test_a_printed_pedigree_cuts_a_name_only_when_its_box_cannot_hold_it(self):
+        # Delta audit: "Philippa Louisa Montgomery" (26 letters) printed as
+        # "Philippa Louisa Montgo…" even at 3 and 4 generations, with half
+        # the sheet empty. The box widens where the sheet has room, or the
+        # name takes two lines; only the packed last column of a full
+        # 6-generation chart may still cut it.
+        name = 'Philippa Louisa Montgomery'
+        for gen in (3, 4, 5, 6):
+            for full in (True, False):
+                with self.subTest(gen=gen, full=full):
+                    got = node(CHARTS_JS, _fan_tree(gen, name, full=full).replace(
+                        "people.p1.n", "for (const k in people) people[k].n = " + json.dumps(name) + ";\n        people.p1.n") + r"""
+                        const s = {root: 'p1', type: 'pedigree', gen: G, dates: true, hide: false, paper: 'letter'};
+                        const plan = M.pedigreePrintPlan(data, s);
+                        const svgs = plan.halves ? [1, 2].map(h => M.pedigreeSvg(data, s, {}, {paper: true, half: h, bw: plan.bw}))
+                                                 : [M.pedigreeSvg(data, s, {}, {paper: true, bw: plan.bw})];
+                        const cut = [];
+                        svgs.forEach(v => {
+                          const xs = [...v.matchAll(/<text x="([\d.]+)"[^>]*>([^<]*)<\/text>/g)];
+                          xs.forEach(m => { if (m[2].includes('…')) cut.push(+m[1]); });
+                        });
+                        const lastX = Math.max(...svgs.map(v => Math.max(...[...v.matchAll(/<text x="([\d.]+)"/g)].map(m => +m[1]))));
+                        out({cut: cut, lastX: lastX, scales: svgs.map(v => M.paperScale(v, 'letter', plan.orient))});""")
+                    for scale in got['scales']:
+                        self.assertGreaterEqual(12 * scale * 0.75, 7.99)
+                    if gen == 6 and full:
+                        self.assertTrue(all(x == got['lastX'] for x in got['cut']), got)
+                    else:
+                        self.assertEqual(got['cut'], [], got)
 
 
 @unittest.skipUnless(CHROME, 'Chrome is not installed')

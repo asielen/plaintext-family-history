@@ -535,12 +535,14 @@
    * the drawing ends at the last generation with anyone in it.
    * `opts.paper` draws the printed sheet's boxes; `opts.half` (1 or 2)
    * only the start person and the father's or the mother's side, for a
-   * chart printed on two sheets. */
+   * chart printed on two sheets. `opts.bw` widens the boxes (and their
+   * columns) where the sheet has room, so a long name prints whole. */
   function pedigreeSvg(data, state, marks, opts) {
     opts = opts || {};
     var geo = opts.paper ? PED_PAPER : PED;
     var G = state.gen, s = slots(data, state.root, G);
-    var bw = geo.bw, bh = geo.bh, cw = geo.cw;
+    var bw = Math.max(geo.bw, opts.bw || 0), bh = geo.bh, cw = geo.cw + (bw - geo.bw);
+    var chars = geo.chars + Math.floor((bw - geo.bw) / (12 * 0.56));
     function shown(n) {
       if (n === 1) return true;
       if (n >= Math.pow(2, G) || (opts.half && sideOf(n) !== opts.half)) return false;
@@ -557,6 +559,18 @@
     })(1, 0);
     var H = Math.max(rows * geo.pitch, opts.paper ? 2 * geo.pitch : 240), W = 20 + last * cw + bw;
     var shift = (H - rows * geo.pitch) / 2;
+    // On paper a name too long for its box takes two lines when the boxes
+    // above and below leave room for a taller box; only in a packed column
+    // (the last of a full chart) is a name still cut.
+    var TALL = bh + 13;
+    function roomFor(n, g) {
+      var lo = 0, hi = H - 2 * shift, y = ys[n];
+      for (var k = Math.pow(2, g); k < Math.pow(2, g + 1); k++) {
+        if (k === n || ys[k] == null) continue;
+        if (ys[k] < y) lo = Math.max(lo, ys[k] + bh / 2); else hi = Math.min(hi, ys[k] - bh / 2);
+      }
+      return Math.min(y - lo, hi - y) * 2 >= TALL + 6;
+    }
     var out = [];
     for (var g = 0; g <= last; g++) {
       var cells = Math.pow(2, g);
@@ -569,7 +583,15 @@
           out.push('<path class="chart-line' + (s.weak[n] ? ' chart-line-weak' : '') + (s.guess[n] ? ' chart-line-guess' : '') +
             '" d="M' + (x - cw + bw) + ' ' + py.toFixed(1) + 'H' + (x - (cw - bw) / 2) + 'V' + y.toFixed(1) + 'H' + x + '"/>');
         }
-        var rect = '<rect x="' + x + '" y="' + (y - bh / 2).toFixed(1) + '" width="' + bw + '" height="' + bh + '" rx="6"/>';
+        var name = key ? nameOf(data, key, state) : '';
+        var lines = [fit(name, chars)];
+        if (opts.paper && name.length > chars && roomFor(n, g)) {
+          var two = nameSplits(name, 2).slice(1).filter(function (l) { return l[0].length <= chars && l[1].length <= chars; });
+          lines = two.length ? two[0] : [fit(nameSplits(name, 2)[1] ? nameSplits(name, 2)[1][0] : name, chars),
+                                         fit(nameSplits(name, 2)[1] ? nameSplits(name, 2)[1][1] : '', chars)];
+        }
+        var boxH = lines.length > 1 ? TALL : bh;
+        var rect = '<rect x="' + x + '" y="' + (y - boxH / 2).toFixed(1) + '" width="' + bw + '" height="' + boxH + '" rx="6"/>';
         if (!key) {
           marks.empty = true;
           // A dashed outline. The Charts page's key says what it is once; a
@@ -585,9 +607,12 @@
         var tags = nodeTags(data, key, state, (g === 0 ? 'chart-root' : '') + (side ? ' chart-side-' + side : ''),
           marks, { weak: s.weak[n], guess: s.guess[n] });
         var above = opts.paper ? -4 : -2, below = opts.paper ? 10 : 13;
-        out.push(tags[0] + rect +
-          '<text x="' + (x + 10) + '" y="' + (y + (yrs ? above : 4)).toFixed(1) + '" font-size="12"' +
-          (g === 0 ? ' font-weight="700"' : '') + '>' + esc(fit(nameOf(data, key, state), geo.chars)) + '</text>' +
+        if (lines.length > 1) { above = yrs ? -10 : -3; below = 16; }
+        var named = lines.map(function (line, li) {
+          return '<text x="' + (x + 10) + '" y="' + (y + (yrs || lines.length > 1 ? above : 4) + li * 13).toFixed(1) + '" font-size="12"' +
+            (g === 0 ? ' font-weight="700"' : '') + '>' + esc(line) + '</text>';
+        }).join('');
+        out.push(tags[0] + rect + named +
           (yrs ? '<text class="chart-years" x="' + (x + 10) + '" y="' + (y + below).toFixed(1) + '" font-size="' + geo.years + '">' +
             esc(yrs) + '</text>' : '') + tags[1]);
       }
@@ -1225,9 +1250,37 @@
    * when its names keep to the floor there, else turned the other way,
    * else the father's side and the mother's side on a sheet each (the
    * start person on both), rather than shrink the type below the floor.
-   * {orient, halves}; when nothing holds the floor, one sheet in the
-   * orientation that shrinks it least. */
+   * {orient, halves, bw}; when nothing holds the floor, one sheet in the
+   * orientation that shrinks it least. `bw` is the box width that holds
+   * the longest name whole, or the widest the floor allows on that sheet:
+   * a name is cut only when its box truly cannot hold it. */
   function pedigreePrintPlan(data, state) {
+    var plan = pedigreeSheets(data, state);
+    var s = slots(data, state.root, state.gen), longest = 0;
+    for (var n = 1; n < s.ids.length; n++) {
+      if (s.ids[n]) longest = Math.max(longest, textWidth(nameOf(data, s.ids[n], state), 12, n === 1));
+    }
+    var floor = pedigreeFloor() - 1e-6;
+    function drawn(bw) {
+      return plan.halves ? [1, 2].map(function (h) { return pedigreeSvg(data, state, newMarks(), { paper: true, half: h, bw: bw }); })
+                         : [pedigreeSvg(data, state, newMarks(), { paper: true, bw: bw })];
+    }
+    function holds(svgs) {
+      return svgs.every(function (v) { return paperScale(v, state.paper, plan.orient) >= floor; });
+    }
+    // The narrowest box that prints every name whole (the type stays as
+    // large as it can); failing that, the widest the floor allows.
+    plan.bw = PED_PAPER.bw;
+    for (var bw = PED_PAPER.bw; bw <= Math.max(PED_PAPER.bw, Math.ceil(longest + 22)); bw += 4) {
+      var svgs = drawn(bw);
+      if (!holds(svgs)) break;
+      plan.bw = bw;
+      if (!svgs.some(function (v) { return v.indexOf('…') >= 0; })) break;
+    }
+    return plan;
+  }
+
+  function pedigreeSheets(data, state) {
     var floor = pedigreeFloor() - 1e-6;
     var orients = [state.orient === 'portrait' ? 'portrait' : 'landscape'];
     orients.push(orients[0] === 'landscape' ? 'portrait' : 'landscape');
@@ -1614,11 +1667,11 @@
       printing = true;
       var plan = pedigreePrintPlan(data, state);
       var marks = newMarks();
-      holder.innerHTML = pedigreeSvg(data, state, marks, { paper: true, half: plan.halves ? 1 : 0 });
+      holder.innerHTML = pedigreeSvg(data, state, marks, { paper: true, half: plan.halves ? 1 : 0, bw: plan.bw });
       body.setAttribute('data-orient', plan.orient);
       if (plan.halves) {
         var box = q('[data-chart-tiles-print]');
-        box.innerHTML = '<div class="chart-tile">' + pedigreeSvg(data, state, newMarks(), { paper: true, half: 2 }) +
+        box.innerHTML = '<div class="chart-tile">' + pedigreeSvg(data, state, newMarks(), { paper: true, half: 2, bw: plan.bw }) +
           '<div class="chart-print-head"><p class="chart-print-title">' + esc(chartTitle(data, state)) +
           ', continued: the mother’s side</p></div></div>';
         body.classList.add('chart-halves');
