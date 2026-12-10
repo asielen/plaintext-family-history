@@ -6038,23 +6038,42 @@ _SCAN_SIDE_RE = re.compile(r'(front|back|reverse|inside|cover|envelope)(, copy \
 # 300px wide and at most 500px tall.
 _FACE_NAME_CHAR_PX, _FACE_NAME_LINE_PX, _FACE_NAME_MIN_PX = 7.0, 17.0, 112.0
 _FACE_PHONE_W, _FACE_PHONE_H = 300.0, 500.0
+# The picture as a laptop draws it beside the inspector, about 560px wide and
+# tall at most (the table's ~70% of a screen): names that cover one another
+# even there are crowded at every width.
+_FACE_WIDE_W, _FACE_WIDE_H = 560.0, 560.0
 
 
-def _face_names_crowd(faces: list[dict], size: tuple[int, int] | None) -> bool:
+def _face_names_crowding(faces: list[dict], size: tuple[int, int] | None) -> str:
+    """How the build marks a photo's names for a page without script:
+    'faces-crowded' when they would cover a face or one another even on a
+    laptop (frames alone at every width), 'faces-crowded-small' when only
+    on a phone (frames alone on a phone, names on a wider screen), '' when
+    they fit."""
+    if _face_names_crowd(faces, size, _FACE_WIDE_W, _FACE_WIDE_H):
+        return 'faces-crowded'
+    if _face_names_crowd(faces, size):
+        return 'faces-crowded-small'
+    return ''
+
+
+def _face_names_crowd(faces: list[dict], size: tuple[int, int] | None,
+                      draw_w: float = _FACE_PHONE_W, draw_h: float = _FACE_PHONE_H) -> bool:
     """Would the names of these faces, set under their frames as a page
-    without script sets them, cover another face or another name on a
-    phone? Then the page shows the frames alone and a name only for the
-    face pointed at (`faces-crowded`), so no name ever covers a face or
+    without script sets them, cover another face or another name with the
+    picture drawn inside `draw_w` by `draw_h` (a phone's, by default)?
+    Then the page shows the frames alone and a name only for the face
+    pointed at (`_face_names_crowding`), so no name ever covers a face or
     another name; with script the viewer measures the real names and
-    decides again. `faces` are the viewer's boxes (percent of the picture),
-    `size` the picture's (width, height)."""
+    decides again at every width. `faces` are the viewer's boxes (percent
+    of the picture), `size` the picture's (width, height)."""
     if len(faces) < 2:
         return False
     w, h = (size if size and size[0] and size[1] else (4, 3))
-    width = _FACE_PHONE_W
+    width = draw_w
     height = width * h / w
-    if height > _FACE_PHONE_H:
-        width, height = width * _FACE_PHONE_H / height, _FACE_PHONE_H
+    if height > draw_h:
+        width, height = width * draw_h / height, draw_h
     boxes, names = [], []
     for f in faces:
         bx, by = f['left'] / 100 * width, f['top'] / 100 * height
@@ -11972,15 +11991,19 @@ class _SiteBuilder:
         translation = self._source_text_view(translation, scans, files, recordings, 'tl',
                                              pictures=pictures)
         # A recording that plays has its player where a scan would show.
-        # Files lists only what the page does not already hold: not a scan
-        # the viewer shows (its Full size button opens the same picture),
-        # not a player, and not a text whose words are on the page. The
-        # workbench keeps every file, for its "open" buttons.
+        # On the family site Files lists only what the page does not already
+        # hold: not a scan the viewer shows (its Full size button opens the
+        # same picture), not a player, and not a text whose words are on the
+        # page. The owner's linked preview and workbench keep every file, by
+        # its file name, to find it by (and for the workbench's "open"
+        # buttons); a recording there is a link, its player is at the top.
         players = [f for f in files if f.get('audio_href')]
         shown_texts = {t['path'] for t in (transcript, translation) if t and t.get('path')}
-        listed = [f for f in files if not f.get('audio_href')
-                  and (self.workbench or not (any(f is s for s in scans)
-                                              or f.get('path') in shown_texts))]
+        if self.linked or self.workbench:
+            listed = list(files)
+        else:
+            listed = [f for f in files if not f.get('audio_href')
+                      and not (any(f is s for s in scans) or f.get('path') in shown_texts)]
 
         ctx = {
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
@@ -20868,7 +20891,7 @@ class _SiteBuilder:
                           # Names that would cover a face or one another
                           # without script: the frames alone, a name when
                           # its face is pointed at (the viewer decides again).
-                          'crowded': _face_names_crowd(v['faces'], size)})
+                          'crowded': _face_names_crowding(v['faces'], size)})
         trails = self._photo_trails(key, page_dir)
         ctx = {
             'key': key, 'title': title, 'pictures': items, 'versions': versions,

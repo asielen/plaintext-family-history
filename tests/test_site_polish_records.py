@@ -110,6 +110,17 @@ class RecordPageOrderTests(_Words):
         self.assertIn('data-viewer-full', page)
         self.assertNotIn('Transcript', page[page.index('</article>') - 400:])
 
+    def test_the_owners_preview_keeps_every_file_by_name(self):
+        self.seed(pages=2)
+        out = self.root / 'linked'
+        self.build(linked=True, out=out)
+        page = self.page(SID, out=out)
+        files = page[page.index('<h2>Files</h2>'):]
+        files = files[:files.index('</ul>')]
+        for n in range(2):
+            self.assertIn(f'letter-{n}_{SID}.jpg', files)
+        self.assertIn(f'letter-transcript_{SID}.txt', files)
+
     def test_a_record_with_nothing_drawn_from_it_leaves_the_section_out(self):
         self.seed_couple()
         self.source(SID, 'Letter from Margaret', source_type='letter', date='1880')
@@ -176,6 +187,27 @@ class RecordInTheBrowserTests(_Words):
         self.assertLess(got['people'], got['words'])
         self.assertLess(got['says'], 4 * got['screen'])
 
+    def test_on_a_laptop_a_recordings_words_run_beside_its_player(self):
+        RecordingTests.seed_interview(self, lines=80)
+        cdp = Cdp(CHROME, 1050, 900)
+        self.addCleanup(cdp.close)
+        cdp.open((self.root / 'linked' / 'sources' / f'{SID}.html').as_uri())
+        where = """JSON.stringify((function () {
+            var p = document.querySelector('.source-player').getBoundingClientRect(),
+                w = document.querySelector('#transcription').getBoundingClientRect();
+            return {player: [p.left, p.right, p.top, p.bottom], words: [w.left, w.top]}; }()))"""
+        got = json.loads(cdp.value(where))
+        # The words start beside the player, on the first screen...
+        self.assertGreater(got['words'][0], got['player'][1])
+        self.assertLess(got['words'][1], 900)
+        # ...and the player stays in view as they are read down the page.
+        cdp.value('window.scrollTo(0, 1500)')
+        got = json.loads(cdp.wait_for("""(function () {
+            var r = document.querySelector('.source-player').getBoundingClientRect();
+            return scrollY > 1000 ? JSON.stringify({top: r.top, bottom: r.bottom}) : null; }())"""))
+        self.assertGreaterEqual(got['top'], 0)
+        self.assertLess(got['bottom'], 900)
+
     def test_on_a_laptop_the_scan_stays_beside_the_words(self):
         self.seed(pages=3, size=(900, 600))
         cdp = self.chrome(width=1050, height=900)
@@ -198,14 +230,16 @@ class RecordingTests(sp._SourcePage):
     """An interview: the player where a scan would show, the words under one
     name, the speakers named as speakers."""
 
-    def seed_interview(self):
+    def seed_interview(self, lines=0):
         self.seed_couple()
         self.source(SID, 'Talk with Margaret', source_type='interview', date='1960',
                     extra=f'speakers: [{MARGARET}]')
         self.birth('c-eeeeeeeeee', SID, MARGARET, '1845')
         self.file(SID, f'documents/interviews/talk_{SID}.mp3', 'recording')
+        more = ''.join(f'\n[{2 + n // 60:02d}:{n % 60:02d}] We kept the cows on the north field that year.\n'
+                       for n in range(lines))
         self.file(SID, f'documents/interviews/talk-transcript_{SID}.txt', 'transcript',
-                  text='[00:01:05] We moved to Fairview.\n[01:10] The farm was small.\n')
+                  text='[00:01:05] We moved to Fairview.\n[01:10] The farm was small.\n' + more)
         out = self.root / 'linked'   # the owner's preview plays every recording
         self.build(linked=True, out=out)
         return self.page(SID, out=out)
@@ -214,7 +248,10 @@ class RecordingTests(sp._SourcePage):
         page = self.seed_interview()
         record = page[page.index('class="source-record"'):page.index('id="says"')]
         self.assertIn('<audio id="rec-1"', record)
-        self.assertNotIn('<h2>Files</h2>', page)
+        # The owner's preview lists the recording by its file name, as a
+        # link: one player on the page.
+        files = page[page.index('<h2>Files</h2>'):]
+        self.assertIn(f'talk_{SID}.mp3', files[:files.index('</ul>')])
         self.assertEqual(page.count('<audio '), 1)
         self.assertIn('href="#transcription"', record)
 
@@ -249,6 +286,11 @@ CROWD = {**tpp.FILES,
          'crowd.jpg': ('g-crowd', 1, None, '', None, [tpp.MARK], [tpp.THOMAS],
                        [(f'Guest {n}', 'Face', {'X': 0.08 + n * 0.12, 'Y': 0.4, 'W': 0.09, 'H': 0.15})
                         for n in range(8)]),
+         # Two faces side by side: their names would touch on a phone, not
+         # on a laptop.
+         'pair.jpg': ('g-pair', 1, None, '', None, [tpp.MARK], [tpp.THOMAS],
+                      [('Thomas Hartley', 'Face', {'X': 0.4, 'Y': 0.4, 'W': 0.12, 'H': 0.2}),
+                       ('Mystery Guest', 'Face', {'X': 0.6, 'Y': 0.4, 'W': 0.12, 'H': 0.2})]),
          # A cabinet card, twice as tall as wide, as most portraits are.
          'tall.jpg': ('g-tall', 1, None, 'A cabinet card', None, [tpp.MARK], [tpp.THOMAS], [])}
 
@@ -287,6 +329,22 @@ class CrowdedFacesTests(unittest.TestCase):
 
     def test_the_build_marks_a_crowd_for_a_page_without_script(self):
         self.assertIn('class="ws-item faces-crowded"', self.html('g-crowd'))
+
+    def test_without_script_a_pair_hides_its_names_on_a_phone_only(self):
+        self.assertIn('class="ws-item faces-crowded-small"', self.html('g-pair'))
+        shown = """Array.prototype.filter.call(document.querySelectorAll('.ws-item:not([hidden]) .face-name'),
+                     function (n) { return getComputedStyle(n).visibility === 'visible'; }).length"""
+        for phone, want in ((False, 2), (True, 0)):
+            with self.subTest(phone=phone):
+                if not CHROME:
+                    self.skipTest('Chrome is not installed')
+                cdp = Cdp(CHROME, 1440, 1000)
+                self.addCleanup(cdp.close)
+                if phone:
+                    cdp.phone()
+                cdp.send('Emulation.setScriptExecutionDisabled', value=True)
+                cdp.open(self.url('g-pair'))
+                self.assertEqual(cdp.value(shown), want)
 
     def test_the_rule_reads_the_faces_as_a_phone_draws_them(self):
         far = [{'left': 5, 'top': 10, 'width': 10, 'height': 10, 'label': 'Ann Cole'},
@@ -360,6 +418,18 @@ class ViewerScriptTests(unittest.TestCase):
                         'console.log(JSON.stringify([p.crowded(p.placeLabels(row, 300, 300)),'
                         ' p.crowded(p.placeLabels(two, 300, 300))]));')
         self.assertEqual(got, [True, False])
+
+    def test_long_names_step_aside_or_take_two_lines_before_hiding(self):
+        # Eight faces in three staggered rows on a laptop, long names among
+        # them: each finds a place that covers no face and no other name.
+        got = self.node(
+            'const at = [[20,75],[82,122],[144,168],[207,75],[269,122],[331,168],[393,75],[456,122]];'
+            'const len = [13, 21, 14, 14, 13, 36, 21, 19];'
+            'const f = at.map((q, i) => { const lw = len[i] * 7 + 8;'
+            '  return {x: q[0], y: q[1], w: 54, h: 48, lw: lw, lh: 18, wrapped: {lw: Math.max(112, lw / 2 + 20), lh: 36}}; });'
+            'const out = p.placeLabels(f, 585, 391);'
+            'console.log(JSON.stringify([p.crowded(out), out.some(o => o.wrap)]));')
+        self.assertEqual(got, [False, True])
 
 
 class PopupTabOrderTests(unittest.TestCase):

@@ -1244,19 +1244,28 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
                        overflow-wrap: normal; word-break: normal; }
 [data-viewer-on] .face-box .face-name { transform: none; max-width: none; white-space: nowrap; line-height: 1.5;
                                         padding: 0 var(--space-1); text-align: left; }
+/* A long name that fits nowhere on one line goes in two (the viewer sets its width). */
+[data-viewer-on] .face-box .face-name.is-wrapped { white-space: normal; line-height: 1.3; }
 .face-box.face-unknown { border-style: dashed; }
 .face-box.is-lit { border-color: var(--table-lit); }
 .face-box.is-lit .face-name { background: #b3261e; }
 .faces-off .face-box:not(.is-lit):not(.is-picked) { opacity: 0; }
-/* More names than fit without one covering a face or another name (a group
-   photo on a phone): the frames alone, and the name of the face pointed at,
-   tapped, or lit from the People list. The build decides for a page without
-   script; the viewer measures and decides again (vendor/fha-viewer.js). */
+/* More names than fit without one covering a face or another name: the
+   frames alone, and the name of the face pointed at, tapped, or lit from the
+   People list. The viewer measures the names as drawn and decides at every
+   width (`faces-crowded`, vendor/fha-viewer.js). Without script the build
+   reckons a phone's drawing (`faces-crowded-small`), so only a phone hides
+   them; a wider screen has room for the names under their frames. */
 .faces-crowded .face-box { cursor: pointer; }
 .faces-crowded .face-box .face-name { visibility: hidden; }
 .faces-crowded .face-box:hover, .face-box.is-lit, .face-box.is-picked { z-index: 1; }
 .faces-crowded .face-box:hover .face-name, .faces-crowded .face-box.is-lit .face-name,
 .faces-crowded .face-box.is-picked .face-name { visibility: visible; }
+@media (max-width: 40rem) {
+  .faces-crowded-small .face-box .face-name { visibility: hidden; }
+  .faces-crowded-small .face-box:hover, .faces-crowded-small .face-box:focus-within { z-index: 1; }
+  .faces-crowded-small .face-box:hover .face-name, .faces-crowded-small .face-box.is-lit .face-name { visibility: visible; }
+}
 .face-box.is-picked { border-color: var(--table-lit); }
 .face-box.is-picked .face-name { background: #b3261e; }
 .photo-people .prow.is-picked { background: var(--surface); }
@@ -1724,6 +1733,8 @@ article.source .source-reads h2 { margin-top: 0; }
      in its column, down to the end of the words. */
   .source-frame.has-reads .source-record { align-self: stretch; }
   .source-frame.has-reads .record-hold { position: sticky; top: var(--space-4); }
+  /* A recording's words sit beside its player: no need for the way to them. */
+  .source-frame.has-listen .player-words { display: none; }
 }
 /* A recording's player where a scan would show, and the way to its words. */
 .source-player { margin: 0 0 var(--space-3); padding: var(--space-4); background: var(--surface);

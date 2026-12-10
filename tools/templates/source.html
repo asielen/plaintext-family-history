@@ -76,6 +76,22 @@
     a translation too (both, one under the other, without script). A page
     heading that found its page of the scan says "See page 2"; with script
     on a wide screen the words and the scan turn together (vendor/fha-source.js). -#}
+{#- A recording's words: each time in them plays from there, and "Follow
+    along" (off until the reader turns it on) keeps the passage being spoken
+    lit and in view. Its bar stays at the foot of the screen while the words
+    are on it. -#}
+{% macro listen_words() -%}
+  <h2 id="transcription">What it reads</h2>
+  <div class="follow-wrap">
+  {{ text_block(source.transcript, source.language, source.text_dir, 'transcript') }}
+  {%- if source.transcript.follow %}
+  <p class="follow-along" data-follow hidden><input type="checkbox" id="follow-along" data-follow-toggle>
+    <label for="follow-along">Follow along with the recording</label>
+    <button type="button" class="follow-play" data-follow-play data-audio="{{ source.transcript.follow }}">Play</button>
+    <a href="#transcription" class="follow-back" data-follow-back hidden>Back to the words</a></p>
+  {%- endif %}
+  </div>
+{%- endmacro %}
 {% macro reads_section() -%}
 <section class="source-reads" aria-labelledby="transcription" data-source-text>
   <h2 id="transcription">What it reads</h2>
@@ -101,6 +117,11 @@
     words follow along under the frame. -#}
 {% set has_record = source.scans or source.players %}
 {% set reads_here = source.transcript and (source.scans or not source.transcript.follow) %}
+{#- A recording's words, with no scan: beside the player as a scan's words
+    sit beside the scan, running down the page (the follow-along keeps the
+    passage spoken in view in the window, so they do not scroll in a box). -#}
+{% set listen_here = source.transcript and source.players and source.transcript.follow and not source.scans %}
+{% set words_here = reads_here or listen_here %}
 {% set reads_left = reads_here and not has_record %}
 {% set has_facts = source.claims or source.people_named or workbench %}
 {#- The facts go beside the record only while they are short enough to stay
@@ -110,12 +131,12 @@
     under both, so on a phone they come before the words: the reader meets
     what the record says and who it names without scrolling through every
     page of its text first. -#}
-{% set side = has_record and not reads_here and has_facts and not (linked or workbench or source.has_play) and (source.claims | length) <= 5 and (source.people_named | length) <= 5 %}
-{% set facts_below = reads_here and has_facts %}
+{% set side = has_record and not words_here and has_facts and not (linked or workbench or source.has_play) and (source.claims | length) <= 5 and (source.people_named | length) <= 5 %}
+{% set facts_below = words_here and has_facts %}
 <article class="source">
   {#- Two columns in one frame (P3): the title, the facts and the citation
       first in the page, the record at the left on a wide screen. -#}
-  <div class="source-frame{% if has_record or reads_left %} has-record{% endif %}{% if side %} has-facts{% endif %}{% if reads_here %} has-reads{% endif %}{% if reads_left %} reads-left{% endif %}{% if facts_below %} facts-below{% endif %}">
+  <div class="source-frame{% if has_record or reads_left %} has-record{% endif %}{% if side %} has-facts{% endif %}{% if words_here %} has-reads{% endif %}{% if listen_here %} has-listen{% endif %}{% if reads_left %} reads-left{% endif %}{% if facts_below %} facts-below{% endif %}">
   <div class="source-head">
   <p class="page-kind">{{ source.kind_line }}</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ source.title }}</h1>
@@ -197,6 +218,10 @@
       page in view; with no record, at the left. On a phone, after the facts. -#}
   {% if reads_here %}
   {{ reads_section() }}
+  {% elif listen_here %}
+  <section class="source-reads source-listen" aria-labelledby="transcription">
+  {{ listen_words() }}
+  </section>
   {% endif %}
   </div>
 
@@ -249,19 +274,10 @@
   {{ people_section() }}
   {% endif %}
 
-  {#- A recording's words, under the frame: each time in them plays from
-      there, and "Follow along" (off until the reader turns it on) keeps the
-      passage being spoken lit and in view. Its bar stays at the foot of the
-      screen while the words are on it. A picture with no words says so. -#}
-  {% if source.transcript and not reads_here %}
-  <h2 id="transcription">What it reads</h2>
-  <div class="follow-wrap">
-  {{ text_block(source.transcript, source.language, source.text_dir, 'transcript') }}
-  <p class="follow-along" data-follow hidden><input type="checkbox" id="follow-along" data-follow-toggle>
-    <label for="follow-along">Follow along with the recording</label>
-    <button type="button" class="follow-play" data-follow-play data-audio="{{ source.transcript.follow }}">Play</button>
-    <a href="#transcription" class="follow-back" data-follow-back hidden>Back to the words</a></p>
-  </div>
+  {#- A recording's words whose player is not on the page (or that has a
+      scan beside it too): under the frame. -#}
+  {% if source.transcript and not words_here %}
+  {{ listen_words() }}
   {% endif %}
   {% if source.translation and not reads_here %}
   <h2 id="translation">Translation</h2>
