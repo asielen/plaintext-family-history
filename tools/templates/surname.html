@@ -19,7 +19,7 @@
     <li><span>{{ icon('date') }}<span>From {{ first }} to {{ last }}</span></span></li>
     {%- endif %}
     {%- if places %}
-    <li><span>{{ icon('place') }}<span>Most often found in {% for pl in places %}{{ pl.html }} ({{ pl.count }}){{ ', ' if not loop.last }}{% endfor %}</span></span></li>
+    <li><span>{{ icon('place') }}<span>Most often found in {% for pl in places %}{{ pl.html }} ({{ pl.count }} {{ 'person' if pl.count == 1 else 'people' }}){{ ', ' if not loop.last }}{% endfor %}</span></span></li>
     {%- endif %}
     {%- if also %}
     <li><span>{{ icon('name') }}<span>Also written {{ also | join(', ') }}</span></span></li>

@@ -777,6 +777,13 @@ ul.rrows > li, ul.prows > li { margin: 0; }
 .prow-main { min-width: 0; }
 .prow-main small { display: block; color: var(--muted); font-size: var(--text-sm); }
 .prow-years { color: var(--muted); font-size: var(--text-sm); text-align: right; font-variant-numeric: tabular-nums lining-nums; }
+/* On a phone the years go under the name, so the name keeps the whole row. */
+@media (max-width: 40rem) {
+  .prow { grid-template-columns: 2.5rem minmax(0, 1fr); }
+  .prow-years { grid-column: 2; text-align: left; }
+}
+/* A list the script fills holds its place, so the footer does not jump. */
+[data-index="search"] ul[data-index-list]:empty, [data-index="time"] ul[data-index-list]:empty { min-height: 30rem; }
 
 /* The People list (people.html): buttons for the other ways in, then each
    family name as a row that opens in place to show its people as person
@@ -788,7 +795,7 @@ ul.rrows > li, ul.prows > li { margin: 0; }
 .index-actions .ctl:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 ul.sgroups { list-style: none; padding: 0; margin: 0; max-width: 60rem; border-top: var(--rule-heavy); }
 .sgroups > li { margin: 0; border-bottom: 1px solid var(--rule); }
-.sgroup-head { display: flex; align-items: center; gap: var(--space-3); margin: 0; min-height: 2.75rem; }
+.sgroup-head { display: flex; align-items: center; gap: var(--space-3); margin: 0; min-height: 2.75rem; max-width: none; }
 .sgroup-name { font-weight: 700; }
 .sgroup-n { color: var(--muted); font-size: var(--text-sm); font-weight: 400; font-variant-numeric: tabular-nums lining-nums;
             margin-left: auto; white-space: nowrap; }
@@ -2510,4 +2517,8 @@ main select:focus { border-bottom-color: var(--ink); }
   .sgroups > li { break-inside: auto; }
   .sgroup-head { break-after: avoid; }
   .surname-head.has-map { grid-template-columns: minmax(0, 1fr) 13rem; }
+  .sgroup-rest, .sgroup-page { display: none; }
+  .prow-face img { width: 100%; height: 100%; max-height: none; object-fit: cover; }
+  .period-bar.is-switch button[aria-pressed="true"] { background: none; color: var(--ink); border: 3px solid var(--ink); font-weight: 700; }
+  .period-bar.is-switch button[aria-pressed="true"] .pb-label { color: var(--ink); }
 }

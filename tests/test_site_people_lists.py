@@ -250,13 +250,13 @@ class SearchPageTests(_Lists):
 
 
 class DatesAndDifferTests(_Lists):
-    def test_the_date_marks_are_a_table_with_an_example_each(self):
+    def test_the_date_marks_are_a_table_of_the_words_their_meaning_and_the_code(self):
         self.many()
         self.build()
         page = self.text('dates.html')
         self.assertIn('<table class="date-marks">', page)
-        self.assertEqual(len(re.findall(r'<tr><th scope="row">', page)), 6)
-        for head in ('What you see', 'What it means', 'Example'):
+        self.assertEqual(len(re.findall(r'<tr><th scope="row">', page)), 7)
+        for head in ('What you see', 'What it means', 'As written in the files'):
             self.assertIn(head, page)
 
     def test_records_differ_is_a_soft_box_when_nothing_differs(self):
@@ -283,6 +283,85 @@ class PortraitRowTests(_PagesBase):
         zed = next(r for r in rows if 'Zed Castle' in r)
         self.assertNotIn('is-drawn', ida)
         self.assertIn('is-drawn', zed)
+
+
+CSS = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+
+
+def _print_rules() -> str:
+    from test_site_print import _print_block
+    return _print_block(CSS)
+
+
+class RoundTwoTests(_Lists):
+    """What the independent audit found (people-lists-audit.md S1 to S8)."""
+
+    def test_s1_on_a_phone_a_person_rows_years_sit_under_the_name(self):
+        # Years beside the name leave it a third of the row: three lines each.
+        m = re.search(r'@media \(max-width: 40rem\) \{[^@]*?\.prow-years\s*\{[^}]*grid-column:\s*2', CSS)
+        self.assertIsNotNone(m, 'no phone rule puts .prow-years under the name')
+        self.assertRegex(CSS, r'@media \(max-width: 40rem\) \{[^@]*?(?<![-\w])\.prow\s*\{[^}]*grid-template-columns')
+
+    def test_s2_paper_has_whole_faces_no_buttons_and_a_selected_period_you_can_see(self):
+        rules = _print_rules()
+        self.assertRegex(rules, r'\.sgroup-rest[^{]*\{[^}]*display:\s*none')
+        self.assertRegex(rules, r'\.sgroup-page[^{]*\{[^}]*display:\s*none')
+        self.assertRegex(rules, r'\.prow-face img\s*\{[^}]*width:\s*100%')
+        self.assertRegex(rules, r'\[aria-pressed="true"\][^{]*\{[^}]*(border|font-weight)')
+
+    def test_s2_the_script_puts_every_row_on_paper(self):
+        js = (ROOT / 'tools' / 'templates' / 'vendor' / 'fha-index.js').read_text(encoding='utf-8')
+        self.assertIn("'beforeprint'", js)
+        self.assertIn("'afterprint'", js)
+
+    def test_s3_records_differ_row_names_no_birthplace(self):
+        self.seed_family()
+        self.conn.execute("UPDATE claims SET place_text = 'Brookfield' WHERE id = 'c-hhhhhhhhhh'")
+        self.birth('c-zzzzzzzzzz', 's-cccccccccc', idx.THOMAS, '1840')
+        self.conn.execute("UPDATE claims SET place_text = 'Norwood' WHERE id = 'c-zzzzzzzzzz'")
+        self.build()
+        page = self.text('records-differ.html')
+        if 'differ-block' in page:
+            row = page.split('<ul class="prows">', 1)[1].split('</ul>', 1)[0]
+            self.assertNotIn('born in', row)
+
+    def test_s4_a_range_birth_is_not_joined_to_the_death_with_another_to(self):
+        self.many()
+        self.person('p-900aaaaaaa', 'Charles Ashbrook', sex='M')
+        self.birth('c-900aaaaaaa', 's-bbbbbbbbbb', 'p-900aaaaaaa', '1880/1882')
+        self.claim('c-901aaaaaaa', 's-bbbbbbbbbb', 'death', '1915', ['p-900aaaaaaa'])
+        self.build()
+        entry = self.person_entry('Charles Ashbrook')
+        text = entry.get('yx', '')
+        self.assertNotIn('to 1882 to', text)
+        self.assertIn('born 1880 to 1882', text)
+        self.assertIn('died 1915', text)
+        self.assertNotIn('to 1882 to', self.text('surnames/ashbrook.html'))
+
+    def test_s4_a_one_of_birth_is_worded(self):
+        self.assertEqual(site._humanize_edtf('[1772..1774]'), 'between 1772 and 1774')
+
+    def test_s5_the_late_lists_hold_their_place_while_the_data_loads(self):
+        self.assertRegex(CSS, r'\[data-index="(?:search|time)"\][^{]*:empty[^{]*\{[^}]*min-height')
+
+    def test_s6_the_dates_table_leads_with_the_words_the_lists_print(self):
+        self.many()
+        self.build()
+        page = self.text('dates.html')
+        for words in ('about 1891', '1891 (unconfirmed)', '1930s', 'before 1920', 'after 1920',
+                      'between 1772 and 1774'):
+            self.assertIn(words, page)
+        heads = re.findall(r'<th scope="col">([^<]*)</th>', page)
+        self.assertEqual(heads, ['What you see', 'What it means', 'As written in the files'])
+
+    def test_s7_the_places_a_name_is_found_say_people_and_the_head_spans_the_row(self):
+        self.many()
+        self.place('l-aaaaaaaaaa', 'Elm Creek')
+        for n in (1, 2):
+            self.conn.execute("UPDATE claims SET place_id = 'l-aaaaaaaaaa' WHERE id = ?", (f'c-{n:03d}aaaaaaa',))
+        self.build()
+        self.assertRegex(self.text('surnames/ashbrook.html'), r'Elm Creek</a> \(2 people\)')
+        self.assertRegex(CSS, r'\.sgroup-head\s*\{[^}]*max-width:\s*none')
 
 
 if __name__ == '__main__':

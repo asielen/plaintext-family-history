@@ -613,6 +613,7 @@
     var display = (cfg.display || []).concat(attr('data-display').split(/\s+/).filter(Boolean));
     if (!cfg.noun) cfg.noun = [attr('data-noun-one') || 'entry', attr('data-noun') || 'entries'];
     var timer = null;
+    var printing = false;   // paper holds the whole list, not the page the screen shows
     var at = { page: 1, pages: 1, first: 0, list: [] };
     var emptyEl = root.querySelector('[data-index-empty]');
 
@@ -659,7 +660,9 @@
       var size = sizeOf(state);
       var first = 0;
       var last;
-      if (pagerEl) {
+      if (printing) {
+        last = list.length;
+      } else if (pagerEl) {
         at.pages = Math.max(1, Math.ceil(list.length / size));
         at.page = Math.min(Math.max(1, parseInt(state.page, 10) || 1), at.pages);
         first = (at.page - 1) * size;
@@ -984,6 +987,10 @@
       if (id) { reveal(id); return; }
       apply();
     });
+    // Paper gets every row the list holds, not the 50 the screen shows, so a
+    // printed period or family never stops short without saying so.
+    window.addEventListener('beforeprint', function () { printing = true; apply(); });
+    window.addEventListener('afterprint', function () { printing = false; apply(); });
     root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; });
     apply();
     var start = addressAnchor();
@@ -1338,6 +1345,19 @@
     cfg.display = ['open'];
     var made = lister(root, names.people, cfg);
     view = made.view;
+    // On paper every open name lists all of its people.
+    var kept = null;
+    window.addEventListener('beforeprint', function () {
+      kept = groups.map(function (g) { return g.shown; });
+      groups.forEach(function (g) {
+        if (g.body && g.li.classList.contains('is-open')) fill(g, 1e9);
+      });
+    });
+    window.addEventListener('afterprint', function () {
+      if (!kept) return;
+      groups.forEach(function (g, i) { if (g.body && kept[i]) fill(g, kept[i]); });
+      kept = null;
+    });
     // The A to Z strip's "No family name" lands on a row that opens.
     window.addEventListener('hashchange', function () {
       var m = /^#name-(.+)$/.exec(window.location.hash);

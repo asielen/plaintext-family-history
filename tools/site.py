@@ -6049,6 +6049,9 @@ _WORDED_LOOSE_RE = re.compile(
 _OPEN_BOUND_RE = re.compile(r'\[(\.\.)?(\d{4}(?:-\d{2}){0,2})(\.\.)?\]')
 
 
+_ONE_OF_RANGE_RE = re.compile(r'\[(\d{4}(?:-\d\d){0,2})\.\.(\d{4}(?:-\d\d){0,2})\]')
+
+
 def _humanize_edtf(edtf: str | None) -> str:
     """A date in words for the site. `_lib.humanize_edtf`, the archive's one
     reader, with four things a relative on the site needs and the archive's
@@ -6072,6 +6075,10 @@ def _humanize_edtf(edtf: str | None) -> str:
     m = _BOTH_MARKS_RE.fullmatch(raw)
     if m and is_valid_edtf(m.group(1)):
         return f'about {_lib_humanize_edtf(m.group(1))} (unconfirmed)'
+    m = _ONE_OF_RANGE_RE.fullmatch(raw)
+    if m:
+        # `[1772..1774]`: one of the years from the first to the last.
+        return f'between {_lib_humanize_edtf(m.group(1))} and {_lib_humanize_edtf(m.group(2))}'
     # A closed interval EDTF refuses ("1950/1940", backwards) is a slip too:
     # only an open side or a list is a loose shape worth wording.
     if not is_valid_edtf(raw) and not (_WORDED_LOOSE_RE.fullmatch(raw)
@@ -19860,7 +19867,9 @@ class _SiteBuilder:
         """The person's row for "Where the records differ": the same row as a list's,
         without the years, so the page names no one answer to the question it asks."""
         row = self._person_row(pid, page_dir)
-        return {**row, 'years': ''} if row else row
+        # Nor the birthplace: two records often disagree on that too. How the
+        # person is related to the home person stays.
+        return {**row, 'years': '', 'line': self._kin_line(pid)} if row else row
 
     def _records_differ(self) -> list[dict]:
         """Every key fact whose records still disagree, grouped by person,
@@ -24315,8 +24324,11 @@ class _SiteBuilder:
         vitals = self._vitals_cached(pid)
         born, died = (_humanize_edtf(v) if v else ''
                       for v in (str(vitals.get(k) or '').strip() for k in ('birth', 'death')))
+        # A side that is itself a range ("1880 to 1882") cannot be joined to
+        # the other with another "to".
+        ranged = any(' to ' in v or ' or ' in v or v.startswith(('between ', 'before ', 'after ', 'on or ')) for v in (born, died))
         if born and died:
-            return f'{born} to {died}'
+            return f'born {born}, died {died}' if ranged else f'{born} to {died}'
         return f'born {born}' if born else f'died {died}' if died else ''
 
     def _person_row(self, pid: str, page_dir: Path) -> dict | None:
