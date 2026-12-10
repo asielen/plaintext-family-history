@@ -35,24 +35,39 @@
 <main id="main" tabindex="-1">
 <nav class="crumbs" aria-label="Where this is"><a href="index.html">Home</a> <span class="crumb-sep" aria-hidden="true">›</span> <a href="charts.html">Charts</a></nav>
 <article class="relate-page" data-relate-page>
-  <p class="page-kind"><a href="charts.html">Charts</a></p>
   <h1 class="has-symbol"><img class="page-symbol" src="assets/symbols/page-trees.svg" width="37" height="42" alt="" aria-hidden="true">How are two people related?</h1>
   <p class="index-lede">Pick any two people. You get the relationship in words and a tree of only the people who connect them. Living people are not included, so start from a parent or grandparent who has died.</p>
 
   <div class="relate-tools" data-relate-tools hidden>
-    <p class="chart-tool-row">
-      <span class="index-picker"><label for="relate-a" class="index-label">First person</label>
-        <input id="relate-a" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="a"></span>
-      <button type="button" class="chart-link" data-relate-swap>Swap</button>
-      <span class="index-picker"><label for="relate-b" class="index-label">Second person</label>
-        <input id="relate-b" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="b"></span>
-    </p>
-    <p class="chart-tool-row">
-      <span class="index-picker" data-relate-third hidden><label for="relate-c" class="index-label">Third person</label>
-        <input id="relate-c" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="c"></span>
-      <button type="button" class="chart-link" data-relate-add>Add a third person</button>
-      <button type="button" class="chart-link" data-relate-remove hidden>Leave out the third person</button>
-    </p>
+    <div class="relate-cards">
+      <div class="relate-card" data-relate-card="a">
+        <span class="relate-face" aria-hidden="true"><svg class="icon icon-person" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17"/></svg></span>
+        <span class="relate-card-main"><label for="relate-a" class="relate-card-label">First person</label>
+          <input id="relate-a" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="a"></span>
+      </div>
+      <button type="button" class="ib relate-swap" aria-label="Swap the two people" title="Swap the two people" data-relate-swap><svg class="icon icon-swap" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7H15.5M12.5 4L15.5 7L12.5 10M16 13H4.5M7.5 10L4.5 13L7.5 16"/></svg></button>
+      <div class="relate-card" data-relate-card="b">
+        <span class="relate-face" aria-hidden="true"><svg class="icon icon-person" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17"/></svg></span>
+        <span class="relate-card-main"><label for="relate-b" class="relate-card-label">Second person</label>
+          <input id="relate-b" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="b"></span>
+      </div>
+      <div class="relate-card relate-third" data-relate-third data-relate-card="c" hidden>
+        <span class="relate-face" aria-hidden="true"><svg class="icon icon-person" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17"/></svg></span>
+        <span class="relate-card-main"><label for="relate-c" class="relate-card-label">Third person</label>
+          <input id="relate-c" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="c"></span>
+        <button type="button" class="ib" aria-label="Leave out the third person" title="Leave out the third person" data-relate-remove hidden><svg class="icon icon-close" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 15M15 5L5 15"/></svg></button>
+      </div>
+      <button type="button" class="relate-card relate-add" data-relate-add><svg class="icon icon-person" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17"/></svg><span>Add a third person</span></button>
+    </div>
+    <div class="relate-pairs-box">
+      <p class="relate-pairs-label">Try one</p>
+      <ul class="relate-pairs" data-relate-pairs>
+        <li><button type="button" class="pill" data-relate-pair="p-de957bcda1 p-cd795c61e0">Thomas and Margaret</button></li>
+        <li><button type="button" class="pill" data-relate-pair="p-de957bcda1 p-nf819w33dy">Thomas and Louisa</button></li>
+        <li><button type="button" class="pill" data-relate-pair="p-de957bcda1 p-5e6f7g8h9j">Thomas and Edith</button></li>
+        <li><button type="button" class="pill" data-relate-pair="p-de957bcda1 p-2b3c4d5e6f">Thomas and James</button></li>
+      </ul>
+    </div>
     <p class="note" data-relate-msg role="status"></p>
   </div>
 

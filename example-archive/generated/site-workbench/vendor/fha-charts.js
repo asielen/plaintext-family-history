@@ -59,7 +59,7 @@
       gen: gen >= 3 && gen <= 6 ? gen : (data.generations || 4),
       // "Hide living people" (owner's preview only) starts off.
       dates: true, hide: false, shade: true, walls: true,
-      preview: false, paper: 'letter', orient: 'landscape', tiles: 1, sel: null
+      preview: false, zoom: 0, paper: 'letter', orient: 'landscape', tiles: 1, sel: null
     };
   }
 
@@ -315,9 +315,7 @@
         var chars = Math.floor(room / (size * 0.56));
         if (!key) {
           marks.empty = true;
-          out.push('<g class="chart-empty"><path d="' + d + '"/>' + (ring.mode === 'arc' && chars >= 12 ?
-            '<text class="chart-empty-text" transform="translate(' + x.toFixed(1) + ' ' + y.toFixed(1) +
-            ') rotate(' + rot.toFixed(1) + ')" text-anchor="middle" dy="4" font-size="' + size + '">Not recorded</text>' : '') + '</g>');
+          out.push('<g class="chart-empty"><path d="' + d + '"/><title>Not recorded yet</title></g>');
           continue;
         }
         var name = fit(nameOf(data, key, state), chars);
@@ -367,8 +365,8 @@
         var rect = '<rect x="' + x + '" y="' + (y - bh / 2).toFixed(1) + '" width="' + bw + '" height="' + bh + '" rx="6"/>';
         if (!key) {
           marks.empty = true;
-          out.push('<g class="chart-empty">' + rect + '<text x="' + (x + 10) + '" y="' + (y + 4).toFixed(1) +
-            '" font-size="12" class="chart-empty-text">Not recorded</text></g>');
+          // A dashed outline and no words: the key says what it is once.
+          out.push('<g class="chart-empty">' + rect + '<title>Not recorded yet</title></g>');
           continue;
         }
         var side = state.shade ? sideOf(n) : 0;
@@ -578,7 +576,7 @@
     if (b.me) cls += ' chart-root';
     if (b.step) { cls += ' chart-step'; marks.step = true; }
     var link = b.kind === 'shown' && b.url && !b.me;
-    var lines = b.kind === 'shown' || b.kind === 'stub' ? nameLines(text, HG.bw, 12) : [text];
+    var lines = b.kind === 'shown' || b.kind === 'stub' ? nameLines(text, HG.bw, 12) : (b.kind === 'empty' ? [] : [text]);
     var yrs = b.kind === 'shown' || b.kind === 'stub' ? (b.years || '') : '';
     var n = lines.length + (yrs ? 1 : 0);
     var cx = x + HG.bw / 2;
@@ -592,6 +590,7 @@
       body += '<text class="chart-years" x="' + cx + '" y="' + (ty + lines.length * 14) + '" text-anchor="middle" font-size="10.5">' +
         esc(yrs) + '</text>';
     }
+    if (b.kind === 'empty') body += '<title>Not recorded yet</title>';
     if (b.hypothesis) body += '<title>An unsourced hypothesis</title>';
     var label = text + (yrs ? ', ' + yrs : '');
     if (link) return '<a href="' + esc(b.url) + '" class="' + cls + '" aria-label="' + esc(label) + '">' + body + '</a>';
@@ -1094,8 +1093,29 @@
       });
       var picker = q('#chart-start');
       if (picker && doc.activeElement !== picker) picker.value = nameOf(data, state.root, state);
+      applyZoom();
       buildTiles(svg, drawn.marks);
       select(state.sel && data.people[state.sel] ? state.sel : state.root);
+    }
+
+    function currentScale() {
+      var svg = holder.querySelector('svg');
+      var vb = svg ? (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number) : [];
+      return vb.length === 4 && vb[2] ? svg.getBoundingClientRect().width / vb[2] : 1;
+    }
+
+    function applyZoom() {
+      var svg = holder.querySelector('svg');
+      if (!svg || svg.classList.contains('chart-fan') && !state.zoom) return;
+      var vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number);
+      if (state.preview || vb.length !== 4) { svg.style.width = ''; return; }
+      // Fit: fill the width, but never shrink the words past reading (a phone
+      // scrolls the chart sideways at its own size instead), nor blow them up.
+      var fit = holder.clientWidth && vb[2] ? holder.clientWidth / vb[2] : 1;
+      var scale = state.zoom || (fit < 0.7 ? 1 : Math.min(fit, 1.4));
+      svg.style.width = Math.round(vb[2] * scale) + 'px';
+      svg.style.maxWidth = 'none';
+      svg.style.minWidth = '0';
     }
 
     function buildTiles(svg, marks) {
@@ -1163,10 +1183,27 @@
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-orient]'), function (b) {
       b.addEventListener('click', function () { state.orient = b.getAttribute('data-chart-orient'); render(); });
     });
+    // The options are pills that stay pressed; the page knows them by aria-pressed.
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-opt]'), function (box) {
       var k = box.getAttribute('data-chart-opt');
-      box.checked = !!state[k];
-      box.addEventListener('change', function () { state[k] = box.checked; render(); });
+      box.setAttribute('aria-pressed', String(!!state[k]));
+      box.addEventListener('click', function () {
+        state[k] = !state[k];
+        box.setAttribute('aria-pressed', String(!!state[k]));
+        render();
+      });
+    });
+    // Zoom: the chart fills the width until the reader asks for more.
+    Array.prototype.forEach.call(root.querySelectorAll('[data-chart-zoom]'), function (b) {
+      b.addEventListener('click', function () {
+        var how = b.getAttribute('data-chart-zoom');
+        if (how === 'fit') state.zoom = 0;
+        else {
+          var now = state.zoom || currentScale();
+          state.zoom = Math.max(0.25, Math.min(4, now * (how === 'in' ? 1.25 : 0.8)));
+        }
+        applyZoom();
+      });
     });
     var gen = q('[data-chart-gen]');
     gen.value = String(state.gen);
@@ -1209,6 +1246,8 @@
     }
     q('[data-chart-tools]').hidden = false;
     q('[data-chart-links]').hidden = false;
+    var zoombar = q('[data-chart-zoombar]');
+    if (zoombar) zoombar.hidden = false;
     render();
   }
 
