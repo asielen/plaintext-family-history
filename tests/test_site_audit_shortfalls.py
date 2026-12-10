@@ -352,26 +352,19 @@ class FilesListKeepsItsPlaceTests(unittest.TestCase):
     def setUpClass(cls):
         cls.out = example_site(site)[0]
 
-    def test_a_files_tile_says_its_size_and_waits_until_near(self):
+    def test_a_scan_in_the_viewer_is_not_listed_again_under_files(self):
+        # A scan the viewer shows is not a second tile under Files: the
+        # viewer's Full size button opens the same web copy.
         seen = 0
         for page in sorted((self.out / 'sources').glob('*.html')):
             html = page.read_text(encoding='utf-8')
-            if '<ul class="files">' not in html:
+            if 'data-viewer-full' not in html:
                 continue
-            block = html.split('<ul class="files">', 1)[1].split('</ul>', 1)[0]
-            for href, img in re.findall(r'<a href="([^"]+)"[^>]*><img class="thumb" ([^>]*)>', block):
-                seen += 1
-                src = re.search(r'src="([^"]+)"', img).group(1)
-                path = (page.parent / src).resolve()
-                self.assertTrue(path.is_file(), src)
-                self.assertEqual(src, href)                    # the web copy, linked
-                w = int(re.search(r'width="(\d+)"', img).group(1))
-                h = int(re.search(r'height="(\d+)"', img).group(1))
-                # The size it is drawn at: inside 10rem, the picture's shape.
-                self.assertEqual(max(w, h), 160)
-                pw, ph = site._picture_size(path)
-                self.assertAlmostEqual(w / h, pw / ph, delta=0.02)
-                self.assertIn('loading="lazy"', img)
+            seen += 1
+            files = html.split('<ul class="files">', 1)[1].split('</ul>', 1)[0] if '<ul class="files">' in html else ''
+            self.assertNotIn('<img class="thumb"', files, page.name)
+            full = re.search(r'<a class="ib ib-dark" href="([^"]+)"[^>]*data-viewer-full', html).group(1)
+            self.assertTrue((page.parent / full).resolve().is_file(), full)
         self.assertGreater(seen, 0)
 
     def test_a_photo_strip_says_its_size_too(self):
