@@ -1,6 +1,6 @@
 # GAP: capabilities `suggest-tags` reaches for that no `fha` verb owns
 
-Per `_STANDARD.md` §6, a skill that needs a capability the tool suite should own records it here. The entry below is enacted by an interim hand edit, on the owner's decision (the site plan's "Tags" answer, 9 December 2026: tags are human-maintained, suggested by a skill, written only on his yes), recorded in `TOOLING_INTERFACE.md` §2.1 beside the skill.
+Per `_STANDARD.md` §6, a skill that needs a capability the tool suite should own records it here. The entry below is enacted by an interim hand edit, for this build, pending his confirmation. The site plan's "Tags" answer (9 December 2026) says tags are human-maintained, suggested by a skill and written only on his yes; it does not say "by hand until a verb exists", so the hand edit is flagged for the owner to confirm or replace with the verb below. It is recorded in `TOOLING_INTERFACE.md` §2.1 beside the skill.
 
 ## 1. A verb that adds tags to a person's `tags:` line
 
