@@ -96,12 +96,23 @@ class NotFoundOnAFolderHost(SharedBuild):
     `site: base_path:` set, still gets a styled 404 with working menu links."""
 
     def test_the_404_finds_its_own_folder(self):
+        self._open_the_404(decoy=False)
+
+    def test_the_404_tries_the_nearest_folder_first(self):
+        # A second site at the host's root also serves /assets/styles.css; the
+        # family folder is nearer to the address, so it must win.
+        self._open_the_404(decoy=True)
+
+    def _open_the_404(self, decoy):
         import http.server
+        import json
         import threading
         from _cdp import Cdp
         tmp = Path(tempfile.mkdtemp(prefix='fha-404-'))
         try:
             shutil.copytree(self.out, tmp / 'family')
+            if decoy:
+                shutil.copytree(self.out / 'assets', tmp / 'assets')
             page404 = (tmp / 'family' / '404.html').read_bytes()
 
             class Host(http.server.SimpleHTTPRequestHandler):
@@ -125,6 +136,7 @@ class NotFoundOnAFolderHost(SharedBuild):
             cdp = Cdp(CHROME, 1050, 800)
             try:
                 cdp.send('Page.enable')
+                cdp.send('Emulation.setFocusEmulationEnabled', enabled=True)
                 cdp.send('Page.navigate', url=f'http://127.0.0.1:{server.server_port}/family/nope/deeper.html')
                 cdp.wait_for("document.readyState === 'complete'", 20, 'the 404 to load')
                 cdp.wait_for("document.querySelector('.site-nav a').getAttribute('href').indexOf('/family/') === 0",
@@ -135,6 +147,18 @@ class NotFoundOnAFolderHost(SharedBuild):
                               cdp.value("document.querySelector('link[rel=stylesheet]').href"))
                 cdp.wait_for("getComputedStyle(document.querySelector('.site-nav')).display === 'flex'",
                              10, 'the stylesheet to apply')
+                # The header search works on the corrected page too: its script
+                # was put back in after the page had loaded.
+                cdp.wait_for("document.getElementById('site-q').getAttribute('role') === 'combobox'",
+                             10, 'the search script to start on the corrected page')
+                box = json.loads(cdp.value("(function () { var b = document.getElementById('site-q')"
+                                           ".getBoundingClientRect(); return JSON.stringify([b.left + 20,"
+                                           " b.top + b.height / 2]); })()"))
+                for kind in ('mousePressed', 'mouseReleased'):
+                    cdp.send('Input.dispatchMouseEvent', type=kind, x=box[0], y=box[1], button='left', clickCount=1)
+                cdp.send('Input.insertText', text='Thomas')
+                cdp.wait_for("document.querySelectorAll('.site-search [role=option]').length > 1",
+                             10, 'the search box to suggest names')
             finally:
                 cdp.close()
                 server.shutdown()
@@ -280,6 +304,22 @@ class MapLabelPlacer(unittest.TestCase):
     """The map's hard rules: a name is drawn only within a short reach of its
     own pin, touching no other name, pin or leader; otherwise it is not drawn."""
 
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_a_bystander_pin_keeps_a_followed_name_off_it(self):
+        js = (ROOT / 'tools' / 'templates' / 'vendor' / 'fha-map.js').as_posix()
+        script = f"""
+const m = require({js!r});
+const items = [{{x: 400, y: 250, r: 5, n: 1, w: 100}},
+  {{x: 425, y: 250, r: 5, w: 0, n: 0, skip: true}}];
+console.log(JSON.stringify(m.placeNames(items, {{w: 900, h: 500}}, 14, 60)));
+"""
+        res = subprocess.run(['node', '-e', script], capture_output=True, text=True, encoding='utf-8', check=True)
+        import json
+        out = json.loads(res.stdout)
+        self.assertEqual(out[0]['anchor'], 'end', 'the name goes left, away from the other pin')
+        self.assertIsNone(out[1], 'an obstacle is never given a name')
+
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_a_crowd_gets_only_near_clean_names(self):
         js = (ROOT / 'tools' / 'templates' / 'vendor' / 'fha-map.js').as_posix()
@@ -339,6 +379,9 @@ console.log(JSON.stringify([m.placeNames(items, {{w: 900, h: 500}}, 14, 60), ite
 
 
 EMIGRANT = 'p-cr00000001'
+SLIDER = 'p-cr00000002'
+BYSTANDER = 'p-cr00000003'
+NEIGHBOUR = 'l-cr99999999'
 
 
 def _crowded_county(root: Path) -> None:
@@ -354,6 +397,9 @@ def _crowded_county(root: Path) -> None:
     for i, n in enumerate(names):
         lid = f'l-cr{i:08d}'
         ids.append(lid)
+        if i == 0:
+            first = (39.8 + random.uniform(-0.3, 0.3), -95.6 + random.uniform(-0.3, 0.3))
+            random.seed(4)
         lines.append(f"- id: {lid}\n  name: {n}\n  kind: town\n  hierarchy: {n}, Breton County, Kansas, USA\n"
                      f"  coords: [{39.8 + random.uniform(-0.3, 0.3):.4f}, {-95.6 + random.uniform(-0.3, 0.3):.4f}]\n")
     with open(root / 'places' / 'places.yaml', 'a', encoding='utf-8', newline='\n') as f:
@@ -369,6 +415,28 @@ def _crowded_county(root: Path) -> None:
                    f"  persons:\n    - \"[[{EMIGRANT}|Walter Quill]]\"\n  date: '{1820 + i * 4}'\n"
                    f"  status: accepted\n  reviewed: 2026-12-02\n  reviewed_by: human\n  confidence: high\n"
                    f"  roles:\n    subject: {EMIGRANT}\n  information: primary\n  evidence: direct\n")
+    # A bystander whose one place stands near Fairview (on the map while the
+    # emigrant is followed, but not on his journey), and a second traveller
+    # who goes Fairview, Kettle Creek, Fairview for the year slider.
+    with open(root / 'places' / 'places.yaml', 'a', encoding='utf-8', newline='\n') as f:
+        f.write(f"- id: {NEIGHBOUR}\n  name: Neighbour Mills\n  kind: town\n"
+                f"  hierarchy: Neighbour Mills, Breton County, Kansas, USA\n  coords: [{first[0]:.4f}, {first[1] + 0.03:.4f}]\n")
+    for pid, who in ((SLIDER, 'Ada Slider'), (BYSTANDER, 'Ned Bystander')):
+        (root / 'people' / 'stubs' / f'{who.lower().replace(" ", "_")}_{pid}.md').write_text(
+            f'---\nid: {pid}\naliases: [{pid}, {who}]\nname: {who}\nsex: M\nliving: false\n'
+            f'created: 2026-12-01\n---\n\n# {who}\n', encoding='utf-8', newline='\n')
+    extra = ''
+    for n, (pid, lid, year) in enumerate(((SLIDER, FAIRVIEW, 1840), (SLIDER, ids[1], 1860),
+                                          (SLIDER, FAIRVIEW, 1880), (BYSTANDER, NEIGHBOUR, 1850))):
+        who = 'Ada Slider' if pid == SLIDER else 'Ned Bystander'
+        extra += (f"- value: {who} lived at {lid}\n  id: c-sl{n:08d}\n  place: {lid}\n  type: residence\n"
+                  f"  persons:\n    - \"[[{pid}|{who}]]\"\n  date: '{year}'\n"
+                  f"  status: accepted\n  reviewed: 2026-12-02\n  reviewed_by: human\n  confidence: high\n"
+                  f"  roles:\n    subject: {pid}\n  information: primary\n  evidence: direct\n")
+    (root / 'sources' / 'other' / 's-cr00000002.md').write_text(
+        "---\nid: s-cr00000002\naliases: [s-cr00000002]\ntitle: Slider family notes\nsource_type: other\n"
+        "source_date: '1890'\nsource_class: original\ncitation: Test.\ncreated: 2026-12-02\n---\n\n"
+        f"## Claims\n```yaml\n{extra}```\n", encoding='utf-8', newline='\n')
     (root / 'sources' / 'other' / 's-cr00000001.md').write_text(
         "---\nid: s-cr00000001\naliases: [s-cr00000001]\ntitle: Quill family notes\nsource_type: other\n"
         "source_date: '1890'\nsource_class: original\ncitation: Test.\ncreated: 2026-12-02\n---\n\n"
@@ -453,6 +521,36 @@ class CrowdedMapInChrome(unittest.TestCase):
             for b in data['labels'][i + 1:]:
                 self.assertFalse(a['l'] < b['r'] and a['r'] > b['l'] and a['t'] < b['b'] and a['b'] > b['t'],
                                  (label, a['text'], b['text'], 'overlap'))
+
+    def test_the_year_slider_changes_the_numbers_and_the_list_together(self):
+        # Fairview (1840), Kettle Creek (1860), Fairview (1880): at 1850 only
+        # the first stop has happened, so Fairview is "1", not "1, 3", and
+        # the list under the map holds that one stop.
+        import time
+        from _cdp import Cdp
+        cdp = Cdp(CHROME, 1440, 1700)
+        try:
+            cdp.open(self.url + f'#person={SLIDER}')
+            cdp.wait_for("document.querySelectorAll('.map-stops li').length === 3", 20, 'the list')
+            time.sleep(1.0)
+            cdp.value("(function () { var i = document.getElementById('fha-map-year'); i.value = '1850';"
+                      " i.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()")
+            cdp.wait_for("document.querySelectorAll('.map-stops li').length === 1", 5, 'the list to follow the year')
+            time.sleep(0.5)
+            named = cdp.value("Array.from(document.querySelectorAll('text.map-label.is-named'))"
+                              ".map(function (t) { return t.textContent; }).join('|')")
+            self.assertIn('1 Fairview', named)
+            self.assertNotIn('1, 3', named)
+            self.assertNotIn('Kettle Creek', named)
+        finally:
+            cdp.close()
+
+    def test_a_pin_beside_a_followed_stop_is_never_written_over(self):
+        # Ned Bystander's town sits just beside Kettle Creek, a stop on Ada's
+        # journey. Following her, no name may be drawn over his pin.
+        for width in (390, 1440):
+            data = self._look(width, f'#person={SLIDER}')
+            self._check(data, f'beside a followed stop at {width}')
 
     def test_a_mouse_click_on_the_stops_marker_opens_the_list(self):
         # A real press and release (not element.click()): the map must not

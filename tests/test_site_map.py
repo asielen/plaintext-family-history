@@ -533,6 +533,25 @@ class JourneyTests(_JourneyBase):
         pins = {p['id'] for p in self.data()['places']}
         self.assertTrue({s['place'] for s in j['stops']} <= pins, 'every stop is a pin')
 
+    def test_a_span_at_one_place_is_never_worded_as_one_event(self):
+        # A wedding in 1871, then residence records to 1885, is not a wedding
+        # that lasted fourteen years; a birth then census records is not a
+        # birth over decades. A single dated event keeps its own verb.
+        self.claim('c-gggggggggg', 'birth', [THOMAS], ELM_CREEK, roles={THOMAS: 'child'}, date='1840')
+        self.claim('c-aaaaaaaaaa', 'marriage', [THOMAS, MARGARET], FAIRVIEW,
+                   roles={THOMAS: 'spouse', MARGARET: 'spouse'}, date='1871')
+        self.claim('c-bbbbbbbbbb', 'residence', [THOMAS], FAIRVIEW, date='1880')
+        self.claim('c-cccccccccc', 'residence', [THOMAS], FAIRVIEW, date='1885')
+        self.claim('c-dddddddddd', 'birth', [ETHEL], ELM_CREEK, roles={ETHEL: 'child'}, date='1850')
+        self.claim('c-eeeeeeeeee', 'census', [ETHEL], ELM_CREEK, roles={ETHEL: 'head'}, date='1860')
+        self.claim('c-ffffffffff', 'death', [ETHEL], HAYS, roles={ETHEL: 'deceased'}, date='1900')
+        self.build()
+        words = lambda who: [s['words'] for s in self.journey(who)['stops']]   # noqa: E731
+        self.assertEqual(words('Thomas Edward Hartley'), ['Born in Elm Creek', 'Living in Fairview'])
+        ethel = words('Ethel Hartley')
+        self.assertEqual(ethel[0], 'Living in Elm Creek')
+        self.assertEqual(ethel[1], 'Died in Hays')
+
     def test_a_stop_sits_at_the_middle_of_its_date(self):
         # "About 1840" spans 1839 to 1841 and reads 1840, not the 1839 its
         # range starts in; a decade or a range reads its middle; "by 1895"

@@ -627,7 +627,9 @@
     });
   }
 
-  document.addEventListener('DOMContentLoaded', function () {
-    document.querySelectorAll('form.site-search').forEach(header);
-  });
+  // Started at once when the page is already loaded (the 404 page puts this
+  // script back in after it has found its folder), else when it is.
+  function start() { document.querySelectorAll('form.site-search').forEach(header); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
 })();

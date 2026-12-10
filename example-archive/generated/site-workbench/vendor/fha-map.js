@@ -659,6 +659,7 @@
     var sides = ['right', 'left', 'above', 'below'];
     var corners = ['above-right', 'above-left', 'below-right', 'below-left'];
     return items.map(function (q) {
+      if (q.skip) return null;   // a pin that is only in the way
       var gap = q.r + 3;
       var tries = sides.map(function (w) { return [gap, w]; });
       NAME_STEPS.forEach(function (step) {
@@ -798,6 +799,16 @@
                                                 + window.location.search);
       }
     }
+    /* The followed journey as the slider's year leaves it: its stops up to
+     * that year, numbered from 1, so the line, the numbers on the map and the
+     * list under it all read the same stops. */
+    function shownJourney() {
+      var all = journeys[followed];
+      var j = {};
+      Object.keys(all).forEach(function (key) { j[key] = all[key]; });
+      j.stops = all.stops.filter(function (s) { return shownBy(s.year_from, upTo); });
+      return j;
+    }
     function follow(index) {
       var was = followed;
       followed = index;
@@ -813,18 +824,17 @@
         return;
       }
       pins.classed('is-active', false);
-      showJourney(panel, journeys[index], byId);
+      showJourney(panel, shownJourney(), byId);
       remember('person=' + encodeURIComponent(journeyKey(journeys[index])));
     }
 
     /* The followed journey's line and numbers, as far as the year slider
-     * goes (the panel still lists every stop). */
+     * goes (the list under the map follows it too). */
     function drawFollowed() {
       focus.selectAll('*').remove();
       numbers.selectAll('*').remove();
       if (followed < 0) return;
-      var all = journeys[followed];
-      var j = {stops: all.stops.filter(function (s) { return shownBy(s.year_from, upTo); })};
+      var j = shownJourney();
       // Each move in two halves, the first ending in an arrow, so the
       // arrow sits halfway along the route and not under a pin.
       journeySegments(j, byId).forEach(function (s) {
@@ -854,6 +864,7 @@
       faint.selectAll('path').classed('is-later', function (s) { return !shownBy(s.year, upTo); });
       drawFollowed();
       relabel();
+      if (followed >= 0) showJourney(panel, shownJourney(), byId);
     }
 
     // Who has a journey, by the href their name links to.
@@ -949,15 +960,15 @@
       var stops = {};
       var nums = {};   // the followed journey's stop numbers by place, "7, 13, 17"
       if (followed >= 0) {
-        journeys[followed].stops.forEach(function (stop) {
-          if (shownBy(stop.year_from, upTo)) stops[stop.place] = true;
-        });
-        stopNumbers(journeys[followed]).forEach(function (n) { nums[n.place] = n.label; });
+        var shown = shownJourney();
+        shown.stops.forEach(function (stop) { stops[stop.place] = true; });
+        stopNumbers(shown).forEach(function (n) { nums[n.place] = n.label; });
       }
       // The numbers live in the names and the markers, never loose over pins.
       numbers.selectAll('text').style('display', 'none');
       pins.selectAll('.map-cluster, .map-leader').remove();
       var items = [];
+      var obstacles = [];   // visible pins that are not named, only avoided
       pins.each(function (d) {
         var me = d3.select(this);
         var label = this.querySelector('text.map-label');
@@ -969,9 +980,14 @@
           .attr('text-anchor', null);
         var ps = this.getScreenCTM && this.getScreenCTM();
         if (!ps || !label.getComputedTextLength || me.classed('is-later')) return;
-        if (followed >= 0 && !stops[d.id]) return;
         var m = inv.multiply(ps);
         if (m.e < 0 || m.e > VIEW_W || m.f < 0 || m.f > VIEW_H) return;
+        if (followed >= 0 && !stops[d.id]) {
+          // Not on the journey, so unnamed, but still drawn: a name must
+          // never stand over it.
+          obstacles.push({x: m.e, y: m.f, r: pinRadius(size(d)) * m.a, w: 0, n: 0, skip: true});
+          return;
+        }
         if (nums[d.id]) {
           var tag = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
           tag.setAttribute('class', 'map-label-num');
@@ -993,7 +1009,7 @@
       var font = items.length ? items[0].tall : 14;
       var reach = NAME_REACH * px;
       var view0 = {w: VIEW_W, h: VIEW_H};
-      var spots = placeNames(items, view0, font, reach);
+      var spots = placeNames(items.concat(obstacles), view0, font, reach).slice(0, items.length);
       // Followed stops with no room for a name: crowding ones become one
       // marker with a count, a single one keeps its numbers.
       var markers = [];
@@ -1028,7 +1044,7 @@
         });
       }
       if (markers.length) {
-        var again = placeNames(items.concat(markers.map(function (mk) { return mk.item; })),
+        var again = placeNames(items.concat(markers.map(function (mk) { return mk.item; }), obstacles),
                                view0, font, reach);
         markers.forEach(function (mk, j) {
           var at = again[items.length + j];

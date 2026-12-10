@@ -19,7 +19,10 @@
   if (location.protocol === 'file:') return;
   var parts = location.pathname.split('/').filter(Boolean);
   var tries = [];
-  for (var i = 0; i <= parts.length; i++) tries.push('/' + parts.slice(0, i).join('/') + (i ? '/' : ''));
+  // The address may name a file that is not there; the folders above it are
+  // the candidates, the nearest first, the host's root last.
+  if (parts.length && parts[parts.length - 1].indexOf('.') >= 0) parts.pop();
+  for (var i = parts.length; i >= 0; i--) tries.push('/' + parts.slice(0, i).join('/') + (i ? '/' : ''));
   function fix(root) {
     if (root === '/') return;
     var keep = ['href', 'src', 'action', 'data-root'];

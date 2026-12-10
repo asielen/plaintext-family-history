@@ -16207,11 +16207,19 @@ class _SiteBuilder:
         type word ("Halifax, 1828, residence")."""
         kinds = stop.get('what') or []
         verb = next((_STOP_VERBS[k] for k in _STOP_ORDER if k in kinds), 'Recorded in')
-        # A move is one date: a stop that runs over years is a stay.
-        if verb.startswith('Moved to') and stop.get('year_from') != stop.get('year_to'):
-            verb = _STOP_VERBS['residence']
+        # An event verb says what happened on one date. A stop that runs over
+        # years, or holds more than one kind of record (a wedding, then
+        # fourteen years of census records), is a stay
+        # if the records say the person lived, served, studied or worked
+        # there, and otherwise only "in": never "Married in" for a span.
+        if stop.get('year_from') != stop.get('year_to') or len(kinds) > 1:
+            stay = next((_STOP_VERBS[k] for k in ('residence', 'census', 'military', 'education', 'occupation')
+                         if k in kinds), None)
+            verb = stay or 'In'
         lid = stop['place']
         place = self._place_short_words(None, lid)[1] or self.place_names.get(lid) or fmt_id_display(lid)
+        if verb == 'In':
+            return f'{self._place_prep(lid).capitalize()} {place}'
         if verb.endswith(' to'):
             return f'{verb} {place}'
         if verb.endswith(' in'):
