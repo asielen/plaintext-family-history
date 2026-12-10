@@ -421,7 +421,7 @@ class EmptyListTests(idx._Indexes):
     """A list that matches nothing says so once and offers one button."""
 
     @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
-    def test_one_message_and_one_clear_button_and_the_block_is_centred(self):
+    def test_one_message_and_one_clear_button_and_the_block_lines_up_with_the_bar(self):
         from _cdp import Cdp
         self.seed_couple()
         for i in range(30):
@@ -437,9 +437,10 @@ class EmptyListTests(idx._Indexes):
             self.assertEqual(c.value("document.querySelector('[data-index-count]').textContent.trim()"), '')
             self.assertEqual(c.value("Array.from(document.querySelectorAll('main button')).filter(b => b.textContent.trim() === 'Clear filters' && b.offsetParent !== null).length"), 1)
             self.assertEqual(c.value("(document.querySelector('main').textContent.match(/Nothing matches|No record matches/g) || []).length"), 1)
+            # Lined up with the filter bar above it, not centred 46px off it.
             off = c.value("(function(){var r=document.querySelector('[data-index-empty]').getBoundingClientRect();"
-                          "var m=document.querySelector('main').getBoundingClientRect();"
-                          "return Math.abs((r.left+r.right)/2-(m.left+m.right)/2);})()")
+                          "var b=document.querySelector('.fbar').getBoundingClientRect();"
+                          "return Math.abs(r.left-b.left);})()")
             self.assertLess(off, 2)
         finally:
             c.close()

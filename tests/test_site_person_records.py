@@ -258,14 +258,16 @@ class AuditFixTests(_Records):
 
     def test_the_restricted_row_lines_up_and_has_a_kind_and_a_number(self):
         self.seed()
-        # A record withheld for a living person: the one "Restricted" row.
+        # A photograph naming a living person: no page of its own (a letter
+        # holding a fact the site shows would keep its page, SPEC 21), so
+        # the one shared "Withheld" row.
         self.person(base.LIVE, 'Walter Livesey', living='true', sex='M')
-        self.source('s-rrrrrrrrrr', 'Livesey family letter', source_type='letter')
+        self.source('s-rrrrrrrrrr', 'Livesey family photograph', source_type='photo')
         self.dated('c-rrrrrrrrrr', 's-rrrrrrrrrr', 'birth', '1840', '1840-01-01', '1840-12-31')
         self.claim('c-rrrrrrrrrs', 's-rrrrrrrrrr', 'residence', '1990', [base.LIVE])
         self.build()
         row = re.search(r'<li class="rrow[^"]*is-restricted"[^>]*>.*?</li>', self.records(), re.S).group(0)
-        self.assertRegex(row, r'data-f-type="Restricted" data-s-num="\d+"><span class="rrow-pic" aria-hidden="true"></span>')
+        self.assertRegex(row, r'data-f-type="Withheld" data-s-num="\d+"><span class="rrow-pic" aria-hidden="true"></span>')
 
     def test_a_lodge_membership_is_not_a_family_tie(self):
         self.seed()

@@ -199,11 +199,15 @@ class SharedEventTests(unittest.TestCase):
         self.assertNotIn('Not in the tree', self.wedding)
         self.assertEqual(_text(_facts(self.r1962)['Who']), '2 people')
 
-    def test_the_source_count_leaves_out_the_restricted_line(self):
-        # The funeral's only record is withheld: its Sources list holds the
-        # shared "Restricted" line, and Key facts count no record.
-        self.assertIn('Restricted - not included', _section(self.funeral, 'records'))
-        self.assertNotIn('Sources', _facts(self.funeral))
+    def test_the_source_count_matches_the_list(self):
+        # The funeral's only record, the obituary, names the living widow but
+        # holds the facts the site keeps: it is listed and counted (SPEC 21),
+        # by its own title, since the "James" in it is the dead man's own
+        # name, struck before it is tested against his living son's.
+        records = _section(self.funeral, 'records')
+        self.assertIn('Obituary - James Robert Bradford', records)
+        self.assertNotIn('Restricted - not included', records)
+        self.assertEqual(_text(_facts(self.funeral)['Sources']), '1 record')
 
     def test_key_facts_say_when_where_who_and_how_many_records(self):
         facts = _facts(self.wedding)

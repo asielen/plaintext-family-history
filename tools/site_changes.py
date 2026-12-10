@@ -559,9 +559,24 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         if key.startswith('s:'):
             for other in rec.get('related') or ():
                 listed_by.setdefault(other, set()).add(key[2:])
+    # A record kept for a dead person's facts while it names a living one
+    # (SPEC 21) is in no other page's Earlier or Later, but its own page has
+    # them: when a changed record becomes or stops being its neighbour, only
+    # its own links say so, before and after.
+    one_way = sorted(s for s in builder._sources_naming_living if s in builder.source_pages
+                     ) if not builder.linked else []
+    # A record that comes into or leaves that set keeps its own page but
+    # joins or leaves its neighbours' Earlier and Later: they are rebuilt.
+    for sid in sorted(changed_in('privacy:naming_living')):
+        for other in (*steps.get(sid, ()), *builder.source_step_ids(sid)):
+            if other and other in builder.source_pages:
+                rebuild.add(f's:{other}')
     for sid in sorted(sources):
         for other in (*steps.get(sid, ()), *builder.source_step_ids(sid)):
             if other and other in builder.source_pages:
+                rebuild.add(f's:{other}')
+        for other in one_way:
+            if sid in steps.get(other, ()) or sid in builder.source_step_ids(other):
                 rebuild.add(f's:{other}')
         gone = (sid not in builder.source_pages
                 or (not builder.linked and sid in builder._sources_naming_living))

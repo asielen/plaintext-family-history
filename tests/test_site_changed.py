@@ -47,6 +47,7 @@ site = _load_site_module()
 THOMAS = 'people/040 Thomas Edward Hartley [Calvin + Ethel + Frances]/hartley__thomas_edward_p-de957bcda1.md'
 JAMES = "people/002 James Robert Bradford [Alex]/bradford__james_robert_p-2b3c4d5e6f.md"
 CALVIN = 'people/stubs/hartley__calvin_george_p-fa7541e871.md'
+NOTES = 's-fa1234567b'      # the Hartley family notes, a typescript naming Calvin
 MARRIAGE_1898 = 'sources/vital-record/calvin-hartley-marriage-1898_s-fb2345678c.md'
 CENSUS_1880 = 'sources/census/1880-census-fairview-hartley-household_s-4f5f215e60.md'
 OBITUARY_1948 = 'sources/newspaper/fairview-gazette-hartley-obituary-1948_s-vme3hhkdm1.md'
@@ -119,7 +120,8 @@ class _ArchiveCase(unittest.TestCase):
             self.fail((msg + ': ' if msg else '') + '; '.join(lines))
         return want
 
-    def assert_matches_full_but_pending(self, exact_for=(), withheld: str | None = None) -> None:
+    def assert_matches_full_but_pending(self, exact_for=(), withheld: str | None = None,
+                                        words_of: tuple = ()) -> None:
         """The folder matches a full build byte for byte except the pages the
         pending-rebuild log says may wait (`site_changes.pending_pages`: the
         pages that can show a record it names), and the "not ready to share"
@@ -156,6 +158,11 @@ class _ArchiveCase(unittest.TestCase):
         differ = sorted(k for k in set(got) & set(want) if got[k] != want[k])
         self.assertEqual([k for k in differ if k not in allowed], [], differ)
         if withheld:
+            # `words_of`: records whose own words may print the name (SPEC 21).
+            for sid in words_of:
+                rel = f'sources/{sid}.html'
+                got[rel] = re.sub(rb'<section class="source-reads".*?</section>', b'',
+                                  got[rel], flags=re.S)
             needle = withheld.encode('utf-8')
             self.assertEqual([k for k, v in got.items() if k not in allowed and needle in v], [])
 
@@ -165,7 +172,7 @@ class _ArchiveCase(unittest.TestCase):
             self.root, site_changes.log_target(self.out)))[1]
 
     def assert_privacy_waiting(self, result: dict, *ids: str, exact_for=(),
-                               withheld: str | None = None) -> None:
+                               withheld: str | None = None, words_of: tuple = ()) -> None:
         """A privacy change was noted, not built: the log names it, the
         shared folder says it is not ready to share, and every page but the
         ones the log names matches a full build (`exact_for`, `withheld`:
@@ -177,7 +184,7 @@ class _ArchiveCase(unittest.TestCase):
         self.assertTrue(any(reason == 'privacy' for _e, reason in entries), entries)
         self.assertTrue((self.out / site_changes.NOT_READY_FILE).is_file())
         self.assertTrue(any('before sharing' in n for n in result['notes']), result['notes'])
-        self.assert_matches_full_but_pending(exact_for, withheld)
+        self.assert_matches_full_but_pending(exact_for, withheld, words_of)
 
     def full_build(self) -> dict:
         result = _quiet(site.run_site, self.root, self.out, linked=self.linked)
@@ -198,11 +205,26 @@ class _ArchiveCase(unittest.TestCase):
         needle = text.encode('utf-8')
         self.assertTrue(any(needle in data for data in site_files(self.out).values()), text)
 
-    def assert_nowhere(self, text: str) -> None:
-        """`text` appears in no file of the site folder (SPEC §21)."""
+    def assert_nowhere(self, text: str, words_of: tuple = ()) -> None:
+        """`text` appears in no file of the site folder (SPEC §21), except
+        in the own words ("What it reads") of the records `words_of`: a
+        record kept for a dead person's facts may print a living person's
+        name there, but never lists, links or labels him."""
         needle = text.encode('utf-8')
-        found = [rel for rel, data in site_files(self.out).items() if needle in data]
+        files = site_files(self.out)
+        for sid in words_of:
+            rel = f'sources/{sid}.html'
+            files[rel] = re.sub(rb'<section class="source-reads".*?</section>', b'',
+                                files[rel], flags=re.S)
+        found = [rel for rel, data in files.items() if needle in data]
         self.assertEqual(found, [], f'{text!r} still in {found[:5]}')
+
+    def assert_calvin_unnamed(self) -> None:
+        """Calvin, newly living, is gone from every page; the Hartley
+        family notes, kept for the dead family's facts, may still print his
+        name in their own typed words (SPEC §21), never as a link."""
+        self.assert_nowhere('Calvin George Hartley', words_of=(NOTES,))
+        self.assert_nowhere('p-fa7541e871')
 
 
 class TestChangedBuildBattery(_ArchiveCase):
@@ -369,9 +391,10 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_somewhere('Calvin George Hartley')
         self.edit(CALVIN, 'living: false', 'living: true')
         self.assert_privacy_waiting(self.changed_build(), 'p-fa7541e871',
-                                    exact_for=['p-fa7541e871'], withheld='Calvin George Hartley')
+                                    exact_for=['p-fa7541e871'], withheld='Calvin George Hartley',
+                                    words_of=(NOTES,))
         self.full_build()
-        self.assert_nowhere('Calvin George Hartley')
+        self.assert_calvin_unnamed()
     def test_person_by_request(self) -> None:
         self.assert_somewhere('Calvin George Hartley')
         self.edit(CALVIN, 'living: false', 'living: false\nrestricted: by-request')
@@ -736,6 +759,30 @@ rows:
         self.assert_matches_full()
 
 
+class TestChangedBuildKeptForTheDead(_ArchiveCase):
+    """The Bradford notes and the 2015 obituary are kept for the dead while
+    they name the living (SPEC 21): a quick build after editing them writes
+    what a full build writes, and never links the living."""
+
+    NOTES = 'sources/other/bradford-family-genealogy-notes_s-fc3456789d.md'
+    LIVING = ('persons/p-3c4d5e6f7g', 'persons/p-0a1b2c3d4e')   # Carol, Alex
+
+    def test_a_retitled_record_matches_a_full_build(self):
+        self.edit(self.NOTES, 'title: Bradford family genealogy notes - handwritten, undated',
+                  'title: Notes Carol Bradford kept')
+        self.changed_build()
+        self.assert_matches_full()
+        for link in self.LIVING:
+            self.assert_nowhere(link)
+
+    def test_an_edit_beside_them_matches_a_full_build(self):
+        self.edit(LODGE_ROSTER, 'status: accepted', 'status: rejected')
+        self.changed_build()
+        self.assert_matches_full()
+        for link in self.LIVING:
+            self.assert_nowhere(link)
+
+
 class TestChangedBuildRelatedSources(_ArchiveCase):
     """A source page names the records before and after it in date order
     and some related ones. A quick build rebuilds the changed record's page
@@ -921,7 +968,7 @@ class TestChangedBuildWaitingPrivacy(_ArchiveCase):
         self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
         self.assertEqual(lint.pending_site_rebuilds(self.root), ([], []))
         self.assert_matches_full()
-        self.assert_nowhere('Calvin George Hartley')
+        self.assert_calvin_unnamed()
 
     def test_log_that_is_not_utf8(self) -> None:
         log = self.wait_for_privacy()

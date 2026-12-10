@@ -167,15 +167,32 @@ class RecordsDifferPageTests(base._Base):
         self.assertNotIn('Private letter', html)
         self.assertIn('Nothing to look into just now', html)
 
-    def test_a_record_withheld_for_naming_a_living_person_is_only_a_restricted_record(self):
+    def test_a_record_naming_a_living_person_with_a_kept_fact_is_cited(self):
+        # SPEC 21: the source of a kept claim keeps its page and citation;
+        # the living person on it is never listed, linked or labelled.
         self.seed()
         self.person(LIVE, 'Walter Livesey', living='true', sex='M')
-        self.source(SEALED, 'Livesey family letter', source_type='letter')
+        self.source(SEALED, 'Family letter', source_type='letter')
         self.dated('c-hhhhhhhhhh', SEALED, '1838', '1838-01-01', '1838-12-31')
         self.claim('c-jjjjjjjjjj', SEALED, 'residence', '1990', [LIVE])
         self.build()
         html = self.page()
-        self.assertRegex(html, r'<p class="differ-label">1838</p>\s*<p class="differ-records">a restricted record\.</p>')
+        self.assertRegex(html, r'<p class="differ-label">1838</p>\s*<p class="differ-records">'
+                               rf'<a href="sources/{SEALED}\.html#r-[0-9a-f]+">Family letter</a>\.</p>')
+        self.assertNotIn('Livesey', html)
+        self.assertNotIn(LIVE, html)
+
+    def test_a_record_withheld_for_naming_a_living_person_reads_withheld(self):
+        # A photograph naming a living person stays home even with a kept
+        # fact; it is "withheld", never "restricted", the owner's own mark.
+        self.seed()
+        self.person(LIVE, 'Walter Livesey', living='true', sex='M')
+        self.source(SEALED, 'Livesey family photograph', source_type='photo')
+        self.dated('c-hhhhhhhhhh', SEALED, '1838', '1838-01-01', '1838-12-31')
+        self.claim('c-jjjjjjjjjj', SEALED, 'residence', '1990', [LIVE])
+        self.build()
+        html = self.page()
+        self.assertRegex(html, r'<p class="differ-label">1838</p>\s*<p class="differ-records">a withheld record\.</p>')
         self.assertNotIn('Livesey', html)
         self.assertNotIn(SEALED, html)
 
@@ -184,13 +201,13 @@ class RecordsDifferPageTests(base._Base):
         self.person(LIVE, 'Walter Livesey', living='true', sex='M')
         for sid, cid, rid in ((SEALED, 'c-hhhhhhhhhh', 'c-jjjjjjjjjj'),
                               ('s-kkkkkkkkkk', 'c-kkkkkkkkkk', 'c-mmmmmmmmmm')):
-            self.source(sid, 'Livesey family letter', source_type='letter')
+            self.source(sid, 'Livesey family photograph', source_type='photo')
             self.dated(cid, sid, '1838', '1838-01-01', '1838-12-31')
             self.claim(rid, sid, 'residence', '1990', [LIVE])
         self.build()
         html = self.page()
-        self.assertRegex(html, r'<p class="differ-label">1838</p>\s*<p class="differ-records">restricted records\.</p>')
-        self.assertNotIn('a restricted record, a restricted record', html)
+        self.assertRegex(html, r'<p class="differ-label">1838</p>\s*<p class="differ-records">withheld records\.</p>')
+        self.assertNotIn('a withheld record, a withheld record', html)
 
     def test_people_are_listed_by_name(self):
         self.differ()

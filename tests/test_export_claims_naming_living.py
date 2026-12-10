@@ -417,18 +417,22 @@ class SharedSiteTests(_SiteBase):
             if rel != 'sources/s-8888888888.html':
                 self.assertNotIn('Pip', text, rel)
 
-    def test_search_never_finds_the_living_grandson_through_the_census_title(self):
+    def test_search_finds_the_census_by_its_title_but_never_the_living_grandson(self):
         # The census page exists and its title is shown as written (owner,
-        # 2026-11-23), but the search box must not find a living person.
+        # 2026-11-23 and 2026-12-10: a name is not a tie), so it is listed
+        # and found by that title like any record; the grandson himself is
+        # no one the search file knows.
         self.census()
         self.conn.execute("UPDATE sources SET title = '1940 census, Calvin and Pip Hartley' "
                           "WHERE id = 's-8888888888'")
         self.build()
-        search = self.page('data/search-data.js') + self.page('data/sources-data.js')
-        self.assertNotIn('Pip', search)
-        self.assertNotIn('s-8888888888', search)
-        self.assertIn('Calvin Hartley', search)
-        self.assertNotIn('s-8888888888', self.page('sources.html'))
+        data = self.page('data/search-data.js')
+        sources = self.page('data/sources-data.js')
+        self.assertIn('1940 census, Calvin and Pip Hartley', sources)
+        self.assertIn('s-8888888888', sources)
+        self.assertNotIn('Pip', data)          # no person, no token
+        self.assertNotIn(PIP, data + sources)
+        self.assertIn('Calvin Hartley', data)
         self.assertTrue((self.out / 'sources' / 's-8888888888.html').exists())
 
     def test_a_photograph_naming_a_living_grandson_stays_home(self):

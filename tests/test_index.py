@@ -1247,6 +1247,37 @@ class ClaimPersonResolutionTests(unittest.TestCase):
         self.assertEqual(snap['places']['c-1111111111'][0], 'l-1111111111')
         self.assertEqual(snap['places']['c-5555555555'][0], 'l-1111111111')
 
+    def test_a_person_named_only_under_roles_is_kept_apart(self) -> None:
+        # A living informant named under `roles:` but left out of `persons:`
+        # (lint's W133) derives nothing, but a shared site must know the
+        # record names her, or its words would publish (SPEC §21).
+        role_only = ('- id: C-6666666666\n  value: "told by Pat"\n  type: occupation\n'
+                     '  persons: [P-aaaaaaaaaa]\n'
+                     '  roles: {subject: [P-aaaaaaaaaa], informant: [P-bbbbbbbbbb]}\n'
+                     '  status: accepted\n')
+        path = self.root / 'sources' / 'birth_S-1111111111.md'
+        cut = _RESOLUTION_SOURCE.rindex('```')
+        _write(path, _RESOLUTION_SOURCE[:cut] + '\n' + role_only + '```\n')
+
+        def rows():
+            conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+            try:
+                return (sorted(conn.execute('SELECT claim_id, person_id, role FROM claim_role_people')),
+                        list(conn.execute('SELECT person_id FROM claim_persons '
+                                          "WHERE claim_id = 'c-6666666666'")))
+            finally:
+                conn.close()
+
+        index.build_index(self.root, {})
+        full = rows()
+        self.assertEqual(full, ([('c-6666666666', 'p-bbbbbbbbbb', 'informant')],
+                                [('p-aaaaaaaaaa',)]))
+        self.assertEqual(index.upsert_source(self.root, {}, 's-1111111111'), 'indexed')
+        self.assertEqual(rows(), full)
+        _write(path, _RESOLUTION_SOURCE)
+        self.assertEqual(index.upsert_source(self.root, {}, 's-1111111111'), 'indexed')
+        self.assertEqual(rows()[0], [])
+
     def test_upsert_source_matches_full_build(self) -> None:
         # The symmetry contract (TOOLING §2): any discrepancy between the
         # incremental and full states is a bug in incremental, by definition.
@@ -1703,8 +1734,9 @@ class IndexSchemaVersionBumpTests(unittest.TestCase):
         # event records (plan 20) bumped 16 -> 17; person_variants leaving out
         # a name marked private in another name field bumped 17 -> 18;
         # places.restricted bumped 18 -> 19; claims.value_org bumped 19 -> 20;
-        # places.kind bumped 20 -> 21; record_privacy bumped 21 -> 22.)
-        self.assertEqual(index.INDEX_SCHEMA_VERSION, 22)
+        # places.kind bumped 20 -> 21; record_privacy bumped 21 -> 22;
+        # claim_role_people bumped 22 -> 23.)
+        self.assertEqual(index.INDEX_SCHEMA_VERSION, 23)
 
     def test_v6_stamped_cache_reads_as_old_schema(self) -> None:
         status, _detail = sqlite_cache_schema_status(

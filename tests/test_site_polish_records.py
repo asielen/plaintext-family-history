@@ -75,7 +75,7 @@ class ColumnsKeptTests(unittest.TestCase):
 
     def test_columns_lined_up_with_spaces_are_kept_as_typed(self):
         body, _ = site._transcript_to_html(CENSUS_TEXT)
-        block = re.search(r'<pre class="tr-columns">(.*?)</pre>', body, re.S)
+        block = re.search(r'<pre class="tr-columns"[^>]*>(.*?)</pre>', body, re.S)
         self.assertIsNotNone(block, body)
         self.assertIn('Caleb C. Hartley        40   M    Farmer      1,800        Vermont', block.group(1))
         self.assertEqual(block.group(1).count('\n'), 3)

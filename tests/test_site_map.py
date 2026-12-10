@@ -777,7 +777,7 @@ class YearSliderTests(_JourneyBase):
         page = self.page()
         self.assertIn('type="range"', page)
         self.assertIn('min="1840" max="1895" step="1" value="1895"', page)
-        self.assertIn('aria-valuetext="Every year, up to 1895"', page)
+        self.assertIn('aria-valuetext="All years"', page)
 
     def test_a_stop_over_several_records_counts_to_its_last_year(self):
         self.claim('c-aaaaaaaaaa', 'residence', [THOMAS], ELM_CREEK, date='1860')
@@ -979,8 +979,7 @@ class MapLayoutJsTests(unittest.TestCase):
         self.assertEqual(out['pins'], {'l-a': 1840, 'l-b': 1855, 'l-c': 1895})
         # Up to the year, inclusive; a pin no line reaches waits for "Show all".
         self.assertEqual(out['shown'], [True, False, False, True, True])
-        self.assertEqual(out['text'], ['Up to 1870', 'Every year, up to 1895',
-                                       'Every year, up to 1895'])
+        self.assertEqual(out['text'], ['Up to 1870', 'All years', 'All years'])
         # Play from the last year starts again at the first, steps a decade
         # at a time and ends on the last year; from a year partway, it goes
         # on from there.

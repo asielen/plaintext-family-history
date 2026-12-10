@@ -824,7 +824,9 @@ button.ctl:hover { border-color: var(--ink); }
               margin-right: -1.4rem; }
 .ctl-select > .icon:last-child { pointer-events: none; color: var(--ink); }
 .ctl select option { background: var(--paper); color: var(--ink); }
-.ctl-picker { position: relative; width: 9.5rem; max-width: 100%; }
+/* Wide enough for a chosen name of usual length ("Calvin George Hartley")
+   beside its clear button. */
+.ctl-picker { position: relative; width: 16rem; max-width: 100%; }
 .ctl-search { flex: 1 1 9rem; }
 .ctl:disabled, .ib:disabled { opacity: 0.45; cursor: default; }
 /* A joined switch: two to four choices in one box, the chosen one filled. */
@@ -897,8 +899,8 @@ button.ctl:hover { border-color: var(--ink); }
 .list-more { display: flex; margin: var(--space-4) auto; }
 .list-more[hidden] { display: none; }
 /* Nothing matches: the page's charm, one plain sentence, "Clear filters",
-   where the list would be. */
-.list-empty { max-width: 60rem; margin-inline: auto; padding: var(--space-6) var(--space-3); text-align: center; color: var(--ink-soft);
+   where the list would be, its rule lined up with the filter bar's edges. */
+.list-empty { max-width: 60rem; margin-inline: 0; padding: var(--space-6) var(--space-3); text-align: center; color: var(--ink-soft);
               border-top: var(--rule-heavy); }
 .list-empty[hidden] { display: none; }
 .list-empty-charm { display: block; width: auto; height: 3.25rem; margin: 0 auto var(--space-3); opacity: 0.85; }
@@ -1311,12 +1313,17 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
    People list. The viewer measures the names as drawn and decides at every
    width (`faces-crowded`, vendor/fha-viewer.js). Without script the build
    reckons a phone's drawing (`faces-crowded-small`), so only a phone hides
-   them; a wider screen has room for the names under their frames. */
+   them, and a laptop's (`faces-crowded-wide`): names that would meet even
+   there hide at every width, since two tags run together read as one wrong
+   name. */
 .faces-crowded .face-box { cursor: pointer; }
 .faces-crowded .face-box .face-name { visibility: hidden; }
 .faces-crowded .face-box:hover, .face-box.is-lit, .face-box.is-picked { z-index: 1; }
 .faces-crowded .face-box:hover .face-name, .faces-crowded .face-box.is-lit .face-name,
 .faces-crowded .face-box.is-picked .face-name { visibility: visible; }
+.faces-crowded-wide .face-box .face-name { visibility: hidden; }
+.faces-crowded-wide .face-box:hover { z-index: 1; }
+.faces-crowded-wide .face-box:hover .face-name { visibility: visible; }
 @media (max-width: 40rem) {
   .faces-crowded-small .face-box .face-name { visibility: hidden; }
   .faces-crowded-small .face-box:hover, .faces-crowded-small .face-box:focus-within { z-index: 1; }
@@ -1358,8 +1365,10 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .insp-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1); max-width: none; }
 .insp-chips li { margin: 0; padding: 0 var(--space-2); border: 1px solid var(--rule-strong); border-radius: var(--radius-sm);
                  background: var(--surface); font-size: var(--text-xs); line-height: 1.6; }
-.insp-h { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 700; letter-spacing: 0.06em;
-          text-transform: uppercase; color: var(--muted); margin: var(--space-5) 0 0; padding-bottom: var(--space-1);
+/* The inspector's small headings, in the words' own case like every small
+   heading on the thick rule (no letterspaced capitals). */
+.insp-h { font-family: var(--font-sans); font-size: var(--text-sm); font-weight: 700;
+          color: var(--ink); margin: var(--space-5) 0 0; padding-bottom: var(--space-1);
           border-bottom: var(--rule-heavy); }
 .insp-h .count { font-weight: 400; }
 .insp-what { margin: var(--space-2) 0 0; color: var(--muted); font-style: italic; }
@@ -1891,8 +1900,19 @@ table.claims.says td.say-for { width: 32%; color: var(--ink-soft); font-size: va
 .source-step .step-next .step-line { justify-content: flex-end; }
 .source-step .step-line .icon { flex: none; margin-top: 0.2em; }
 .prow-face .icon { width: 100%; height: 100%; padding: 0.6rem; color: var(--muted); box-sizing: border-box; }
-/* A wide table scrolls sideways inside its own box rather than the page. */
-.table-scroll { overflow-x: auto; }
+/* A wide table scrolls sideways inside its own box rather than the page,
+   with the family tree's soft shadow at the edge it runs past, so a reader
+   can tell there is more where the scroll bar stays hidden. The box takes
+   keyboard focus, so arrow keys reach the hidden columns. */
+.table-scroll, .transcript pre.tr-columns {
+  overflow-x: auto;
+  background:
+    linear-gradient(to right, var(--paper) 40%, transparent) left / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--paper) 40%, transparent) right / 2.5rem 100% no-repeat local,
+    linear-gradient(to right, rgb(0 0 0 / 0.16), transparent) left / 1rem 100% no-repeat scroll,
+    linear-gradient(to left, rgb(0 0 0 / 0.16), transparent) right / 1rem 100% no-repeat scroll; }
+.table-scroll:focus-visible, .transcript pre.tr-columns:focus-visible {
+  outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* A census household: one row per person, one column per question. */
 .household-table td, .household-table th { white-space: nowrap; }
 .household-table td.household-name { white-space: normal; min-width: 11rem; }
@@ -3028,6 +3048,8 @@ a.ctl:hover { border-color: var(--ink); }
 .map-rows { margin-bottom: var(--space-5); }
 .map-moves { margin: var(--space-5) 0; }
 .map-moves > summary { cursor: pointer; font-weight: 700; }
+/* The years of a life stay on the name's line, the colon after them. */
+.map-moves .note { display: inline; }
 @media print { .map-moves > summary { display: none; } .map-moves > ul { display: block; } }
 
 /* Graves to visit (plan Z2): a block per burial place, its tools at the
@@ -3221,7 +3243,7 @@ ul.prows-cards .prow-name { font-weight: 700; }
                  font-size: var(--text-sm); }
 .story-rail li > .icon { flex: none; width: 1.05em; height: 1.05em; color: var(--muted); align-self: center; }
 .story-panel .rail-head { margin: var(--space-4) 0 var(--space-1); font-family: var(--font-sans); font-size: var(--text-sm);
-                          color: var(--muted); font-weight: 700; display: flex; gap: var(--space-2); align-items: center; }
+                          color: var(--ink); font-weight: 700; display: flex; gap: var(--space-2); align-items: center; }
 .story-panel .rail-head .icon { width: 1.05em; height: 1.05em; }
 .story-panel ul.prows { border-top: 0; }
 .story-panel .prow { grid-template-columns: 2rem minmax(0, 1fr) auto; padding: var(--space-1) 0; }
@@ -3420,12 +3442,12 @@ table.family-children th:nth-child(2) { width: 38%; }
   .place-map:has(> iframe) { display: none !important; }
   .print-only-inline { display: inline !important; }
   .source-reads .reads-scroll { max-height: none; overflow: visible; background: none; padding-right: 0; }
-  .transcript pre.tr-columns { overflow: visible; font-size: 8.5pt; }
+  .transcript pre.tr-columns { overflow: visible; font-size: 8.5pt; background: none; }
   .insp { max-height: none; overflow: visible; }
   /* A wide table prints whole rather than cut at the scroll edge. A census
      household fits the paper's width: its answers wrap onto a second line
      rather than run off the edge. */
-  .table-scroll { overflow: visible; }
+  .table-scroll { overflow: visible; background: none; }
   .household-table { width: 100%; }
   .household-table td, .household-table th { white-space: normal; padding-right: var(--space-2); }
   .household-table td.household-name { min-width: 0; }

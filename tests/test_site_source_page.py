@@ -1010,17 +1010,51 @@ class RedesignedSourcePageTests(_SourcePage):
         self.assertNotIn('1945 census', related)    # the farthest in time is the one left out
         self.assertNotIn('fha-related', page)         # the marker is always replaced
 
-    def test_a_record_naming_a_living_person_is_not_related_or_next_on_a_shared_site(self):
+    def test_a_record_naming_a_living_person_is_related_and_next_by_its_title(self):
+        # Kept for Thomas while it names the living lodger (SPEC 21), it has
+        # a page and is listed like any record.
         self.seed_census()
         self.source('s-ffffffffff', '1950 census, Hartley household', source_type='census', date='1950')
         self.claim('c-ffffffffff', 's-ffffffffff', 'residence', '1950', [THOMAS, LIVE],
                    roles={THOMAS: 'head', LIVE: 'household_member'})
         self.build()
         page = self.page()
-        self.assertNotIn('1950 census', page)
-        out = self.root / 'linked'
-        self.build(linked=True, out=out)
-        self.assertIn('1950 census', self.page(out=out))
+        self.assertIn('1950 census, Hartley household', page)
+        self.assertNotIn('Livesey', page)
+
+    def test_a_title_naming_the_living_lodger_shows_as_written(self):
+        # A name is not a tie (owner, 2026-12-10): the title reads as the
+        # owner wrote it, and nothing lists, links or labels him.
+        self.seed_census()
+        self.source('s-ffffffffff', '1950 census, Hartley and Walter Livesey', source_type='census',
+                    date='1950')
+        self.claim('c-ffffffffff', 's-ffffffffff', 'residence', '1950', [THOMAS, LIVE],
+                   roles={THOMAS: 'head', LIVE: 'household_member'})
+        self.build()
+        self.assertIn('1950 census, Hartley and Walter Livesey', self.page())
+        other = self.page('s-ffffffffff')
+        self.assertIn('1950 census, Hartley and Walter Livesey</h1>', other)
+        self.assertNotIn(LIVE, other)
+        self.assertNotIn(f'persons/{LIVE}', other)
+
+    def test_a_census_with_a_living_lodger_keeps_its_date_and_scan(self):
+        # Not the lodger's own birth record: its date stays as exact as
+        # written, and its scan shows; his row and name stay off the page.
+        self.seed_census()
+        self.file(CENSUS, 'documents/census/hartley-1940_s-dddddddddd.jpg', None)
+        if site._PIL_AVAILABLE:
+            from PIL import Image
+            Image.new('RGB', (60, 40), (90, 90, 90)).save(
+                self.root / 'documents/census/hartley-1940_s-dddddddddd.jpg')
+        self.build()
+        page = self.page()
+        self.assertIn('April 1940', page)
+        if site._PIL_AVAILABLE:
+            self.assertRegex(page, r'<img[^>]+src="[^"]*media/[^"]+"')
+        named = page[page.index('id="people-named"'):]
+        self.assertNotIn('Livesey', page)
+        self.assertNotIn(LIVE, named)
+        self.assertNotIn('Lodger', page)
 
     def test_previous_and_next_in_date_order(self):
         self.seed_census()
@@ -1274,15 +1308,16 @@ class RelatedSourcesTests(_SourcePage):
         self.assertNotIn('Obituary of Thomas', notice)
         self.assertNotIn('Same newspaper', notice)
 
-    def test_a_record_whose_title_may_name_a_living_person_is_not_a_card(self):
+    def test_a_record_kept_for_the_dead_is_a_card_by_its_safe_title(self):
         self.seed_census()
         # The living lodger is on this census, so its page is kept for the
-        # dead and its title may name him: no card points at it.
+        # dead (SPEC 21); its title names nobody living, so its card does.
         self.source('s-ffffffffff', '1930 census, Hartley household', source_type='census', date='1930')
         self.claim('c-ffffffffff', 's-ffffffffff', 'residence', '1930', [THOMAS], roles={THOMAS: 'head'})
         self.build()
         page = self.page('s-ffffffffff')
-        self.assertNotIn('1940 census, Hartley household', page)
+        self.assertIn('1940 census, Hartley household', page)
+        self.assertNotIn('Livesey', page)
 
 
 class SourcesIndexCardTests(_SourcePage):

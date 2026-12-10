@@ -216,10 +216,12 @@
     return year !== undefined && year !== null && year <= upTo;
   }
 
-  /* The words beside the slider, also its aria-valuetext. */
+  /* The words beside the slider, also its aria-valuetext. At its end
+   * everything shows, records past the last move included, so it says
+   * "All years" and names no year the records run past. */
   function yearText(upTo, years) {
     if (upTo === null || upTo === undefined || upTo >= years[1]) {
-      return 'Every year, up to ' + years[1];
+      return 'All years';
     }
     return 'Up to ' + upTo;
   }
@@ -614,12 +616,16 @@
    * lists give the name. `items` are the pins in the order they get their
    * names: {x, y, r, w} (position and radius in the drawing's units, `w`
    * the name's length). `view` is {w, h}, `font` the type's height, `reach`
-   * the farthest a name may stand from its pin, in the same units. Returns
+   * the farthest a name may stand from its pin, in the same units, and
+   * `lines` ([[x1, y1], [x2, y2]], optional) the lines a name must not
+   * cover, such as the route of the person followed. Returns
    * one entry for each item: null (not drawn) or {x, y, anchor, leader:
    * {x1, y1, x2, y2} or null}, `y` the text's baseline. */
-  function placeNames(items, view, font, reach) {
+  function placeNames(items, view, font, reach, lines) {
     var boxes = [];
-    var leaders = [];   // the leader lines already placed, [[x1, y1], [x2, y2]]
+    // The leader lines already placed, [[x1, y1], [x2, y2]], and any line
+    // already drawn that no name may sit on (a followed person's route).
+    var leaders = (lines || []).slice();
     function overlaps(b, o) { return b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]; }
     function pinBox(o) { return [o.x - o.r - 1, o.y - o.r - 1, o.x + o.r + 1, o.y + o.r + 1]; }
     function free(b, q) {
@@ -1009,7 +1015,24 @@
       var font = items.length ? items[0].tall : 14;
       var reach = NAME_REACH * px;
       var view0 = {w: VIEW_W, h: VIEW_H};
-      var spots = placeNames(items.concat(obstacles), view0, font, reach).slice(0, items.length);
+      // The followed route, in the same units, so no name is struck
+      // through by it.
+      var route = [];
+      if (followed >= 0) {
+        var lm = layer.node().getScreenCTM && layer.node().getScreenCTM();
+        if (lm) {
+          lm = inv.multiply(lm);
+          var toView = function (ll) {
+            var xy = projection(ll);
+            return [lm.a * xy[0] + lm.c * xy[1] + lm.e, lm.b * xy[0] + lm.d * xy[1] + lm.f];
+          };
+          journeySegments(shownJourney(), byId).forEach(function (s) {
+            var a = toView(s.from), mid = toView(d3.geoInterpolate(s.from, s.to)(0.5)), b = toView(s.to);
+            route.push([a, mid], [mid, b]);
+          });
+        }
+      }
+      var spots = placeNames(items.concat(obstacles), view0, font, reach, route).slice(0, items.length);
       // Followed stops with no room for a name: crowding ones become one
       // marker with a count, a single one keeps its numbers.
       var markers = [];
@@ -1045,7 +1068,7 @@
       }
       if (markers.length) {
         var again = placeNames(items.concat(markers.map(function (mk) { return mk.item; }), obstacles),
-                               view0, font, reach);
+                               view0, font, reach, route);
         markers.forEach(function (mk, j) {
           var at = again[items.length + j];
           if (!at) { mk.text.remove(); return; }
@@ -1144,16 +1167,19 @@
       if (!p) return;
       var xy = projection([p.lon, p.lat]);
       var holder = view.pins;
+      // One spoken name per pin ("1. Easton"): the drawn number and name
+      // say the same again, so a screen reader is told to skip them.
       if (p.href) {
-        holder = view.pins.append('a').attr('href', p.href);
+        holder = view.pins.append('a').attr('href', p.href)
+          .attr('aria-label', n.label + '. ' + p.name);
       }
       var g = holder.append('g').attr('class', 'map-pin')
         .attr('transform', 'translate(' + xy[0] + ',' + xy[1] + ')');
       g.append('title').text(n.label + '. ' + p.name);
       g.append('circle').attr('r', pinRadius(1));
-      g.append('text').attr('class', 'map-stop-number')
+      g.append('text').attr('class', 'map-stop-number').attr('aria-hidden', 'true')
         .attr('y', -(pinRadius(1) + 4)).text(n.label);
-      g.append('text').attr('class', 'map-label')
+      g.append('text').attr('class', 'map-label').attr('aria-hidden', 'true')
         .attr('x', pinRadius(1) + 3).attr('data-gap', pinRadius(1) + 3)
         .attr('dy', '0.35em').text(p.name);
     });

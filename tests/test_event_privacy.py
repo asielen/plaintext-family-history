@@ -435,11 +435,17 @@ class OneDeciderTests(_FixtureArchive):
                 builder.close()
                 conn.close()
 
-    def test_example_funeral_without_its_burial_claim_stays_home(self) -> None:
+    def test_example_funeral_without_its_burial_claim_still_shows(self) -> None:
         # The funeral's only record is an obituary naming Jim's living wife
-        # and son, which the site keeps home; without a kept claim the funeral
-        # stays home too. So does the reunion, with no record at all.
-        self.assertEqual(sorted(self._example_views(False)), ['e-5h4rq3mh5j'])
+        # and son; it keeps its page for Jim's own facts (SPEC 21), so the
+        # funeral shows by it even without the burial claim, still without
+        # the living. The reunion, with no record at all, stays home.
+        views = self._example_views(False)
+        self.assertEqual(sorted(views), ['e-5h4rq3mh5j', 'e-p2kzccfeth'])
+        funeral = views['e-p2kzccfeth']
+        self.assertEqual(funeral.sources, ('s-fe5678901f',))
+        self.assertNotIn('Carol', funeral.story)
+        self.assertNotIn('Alex', funeral.story)
 
     def test_example_archive_events(self) -> None:
         # As shipped, the funeral lists Jim's burial claim (not his death: a
@@ -451,7 +457,7 @@ class OneDeciderTests(_FixtureArchive):
         funeral = views['e-p2kzccfeth']
         self.assertEqual(funeral.claims, ('c-fe0000004d',))
         self.assertEqual(funeral.people, ('p-2b3c4d5e6f',))
-        self.assertEqual(funeral.sources, ())
+        self.assertEqual(funeral.sources, ('s-fe5678901f',))    # kept for Jim's facts (SPEC 21)
         self.assertEqual(funeral.story.count(LIVING_PERSON_LABEL), 2)
         self.assertNotIn('Carol', funeral.story)
         self.assertNotIn('Alex', funeral.story)
