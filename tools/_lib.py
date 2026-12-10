@@ -31485,6 +31485,7 @@ def age_between(birth_edtf: str | None, event_edtf: str | None) -> tuple[int, in
     before the birth begins, or when the two ages differ by more than one year:
     "between 8 and 11" tells a reader nothing they can use, and a vague age
     reads as fact, so the page shows no age at all rather than a loose one.
+    None too past `LIVING_CUTOFF_YEARS` (110): no one was 186 at a record.
     A year-only birth and a year-only event give two ages ("5 or 6"), which is
     honest: the records do not say which side of the birthday it fell."""
     if not birth_edtf or not event_edtf:
@@ -31505,6 +31506,10 @@ def age_between(birth_edtf: str | None, event_edtf: str | None) -> tuple[int, in
     # have come before she was born, and "She was under a year old" would
     # state as fact what the records leave open.
     if hi < 0 or hi - lo > 1:
+        return None
+    # Past a plain human span the record was written long after the life
+    # (a family typescript, a proof argument of 2026), never "aged 186".
+    if hi > LIVING_CUTOFF_YEARS:
         return None
     return (max(lo, 0), hi)
 
@@ -31932,6 +31937,10 @@ def repeats_family_event(conn: sqlite3.Connection, row, events: list[dict],
     return False
 
 
+# The kinds of event held for someone after their life: no age at their own.
+AFTER_LIFE_EVENT_KINDS = frozenset({'funeral', 'memorial'})
+
+
 def own_line_age_text(conn: sqlite3.Connection, pid: str, row,
                       own_birth: dict | None, own_death: dict | None,
                       cache: dict | None = None) -> str:
@@ -31940,13 +31949,14 @@ def own_line_age_text(conn: sqlite3.Connection, pid: str, row,
     `row` needs id, type, date_edtf and date_min. Empty on their own birth,
     with no recorded birth, when the dates are too loose to say within a year
     (`age_between`), on a record that is not their own birth, death or
-    marriage (the informant on her grandfather's death is not 82), and on a
-    record dated after their death (a will proved years later is not something
-    they did at 60). Shared by the site and `fha views timeline`."""
+    marriage (the informant on her grandfather's death is not 82), on their
+    own burial, and on a record dated after their death (a will proved years
+    later is not something they did at 60). Shared by the site and `fha views
+    timeline`."""
     if own_birth is None or not row['date_edtf']:
         return ''
-    if row['type'] == 'birth' and claim_is_own_vital(conn, pid, row['id'], 'birth', cache):
-        return ''
+    if row['type'] in ('birth', 'burial') and claim_is_own_vital(conn, pid, row['id'], row['type'], cache):
+        return ''          # no age at their own birth, nor at their own burial
     if row['type'] in VITAL_SUBJECT_ROLES and not claim_is_own_vital(
             conn, pid, row['id'], row['type'], cache):
         return ''

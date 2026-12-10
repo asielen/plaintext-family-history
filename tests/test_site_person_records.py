@@ -43,6 +43,7 @@ site = base.site
 THOMAS = base.THOMAS
 REGISTER, CENSUS, OBIT = 's-aaaaaaaaaa', 's-cccccccccc', 's-eeeeeeeeee'
 SCAN = 'documents/vital-record/birth_s-aaaaaaaaaa.jpg'
+THOMAS_EXAMPLE = 'p-de957bcda1'   # in example-archive
 
 
 class _Records(base._Base):
@@ -204,6 +205,38 @@ class AuditFixTests(_Records):
         self.assertIn('<small>age about 40</small>', self.row_of(OBIT))
         self.assertNotIn('age', re.sub(r'<template.*?</template>', '', self.row_of(REGISTER), flags=re.S)
                          .split('rrow-date', 1)[1].split('</span>', 1)[0])
+
+    def test_no_age_past_his_life_with_no_death_known(self):
+        # Born about 1840 and no death on record: a family typescript copied
+        # out in 1940 and a proof argument written in 2026 look back on his
+        # life (not "age about 100", "age about 186"), and his burial record
+        # and the probate of his estate come after it. The 1880 census, and
+        # a portrait of 1895 with no fact dated then, still give his age.
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.source(CENSUS, '1850 census', source_type='census', date='1850')
+        self.dated('c-bbbbbbbbbb', CENSUS, 'birth', '1840~', '1839-01-01', '1841-12-31')
+        self.source(OBIT, '1880 census', source_type='census', date='1880')
+        self.dated('c-ffffffffff', OBIT, 'residence', '1880', '1880-01-01', '1880-12-31')
+        later = (('s-pppppppppa', 'Hartley family typescript', None, '1940~', 'residence', '1870'),
+                 ('s-pppppppppb', 'Who was Thomas Hartley', 'proof-argument', '2026-07-03', 'birth', '1840~'),
+                 ('s-pppppppppc', 'Fairview burial register', 'vital-record', '1890', 'burial', '1890'),
+                 ('s-pppppppppd', 'Estate of Thomas Hartley', 'probate', '1885', 'residence', '1880'))
+        self.source('s-pppppppppe', 'Studio portrait of Thomas', source_type='photo', date='1895~')
+        self.dated('c-pppppppppe', 's-pppppppppe', 'note', None, None, None)
+        for sid, title, kind, date, ctype, when in later:
+            self.source(sid, title, **({'source_type': kind} if kind else {}), date=date)
+            if kind is None:          # a later copy
+                self.conn.execute("UPDATE sources SET source_class = 'derivative' WHERE id = ?", (sid,))
+            lo, hi = site.edtf_bounds(when)
+            self.dated('c' + sid[1:], sid, ctype, when, lo, hi)
+        self.build()
+        self.assertIn('<small>age about 40</small>', self.row_of(OBIT))
+        self.assertIn('<small>age about 55</small>', self.row_of('s-pppppppppe'))
+        for sid, *_ in later:
+            with self.subTest(sid):
+                row = re.sub(r'<template.*?</template>', '', self.row_of(sid), flags=re.S)
+                self.assertNotRegex(row, r'age (about )?\d')
 
     def test_an_undated_record_says_no_date(self):
         self.seed()
@@ -410,14 +443,17 @@ class RecordsInChromeTests(_Records):
         self.assertTrue(out['panelHidden'])
 
 
-# The shapes a family's photos come in: (file, width, height, face centres).
+# The shapes a family's photos come in: (file, width, height, faces as
+# (x, y) centres, 5% wide, or (x, y, width)).
 SHAPES = [('portrait.jpg', 600, 900, []), ('square.jpg', 600, 600, []),
           ('group.jpg', 1600, 900, []),
           ('panorama.jpg', 2400, 600, [(0.7, 0.5)]), ('strip.jpg', 300, 1500, []),
           # One face at the left, two together at the right.
           ('crowd.jpg', 2400, 600, [(0.08, 0.5), (0.86, 0.5), (0.94, 0.5)]),
-          # A face at each end, too far apart to show both.
-          ('ends.jpg', 2400, 600, [(0.05, 0.5), (0.95, 0.5)])]
+          # Two faces whose centres are 44% apart, inside the 4/9 the crop
+          # shows, but whose edges, 6% wide each, are 50% apart: both cannot
+          # show whole.
+          ('ends.jpg', 2400, 600, [(0.10, 0.5, 0.06), (0.54, 0.5, 0.06)])]
 
 
 @unittest.skipUnless(base.site._PIL_AVAILABLE, 'Pillow not installed')
@@ -459,7 +495,8 @@ class StripShapeTests(unittest.TestCase):
             for face in faces:
                 conn.execute('INSERT INTO photo_face_regions(path, name, region_type, area_json) '
                              'VALUES (?,?,?,?)', (path, '', 'Face', json.dumps(
-                                 {'X': face[0], 'Y': face[1], 'W': 0.05, 'H': 0.2, 'Unit': 'normalized'})))
+                                 {'X': face[0], 'Y': face[1], 'W': (face[2] if len(face) > 2 else 0.05), 'H': 0.2,
+                                  'Unit': 'normalized'})))
         # A file that is not a picture at all.
         (root / 'photos' / 'broken.jpg').write_bytes(b'not a picture at all')
         conn.execute('INSERT INTO photos(path, group_id, is_primary, variant_role, caption, edtf) '
@@ -523,7 +560,9 @@ class StripShapeTests(unittest.TestCase):
         # Not the empty middle between them: the two faces together at the
         # right (centre 90%: past the last place the crop can sit, so 100%).
         self.assertIn('object-position: 100% 50%"', self.tile('Crowd'))
-        # A face at each end and no two that fit: the first face (5%: before
+        # Two faces that fit by their centres but not by their edges: never
+        # both cut in half at the window's edges (centring on the pair gives
+        # 18%, showing 9.8% to 54.2%), but the first face whole (10%: before
         # the first place the crop can sit, so 0%).
         self.assertIn('object-position: 0% 50%"', self.tile('Ends'))
 
@@ -535,6 +574,13 @@ class StripShapeTests(unittest.TestCase):
         tile = re.search(r'<a class="pcard is-strip[^"]*"[^>]*title="Broken".*?</a>', self.linked_strip, re.S).group(0)
         self.assertIn('<span class="pcard-pic is-charm"><img class="pcard-charm" src="../assets/symbols/page-photo.svg"', tile)
         self.assertNotIn('broken.jpg"', tile)
+        # Its pop-up shows the same stand-in, never a picture that was not
+        # made.
+        import html as html_mod
+        import json
+        item = json.loads(html_mod.unescape(re.search(r'data-popup="([^"]*)"', tile).group(1)))
+        self.assertTrue(item['w'].endswith('/assets/symbols/page-photo.svg'), item)
+        self.assertNotIn('v', item)
 
     def test_a_long_strip_is_clamped_and_cropped_in_the_middle(self):
         tile = self.tile('Strip')
@@ -545,3 +591,26 @@ class StripShapeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ExampleThomasTests(unittest.TestCase):
+    """Thomas Hartley's page in the example archive, the one a relative
+    opens first (delta audit of 42879636)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from example_site import example_site
+        cls.page = (example_site(site)[0] / 'persons' / f'{THOMAS_EXAMPLE}.html').read_text(encoding='utf-8')
+
+    def test_his_wedding_line_shows_its_record(self):
+        line = re.search(r'<li[^>]*class="[^"]*tl-event[^"]*".*?</li>', self.page, re.S).group(0)
+        self.assertIn('Married', line)
+        self.assertIn('class="tl-thumb', line)
+
+    def test_no_age_past_his_life(self):
+        records = self.page[self.page.index('<h2 id="records">'):]
+        ages = [int(a) for a in re.findall(r'<small>age (?:about )?(\d+)', records)]
+        self.assertTrue(ages)
+        self.assertLess(max(ages), 60)
+        # His studio portrait of about 1895 is of his own day.
+        self.assertIn('<small>age about 55</small>', records)

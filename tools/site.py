@@ -497,6 +497,8 @@ from _lib import (
     claim_is_own_vital,
     VITAL_SUBJECT_ROLES,
     age_between,
+    AFTER_LIFE_EVENT_KINDS,
+    LIVING_CUTOFF_YEARS,
     parse_frontmatter_strict,
     age_phrase,
     family_life_events,
@@ -7180,6 +7182,39 @@ _STRIP_RATIO_MIN = 2 / 3
 _STRIP_RATIO_MAX = 16 / 9
 
 
+def _crop_focus(ratio: float, drawn: float, faces) -> str:
+    """Where a picture of shape `ratio` (width over height) drawn in a box
+    of shape `drawn` sits, as a CSS object-position, so its marked faces
+    show; '' to keep the browser's centre (no crop, or no faces). `faces`
+    is the faces' boxes, [(x, y, w, h)] with x and y their middles, as
+    fractions of the upright picture (`_face_boxes`), or one (x, y) point.
+    When all the faces fit in what shows, their middle is centred; when
+    they do not (two people at either end of a panorama), the most faces
+    that fit together are, or else the first face, never the empty space
+    between them. The gallery tiles, the Photos page's covers and the
+    person page's photo strip all crop this way."""
+    if not faces or abs(drawn - ratio) < 1e-6:
+        return ''
+    across = ratio > drawn          # wider than the box: slide across
+    seen = drawn / ratio if across else ratio / drawn
+    axis = 0 if across else 1
+    if isinstance(faces[0], (int, float)):
+        target = float(faces[axis])
+    else:
+        spans = [(f[axis] - f[axis + 2] / 2, f[axis] + f[axis + 2] / 2) for f in faces]
+        best = None
+        for lo, _hi in sorted(spans):
+            inside = [(a, b) for a, b in spans if a >= lo - 1e-9 and b <= lo + seen + 1e-9]
+            if inside and (best is None or len(inside) > len(best)):
+                best = inside
+        if best:
+            target = (min(a for a, _b in best) + max(b for _a, b in best)) / 2
+        else:
+            target = (spans[0][0] + spans[0][1]) / 2
+    at = min(max((target - seen / 2) / (1 - seen), 0), 1)
+    return f'{round(at * 100)}% 50%' if across else f'50% {round(at * 100)}%'
+
+
 def _href_id(href: str) -> str:
     """The record id a site link names: 'persons/p-abc.html' -> 'p-abc'."""
     return posixpath.basename(str(href)).rsplit('.', 1)[0]
@@ -7645,13 +7680,17 @@ def _edtf_middle(lo: str, hi: str) -> str:
 
 
 _APPROXIMATE_SPAN_DAYS = 3 * 366
+# Records that only look back on a life, written after it: a Records row
+# gives no age on their date.
+_LOOKS_BACK_SOURCE_TYPES = frozenset({'probate', 'proof-argument'})
 
 
 def _records_age(birth: str, date: str) -> str:
     """The person's age on a record's date, for a Records row: "age 31",
     "age 7 or 8" from exact dates (`age_between`); "age about 10" when
     either date is approximate ("about 1840") and neither spans more than
-    three years, counted between the two dates' middles; else nothing."""
+    three years, counted between the two dates' middles; else nothing,
+    and nothing past `LIVING_CUTOFF_YEARS` (110)."""
     if not birth or not date:
         return ''
     if not any(ch in birth + date for ch in '~?%'):
@@ -7669,7 +7708,7 @@ def _records_age(birth: str, date: str) -> str:
     if any(span.days > _APPROXIMATE_SPAN_DAYS for span in spans):
         return ''
     years = e.year - b.year - ((e.month, e.day) < (b.month, b.day))
-    return f'age about {years}' if years > 0 else ''
+    return f'age about {years}' if 0 < years <= LIVING_CUTOFF_YEARS else ''
 
 # How a claim compares with the conclusion on the person's page, as the
 # claims table marks it: the mark, and the words a screen reader and the
@@ -8878,6 +8917,7 @@ class _SiteBuilder:
         # The family graph the timeline's family rows read (`_family_events`).
         self._family_kin = None
         self._close_family_memo: dict[str, dict] = {}   # `_close_family`, per person
+        self._life_window_memo: dict[str, tuple | None] = {}   # `_life_window`, per person
         self._family_tie_memo: dict[str, set[str]] = {}
         self._recorded_names_memo: dict[str, list[str]] = {}
         self._edge_ok_memo: dict[tuple, bool] = {}       # `_family_filters`' tie test
@@ -16074,11 +16114,22 @@ class _SiteBuilder:
         even when their father's record is still marked unknown. The linked
         preview and the workbench show everything, parked claims flagged."""
         person_ok, claim_ok, edge_ok = self._family_filters()
-        return family_life_events(
+        out = family_life_events(
             self.conn, pid, include_parked=self.linked, person_ok=person_ok,
             claim_ok=claim_ok, edge_ok=edge_ok, cache=self._vital_subjects,
             kin=self._family_kin, obtained=self._source_obtained,
             family=self._close_family(pid))
+        self._life_window_memo[pid] = out['window']
+        return out
+
+    def _life_window(self, pid: str) -> tuple | None:
+        """The person's recorded life as (first day, last day), the span
+        their timeline's family rows keep to (`_lib.family_life_events`):
+        their birth to their death or burial, else their earliest to their
+        latest dated record. None with no dated record."""
+        if pid not in self._life_window_memo:
+            self._family_events(pid)
+        return self._life_window_memo[pid]
 
     def _close_family(self, pid: str) -> dict:
         """`_lib.close_family` for one person under this build's privacy
@@ -16169,9 +16220,9 @@ class _SiteBuilder:
                       own_death: dict | None) -> str:
         """"aged 21 or 22" for one of the person's own timeline lines, or ''.
 
-        None on their own birth, with no recorded birth, when the dates are
-        too loose to say within a year (`_lib.age_between`), and on a record
-        dated after their death (a will proved years later is not something
+        None on their own birth and burial, with no recorded birth, when the
+        dates are too loose to say within a year or past 110 years
+        (`_lib.age_between`), and on a record dated after their death (a will proved years later is not something
         they did at 60)."""
         return own_line_age_text(self.conn, pid, r, own_birth, own_death,
                                  self._vital_subjects)
@@ -16302,13 +16353,15 @@ class _SiteBuilder:
             if sid and sid in self.source_meta and sid not in cited:
                 cited.append(sid)
         # Numbers side by side read "3,6", as in Key facts.
-        cites = '<sup class="fn-sep">,</sup>'.join(
-            c for c in (self._source_link(sid, page_dir) for sid in cited) if c)
+        links = [(sid, self._source_link(sid, page_dir)) for sid in cited]
+        cites = '<sup class="fn-sep">,</sup>'.join(c for _sid, c in links if c)
         lows = [self.conn.execute('SELECT confidence FROM claims WHERE id = ?',
                                   (cid,)).fetchone() for cid in view.claims]
         all_low = bool(lows) and all(r is not None and r['confidence'] == 'low' for r in lows)
         age = ''
-        if ev['date_edtf']:
+        # None at their own funeral or memorial, death recorded or not.
+        if ev['date_edtf'] and not (ev['role'] == 'event' and str(view.kind or '').strip().lower()
+                                    in AFTER_LIFE_EVENT_KINDS):
             age = own_line_age_text(
                 self.conn, pid, {'id': '', 'type': 'event', 'date_edtf': ev['date_edtf'],
                                  'date_min': ev['date_min']},
@@ -16318,6 +16371,8 @@ class _SiteBuilder:
             'kind': 'event', 'date': self._date_html(ev['date_edtf']), 'type': ev['role'],
             'place_key': self._strip_key(None, view.place) if view.place else None,
             'sentence': self._markup(sentence), 'source_html': self._markup(cites),
+            # Its records, for the line's record picture (`_timeline_record_thumb`).
+            'cites': [(sid, c) for sid, c in links if c],
             'status': 'accepted', 'confidence': 'low' if all_low else '',
             'unconfirmed': False, 'parked': '', 'age_text': age,
             'mark': self._symbol_href(mark, page_dir) if mark else None,
@@ -16374,6 +16429,8 @@ class _SiteBuilder:
             death_hi = edtf_bounds(death)[1] if death else ''
         except (ValueError, TypeError):
             death_hi = ''
+        window = self._life_window(pid)
+        life_end = window[1] if window else ''
         rows: list[dict] = []
         restricted: list[dict] = []
         for s in sources:
@@ -16394,8 +16451,19 @@ class _SiteBuilder:
             # middle, as the reader takes it; its first day breaks a tie.
             mid = _edtf_middle(lo, hi) if lo else ''
             year = mid[:4] if mid[:4].isdigit() and mid[:4] != '0000' else ''
+            # His age only on a record of his lifetime: none on one dated
+            # after his death, none on one that only looks back on a life (a
+            # probate, a proof argument written in 2026), and, with no death
+            # known, none on a copy or a write-up made after the last thing
+            # his records say he did (a family typescript of 1940). A
+            # firsthand record of its own day (his portrait of 1895, his
+            # mother's obituary that names him) still gives his age.
+            meta = self.source_meta[sid]
+            looks_back = (meta['source_type'] in _LOOKS_BACK_SOURCE_TYPES
+                          or (str(meta['source_class'] or '').strip().lower() in ('derivative', 'authored')
+                              and life_end and lo and lo > life_end))
             age = ''
-            if not (death_hi and lo and lo > death_hi):
+            if not looks_back and not (death_hi and lo and lo > death_hi):
                 age = _records_age(birth, date)
             ctx = self._source_page_ctx.get(sid) or {}
             says = []
@@ -16412,6 +16480,8 @@ class _SiteBuilder:
                 if pid not in (c.get('about') or []):
                     named = named or pid in (c.get('named') or [])
                     continue
+                if c.get('type') == 'burial':
+                    age = ''          # his burial is after his life: no age at it
                 mark = (c.get('marks') or {}).get(pid, '')
                 # The date and place under the words, each only when the
                 # words do not already say it ("born about 1840 in New York").
@@ -18288,10 +18358,18 @@ class _SiteBuilder:
             tiles = tiles[:_STRIP_MAX]
         # `popup_json`: the photo pop-up's item (vendor/fha-popup.js) as a
         # plain string, which the card's attributes escape for the page.
-        return {'tiles': [dict(self._strip_tile_shape(p),
-                               popup_json=json.dumps(p['popup'], ensure_ascii=False) if p.get('popup') else '')
-                          for p in tiles],
-                'more': more, 'gallery': gallery}
+        out = []
+        for p in tiles:
+            tile = self._strip_tile_shape(p)
+            popup = p.get('popup')
+            if popup and tile.get('standin'):
+                # A photo the build cannot read: its pop-up shows the same
+                # drawn stand-in as its tile, never a picture that was not made.
+                popup = {k: v for k, v in popup.items() if k != 'v'}
+                popup['w'] = self._symbol_href('page-photo', page_dir) or ''
+            tile['popup_json'] = json.dumps(popup, ensure_ascii=False) if popup else ''
+            out.append(tile)
+        return {'tiles': out, 'more': more, 'gallery': gallery}
 
     def _strip_tile_shape(self, p: dict) -> dict:
         """A person strip's tile in its picture's own shape (owner, 9
@@ -18299,8 +18377,8 @@ class _SiteBuilder:
         tall, `_STRIP_ROW_PX`, and as wide as the picture's shape allows
         between `_STRIP_RATIO_MIN` (2:3) and `_STRIP_RATIO_MAX` (16:9), as
         `box` for the <img>'s width and height. Only a picture past those
-        is cropped (`cropped`), and then around the middle of its marked
-        faces when it has any (`focus`, a CSS object-position). A picture
+        is cropped (`cropped`), and then so its marked faces show whole
+        (`focus`, a CSS object-position, `_crop_focus`). A picture
         whose small copy is too short for the row (a panorama's is 320 by
         80) is drawn from its web copy instead."""
         shape = p.get('shape')
@@ -18314,45 +18392,27 @@ class _SiteBuilder:
         drawn = min(max(ratio, _STRIP_RATIO_MIN), _STRIP_RATIO_MAX)
         box = (max(1, round(_STRIP_ROW_PX * drawn)), _STRIP_ROW_PX)
         cropped = abs(drawn - ratio) > 1e-6
-        focus = ''
-        if cropped:
-            # The share of the picture the crop shows along the side it cuts.
-            across = ratio > drawn
-            seen = drawn / ratio if across else ratio / drawn
-            centre = self._face_centre(p.get('path') or '', seen, 0 if across else 1)
-            if centre:
-                # How far along the free space the crop sits so the faces'
-                # centre is in the middle of what shows (0 to 100%).
-                if across:
-                    x = min(max((centre[0] - seen / 2) / (1 - seen), 0), 1)
-                    focus = f'{round(x * 100)}% 50%'
-                else:
-                    y = min(max((centre[1] - seen / 2) / (1 - seen), 0), 1)
-                    focus = f'50% {round(y * 100)}%'
+        focus = _crop_focus(ratio, drawn, self._face_boxes(p.get('path') or '')) if cropped else ''
         out = dict(p, box=box, cropped=cropped, focus=focus)
         # The small copy is at most _THUMB_MAX_PX on its long side.
         if min(shape) * _THUMB_MAX_PX / max(shape) < _STRIP_ROW_PX:
             out['href'] = p['full_href']
         return out
 
-    def _face_centre(self, path: str, seen: float = 1.0, axis: int = 0) -> tuple[float, float] | None:
-        """Where a crop of a photo should centre so the most marked faces
-        show, as fractions of its upright picture (x across, y down), or
-        None without any. `seen` is the share of the picture the crop shows
-        along `axis` (0 across, 1 down). When every face fits in that share,
-        the middle of them all; when they do not, the middle of the largest
-        group that fits, so a panorama with a face at each end never centres
-        on the empty middle; when no two fit together, the first face. Only
-        the regions' places are read, never their names."""
+    def _face_boxes(self, path: str) -> list[tuple[float, float, float, float]]:
+        """The faces marked on a photo, as (x, y, w, h) boxes with x and y
+        their middles, as fractions of its upright picture (x across, y
+        down), in the order they are marked; [] without any. Only the
+        regions' places are read, never their names."""
         if not path or self.photos_conn is None:
-            return None
+            return []
         try:
             regions = self.photos_conn.execute(
                 'SELECT region_type, area_json FROM photo_face_regions WHERE path = ?', (path,)).fetchall()
         except sqlite3.DatabaseError:
-            return None
+            return []
         turn = None
-        centres = []
+        boxes = []
         for r in regions:
             if (r['region_type'] or 'Face').lower() != 'face':
                 continue
@@ -18366,26 +18426,8 @@ class _SiteBuilder:
                 continue
             if turn is None:
                 turn = self._displayed_orientation(path) or 1
-            x, y, _w, _h = _upright_area(box, turn)
-            centres.append((x, y))
-        if not centres:
-            return None
-        # The largest run of faces, in order along the cut side, that fits
-        # in what the crop shows; the earliest run wins a tie.
-        ordered = sorted(range(len(centres)), key=lambda i: (centres[i][axis], i))
-        best = []
-        for start in range(len(ordered)):
-            run = [i for i in ordered[start:]
-                   if centres[i][axis] - centres[ordered[start]][axis] <= seen]
-            if len(run) > len(best):
-                best = run
-        if len(best) == 1:
-            best = [0]       # no two fit together: the first face marked
-        group = [centres[i] for i in best]
-        lo, hi = min(c[axis] for c in group), max(c[axis] for c in group)
-        other = sum(c[1 - axis] for c in group) / len(group)
-        middle = (lo + hi) / 2
-        return (middle, other) if axis == 0 else (other, middle)
+            boxes.append(tuple(_upright_area(box, turn)))
+        return boxes
 
     def _place_gallery_rows(self, lid: str, scope=None, claim_rows=None) -> list:
         """The catalog rows of a place's photos: the pictures of the photo
