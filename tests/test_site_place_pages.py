@@ -19,6 +19,7 @@ written. Expected answers come from the rules (the plan, SPEC, TOOLING),
 not from the code's output.
 """
 
+import atexit
 import contextlib
 import importlib.util
 import io
@@ -102,7 +103,11 @@ def _shared_site() -> Path:
     made once for the whole module."""
     global _TMP
     if _TMP is None:
+        # Cleaned at exit, not in tearDownModule: with --dist loadscope a
+        # worker may finish this module between two of its classes and come
+        # back, so the build has to outlive the module's teardown.
         _TMP = tempfile.TemporaryDirectory()
+        atexit.register(_TMP.cleanup)
         tmp = Path(_TMP.name)
         root = tmp / 'archive'
         shutil.copytree(ROOT / 'example-archive', root,
@@ -110,11 +115,6 @@ def _shared_site() -> Path:
         _set_up(root)
         _build(root, tmp / 'site')
     return Path(_TMP.name) / 'site'
-
-
-def tearDownModule():
-    if _TMP is not None:
-        _TMP.cleanup()
 
 
 class _Shared(unittest.TestCase):

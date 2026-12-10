@@ -2270,7 +2270,7 @@ a.ctl:hover { border-color: var(--ink); }
 
 /* The family map's person picker: a face beside each name it offers. */
 .map-journey-picker { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-3) 0; }
-.map-journey-picker label { font-weight: 700; font-size: var(--text-sm); }
+.map-journey-label { font-weight: 700; font-size: var(--text-sm); }
 .map-journey-picker .ctl-picker { width: 18rem; }
 .combo-option:has(.combo-face) { display: flex; align-items: center; gap: var(--space-2); }
 .combo-face { flex: none; width: 1.75rem; height: 1.75rem; border-radius: 50%; object-fit: cover; background: var(--surface-sunken); }

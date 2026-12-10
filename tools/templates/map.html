@@ -24,8 +24,11 @@
   {#- The person picker: type a name, choose from the list with faces. The
       script shows it; without script the moves are written out below. #}
   <div class="map-journey-picker" hidden>
-    <label for="fha-map-journey">Follow one person's moves</label>
-    <span class="ctl ctl-picker">{{ icon('person') }}<input id="fha-map-journey" type="search" autocomplete="off" spellcheck="false" placeholder="Type a name"></span>
+    {#- The words show beside the box; the box keeps its own label, as the
+        filter bar's pickers do, so its icon has a word beside it and a
+        screen reader hears the words once. -#}
+    <span class="map-journey-label" aria-hidden="true">Follow one person's moves</span>
+    <span class="ctl ctl-picker">{{ icon('person') }}<label class="visually-hidden" for="fha-map-journey">Follow one person's moves</label><input id="fha-map-journey" type="search" autocomplete="off" spellcheck="false" placeholder="Type a name"></span>
   </div>
   {%- endif %}
   <div class="map-layout">
