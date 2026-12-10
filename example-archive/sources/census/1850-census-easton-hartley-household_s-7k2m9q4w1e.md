@@ -13,9 +13,13 @@ people:
   - "[[p-d00c678c1a|Chastina Augusta Reed]]"
   - "[[p-de957bcda1|Thomas Edward Hartley]]"
 files:
-  - file: documents/census/1850-census-easton-hartley-household_s-7k2m9q4w1e.txt
+  - file: documents/census/1850-census-easton-hartley-household_s-7k2m9q4w1e/1850-census-easton-hartley-household_s-7k2m9q4w1e.txt
+    role: transcript
     is_primary: true
     original_filename: 1850-census-easton-hartley.txt
+  - file: documents/census/1850-census-easton-hartley-household_s-7k2m9q4w1e/1850-census-easton-hartley-household_s-7k2m9q4w1e.jpg
+    role: front
+    original_filename: 1850-census-easton-hartley.jpg
 ai_passes:
   - date: '2026-07-02'
     by: claude-sonnet-4-6

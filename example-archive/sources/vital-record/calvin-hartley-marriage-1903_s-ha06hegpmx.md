@@ -15,9 +15,13 @@ people:
 places:
   - "[[l-7c1a9f4e22|Fairview]]"
 files:
-  - file: documents/vital-record/calvin-hartley-marriage-1903_s-ha06hegpmx.txt
+  - file: documents/vital-record/calvin-hartley-marriage-1903_s-ha06hegpmx/calvin-hartley-marriage-1903_s-ha06hegpmx.txt
+    role: transcript
     is_primary: true
     original_filename: calvin-louisa-marriage-1903.txt
+  - file: documents/vital-record/calvin-hartley-marriage-1903_s-ha06hegpmx/calvin-hartley-marriage-1903_s-ha06hegpmx.jpg
+    role: front
+    original_filename: calvin-louisa-marriage-1903.jpg
 created: 2026-07-17
 ---
 
