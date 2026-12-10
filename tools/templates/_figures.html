@@ -35,9 +35,14 @@
     <a href="{{ pin.href }}" aria-label="{{ pin.name }}, {{ pin.count_text }} {{ one if pin.count == 1 else many }}">
       {%- if pin.tap > pin.r %}<circle class="h" cx="{{ pin.x }}" cy="{{ pin.y }}" r="{{ pin.tap }}"/>{% endif %}
       <circle class="dm-dot" cx="{{ pin.x }}" cy="{{ pin.y }}" r="{{ pin.r }}"/>
-      {%- if pin.label %}<text x="{{ pin.label.x }}" y="{{ pin.label.y }}"{% if pin.label.anchor != 'start' %} text-anchor="{{ pin.label.anchor }}"{% endif %}>{{ pin.label.text }} <tspan>{{ pin.count_text }}</tspan></text>
-      {%- else %}<title>{{ pin.name }}, {{ pin.count_text }} {{ one if pin.count == 1 else many }}</title>{% endif %}
+      {%- if not pin.label %}<title>{{ pin.name }}, {{ pin.count_text }} {{ one if pin.count == 1 else many }}</title>{% endif %}
     </a>
+    {%- endfor %}
+    {#- The names after all the pins, so no pin is ever drawn over a letter.
+        Each is a link too, kept out of the tab order and away from a screen
+        reader, which already has the pin's name. #}
+    {%- for pin in v.pins if pin.label %}
+    <a href="{{ pin.href }}" tabindex="-1" aria-hidden="true"><text x="{{ pin.label.x }}" y="{{ pin.label.y }}"{% if pin.label.anchor != 'start' %} text-anchor="{{ pin.label.anchor }}"{% endif %}>{{ pin.label.text }} <tspan>{{ pin.count_text }}</tspan></text></a>
     {%- endfor %}
   </svg>
   {%- endfor %}

@@ -1214,27 +1214,28 @@ def _drawn_map(places: list[dict], max_pins: int = _DM_MAX_PINS, wide: bool = Fa
             grid.append(f'M0 {_dm_num(y)}H{w}')
             k += 1
         # Pins, then labels. Every pin is an obstacle before any label is
-        # placed; the biggest place gets the first choice of side. On a map
-        # across a list page (`wide`), where pins crowd, a label may lie over
-        # a smaller place's pin, so the busiest places are always named.
+        # placed, so no pin ever sits over part of a name ("Fairview" read
+        # "irview" when one did); the biggest place gets the first choice of
+        # side, and a name with no free side is left off. The template also
+        # draws every name after every pin, so a name a little longer than
+        # reckoned still lies on top.
         pins = []
         for p in usable:
             x, y = project(p['lon'], p['lat'])
             n = int(p.get('count') or 0)
             r = v['r_min'] + (v['r_max'] - v['r_min']) * math.sqrt(n / max_count)
             pins.append({'x': x, 'y': y, 'r': r, 'p': p, 'n': n})
-        pin_boxes = [((q['x'] - q['r'] - 1, q['y'] - q['r'] - 1, q['x'] + q['r'] + 1, q['y'] + q['r'] + 1),
-                      q['n']) for q in pins]
+        pin_boxes = [(q['x'] - q['r'] - 1, q['y'] - q['r'] - 1, q['x'] + q['r'] + 1, q['y'] + q['r'] + 1)
+                     for q in pins]
         boxes: list = []                    # the labels placed so far
 
-        def free(b, n=None):
+        def free(b):
             if b[0] < 2 or b[2] > w - 2 or b[1] < 2 or b[3] > h - 2:
                 return False
-            hit = [o for o, on in pin_boxes if not (wide and n is not None and on < n)] + boxes
             return not any(b[0] < o[2] and b[2] > o[0] and b[1] < o[3] and b[3] > o[1]
-                           for o in hit)
+                           for o in pin_boxes + boxes)
 
-        cw = font * 0.56
+        cw = font * 0.62                    # a bold sans letter, with room to spare
         drawn_pins = []
         for q in pins:
             p = q['p']
@@ -1260,7 +1261,7 @@ def _drawn_map(places: list[dict], max_pins: int = _DM_MAX_PINS, wide: bool = Fa
                     else:
                         b = (q['x'] - tw / 2, q['y'] + gap, q['x'] + tw / 2, q['y'] + gap + font * 1.05)
                         tx, ty, anchor = q['x'], q['y'] + gap + font * 0.8, 'middle'
-                    if free(b, q['n']):
+                    if free(b):
                         boxes.append(b)
                         label = {'text': text, 'x': tx, 'y': ty, 'anchor': anchor}
                         break

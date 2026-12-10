@@ -511,16 +511,18 @@ class InTheBrowserTests(_Shared):
 
 
 class DrawnMapLabelTests(unittest.TestCase):
-    """A map across a list page names its busiest places even where pins
-    crowd (finding 5)."""
+    """A map across a list page names its busiest places first even where
+    pins crowd (finding 5), and never under a pin (delta S1, tested in
+    test_site_drawn_map)."""
 
     def test_the_busiest_place_keeps_its_label_in_a_cluster(self):
         # A busy town ringed close by small places, as Kansas reads at a
-        # country's scale.
+        # country's scale, open only to the east: it chooses first, so it
+        # gets that side before any hamlet's name can take it.
         pins = [{'name': 'Fairview', 'href': 'f.html', 'count': 50, 'lat': 39.0, 'lon': -95.0}]
         d = 0.3
-        ring = ((0, d), (0, -d), (d * 0.7, 0), (-d * 0.7, 0),
-                (d * 0.5, d * 0.7), (-d * 0.5, -d * 0.7), (d * 0.5, -d * 0.7), (-d * 0.5, d * 0.7))
+        ring = ((0, -d), (d * 0.7, 0), (-d * 0.7, 0),
+                (-d * 0.5, -d * 0.7), (d * 0.5, -d * 0.7))
         for i, (dy, dx) in enumerate(ring):
             pins.append({'name': f'Hamlet {i}', 'href': f'h{i}.html', 'count': 1,
                          'lat': 39.0 + dy, 'lon': -95.0 + dx})
