@@ -83,7 +83,8 @@ class FamilyGroupTests(_Base):
         self.assertIn('Chastina Reed', page)
         # Calvin's row names his wife and links their own family page.
         self.assertIn('Calvin Hartley', page)
-        self.assertRegex(page, r'<a class="fgs-down" href="p-cccccccccc_p-jjjjjjjjjj.html"><svg[^>]*>.*?</svg>With Harriet Webb')
+        self.assertRegex(page, r'Harriet Webb</a> <a class="fgs-down" href="p-cccccccccc_p-jjjjjjjjjj.html"'
+                               r'[^>]*><svg[^>]*>.*?</svg>Family sheet</a>')
         self.assertIn('Last updated 4 March 2026.', page)
 
     def test_married_shows_the_rings_the_person_pages_show(self):

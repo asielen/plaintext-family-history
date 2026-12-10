@@ -841,7 +841,19 @@
         esc(d.path.path.map(function (h) { return h.label; }).join('\'s ')) + '.</p>' +
         '<p class="note">They are not related by blood or through one marriage. This is the shortest chain of family ties between them.</p>';
     }
-    return out;
+    return countedGreats(out);
+  }
+
+  /* "great-great-great-great-grandson" is hard to count: past
+   * great-great, the page says "4th great-grandson" (the 4 is how many
+   * greats). Great and great-great stay spelled out. Only the page's words
+   * change; kinshipWord keeps fha relate's own. */
+  function countedGreats(text) {
+    return String(text).replace(/((?:great-){3,})/g, function (run) {
+      var n = run.length / 6;
+      var tail = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th';
+      return n + tail + ' great-';
+    });
   }
 
   // ── The tree ──────────────────────────────────────────────────────────────
@@ -1189,7 +1201,7 @@
 
   var api = { WORDS: WORDS, cmp: cmp, buildGraph: buildGraph, ancestors: ancestors, kinshipWord: kinshipWord,
     bloodRoutes: bloodRoutes, bloodAnswer: bloodAnswer, marriageAnswer: marriageAnswer,
-    kinshipAnswer: kinshipAnswer, kinshipPath: kinshipPath, describe: describe, sentencesHtml: sentencesHtml,
+    kinshipAnswer: kinshipAnswer, kinshipPath: kinshipPath, describe: describe, sentencesHtml: sentencesHtml, countedGreats: countedGreats,
     connectionEdges: connectionEdges, newAcc: newAcc, layout: layout, treeSvg: treeSvg, keyLine: keyLine,
     parseState: parseState, hashFor: hashFor, render: render };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

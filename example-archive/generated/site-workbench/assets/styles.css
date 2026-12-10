@@ -1131,6 +1131,38 @@ ul.pcards.pcards-strip.has-caps { --cap-h: 1.5rem; }
 .pcard.is-words:hover { outline: 1px solid var(--ink); }
 .pcard.is-words:hover .pcard-sub { text-decoration: underline; }
 @media print { .pcard.is-strip .pcard-pic::after { display: none; } }
+/* The strip stays one row however wide its pictures are: past the column
+   it scrolls sideways, the "+N more" tile in its own place at the end, so
+   it is never left alone on a second row and never covers a picture. A
+   row that misses the column by a little (three photos on a phone) is
+   drawn lower instead, every picture whole in its own shape: the row's
+   height is the column's width over the pictures' added-up widths per
+   unit of height (--ar-sum, --gaps and --more, written on the strip by
+   `photo_strip`), never above the usual height and never under three
+   quarters of it; a row that would need less keeps its usual height and
+   scrolls. The few pixels of padding keep the keyboard focus ring inside
+   the scrolling box, and a tile taking focus scrolls fully into view. On
+   paper the pictures wrap and the tile, a way to another page, is left
+   off. */
+ul.pcards.pcards-strip { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
+  padding: 4px; margin-inline: -4px; scroll-padding-inline: 4px;
+  container-type: inline-size; --strip-row: var(--strip-h); }
+ul.pcards.pcards-strip > li { flex: none;
+  --strip-fit: calc((100cqw - var(--gaps, 0) * var(--space-2) - var(--more, 0) * 7rem) / var(--ar-sum, 1));
+  --strip-h: min(var(--strip-row), max(var(--strip-fit),
+               clamp(0px, (0.75 * var(--strip-row) - var(--strip-fit)) * 1000, var(--strip-row)))); }
+/* A caption runs to two short lines under its picture, so a narrow
+   portrait still says what it shows; a picture with no caption keeps the
+   room empty and unmarked. */
+ul.pcards.pcards-strip.has-caps { --cap-h: 2.5rem; }
+ul.pcards.pcards-strip .pcard.is-strip .pcard-cap { white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: none;
+  line-height: 1.2rem; font-size: var(--text-xs); padding-top: 0.1rem; box-sizing: border-box;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+@media print {
+  ul.pcards.pcards-strip { flex-wrap: wrap; overflow: visible; }
+  ul.pcards.pcards-strip > li:has(> .pcard.is-words) { display: none; }
+  .event #photos .sect-more { display: none; }
+}
 .pcard-text { display: block; margin-top: var(--space-1); color: var(--ink-soft); font-size: var(--text-sm); }
 /* One of our drawings (a story's stand-in) is shown whole on the soft ground. */
 .pcard-pic.is-drawn { background: var(--surface); }
@@ -2043,7 +2075,14 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .series-list li.series-this { font-weight: 700; }
 .series-date { display: block; color: var(--muted); font-size: var(--text-xs); font-weight: 400;
                font-variant-numeric: tabular-nums; }
-.event-claims { padding-left: 1.2em; }
+/* "What the records say": one plain sentence a record, its date at the
+   left as on a person's timeline, on light rules. */
+.event-claims { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: 52rem; }
+.event-claims li { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); align-items: baseline;
+                   padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
+.event-claims .ec-date { flex: 0 0 13rem; font-variant-numeric: tabular-nums; }
+.event-claims .ec-what { flex: 1 1 18rem; }
+@media (max-width: 40rem) { .event-claims .ec-date { flex-basis: 100%; } }
 
 /* Statuses read as words in the status ink, not tinted pills */
 .status { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; }
@@ -2445,7 +2484,12 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 .family-chart.chart-relate a:focus-visible rect { stroke: var(--link); stroke-width: 2.5; }
 .family-chart.chart-relate a:hover rect { stroke: var(--link); }
 .kin-see-how { font-size: var(--text-sm); white-space: nowrap; }
-@media print { .relate-tools, .relate-link, .kin-see-how { display: none !important; } }
+@media print { .relate-tools, .relate-link, .kin-see-how { display: none !important; }
+  /* A tall tree keeps the title, the answer and the key under it on the one
+     sheet: the drawing leaves them room (the print cap's --chart-head-h),
+     and the how-to line, which is about choosing people, is left off. */
+  .relate-page { --chart-head-h: 1.75in; }
+  .relate-page .index-lede { display: none; } }
 .family-chart .chart-selected rect, .family-chart .chart-selected path,
 .family-chart .chart-node:focus-visible rect, .family-chart .chart-node:focus-visible path { stroke: var(--link); stroke-width: 2.5; }
 .chart-print-head { display: none; border-top: 1px solid var(--ink); padding-top: var(--space-1);
@@ -3069,8 +3113,21 @@ a.ctl:hover { border-color: var(--ink); }
   .chart-tools, .chart-zoom, .chart-selection, .chart-links, .chart-paper-note { display: none !important; }
   .chart-sheet, .chart-sheet.chart-preview { border: 0; padding: 0; margin: 0; aspect-ratio: auto; max-width: none; display: block; }
   .chart-body { overflow: visible; }
+  /* The screen's zoom (an inline width) never reaches the paper: the
+     chart fills the sheet's width or its height, whichever it meets first. */
   .chart-body svg, .chart-tile svg,
-  .chart-sheet.chart-preview .chart-body svg { max-height: var(--chart-h, 6.6in); width: 100%; max-width: 100%; }
+  .chart-sheet.chart-preview .chart-body svg { max-height: calc(var(--chart-h, 6.6in) - var(--chart-head-h, 0in)); width: 100% !important;
+    max-width: 100% !important; min-width: 0 !important; height: auto; }
+  /* The chart and its key share one sheet: the drawing leaves room for the
+     key's three short lines (two for the key itself when it wraps), and
+     the page's "Home" link is left off, as its title is. */
+  .charts-page main { --chart-head-h: 1in; }
+  .charts-page .crumbs { display: none !important; }
+  /* The chart's own lines under it name the archive and the date once; the
+     site's general "Printed from" line would say it a second time, alone
+     on a sheet of its own. */
+  .charts-page .print-only { display: none !important; }
+  .chart-print-head { break-inside: avoid; break-before: avoid; }
   .chart-sheet.chart-preview .chart-body { display: block; overflow: visible; }
   .chart-print-head { display: block; }
   .family-chart { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
@@ -3100,6 +3157,13 @@ ul.prows-cards .prow-name { font-weight: 700; }
 .event-story.has-evidence > .prose { flex: 999 1 26rem; min-width: 0; }
 .event-people-rest > summary { cursor: pointer; padding: var(--space-3) 0; color: var(--link); font-size: var(--text-sm); }
 @media print { .event-people-rest:not([open]) > :not(summary) { display: block; } .event-people-rest > summary { display: none; } }
+/* Printed, the guest list does not start with one lone row at the foot of
+   a sheet: a table keeps at least its first rows together. */
+@media print {
+  table.event-people tr { break-inside: avoid; }
+  table.event-people thead, table.event-people tbody tr:nth-child(-n+3) { break-after: avoid; }
+  #who-was-there > h2 { break-after: avoid; }
+}
 .event-evidence { flex: 1 1 12rem; max-width: 20rem; margin: 0; }
 .event-evidence a { display: block; }
 .event-evidence img { display: block; width: auto; max-width: 100%; height: auto; border: 1px solid var(--rule);
@@ -3117,7 +3181,7 @@ ul.prows-cards .prow-name { font-weight: 700; }
 .story-rail li { display: flex; gap: var(--space-2); align-items: baseline; padding: var(--space-2) 0; border-bottom: 1px solid var(--rule);
                  font-size: var(--text-sm); }
 .story-rail li > .icon { flex: none; width: 1.05em; height: 1.05em; color: var(--muted); align-self: center; }
-.story-panel .rail-head { margin: var(--space-4) 0 var(--space-1); font-size: var(--text-xs); text-transform: uppercase;
+.story-panel .rail-head { margin: var(--space-4) 0 var(--space-1); font-family: var(--font-sans); font-size: var(--text-xs); text-transform: uppercase;
                           letter-spacing: var(--tracking-caps); color: var(--muted); font-weight: 700; display: flex; gap: var(--space-2); align-items: center; }
 .story-panel .rail-head .icon { width: 1.05em; height: 1.05em; }
 .story-panel ul.prows { border-top: 0; }
@@ -3140,6 +3204,24 @@ ul.prows-cards .prow-name { font-weight: 700; }
 .story-nav .next small { justify-content: flex-end; }
 .story-nav b { font-family: var(--font-serif); color: var(--link); }
 @media print { .story-nav, .story-body figure.embed a::after { display: none; } }
+/* A printed story: the words across the sheet's full width, and "In this
+   story" first, as a short block of columns under the byline, never a
+   sheet of its own at the end. Figures keep to a third of a sheet. */
+@media print {
+  .story-layout { display: flex; flex-direction: column; gap: var(--space-3); }
+  .story-body { flex: none; width: 100%; max-width: none; }
+  .story-body p, .story-body li { max-width: none; }
+  .story-panel { order: -1; flex: none; width: 100%; columns: 3 12rem; column-gap: var(--space-5); font-size: var(--text-xs); }
+  .story-panel > h2 { column-span: all; }
+  .story-panel .rail-head { break-after: avoid; margin-top: 0; }
+  .story-panel li { break-inside: avoid; }
+  .story-body figure.embed { break-inside: avoid; }
+  .story-body figure.embed .embed-img { max-height: 3.2in; }
+  /* A story card keeps its picture filling the card's frame on paper; the
+     sheet's general cap on photos would shrink it to a narrow strip. */
+  main .story-pcards .pcard-pic > img { width: 100% !important; height: 100% !important; max-height: none !important; }
+  .story-pcards .pcard-pic { max-height: 2.4in; }
+}
 
 /* A family group sheet: the couple drawn side by side with their parents in
    small boxes above (an arrow opens the parents' own sheet), the double
@@ -3181,8 +3263,16 @@ ul.prows-cards .prow-name { font-weight: 700; }
 .fgs-kid-face .icon { width: 1.1rem; height: 1.1rem; color: var(--muted); }
 .fgs-life { display: inline-flex; align-items: center; gap: var(--space-1); margin-right: var(--space-3); white-space: nowrap; }
 .fgs-life .icon { width: 1.1rem; height: 1.1rem; }
-a.fgs-down { display: flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+/* "Married": each husband or wife once, a line each, with "Family sheet"
+   beside the name for the couple's own sheet. The Name column gives the
+   rest of the row its room, so "Married" does not squeeze and wrap. */
+.fgs-spouse { display: block; }
+.fgs-spouse + .fgs-spouse { margin-top: var(--space-1); }
+a.fgs-down { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; margin-left: var(--space-2);
+  font-size: var(--text-sm); }
 a.fgs-down .icon { width: 1em; height: 1em; }
+table.family-children th:nth-child(2) { width: 38%; }
+@media print { a.fgs-down { display: none; } }
 @media screen and (max-width: 40rem) {
   /* On a phone each child is a small card, not a row of cramped columns. */
   .family-children, .family-children tbody, .family-children tr, .family-children td { display: block; width: auto; }
@@ -3192,7 +3282,7 @@ a.fgs-down .icon { width: 1em; height: 1em; }
   .family-children td:empty { display: none; }
   .family-children td.date-cell { padding-left: 2.75rem; }
   .family-children td:nth-child(4)::before { content: "Married "; color: var(--muted); }
-  .family-children td:nth-child(4), .family-children td:nth-child(5) { padding-left: 2.75rem; }
+  .family-children td:nth-child(4) { padding-left: 2.75rem; }
 }
 .fgs-held { color: var(--muted); font-size: var(--text-sm); margin: var(--space-2) 0 0; }
 @media print { .sheet-tools, .fgs-up { display: none !important; } .fgs { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); } }
@@ -3445,4 +3535,10 @@ table.event-people .ep-who { width: 32%; }
 table.event-people .ep-part { width: 17%; }
 table.event-people .ep-age { width: 17%; }
 .event-people-rest table.event-people { border-top: 0; }
+/* With no Relationship column the name takes the room it leaves; the odd
+   guest who is kin says so under their name. */
+table.event-people.no-kin .ep-who { width: 50%; }
+table.event-people.no-kin .ep-part { width: 25%; }
+table.event-people.no-kin .ep-age { width: 25%; }
+.ep-kin-line { display: block; color: var(--muted); font-size: var(--text-sm); }
 .record-top .drawn-map { max-width: 20rem; }
