@@ -48,9 +48,8 @@
     {{ parts.list_group(c.group, cards | selectattr('group', 'equalto', c.group) | list | length) }}
     {%- endif %}
     <li data-f-kind="{{ c.kind }}" data-group="{{ c.group }}" data-group-order="{{ c.group_order }}" data-s-order="{{ loop.index }}" data-s-photos="{{ c.count }}" data-s-az="{{ c.az }}" data-text="{{ c.title }} {{ c.word }}">
-      {{- parts.card(c.href, c.title, c.line or none, pictures=c.cover, charm=c.charm,
-                     badges=[{'label': c.word, 'icon': {'album': 'photo', 'person': 'person', 'place': 'place', 'event': 'event'}[c.kind]}],
-                     spoken=c.word) -}}
+      {%- set kind_line %}<span class="pcard-kind">{{ c.word }} · </span>{{ c.line }}{% endset %}
+      {{- parts.card(c.href, c.title, kind_line, pictures=c.cover, charm=c.charm) -}}
     </li>
     {%- endfor %}
   </ul>
