@@ -350,7 +350,7 @@ class CrumbTests(_Built):
         missing = []
         for page in sorted(self.out.rglob('*.html')):
             rel = page.relative_to(self.out).as_posix()
-            if rel == 'index.html':
+            if rel in ('index.html', '404.html'):
                 continue
             text = page.read_text(encoding='utf-8')
             if '<main' in text and 'class="crumbs"' not in text:

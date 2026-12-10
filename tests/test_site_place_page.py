@@ -257,6 +257,8 @@ class TieYearTests(unittest.TestCase):
     def test_a_stay_is_one_span_and_events_keep_their_dates(self):
         self.assertEqual(site._place_tie_when('lived', [(1880, 1880), (1885, 1885)]),
                          '1880–1885')
+        # Records further apart than the chart joins are two dates, not a stay.
+        self.assertEqual(site._place_tie_when('lived', [(1822, 1822), (1883, 1883)]), '1822, 1883')
         self.assertEqual(site._place_tie_when('married', [(1903, 1903), (1898, 1898)]),
                          '1898, 1903')
         self.assertEqual(site._place_tie_when('buried', [(None, None)]), '')

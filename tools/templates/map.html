@@ -13,7 +13,7 @@
     script, or a printer, gets. #}
 <article class="family-map">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Family map</h1>
-  <p class="note">A pin marks each place where the family's records put someone, at the position recorded for that place. Click a pin to see who.{% if map.has_journeys %} The lines follow each person's moves through their life, from one record's place to the next in date order.{% endif %}</p>
+  <p class="note">A pin marks each place where the family's records put someone, at the position recorded for that place.<span class="screen-only"> Click a pin to see who.</span>{% if map.has_journeys %} The lines follow each person's moves through their life, from one record's place to the next in date order.{% endif %}</p>
   <div class="view-row">
     {{ parts.view_switch('Places as a list or on the family map', [
          {'value': 'list', 'href': 'places.html', 'label': 'List', 'icon': 'list'},

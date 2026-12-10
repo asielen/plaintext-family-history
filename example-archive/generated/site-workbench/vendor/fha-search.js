@@ -318,7 +318,7 @@
 
   /* The short grey words after a match, so two people of one name can be
    * told apart: a person's years and how they are related (or where they
-   * were born), a place's larger place, a record's or an event's year when
+   * were born), a place's larger places, a record's kind and date, an event's year when
    * its title does not already say it. */
   function detailOf(entry, kind) {
     var parts = [];
@@ -330,6 +330,10 @@
       if (entry.within) parts.push(entry.within);
     } else if (kind === 'organizations') {
       if (entry.line) parts.push(entry.line);
+    } else if (kind === 'sources') {
+      // What kind of record, and when, so two of one title are told apart.
+      if (entry.type) parts.push(entry.type);
+      if (entry.dt || entry.year) parts.push(entry.dt || entry.year);
     } else if (entry.year && String(entry.title).indexOf(entry.year) < 0) {
       parts.push(entry.year);
     }

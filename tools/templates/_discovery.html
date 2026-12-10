@@ -2,7 +2,9 @@
     page's foot: the day, the headline, the sentences, the picture of the
     record that proves it (its scan, else its tag) and the links behind it.
     `d` is a dict `_discovery_cards` in site.py makes. -#}
-{%- macro discovery_card(d, small=false) -%}
+{#- `level` is the heading's level: 3 under a section heading, 2 when the
+    card follows the page's h1 with no heading between. -#}
+{%- macro discovery_card(d, small=false, level=3) -%}
 <li class="disc-card{% if small %} is-small{% endif %}">
   {%- if d.thumb or d.tag %}
   <a class="disc-pic{% if not d.thumb %} is-tag{% endif %}" href="{{ d.record }}" tabindex="-1" aria-hidden="true">
@@ -11,7 +13,7 @@
   {%- endif %}
   <div class="disc-body">
     {%- if d.date %}<p class="disc-date">{{ d.date }}</p>{% endif %}
-    <h3 class="disc-head">{{ d.headline }}</h3>
+    <h{{ level }} class="disc-head">{{ d.headline }}</h{{ level }}>
     {%- if d.body %}<div class="disc-text">{{ d.body }}</div>{% endif %}
     {%- if d.links %}<p class="disc-links">See: {{ d.links }}</p>{% endif %}
   </div>

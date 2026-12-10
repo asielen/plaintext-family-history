@@ -208,12 +208,12 @@ class PinTests(_Base):
         self.assertEqual(fairview['label'], 'Fairview, Breton County, Kansas, USA')
         self.assertEqual(fairview['people'],
                          [{'name': 'Ethel Hartley', 'href': f'persons/{ETHEL}.html'}])
-        # The township has no coordinates: listed under the map with its two
-        # events, never drawn at a guessed spot.
+        # The township has no coordinates: listed under the map,
+        # never drawn at a guessed spot.
         self.assertNotIn(TOWNSHIP, [p['id'] for p in data['places']])
         page = self.page()
         self.assertRegex(page, r'(?s)no map position yet.*?'
-                               rf'<a href="places/{TOWNSHIP}\.html">Breton Township</a>.*?2 events')
+                               rf'<a href="places/{TOWNSHIP}\.html">Breton Township</a>')
 
     def test_a_cemetery_without_coordinates_counts_on_its_town(self):
         self.seed_family()

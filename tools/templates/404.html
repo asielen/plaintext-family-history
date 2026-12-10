@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Page not found - {{ site_title }}{% endblock %}
+{#- Shown by the host at the address that was not found, however deep, so
+    every link and file comes from the host's root (`build_not_found_page`
+    sets `root_prefix`). -#}
+{% block crumbs %}{% endblock %}
+{% block content %}
+<article class="not-found">
+  <h1>Page not found</h1>
+  <p class="index-lede">That page is not on this site: try the menu above, or search for a name, a place or a record.</p>
+</article>
+{% endblock %}
