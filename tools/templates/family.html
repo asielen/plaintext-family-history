@@ -7,7 +7,8 @@
     their marriage, each one's parents and their children, drawn as a
     family and printing as a family group sheet. Every person here has been
     through the family tree's privacy rule: a living adult child is counted
-    in one grey line ("1 more child is not shown") with no name, year or
+    in one grey line ("1 more child is not shown", or "1 child is not
+    shown" when no child is shown) with no name, year or
     tie, and a living child not known to be an adult leaves no row and no
     count. -#}
 {% macro who(p) -%}
@@ -67,15 +68,20 @@
   </dl>
 
   {%- if f.children %}
+  {#- "Lived" only when some child has a year to put in it: a column empty
+      for every child reads as something gone missing. -#}
+  {%- set lived = f.children | selectattr('born') | list or f.children | selectattr('died') | list %}
   <h2>Children</h2>
   <div class="table-scroll">
   <table class="claims family-children">
-    <thead><tr><th>No.</th><th>Name</th><th class="date-cell">Lived</th><th>Married</th></tr></thead>
+    <thead><tr><th>No.</th><th>Name</th>{% if lived %}<th class="date-cell">Lived</th>{% endif %}<th>Married</th></tr></thead>
     <tbody>
     {%- for c in f.children %}
       <tr><td>{{ loop.index }}</td>
         <td><span class="fgs-kid"><span class="prow-face fgs-kid-face{% if c.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if c.face %}<img src="{{ c.face }}" alt="" width="32" height="32" loading="lazy">{% else %}{{ icon('person') }}{% endif %}</span><span>{% if c.url %}<a href="{{ c.url }}">{{ c.name }}</a>{% else %}{{ c.name }}{% endif %}{% if c.nature %} <span class="note">({{ c.nature }})</span>{% endif %}</span></span></td>
+        {%- if lived %}
         <td class="date-cell">{% if c.born %}<span class="fgs-life">{{ label_mark('Born', symbol) }}<span class="visually-hidden">Born </span>{{ c.born }}</span>{% endif %}{% if c.died %}<span class="fgs-life">{{ label_mark('Died', symbol) }}<span class="visually-hidden">Died </span>{{ c.died }}</span>{% endif %}</td>
+        {%- endif %}
         {#- Each husband or wife named once, their own family sheet beside
             the name: the name opens the person, "Family sheet" the couple. -#}
         <td class="fgs-married">{% for m in c.married %}<span class="fgs-spouse">{{ who(m) }}
@@ -86,7 +92,7 @@
   </div>
   {%- endif %}
   {%- if f.private %}
-  <p class="fgs-held">{{ f.private }} more {{ 'child is' if f.private == 1 else 'children are' }} not shown, because they may still be living.</p>
+  <p class="fgs-held">{{ f.private }} {% if f.children %}more {% endif %}{{ 'child is' if f.private == 1 else 'children are' }} not shown, because they may still be living.</p>
   {%- endif %}
 
   <p class="note family-cite">Cite this page: {{ site_title }}, &ldquo;{{ f.title }}, family group.&rdquo;{% if f.updated %} Last updated {{ f.updated }}.{% endif %}</p>

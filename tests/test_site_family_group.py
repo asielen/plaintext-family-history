@@ -168,6 +168,32 @@ class FamilyGroupTests(_Base):
         for name in ('Living Daughter', 'Living Little Boy', 'Hidden Son'):
             self.assertIn(name, page)
 
+    def test_with_no_child_shown_the_held_line_does_not_say_more(self):
+        # "1 more child is not shown" under no children reads as if one
+        # had been shown.
+        self._couple()
+        self.conn.execute("DELETE FROM relationships WHERE person_id = 'p-cccccccccc' AND rel = 'parent'")
+        self.conn.execute("DELETE FROM relationships WHERE other_id = 'p-cccccccccc' AND rel = 'child'")
+        self._run(linked=False)
+        page = self._read(PAGE)
+        self.assertNotIn('Calvin', page)
+        self.assertIn('<p class="fgs-held">1 child is not shown, because they may still be living.</p>', page)
+
+    def test_the_lived_column_shows_only_when_a_child_has_a_year(self):
+        # Calvin has no dates: a "Lived" column empty for every child reads
+        # as something gone missing, so it is left off.
+        self._couple()
+        self._run(linked=False)
+        page = self._read(PAGE)
+        self.assertNotIn('>Lived</th>', page)
+        self.assertNotIn('class="date-cell"', page)
+        self.assertIn('<td class="fgs-married">', page)
+        self._born('p-cccccccccc', '1872')
+        self._run(linked=False)
+        page = self._read(PAGE)
+        self.assertIn('>Lived</th>', page)
+        self.assertRegex(page, r'<td class="date-cell">.*1872')
+
     def test_a_marriage_to_a_living_person_has_no_page_and_no_link(self):
         self._seed_person('p-aaaaaaaaaa', 'Arthur Bell', surname='Bell')
         self._seed_person('p-bbbbbbbbbb', 'Living Wife', surname='Bell', sex='F', living='true')
@@ -345,6 +371,28 @@ class FamilyGroupTests(_Base):
         self._spouses('p-gggggggggg', 'p-hhhhhhhhhh', '1838-01-01')
         self._run(linked=False)
         self.assertRegex(self._read(PAGE), r"<a class=\"ib fgs-up\" href=\"p-gggggggggg_p-hhhhhhhhhh.html\" aria-label=\"Their parents' family: Thomas Hartley\"")
+
+
+class SmallLabelTests(unittest.TestCase):
+    """DESIGN's Don't list: no small labels in letterspaced capitals. The
+    final audit found "FATHER" and "MOTHER" on the family sheet and "WHAT
+    THIS RECORD SAYS ABOUT THOMAS" on every person page."""
+
+    # The blank "Private" card in small capitals is DESIGN's own; the photo
+    # page's inspector heads belong to another piece of work.
+    ALLOWED = ('.fha-node-private .fha-name', '.tree-card-private .ped-name',
+               '.family-chart .chart-private text', '.insp-h')
+
+    def test_no_small_label_is_set_in_letterspaced_capitals(self):
+        css = (Path(__file__).resolve().parents[1] / 'design' / 'styles.css').read_text(encoding='utf-8')
+        css = re.sub(r'/\*.*?\*/', '', css, flags=re.S)
+        caps = []
+        for sel, body in re.findall(r'([^{}]+)\{([^{}]*)\}', css):
+            sel = ' '.join(sel.split())
+            if ('uppercase' in body or 'small-caps' in body) and 'letter-spacing' in body \
+                    and sel not in self.ALLOWED:
+                caps.append(sel)
+        self.assertEqual(caps, [])
 
 
 if __name__ == '__main__':

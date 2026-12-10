@@ -17,9 +17,11 @@ them. The JavaScript runs in node where node is installed.
 from __future__ import annotations
 
 import contextlib
+import html
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -438,7 +440,7 @@ class RelatedPageTests(_RelatedBase):
         page = self._read('related.html')
         self.assertIn('Choosing two people needs JavaScript', page)
         self.assertIn('data-relate-fallback', page)
-        fallback = page[page.index('data-relate-fallback'):]
+        fallback = html.unescape(page[page.index('data-relate-fallback'):])
         self.assertIn('Ellen Hartley', fallback)
         self.assertIn("Thomas Hartley's daughter", fallback)
         self.assertIn('Baby Hartley', fallback)
@@ -723,6 +725,44 @@ class NodeGateTests(unittest.TestCase):
             with self.assertRaises(AssertionError) as caught:
                 _node('out(1);', {})
         self.assertIn('node', str(caught.exception))
+
+
+class NoScriptWordsTests(unittest.TestCase):
+    """With script off, a page says the same things in the same order as the
+    scripted one (the final audit's item 14)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from example_site import example_site
+        cls.out, _ = example_site(site)
+
+    def _read(self, rel):
+        return (self.out / rel).read_text(encoding='utf-8')
+
+    def test_the_nearest_relatives_are_the_sites_person_rows(self):
+        # They were a bold year line above each name and no picture.
+        page = self._read('related.html')
+        fallback = page[page.index('data-relate-fallback'):].split('</ul>', 1)[0]
+        self.assertNotIn('index-year', fallback)
+        rows = fallback.split('<li class="prow"')[1:]
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertIn('class="prow-face', row)
+            self.assertLess(row.index('prow-main'), row.index('prow-years'))
+        self.assertIn("Thomas Edward Hartley's", fallback)
+
+    def test_the_charts_fallback_writes_its_years_in_words(self):
+        page = self._read('charts.html')
+        dates = re.findall(r'<span class="ped-dates">([^<]*)</span>', page)
+        self.assertTrue(dates)
+        for d in dates:
+            self.assertNotRegex(d, r'(?:b|d|abt|bef|aft)\.')
+        self.assertIn('born about 1840', dates)
+
+    def test_search_holds_no_blank_space_with_script_off(self):
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        at = css.index('[data-index="search"] ul[data-index-list]:empty')
+        self.assertEqual(css[:at].rsplit('@media', 1)[1].split('{', 1)[0].strip(), '(scripting: enabled)')
 
 
 if __name__ == '__main__':

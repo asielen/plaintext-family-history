@@ -36173,12 +36173,10 @@ def place_spans(marks: list[dict]) -> list[dict]:
 
 
 def place_span_years(lo: int, hi: int) -> str:
-    """"1880" for a mark, "1869 to 86" for a span inside one century, and
-    "1898 to 1903" across two."""
+    """"1880" for a mark and "1869 to 1886" for a span: both years in full,
+    as every other date on the site is written."""
     if lo == hi:
         return str(lo)
-    if lo // 100 == hi // 100:
-        return f'{lo} to {hi % 100:02d}'
     return f'{lo} to {hi}'
 
 

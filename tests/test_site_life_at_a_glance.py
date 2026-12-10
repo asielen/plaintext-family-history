@@ -57,14 +57,15 @@ class LifeAtAGlanceTests(_Base):
         self.assertNotIn('1860 census', timeline)
         self.assertIn('Elected Clerk of the District Court', timeline)
         # Two Madison records five years apart: one stay, with no line of
-        # its own, so one plain line in its place in time, never an empty
-        # box. Fairview 1874 and 1880: one box, round the clerk's line.
-        self.assertIn('1860 to 65</span><span class="tl-what">Living in Madison', timeline)
+        # its own, so it gets one line, in a box of its own: the strip names
+        # every home and never draws an empty box. Fairview 1874 and 1880:
+        # one box, round the clerk's line. Years in full.
+        self.assertIn('1860 to 1865</span><span class="tl-what">Living in Madison', timeline)
         self.assertEqual(timeline.count('Living in Madison'), 1)
         self.assertLess(timeline.index('Living in Madison'), timeline.index('Elected Clerk'))
         strip = self._strip(page)
-        self.assertNotIn('Madison', strip)
-        self.assertIn('1874 to 80', strip)
+        self.assertIn('Madison', strip)
+        self.assertIn('1874 to 1880', strip)
         self.assertIn('Life at a glance</h2>', page)
 
     def test_a_census_still_places_the_person_for_place_history(self):
@@ -103,11 +104,12 @@ class LifeAtAGlanceTests(_Base):
         self._claim('c-0000000002', 'census', 'Census', '1881', 'Madison')
         self._run(linked=False)
         page = self._read(f'persons/{TOM}.html')
-        # Two censuses alone are two plain lines, never one stay drawn
-        # over the 21 years the records do not cover.
+        # Two censuses alone are two lines, each in a box of its own year,
+        # never one stay drawn over the 21 years the records do not cover.
         self.assertEqual(page.count('Living in Madison'), 2)
-        self.assertNotIn('<p class="tl-place">', self._strip(page))
-        self.assertNotIn('1860 to 81', page)
+        self.assertEqual(re.findall(r'<span class="tl-place-years">([^<]*)</span>', self._strip(page)),
+                         ['1860', '1881'])
+        self.assertNotIn('1860 to 1881', page)
 
     def test_a_living_wifes_household_record_adds_nothing(self):
         # Their marriage record is hers too, and she is living: withheld for
@@ -174,7 +176,7 @@ class LifeAtAGlanceTests(_Base):
                           "place_text = '214 North 5th Street' WHERE id = 'c-0000000002'")
         self._run(linked=False)
         strip = self._strip(self._read(f'persons/{TOM}.html'))
-        self.assertIn('1871 to 85', strip)
+        self.assertIn('1871 to 1885', strip)
         self.assertIn('Fairview', strip)
         self.assertNotIn('5th', strip)
 
@@ -200,7 +202,7 @@ class LifeAtAGlanceTests(_Base):
         self._claim('c-0000000002', 'census', 'Census', '1870', 'Madison')
         self._run(linked=False)
         page = self._read(f'persons/{TOM}.html')
-        self.assertIn('1860 to 70</span><span class="tl-what">Living in Madison', page)
+        self.assertIn('1860 to 1870</span><span class="tl-what">Living in Madison', page)
         self.assertNotIn('Almost nothing is recorded', page)
         self.assertNotIn('No dated events recorded yet', page)
         # The stay is the one timeline line: no box, no family lines.
@@ -227,6 +229,28 @@ class LifeAtAGlanceTests(_Base):
         self.assertIn('The places with their years are where the records place', page)
         self.assertNotIn('beside the timeline', page)
         self.assertNotIn('above the timeline', page)
+
+class AgesNoteTests(unittest.TestCase):
+    """The final audit: Thomas's page explained ages ("5 or 6" means...)
+    that his timeline never shows."""
+
+    @classmethod
+    def setUpClass(cls):
+        from example_site import example_site
+        from test_site import site
+        cls.out, _ = example_site(site)
+
+    def _page(self, pid):
+        return (self.out / 'persons' / f'{pid}.html').read_text(encoding='utf-8')
+
+    def test_the_ages_sentence_only_where_the_timeline_shows_ages(self):
+        thomas = self._page('p-de957bcda1')
+        self.assertNotIn('tl-age', thomas)
+        self.assertNotIn('The ages are', thomas)
+        self.assertIn('glance-note', thomas)        # the family lines still explained
+        susan = self._page('p-f6atty1zaf')
+        self.assertIn('The ages are', susan)
+
 
 if __name__ == '__main__':
     unittest.main()

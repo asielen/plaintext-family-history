@@ -583,6 +583,21 @@ class TwoMarriagesTests(_TreeBase):
         # With the step-family hidden, the key no longer explains it.
         self.assertNotIn('A dashed box', draw(page, 'hourglass', step=False)['key'])
 
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_a_key_that_names_not_recorded_has_a_box_that_says_it(self):
+        # A reader told '"Not recorded" is a parent the records do not
+        # name yet' should find those words in the tree, not a blank box.
+        self._family()
+        self._seed_person('p-0100000000', 'Ida Father', surname='Castle')
+        self._parent(self.IDA, 'p-0100000000')
+        self._run(linked=False)
+        page = self._page(self.IDA)
+        for view in ('ancestors', 'hourglass'):
+            r = draw(page, view)
+            self.assertIn('“Not recorded”', r['key'], view)
+            self.assertIn('class="chart-empty-text"', r['svg'], view)
+            self.assertIn('>Not recorded</text>', r['svg'], view)
+
     # - a sealed record never changes the shared tree -
 
     def _sealed(self, pid, ctype, year):

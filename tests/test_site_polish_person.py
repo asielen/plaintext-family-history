@@ -320,7 +320,7 @@ class StaysTests(_Base):
         boxes = re.findall(r'<p class="tl-place[^"]*">(.*?)</p>', page, re.S)
         named = [' '.join(re.sub(r'<[^>]+>', ' ', b).split()) for b in boxes if 'tl-place-none' not in b]
         named = [b for b in named if b]
-        self.assertEqual(named, ['In Springvale 1900 to 20'], boxes)
+        self.assertEqual(named, ['In Springvale 1900 to 1920'], boxes)
         # Every mention sits inside the stay and says its own town.
         self.assertEqual(page.count('Mentioned in the Millbrook Herald'), 3)
         stops = page[page.index('<ol class="person-map-stops">'):] if 'person-map-stops' in page else ''
@@ -352,7 +352,7 @@ class StaysTests(_Base):
         page = self._read(f'persons/{TOM}.html')
         boxes = re.findall(r'<p class="tl-place[^"]*">(.*?)</p>', page, re.S)
         named = [' '.join(re.sub(r'<[^>]+>', ' ', b).split()) for b in boxes]
-        self.assertEqual([b for b in named if b], ['In Springvale 1910 to 20'], boxes)
+        self.assertEqual([b for b in named if b], ['In Springvale 1910 to 1920'], boxes)
         self.assertNotIn('Millbrook', ' '.join(named))
 
 

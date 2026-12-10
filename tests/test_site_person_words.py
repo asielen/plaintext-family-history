@@ -80,8 +80,9 @@ class WordingTests(unittest.TestCase):
     def test_periods_are_stays_at_a_home(self):
         # A box is a period of living somewhere. A line at a home sits in
         # its box within its years; a line with no place sits in the box
-        # whose years hold it; a home no line falls in is a plain line
-        # (`home_line`), never an empty box; an undated line is in no period.
+        # whose years hold it; a home no line falls in gets one line
+        # (`home_line`) in a box of its own, never an empty box, so the strip
+        # names every home; an undated line is in no period.
         entries = [{'year': 1840, 'n': 1, 'place_key': 'new york'},
                    {'year': 1871, 'n': 2, 'place_key': 'fairview'},
                    {'year': 1880, 'n': 3, 'place_key': None},
@@ -93,7 +94,7 @@ class WordingTests(unittest.TestCase):
         got = [([e['n'] for e in p['entries']], p['span']['label'] if p['span'] else None)
                for p in timeline_periods(entries, spans,
                                          lambda h: {'year': h['lo'], 'n': h['label']})]
-        self.assertEqual(got, [([1, 'Easton'], None), ([2, 3, 4], 'Fairview'), ([5], None)])
+        self.assertEqual(got, [([1], None), (['Easton'], 'Easton'), ([2, 3, 4], 'Fairview'), ([5], None)])
 
     def test_a_sentence_that_says_more_keeps_its_words(self):
         # A cause of death is not dropped for the short line, so two records

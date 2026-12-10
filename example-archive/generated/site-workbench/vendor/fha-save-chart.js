@@ -189,22 +189,34 @@
     return [vb[0], vb[1], vb[2], vb[3] + size * 0.8 + lines.length * gap + size * 0.5];
   }
 
+  /* The box the reader picked on the Charts page (its red outline) is
+   * the screen's state, not part of the chart: it is set aside while the
+   * copy is made, so a saved picture carries no selection. Returns the
+   * function that puts it back. */
+  function setAsideSelection(live) {
+    var picked = Array.prototype.slice.call(live.querySelectorAll('.chart-selected'));
+    picked.forEach(function (n) { n.classList.remove('chart-selected'); });
+    return function () { picked.forEach(function (n) { n.classList.add('chart-selected'); }); };
+  }
+
   function buildCopy(live, caption) {
     var vb = viewBoxOf(live);
     if (!vb) return null;
-    var copy = live.cloneNode(true);
     var drop = [];
     // On a dark screen, copy the chart in the light print colours, so the
     // saved picture is a white sheet with dark ink, ready to print. The
-    // attribute is set and removed before the browser paints, so the page
-    // itself never changes on screen.
+    // attribute and the selection are set aside and put back before the
+    // browser paints, so the page itself never changes on screen.
     var lightOn = darkScreen() ? setLight(global.document.documentElement) : null;
+    var putBack = setAsideSelection(live);
+    var copy = live.cloneNode(true);
     var bg;
     try {
       inlineStyles(live, copy, drop);
       bg = backgroundUnder(live);
     } finally {
       if (lightOn) lightOn();
+      putBack();
     }
     drop.forEach(function (el) { if (el.parentNode) el.parentNode.removeChild(el); });
     cleanCopy(copy);

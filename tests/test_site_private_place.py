@@ -213,7 +213,7 @@ class SharedSitePagesTests(_Built):
         # inside the second. Nothing falls in the 21 years between, so the
         # two stays stay two boxes.
         self.assertEqual(re.findall(r'class="tl-place-years">([^<]+)<', strip),
-                         ['1866 to 80', '1901'])
+                         ['1866 to 1880', '1901'])
         self.assertEqual(len(re.findall(FAIRVIEW_LINK, strip)), 2)
 
     def test_a_link_in_the_biography_names_the_town(self) -> None:
