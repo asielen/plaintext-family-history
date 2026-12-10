@@ -146,6 +146,8 @@ class PrintSiteTests(unittest.TestCase):
         for page in self._pages():
             rel = page.relative_to(self.out1)
             prefix = '/'.join(['..'] * (len(rel.parts) - 1)) or '.'
+            if rel.as_posix() == '404.html':
+                prefix = '/.'   # shown at any depth, so written from the host's root
             html = page.read_text(encoding='utf-8')
             self.assertIn(f'<script src="{prefix}/vendor/fha-site.js" defer></script>', html, rel)
 

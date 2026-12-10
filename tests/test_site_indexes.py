@@ -116,6 +116,12 @@ def _place_row_counts(page: str) -> dict[str, str]:
 
 
 class _Indexes(base._Base):
+    def build(self, **kw):
+        # These drive the Places filter bar, which a list of a dozen or fewer
+        # leaves out (test_site_polish_places.py), so ask for it at any length.
+        with unittest.mock.patch.object(site, '_LIST_BAR_FROM', 0):
+            return super().build(**kw)
+
     def text(self, rel: str) -> str:
         return (self.out / rel).read_text(encoding='utf-8')
 
@@ -755,7 +761,7 @@ class BrowserHalfTests(_Indexes):
             'const added = [];'
             'global.window = {FHA_SEARCH: {people: []}};'
             'global.document = {head: {appendChild: t => added.push(t.src)},'
-            ' createElement: () => ({}), addEventListener() {}};'
+            ' createElement: () => ({}), addEventListener() {}, readyState: "loading"};'
             'delete require.cache[require.resolve(process.argv[1])];'
             'require(process.argv[1]);'
             'let done = 0;'

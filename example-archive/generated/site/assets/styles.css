@@ -485,6 +485,14 @@ ul.search-list li { margin: 0; padding: 0.5em 0; border-bottom: 1px solid var(--
               list-style: none; text-align: left; background: var(--paper);
               border: 1px solid var(--rule-strong); font-size: var(--text-sm); }
 .site-search .combo-list { left: auto; right: 0; }
+@media (max-width: 40rem) {
+  .site-header { padding-top: var(--space-1); }
+  .site-header .home-link { font-size: 1.5rem; line-height: 1.2; padding: var(--space-1) var(--space-2) 0; }
+  .site-header > .site-search:not(.home-search) input { padding: 2px 0; }
+  .site-nav { margin-top: var(--space-1); padding: var(--space-1) 0; gap: 0 var(--space-4);
+              font-size: var(--text-sm); }
+  .site-nav a { padding: 3px 0; }
+}
 .combo-group { padding: var(--space-2) var(--space-3) var(--space-1); font-weight: 700; color: var(--ink);
                border-top: 1px solid var(--rule); }
 .combo-group:first-child { border-top: none; }
@@ -1296,6 +1304,7 @@ article.source h2 { font-size: var(--text-lg); margin-top: var(--space-6); }
 .source-facts h2:first-child { margin-top: 0; }
 .source-facts > * + h2 { margin-top: var(--space-6); }
 article.source ul.prows, article.source ul.rrows { max-width: none; }
+article.place ul.rrows { max-width: none; }
 .mark-legend .legend-item { white-space: nowrap; }
 .cite-box { display: flex; gap: var(--space-3); align-items: flex-start; margin: var(--space-4) 0;
             padding: var(--space-3) var(--space-4); background: var(--surface); border-radius: var(--radius-md); }
@@ -1868,8 +1877,12 @@ dl.friends-list dd { color: var(--muted); font-size: var(--text-sm); }
 .who-ties { display: block; color: var(--muted); font-size: var(--text-xs); }
 .who-more summary { cursor: pointer; padding: var(--space-2) 0; text-decoration: underline; }
 @media (max-width: 40rem) {
-  .who-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
-  .who-axis { display: none; }
+  .who-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .who-axis, .who-chart .who-track { display: none; }
+  .who-row:not(.who-unknown) .who-when { display: none; }
+  .who-years { padding-left: calc(1.5rem + var(--space-2)); }
+  .who-chart .who-row:not(:hover):not(:focus-within) .who-ties { position: static; width: auto; height: auto;
+                                                                  overflow: visible; clip: auto; white-space: normal; }
 }
 .tl-toggle { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .tl-toggle-label { cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule-strong);
@@ -1987,8 +2000,10 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
 .map-label { display: none; font-family: var(--font-sans); font-size: calc(14px * var(--map-px, 1.43)); fill: var(--ink);
              paint-order: stroke; stroke: var(--paper); stroke-width: calc(2px * var(--map-px, 1.5)); stroke-linejoin: round;
              pointer-events: none; }
-.map-few .map-label, .map-pin:hover .map-label, .map-pin:focus .map-label,
+.map-few .map-label, .map-label.is-named, .map-pin:hover .map-label, .map-pin:focus .map-label,
 .map-pin.is-active .map-label { display: inline; }
+.map-label tspan { fill: var(--muted); font-weight: 400; }
+.map-leader { fill: none; stroke: var(--ink-soft); stroke-width: calc(1px * var(--map-px, 1.4)); pointer-events: none; }
 .map-panel { border-top: var(--rule-heavy); padding-top: var(--space-2); }
 .map-panel h2 { margin-top: 0; }
 .map-people, .map-stops { padding-left: var(--space-5); }
@@ -2000,6 +2015,8 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
                    fill: var(--ink); text-anchor: middle; paint-order: stroke;
                    stroke: var(--paper); stroke-width: calc(2px * var(--map-px, 1.5)); stroke-linejoin: round;
                    pointer-events: none; }
+.map-label .map-label-num { fill: var(--ink); font-weight: 700; }
+.map-label.map-cluster { fill: var(--ink); font-weight: 700; cursor: pointer; pointer-events: all; }
 .map-follow { font-size: var(--text-xs); margin-left: var(--space-1); }
 main select { font: inherit; color: var(--ink); background: var(--paper); border: 0;
               border-bottom: 1px solid var(--muted); border-radius: 0; padding: var(--space-1) var(--space-1); }
@@ -2019,6 +2036,7 @@ main select:focus { border-bottom-color: var(--ink); }
 .map-year-text { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 10rem; }
 .map-years .note { flex-basis: 100%; margin: 0; }
 .view-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-3) 0; }
+@media print { .view-row { display: none; } }
 .seg-links > a { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 2.25rem; padding: 0 var(--space-3);
                  border-left: 1px solid var(--rule); background: var(--paper); color: var(--ink); text-decoration: none; }
 .seg-links > a:first-child { border-left: 0; }
@@ -2089,9 +2107,9 @@ a.ctl:hover { border-color: var(--ink); }
 .map-moves { margin: var(--space-5) 0; }
 .map-moves > summary { cursor: pointer; font-weight: 700; }
 @media print { .map-moves > summary { display: none; } .map-moves > ul { display: block; } }
-.grave-place { margin-top: var(--space-6); }
+.grave-place { margin-top: var(--space-6); max-width: 60rem; }
 .grave-place-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
-                    gap: var(--space-2) var(--space-3); border-bottom: var(--rule-heavy); }
+                    gap: var(--space-2) var(--space-3); }
 .grave-place-head h2 { margin: 0 0 var(--space-1); }
 .grave-place-tools { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); }
 .grave-place > .note { margin: var(--space-1) 0 0; }

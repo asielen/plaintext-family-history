@@ -10,8 +10,8 @@
     family's years there and its counts. The whole list is in the page, so
     it reads with no script; vendor/fha-index.js runs the filter bar (search,
     kind pills, sort, pages) over the rows' own data- attributes. -#}
-<article class="index-page places-index" data-index="places" data-grouped data-noun-one="place" data-noun="places"
-         data-empty-text="No place matches. Try fewer letters, or another kind.">
+<article class="index-page places-index"{% if bar %} data-index="places" data-grouped data-noun-one="place" data-noun="places"
+         data-empty-text="No place matches. Try fewer letters, or another kind."{% endif %}>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Places</h1>
   <p class="index-lede">Every place on this site, from country down to street, with how many people and records are tied to each.</p>
   {%- if has_map or has_graves %}
@@ -26,6 +26,7 @@
   {%- endif %}
   {%- if map %}{{ drawn_map(map, 'Where the places are: each pin opens its page', 'person', 'people') }}{% endif %}
   {% if groups %}
+  {%- if bar %}
   {%- set pills = {'key': 'kind', 'label': 'What kind of place', 'options': kinds, 'all_count': total, 'keep': 6} if kinds else none %}
   {% call parts.filter_bar('Find and sort the places',
                            search={'label': 'Find a place by name', 'placeholder': 'Find a place by name', 'short': 'Find a place'},
@@ -36,22 +37,23 @@
          {'value': 'records', 'label': 'Most records', 'by': 'records', 'desc': true},
          {'value': 'year', 'label': 'Family there earliest', 'by': 'year'}], icon_name='sort') }}
   {% endcall %}
-  <ul class="prows place-rows" data-index-list>
+  {%- endif %}
+  <ul class="prows place-rows"{% if bar %} data-index-list{% endif %}>
     {%- for g in groups %}
     {{ parts.list_group(g.label, g.rows | length) }}
     {%- for r in g.rows %}
     {%- set attrs = {'data-f-kind': r.kind, 'data-group': r.group, 'data-group-order': r.group_order,
                      'data-s-name': r.rank, 'data-s-people': r.people, 'data-s-records': r.records,
-                     'data-text': r.text} %}
-    {%- if r.first is not none %}{% set _ = attrs.update({'data-s-year': r.first}) %}{% endif %}
+                     'data-text': r.text} if bar else {} %}
+    {%- if bar and r.first is not none %}{% set _ = attrs.update({'data-s-year': r.first}) %}{% endif %}
     {{ parts.person_row(r, attrs) }}
     {%- endfor %}
     {%- endfor %}
   </ul>
-  {{ parts.pager() }}
+  {%- if bar %}{{ parts.pager() }}{% endif %}
   {% else %}
   <p class="empty">No places are published yet.</p>
   {% endif %}
 </article>
-<script src="vendor/fha-index.js"></script>
+{% if bar %}<script src="vendor/fha-index.js"></script>{% endif %}
 {% endblock %}

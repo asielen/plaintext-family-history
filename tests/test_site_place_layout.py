@@ -206,7 +206,7 @@ class SharedFairviewTests(unittest.TestCase):
 
     def test_key_facts_say_when_the_family_was_here_and_link_the_events(self):
         facts = _facts(self.page)
-        self.assertTrue(_text(facts['Family here']).startswith('1871 to 85'))
+        self.assertTrue(_text(facts['Family here']).startswith('Records from 1871 to 2015'))
         self.assertIn('Hartley-Cole wedding</a>, 1871', facts['Events'])
         self.assertIn('Fairview Cemetery', facts['Places within'])
         self.assertIn('Fairview City', facts['Also known as'])
@@ -302,11 +302,12 @@ class LinkedPreviewTests(unittest.TestCase):
 
 class AxisAndYearsTests(unittest.TestCase):
     def test_the_axis_starts_and_ends_on_round_years(self):
-        self.assertEqual(site._who_axis(1871, 1885), (1870, 1890, [1870, 1880, 1890]))
+        # It starts on a round year and ends the year after the last the records give.
+        self.assertEqual(site._who_axis(1871, 1885), (1870, 1886, [1870, 1880]))
 
     def test_a_long_axis_takes_a_wider_step(self):
         start, end, ticks = site._who_axis(1871, 2015)
-        self.assertEqual((start, end), (1860, 2020))
+        self.assertEqual((start, end), (1860, 2016))
         self.assertLessEqual(len(ticks), 9)
         self.assertEqual(ticks[1] - ticks[0], 20)
 
@@ -392,7 +393,7 @@ class ReviewRoundTests(unittest.TestCase):
     def test_the_head_says_how_many_years_it_was_home(self):
         # The chart's spans: 1871 to 85, 1895 to 1903, 1978 to 2012, and
         # single years that add none: 14 + 8 + 34.
-        self.assertIn('<p class="record-tie">Home, 56 years</p>', self.page)
+        self.assertIn('<p class="record-tie">The records place the family here for 56 years in all</p>', self.page)
 
     def test_no_page_calls_a_place_the_family_home(self):
         for page in self.out.rglob('*.html'):

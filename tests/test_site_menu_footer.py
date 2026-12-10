@@ -175,7 +175,7 @@ class DiscoveryCardTests(_Site):
         self.assertIn('Found the farm', cards[0])               # newest first
         first = cards[1]
         self.assertIn('<p class="disc-date">3 July 2026</p>', first)
-        self.assertIn('<h3 class="disc-head">Proved the parents of Thomas Hartley</h3>', first)
+        self.assertIn('<h2 class="disc-head">Proved the parents of Thomas Hartley</h2>', first)
         self.assertIn('Caleb and Chastina, from the 1880 census.', first)
         self.assertIn(f'See: <a href="persons/{THOMAS}.html">Thomas Hartley</a>', first)
         # The record that proves it: no scan, so its record tag.
@@ -210,7 +210,7 @@ class DiscoveryCardTests(_Site):
         self.discoveries(f'# Discoveries\n- 2026-07-03: Found [[{LIVE}]]: a cousin. [[{LIVE}]]\n')
         self._run()
         card = re.search(r'<li class="disc-card">.*?</li>', self._read('discoveries.html'), re.S).group(0)
-        head = re.search(r'<h3 class="disc-head">(.*?)</h3>', card, re.S).group(1)
+        head = re.search(r'<h2 class="disc-head">(.*?)</h2>', card, re.S).group(1)
         links = re.search(r'<p class="disc-links">See: (.*?)</p>', card, re.S).group(1)
         self.assertNotIn('[', head)
         self.assertIn(re.sub(r'<[^>]+>', '', links).strip(), re.sub(r'<[^>]+>', '', head))

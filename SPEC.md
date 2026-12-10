@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.73, 2026-12-09**
+**Version 2.74, 2026-12-09**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -609,6 +609,9 @@ site:                         # `fha site` presentation
   ancestry_tree: "382013742308"   # the owner's Ancestry tree number: a person whose
                               #   external_ids ancestry: is a person number alone is linked
                               #   there (A.7); without it such a person gets no Ancestry link
+  base_path: /family/         # only for a site kept in a folder of its web address: the
+                              #   folder, so the 404.html page's links start there (TOOLING §12);
+                              #   without it that page still looks for its folder with a script
   picture_workers: auto       # web pictures made at once while building (auto, or a whole number)
   completeness_rings: false   # no effect on the shared site; the workbench shows the ring (TOOLING §12)
   calendar: false             # "This month in the family" on the homepage (TOOLING §12; default off)

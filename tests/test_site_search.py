@@ -267,6 +267,8 @@ class SwitchTests(_Base):
         for page in self.html_pages():
             rel = page.relative_to(self.out)
             prefix = '..' if len(rel.parts) > 1 else '.'
+            if rel.as_posix() == '404.html':
+                prefix = '/.'   # shown at any depth, so written from the host's root
             with self.subTest(str(rel)):
                 self.assertIn(f'action="{prefix}/search.html"', page.read_text(encoding='utf-8'))
 

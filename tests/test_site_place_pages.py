@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -129,7 +130,11 @@ def _shared_site() -> Path:
         shutil.copytree(ROOT / 'example-archive', root,
                         ignore=shutil.ignore_patterns('generated', '.cache'))
         _set_up(root)
-        _build(root, tmp / 'site')
+        # These tests drive the filter bar and its pages, which a list of a
+        # dozen places or fewer leaves out (test_site_polish_places.py), so
+        # the bar is asked for at any length.
+        with unittest.mock.patch.object(site, '_LIST_BAR_FROM', 0):
+            _build(root, tmp / 'site')
         _TMP = made
     return Path(_TMP.name) / 'site'
 

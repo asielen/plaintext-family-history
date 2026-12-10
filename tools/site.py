@@ -347,6 +347,8 @@ CODE MAP
       .build_search_page: data/search-data.js and search.html
       .build_dates_page: dates.html, how to read a date's marks, linked
           from every page's footer
+      .build_not_found_page: 404.html, the page a host shows for an
+          address that is not on the site
       ._kin_words: how a person is related to the home person, once each
       ._maiden_form / ._distinguishing_line: "Edith Louise (Hartley)
           Bradford" and the line that tells two of one name apart
@@ -419,6 +421,7 @@ from urllib.parse import quote as _urlquote
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    PLACE_SPAN_MAX_GAP,
     format_size,
     read_page_sections,        # SPEC §9 `page_sections:` (the map, the roles panel)
     external_profile_links,    # SPEC A.7: the "Elsewhere" links
@@ -1024,9 +1027,10 @@ _DM_WIDE = {'key': 'xl', 'w': 960, 'font': 12, 'r_min': 5.0, 'r_max': 15.0, 'tap
 # The least a map covers, in degrees of latitude: about 40 km, so a family in
 # one county is spread across the picture, not bunched in its middle.
 _DM_MIN_SPAN = 0.4
-# The land outline is the world at 1:110m, too coarse to draw a state with, so
-# it is drawn only when the map covers at least this many degrees across.
-_DM_LAND_MIN_SPAN = 24.0
+# The land outline is the world at 1:110m: coarse, but a coast, a lake and a
+# border tell a reader where two dots are, so it is drawn once the map covers
+# about a country (this many degrees across); below that the grid stands alone.
+_DM_LAND_MIN_SPAN = 10.0
 _DM_LABEL_CHARS = 18
 # How many of a map's busiest places are always named, even where pins
 # crowd: a map whose biggest pins carry no name tells her nothing.
@@ -7407,6 +7411,20 @@ def _role_detail_words(value: str, claim_type: str, names: list[str]) -> str:
     return text
 
 
+# How a stop on the family map's journey reads, by the kind of record that put
+# the person there, the first kind in `_STOP_ORDER` that the stop holds. The
+# words are the timeline's ("Living in Halifax"); a kind with none reads
+# "Recorded in".
+_STOP_VERBS = {
+    'birth': 'Born in', 'baptism': 'Baptized in', 'marriage': 'Married in',
+    'divorce': 'Divorced in', 'death': 'Died in', 'burial': 'Buried in',
+    'immigration': 'Moved to', 'residence': 'Living in', 'census': 'Living in',
+    'military': 'Serving in', 'education': 'Studying in', 'occupation': 'Working in',
+}
+_STOP_ORDER = ('birth', 'baptism', 'marriage', 'divorce', 'death', 'burial', 'immigration',
+               'residence', 'census', 'military', 'education', 'occupation')
+
+
 def _journey_stops(entries) -> tuple[list[dict], list, list]:
     """One person's stops, from their records in the timeline's order, each
     with the pin it lands on (None for a place with no map position): the
@@ -7543,12 +7561,22 @@ _PLACE_STAY_TIES = frozenset({'lived', 'census', 'occupation', 'education', 'mil
 
 
 def _place_tie_when(word: str, spans: list) -> str:
-    """When one tie held: a stay ("lived") is one span from its first year to
-    its last ("1880\u20131885"); a one-day event keeps each date, so two
+    """When one tie held: a stay ("lived") is one span where the chart's own
+    rule joins the records (`place_spans`: the same place, 20 years or less
+    apart, "1880–1885"); two records further apart are two dates
+    ("1822, 1883"), never a stay of 61 years the records do not give. A one-day event keeps each date, so two
     weddings read "married 1898, 1903", never as five years of marrying."""
     if word in _PLACE_STAY_TIES:
         los = [lo for lo, _hi in spans if lo is not None]
         his = [hi for _lo, hi in spans if hi is not None]
+        if los and his and len(los) == len(his) == len(spans):
+            joined: list[list[int]] = []
+            for lo, hi in sorted(spans):
+                if joined and lo - joined[-1][1] <= PLACE_SPAN_MAX_GAP:
+                    joined[-1][1] = max(joined[-1][1], hi)
+                else:
+                    joined.append([lo, hi])
+            return ', '.join(_place_span_text(lo, hi) for lo, hi in joined)
         if los and his:
             # "Before 1900" and "from 1905" together read 1900-1905, never
             # backwards: the span runs from the earliest known year to the latest.
@@ -7566,18 +7594,22 @@ def _place_tie_when(word: str, spans: list) -> str:
 
 # How many names a Key facts row on a place page lists before "and 6 more".
 _FACT_NAMES_MAX = 6
+# How many separate stretches the "Family here" row lists before it gives
+# the first and last year and "at several times" instead.
+_FAMILY_YEARS_MAX = 5
 
 
 def _who_axis(lo: int, hi: int) -> tuple[int, int, list[int]]:
     """The shared year axis of a place's "Who was here, when": (first year,
-    the year after the last, the years to label). It starts and ends on a
-    round year and labels every 10, 20, 25, 50, 100 or 200 years, the
-    smallest step that needs no more than eight labels, so a town known for
-    two centuries reads as easily as a house known for twenty years."""
+    the year after the last, the years to label). It starts on a round year
+    and ends the year after the last the records give, so no label sits past
+    what the records reach; it labels every 10, 20, 25, 50, 100 or 200 years,
+    the smallest step that needs no more than eight labels, so a town known
+    for two centuries reads as easily as a house known for twenty years."""
+    end = hi + 1
     for step in (10, 20, 25, 50, 100, 200):
         start = (lo // step) * step
-        end = -(-(hi + 1) // step) * step
-        if (end - start) // step <= 8:
+        if (-(-end // step) * step - start) // step <= 8:
             break
     return start, end, list(range(start, end + 1, step))
 
@@ -7965,7 +7997,7 @@ _CRUMB_PARENTS = {
     **{t: [_HOME_CRUMB] for t in (
         'people.html', 'places.html', 'sources.html', 'photos.html', 'charts.html',
         'stories.html', 'events.html', 'discoveries.html', 'questions.html',
-        'records-differ.html', 'graves.html', 'calendar.html', 'whats-new.html',
+        'records-differ.html', 'calendar.html', 'whats-new.html',
         'search.html', 'statistics.html', 'dates.html', 'place.html', 'event.html')},
     'person.html': [_HOME_CRUMB, ('People', 'people.html')],
     'family.html': [_HOME_CRUMB, ('People', 'people.html')],
@@ -7976,11 +8008,19 @@ _CRUMB_PARENTS = {
     'by-time.html': [_HOME_CRUMB, ('People', 'people.html')],
     'source.html': [_HOME_CRUMB, ('Sources', 'sources.html')],
     'map.html': [_HOME_CRUMB, ('Places', 'places.html')],
+    'graves.html': [_HOME_CRUMB, ('Places', 'places.html')],
     'story.html': [_HOME_CRUMB, ('Stories & events', 'stories.html')],
     'photo.html': [_HOME_CRUMB, ('Photos', 'photos.html')],
     'photo-gallery.html': [_HOME_CRUMB, ('Photos', 'photos.html')],
     'related.html': [_HOME_CRUMB, ('Charts', 'charts.html')],
 }
+
+
+# The menu item a detail page sits under, by the template that draws it, so
+# the menu says where the reader is on a person's, place's, record's or
+# photo's page as it does on the lists.
+_NAV_SECTION = {'person.html': 'people', 'place.html': 'places',
+                'source.html': 'sources', 'photo.html': 'photos'}
 
 
 def _crumb_hash(**state: str) -> str:
@@ -15852,6 +15892,14 @@ class _SiteBuilder:
                 # "buried Ada was buried ..." would read as nonsense).
                 'burial_date': self._date_html(burial['date_edtf']),
                 'burial_words': '' if burial['date_edtf'] else self._vital_when(burial),
+                # A full death date with a year-only burial in that same year
+                # reads "buried that year", not the year twice.
+                'burial_same_year': bool(
+                    death is not None and burial['date_edtf'] and death['date_edtf']
+                    and str(burial['date_edtf']).strip().isdigit()
+                    and len(str(burial['date_edtf']).strip()) == 4
+                    and str(death['date_edtf']).strip() != str(burial['date_edtf']).strip()
+                    and str(death['date_edtf']).strip().startswith(str(burial['date_edtf']).strip() + '-')),
                 'death_date': self._date_html(death['date_edtf']) if death is not None else '',
                 'death_words': ('' if death is None or death['date_edtf']
                                 else self._vital_when(death)),
@@ -15896,8 +15944,6 @@ class _SiteBuilder:
         none. Passes the strips' rule, so a photo a shared build holds back
         is never the picture here."""
         rows = self._person_photo_rows(pid)
-        if not rows:
-            return ''
         wanted = set()
         if burial['source_id']:
             wanted.add(normalize_id(str(burial['source_id'])))
@@ -15905,9 +15951,40 @@ class _SiteBuilder:
             wanted |= {normalize_id(str(r[0])) for r in self.conn.execute(
                 'SELECT DISTINCT source_id FROM source_places WHERE place_id = ?',
                 (place['key'],)) if r[0]}
-        rows = [r for r in rows if r['source_id'] and normalize_id(str(r['source_id'])) in wanted]
+        rows = [r for r in rows or [] if r['source_id'] and normalize_id(str(r['source_id'])) in wanted]
         strip = self._photo_strip(rows, page_dir, 1) if rows else []
-        return strip[0]['href'] if strip else ''
+        if strip:
+            return strip[0]['href']
+        # A gravestone filed as a record (a scan in the documents folder, a
+        # captured memorial's `grave-1`) has no catalog photo: the burial's
+        # own record shows it on its page, so the row shows its small copy.
+        return self._grave_record_picture(burial['source_id'], page_dir)
+
+    _GRAVE_WORDS_RE = re.compile(r'\b(?:gravestones?|headstones?|tombstones?|grave ?markers?|grave of|at the grave|grave memorial|memorial (?:stone|plaque|marker))\b', re.I)
+
+    def _grave_record_picture(self, sid, page_dir: Path) -> str:
+        """The small copy of the picture on a burial's own record when that
+        record is of the grave itself: a photo record, a captured memorial
+        (a `grave-N` file) or one titled a gravestone, headstone or memorial.
+        A certificate or a census scan that merely records the burial is not
+        a picture of the grave, so the row keeps its buried mark. The
+        record page's own rules apply (`_record_thumb`): a record with no
+        page, or whose picture a shared build holds back, gives none."""
+        if not sid:
+            return ''
+        sid = normalize_id(str(sid))
+        meta = self.source_meta.get(sid)
+        if meta is None or sid not in self.source_pages:
+            return ''
+        of_the_grave = (
+            str(meta['source_type'] or '').strip().lower() == 'photo'
+            or bool(self._GRAVE_WORDS_RE.search(str(meta['title'] or '')))
+            or any(str(r['role'] or '').strip().lower().startswith('grave')
+                   for r in self.conn.execute(
+                       'SELECT role FROM source_files WHERE source_id = ?', (sid,))))
+        if not of_the_grave:
+            return ''
+        return self._record_thumb(sid, page_dir) or ''
 
     def _is_cemetery(self, lid: str) -> bool:
         """Whether a place is a cemetery or sits `within:` one (a plot)."""
@@ -16105,6 +16182,8 @@ class _SiteBuilder:
             unplaced_ids.update(unplaced_rows)
             if len(stops) < 2:
                 continue
+            for stop in stops:
+                stop['words'] = self._stop_words(stop)
             name = self.person_meta[pid]['name'] or fmt_id_display(pid)
             # The face the person picker shows beside the name (plan W6):
             # their page's portrait, else its drawn picture.
@@ -16119,6 +16198,33 @@ class _SiteBuilder:
         journeys.sort(key=lambda kj: kj[0])
         return {'journeys': [j for _k, j in journeys], 'undated_total': len(undated_ids),
                 'unplaced_total': len(unplaced_ids)}
+
+    def _stop_words(self, stop: dict) -> str:
+        """One stop of a journey in the timeline's own words, without its
+        date: "Living in Halifax", "Born in Springfield", "Buried at Fairview
+        Cemetery" (the verbs of `_STOP_VERBS`, the place the way a timeline
+        line names it, with the right "in" or "at"); never the archive's
+        type word ("Halifax, 1828, residence")."""
+        kinds = stop.get('what') or []
+        verb = next((_STOP_VERBS[k] for k in _STOP_ORDER if k in kinds), 'Recorded in')
+        # An event verb says what happened on one date. A stop that runs over
+        # years, or holds more than one kind of record (a wedding, then
+        # fourteen years of census records), is a stay
+        # if the records say the person lived, served, studied or worked
+        # there, and otherwise only "in": never "Married in" for a span.
+        if stop.get('year_from') != stop.get('year_to') or len(kinds) > 1:
+            stay = next((_STOP_VERBS[k] for k in ('residence', 'census', 'military', 'education', 'occupation')
+                         if k in kinds), None)
+            verb = stay or 'In'
+        lid = stop['place']
+        place = self._place_short_words(None, lid)[1] or self.place_names.get(lid) or fmt_id_display(lid)
+        if verb == 'In':
+            return f'{self._place_prep(lid).capitalize()} {place}'
+        if verb.endswith(' to'):
+            return f'{verb} {place}'
+        if verb.endswith(' in'):
+            verb = f'{verb[:-3]} {self._place_prep(lid)}'
+        return f'{verb} {place}'
 
     def _map_life(self, pid: str) -> str:
         """The years of a life for the map's journey picker, from the birth
@@ -16159,7 +16265,22 @@ class _SiteBuilder:
             groups.setdefault(country, []).append(p)
         ordered = [{'country': k or 'Other places', 'places': groups[k]}
                    for k in sorted(groups, key=lambda k: (k == '', fold_accents(k).lower()))]
-        payload = {'version': 1, 'places': data['places'], 'journeys': data['journeys'],
+        # One measure with the Places list: the people each place's page
+        # lists (`_place_tally`), not the records that mention them.
+        shown_people = {_href_id(e['href']) for e in self._search_entries()['people']}
+
+        def people_at(lid: str) -> int:
+            return len(self._place_tally.get(lid, (set(), set()))[0] & shown_people)
+
+        # The count and the tail of the panel's list are one measure: the
+        # names shown plus "and N more" make the count, even where the place
+        # page also counts people at places within it (a town's cemetery).
+        places = []
+        for p in data['places']:
+            count = people_at(p['id'])
+            places.append(dict(p, count=count,
+                               more_people=max(0, count - len(p['people']))))
+        payload = {'version': 1, 'places': places, 'journeys': data['journeys'],
                    'undated_total': data['undated_total'],
                    'unplaced_total': data['unplaced_total']}
         years = _journey_years(data['journeys'])
@@ -16173,13 +16294,15 @@ class _SiteBuilder:
 
         def place_row(p: dict) -> dict:
             glance = self._place_glance.get(p['id']) or {}
-            events = p['events']
+            kind = place_kind_key(str((self.place_meta.get(p['id']) or {'kind': ''})['kind'] or '').strip())
+            people = people_at(p['id'])
             return {'href': p['href'], 'name': p['name'], 'pic': glance.get('pic') or '',
-                    'charm': charm,
+                    'charm': (self._symbol_href('page-graves', self.out_dir) or charm) if kind == 'cemetery' else charm,
                     # Where it is: the places above it, never its own name
                     # again ("Washington County, New York, USA").
                     'line': ', '.join(self._place_where(p['id'])),
-                    'years': f'{events:,} event{"" if events == 1 else "s"}'}
+                    'years': (f'{people:,} {"person" if people == 1 else "people"}'
+                              if people else '')}
 
         for g in ordered:
             g['rows'] = [place_row(p) for p in g['places']]
@@ -16187,8 +16310,9 @@ class _SiteBuilder:
         # Each journey in words, for a reader with no script and for paper.
         moves = [{'name': j['name'], 'href': j['href'], 'life': j['life'],
                   'stops': ' → '.join(
-                      f"{names.get(s['place'], '')} {s['year_from']}"
+                      f"{s['year_from']}"
                       + (f" to {s['year_to']}" if s['year_to'] != s['year_from'] else '')
+                      + f" {s.get('words') or names.get(s['place'], '')}"
                       for s in j['stops'])}
                  for j in data['journeys']]
         self._write_page(self.out_dir / 'map.html', 'map.html', {
@@ -22851,6 +22975,7 @@ class _SiteBuilder:
         return {'axis': [{'year': t, 'left': pct(t)} for t in ticks], 'rows': rows,
                 'family_years': _family_years(all_spans),
                 'home_years': _home_years(all_spans),
+                'stretches': len(_merged_spans(all_spans)),
                 'first_year': min((lo for lo, _hi in all_spans), default=None),
                 'last_year': max((hi for _lo, hi in all_spans), default=None)}
 
@@ -23477,10 +23602,19 @@ class _SiteBuilder:
             sid = s.get('sid')
             if sid and sid in self.source_pages and sid in self.source_meta:
                 r = self._record_row(sid, page_dir)
-                r.update({'num': s['num'], 'id': f"fn-{s['num']}", **_NOT_A_PERSON_PAGE})
+                r.update({'num': s['num'], 'id': f"fn-{s['num']}", **_NOT_A_PERSON_PAGE,
+                          '_order': (0, self.source_meta[sid]['date_min'] or '9999',
+                                     fold_accents(self.source_meta[sid]['title'] or '').lower())})
                 records.append(r)
             else:
-                records.append({'plain': s['html'], 'num': s['num'], 'id': f"fn-{s['num']}"})
+                records.append({'plain': s['html'], 'num': s['num'], 'id': f"fn-{s['num']}",
+                                '_order': (1, '', '')})
+        # Listed in the order of their dates, each keeping its own number (the
+        # footnotes above count in the order the page cites them, so the
+        # numbers alone would jump about in time). A line with no record to
+        # open (the shared "Restricted" line) closes the list.
+        records = [r for _k, r in sorted(
+            enumerate(records), key=lambda kr: kr[1].pop('_order') + (kr[0],))]
 
         # "Elsewhere", under the map (plan W3): the place on OpenStreetMap,
         # directions there, and its pin on the family map when it has one.
@@ -23565,7 +23699,15 @@ class _SiteBuilder:
         were held back."""
         rows: list[dict] = []
         if who and who['family_years']:
-            rows.append({'label': 'Family here', 'html': who['family_years']})
+            # A long run of separate years is told by its two ends and how
+            # many stretches it holds (the chart below draws each), never as
+            # one stay from the first to the last.
+            if who['stretches'] > _FAMILY_YEARS_MAX:
+                family = (f"Records from {int(who['first_year'])} to {int(who['last_year'])}, "
+                          f"at several times")
+            else:
+                family = who['family_years']
+            rows.append({'label': 'Family here', 'html': family})
         if people:
             shown = [str(p['html']) for p in people[:_FACT_NAMES_MAX]]
             text = ', '.join(shown)
@@ -23979,6 +24121,29 @@ class _SiteBuilder:
         # The page that explains the marks needs no one-line legend on paper.
         self._write_page(self.out_dir / 'dates.html', 'dates.html',
                          {'root_prefix': '.', 'dates_legend': False})
+
+    def build_not_found_page(self) -> None:
+        """`404.html`: what a host shows for an address that is not on the
+        site, with the menu, the search box and one plain sentence, so a
+        mistyped address is never the host's own bare page. The host shows
+        it at the address that was asked for, however deep (`/persons/x/y`),
+        so a link written relative to the page ("../index.html") would point
+        somewhere else every time. Every link and file here is written from
+        the host's root instead: `/` unless fha.yaml `site: base_path:` says
+        the site lives in a folder of its host (`/family/`), in which case
+        the links start `/family/`. A copy opened from a disk or a stick, with
+        no host to ask, shows this page unstyled; nothing else links to it.
+        Not built for the workbench, which is its own server."""
+        if self.workbench:
+            return
+        self._page_label = '404.html'
+        site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}
+        folder = str(site_cfg.get('base_path') or '').strip().strip('/')
+        root = f'/{folder}' if folder else '/.'
+        icon = self._symbol_href('page-home', self.out_dir)
+        self._write_page(self.out_dir / '404.html', '404.html',
+                         {'root_prefix': root, 'dates_legend': False, 'base_known': bool(folder),
+                          'favicon': f'{root}/{icon}' if icon else None})
 
     def _research_began(self) -> str | None:
         """The first day a claim in this archive was reviewed ('YYYY-MM-DD'),
@@ -28520,11 +28685,14 @@ class _SiteBuilder:
         places = []
         for lid in sorted(self.place_pages):
             name = self.place_names.get(lid) or fmt_id_display(lid)
-            within = self.place_meta[lid]['within']
+            # The grey line after a place's name in a suggestion: the two
+            # places nearest above it, as the Places list gives them
+            # ("Breton County, Kansas"), whether the registry holds them in
+            # `within:` or only in the place's hierarchy.
             places.append({
                 'name': name, 'href': f'places/{_page_filename(lid)}',
                 't': _search_tokens(name, *alt_names.get(lid, ())),
-                'within': (self.place_names.get(within) or '') if within in self.place_pages else ''})
+                'within': ', '.join(self._place_where(lid)[:2])})
 
         sources = []
         for sid in sorted(self.source_pages):
@@ -29129,7 +29297,11 @@ class _SiteBuilder:
             first = glance.get('first')
             rows.append({
                 'href': f'places/{_page_filename(lid)}', 'name': name,
-                'pic': glance.get('pic') or '', 'charm': charm,
+                # A cemetery wears the grave charm, not the compass every
+                # other place does.
+                'pic': glance.get('pic') or '',
+                'charm': ((self._symbol_href('page-graves', self.out_dir) or charm)
+                          if place_kind_key(kind_text) == 'cemetery' else charm),
                 'line': ' · '.join(line), 'years': ' · '.join(counts),
                 'group': group, 'kind': place_kind_key(kind_text) or _NO_KIND,
                 'people': people, 'records': records,
@@ -29191,6 +29363,9 @@ class _SiteBuilder:
         self._write_page(self.out_dir / 'places.html', 'places.html', {
             'root_prefix': '.', 'linked': self.linked, 'groups': groups,
             'kinds': kinds, 'total': total, 'map': self._places_map(rows),
+            # A short list is simply all there: the bar and the pages come
+            # with a dozen places, as on Stories & events.
+            'bar': total > _LIST_BAR_FROM,
             'count_text': _index_count_text(total, total, ('place', 'places')),
             'has_map': self._map_data() is not None, 'has_graves': bool(self._graves()),
             'nav_current': 'places'})
@@ -30002,7 +30177,7 @@ class _SiteBuilder:
     def _page_count(self) -> int:
         """How many pages a build writes: one per source, person, place,
         family group (couple),
-        shown event and photo page, plus discoveries.html, index.html and dates.html, plus search.html when
+        shown event and photo page, plus discoveries.html, index.html and dates.html, plus 404.html (not in the workbench), plus search.html when
         search is on, plus graves.html when anyone has a grave to list, plus
         calendar.html when the calendar is on (not in the workbench), plus
         statistics.html when statistics are on, plus questions.html when the
@@ -30019,7 +30194,8 @@ class _SiteBuilder:
                 # and photos.html listing them
                 + (len(self._galleries()) + 1 if self._galleries() else 0)
                 # discoveries.html, index.html and dates.html
-                + 3 + (1 if self.show_search else 0) + (1 if self._graves() else 0)
+                + 3 + (0 if self.workbench else 1)   # 404.html
+                + (1 if self.show_search else 0) + (1 if self._graves() else 0)
                 + (1 if self._wall_calendar_on() else 0)
                 + (1 if self.show_whats_new else 0)
                 + (1 if self.show_statistics else 0)
@@ -30207,6 +30383,10 @@ class _SiteBuilder:
             full['symbol'] = functools.partial(self._symbol_href, page_dir=path.parent)
             # The breadcrumb above the title (decision 13), base.html draws it.
             full['crumbs'] = self._page_crumbs(template, ctx, path)
+            # The menu marks the section a detail page belongs to (a person's
+            # page, People), unless the page says otherwise.
+            if template in _NAV_SECTION:
+                full['nav_current'] = _NAV_SECTION[template]
             full.update(ctx)
             self._note_output(path)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -30298,6 +30478,7 @@ class _SiteBuilder:
         self.build_related_page()
         self.build_discoveries_page()
         self.build_dates_page()
+        self.build_not_found_page()
         if self.show_whats_new:
             self.build_whats_new_page()
         if self.show_questions:
@@ -30663,7 +30844,7 @@ class _SiteBuilder:
                 self.photos_dir, self.galleries_dir, self.out_dir / 'photos.html',
                 self.media_dir, self.data_dir, self.vendor_dir, self.assets_dir,
                 self.out_dir / 'index.html', self.out_dir / 'discoveries.html',
-                self.out_dir / 'dates.html',
+                self.out_dir / 'dates.html', self.out_dir / '404.html',
                 self.out_dir / 'graves.html', self.out_dir / 'map.html',
                 self.out_dir / 'questions.html', self.out_dir / 'records-differ.html',
                 # Listed whether the calendar is on or off, so switching it

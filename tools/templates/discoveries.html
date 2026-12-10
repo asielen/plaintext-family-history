@@ -24,7 +24,7 @@
   {% for y in years %}
   {% if by_year %}<h2 class="disc-year">{{ y.year or 'Undated' }}</h2>{% endif %}
   <ul class="disc-cards">
-    {% for d in y.cards %}{{ discovery_card(d) }}{% endfor %}
+    {% for d in y.cards %}{{ discovery_card(d, level=3 if by_year else 2) }}{% endfor %}
   </ul>
   {% endfor %}
   {% elif content_html %}

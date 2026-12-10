@@ -208,12 +208,12 @@ class PinTests(_Base):
         self.assertEqual(fairview['label'], 'Fairview, Breton County, Kansas, USA')
         self.assertEqual(fairview['people'],
                          [{'name': 'Ethel Hartley', 'href': f'persons/{ETHEL}.html'}])
-        # The township has no coordinates: listed under the map with its two
-        # events, never drawn at a guessed spot.
+        # The township has no coordinates: listed under the map,
+        # never drawn at a guessed spot.
         self.assertNotIn(TOWNSHIP, [p['id'] for p in data['places']])
         page = self.page()
         self.assertRegex(page, r'(?s)no map position yet.*?'
-                               rf'<a href="places/{TOWNSHIP}\.html">Breton Township</a>.*?2 events')
+                               rf'<a href="places/{TOWNSHIP}\.html">Breton Township</a>.*?1 person')
 
     def test_a_cemetery_without_coordinates_counts_on_its_town(self):
         self.seed_family()
@@ -224,6 +224,18 @@ class PinTests(_Base):
         self.assertEqual(fairview['events'], 2)
         self.assertEqual(self.names(fairview), ['Thomas Edward Hartley'])
         self.assertIsNone(self.pin(CEMETERY))
+
+    def test_a_towns_count_is_its_names_and_the_more_it_says(self):
+        # A town whose cemetery has a pin of its own: the people buried there
+        # are counted on the town's page, so the panel's names plus "more"
+        # must still add up to the count it states.
+        self.seed_family()
+        self.conn.execute('UPDATE places SET lat = 39.81, lon = -95.61 WHERE id = ?', (CEMETERY,))
+        self.claim('c-aaaaaaaaaa', 'burial', [THOMAS], CEMETERY, roles={THOMAS: 'deceased'})
+        self.claim('c-bbbbbbbbbb', 'residence', [MARGARET], FAIRVIEW)
+        self.build()
+        fairview = next(p for p in self.data()['places'] if p['id'] == FAIRVIEW)
+        self.assertEqual(len(fairview['people']) + fairview['more_people'], fairview['count'])
 
     def test_a_claim_places_only_the_people_it_is_about(self):
         # A child named on his father's residence, and a father named on his
@@ -520,6 +532,25 @@ class JourneyTests(_JourneyBase):
         self.assertEqual((j['undated'], j['unplaced']), (0, 0))
         pins = {p['id'] for p in self.data()['places']}
         self.assertTrue({s['place'] for s in j['stops']} <= pins, 'every stop is a pin')
+
+    def test_a_span_at_one_place_is_never_worded_as_one_event(self):
+        # A wedding in 1871, then residence records to 1885, is not a wedding
+        # that lasted fourteen years; a birth then census records is not a
+        # birth over decades. A single dated event keeps its own verb.
+        self.claim('c-gggggggggg', 'birth', [THOMAS], ELM_CREEK, roles={THOMAS: 'child'}, date='1840')
+        self.claim('c-aaaaaaaaaa', 'marriage', [THOMAS, MARGARET], FAIRVIEW,
+                   roles={THOMAS: 'spouse', MARGARET: 'spouse'}, date='1871')
+        self.claim('c-bbbbbbbbbb', 'residence', [THOMAS], FAIRVIEW, date='1880')
+        self.claim('c-cccccccccc', 'residence', [THOMAS], FAIRVIEW, date='1885')
+        self.claim('c-dddddddddd', 'birth', [ETHEL], ELM_CREEK, roles={ETHEL: 'child'}, date='1850')
+        self.claim('c-eeeeeeeeee', 'census', [ETHEL], ELM_CREEK, roles={ETHEL: 'head'}, date='1860')
+        self.claim('c-ffffffffff', 'death', [ETHEL], HAYS, roles={ETHEL: 'deceased'}, date='1900')
+        self.build()
+        words = lambda who: [s['words'] for s in self.journey(who)['stops']]   # noqa: E731
+        self.assertEqual(words('Thomas Edward Hartley'), ['Born in Elm Creek', 'Living in Fairview'])
+        ethel = words('Ethel Hartley')
+        self.assertEqual(ethel[0], 'Living in Elm Creek')
+        self.assertEqual(ethel[1], 'Died in Hays')
 
     def test_a_stop_sits_at_the_middle_of_its_date(self):
         # "About 1840" spans 1839 to 1841 and reads 1840, not the 1839 its
