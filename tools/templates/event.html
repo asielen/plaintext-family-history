@@ -57,16 +57,32 @@
       the name, and their part in plain words with their age that day. Past
       about eight people a table keeps a long guest list easy to scan. -#}
   {% if event.people | length > 8 %}
+  {%- set first = event.people[:12] %}{% set rest = event.people[12:] %}
   <div class="table-scroll">
   <table class="claims event-people">
     <thead><tr><th>Person</th><th>Part</th><th>Age that day</th><th>Relationship</th></tr></thead>
     <tbody>
-    {% for p in event.people %}
+    {% for p in first %}
       <tr><td>{{ p.html }}</td><td>{{ p.part }}</td><td>{{ p.age | replace('aged ', '') }}</td><td>{{ p.kin }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
+  {%- if rest %}
+  <details class="event-people-rest">
+    <summary>Show the other {{ rest | length }} people</summary>
+    <div class="table-scroll">
+    <table class="claims event-people">
+      <thead class="visually-hidden"><tr><th>Person</th><th>Part</th><th>Age that day</th><th>Relationship</th></tr></thead>
+      <tbody>
+      {% for p in rest %}
+        <tr><td>{{ p.html }}</td><td>{{ p.part }}</td><td>{{ p.age | replace('aged ', '') }}</td><td>{{ p.kin }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </details>
+  {%- endif %}
   {% else %}
   <ul class="prows prows-cards event-people">
     {%- for p in event.people %}{{ parts.person_row(p.person) }}

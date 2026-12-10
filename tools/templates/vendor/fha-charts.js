@@ -1109,8 +1109,12 @@
       if (!svg || svg.classList.contains('chart-fan') && !state.zoom) return;
       var vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number);
       if (state.preview || vb.length !== 4) { svg.style.width = ''; return; }
-      svg.style.width = state.zoom ? Math.round(vb[2] * state.zoom) + 'px' : '100%';
-      svg.style.maxWidth = state.zoom ? 'none' : '100%';
+      // Fit: fill the width, but never shrink the words past reading (a phone
+      // scrolls the chart sideways at its own size instead), nor blow them up.
+      var fit = holder.clientWidth && vb[2] ? holder.clientWidth / vb[2] : 1;
+      var scale = state.zoom || (fit < 0.7 ? 1 : Math.min(fit, 1.4));
+      svg.style.width = Math.round(vb[2] * scale) + 'px';
+      svg.style.maxWidth = 'none';
       svg.style.minWidth = '0';
     }
 

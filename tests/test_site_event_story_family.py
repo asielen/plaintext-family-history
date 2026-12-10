@@ -321,10 +321,10 @@ class ChartsControlsTests(unittest.TestCase):
         self.assertNotIn('>Not recorded<', body)
         self.assertIn('<title>Not recorded yet</title>', body)
 
-    def test_preview_starts_off_and_the_chart_fills_the_width(self):
+    def test_preview_starts_off_and_the_chart_is_sized_for_reading(self):
         dom = self.dom('charts.html#start=p-de957bcda1&type=pedigree')
         self.assertRegex(dom, r'data-chart-opt="preview"[^>]*aria-pressed="false"')
-        self.assertRegex(dom, r'<svg class="family-chart chart-pedigree[^>]*style="width: 100%')
+        self.assertRegex(dom, r'<svg class="family-chart chart-pedigree[^>]*style="width: [0-9]+px')
 
 
 class RelatedPageTests(unittest.TestCase):

@@ -1919,7 +1919,7 @@ a.fha-name:hover { color: var(--accent); }
    a faded box a line resting on weak proof. Controls are plain words. */
 .chart-tools { display: grid; gap: var(--space-2); margin: var(--space-3) 0; }
 .chart-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0; font-size: var(--text-sm); }
-.chart-bar .ctl-picker { width: 14rem; }
+.chart-bar .ctl-picker { width: 17rem; }
 .chart-ctl-word { color: var(--muted); }
 .chart-print-tools { padding-top: var(--space-2); border-top: 1px solid var(--rule); }
 .chart-zoom { display: flex; gap: var(--space-2); justify-content: flex-end; margin: var(--space-2) 0 0; }
@@ -2561,6 +2561,8 @@ ul.prows-cards > .prow .prow-face { grid-row: 1 / span 2; align-self: start; }
    right of the words on a wide screen, under them on a phone. */
 .event-story.has-evidence { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-4) var(--space-6); }
 .event-story.has-evidence > .prose { flex: 999 1 26rem; min-width: 0; }
+.event-people-rest > summary { cursor: pointer; padding: var(--space-3) 0; color: var(--link); font-size: var(--text-sm); }
+@media print { .event-people-rest:not([open]) > :not(summary) { display: block; } .event-people-rest > summary { display: none; } }
 .event-evidence { flex: 1 1 12rem; max-width: 20rem; margin: 0; }
 .event-evidence a { display: block; }
 .event-evidence img { display: block; width: auto; max-width: 100%; height: auto; border: 1px solid var(--rule);
@@ -2836,4 +2838,15 @@ a.fgs-down .icon { width: 1em; height: 1em; }
   .print-only { display: block !important; }
   .wall-month-block { break-after: page; break-inside: avoid; margin-bottom: 0; }
   .wall-month td { height: 4rem; }
+}
+
+/* A long guest list on a phone: each person is a name with their part, age and
+   kin under it on one muted line, not four cramped columns. */
+@media (max-width: 40rem) {
+  table.event-people thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.event-people, table.event-people tbody { display: block; }
+  table.event-people tr { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
+  table.event-people td { display: block; padding: 0; border: 0; color: var(--muted); font-size: var(--text-sm); }
+  table.event-people td:first-child { flex: 1 0 100%; color: var(--ink); font-size: var(--text-base); }
+  table.event-people td:empty { display: none; }
 }
