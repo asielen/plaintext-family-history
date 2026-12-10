@@ -21,7 +21,12 @@
             the table takes the picture's shape before it loads, `caption`
             words shown under the table while it is in view, `faces` the
             boxes drawn over it ([{'face', 'label', 'unknown', 'left', 'top',
-            'width', 'height'}], fractions of the picture in percent)
+            'width', 'height'}], fractions of the picture in percent),
+            `crowded` the class for names that would cover a face or one
+            another on a phone without script, 'faces-crowded-small' (then
+            a phone shows the frames alone, and a name only for the face
+            pointed at; a wider screen shows the names; the script measures
+            again at every width)
     noun    what one item is ("version", "page"), for the arrows' names
     faces   draw the Face tags button (the pictures have faces)
     rotate  draw the Rotate button (key R); a turn is for reading only
@@ -67,7 +72,7 @@
   {%- endif %}
   <div class="ws-viewport" data-viewer-viewport tabindex="0" role="group" aria-label="{{ label }}">
     {%- for it in items %}
-    <figure class="ws-item" data-viewer-item="{{ it.index }}" data-label="{{ it.label }}" data-ar="{{ _ar(it) }}"{% if not loop.first %} hidden{% endif %}>
+    <figure class="ws-item{% if it.crowded %} {{ it.crowded }}{% endif %}" data-viewer-item="{{ it.index }}" data-label="{{ it.label }}" data-ar="{{ _ar(it) }}"{% if not loop.first %} hidden{% endif %}>
       <div class="ws-frame"><img src="{{ it.src }}" alt="{{ it.alt }}"{% if it.size and it.size[0] %} width="{{ it.size[0] }}" height="{{ it.size[1] }}"{% endif %}{% if not loop.first %} loading="lazy"{% endif %}>
         {%- for f in it.faces or [] %}
         <span class="face-box{% if f.unknown %} face-unknown{% endif %}" data-face="{{ f.face }}" style="left:{{ f.left }}%;top:{{ f.top }}%;width:{{ f.width }}%;height:{{ f.height }}%"><span class="face-name">{{ f.label }}</span></span>

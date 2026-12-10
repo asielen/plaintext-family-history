@@ -10,7 +10,7 @@
     leaves out. -#}
 <article class="index-page">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}People born {{ label }}</h1>
-  <p class="index-lede">{{ people | length }} {{ 'person' if people | length == 1 else 'people' }} on this site, oldest first.{% if not linked %} Living people are not listed.{% endif %}</p>
+  <p class="index-lede">{{ people | length }} {{ 'person' if people | length == 1 else 'people' }} on this site, oldest first.</p>
   <ul class="prows">
     {%- for p in people %}
     {{ parts.person_row(p) }}

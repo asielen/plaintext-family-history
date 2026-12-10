@@ -2,6 +2,7 @@
 {% import "_parts.html" as parts %}
 {% from "_icons.html" import icon %}
 {% block title %}People - {{ site_title }}{% endblock %}
+{% block head %}<noscript><style>.fbar[data-reserve] { display: none; }</style></noscript>{% endblock %}
 {% block content %}
 {#- The People index (TOOLING 12, "Indexes"; docs/DESIGN.md, "Shared parts").
     A search box over every name, then each family name as a row that opens
@@ -14,7 +15,7 @@
 <article class="index-page index-people" data-index="people" data-noun-one="person" data-noun="people"
          data-empty-text="Nobody here has a name like that. Try fewer letters, or just the family name.">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}People</h1>
-  <p class="index-lede">{% if show_search %}Find someone by name, or open a family name to see everyone who carried it.{% else %}Open a family name to see everyone who carried it.{% endif %}{% if not linked %} Living people are not listed.{% endif %}</p>
+  <p class="index-lede">{% if show_search %}Find someone by name, or open a family name to see everyone who carried it.{% else %}Open a family name to see everyone who carried it.{% endif %}</p>
   {%- if has_related or charts_href or has_by_time %}
   <p class="index-actions">
     {%- if charts_href %}<a class="ctl" href="{{ charts_href }}">{{ icon('chart') }}Charts</a>{% endif %}
@@ -22,12 +23,15 @@
     {%- if has_by_time %}<a class="ctl" href="people-by-time.html">{{ icon('date') }}People by when they were born</a>{% endif %}
   </p>
   {%- endif %}
+  {#- The count line the script writes, in the page from the start so the bar does not grow when it binds. -#}
+  {% set names_n = (groups | map(attribute='names') | map('length') | sum) if groups else 0 %}
+  {% set count_text = ('{:,}'.format(count) ~ (' person' if count == 1 else ' people') ~ (' in ' ~ '{:,}'.format(names_n) ~ (' family name' if names_n == 1 else ' family names') if names_n else '')) %}
   {% if show_search %}
   {%- call parts.filter_bar('Find a person by name',
         search={'label': 'Find a person by name',
                 'placeholder': 'Search ' ~ ('{:,}'.format(count)) ~ (' person' if count == 1 else ' people') ~ ' by name',
                 'short': 'Search by name'},
-        count='', display='open') %}
+        count=count_text, display='open', reserve=true, wake=true) %}
     <span class="people-sort" data-people-sort hidden>
       {{ parts.dropdown('sort', 'Order', [{'value': 'best', 'label': 'Best match'}, {'value': 'born', 'label': 'Year of birth'}], icon_name='sort') }}
     </span>
@@ -88,6 +92,9 @@
   {% endif %}
   </div>
 </article>
-{% if show_search %}<script src="data/search-data.js"></script>{% endif %}
-<script src="vendor/fha-index.js"></script>
+{#- Both start loading once the page has painted (the site's own lazy loader,
+    vendor/fha-site.js), so the 200 KB name list does not take the line from
+    the stylesheet and fonts the first words wait for. -#}
+{% if show_search %}<script type="fha/lazy" data-src="data/search-data.js"></script>{% endif %}
+<script type="fha/lazy" data-src="vendor/fha-index.js"></script>
 {% endblock %}

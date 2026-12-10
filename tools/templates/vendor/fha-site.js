@@ -89,6 +89,11 @@ document.addEventListener('focusin', function (e) {
   // as soon as beforeprint ends, so a chart still on its way prints as its
   // list; the "Print this page" button below waits for them instead.
   window.addEventListener('beforeprint', start);
+  // A box the lazy scripts will bind (data-wake) starts them as soon as the
+  // reader reaches for it, so it does not sit dead until the page is done.
+  Array.prototype.forEach.call(document.querySelectorAll('[data-wake]'), function (box) {
+    ['pointerdown', 'focusin'].forEach(function (ev) { box.addEventListener(ev, start, { once: true }); });
+  });
   window.fhaWhenChartsLoaded = function (cb) {
     if (window.FHA_LAZY_LOADED) { cb(); return; }
     document.addEventListener('fha:lazy-loaded', function () { window.setTimeout(cb, 50); }, { once: true });
