@@ -577,6 +577,34 @@ class KeptRecordDatesAndPeopleTests(_Page):
         self._certificate('1950-04')
         self.assert_fact_by_year()
 
+    def _unroled_certificate(self):
+        # An older record shape (PR #755 review): the birth names the baby
+        # and her father with no `roles:`, so it cannot say whose birth it
+        # is; the privacy reading takes everyone on it as its subject.
+        self.seed_couple()
+        self.person(AMY, 'Amy Lynn Tillman', living='true')
+        self.source(CERT, 'Birth certificate', source_type='vital-record', date='1950-04-03')
+        self.conn.execute("UPDATE sources SET date_min = '1950-04-03' WHERE id = ?", (CERT,))
+        self.claim('c-dddddddddd', CERT, 'birth', '1950-04-03', [AMY, THOMAS])
+        self.claim('c-eeeeeeeeee', CERT, 'occupation', '1950-04-03', [THOMAS])
+        self.conn.execute("UPDATE claims SET value = 'Thomas kept the store' "
+                          "WHERE id = 'c-eeeeeeeeee'")
+
+    def test_a_birth_with_no_roles_still_cuts_the_dates(self):
+        self._unroled_certificate()
+        self.build()
+        self.assert_fact_by_year()
+
+    def test_a_vital_with_no_roles_on_that_record_gives_its_year_only(self):
+        # Another birth on the same record that cannot say whose it is
+        # (no roles) keeps no day: it may be the living child's.
+        self._unroled_certificate()
+        self.person('p-dddddddddd', 'Dora Tillman')
+        self.claim('c-gggggggggg', CERT, 'baptism', '1950-04-03', ['p-dddddddddd', THOMAS])
+        self.build()
+        self.assert_no_birthday()
+        self.assertIn('Dora Tillman', self.page(CERT))
+
     def test_a_family_name_page_takes_no_record_through_a_withheld_tie(self):
         # Delta audit 3: the dead mother's only link to her living
         # daughter's birth certificate is the withheld claim that she is the

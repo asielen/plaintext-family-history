@@ -127,6 +127,8 @@ class _Base(unittest.TestCase):
                       '  status: accepted', '  confidence: low']
             if c.get('date'):
                 lines.append(f'  date: "{c["date"]}"')
+            if c.get('place'):
+                lines.append(f'  place: "{c["place"]}"')
             if c.get('anchor'):
                 lines.append(f'  anchor: "{c["anchor"]}"')
             if c.get('roles'):
@@ -535,6 +537,27 @@ class PersonPageTests(_Base):
         self.assertIn('<h2>Recordings</h2>', html)
         self.assertIn(f'documents/interviews/{SESSION}/{SESSION}_{SID}.m4a', html)
         self.assertIn(QUOTE, html)
+
+    def test_the_owners_preview_reads_speakers_named_by_name(self):
+        # PR #755 review: a house registered inside a town makes the preview
+        # ask a shared-build twin whether anything recorded there would be
+        # published. The twin read the speakers without the name lookups a
+        # full build sets up, so a restricted speaker written by name went
+        # uncounted and the preview said the house would be shown.
+        self.person(QUIET, 'Ruth Hartley', extra='restricted: by-request\n')
+        (self.root / 'places').mkdir(exist_ok=True)
+        (self.root / 'places' / 'places.yaml').write_text(
+            '- id: l-aaaaaaaaaa\n  name: Fairview\n  hierarchy: Fairview, Kansas, USA\n'
+            '- id: l-bbbbbbbbbb\n  name: 12 Oak Street\n  within: l-aaaaaaaaaa\n',
+            encoding='utf-8')
+        self.source(speakers=(GRANDPA, '"[[Ruth Hartley]]"'), claims=[
+            {'id': 'c-aaaaaaaa01', 'persons': [GRANDPA], 'place': '[[l-bbbbbbbbbb]]'}])
+        shared = Path(self._tmp.name) / 'shared'
+        self.build(out=shared)
+        self.assertFalse((shared / 'places' / 'l-bbbbbbbbbb.html').exists())
+        self.build(linked=True)
+        house = (self.out / 'places' / 'l-bbbbbbbbbb.html').read_text(encoding='utf-8')
+        self.assertIn('Nothing recorded here would be published', house)
 
     def test_person_pages_are_identical_build_to_build(self):
         self.source(extra=_quotes((GRANDPA, QUOTE, '00:14:32')))

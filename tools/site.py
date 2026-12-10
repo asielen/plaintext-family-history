@@ -10330,18 +10330,34 @@ class _SiteBuilder:
 
     def _hidden_birth_claims(self, people: dict, types: dict, hidden: set[str]) -> set[str]:
         """The withheld claims that are a living, unknown or restricted
-        person's own birth or baptism (the `child` on it, `_lib.vital_subjects`;
-        with no subject said, any hidden person on it), SPEC §21's list."""
+        person's own birth or baptism, SPEC §21's list. Who a birth is about
+        is the privacy reading (`_lib.claim_subjects`): the `child`, and,
+        failing closed, anyone it names with no role, so an older birth
+        naming the baby and her father with no `roles:` still counts."""
         out: set[str] = set()
         for cid, rows in people.items():
             if (str(types.get(cid) or '').lower() not in ('birth', 'baptism')
                     or self._claim_verdicts.get(cid) != CLAIM_WITHHELD):
                 continue
-            subjects = vital_subjects(types.get(cid), claim_role_pairs(rows))
-            named = [pid for pid, _role in rows] if subjects is None else subjects
-            if any(pid in hidden for pid in named):
+            if any(pid in hidden for pid in claim_subjects(types.get(cid),
+                                                           claim_role_pairs(rows))):
                 out.add(cid)
         return out
+
+    def _own_dated_vital(self, cid: str, ctype) -> bool:
+        """Is this a vital claim that says, by its roles, whose own day it
+        is (a twin's birth with `child:` on him), so it keeps its day on a
+        record whose date is cut (`_year_only_facts`)? A vital naming anyone
+        with no role cannot say, and fails closed to its year."""
+        if str(ctype or '').lower() not in _OWN_DAY_TYPES:
+            return False
+        pairs = claim_role_pairs([(r['person_id'], r['role']) for r in self.conn.execute(
+            'SELECT person_id, role FROM claim_persons WHERE claim_id = ? ORDER BY position',
+            (cid,))])
+        own = vital_subjects(ctype, pairs)
+        if not own:
+            return False
+        return set(claim_subjects(ctype, pairs)) <= set(own)
 
     def _year_only_facts(self) -> None:
         """On the record of a hidden person's own birth or baptism
@@ -10350,7 +10366,9 @@ class _SiteBuilder:
         occupation on his living daughter's birth certificate is often dated
         her birthday, or from it, or by its month, and the site never states
         that day (SPEC §21). Another person's own vital on the same register
-        (a twin's birth, `_OWN_DAY_TYPES`) is their own day and keeps it.
+        keeps its day only when its roles say whose it is (a twin's birth
+        with `child:` on him, `_own_dated_vital`); one with no roles cannot,
+        and gives its year.
 
         Every page, list, data file and sort key reads a claim's date from
         the index's `claims` table, so a shared build puts a temporary view
@@ -10367,8 +10385,8 @@ class _SiteBuilder:
         cut = []
         for r in rows:
             if (r['source_id'] not in sids or r['id'] in self._hidden_births
-                    or str(r['type'] or '').lower() in _OWN_DAY_TYPES
-                    or not (r['date_edtf'] or r['date_min'] or r['date_max'])):
+                    or not (r['date_edtf'] or r['date_min'] or r['date_max'])
+                    or self._own_dated_vital(r['id'], r['type'])):
                 continue
             cut.append((r['id'],
                         _edtf_years_only(r['date_edtf']) if r['date_edtf'] else r['date_edtf'],
@@ -10471,6 +10489,15 @@ class _SiteBuilder:
                             linked=False, picture_pool=False)
         twin._load_meta()
         twin._load_restriction_markers()
+        # Who a record names reads a speaker written by name and the photo
+        # catalog's face tags (`_source_extra_named_pids`), which `prepare`
+        # set up on this builder; the twin borrows them, read-only, so it
+        # counts the same people a shared build would.
+        twin.alias_map = self.alias_map
+        twin._alias_candidates = self._alias_candidates
+        twin.photos_conn = self.photos_conn
+        twin.photos_gate_conn = self.photos_gate_conn
+        twin.photos_status = self.photos_status
         twin._decide_privacy()
         return twin
 
