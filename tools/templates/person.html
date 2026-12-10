@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon, label_icon, label_mark, mark_or_icon %}
-{% from "_page.html" import sources_list, cite_line %}
+{% from "_page.html" import photo_strip, sources_list, cite_line %}
 {% from "_person_records.html" import records_section, tl_thumb %}
 {% import "_parts.html" as parts %}
 {% block title %}{{ person.name }} - {{ site_title }}{% endblock %}
@@ -321,18 +321,7 @@
   {%- set strip = person.strip %}
   <div class="sect-head"><h2 id="photos">Photos &amp; media</h2>
     {%- if strip.gallery and strip.gallery.count > 1 %}<a class="sect-more" href="{{ strip.gallery.href }}">All {{ '{:,}'.format(strip.gallery.count) }} photos <span aria-hidden="true">&rarr;</span></a>{% endif %}</div>
-  <ul class="pcards pcards-strip" data-popup-group data-popup-title="{{ person.name }}"{% if person.gallery %} data-popup-gallery="{{ person.gallery.id }}"{% endif %}>
-    {%- for p in strip.tiles %}
-    <li>{{ parts.card(p.page_href or p.full_href, p.label or 'A photo', picture=(none if p.standin else p.href),
-                      charm=(symbol('page-photo') if p.standin else none), strip=true,
-                      size=p.box, cropped=p.cropped, focus=p.focus,
-                      attrs=({'data-popup': p.popup_json} if p.popup_json else none) if p.page_href
-                            else {'target': '_blank', 'rel': 'noopener'}) }}</li>
-    {%- endfor %}
-    {%- if strip.more %}
-    <li>{{ parts.card(strip.gallery.href, '+' ~ '{:,}'.format(strip.more) ~ ' more', 'Open gallery', strip=true) }}</li>
-    {%- endif %}
-  </ul>
+  {{ photo_strip(strip, person.name) }}
   {% endif %}
 
   {% if person.stories_html or person.written_stories or person.newspaper_stories or workbench %}

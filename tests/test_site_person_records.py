@@ -461,17 +461,18 @@ SHAPES = [('portrait.jpg', 600, 900, []), ('square.jpg', 600, 600, []),
           ('panorama.jpg', 2400, 600, [(0.7, 0.5)]), ('strip.jpg', 300, 1500, []),
           # One face at the left, two together at the right.
           ('crowd.jpg', 2400, 600, [(0.08, 0.5), (0.86, 0.5), (0.94, 0.5)]),
-          # Two faces whose centres are 44% apart, inside the 4/9 the crop
-          # shows, but whose edges, 6% wide each, are 50% apart: both cannot
-          # show whole.
-          ('ends.jpg', 2400, 600, [(0.10, 0.5, 0.06), (0.54, 0.5, 0.06)])]
+          # Two faces whose centres are 50% apart, just inside the half the
+          # crop shows, but whose edges, 6% wide each, are 56% apart: both
+          # cannot show whole.
+          ('ends.jpg', 2400, 600, [(0.10, 0.5, 0.06), (0.60, 0.5, 0.06)])]
 
 
 @unittest.skipUnless(base.site._PIL_AVAILABLE, 'Pillow not installed')
 class StripShapeTests(unittest.TestCase):
     """Every tile in the strip is one row tall and as wide as its picture's
-    own shape, so a portrait keeps its heads; only a shape past 2:3 or 16:9
-    is cropped, around the faces when the photo has them marked."""
+    own shape, so a portrait keeps its heads; only a shape past 1:2 or 2:1
+    (the owner's clamp) is cropped, around the faces when the photo has them
+    marked."""
 
     @classmethod
     def setUpClass(cls):
@@ -561,11 +562,11 @@ class StripShapeTests(unittest.TestCase):
 
     def test_a_panorama_is_clamped_and_cropped_around_its_faces(self):
         tile = self.tile('Panorama')
-        self.assertEqual(self.size(tile), (256, 144))     # 16:9 at most
+        self.assertEqual(self.size(tile), (288, 144))     # 2:1 at most
         self.assertIn('is-cropped', tile)
-        # The face at 70% across: the crop shows the 4/9 of the width
-        # around it, (0.7 - 2/9) / (1 - 4/9) = 86% of the way along.
-        self.assertIn('style="aspect-ratio: 256 / 144; object-position: 86% 50%"', tile)
+        # The face at 70% across: the crop shows the half of the width
+        # around it, (0.7 - 1/4) / (1 - 1/2) = 90% of the way along.
+        self.assertIn('style="aspect-ratio: 288 / 144; object-position: 90% 50%"', tile)
 
     def test_faces_too_far_apart_to_show_together_keep_the_biggest_group(self):
         # Not the empty middle between them: the two faces together at the
@@ -573,7 +574,7 @@ class StripShapeTests(unittest.TestCase):
         self.assertIn('object-position: 100% 50%"', self.tile('Crowd'))
         # Two faces that fit by their centres but not by their edges: never
         # both cut in half at the window's edges (centring on the pair gives
-        # 18%, showing 9.8% to 54.2%), but the first face whole (10%: before
+        # 20%, showing 10% to 60%), but the first face whole (10%: before
         # the first place the crop can sit, so 0%).
         self.assertIn('object-position: 0% 50%"', self.tile('Ends'))
 
@@ -595,7 +596,7 @@ class StripShapeTests(unittest.TestCase):
 
     def test_a_long_strip_is_clamped_and_cropped_in_the_middle(self):
         tile = self.tile('Strip')
-        self.assertEqual(self.size(tile), (96, 144))      # 2:3 at least
+        self.assertEqual(self.size(tile), (72, 144))      # 1:2 at least
         self.assertIn('is-cropped', tile)
         self.assertNotIn('object-position', tile)
 

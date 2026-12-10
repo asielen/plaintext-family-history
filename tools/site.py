@@ -7328,11 +7328,12 @@ _INDEX_PAGE_SIZE = 50
 # smallest page has no filter bar.
 _RECORDS_PAGE_SIZES = (10, 25, 50)
 _RECORDS_PAGE_SIZE = 25
-# A person page's photo strip: one row this many CSS pixels tall (9rem),
-# each picture as wide as its own shape allows between 2:3 and 16:9.
+# A page's photo strip (person, place, event): one row this many CSS pixels
+# tall (9rem), each picture as wide as its own shape allows between 1:2 and
+# 2:1, the owner's clamp (the gallery's too).
 _STRIP_ROW_PX = 144
-_STRIP_RATIO_MIN = 2 / 3
-_STRIP_RATIO_MAX = 16 / 9
+_STRIP_RATIO_MIN = 1 / 2
+_STRIP_RATIO_MAX = 2.0
 
 
 def _crop_focus(ratio: float, drawn: float, faces) -> str:
@@ -12770,6 +12771,13 @@ class _SiteBuilder:
                 entry = self._photo_entry({'path': path, 'caption': ''}, page_dir)
                 if entry:
                     photos.append(entry)
+        # The page's photo strip, as a person's and a place's: each picture
+        # opens the photo pop-up, its name the event's own words.
+        title = view.title or 'this event'
+        for p in photos:
+            if p.get('page_href') and p.get('key'):
+                p['popup'] = self._photo_popup_item(p['key'], page_dir, gallery=eid)
+        strip = self._strip_from([dict(p, label=f'A photo of {title}') for p in photos], eid, page_dir)
 
         date, _lo, _hi = self._event_date(view)
         place_html = self._event_place_html(view, page_dir)
@@ -12799,7 +12807,7 @@ class _SiteBuilder:
             'series': self._event_series(eid, page_dir),
             'people': people, 'has_roles': any(p['role'] for p in people),
             'story_html': story_html,
-            'claims': claims, 'sources': sources, 'photos': photos,
+            'claims': claims, 'sources': sources, 'photos': photos, 'strip': strip,
             'gallery': self._gallery_link(eid, page_dir),
             # The owner's written stories that mention this event (SPEC §17e).
             'stories': self._story_links(self._stories_mentioning('events', eid), page_dir),
@@ -18593,8 +18601,6 @@ class _SiteBuilder:
         photos less the ones already shown (a life-story photo the gallery
         does not hold counts for nothing), so the strip's tiles from the
         gallery and N add up to the "All N photos" beside the heading."""
-        g = self._galleries().get(pid)
-        in_gallery = set(g['keys']) if g else set()
         written = {}
         for target, caption in (getattr(self, '_page_embed_captions', None) or {}).items():
             path = self._resolve_photo_ref(target.strip())
@@ -18602,14 +18608,28 @@ class _SiteBuilder:
                 written.setdefault(self._path_group_key(path), caption)
         name = self._shown_row(self.person_meta[pid])['name'] or fmt_id_display(pid)
         given = _invite_name(name)
+        return self._strip_from(
+            [dict(p, label=p['caption'] or written.get(p.get('key')) or f'A photo of {name}')
+             for p in photos]
+            + [dict(p, label=p['caption'] or f'Connected to {given}') for p in related],
+            pid, page_dir)
+
+    def _strip_from(self, photos: list[dict], gid: str, page_dir: Path) -> dict:
+        """The photo strip of a person, place or event page (`photo_strip`
+        in _page.html): `photos` (`_photo_entry` dicts, each with its `label`
+        and, when it has a page, its `popup`), each picture once, as tiles
+        in their own shapes (`_strip_tile_shape`), with the page's gallery
+        `gid`. At most `_STRIP_MAX` tiles, or one fewer and a "+N more" tile
+        when the gallery holds photos the strip does not show; N counts
+        what that tile opens, the gallery's photos less the ones shown."""
+        g = self._galleries().get(gid)
+        in_gallery = set(g['keys']) if g else set()
         tiles, seen = [], set()
-        for p in ([dict(p, label=p['caption'] or written.get(p.get('key')) or f'A photo of {name}')
-                   for p in photos]
-                  + [dict(p, label=p['caption'] or f'Connected to {given}') for p in related]):
+        for p in photos:
             if p['href'] not in seen:
                 seen.add(p['href'])
                 tiles.append(p)
-        gallery = self._gallery_link(pid, page_dir)
+        gallery = self._gallery_link(gid, page_dir)
         count = len(in_gallery)
         more = 0
         # A tile counts against the gallery when the gallery holds it (a
@@ -18626,6 +18646,8 @@ class _SiteBuilder:
         for p in tiles:
             tile = self._strip_tile_shape(p)
             popup = p.get('popup')
+            if tile.get('standin'):
+                tile['charm'] = self._symbol_href('page-photo', page_dir)
             if popup and tile.get('standin'):
                 # A photo the build cannot read: its pop-up shows the same
                 # drawn stand-in as its tile, never a picture that was not made.
@@ -18636,10 +18658,10 @@ class _SiteBuilder:
         return {'tiles': out, 'more': more, 'gallery': gallery}
 
     def _strip_tile_shape(self, p: dict) -> dict:
-        """A person strip's tile in its picture's own shape (owner, 9
+        """A photo strip's tile (person, place, event) in its picture's own shape (owner, 9
         December 2026: a crop to one shape cut portraits to torsos): one row
         tall, `_STRIP_ROW_PX`, and as wide as the picture's shape allows
-        between `_STRIP_RATIO_MIN` (2:3) and `_STRIP_RATIO_MAX` (16:9), as
+        between `_STRIP_RATIO_MIN` (1:2) and `_STRIP_RATIO_MAX` (2:1), as
         `box` for the <img>'s width and height. Only a picture past those
         is cropped (`cropped`), and then so its marked faces show whole
         (`focus`, a CSS object-position, `_crop_focus`). A picture
@@ -19976,48 +19998,6 @@ class _SiteBuilder:
                 'unknown': unknown, 'face_count': face_count, 'date': date, 'date_how': date_how,
                 'date_text': date_text, 'texts': texts, 'caption': caption,
                 'place_ids': place_ids, 'places': places, 'title': title}
-
-    def _photo_focus(self, entry: dict) -> str | None:
-        """Where a strip crops one picture (a CSS object-position, "42% 30%"),
-        for a picture whose shape is past what a strip shows whole (taller
-        than 1:2 or wider than 2:1, `photo_strip` in _page.html): the middle
-        of the faces marked on it, so a cropped group photo keeps its people.
-        None for a picture the strip shows whole, or one with no face marked
-        (it is cropped about its middle). Only where the faces are is read,
-        never whose they are."""
-        size = entry.get('size')
-        if not size or not size[1] or not entry.get('key') or self.photos_conn is None:
-            return None
-        ratio = size[0] / size[1]
-        if 1 / 2 - 0.005 <= ratio <= 2 + 0.005:
-            return None
-        row = self._photo_page_groups().get(entry['key'])
-        if row is None:
-            return None
-        try:
-            regions = self.photos_conn.execute(
-                'SELECT region_type, area_json FROM photo_face_regions WHERE path = ?',
-                (row['path'],)).fetchall()
-        except sqlite3.DatabaseError:
-            return None
-        turn = self._displayed_orientation(row['path'])
-        xs, ys = [], []
-        for r in regions:
-            if (r['region_type'] or 'Face').lower() != 'face':
-                continue
-            try:
-                area = json.loads(r['area_json'] or '')
-                box = tuple(float(area[k]) for k in ('X', 'Y', 'W', 'H'))
-            except (ValueError, TypeError, KeyError):
-                continue
-            if not all(0 <= v <= 1 for v in box):
-                continue
-            x, y, _w, _h = _upright_area(box, turn)
-            xs.append(x)
-            ys.append(y)
-        if not xs:
-            return None
-        return f'{round(sum(xs) / len(xs) * 100)}% {round(sum(ys) / len(ys) * 100)}%'
 
     def _photo_popup_item(self, key: str, page_dir: Path, gallery: str | None = None) -> dict | None:
         """One photo as the photo pop-up shows it (vendor/fha-popup.js): `h`
@@ -22061,7 +22041,8 @@ class _SiteBuilder:
         for p in photos:
             if p.get('page_href') and p.get('key'):
                 p['popup'] = self._photo_popup_item(p['key'], page_dir, gallery=lid)
-            p['focus'] = self._photo_focus(p)
+        strip = self._strip_from([dict(p, label=p.get('caption') or 'A photo') for p in photos],
+                                 lid, page_dir)
         # What the Places index counts for this place, and which records the
         # Sources index finds under it: exactly the people and records this
         # page lists, so the two never disagree.
@@ -22138,7 +22119,7 @@ class _SiteBuilder:
             'history_html': history_html, 'biography_html': biography_html,
             'stories_html': stories_html, 'notes_html': notes_html,
             'notes_entries': notes_entries,
-            'sources': sources, 'records': records, 'photos': photos,
+            'sources': sources, 'records': records, 'photos': photos, 'strip': strip,
             'elsewhere': elsewhere,
             'gallery': self._gallery_link(lid, page_dir),
             'page_file': prose['page_file'],
