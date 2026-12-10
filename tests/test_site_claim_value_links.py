@@ -297,7 +297,9 @@ class LinkedPreviewTests(_Built):
 
     def test_event_and_place_pages(self) -> None:
         self.assertRegex(self.page(f'events/{FUNERAL}.html'),
-                         'Service read by ' + link('persons', IDA, 'Ida Wren'))
+                         # A sentence opens in a capital; the workbench
+                         # (a subclass) keeps the record's words as written.
+                         '[Ss]ervice read by ' + link('persons', IDA, 'Ida Wren'))
         self.assertRegex(self.page(f'places/{FAIRVIEW}.html'),
                          'hired hand for ' + link('persons', IDA, 'Ida Wren'))
 
