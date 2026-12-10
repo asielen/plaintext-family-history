@@ -25141,9 +25141,8 @@ class _SiteBuilder:
         """Once per build: the anchor, the filtered kinship graph and the
         family-tree numbers.
 
-        The number and the sentence never disagree: "Frank Hartley's
-        grandmother" carries Frank's number for her (5), not one counted from
-        somebody else. When the anchor is `root_person` the numbers are the
+        The numbers and the relationship page count from the same person.
+        When the anchor is `root_person` the numbers are the
         folders' own (`root_generation` sets where the root sits); when the
         home page is centred on someone else, or a hidden living hub has
         handed off to an ancestor, they count from that person as no. 1."""
