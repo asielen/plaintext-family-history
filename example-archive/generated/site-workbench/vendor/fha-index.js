@@ -571,6 +571,7 @@
     var moreEl = root.querySelector('[data-index-more]');
     var pagerEl = root.querySelector('[data-index-pager]');
     var clearEl = root.querySelector('[data-index-clear]');
+    var nothingShown = false;   // the empty block is showing
     var bar = root.querySelector('[data-fbar]');
     var doneEl = root.querySelector('[data-fbar-done]');
     var qEl = root.querySelector('[data-index-q]');
@@ -632,7 +633,7 @@
       var first = 0;
       var last;
       if (printing) {
-        last = list.length;
+        last = cfg.printLimit ? Math.min(list.length, cfg.printLimit) : list.length;
       } else if (pagerEl) {
         at.pages = Math.max(1, Math.ceil(list.length / size));
         at.page = Math.min(Math.max(1, parseInt(state.page, 10) || 1), at.pages);
@@ -679,9 +680,13 @@
       if (emptyEl) emptyEl.hidden = !nothing;
       listEl.hidden = nothing;
       root.querySelectorAll('.fbar-size').forEach(function (n) { n.hidden = nothing; });
+      nothingShown = nothing;
       if (countEl) {
-        countEl.textContent = pagerEl ? rangeText(first + 1, last, list.length, rows.length, cfg.noun)
-                                      : countText(last, list.length, cfg.noun, !qEl);
+        // The empty block below says "nothing matches" and offers the one
+        // "Clear filters"; the bar's count line says nothing then.
+        countEl.textContent = nothing ? ''
+          : pagerEl ? rangeText(first + 1, last, list.length, rows.length, cfg.noun)
+                    : countText(last, list.length, cfg.noun, !qEl);
       }
       if (moreEl) {
         moreEl.hidden = !!pagerEl || list.length <= last;
@@ -747,7 +752,7 @@
         if (v) root.setAttribute('data-view-' + k, v); else root.removeAttribute('data-view-' + k);
       });
       var set = chosenKeys(state, display).length;
-      if (clearEl) clearEl.hidden = !set;
+      if (clearEl) clearEl.hidden = !set || nothingShown;
       root.querySelectorAll('[data-fbar-set]').forEach(function (n) {
         n.textContent = set ? ' (' + set + ')' : '';
       });
@@ -985,7 +990,19 @@
       window.addEventListener('beforeprint', function () { printing = true; apply(); });
       window.addEventListener('afterprint', function () { printing = false; apply(); });
     }
-    root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; t.removeAttribute('inert'); });
+    root.querySelectorAll('[data-index-tools]').forEach(function (t) {
+      t.hidden = false;
+      t.removeAttribute('inert');
+      // The controls held back until now (a bar drawn with `wake`).
+      t.querySelectorAll('[inert]').forEach(function (n) { n.removeAttribute('inert'); });
+    });
+    // A box that already holds what the reader typed while the scripts were
+    // on their way: search it once, and keep it.
+    if (qEl && qEl.value.trim() && !view.get().q) {
+      var typed = view.get();
+      typed.q = qEl.value.trim();
+      view.set(typed, true);
+    }
     apply();
     var start = addressAnchor();
     if (start) reveal(start);
@@ -1127,7 +1144,11 @@
     var li = el('li', 'prow');
     var face = el('span', 'prow-face' + (p.charm ? ' is-charm' : p.drawn ? ' is-drawn' : ''));
     face.setAttribute('aria-hidden', 'true');
-    if (p.charm || p.face) face.appendChild(picture(null, p.charm || p.face, 40, 40));
+    if (p.charm || p.face) {
+      var img = picture(null, p.charm || p.face, 40, 40);
+      if (p.focus && !p.charm) img.style.objectPosition = p.focus;
+      face.appendChild(img);
+    }
     else face.appendChild(personIcon());
     li.appendChild(face);
     var main = el('span', 'prow-main');
@@ -1192,7 +1213,8 @@
       : (e.f === 1 ? 'media/faces-row/' + idOf(e.href) + '.jpg' : e.f);
     return { href: fromRoot(e.href, prefix), name: e.full || e.name,
              years: e.yx !== undefined ? e.yx : listYears(e.years),
-             line: e.married || e.line || '', face: fromRoot(face, prefix), drawn: drawn };
+             line: e.married || e.line || '', face: fromRoot(face, prefix), drawn: drawn,
+             focus: e.fp || '' };
   }
   api.entryPerson = entryPerson;
   api.listYears = listYears;
@@ -1317,7 +1339,7 @@
       head.textContent = '';
       head.appendChild(toggle);
       if (page) {
-        var about = el('a', 'sgroup-page', 'Name page');
+        var about = el('a', 'sgroup-page', 'About the name');
         about.href = page;
         about.setAttribute('aria-label', 'The ' + toggle.querySelector('.sgroup-name').textContent + ' page');
         head.appendChild(about);
@@ -1529,6 +1551,7 @@
       });
     }
     var view = lister(root, rows, {
+      printLimit: parseInt(root.getAttribute('data-print-limit'), 10) || 0,
       filters: filters, facet: facet, sorts: sorts, sortDefault: sortDefault,
       group: grouped ? function (key) {
         return key === sortDefault ? function (row) { return row.group; } : null;
@@ -1561,10 +1584,24 @@
   api.pages = pages;
   api.domPage = domPage;
 
-  document.addEventListener('DOMContentLoaded', function () {
+  function start() {
     document.querySelectorAll('.index-page[data-index]').forEach(function (root) {
       var own = pages[root.getAttribute('data-index')];
       if (own) own(root); else domPage(root);
     });
-  });
+  }
+  // How this script was loaded decides when the lists start. In the page
+  // (plain or deferred), they wait for DOMContentLoaded, when every other
+  // script of the page has run (the person page's records script gives each
+  // row its search words and its facts button first). Added by the site's
+  // lazy loader (not parser-inserted, not deferred), the page is already
+  // read, so they start at once, whether or not `load` has come: printing
+  // during load starts the loader early.
+  var me = document.currentScript;
+  var inPage = !!(me && (me.defer || document.readyState === 'loading'));
+  if (document.readyState === 'loading' || (inPage && document.readyState === 'interactive')) {
+    document.addEventListener('DOMContentLoaded', start);
+  } else {
+    start();
+  }
 })();
