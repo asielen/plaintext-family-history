@@ -568,9 +568,6 @@ ul.disc-cards { list-style: none; padding: 0; margin: 0 0 var(--space-5); displa
 /* A story page (story.html): the narrative serif on its 780px line, with
    "In this story" beside it on a wide screen and under it on a phone. A
    figure in a story is numbered ("Fig. 1") and links its photo page. */
-.story-summary { font-size: var(--text-lg); max-width: var(--measure-prose); margin: var(--space-2) 0 var(--space-1); }
-.story-byline { color: var(--muted); font-size: var(--text-sm); margin: 0 0 var(--space-1); }
-.story-years { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0 0 var(--space-5); }
 .story-layout { display: flex; flex-wrap: wrap; gap: var(--space-5) var(--space-7); align-items: flex-start; }
 .story-body { flex: 999 1 30rem; min-width: 0; }
 .story-body h2 { margin-top: var(--space-6); }
@@ -2195,28 +2192,33 @@ a.fha-name:hover { color: var(--accent); }
 @media print { .swarm-tip { display: none; }
                .swarm-chart svg, .swarm-dot { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 
-/* A family group page (families/*.html): the couple side by side on a
-   wide screen, then the children as a ledger table. It prints as a family
-   group sheet, the two still side by side. */
-.family-couple { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-6); }
-@media (max-width: 48rem) { .family-couple { grid-template-columns: minmax(0, 1fr); } }
-.family-spouse h2 { margin-top: 0; }
+/* A family group page (families/*.html): the couple drawn side by side (the
+   .fgs block, below), then the children as a ledger table. It prints as a
+   family group sheet, the two still side by side. */
 .family-children td:first-child { width: 3rem; }
+table.claims.family-children td { vertical-align: middle; padding-top: var(--space-2); padding-bottom: var(--space-2); }
 .family-cite { margin-top: var(--space-6); }
-@media print { .family-couple { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* The Charts page (charts.html, vendor/fha-charts.js): one style for the
    fan, pedigree and descendants. Boxes are tree boxes on --surface; with
    "Shade by branch" the father's side is pale blue and the mother's lilac.
    A dashed box is a parent not recorded yet, "Private" a living relative,
    a faded box a line resting on weak proof. Controls are plain words. */
-.chart-tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4);
-                  margin: var(--space-2) 0; font-size: var(--text-sm); }
-.chart-types { display: inline-flex; gap: var(--space-3); }
-.chart-word, .chart-link { background: none; border: 0; padding: 0; font: inherit; color: var(--ink);
+.chart-tools { display: grid; gap: var(--space-2); margin: var(--space-3) 0; }
+.chart-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0; font-size: var(--text-sm); }
+.chart-bar .ctl-picker { width: 17rem; }
+.chart-ctl-word { color: var(--muted); }
+.chart-print-tools { padding-top: var(--space-2); border-top: 1px solid var(--rule); }
+.chart-zoom { max-width: none; display: flex; gap: var(--space-2); justify-content: flex-end; margin: var(--space-2) 0 0; }
+.chart-zoom[hidden] { display: none; }
+@media (max-width: 40rem) {
+  .chart-bar .seg { width: 100%; }
+  .chart-bar .seg > button { flex: 1 1 0; justify-content: center; padding: 0 var(--space-2); }
+  .chart-bar .ctl-picker { width: 100%; }
+}
+.chart-link { background: none; border: 0; padding: 0; font: inherit; font-size: var(--text-sm); color: var(--link);
   cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule-strong); }
-.chart-word[aria-pressed="true"] { font-weight: 700; text-decoration-color: var(--ink); }
-.chart-link { color: var(--link); font-size: var(--text-sm); }
+.chart-link:hover { text-decoration-color: var(--link); }
 .chart-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: baseline; }
 .chart-selection { border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-4) 0 var(--space-2);
                    display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: baseline; }
@@ -2280,8 +2282,30 @@ a.fha-name:hover { color: var(--accent); }
    serif, then a tree of only the people who connect them in the Charts
    page's boxes, each box a link to that person's page. */
 .relate-link { margin: var(--space-1) 0 var(--space-3); font-size: var(--text-sm); }
+.relate-cards { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: var(--space-3) 0; }
+.relate-card { display: flex; align-items: center; gap: var(--space-3); flex: 1 1 14rem; max-width: 22rem; min-height: 4rem;
+  padding: var(--space-2) var(--space-3); background: var(--surface); border: 1px solid var(--rule-strong); border-radius: var(--radius-md);
+  font: inherit; color: var(--ink); text-align: left; }
+.relate-card:focus-within { border-color: var(--ink); outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.relate-card[hidden], .relate-add[hidden] { display: none; }
+.relate-card-main { display: grid; flex: 1; min-width: 0; }
+.relate-card-label { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--muted); }
+.relate-card-label .icon { width: 1.1em; height: 1.1em; }
+.rail-head > span { display: inline-flex; align-items: center; gap: var(--space-2); }
+.relate-card input { font: inherit; font-size: max(var(--text-base), 16px); color: var(--ink); background: transparent; border: 0; padding: 0; width: 100%; min-width: 0; }
+.relate-card input:focus { outline: none; }
+.relate-add { flex: 0 1 auto; border-style: dashed; background: transparent; color: var(--muted); cursor: pointer; }
+.relate-add:hover { border-color: var(--ink); color: var(--ink); }
+.relate-swap { border-radius: 50%; width: 2.5rem; height: 2.5rem; flex: none; }
+.relate-pairs-box { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.relate-pairs-label { margin: 0; font-size: var(--text-sm); color: var(--muted); }
+.relate-pairs { display: flex; flex-wrap: wrap; gap: var(--space-2); list-style: none; margin: 0; padding: 0; }
+@media (max-width: 40rem) {
+  .relate-card { flex-basis: 100%; max-width: none; }
+  .relate-swap { transform: rotate(90deg); margin: 0 auto; }
+}
 .relate-answer { margin-top: var(--space-4); }
-.relate-words { font-family: var(--font-serif); font-size: var(--text-xl); line-height: 1.35; margin: var(--space-2) 0; }
+.relate-words { font-family: var(--font-serif); font-size: clamp(1.5rem, 1.1rem + 1.6vw, 2.2rem); line-height: 1.25; margin: var(--space-2) 0; max-width: 40rem; }
 .relate-routes { margin: var(--space-2) 0; padding-left: var(--space-5); }
 .relate-routes li { margin: var(--space-1) 0; }
 .relate-tree { margin-top: var(--space-4); }
@@ -2912,7 +2936,7 @@ a.ctl:hover { border-color: var(--ink); }
   .charts-page[data-paper="a3"][data-orient="landscape"] main { page: chart-a3-landscape; --chart-h: 245mm; }
   .charts-page[data-paper="a3"][data-orient="portrait"] main { page: chart-a3-portrait; --chart-h: 368mm; }
   .charts-page .site-header, .charts-page .site-footer, .charts-page h1, .charts-page .index-lede,
-  .chart-tools, .chart-selection, .chart-links, .chart-paper-note { display: none !important; }
+  .chart-tools, .chart-zoom, .chart-selection, .chart-links, .chart-paper-note { display: none !important; }
   .chart-sheet, .chart-sheet.chart-preview { border: 0; padding: 0; margin: 0; aspect-ratio: auto; max-width: none; display: block; }
   .chart-body { overflow: visible; }
   .chart-body svg, .chart-tile svg,
@@ -2926,6 +2950,122 @@ a.ctl:hover { border-color: var(--ink); }
   .chart-tile { break-after: page; }
   .chart-tile:last-child { break-after: auto; }
 }
+
+/* ===== Event, story, family group, charts controls, related (unit EV) =====
+   Built from the shared parts; only what they do not already give is here. */
+
+/* Who was there: person rows as cards, two across when there is room. */
+ul.prows-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr)); gap: var(--space-3);
+                 border-top: 0; max-width: none; }
+ul.prows-cards > .prow { padding: var(--space-3); border: 1px solid var(--rule); border-radius: var(--radius-md); background: var(--paper);
+                         grid-template-columns: 2.5rem minmax(0, 1fr); column-gap: var(--space-3); }
+ul.prows-cards > .prow .prow-years { grid-column: 2; text-align: left; }
+ul.prows-cards > .prow .prow-years:empty { display: none; }
+ul.prows-cards > .prow .prow-face { grid-row: 1 / span 2; align-self: start; }
+ul.prows-cards .prow-name { font-weight: 700; }
+
+/* The story beside the record it rests on: the record's own picture at the
+   right of the words on a wide screen, under them on a phone. */
+.event-story.has-evidence { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-4) var(--space-6); }
+.event-story.has-evidence > .prose { flex: 999 1 26rem; min-width: 0; }
+.event-people-rest > summary { cursor: pointer; padding: var(--space-3) 0; color: var(--link); font-size: var(--text-sm); }
+@media print { .event-people-rest:not([open]) > :not(summary) { display: block; } .event-people-rest > summary { display: none; } }
+.event-evidence { flex: 1 1 12rem; max-width: 20rem; margin: 0; }
+.event-evidence a { display: block; }
+.event-evidence img { display: block; width: auto; max-width: 100%; height: auto; border: 1px solid var(--rule);
+                      border-radius: var(--radius-md); background: var(--surface-sunken); }
+.event-evidence figcaption { margin-top: var(--space-2); font-size: var(--text-sm); font-style: normal; color: var(--ink); }
+.event-evidence figcaption span { display: block; color: var(--muted); font-size: var(--text-xs); }
+.event-more ul.rrows { margin-top: 0; }
+
+/* A story: a lead summary, one byline row, the rail's rows with their icon
+   (people with a small portrait), photographs the width of the text. */
+.story-summary { font-family: var(--font-serif); font-size: clamp(1.2rem, 1.05rem + 0.6vw, 1.5rem); line-height: 1.4;
+                 max-width: var(--measure-prose); margin: var(--space-2) 0 var(--space-3); }
+.story-byline { color: var(--ink-soft); font-size: var(--text-sm); margin: 0 0 var(--space-5); }
+.story-rail { list-style: none; margin: 0; padding: 0; }
+.story-rail li { display: flex; gap: var(--space-2); align-items: baseline; padding: var(--space-2) 0; border-bottom: 1px solid var(--rule);
+                 font-size: var(--text-sm); }
+.story-rail li > .icon { flex: none; width: 1.05em; height: 1.05em; color: var(--muted); align-self: center; }
+.story-panel .rail-head { margin: var(--space-4) 0 var(--space-1); font-size: var(--text-xs); text-transform: uppercase;
+                          letter-spacing: var(--tracking-caps); color: var(--muted); font-weight: 700; display: flex; gap: var(--space-2); align-items: center; }
+.story-panel .rail-head .icon { width: 1.05em; height: 1.05em; }
+.story-panel ul.prows { border-top: 0; }
+.story-panel .prow { grid-template-columns: 2rem minmax(0, 1fr) auto; padding: var(--space-1) 0; }
+.story-panel .prow-face { width: 2rem; height: 2rem; }
+.story-panel .prow-main small, .story-panel .prow-years { display: none; }
+.story-body figure.embed { margin: var(--space-6) 0; max-width: none; text-align: left; }
+.story-body figure.embed a { width: 100%; margin: 0; }
+.story-body figure.embed .embed-img { width: 100%; height: auto; max-height: min(34rem, 80vh); object-fit: contain;
+                                      background: var(--surface-sunken); border-radius: var(--radius-md); }
+.story-body figure.embed figcaption { text-align: left; }
+.story-nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-3); margin: var(--space-7) 0 var(--space-4);
+             border-top: var(--rule-heavy); padding-top: var(--space-4); }
+.story-nav a { display: flex; flex-direction: column; gap: 2px; max-width: 24rem; text-decoration: none; color: var(--ink);
+               padding: var(--space-2) var(--space-3); border: 1px solid var(--rule); border-radius: var(--radius-md); flex: 1 1 14rem; }
+.story-nav a:hover { border-color: var(--ink); }
+.story-nav a:hover b { text-decoration: underline; }
+.story-nav .next { text-align: right; margin-left: auto; }
+.story-nav small { color: var(--muted); font-size: var(--text-xs); display: flex; align-items: center; gap: var(--space-1); }
+.story-nav .next small { justify-content: flex-end; }
+.story-nav b { font-family: var(--font-serif); color: var(--link); }
+@media print { .story-nav, .story-body figure.embed a::after { display: none; } }
+
+/* A family group sheet: the couple drawn side by side with their parents in
+   small boxes above (an arrow opens the parents' own sheet), the double
+   marriage line between them, then the children as a table with life marks. */
+.sheet-tools { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: var(--space-3) 0 var(--space-5); }
+.sheet-tools .ctl { text-decoration: none; cursor: pointer; }
+.sheet-tools a.ctl:hover { border-color: var(--ink); }
+.sheet-print[hidden] { display: none; }
+.fgs { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 0 var(--space-3); margin: var(--space-4) 0 var(--space-6); }
+.fgs-side { display: flex; flex-direction: column; justify-content: flex-end; gap: var(--space-3); min-width: 0; }
+.fgs-parents { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); padding-bottom: var(--space-4); }
+.fgs-parent { display: flex; flex-direction: column; gap: 1px; min-width: 7rem; flex: 1 1 7rem; max-width: 14rem; padding: var(--space-2) var(--space-3);
+              border: 1px solid var(--rule-strong); border-radius: var(--radius-md); background: var(--surface); font-size: var(--text-sm); }
+.fgs-word { font-size: var(--text-xs); color: var(--muted); text-transform: uppercase; letter-spacing: var(--tracking-caps); }
+.fgs-parents::after { content: ""; position: absolute; left: 50%; bottom: 0; height: var(--space-4); border-left: 1px solid var(--rule-strong); }
+.fgs-up { position: absolute; left: 50%; bottom: calc(var(--space-4) - 1.1rem); transform: translateX(-50%) rotate(180deg); width: 1.8rem; height: 1.8rem;
+          background: var(--paper); z-index: 1; }
+.fgs-up .icon { width: 1.1em; height: 1.1em; }
+.fgs-person { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); border: 1.5px solid var(--ink); border-radius: var(--radius-md);
+              background: var(--surface); min-height: 5.5rem; }
+.fgs-person .prow-face { width: 3.5rem; height: 3.5rem; flex: none; display: flex; align-items: center; justify-content: center; }
+.fgs-person .prow-face .icon { width: 1.6rem; height: 1.6rem; color: var(--muted); }
+.fgs-who { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.fgs-who .page-kind { margin: 0; }
+.fgs-who b { font-family: var(--font-serif); font-size: var(--text-lg); }
+.fgs-who small { display: block; color: var(--muted); font-size: var(--text-sm); }
+.fgs-mar { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-width: 4.5rem; padding-bottom: 2.4rem; }
+.fgs-mar em { font-size: var(--text-xs); font-style: normal; color: var(--muted); margin-top: var(--space-1); white-space: nowrap; }
+.fgs-mar-line { display: block; width: 100%; height: 5px; border-top: 1.2px solid var(--ink); border-bottom: 1.2px solid var(--ink); }
+@media (max-width: 40rem) {
+  .fgs { grid-template-columns: minmax(0, 1fr); gap: var(--space-4) 0; }
+  .fgs-mar { padding: 0; flex-direction: row; justify-content: center; gap: var(--space-3); min-width: 0; }
+  .fgs-mar-line { width: 3rem; }
+  .fgs-mar { order: 0; }
+  .fgs-side:last-of-type { order: 2; }
+}
+.fgs-kid { display: flex; align-items: center; gap: var(--space-2); }
+.fgs-kid-face { width: 2rem; height: 2rem; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.fgs-kid-face .icon { width: 1.1rem; height: 1.1rem; color: var(--muted); }
+.fgs-life { display: inline-flex; align-items: center; gap: var(--space-1); margin-right: var(--space-3); white-space: nowrap; }
+.fgs-life .icon { width: 1.1rem; height: 1.1rem; }
+a.fgs-down { display: flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+a.fgs-down .icon { width: 1em; height: 1em; }
+@media screen and (max-width: 40rem) {
+  /* On a phone each child is a small card, not a row of cramped columns. */
+  .family-children, .family-children tbody, .family-children tr, .family-children td { display: block; width: auto; }
+  .family-children thead, .family-children td:first-child { display: none; }
+  .family-children tr { padding: var(--space-3) 0; border-bottom: 1px solid var(--rule); }
+  table.claims.family-children td { border: 0; padding: var(--space-1) 0; }
+  .family-children td:empty { display: none; }
+  .family-children td.date-cell { padding-left: 2.75rem; }
+  .family-children td:nth-child(4)::before { content: "Married "; color: var(--muted); }
+  .family-children td:nth-child(4), .family-children td:nth-child(5) { padding-left: 2.75rem; }
+}
+.fgs-held { color: var(--muted); font-size: var(--text-sm); margin: var(--space-2) 0 0; }
+@media print { .sheet-tools, .fgs-up { display: none !important; } .fgs { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); } }
 
 /* ===== Figures: the drawn map and the period bar (tools/templates/_figures.html) =====
    Unit DM. Kept in one block so it merges cleanly; docs/DESIGN.md has the
@@ -3138,3 +3278,22 @@ a.ctl:hover { border-color: var(--ink); }
   .period-bar.is-switch button[aria-pressed="true"] { background: none; color: var(--ink); border: 3px solid var(--ink); font-weight: 700; }
   .period-bar.is-switch button[aria-pressed="true"] .pb-label { color: var(--ink); }
 }
+
+/* A long guest list on a phone: each person is a name with their part, age and
+   kin under it on one muted line, not four cramped columns. */
+@media (max-width: 40rem) {
+  table.event-people thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.event-people, table.event-people tbody { display: block; }
+  table.event-people tr { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
+  table.event-people td { display: block; padding: 0; border: 0; color: var(--muted); font-size: var(--text-sm); }
+  table.event-people td:first-child { flex: 1 0 100%; color: var(--ink); font-size: var(--text-base); }
+  table.event-people td:empty { display: none; }
+}
+
+/* "Who was there" as a table: one set of widths for both halves. */
+table.event-people { table-layout: fixed; }
+table.event-people .ep-who { width: 32%; }
+table.event-people .ep-part { width: 17%; }
+table.event-people .ep-age { width: 17%; }
+.event-people-rest table.event-people { border-top: 0; }
+.record-top .drawn-map { max-width: 20rem; }

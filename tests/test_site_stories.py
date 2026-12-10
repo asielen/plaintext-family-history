@@ -214,11 +214,13 @@ class StoryPageTests(_Stories):
         b.linked = True
         b._page_label = ''
         b.messages = []
-        b._image_href = lambda *a, **k: 'pic.jpg'
+        b._web_picture = lambda *a, **k: {'src': 'pic.jpg', 'width': 40, 'height': 30}
         html = site._SiteBuilder._render_embed(b, 's-x', 'Porch', Path('.'), number=3,
                                                link_href='../photos/p.html')
         self.assertIn('<a href="../photos/p.html"><img', html)
         self.assertIn('<span class="fig-num">Fig. 3.</span> Porch', html)
+        # The picture keeps its place while it loads.
+        self.assertIn('width="40" height="30"', html)
         plain = site._SiteBuilder._render_embed(b, 's-x', 'Porch', Path('.'))
         self.assertNotIn('Fig.', plain)
         self.assertNotIn('<a ', plain)
@@ -504,27 +506,28 @@ class StoryBylineTests(_Stories):
     def test_a_typed_author_prints_as_written(self):
         self.story('trip', 'Words.', extra='author: Alex Bradford\n')
         self._run()
-        self.assertIn('<p class="story-byline">By Alex Bradford</p>',
-                      self.page('stories/trip.html'))
+        self.assertRegex(self.page('stories/trip.html'),
+                         r'<p class="story-byline">By Alex Bradford &middot; (?:covers [^&]+ &middot; )?\d+ min read</p>')
 
     def test_no_author_means_no_byline(self):
         self.story('trip', 'Words.')
         self._run()
-        self.assertNotIn('story-byline', self.page('stories/trip.html'))
+        # The row still says how long it takes; it names no author.
+        self.assertRegex(self.page('stories/trip.html'), r'<p class="story-byline">(?:covers [^&]+ &middot; )?\d+ min read</p>')
 
     def test_a_linked_dead_author_reads_as_their_name(self):
         self.story('trip', 'Words.', extra=f'author: "[[{THOMAS}]]"\n')
         self._run()
-        self.assertIn('By Thomas Hartley</p>', self.page('stories/trip.html'))
+        self.assertIn('By Thomas Hartley &middot; ', self.page('stories/trip.html'))
 
     def test_an_unquoted_linked_author_still_shows(self):
         self.story('trip', 'Words.', extra=f'author: [[{THOMAS}|Tom Hartley]]\n')
         self._run()
-        self.assertIn('By Tom Hartley</p>', self.page('stories/trip.html'))
+        self.assertIn('By Tom Hartley &middot; ', self.page('stories/trip.html'))
         self.story('trip', 'Words.', extra=f'author: [[{LIVE}|Larry Larrimore]]\n')
         self._run()
         page = self.page('stories/trip.html')
-        self.assertIn('By [Living Person]</p>', page)
+        self.assertIn('By [Living Person] &middot; ', page)
         self.assertNotIn('Larrimore', page)
 
     def test_a_linked_living_or_restricted_author_is_never_named(self):
@@ -534,12 +537,12 @@ class StoryBylineTests(_Stories):
                 self.story('trip', 'Words.', extra=f'author: "[[{pid}|{name}]]"\n')
                 self._run()
                 page = self.page('stories/trip.html')
-                self.assertIn(f'By {label}</p>', page)
+                self.assertIn(f'By {label} &middot; ', page)
                 for hidden in (pid, '[[', *name.split()):
                     self.assertNotIn(hidden, page)
                 # The owner's own preview keeps the name.
                 self._run(linked=True)
-                self.assertIn(f'By {name}</p>', self.page('stories/trip.html'))
+                self.assertIn(f'By {name} &middot; ', self.page('stories/trip.html'))
 
 
 class StoryOrderTests(_Stories):

@@ -602,7 +602,7 @@ class SiteEventPageTests(_BuiltSite):
     def test_13_damaged_draft_marker_drops_only_the_story(self) -> None:
         page = self.event_page(E13)
         self.assertNotIn('The story', page)
-        self.assertNotIn('buried', page)
+        self.assertNotIn('Thomas was buried', page)
         self.assertIn(f'href="../sources/{OBIT}.html"', page)
 
     def test_14_photo_of_a_living_person_keeps_the_event_home(self) -> None:

@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_parts.html" as parts %}
 {% block title %}{{ story.title }} - {{ site_title }}{% endblock %}
 {% block content %}
 {#- One of the owner's written stories (SPEC §17e, TOOLING §12, "Stories"),
@@ -10,19 +12,32 @@
   <p class="page-kind">Story{% for pl in story.places %} &middot; {{ pl }}{% endfor %}</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ story.title }}</h1>
   {% if story.summary %}<p class="story-summary">{{ story.summary }}</p>{% endif %}
-  {% if story.author %}<p class="story-byline">By {{ story.author }}</p>{% endif %}
-  {% if story.years %}<p class="story-years">{{ story.years }}</p>{% endif %}
+  {#- One row: who wrote it, the years it covers, how long it takes. -#}
+  <p class="story-byline">{% if story.author %}By {{ story.author }} &middot; {% endif %}{% if story.years %}covers {{ story.years }} &middot; {% endif %}{{ story.minutes }} min read</p>
   <div class="story-layout">
-    <div class="prose story-body">{{ story.body }}</div>
+    <div class="prose story-body" data-popup-group data-popup-title="Pictures in this story">{{ story.body }}</div>
     {% if story.people or story.places or story.events or story.sources %}
     <aside class="story-panel" aria-labelledby="in-this-story">
       <h2 id="in-this-story">In this story</h2>
-      <dl class="meta">
-        {% if story.people %}<dt>People</dt><dd>{{ story.people | join(', ') }}</dd>{% endif %}
-        {% if story.places %}<dt>Places</dt><dd>{{ story.places | join(', ') }}</dd>{% endif %}
-        {% if story.events %}<dt>Events</dt><dd>{{ story.events | join(', ') }}</dd>{% endif %}
-        {% if story.sources %}<dt>Sources</dt><dd><a href="#story-sources">{{ story.source_count }} {{ 'record' if story.source_count == 1 else 'records' }}</a></dd>{% endif %}
-      </dl>
+      {%- if story.people %}
+      <h3 class="rail-head"><span>{{ icon('person') }}People</span></h3>
+      <ul class="prows story-rail-people">
+        {%- for p in story.people %}{{ parts.person_row(p) }}
+        {% endfor %}
+      </ul>
+      {%- endif %}
+      {%- if story.places %}
+      <h3 class="rail-head"><span>{{ icon('place') }}Places</span></h3>
+      <ul class="story-rail">{% for pl in story.places %}<li>{{ pl }}</li>{% endfor %}</ul>
+      {%- endif %}
+      {%- if story.events %}
+      <h3 class="rail-head"><span>{{ icon('event') }}Events</span></h3>
+      <ul class="story-rail">{% for ev in story.events %}<li>{{ ev }}</li>{% endfor %}</ul>
+      {%- endif %}
+      {%- if story.sources %}
+      <h3 class="rail-head"><span>{{ icon('source') }}Sources</span></h3>
+      <ul class="story-rail"><li><a href="#story-sources">{{ story.source_count }} {{ 'record' if story.source_count == 1 else 'records' }}</a></li></ul>
+      {%- endif %}
     </aside>
     {% endif %}
   </div>
@@ -33,6 +48,17 @@
     {% for s in story.sources %}<li id="fn-{{ s.num }}">{{ s.html }}</li>{% endfor %}
   </ol>
   {% endif %}
+
+  {#- Before and after this one in the Stories list. -#}
+  {% if story.previous or story.next %}
+  <nav class="story-nav" aria-label="More stories">
+    {% if story.previous %}<a class="prev" href="{{ story.previous.href }}" rel="prev"><small>{{ icon('prev') }}Previous story</small><b>{{ story.previous.title }}</b></a>{% endif %}
+    {% if story.next %}<a class="next" href="{{ story.next.href }}" rel="next"><small>Next story{{ icon('next') }}</small><b>{{ story.next.title }}</b></a>{% endif %}
+  </nav>
+  {% endif %}
   <p class="cite-page">Cite this page: "{{ story.title }}." {{ site_title }}.</p>
 </article>
+{%- if story.has_popup %}
+<script src="{{ root_prefix }}/vendor/fha-popup.js" defer></script>
+{%- endif %}
 {% endblock %}
