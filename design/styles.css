@@ -1917,12 +1917,18 @@ a.fha-name:hover { color: var(--accent); }
    "Shade by branch" the father's side is pale blue and the mother's lilac.
    A dashed box is a parent not recorded yet, "Private" a living relative,
    a faded box a line resting on weak proof. Controls are plain words. */
-.chart-tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4);
-                  margin: var(--space-2) 0; font-size: var(--text-sm); }
-.chart-types { display: inline-flex; gap: var(--space-3); }
-.chart-word, .chart-link { background: none; border: 0; padding: 0; font: inherit; color: var(--ink);
-  cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule-strong); }
-.chart-word[aria-pressed="true"] { font-weight: 700; text-decoration-color: var(--ink); }
+.chart-tools { display: grid; gap: var(--space-2); margin: var(--space-3) 0; }
+.chart-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0; font-size: var(--text-sm); }
+.chart-bar .ctl-picker { width: 14rem; }
+.chart-ctl-word { color: var(--muted); }
+.chart-print-tools { padding-top: var(--space-2); border-top: 1px solid var(--rule); }
+.chart-zoom { display: flex; gap: var(--space-2); justify-content: flex-end; margin: var(--space-2) 0 0; }
+.chart-zoom[hidden] { display: none; }
+@media (max-width: 40rem) {
+  .chart-bar .seg { width: 100%; }
+  .chart-bar .seg > button { flex: 1 1 0; justify-content: center; padding: 0 var(--space-2); }
+  .chart-bar .ctl-picker { width: 100%; }
+}
 .chart-link { color: var(--link); font-size: var(--text-sm); }
 .chart-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: baseline; }
 .chart-selection { border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-4) 0 var(--space-2);
@@ -1987,8 +1993,31 @@ a.fha-name:hover { color: var(--accent); }
    serif, then a tree of only the people who connect them in the Charts
    page's boxes, each box a link to that person's page. */
 .relate-link { margin: var(--space-1) 0 var(--space-3); font-size: var(--text-sm); }
+.relate-cards { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: var(--space-3) 0; }
+.relate-card { display: flex; align-items: center; gap: var(--space-3); flex: 1 1 14rem; max-width: 22rem; min-height: 4rem;
+  padding: var(--space-2) var(--space-3); background: var(--surface); border: 1px solid var(--rule-strong); border-radius: var(--radius-md);
+  font: inherit; color: var(--ink); text-align: left; }
+.relate-card:focus-within { border-color: var(--ink); outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.relate-card[hidden], .relate-add[hidden] { display: none; }
+.relate-face { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem;
+  border-radius: 50%; background: var(--paper); border: 1px solid var(--rule); color: var(--muted); }
+.relate-face .icon { width: 1.4rem; height: 1.4rem; }
+.relate-card-main { display: grid; flex: 1; min-width: 0; }
+.relate-card-label { font-size: var(--text-sm); color: var(--muted); }
+.relate-card input { font: inherit; font-size: max(var(--text-base), 16px); color: var(--ink); background: transparent; border: 0; padding: 0; width: 100%; min-width: 0; }
+.relate-card input:focus { outline: none; }
+.relate-add { flex: 0 1 auto; border-style: dashed; background: transparent; color: var(--muted); cursor: pointer; }
+.relate-add:hover { border-color: var(--ink); color: var(--ink); }
+.relate-swap { border-radius: 50%; width: 2.5rem; height: 2.5rem; flex: none; }
+.relate-pairs-box { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.relate-pairs-label { margin: 0; font-size: var(--text-sm); color: var(--muted); }
+.relate-pairs { display: flex; flex-wrap: wrap; gap: var(--space-2); list-style: none; margin: 0; padding: 0; }
+@media (max-width: 40rem) {
+  .relate-card { flex-basis: 100%; max-width: none; }
+  .relate-swap { transform: rotate(90deg); margin: 0 auto; }
+}
 .relate-answer { margin-top: var(--space-4); }
-.relate-words { font-family: var(--font-serif); font-size: var(--text-xl); line-height: 1.35; margin: var(--space-2) 0; }
+.relate-words { font-family: var(--font-serif); font-size: clamp(1.5rem, 1.1rem + 1.6vw, 2.2rem); line-height: 1.25; margin: var(--space-2) 0; max-width: 40rem; }
 .relate-routes { margin: var(--space-2) 0; padding-left: var(--space-5); }
 .relate-routes li { margin: var(--space-1) 0; }
 .relate-tree { margin-top: var(--space-4); }
@@ -2500,7 +2529,7 @@ main select:focus { border-bottom-color: var(--ink); }
   .charts-page[data-paper="a3"][data-orient="landscape"] main { page: chart-a3-landscape; --chart-h: 245mm; }
   .charts-page[data-paper="a3"][data-orient="portrait"] main { page: chart-a3-portrait; --chart-h: 368mm; }
   .charts-page .site-header, .charts-page .site-footer, .charts-page h1, .charts-page .index-lede,
-  .chart-tools, .chart-selection, .chart-links, .chart-paper-note { display: none !important; }
+  .chart-tools, .chart-zoom, .chart-selection, .chart-links, .chart-paper-note { display: none !important; }
   .chart-sheet, .chart-sheet.chart-preview { border: 0; padding: 0; margin: 0; aspect-ratio: auto; max-width: none; display: block; }
   .chart-body { overflow: visible; }
   .chart-body svg, .chart-tile svg,

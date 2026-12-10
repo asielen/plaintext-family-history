@@ -24285,12 +24285,39 @@ class _SiteBuilder:
             path = kin_relationship(graph, anchor, pid, life=life)['path']
             steps = path.count("'s ") + 1 if path else 0
             out.append((steps, {
+                'id': fmt_id_display(pid),
+                'steps': steps,
                 'name': self._shown_row(meta)['name'] or fmt_id_display(pid),
                 'href': _rel_href(self.persons_dir / _page_filename(pid), self.out_dir),
                 'years': (chart.get(pid) or {}).get('y') or '',
                 'words': found[0]}))
         out.sort(key=lambda r: r[0])     # stable: ties keep the order above
+        self._relate_home_id = fmt_id_display(anchor)
+        self._relate_all_lines = [line for _steps, line in out]
         return home_name, [line for _steps, line in out[:_RELATE_FALLBACK_MAX]]
+
+    def _relate_pairs(self, home_name: str, most: int = 4) -> list[dict]:
+        """Ready pairs for the relationship page: the home person with a
+        relative, one per distance and the farthest of each, so a reader who
+        does not know what to type sees a near tie and a far one answered
+        in a click. Only people the chart holds (`_relate_data`) are used,
+        so a pair never leads to "no family is recorded"."""
+        lines = getattr(self, '_relate_all_lines', None) or []
+        home = getattr(self, '_relate_home_id', '')
+        if not home or not lines:
+            return []
+        chart = (self._chart_people() or {}).get('people', {})
+        by_steps: dict[int, dict] = {}
+        for line in lines:
+            if line['id'] in chart or normalize_id(line['id']) in chart:
+                by_steps[line['steps']] = line      # the last one of a distance
+        first = home_name.split()[0] if home_name else ''
+        out = []
+        for steps in sorted(by_steps)[:most]:
+            line = by_steps[steps]
+            out.append({'a': home, 'b': line['id'], 'steps': steps,
+                        'label': f"{first} and {line['name'].split()[0]}" if first else line['name']})
+        return out
 
     def build_related_page(self) -> None:
         """Write `related.html` and `data/related-data.js` (`_relate_data`).
@@ -24307,10 +24334,12 @@ class _SiteBuilder:
         self._write_data_js('related-data.js', 'FHA_RELATE', data,
                             'the relationship page cannot work out how two people are related')
         home_name, lines = self._relate_home_lines()
+        pairs = self._relate_pairs(home_name)
         self._write_page(self.out_dir / 'related.html', 'related.html', {
             'root_prefix': '.',
             'nav_current': 'charts',
-            'relate': {'home_name': home_name, 'lines': lines, 'linked': bool(self.linked)},
+            'relate': {'home_name': home_name, 'lines': lines, 'linked': bool(self.linked),
+                       'pairs': pairs},
         })
 
     def _make_tree_ctx(self, seed: str, mode: str, max_hops: int | None,

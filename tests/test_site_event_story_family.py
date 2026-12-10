@@ -275,9 +275,9 @@ class ChartsControlsTests(unittest.TestCase):
     def test_chart_type_is_a_joined_switch_with_a_drawing_each(self):
         page = _read('charts.html')
         switch = page.split('data-chart-types', 1)[1].split('</span>', 1)[0]
-        self.assertIn('class="seg"', page.split('data-chart-types', 1)[0].rsplit('<span', 1)[1] + 'class="seg"')
+        self.assertIn('class="seg"', page.split('data-chart-types', 1)[0].rsplit('<span', 1)[1])
         for kind, icon in (('fan', 'chart-fan'), ('pedigree', 'chart'), ('descendants', 'chart-descendants')):
-            self.assertRegex(switch, rf'<button type="button" data-chart-type="{kind}"[^>]*>\s*<svg class="icon icon-{icon}"')
+            self.assertRegex(switch, rf'<button type="button" data-chart-type="{kind}"[^>]*>\s*<svg[^>]*icon-{icon}')
 
     def test_options_are_pressed_pills_not_check_boxes(self):
         tools = _read('charts.html').split('data-chart-tools', 1)[1].split('data-chart-selection', 1)[0]
@@ -314,17 +314,24 @@ class ChartsControlsTests(unittest.TestCase):
         self.assertRegex(dom, r'data-chart-opt="dates"[^>]*aria-pressed="true"')
         self.assertIn('<svg', dom.split('data-chart-body', 1)[1])
 
-    def test_preview_button_toggles_the_sheet(self):
-        dom = self.dom('charts.html#start=p-de957bcda1&type=pedigree&preview=1')
-        self.assertRegex(dom, r'data-chart-opt="preview"[^>]*aria-pressed="true"')
-        self.assertIn('chart-preview', dom.split('data-chart-sheet', 1)[0].rsplit('<div', 1)[1] + dom.split('data-chart-sheet', 1)[1][:80])
+    def test_unknown_ancestors_are_dashed_boxes_with_no_words(self):
+        dom = self.dom('charts.html#start=p-de957bcda1&type=pedigree')
+        body = dom.split('data-chart-body', 1)[1].split('</svg>', 1)[0]
+        self.assertIn('class="chart-empty"', body)
+        self.assertNotIn('>Not recorded<', body)
+        self.assertIn('<title>Not recorded yet</title>', body)
+
+    def test_preview_starts_off_and_the_chart_fills_the_width(self):
+        dom = self.dom('charts.html#start=p-de957bcda1&type=pedigree')
+        self.assertRegex(dom, r'data-chart-opt="preview"[^>]*aria-pressed="false"')
+        self.assertRegex(dom, r'<svg class="family-chart chart-pedigree[^>]*style="width: 100%')
 
 
 class RelatedPageTests(unittest.TestCase):
 
     def test_two_person_cards_a_round_swap_and_a_dashed_third_card(self):
         page = _read('related.html')
-        self.assertEqual(page.count('class="relate-card'), 3)
+        self.assertEqual(len(re.findall(r'<div class="relate-card[ "]', page)), 3)
         self.assertRegex(page, r'<button type="button" class="ib relate-swap"[^>]*data-relate-swap')
         self.assertRegex(page, r'<button type="button" class="relate-card relate-add"[^>]*data-relate-add')
         for k in ('a', 'b', 'c'):

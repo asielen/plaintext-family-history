@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}How are two people related? - {{ site_title }}{% endblock %}
 {% block content %}
 {#- The relationship page (TOOLING 12, "How are two people related? page").
@@ -11,24 +12,40 @@
     people only). Without script the page says so and lists how the home
     person's nearest relatives are related to them. -#}
 <article class="relate-page" data-relate-page>
-  <p class="page-kind"><a href="charts.html">Charts</a></p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}How are two people related?</h1>
   <p class="index-lede">Pick any two people. You get the relationship in words and a tree of only the people who connect them.{% if not relate.linked %} Living people are not included, so start from a parent or grandparent who has died.{% endif %}</p>
 
   <div class="relate-tools" data-relate-tools hidden>
-    <p class="chart-tool-row">
-      <span class="index-picker"><label for="relate-a" class="index-label">First person</label>
-        <input id="relate-a" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="a"></span>
-      <button type="button" class="chart-link" data-relate-swap>Swap</button>
-      <span class="index-picker"><label for="relate-b" class="index-label">Second person</label>
-        <input id="relate-b" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="b"></span>
-    </p>
-    <p class="chart-tool-row">
-      <span class="index-picker" data-relate-third hidden><label for="relate-c" class="index-label">Third person</label>
-        <input id="relate-c" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="c"></span>
-      <button type="button" class="chart-link" data-relate-add>Add a third person</button>
-      <button type="button" class="chart-link" data-relate-remove hidden>Leave out the third person</button>
-    </p>
+    <div class="relate-cards">
+      <div class="relate-card" data-relate-card="a">
+        <span class="relate-face" aria-hidden="true">{{ icon('person') }}</span>
+        <span class="relate-card-main"><label for="relate-a" class="relate-card-label">First person</label>
+          <input id="relate-a" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="a"></span>
+      </div>
+      <button type="button" class="ib relate-swap" aria-label="Swap the two people" title="Swap the two people" data-relate-swap>{{ icon('swap') }}</button>
+      <div class="relate-card" data-relate-card="b">
+        <span class="relate-face" aria-hidden="true">{{ icon('person') }}</span>
+        <span class="relate-card-main"><label for="relate-b" class="relate-card-label">Second person</label>
+          <input id="relate-b" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="b"></span>
+      </div>
+      <div class="relate-card relate-third" data-relate-third data-relate-card="c" hidden>
+        <span class="relate-face" aria-hidden="true">{{ icon('person') }}</span>
+        <span class="relate-card-main"><label for="relate-c" class="relate-card-label">Third person</label>
+          <input id="relate-c" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="c"></span>
+        <button type="button" class="ib" aria-label="Leave out the third person" title="Leave out the third person" data-relate-remove hidden>{{ icon('close') }}</button>
+      </div>
+      <button type="button" class="relate-card relate-add" data-relate-add>{{ icon('person') }}<span>Add a third person</span></button>
+    </div>
+    {%- if relate.pairs %}
+    <div class="relate-pairs-box">
+      <p class="relate-pairs-label">Try one</p>
+      <ul class="relate-pairs" data-relate-pairs>
+        {%- for p in relate.pairs %}
+        <li><button type="button" class="pill" data-relate-pair="{{ p.a }} {{ p.b }}">{{ p.label }}</button></li>
+        {%- endfor %}
+      </ul>
+    </div>
+    {%- endif %}
     <p class="note" data-relate-msg role="status"></p>
   </div>
 

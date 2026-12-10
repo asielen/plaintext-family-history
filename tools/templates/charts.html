@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% from "_parts.html" import icon_button %}
+{% from "_icons.html" import icon %}
 {% block title %}Family tree charts - {{ site_title }}{% endblock %}
 {% block body_attrs %} class="charts-page" data-paper="letter" data-orient="landscape"{% endblock %}
 {% block content %}
@@ -20,51 +22,53 @@
 
   {%- if charts.drawn %}
   <div class="chart-tools" data-chart-tools hidden>
-    <p class="chart-tool-row">
-      <span class="index-label">Chart</span>
-      <span class="chart-types" role="group" aria-label="Chart type">
-        <button type="button" class="chart-word" data-chart-type="fan" aria-pressed="false">Fan</button>
-        <button type="button" class="chart-word" data-chart-type="pedigree" aria-pressed="true">Pedigree</button>
-        <button type="button" class="chart-word" data-chart-type="descendants" aria-pressed="false">Descendants</button>
+    <div class="chart-bar">
+      <span class="seg" role="group" aria-label="Chart type" data-chart-types>
+        <button type="button" data-chart-type="fan" aria-pressed="false">{{ icon('chart-fan') }}Fan</button>
+        <button type="button" data-chart-type="pedigree" aria-pressed="true">{{ icon('chart') }}Pedigree</button>
+        <button type="button" data-chart-type="descendants" aria-pressed="false">{{ icon('chart-descendants') }}Descendants</button>
       </span>
-    </p>
-    <p class="chart-tool-row">
-      <span class="index-picker" data-chart-picker hidden><label for="chart-start" class="index-label">Start from</label>
-        <input id="chart-start" type="search" placeholder="Type a name" autocomplete="off"></span>
-      <label class="index-label" for="chart-gen">Generations</label>
-      <select id="chart-gen" data-chart-gen>
+      <span class="ctl ctl-picker chart-start" data-chart-picker hidden>{{ icon('person') }}<label for="chart-start" class="visually-hidden">Start from</label>
+        <input id="chart-start" type="search" placeholder="Start from a name" autocomplete="off"></span>
+      <label class="ctl ctl-select"><span class="chart-ctl-word">Generations</span><select id="chart-gen" data-chart-gen>
         {%- for g in range(3, 7) %}<option value="{{ g }}"{% if g == charts.generations %} selected{% endif %}>{{ g }}{% if g == 6 %} (for printing){% endif %}</option>{% endfor %}
-      </select>
-    </p>
-    <p class="chart-tool-row chart-options">
-      <label><input type="checkbox" data-chart-opt="dates" checked> Dates</label>
+      </select>{{ icon('down') }}</label>
+    </div>
+    <p class="chart-bar chart-options" role="group" aria-label="What the chart shows">
+      <button type="button" class="pill" data-chart-opt="dates" aria-pressed="true">Dates</button>
       {%- if charts.living_option %}
-      <label><input type="checkbox" data-chart-opt="hide"> Hide living people</label>
+      <button type="button" class="pill" data-chart-opt="hide" aria-pressed="false">Hide living people</button>
       {%- endif %}
-      <label><input type="checkbox" data-chart-opt="shade" checked> <span data-chart-shade-label>Shade by branch</span></label>
-      <label><input type="checkbox" data-chart-opt="walls" checked> Show unknown ancestors</label>
+      <button type="button" class="pill" data-chart-opt="shade" aria-pressed="true"><span data-chart-shade-label>Shade by branch</span></button>
+      <button type="button" class="pill" data-chart-opt="walls" aria-pressed="true">Show unknown ancestors</button>
     </p>
-    <p class="chart-tool-row chart-print-tools">
-      <label><input type="checkbox" data-chart-opt="preview"> Print preview</label>
-      <label class="index-label" for="chart-paper">Paper</label>
-      <select id="chart-paper" data-chart-paper>
+    <div class="chart-bar chart-print-tools">
+      <label class="ctl ctl-select"><span class="chart-ctl-word">Paper</span><select id="chart-paper" data-chart-paper>
         <option value="letter">Letter</option><option value="a4">A4</option>
         <option value="tabloid">Tabloid</option><option value="a3">A3</option>
-      </select>
-      <span class="chart-types" role="group" aria-label="Orientation">
-        <button type="button" class="chart-word" data-chart-orient="landscape" aria-pressed="true">Landscape</button>
-        <button type="button" class="chart-word" data-chart-orient="portrait" aria-pressed="false">Portrait</button>
+      </select>{{ icon('down') }}</label>
+      <span class="seg" role="group" aria-label="Orientation">
+        <button type="button" data-chart-orient="landscape" aria-pressed="true">{{ icon('page-landscape') }}Landscape</button>
+        <button type="button" data-chart-orient="portrait" aria-pressed="false">{{ icon('page-portrait') }}Portrait</button>
       </span>
-      <label class="index-label" for="chart-tiles">Print on</label>
-      <select id="chart-tiles" data-chart-tiles>
+      <label class="ctl ctl-select"><span class="chart-ctl-word">Print on</span><select id="chart-tiles" data-chart-tiles>
         <option value="1">one page</option><option value="2">two pages side by side</option><option value="4">four pages, two by two</option>
-      </select>
-    </p>
+      </select>{{ icon('down') }}</label>
+      <button type="button" class="pill" data-chart-opt="preview" aria-pressed="false">{{ icon('print') }}Preview the page</button>
+      {{ icon_button('print', 'Print the chart', data={'chart-do': 'print'}) }}
+    </div>
   </div>
 
   <p class="chart-selection" data-chart-selection aria-live="polite" hidden></p>
   {%- endif %}
 
+  {%- if charts.drawn %}
+  <p class="chart-zoom" data-chart-zoombar hidden>
+    {{ icon_button('zoom', 'Zoom in', data={'chart-zoom': 'in'}) }}
+    {{ icon_button('zoom-out', 'Zoom out', data={'chart-zoom': 'out'}) }}
+    {{ icon_button('fit', 'Fit the chart to the page', data={'chart-zoom': 'fit'}) }}
+  </p>
+  {%- endif %}
   <div class="chart-sheet" data-chart-sheet>
     <div class="chart-body" data-chart-body>
       {%- if pedigree %}
@@ -91,7 +95,6 @@
   <div class="chart-tiles-print" data-chart-tiles-print aria-hidden="true"></div>
 
   <p class="chart-links" data-chart-links hidden>
-    <button type="button" class="chart-link" data-chart-do="print">Print</button>
     <button type="button" class="chart-link" data-chart-do="pdf" title="Opens the print window: choose Save as PDF there">Save PDF</button>
     <button type="button" class="chart-link" data-chart-do="png" title="Pictures of people are left out of the saved chart.">Save picture (PNG)</button>
     <button type="button" class="chart-link" data-chart-do="svg" title="Pictures of people are left out of the saved chart.">Save SVG</button>
