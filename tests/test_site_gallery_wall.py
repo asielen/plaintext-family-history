@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import tempfile
 import sys
 import unittest
 import unittest.mock
@@ -230,6 +231,64 @@ class GrowTests(unittest.TestCase):
         r = subprocess.run(['node', '-e', _GROW, 'x', str(VENDOR / 'fha-index.js')],
                            capture_output=True, text=True, check=True)
         self.assertTrue(json.loads(r.stdout)['bound'])
+
+
+@unittest.skipUnless(tg._PIL, 'Pillow not installed')
+class TileSizeEveryMachineTests(unittest.TestCase):
+    """A tile's width and height are its small copy's on every machine.
+    They are worked out from the original (`_small_copy_size`), so a build
+    whose picture workers have not written the small copy yet (CI, with no
+    saved pictures) writes the same numbers as one that finds it at once."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PIL import Image
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        tg._make_archive(root, big=0)
+        # Two photos larger than the small copy: one upright 900 by 1350,
+        # one stored 1600 by 700 and turned by its Exif Orientation.
+        Image.new('RGB', (900, 1350), (90, 80, 70)).save(root / 'photos' / 'trip.jpg', format='JPEG')
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        Image.new('RGB', (1600, 700), (60, 70, 80)).save(root / 'photos' / 'wedding.jpg', format='JPEG', exif=exif)
+        manifest = {tg.path_to_alias(p, 'photos', {}, root): p.stat().st_mtime
+                    for p in (root / 'photos').rglob('*') if p.is_file()}
+        manifest.update(tg.photoindex_record_manifest(root))
+        tg.write_path_manifest(tg.photoindex_manifest_path(root), manifest)
+        cls.made = root / '.cache' / 'made'
+        tg._build(root, cls.made)
+        # The same build with the small copies never landing, as when a
+        # picture worker is still making them while the page is written.
+        cls.waiting = root / '.cache' / 'waiting'
+        with unittest.mock.patch.object(site_mod, '_make_derivative', lambda *a, **k: True):
+            tg._build(root, cls.waiting)
+
+    def test_a_tile_has_the_same_size_whether_or_not_its_copy_was_made(self):
+        made, waiting = tg._data(self.made, THOMAS), tg._data(self.waiting, THOMAS)
+        self.assertEqual([(i['t'], i['wh'], i['s']) for i in made],
+                         [(i['t'], i['wh'], i['s']) for i in waiting])
+        page = 'galleries/' + THOMAS + '.html'
+        sizes = re.compile(r'<img src="[^"]+" alt="" width="\d+" height="\d+"')
+        self.assertEqual(sizes.findall((self.made / page).read_text(encoding='utf-8')),
+                         sizes.findall((self.waiting / page).read_text(encoding='utf-8')))
+
+    def test_a_tiles_size_is_the_size_of_the_file_it_shows(self):
+        from PIL import Image
+        items = tg._data(self.made, THOMAS)
+        self.assertTrue(any(max(i['wh']) == site_mod._THUMB_MAX_PX for i in items))
+        for i in items:
+            with Image.open(self.made / 'galleries' / i['t']) as im:
+                self.assertEqual(list(im.size), i['wh'], i['t'])
+
+    def test_the_rule_is_pillows_own(self):
+        from PIL import Image
+        for size in [(900, 1350), (1600, 700), (3200, 700), (321, 320), (1000, 333), (333, 1000),
+                     (641, 961), (1279, 853), (100, 80), (320, 320), (4000, 2999)]:
+            im = Image.new('L', size)
+            im.thumbnail((site_mod._THUMB_MAX_PX, site_mod._THUMB_MAX_PX))
+            self.assertEqual(site_mod._thumb_box(size, site_mod._THUMB_MAX_PX), im.size, size)
 
 
 @unittest.skipUnless(tg._PIL, 'Pillow not installed')

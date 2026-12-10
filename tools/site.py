@@ -7439,7 +7439,7 @@ def _small_copy_too_short(size, needed_px: float) -> bool:
     height, or its small copy's."""
     if not size or not size[0] or not size[1]:
         return False
-    return min(size) * min(1.0, _THUMB_MAX_PX / max(size)) < needed_px
+    return min(_thumb_box(tuple(size), _THUMB_MAX_PX)) < needed_px
 
 
 def _href_id(href: str) -> str:
@@ -8795,6 +8795,46 @@ def _picture_size(path: Path) -> tuple[int, int] | None:
             return width, height
     except Exception:  # noqa: BLE001 - a size is a detail; leave it out
         return None
+
+
+def _thumb_box(size: tuple[int, int], max_px: int) -> tuple[int, int]:
+    """The width and height Pillow's `Image.thumbnail((max_px, max_px))`
+    gives a picture of `size` (its stored pixels), worked out rather than
+    read back from the file it writes: the same rounding, kept to its
+    aspect, never enlarged. `_make_derivative` shrinks every web picture
+    and small copy this way, so the numbers match the file on every
+    machine, whether or not the copy was written yet."""
+    w, h = size
+    if max_px >= w and max_px >= h:
+        return w, h
+    aspect = w / h
+
+    def round_aspect(number: float, key) -> int:
+        return max(min(math.floor(number), math.ceil(number), key=key), 1)
+    if 1 >= aspect:
+        return round_aspect(max_px * aspect, key=lambda n: abs(aspect - n / max_px)), max_px
+    return max_px, round_aspect(max_px / aspect, key=lambda n: 0 if n == 0 else abs(aspect - max_px / n))
+
+
+def _small_copy_size(path: Path, max_px: int) -> tuple[int, int] | None:
+    """The upright width and height of the small copy `_make_derivative`
+    makes of the picture at `path` with `max_px`, from the original's
+    header alone (`_thumb_box` on its stored size, then turned as the copy
+    is), never from the copy: a build with picture workers writes the page
+    before the copy lands. None when Pillow is missing or cannot read it,
+    the same on every machine."""
+    if not _PIL_AVAILABLE:
+        return None
+    limit, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, None
+    try:
+        with Image.open(path) as im:
+            box = _thumb_box(im.size, max_px)
+            turned = _orientation_to_apply(im) in (5, 6, 7, 8)
+    except Exception:  # noqa: BLE001 - a size is a detail; the caller draws 4:3
+        return None
+    finally:
+        Image.MAX_IMAGE_PIXELS = limit
+    return (box[1], box[0]) if turned else box
 
 
 def _drawn_size(path: Path, box_w: int, box_h: int) -> tuple[int, int] | None:
@@ -19586,14 +19626,16 @@ class _SiteBuilder:
         caption goes over its top edge instead of over them."""
         if path in self._tile_shapes:
             return self._tile_shapes[path]
-        size = None
-        if thumb and not self.linked:
-            size = _picture_size(page_dir / thumb)
-        if size is None:
-            try:
-                size = _picture_size(resolve_path(path, self.fha_config, self.archive_root))
-            except Exception:  # noqa: BLE001 - a size is a detail; draw it 4:3
-                size = None
+        # Worked out from the original, never read from the small copy,
+        # which a build with picture workers may not have written yet: the
+        # numbers are the copy's on every machine (`_small_copy_size`). The
+        # linked preview draws the original itself.
+        try:
+            original = resolve_path(path, self.fha_config, self.archive_root)
+            size = (_picture_size(original) if self.linked
+                    else _small_copy_size(original, _THUMB_MAX_PX))
+        except Exception:  # noqa: BLE001 - a size is a detail; draw it 4:3
+            size = None
         centre = self._face_centre(path)
         shape = _tile_shape(size, self._face_boxes(path))
         shape['size'] = size or (320, 240)
