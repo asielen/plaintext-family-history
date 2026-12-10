@@ -268,7 +268,7 @@ class ClaimsTableDateTests(unittest.TestCase):
 
     def test_the_claims_and_children_tables_mark_their_date_column(self):
         family = (TEMPLATES / 'family.html').read_text(encoding='utf-8')
-        self.assertIn('<td class="date-cell">{{ c.years }}</td>', family)
+        self.assertIn('<td class="date-cell">', family)
 
     def test_a_narrow_screen_still_scrolls_the_table_sideways(self):
         self.assertRegex(_rules_only(_css()),

@@ -1424,11 +1424,10 @@ a.fha-name:hover { color: var(--accent); }
   font: inherit; color: var(--ink); text-align: left; }
 .relate-card:focus-within { border-color: var(--ink); outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .relate-card[hidden], .relate-add[hidden] { display: none; }
-.relate-face { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem;
-  border-radius: 50%; background: var(--paper); border: 1px solid var(--rule); color: var(--muted); }
-.relate-face .icon { width: 1.4rem; height: 1.4rem; }
 .relate-card-main { display: grid; flex: 1; min-width: 0; }
-.relate-card-label { font-size: var(--text-sm); color: var(--muted); }
+.relate-card-label { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--muted); }
+.relate-card-label .icon { width: 1.1em; height: 1.1em; }
+.rail-head > span { display: inline-flex; align-items: center; gap: var(--space-2); }
 .relate-card input { font: inherit; font-size: max(var(--text-base), 16px); color: var(--ink); background: transparent; border: 0; padding: 0; width: 100%; min-width: 0; }
 .relate-card input:focus { outline: none; }
 .relate-add { flex: 0 1 auto; border-style: dashed; background: transparent; color: var(--muted); cursor: pointer; }

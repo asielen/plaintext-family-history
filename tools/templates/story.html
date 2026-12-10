@@ -20,22 +20,22 @@
     <aside class="story-panel" aria-labelledby="in-this-story">
       <h2 id="in-this-story">In this story</h2>
       {%- if story.people %}
-      <h3 class="rail-head">{{ icon('person') }}People</h3>
+      <h3 class="rail-head"><span>{{ icon('person') }}People</span></h3>
       <ul class="prows story-rail-people">
         {%- for p in story.people %}{{ parts.person_row(p) }}
         {% endfor %}
       </ul>
       {%- endif %}
       {%- if story.places %}
-      <h3 class="rail-head">{{ icon('place') }}Places</h3>
+      <h3 class="rail-head"><span>{{ icon('place') }}Places</span></h3>
       <ul class="story-rail">{% for pl in story.places %}<li>{{ pl }}</li>{% endfor %}</ul>
       {%- endif %}
       {%- if story.events %}
-      <h3 class="rail-head">{{ icon('event') }}Events</h3>
+      <h3 class="rail-head"><span>{{ icon('event') }}Events</span></h3>
       <ul class="story-rail">{% for ev in story.events %}<li>{{ ev }}</li>{% endfor %}</ul>
       {%- endif %}
       {%- if story.sources %}
-      <h3 class="rail-head">{{ icon('source') }}Sources</h3>
+      <h3 class="rail-head"><span>{{ icon('source') }}Sources</span></h3>
       <ul class="story-rail"><li><a href="#story-sources">{{ story.source_count }} {{ 'record' if story.source_count == 1 else 'records' }}</a></li></ul>
       {%- endif %}
     </aside>
