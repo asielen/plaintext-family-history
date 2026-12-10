@@ -6059,6 +6059,21 @@ def _rel_href(target: Path, page_dir: Path) -> str:
         return target.resolve().as_uri()
 
 
+def _rebase_href(href: str, from_dir: Path, to_dir: Path) -> str:
+    """A relative link written from `from_dir`, rewritten to work from
+    `to_dir`. A photo's facts are written from photos/, so a page at the
+    site's root (the Photos page) needs `media/...` where a gallery needs
+    `../media/...`; without this its pictures open broken. An absolute
+    address (a `file://` preview link) is left as it is."""
+    if not href or '://' in href or href.startswith(('/', '#')):
+        return href
+    frag = ''
+    if '#' in href:
+        href, _, frag = href.partition('#')
+        frag = '#' + frag
+    return _rel_href(Path(os.path.normpath(from_dir / href)), to_dir) + frag
+
+
 def _role_note(role: str | None, copy: str | None, date_edtf: str | None = None,
                shared: bool = False) -> str | None:
     """Plain-language annotation for one source-page file entry: its `files:`
@@ -20751,11 +20766,14 @@ class _SiteBuilder:
         href = _rel_href(self.photos_dir / photo_page_name(key), page_dir)
         if gallery and gallery in self._galleries():
             href += f'#in={gallery}'
-        item = {'h': href, 'w': facts['versions'][0]['href'], 'c': facts['title']}
+        # The facts' links are written from photos/ (`_photo_facts_now`).
+        def here(h: str) -> str:
+            return _rebase_href(h, self.photos_dir, page_dir)
+        item = {'h': href, 'w': here(facts['versions'][0]['href']), 'c': facts['title']}
         if facts['date_text']:
             item['d'] = facts['date_text']
         if len(facts['versions']) > 1:
-            item['v'] = [[v['label'], v['href']] for v in facts['versions']]
+            item['v'] = [[v['label'], here(v['href'])] for v in facts['versions']]
         people = []
         for p in facts['people']:
             pid = p['face']
