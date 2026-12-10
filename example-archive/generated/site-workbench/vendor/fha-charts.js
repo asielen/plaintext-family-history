@@ -1106,7 +1106,10 @@
 
     function applyZoom() {
       var svg = holder.querySelector('svg');
-      if (!svg || svg.classList.contains('chart-fan') && !state.zoom) return;
+      if (!svg) return;
+      // Start from the chart's own CSS size, so Fit after a zoom is the fit.
+      svg.style.width = ''; svg.style.maxWidth = ''; svg.style.minWidth = '';
+      if (svg.classList.contains('chart-fan') && !state.zoom) return;
       var vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number);
       if (state.preview || vb.length !== 4) { svg.style.width = ''; return; }
       // Fit: fill the width, but never shrink the words past reading (a phone
