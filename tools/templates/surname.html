@@ -58,8 +58,8 @@
         search={'label': 'Search the records', 'placeholder': 'Search titles and people', 'short': 'Search records'},
         pills={'key': 'type', 'label': 'Kind of record', 'options': kinds, 'all_count': records | length} if kinds | length > 1 else none,
         sizes=[25, 50, 100], size=25, ns='rec') %}
-    {{ parts.dropdown('sort', 'Order', [{'value': 'most', 'label': 'Most of the family first', 'by': 'rank'},
-                                         {'value': 'old', 'label': 'Oldest first', 'by': 'year'}], icon_name='sort') }}
+    {{ parts.dropdown('sort', 'Order', [{'value': 'old', 'label': 'Oldest first', 'by': 'year'},
+                                         {'value': 'most', 'label': 'Most of the family first', 'by': 'rank'}], icon_name='sort') }}
   {%- endcall %}
   {% endif %}
   <ul class="rrows" data-index-list>

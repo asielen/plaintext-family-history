@@ -381,5 +381,121 @@ class RoundTwoTests(_Lists):
         self.assertRegex(CSS, r'\.sgroup-head\s*\{[^}]*max-width:\s*none')
 
 
+class SurnameRecordsOrderTests(_Lists):
+    def test_records_that_mention_them_run_oldest_first_undated_last(self):
+        # The final audit read the dates on the Hartley page as "June 1880,
+        # about 1940, 14 August 1850, ..." in no order a reader could see.
+        self.many(per_name=(3, 1, 1, 1, 1, 1))
+        a, b, c = 'p-001aaaaaaa', 'p-002aaaaaaa', 'p-003aaaaaaa'
+        self.source('s-1900aaaaaa', 'Zeta census', date='1900')
+        self.source('s-1850aaaaaa', 'Omega census', date='1850-08-14')
+        self.source('s-0000aaaaaa', 'Alpha letter')
+        self.source('s-1880aaaaaa', 'Beta census', date='1880-06')
+        self.claim('c-1900aaaaaa', 's-1900aaaaaa', 'residence', '1900', [a, b, c])
+        self.claim('c-1850aaaaaa', 's-1850aaaaaa', 'residence', '1850-08-14', [a])
+        self.claim('c-0000aaaaaa', 's-0000aaaaaa', 'residence', None, [a, b])
+        self.claim('c-1880aaaaaa', 's-1880aaaaaa', 'residence', '1880-06', [b])
+        self.build()
+        page = self.text('surnames/ashbrook.html')
+        titles = [t for t in re.findall(r'>(\w+ (?:census|letter))<', page)]
+        self.assertEqual(titles, ['Omega census', 'Beta census', 'Zeta census', 'Alpha letter'])
+        # "Most of the family first" can still put the census naming all
+        # three near the top (after the register that names them too).
+        row = page.split('Zeta census', 1)[0].rsplit('<li', 1)[1]
+        self.assertIn('data-s-rank="1"', row)
+        self.assertIn("{'value': 'old', 'label': 'Oldest first'",
+                      (Path(site.__file__).parent / 'templates' / 'surname.html').read_text(encoding='utf-8')
+                      .split("dropdown('sort'", 1)[1][:80].replace('[', ''))
+
+
+CHROME = Path('C:/Program Files/Google/Chrome/Application/chrome.exe')
+
+
+@unittest.skipUnless(CHROME.exists(), 'Chrome is not installed')
+class PeopleOnPaperTests(unittest.TestCase):
+    """The final audit printed the People list and got a first sheet with
+    only the title and the A to Z strip, and only one family name's people."""
+
+    @classmethod
+    def setUpClass(cls):
+        from example_site import example_site
+        cls.out, _ = example_site(site)
+
+    def test_the_list_starts_on_the_first_sheet(self):
+        import pypdf
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / 'people.pdf'
+            subprocess.run([str(CHROME), '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                            '--no-pdf-header-footer', f'--print-to-pdf={pdf}',
+                            (self.out / 'people.html').as_uri()], capture_output=True, timeout=120)
+            first = pypdf.PdfReader(pdf).pages[0].extract_text()
+        self.assertIn('Avery', first)
+        self.assertIn('Bradford', first)
+
+    def test_with_script_off_paper_still_names_everyone(self):
+        # Delta audit: with script off the closed family names printed as
+        # bare headings with a count.
+        import json as _json
+        import pypdf
+        import tempfile
+        data = (self.out / 'data' / 'search-data.js').read_text(encoding='utf-8')
+        people = _json.loads(data[data.index('{'):data.rindex('}') + 1])['people']
+        # Headless Chrome will not print with script switched off, so the
+        # page is printed with its scripts taken out.
+        page = (self.out / 'people.html').read_text(encoding='utf-8')
+        with tempfile.TemporaryDirectory() as tmp:
+            bare = self.out / 'people-no-script.html'
+            bare.write_text(re.sub(r'<script\b[^>]*>.*?</script>', '', page, flags=re.S), encoding='utf-8')
+            pdf = Path(tmp) / 'people.pdf'
+            try:
+                subprocess.run([str(CHROME), '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                                '--no-pdf-header-footer', f'--print-to-pdf={pdf}', bare.as_uri()],
+                               capture_output=True, timeout=120)
+            finally:
+                bare.unlink()
+            text = ' '.join(' '.join(p.extract_text().split()) for p in pypdf.PdfReader(pdf).pages)
+        self.assertEqual(len(people), 42)
+
+        def named(name):
+            # A married woman prints as "Margaret A. (Cole) Hartley".
+            words = name.split()
+            return name in text or bool(re.search(
+                r'\s+'.join(map(re.escape, words[:-1])) + r'\s+\(' + re.escape(words[-1]) + r'\)', text))
+        self.assertEqual([e['name'] for e in people if not named(e['name'])], [])
+
+    def test_the_screen_never_shows_the_paper_lines(self):
+        # Without script they are print-only; with it the script takes them
+        # out, so paper gets the full rows once.
+        page = (self.out / 'people.html').read_text(encoding='utf-8')
+        self.assertIn('<ul class="sgroup-paper print-only">', page)
+        from test_site_event_story_family_fixes import measure
+        r = measure(self.out, 'people.html', 'return {late: !w.FHA_LAZY_LOADED,'
+                    ' left: d.querySelectorAll(".sgroup-paper").length};', wait=4000, budget=9000)
+        self.assertEqual(r, {'late': False, 'left': 0})
+
+    def test_paper_gets_every_family_name_open_with_all_its_people(self):
+        from test_site_event_story_family_fixes import measure
+        script = ('var before = d.querySelectorAll(".sgroup.is-open").length;'
+                  'w.dispatchEvent(new Event("beforeprint"));'
+                  'var gs = d.querySelectorAll(".sgroup");'
+                  'var shut = [].filter.call(gs, function (g) { return !g.classList.contains("is-open"); }).length;'
+                  'var rows = d.querySelectorAll(".sgroup-body .prow").length;'
+                  'var hidden = [].filter.call(d.querySelectorAll(".sgroup-body"), function (b) { return b.hidden; }).length;'
+                  'w.dispatchEvent(new Event("afterprint"));'
+                  'var after = [].filter.call(gs, function (g) { return g.classList.contains("is-open"); }).length;'
+                  'return {shut: shut, rows: rows, hidden: hidden, after: after, before: before,'
+                  ' total: [].reduce.call(gs, function (n, g) { return n + (+g.getAttribute("data-count")); }, 0)};')
+        # The list's script loads once the page is idle (within two seconds).
+        r = measure(self.out, 'people.html', 'if (!w.FHA_LAZY_LOADED) return {late: true};' + script,
+                    wait=4000, budget=9000)
+        self.assertNotIn('late', r)
+        self.assertEqual(r['shut'], 0, r)
+        self.assertEqual(r['hidden'], 0, r)
+        self.assertEqual(r['rows'], r['total'], r)
+        # The screen gets its one open name back.
+        self.assertEqual(r['after'], r['before'], r)
+
+
 if __name__ == '__main__':
     unittest.main()

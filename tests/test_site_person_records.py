@@ -603,6 +603,18 @@ class StripShapeTests(unittest.TestCase):
         self.assertNotIn('object-position', tile)
 
 
+class RecordsKeyTests(unittest.TestCase):
+    """The final audit: "Family tie" and "Residence" lines carry no mark,
+    while the key under the panel explained only the three marks."""
+
+    def test_the_key_says_what_no_mark_means(self):
+        from example_site import example_site
+        out, _ = example_site(site)
+        page = (out / 'persons' / 'p-de957bcda1.html').read_text(encoding='utf-8')
+        legend = page.split('<p class="says-legend">', 1)[1].split('</p>', 1)[0]
+        self.assertIn('no mark: a fact this page has nothing to compare with', legend)
+
+
 if __name__ == '__main__':
     unittest.main()
 

@@ -1315,6 +1315,9 @@
       view.set(state, true);
     }
 
+    // The page's plain lines for paper with no script: the script prints
+    // the full rows itself (beforeprint, below).
+    root.querySelectorAll('.sgroup-paper').forEach(function (ul) { ul.remove(); });
     root.querySelectorAll('.sgroup').forEach(function (li) {
       var g = { li: li, slug: li.getAttribute('data-slug'), body: li.querySelector('.sgroup-body'),
                 ul: null, rest: null, shown: 0, toggle: null };
@@ -1382,17 +1385,23 @@
     cfg.display = ['open'];
     var made = lister(root, names.people, cfg);
     view = made.view;
-    // On paper every open name lists all of its people.
+    // On paper every family name is open and lists all of its people, so
+    // the printed People list names everyone the page holds; the screen's
+    // choices come back after.
     var kept = null;
     window.addEventListener('beforeprint', function () {
-      kept = groups.map(function (g) { return g.shown; });
+      kept = groups.map(function (g) { return { shown: g.shown, open: g.li.classList.contains('is-open') }; });
       groups.forEach(function (g) {
-        if (g.body && g.li.classList.contains('is-open')) fill(g, 1e9);
+        fill(g, 1e9);
+        setOpen(g, true);
       });
     });
     window.addEventListener('afterprint', function () {
       if (!kept) return;
-      groups.forEach(function (g, i) { if (g.body && kept[i]) fill(g, kept[i]); });
+      groups.forEach(function (g, i) {
+        fill(g, kept[i].shown || PAGE_SIZE);
+        setOpen(g, kept[i].open);
+      });
       kept = null;
     });
     // The A to Z strip's "No family name" lands on a row that opens.
