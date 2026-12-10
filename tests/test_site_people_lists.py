@@ -306,7 +306,12 @@ class RoundTwoTests(_Lists):
         rules = _print_rules()
         self.assertRegex(rules, r'\.sgroup-rest[^{]*\{[^}]*display:\s*none')
         self.assertRegex(rules, r'\.sgroup-page[^{]*\{[^}]*display:\s*none')
-        self.assertRegex(rules, r'\.prow-face img\s*\{[^}]*width:\s*100%')
+        # The sheet's photo cap is `main img:not(.person-portrait)` with
+        # !important on height: a round face must outrank it or it prints as
+        # a half oval (the delta audit saw exactly that).
+        self.assertRegex(rules, r'main \.prow-face img[^{]*\{[^}]*width:\s*100% !important')
+        self.assertRegex(rules, r'main \.prow-face img[^{]*\{[^}]*height:\s*100% !important')
+        self.assertRegex(rules, r'main \.prow-face img[^{]*\{[^}]*max-height:\s*none !important')
         self.assertRegex(rules, r'\[aria-pressed="true"\][^{]*\{[^}]*(border|font-weight)')
 
     def test_s2_the_script_puts_every_row_on_paper(self):
