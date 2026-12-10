@@ -113,7 +113,7 @@ class Cdp:
         self.send('Page.enable')
         self.send('Page.navigate', url=url)
         want = url.split('#')[0]
-        self.wait_for("location.href.split('#')[0] === " + json.dumps(want) +
+        self.wait_for("decodeURI(location.href.split('#')[0]).toLowerCase() === " + json.dumps(want.lower()) +
                       " && document.readyState === 'complete'", timeout, 'the page to load')
         self.value('document.fonts.ready.then(function () { return true; })')
         self.wait_for("Array.prototype.every.call(document.images, function (i) { return i.complete || i.loading === 'lazy'; })",
