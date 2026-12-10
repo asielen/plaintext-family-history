@@ -3214,7 +3214,30 @@ def _decade_header(date_edtf: str | None) -> str | None:
     try:
         return f'{(int(edtf[:4]) // 10) * 10}s'
     except (ValueError, IndexError):
-        return None
+        pass
+    # Any other shape that names a year ("../1891", "{1897,1898}") goes
+    # in the decade of its earliest year rather than under "no date".
+    years = _shown_years(date_edtf)
+    return f'{(years[0] // 10) * 10}s' if years else None
+
+
+_YEAR_TOKEN = re.compile(r'(?<![\dXx])\d{2}[\dXx]{2}(?![\dXx])')
+_EDTF_CHARS = re.compile(r'[\dXxTZ:+ ~?%\[\]{},./-]+')
+
+
+def _shown_years(date_edtf) -> tuple[int, int] | None:
+    """The earliest and latest real years an EDTF date names, whatever its
+    shape: a one-of or all-of set ("[1889,1890]", "{1897,1898}"), a year
+    marked ~, ? or %, a decade ("189X", its first year), a span, or a span
+    open at one end ("../1891" is 1891). The year-1 and year-9999 stand-ins
+    the index stores for an open or unparsed end never count, so a line
+    sorts by the year its reader sees. None when no year is named."""
+    text = str(date_edtf or '').strip()
+    if not _EDTF_CHARS.fullmatch(text):
+        return None     # words ("circa 1870") are not a date the site reads
+    years = [int(y.replace('X', '0').replace('x', '0')) for y in _YEAR_TOKEN.findall(text)]
+    years = [y for y in years if 1 < y < 9999]
+    return (min(years), max(years)) if years else None
 
 
 # ── Places ──────────────────────────────────────────────────────────────────
@@ -4939,9 +4962,11 @@ def _plain_year(edtf) -> str:
     m = re.fullmatch(r'\[(\d{4})[-\d]*\.\.\]', s)
     if m:
         return f'after {m.group(1)}'
-    m = re.fullmatch(r'\[(\d{4})[-\d]*(?:\.\.|,)(\d{4})[-\d]*\]', s)
+    m = re.fullmatch(r'\[(\d{4})[-\d]*(\.\.|,)(\d{4})[-\d]*\]', s)
     if m:
-        return m.group(1) if m.group(1) == m.group(2) else f'{m.group(1)} to {m.group(2)}'
+        # "[1838..1841]" is a span; "[1889,1890]" is one of two years.
+        joint = ' to ' if m.group(2) == '..' else ' or '
+        return m.group(1) if m.group(1) == m.group(3) else f'{m.group(1)}{joint}{m.group(3)}'
     m = re.fullmatch(r'(\d{2})(\d)X|(\d{2})XX', s)
     if m:
         return f'{m.group(1)}{m.group(2)}0s' if m.group(1) else f'{m.group(3)}00s'
@@ -4962,10 +4987,22 @@ def _plain_lifespan(dates: dict | None) -> str:
     dates = dates or {}
     b, d = _plain_year(dates.get('birth')), _plain_year(dates.get('death'))
     if b and d:
-        if any(' to ' in v or v.startswith(('before ', 'after ')) for v in (b, d)):
+        if any(' to ' in v or ' or ' in v or v.startswith(('before ', 'after ')) or '(' in v
+               for v in (b, d)):
             return f'born {b}, died {d}'
         return f'{b} to {d}'
     return f'born {b}' if b else (f'died {d}' if d else '')
+
+
+def _bracketed_years(years: str) -> str:
+    """A person's years set in brackets after their name ("Thomas Hartley
+    (born 1919, unconfirmed, died 1990)"), with no bracket inside the
+    brackets: an unconfirmed year's "(unconfirmed)" becomes ", unconfirmed".
+    '' when there are no years."""
+    if not years:
+        return ''
+    inner = years.replace(' (unconfirmed),', ', unconfirmed,').replace(' (unconfirmed)', ', unconfirmed')
+    return f'({inner})'
 
 
 def _fan_rings(n: int, span: float, r0: float = _FAN_R0) -> list[tuple[str, float, float]]:
@@ -13508,7 +13545,7 @@ class _SiteBuilder:
         summary[at:at] = self._family_fact_rows(pid, lived, page_dir)
         # The stories and photographs the page shows (none takes a footnote).
         # The written stories as the Stories page's picture cards, and the
-        # clippings as its record rows with the newspaper tag (S11), so a
+        # clippings as its record rows with the newspaper tag, so a
         # story looks the same wherever the reader meets it.
         written_stories = self._story_cards(self._stories_mentioning('people', pid), page_dir)
         newspaper_stories = self._newspaper_rows(
@@ -13631,6 +13668,7 @@ class _SiteBuilder:
             # The page header (#606): one line of years and age, the
             # owner's summary, and a page with almost nothing on it says so.
             'years': _plain_lifespan(vitals),
+            'years_bracketed': _bracketed_years(_plain_lifespan(vitals)),
             'age_text': _age_at_death_text(vitals),
             'summary_line': summary_line_html,
             # A birth or later name keeps its word (née, later); the other
@@ -15327,6 +15365,9 @@ class _SiteBuilder:
             "WHERE cp.person_id = ? AND c.status IN ('disputed', 'superseded') "
             f"AND COALESCE(c.negated, 0) = 0 {living_filter} "
             "ORDER BY COALESCE(c.date_min, '9999'), c.id", (pid,)).fetchall()
+        # By the year a reader sees: a set's year-1 date_min sorts first.
+        rows.sort(key=lambda r: (_shown_years(r['date_edtf']) or _shown_years(r['date_min'])
+                                 or (9999,))[0])
         groups: dict[str, dict] = {}
         for r in rows:
             sid = normalize_id(str(r['source_id'] or ''))
@@ -16261,22 +16302,27 @@ class _SiteBuilder:
         # Each line goes by the year a reader sees, then its exact date, so
         # "1899 (unconfirmed)" and "about 1899" sit among the other 1899
         # lines, not before September 1898 where their widened earliest
-        # date would put them.
+        # date would put them. Every shape goes by its earliest real year
+        # (`_shown_years`): a set or a "1895%" has only the year-1 stand-in
+        # for a widened date, which must never reach the key.
         def order(edtf, lo, hi) -> str:
-            first, last = place_tie_years(edtf, *(edtf_bounds(str(edtf)) if edtf else (lo, hi)))
-            year = first if first is not None else last
-            return f'{year:04d} {lo or ""}' if year is not None else (lo or '')
+            years = _shown_years(edtf) or _shown_years(lo) or _shown_years(hi)
+            if years is None:
+                return ''
+            lo = str(lo or '')
+            return f'{years[0]:04d} {lo if _shown_years(lo) else ""}'
 
         items: list[tuple] = []
         for seq, r in enumerate(rows):
-            items.append(((0 if r['date_min'] else 1,
-                           order(r['date_edtf'], r['date_min'], r['date_max']), 0, (seq,)), r, None))
+            key = order(r['date_edtf'], r['date_min'], r['date_max'])
+            items.append(((0 if key else 1, key, 0, (seq,)), r, None))
         for ev in family['events']:
             items.append(((0, order(ev['date_edtf'], ev['date_min'], ev['date_max']), 1,
                            ev['sort_key'][3:]), None, ev))
         for seq, (eid, role, view) in enumerate(event_lines, start=len(rows)):
             date, lo, hi = self._event_date(view)
-            items.append(((0 if lo else 1, order(date, lo, hi), 0, (seq,)), None,
+            key = order(date, lo, hi)
+            items.append(((0 if key else 1, key, 0, (seq,)), None,
                           {'kind': 'event-record', 'eid': eid, 'role': role, 'view': view,
                            'date_edtf': date, 'date_min': lo, 'date_max': hi}))
         # Place-history context rows: when a place the person was recorded at
@@ -16729,20 +16775,26 @@ class _SiteBuilder:
         Margaret Cole", not that line and "Daughter Ethel Hartley, with
         Margaret Cole" beside it, which reads as twice the children. The
         tie line goes; the birth line takes its "with" when it has one.
-        Ties from another record, and a birth with no tie, are left alone."""
+        This holds per child: a second record that also gives the child's
+        birth folds its tie into the same birth line, which then cites that
+        record too ("¹,²"), whichever record the line itself cites. A tie
+        from a record with no birth of the child (a census, a letter), and a
+        birth with no tie, are left alone."""
         births = {}
         for g in groups:
             for e in g['entries']:
                 if e.get('kind') == 'family' and e.get('type') == 'birth' and e.get('relative_id'):
-                    births.setdefault((e['relative_id'], e.get('source_id')), e)
+                    births.setdefault(e['relative_id'], e)
         if not births:
             return
         for g in groups:
             kept = []
             for e in g['entries']:
                 tie = e.get('child_tie')
-                birth = births.get((tie[0], e.get('source_id'))) if tie else None
-                if birth is None:
+                birth = births.get(tie[0]) if tie else None
+                sid = e.get('source_id')
+                if birth is None or (sid != birth.get('source_id')
+                                     and not self._record_gives_birth(sid, tie[0])):
                     kept.append(e)
                     continue
                 if tie[1] and not birth.get('with'):
@@ -16750,7 +16802,24 @@ class _SiteBuilder:
                     birth['sentence'] = self._markup(
                         f'{birth["sentence"]}, with '
                         + _and_list([self._person_link(o, page_dir) for o in tie[1]]))
+                cite = str(e.get('source_html') or '')
+                have = set(re.findall(r'href="#fn-(\d+)"', str(birth.get('source_html') or '')))
+                new = set(re.findall(r'href="#fn-(\d+)"', cite))
+                if sid != birth.get('source_id') and cite and not new <= have:
+                    birth['source_html'] = self._markup(
+                        f'{birth.get("source_html") or ""}<sup class="fn-sep">,</sup>{cite}')
             g['entries'] = kept
+
+    def _record_gives_birth(self, sid: str | None, child: str) -> bool:
+        """Does this record give the child's own birth (accepted, not a
+        record of some other birth that merely names the child)?"""
+        if not sid:
+            return False
+        rows = self.conn.execute(
+            "SELECT DISTINCT c.id FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id "
+            "WHERE c.source_id = ? AND c.type = 'birth' AND c.status = 'accepted' "
+            "AND COALESCE(c.negated, 0) = 0 AND cp.person_id = ?", (sid, child)).fetchall()
+        return any(self._claim_is_own_vital(child, r['id'], 'birth') for r in rows)
 
     def _is_census_line(self, r) -> bool:
         """A census claim, or a residence claim from a census record: where
@@ -16771,14 +16840,15 @@ class _SiteBuilder:
         is 1885, "[..1920]" is 1920, a decade "188X" its first year).
         None for an undated record."""
         years = [int(y.replace('X', '0').replace('x', '0'))
-                 for y in re.findall(r'(?<!\d)\d{2}[\dXx]{2}(?![\dXx])', str(date_edtf or ''))]
+                 for y in _YEAR_TOKEN.findall(str(date_edtf or ''))]
+        years = [y for y in years if 1 < y < 9999]
         if '/' in str(date_edtf or '') and len(years) >= 2:
             return (min(years[0], years[-1]), max(years[0], years[-1]))
         if years:
-            return (years[0], years[0])
-        if date_min and str(date_min)[:4].isdigit():
-            return (int(str(date_min)[:4]),) * 2
-        return None
+            # A set ("[1889,1890]") goes by its earliest year.
+            return (min(years), min(years)) if str(date_edtf).lstrip()[:1] in '[{' else (years[0], years[0])
+        lo = _shown_years(str(date_min or '')[:4])
+        return (lo[0], lo[0]) if lo else None
 
     def _person_places_lived(self, pid: str, page_dir: Path) -> list[dict]:
         """Where the person lived, as the place strip beside the timeline and
@@ -16819,9 +16889,12 @@ class _SiteBuilder:
             if (years is None or not home['lo'] <= years[0] <= home['hi']
                     or self._strip_key(r['place_text'], r['place_id']) != home['key']):
                 continue
-            found.append(r)
+            found.append((years[0], r))
         if not found:
             return None
+        # By the year each names, not the SQL's date_min: a set's stand-in
+        # year-1 date_min would put it first.
+        found = [r for _y, r in sorted(found, key=lambda x: x[0])]
         homes = [x for x in found if x['type'] in ('residence', 'census')] or found[:1]
         r = homes[0]
         family = self._family_events(pid)
@@ -18262,7 +18335,7 @@ class _SiteBuilder:
         """A child's link, with the years the charts show ("(1872 to 1949)")
         when the records give any."""
         years = _plain_lifespan(self._vitals_cached(kid))
-        return self._person_link(kid, page_dir) + (f' ({_escape(years)})' if years else '')
+        return self._person_link(kid, page_dir) + (f' {_escape(_bracketed_years(years))}' if years else '')
 
     def _marriage_start(self, pid: str, spouse: str) -> str | None:
         """The earliest date the records give the marriage of `pid` and
@@ -18681,7 +18754,7 @@ class _SiteBuilder:
                 'heights': [(band, _hourglass_height(model, width) if model else 0)
                             for band, width in _PTREE_WIDTHS],
                 'key': _hourglass_key(model) if model else '',
-                # Too wide to sit beside Friends & associates (S5): the
+                # Too wide to sit beside Friends & associates: the
                 # tree takes the sheet's width and Friends goes under it.
                 'wide': bool(model) and _hourglass_min_width(
                     model, _PTREE_WIDTHS[-1][1]) > _PTREE_PAIRED_WIDTH}
@@ -26646,19 +26719,31 @@ class _SiteBuilder:
                 if resolved is None:
                     continue
                 if self.linked:
-                    return ('file', resolved)
+                    return ('file', resolved, resolved)
                 if not _PIL_AVAILABLE:
                     return None
                 dest = self._media_dest(self._display_path(resolved), 'thumbs')
                 if self._derive(resolved, dest, max_px=_THUMB_MAX_PX):
-                    return ('thumb', dest)
+                    return ('thumb', dest, resolved)
             return None
-        made = self._memo(self._story_pictures, slug, find)
+
+        def found() -> tuple | None:
+            made = find()
+            if made is None:
+                return None
+            kind, target, original = made
+            # The card's 4:3 tile crops the photo; it keeps the marked
+            # faces in view, as the photo strips do (`_crop_focus`).
+            size = _drawn_size(Path(target), _THUMB_MAX_PX, _THUMB_MAX_PX)
+            faces = self._face_boxes(self._catalog_path(Path(original)) or '')
+            focus = _crop_focus(size[0] / size[1], 4 / 3, faces) if size and faces else ''
+            return (kind, target, focus)
+        made = self._memo(self._story_pictures, slug, found)
         if made is not None:
-            kind, target = made
+            kind, target, focus = made
             src = self._asset_href(target, page_dir) if kind == 'file' else _rel_href(target, page_dir)
-            return {'src': src, 'drawn': False}
-        return {'src': self._drawn_picture_href(story_standin(slug), page_dir), 'drawn': True}
+            return {'src': src, 'drawn': False, 'focus': focus}
+        return {'src': self._drawn_picture_href(story_standin(slug), page_dir), 'drawn': True, 'focus': ''}
 
     def _story_cards(self, slugs: list[str], page_dir: Path) -> list[dict]:
         """The cards for the given stories (U2): title, summary, the years

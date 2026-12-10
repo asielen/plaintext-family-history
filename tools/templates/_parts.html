@@ -233,7 +233,9 @@
                     wedding")
     drawn           True when `picture` is one of our drawings (a story's
                     stand-in): shown whole on the soft ground, never cropped
-    shape           a photo drawn in its own shape, or none for a card. Its
+    focus           where a cropped `picture` sits (a CSS object-position,
+                    `_crop_focus`), so a story card keeps its faces in view
+    shape          a photo drawn in its own shape, or none for a card. Its
                     'in' says where:
                     'wall'   a gallery tile (`_gallery_tile` in site.py): use
                              tile() below, which wraps the card in the <li>
@@ -256,7 +258,7 @@
                              whose file cannot be read)
                     Either way `focus` is `_crop_focus`'s, so both crop
                     around the faces the same way. -#}
-{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none, pictures=none, spoken=none, text=none, lines=none, drawn=false, shape=none) -%}
+{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none, pictures=none, spoken=none, text=none, lines=none, drawn=false, shape=none, focus=none) -%}
 {%- set marks = (badges or []) + ([{'label': badge, 'icon': badge_icon}] if badge else []) %}
 {%- if shape and shape['in'] == 'strip' %}
 {%- set cap = shape.get('cap') %}
@@ -272,7 +274,7 @@
 <a class="pcard{% if overlay or tile %} is-overlay{% endif %}{% if tile %} is-tile{% if tile.cap_top %} cap-top{% endif %}{% endif %}{% if fit == 'whole' %} is-whole{% endif %}" href="{{ href }}"{% if tile %} aria-label="{{ tile.name }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
   <span class="pcard-pic{% if not pics %} is-charm{% elif pics | length > 1 %} is-mosaic n-{{ pics | length }}{% endif %}{% if drawn %} is-drawn{% endif %}">
     {%- if tile %}<img src="{{ pics[0] }}" alt="" width="{{ tile.size[0] }}" height="{{ tile.size[1] }}"{% if not tile.eager %} loading="lazy"{% endif %}{% if tile.focus %} style="object-position: {{ tile.focus }}"{% endif %}>
-    {%- elif pics %}{% for p in pics %}{% if p is mapping %}<img src="{{ p.src }}" alt="" loading="lazy"{% if p.focus %} style="object-position: {{ p.focus }}"{% endif %}>{% else %}<img src="{{ p }}" alt="" loading="lazy">{% endif %}{% endfor %}
+    {%- elif pics %}{% for p in pics %}{% if p is mapping %}<img src="{{ p.src }}" alt="" loading="lazy"{% if p.focus %} style="object-position: {{ p.focus }}"{% endif %}>{% else %}<img src="{{ p }}" alt="" loading="lazy"{% if focus and pics | length == 1 %} style="object-position: {{ focus }}"{% endif %}>{% endif %}{% endfor %}
     {%- elif charm %}<img class="pcard-charm" src="{{ charm }}" alt="" aria-hidden="true" width="46" height="52" loading="lazy">{% endif %}
     {%- if marks %}<span class="pcard-badges" aria-hidden="true">{% for b in marks %}<span class="pcard-badge{% if b.end %} is-end{% endif %}">{% if b.icon %}{{ icon(b.icon) }}{% endif %}<span class="pcard-badge-words">{{ b.label }}</span></span>{% endfor %}</span>{% endif -%}
   </span>

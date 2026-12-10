@@ -6,7 +6,7 @@
 {% block title %}{{ person.name }} - {{ site_title }}{% endblock %}
 {#- The foot of a printed person page (#707): whose page it is and when its
     facts were last checked, so a handout passed on still says both. #}
-{% block print_note %}Printed from {{ site_title }}: {{ person.name }}{% if person.years %} ({{ person.years }}){% endif %}.
+{% block print_note %}Printed from {{ site_title }}: {{ person.name }}{% if person.years_bracketed %} {{ person.years_bracketed }}{% endif %}.
   {%- if person.last_updated %} Facts last checked {{ person.last_updated_long or person.last_updated }}.{% endif %}{% endblock %}
 {% block content %}
 <article class="person">
@@ -360,7 +360,7 @@
   <h3 id="written-stories">Written stories</h3>
   {%- endif %}
   <ul class="pcards{% if person.written_stories | length == 1 %} is-wide{% endif %} story-pcards" data-size="l">
-    {% for s in person.written_stories %}<li>{{ parts.card(s.href, s.title, s.sub, picture=s.picture.src, drawn=s.picture.drawn,
+    {% for s in person.written_stories %}<li>{{ parts.card(s.href, s.title, s.sub, picture=s.picture.src, drawn=s.picture.drawn, focus=s.picture.focus,
           fit='whole' if s.picture.drawn else 'cover', text=s.summary) }}</li>
     {% endfor %}
   </ul>
@@ -455,7 +455,7 @@
   {%- endmacro %}
 
   {#- Friends & associates sits beside the Family section on a wide screen,
-      unless the tree is too wide to share the row (S5): then it goes under. -#}
+      unless the tree is too wide to share the row: then it goes under. -#}
   {%- set paired = person.friends and (person.family_tree or person.shared_records)
                    and not (person.family_tree and person.family_tree.wide) %}
   {% if paired %}<div class="family-pair">{% endif %}
@@ -597,7 +597,7 @@
   {#- How to cite this page, and when its facts were last checked (#606).
       The date is the latest review of an accepted claim about the person,
       read from the records, so two builds print the same page. -#}
-  {{ cite_line(person.name ~ ((' (' ~ person.years ~ ')') if person.years else ''), site_title, person.last_updated_long or person.last_updated) }}
+  {{ cite_line(person.name ~ ((' ' ~ person.years_bracketed) if person.years_bracketed else ''), site_title, person.last_updated_long or person.last_updated) }}
 
 </article>{% if person.has_play %}
 {% include "_recording_script.html" %}{% endif %}

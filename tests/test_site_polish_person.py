@@ -46,7 +46,8 @@ class PlainYearsTests(unittest.TestCase):
                            ('[1920..]', 'after 1920'), ('185X', '1850s'),
                            ('18XX', '1800s'), ('1918/1920', '1918 to 1920'),
                            ('../1920', 'before 1920'), ('1880/..', 'after 1880'),
-                           ('[1838..1841]', '1838 to 1841'), ('1838%', 'about 1838 (unconfirmed)'),
+                           ('[1838..1841]', '1838 to 1841'), ('[1889,1890]', '1889 or 1890'),
+('1838%', 'about 1838 (unconfirmed)'),
                            ('1840-03-02~', 'about 1840'), ('', ''), (None, '')):
             with self.subTest(edtf):
                 self.assertEqual(site._plain_year(edtf), want)
@@ -56,6 +57,7 @@ class PlainYearsTests(unittest.TestCase):
                  ({'birth': '1879', 'death': '1969~'}, '1879 to about 1969'),
                  ({'death': '1911'}, 'died 1911'),
                  ({'birth': '1919?'}, 'born 1919 (unconfirmed)'),
+                 ({'birth': '1919?', 'death': '1990'}, 'born 1919 (unconfirmed), died 1990'),
                  ({'birth': '1918/1920', 'death': '1990'}, 'born 1918 to 1920, died 1990'),
                  ({'birth': '[..1850]', 'death': '1920'}, 'born before 1850, died 1920'),
                  ({}, ''))
@@ -119,6 +121,22 @@ class PlainYearsOnThePageTests(_Base):
         years = re.search(r'<span class="person-years">(.*?)</span>', page).group(1)
         self.assertEqual(years, 'born 1919 (unconfirmed)')
 
+    def test_the_citation_never_nests_brackets(self):
+        # "Thomas Hartley (1919 (unconfirmed) to 1990)" read as a typo.
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_source(SRC, 'Records', source_type='other', people=(TOM,))
+        self._seed_claim('c-0000000001', SRC, 'birth', 'Thomas Hartley born',
+                         date_edtf='1919?', date_min='1918-01-01', persons=(TOM,),
+                         roles={TOM: 'child'})
+        self._seed_claim('c-0000000002', SRC, 'death', 'Thomas Hartley died',
+                         date_edtf='1990', persons=(TOM,), roles={TOM: 'deceased'})
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        cite = re.search(r'<p class="cite-page">(.*?)</p>', page, re.S).group(1)
+        self.assertIn('Thomas Hartley (born 1919, unconfirmed, died 1990)', cite)
+        self.assertNotRegex(cite, r'\([^)]*\(')
+        self.assertIn('Thomas Hartley (born 1919, unconfirmed, died 1990).', page)
+
 
 def _lines(page: str) -> list[str]:
     """Each timeline line as plain words: date, words, age."""
@@ -181,6 +199,40 @@ class TimelineFamilyLinesTests(_Base):
         self.assertEqual(len(ethel), 1, lines)
         self.assertIn('Daughter Ethel Hartley born in Millbrook, with Margaret Cole', ethel[0])
 
+    def test_a_child_born_in_two_records_is_still_one_line(self):
+        # A second record that gives the same birth and the same tie folds
+        # into the one birth line, which cites both records; a census tie,
+        # which gives no birth, stays its own line.
+        self._family()
+        s2, s3 = 's-2222222222', 's-3333333333'
+        self._seed_source(s2, 'Baptism register', source_type='church-record',
+                          people=(TOM, MAG, ETHEL))
+        self._seed_claim('c-0000000004', s2, 'birth', 'Ethel Hartley born',
+                         date_edtf='1862', place_text='Millbrook', persons=(ETHEL, TOM, MAG),
+                         roles={ETHEL: 'child', TOM: 'father', MAG: 'mother'})
+        self._seed_claim('c-0000000005', s2, 'relationship',
+                         'Ethel Hartley, daughter of Thomas Hartley and Margaret Cole',
+                         date_edtf='1862', persons=(TOM, MAG, ETHEL),
+                         roles={TOM: 'parent', MAG: 'parent', ETHEL: 'child'})
+        self._seed_source(s3, 'Census', source_type='census', people=(TOM, ETHEL))
+        self._seed_claim('c-0000000006', s3, 'relationship', 'Ethel Hartley, daughter',
+                         date_edtf='1870', persons=(TOM, ETHEL),
+                         roles={TOM: 'parent', ETHEL: 'child'})
+        self._seed_rel(TOM, 'child', ETHEL, claim_id='c-0000000005')
+        self._seed_rel(TOM, 'child', ETHEL, claim_id='c-0000000006')
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        lines = _lines(page)
+        ethel = [x for x in lines if 'Ethel' in x and not x.startswith('1870')
+                 and 'Occupation' not in x and 'Relationship' not in x and 'Birth.' not in x]
+        self.assertEqual(len(ethel), 1, lines)
+        self.assertIn('Daughter Ethel Hartley born in Millbrook, with Margaret Cole', ethel[0])
+        self.assertEqual(len([x for x in lines if x.startswith('1870 Daughter')]), 1, lines)
+        tl = page[page.index('<div class="timeline">'):]
+        line = next(li for li in re.findall(r'<li[^>]*>(.*?)</li>', tl, re.S)
+                    if 'Millbrook' in li)
+        self.assertEqual(len(set(re.findall(r'href="#fn-(\d+)"', line))), 2, line)
+
     def test_an_uncertain_year_sorts_by_its_year(self):
         # S3: "1899 (unconfirmed)" sorted above "September 1898", its
         # widened earliest date being January 1898.
@@ -197,6 +249,33 @@ class TimelineFamilyLinesTests(_Base):
         order = [next(i for i, x in enumerate(lines) if w in x)
                  for w in ('depot', 'mill', 'yard')]
         self.assertEqual(order, sorted(order), lines)
+
+    def test_every_date_shape_sorts_by_its_earliest_year(self):
+        # A one-of set ("1889 or 1890") or a "1895%" has no bounds the
+        # index can widen, so it carried the year-1 stand-in and sorted to
+        # the top of its decade, which split the place strip's boxes.
+        from _lib import edtf_bounds
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_source(SRC, 'Records', source_type='other', people=(TOM,))
+        shapes = (('1881', 'one'), ('[1889,1890]', 'two'), ('1885', 'three'),
+                  ('1895%', 'four'), ('1892', 'five'), ('{1897,1898}', 'six'),
+                  ('1896', 'seven'), ('189X', 'eight'), ('1888~', 'nine'),
+                  ('1883?', 'ten'), ('1886/1887', 'eleven'), ('1893/..', 'twelve'),
+                  ('../1891', 'thirteen'), ('[..1894]', 'fourteen'), ('1899-05', 'fifteen'))
+        for n, (edtf, word) in enumerate(shapes, start=1):
+            lo, _hi = edtf_bounds(edtf)
+            self._seed_claim(f'c-00000000{n:02d}', SRC, 'occupation', f'Worked {word}',
+                             date_edtf=edtf, date_min=lo, persons=(TOM,))
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        lines = _lines(page)
+        by_year = sorted(shapes, key=lambda s: int(re.findall(r'\d{3}[\dX]', s[0])[0]
+                                                   .replace('X', '0')))
+        got = [next(i for i, x in enumerate(lines) if x.endswith(f'Worked {w}')
+                    or f'Worked {w} ' in x) for _e, w in by_year]
+        self.assertEqual(got, sorted(got), lines)
+        # Nothing with a year is listed as undated, an open start included.
+        self.assertNotIn('with no date', page)
 
 
 class StaysTests(_Base):
@@ -461,6 +540,32 @@ class PersonStoriesTests(_Base):
         self.assertIn('Hunters return', rows)
         self.assertNotIn('story-card', part)
         self.assertNotIn('index-row', part)
+
+    def test_a_story_card_keeps_the_faces_in_its_crop(self):
+        # A wide photo in the card's 4:3 tile was cut at its middle, so the
+        # person at the right-hand end lost their face.
+        import unittest.mock
+        from PIL import Image
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        folder = self.archive_root / 'notes' / 'narratives'
+        folder.mkdir(parents=True, exist_ok=True)
+        pic = self.archive_root / 'wide.jpg'
+        Image.new('RGB', (800, 300), (90, 90, 90)).save(pic)
+        (folder / 'west.md').write_text(
+            f'---\ntitle: Going west\nsummary: The move.\ndate: 1870\nshare: true\n'
+            f'people:\n  - "[[{TOM}]]"\n---\n\n# Going west\n\n![[wide.jpg|The wagon]]\n',
+            encoding='utf-8')
+        builder = site._SiteBuilder
+        with unittest.mock.patch.object(builder, '_resolve_image_source', lambda s, *a, **k: pic), \
+                unittest.mock.patch.object(builder, '_catalog_path', lambda s, p: 'wide.jpg'), \
+                unittest.mock.patch.object(builder, '_face_boxes',
+                                           lambda s, p: [(0.92, 0.4, 0.08, 0.2)] if p else []):
+            self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        part = page[page.index('<h2 id="stories">'):]
+        img = re.search(r'<a class="pcard[^"]*"[^>]*>\s*<span class="pcard-pic[^"]*">\s*(<img[^>]*>)',
+                        part).group(1)
+        self.assertIn('object-position: 100%', img)
 
 
 @unittest.skipUnless(shutil.which('node'), 'node is not installed')
