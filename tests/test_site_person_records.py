@@ -267,7 +267,7 @@ class AuditFixTests(_Records):
         self.claim('c-rrrrrrrrrs', 's-rrrrrrrrrr', 'residence', '1990', [base.LIVE])
         self.build()
         row = re.search(r'<li class="rrow[^"]*is-restricted"[^>]*>.*?</li>', self.records(), re.S).group(0)
-        self.assertRegex(row, r'data-f-type="Restricted" data-s-num="\d+"><span class="rrow-pic" aria-hidden="true"></span>')
+        self.assertRegex(row, r'data-f-type="Withheld" data-s-num="\d+"><span class="rrow-pic" aria-hidden="true"></span>')
 
     def test_a_lodge_membership_is_not_a_family_tie(self):
         self.seed()

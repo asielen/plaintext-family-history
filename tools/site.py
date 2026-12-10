@@ -18058,8 +18058,12 @@ class _SiteBuilder:
         for s in sources:
             sid = s.get('sid')
             if not sid:
+                title = s.get('withheld_label') or _RESTRICTED_LABEL
                 restricted.append({'num': s['num'], 'id': f'fn-{s["num"]}', 'restricted': True,
-                                   'title': s.get('withheld_label') or _RESTRICTED_LABEL,
+                                   'title': title,
+                                   # Its kind in words: "Withheld" for a record held
+                                   # back for a living person, never "Restricted".
+                                   'f_type': 'Restricted' if title == _RESTRICTED_LABEL else 'Withheld',
                                    'set_aside': s.get('set_aside') or []})
                 continue
             row = dict(self._record_row(sid, page_dir))

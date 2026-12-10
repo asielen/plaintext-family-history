@@ -47,7 +47,7 @@
 {%- macro _rows(rows) -%}
 {%- for r in rows %}
 {%- if r.restricted %}
-<li class="rrow is-restricted" id="{{ r.id }}" data-f-type="Restricted" data-s-num="{{ r.num }}"><span class="rrow-pic" aria-hidden="true"></span><span class="rrow-date"><span class="rrow-num">{{ r.num }}</span></span><span class="rrow-main"><span class="redacted">{{ r.title }}</span></span>{{ _aside(r.set_aside) }}</li>
+<li class="rrow is-restricted" id="{{ r.id }}" data-f-type="{{ r.f_type }}" data-s-num="{{ r.num }}"><span class="rrow-pic" aria-hidden="true"></span><span class="rrow-date"><span class="rrow-num">{{ r.num }}</span></span><span class="rrow-main"><span class="redacted">{{ r.title }}</span></span>{{ _aside(r.set_aside) }}</li>
 {%- else %}
 {% call parts.record_row(r, {'data-f-type': r.kind or none, 'data-f-decade': r.decade,
                               'data-s-date': r.sort_date or none, 'data-s-kind': r.kind_rank,

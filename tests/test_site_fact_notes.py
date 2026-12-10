@@ -346,22 +346,26 @@ class FactNotesPageTests(base._Base):
         self.assertIn('Two records disagree.', note)
         self.assertIn('Easton register index</a> (made from Easton birth register, counted once)', note)
 
-    def test_a_record_withheld_for_a_living_person_cites_only_the_restricted_footnote(self):
+    def test_a_record_withheld_for_a_living_person_cites_only_the_withheld_footnote(self):
+        # A photograph naming a living person stays home even with a kept
+        # fact (a letter would keep its page, SPEC 21); its citation reads
+        # "Withheld", never "Restricted", which is the owner's own mark.
         self.seed()
         self.person(base.LIVE, 'Walter Livesey', living='true', sex='M')
-        self.source(SEALED, 'Livesey family letter', source_type='letter')
+        self.source(SEALED, 'Livesey family photograph', source_type='photo')
         self.dated('c-hhhhhhhhhh', SEALED, '1840', '1840-01-01', '1840-12-31')
         self.claim('c-jjjjjjjjjj', SEALED, 'residence', '1990', [base.LIVE])
         self.build()
         page = self.person_page()
         dd = _fact(page, 'birth')
-        n = re.search(r'<a href="#fn-(\d+)" aria-label="Source \d+: Restricted[^"]*">\1</a>', dd).group(1)
-        # Its link is named only as restricted, as the Sources list names it.
-        self.assertIn(f'aria-label="Source {n}: Restricted', dd)
-        self.assertIn(f'<li class="rrow is-restricted" id="fn-{n}" data-f-type="Restricted" data-s-num="{n}">'
+        n = re.search(r'<a href="#fn-(\d+)" aria-label="Source \d+: Withheld[^"]*">\1</a>', dd).group(1)
+        # Its link is named only as withheld, as the Sources list names it.
+        self.assertIn(f'aria-label="Source {n}: Withheld from this publication', dd)
+        self.assertIn(f'<li class="rrow is-restricted" id="fn-{n}" data-f-type="Withheld" data-s-num="{n}">'
                       '<span class="rrow-pic" aria-hidden="true"></span><span class="rrow-date">'
                       f'<span class="rrow-num">{n}</span></span><span class="rrow-main">'
-                      '<span class="redacted">Restricted', page)
+                      '<span class="redacted">Withheld from this publication', page)
+        self.assertNotIn('Restricted', page)
         self.assertNotIn('Livesey', page)
 
     def test_a_set_aside_version_from_a_withheld_record_stays_off_the_page(self):
