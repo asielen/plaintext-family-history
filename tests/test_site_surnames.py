@@ -313,7 +313,7 @@ class PrivacyTests(_Surnames):
         self.conn.execute("UPDATE claims SET place_id = 'l-bbbbbbbbbb' WHERE id = 'c-hhhhhhhhhh'")
         self.build()
         text = self.page()
-        self.assertRegex(text, r'Elm Creek</a> \(2\)')
+        self.assertRegex(text, r'Elm Creek</a> \((2 people)\)')
         self.assertNotIn('Oak Hill', text)
 
 
