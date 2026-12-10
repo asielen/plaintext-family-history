@@ -229,14 +229,18 @@
     cropped         True when a strip tile's shape is clamped, so the
                     picture is cropped to fill it
     focus           where a cropped strip tile's picture sits (a CSS
-                    object-position, "86% 50%"), around its faces -#}
-{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none, text=none, lines=none, drawn=false, strip=false, size=none, cropped=false, focus=none) -%}
+                    object-position, "86% 50%"), around its faces
+    cap             for a strip tile, one line under the picture (its
+                    caption, '' for an empty line that keeps the row's
+                    height); none for no line -#}
+{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none, text=none, lines=none, drawn=false, strip=false, size=none, cropped=false, focus=none, cap=none) -%}
 {%- set marks = (badges or []) + ([{'label': badge, 'icon': badge_icon}] if badge else []) %}
 {%- if strip %}
 <a class="pcard is-strip{% if not picture and not charm %} is-words{% endif %}{% if cropped %} is-cropped{% endif %}" href="{{ href }}"{% if picture or charm %} title="{{ title }}" aria-label="{{ title }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
   {%- if picture %}<span class="pcard-pic"><img src="{{ picture }}" alt="" {% set w, h = size or (192, 144) %}width="{{ w }}" height="{{ h }}" style="aspect-ratio: {{ w }} / {{ h }}{% if focus %}; object-position: {{ focus }}{% endif %}" loading="lazy"></span>
   {%- elif charm %}<span class="pcard-pic is-charm"><img class="pcard-charm" src="{{ charm }}" alt="" width="144" height="144" loading="lazy"></span>
   {%- else %}<span class="pcard-body"><span class="pcard-title">{{ title }}</span>{% if sub %}<span class="pcard-sub">{{ sub }}</span>{% endif %}</span>{% endif -%}
+  {%- if cap is not none and (picture or charm) %}<span class="pcard-cap">{{ cap }}</span>{% endif -%}
 </a>
 {%- else %}
 <a class="pcard{% if overlay %} is-overlay{% endif %}{% if fit == 'whole' %} is-whole{% endif %}" href="{{ href }}"{% if attrs %}{{ attrs | xmlattr }}{% endif %}>

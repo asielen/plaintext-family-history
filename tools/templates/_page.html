@@ -45,15 +45,17 @@
     (the owner's clamp), cropped only past that so every face it shows is
     whole (`_strip_tile_shape`); each tile with a page opens in the photo
     pop-up (vendor/fha-popup.js, which the page loads), else its picture
-    in a new tab; a photo that cannot be read is the drawn stand-in. More
+    in a new tab; a photo that cannot be read is the drawn stand-in. With
+    `strip.caps` (a place or an event page) each picture has one line of
+    its caption under it, empty with none, so the row keeps one height. More
     than fit end in a "+N more" tile that opens the gallery. `title` names
     the pop-up's run of pictures. -#}
 {%- macro photo_strip(strip, title) -%}
-<ul class="pcards pcards-strip" data-popup-group data-popup-title="{{ title }}"{% if strip.gallery %} data-popup-gallery="{{ strip.gallery.id }}"{% endif %}>
+<ul class="pcards pcards-strip{% if strip.caps %} has-caps{% endif %}" data-popup-group data-popup-title="{{ title }}"{% if strip.gallery %} data-popup-gallery="{{ strip.gallery.id }}"{% endif %}>
   {%- for p in strip.tiles %}
   <li>{{ parts.card(p.page_href or p.full_href, p.label or 'A photo', picture=(none if p.standin else p.href),
                     charm=(p.charm if p.standin else none), strip=true,
-                    size=p.box, cropped=p.cropped, focus=p.focus,
+                    size=p.box, cropped=p.cropped, focus=p.focus, cap=(p.cap or '') if strip.caps else none,
                     attrs=({'data-popup': p.popup_json} if p.popup_json else none) if p.page_href
                           else {'target': '_blank', 'rel': 'noopener'}) }}</li>
   {%- endfor %}

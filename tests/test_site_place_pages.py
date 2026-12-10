@@ -405,7 +405,7 @@ class PlacePhotosAndRecordsTests(_Shared):
     def test_the_photo_strip_opens_the_popup_and_keeps_each_photos_shape(self):
         page = self.page(f'places/{FAIRVIEW}.html')
         # The person page's strip (`photo_strip` in _page.html).
-        strip = re.search(r'<ul class="pcards pcards-strip"[^>]*>.*?</ul>', page, re.S)
+        strip = re.search(r'<ul class="pcards pcards-strip[^"]*"[^>]*>.*?</ul>', page, re.S)
         self.assertIsNotNone(strip)
         self.assertIn('data-popup-group', strip.group(0))
         self.assertIn('data-popup="', strip.group(0))

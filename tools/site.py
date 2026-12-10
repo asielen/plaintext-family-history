@@ -7336,6 +7336,13 @@ _STRIP_RATIO_MIN = 1 / 2
 _STRIP_RATIO_MAX = 2.0
 
 
+def _strip_label(p: dict) -> str:
+    """A place or event strip tile's name and tooltip: the photo's own
+    caption, else what the photo pop-up calls it ("Photo taken in
+    Fairview"), never a bare "A photo" when the pop-up has words."""
+    return p.get('caption') or (p.get('popup') or {}).get('c') or 'A photo'
+
+
 def _crop_focus(ratio: float, drawn: float, faces) -> str:
     """Where a picture of shape `ratio` (width over height) drawn in a box
     of shape `drawn` sits, as a CSS object-position, so its marked faces
@@ -12772,12 +12779,12 @@ class _SiteBuilder:
                 if entry:
                     photos.append(entry)
         # The page's photo strip, as a person's and a place's: each picture
-        # opens the photo pop-up, its name the event's own words.
-        title = view.title or 'this event'
+        # opens the photo pop-up, with its caption under it.
         for p in photos:
             if p.get('page_href') and p.get('key'):
                 p['popup'] = self._photo_popup_item(p['key'], page_dir, gallery=eid)
-        strip = self._strip_from([dict(p, label=f'A photo of {title}') for p in photos], eid, page_dir)
+        strip = self._strip_from([dict(p, label=_strip_label(p)) for p in photos], eid, page_dir,
+                                 captions=True)
 
         date, _lo, _hi = self._event_date(view)
         place_html = self._event_place_html(view, page_dir)
@@ -18614,14 +18621,18 @@ class _SiteBuilder:
             + [dict(p, label=p['caption'] or f'Connected to {given}') for p in related],
             pid, page_dir)
 
-    def _strip_from(self, photos: list[dict], gid: str, page_dir: Path) -> dict:
+    def _strip_from(self, photos: list[dict], gid: str, page_dir: Path,
+                    captions: bool = False) -> dict:
         """The photo strip of a person, place or event page (`photo_strip`
         in _page.html): `photos` (`_photo_entry` dicts, each with its `label`
         and, when it has a page, its `popup`), each picture once, as tiles
         in their own shapes (`_strip_tile_shape`), with the page's gallery
         `gid`. At most `_STRIP_MAX` tiles, or one fewer and a "+N more" tile
         when the gallery holds photos the strip does not show; N counts
-        what that tile opens, the gallery's photos less the ones shown."""
+        what that tile opens, the gallery's photos less the ones shown.
+        With `captions` (a place or an event page) each tile also carries
+        `cap`, the photo's own caption ('' with none) for the line under
+        it, and the strip `caps`, so every tile keeps that line's room."""
         g = self._galleries().get(gid)
         in_gallery = set(g['keys']) if g else set()
         tiles, seen = [], set()
@@ -18654,8 +18665,10 @@ class _SiteBuilder:
                 popup = {k: v for k, v in popup.items() if k != 'v'}
                 popup['w'] = self._symbol_href('page-photo', page_dir) or ''
             tile['popup_json'] = json.dumps(popup, ensure_ascii=False) if popup else ''
+            if captions:
+                tile['cap'] = p.get('caption') or ''
             out.append(tile)
-        return {'tiles': out, 'more': more, 'gallery': gallery}
+        return {'tiles': out, 'more': more, 'gallery': gallery, 'caps': captions}
 
     def _strip_tile_shape(self, p: dict) -> dict:
         """A photo strip's tile (person, place, event) in its picture's own shape (owner, 9
@@ -22041,8 +22054,8 @@ class _SiteBuilder:
         for p in photos:
             if p.get('page_href') and p.get('key'):
                 p['popup'] = self._photo_popup_item(p['key'], page_dir, gallery=lid)
-        strip = self._strip_from([dict(p, label=p.get('caption') or 'A photo') for p in photos],
-                                 lid, page_dir)
+        strip = self._strip_from([dict(p, label=_strip_label(p)) for p in photos], lid, page_dir,
+                                 captions=True)
         # What the Places index counts for this place, and which records the
         # Sources index finds under it: exactly the people and records this
         # page lists, so the two never disagree.
