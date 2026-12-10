@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 import test_site_home as home_tests   # noqa: E402
 import test_site_people_lists as lists   # noqa: E402
 import test_site_indexes as idx   # noqa: E402
+import test_site_person_records as pr   # noqa: E402
 from test_site_indexes import base_id   # noqa: E402
 
 site = lists.site
@@ -60,8 +61,8 @@ class ScriptsWaitTests(lists._Lists):
 
     def test_the_index_script_starts_at_once_when_the_page_is_already_loaded(self):
         js = (VENDOR / 'fha-index.js').read_text(encoding='utf-8')
-        self.assertIn("else if (document.readyState === 'interactive') window.setTimeout(start, 0);", js)
-        self.assertNotIn("readyState === 'complete'", js)
+        self.assertIn('document.currentScript', js)
+        self.assertNotIn('setTimeout(start', js)
 
     @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
     def test_in_a_browser_the_lists_arrive_and_nothing_moves(self):
@@ -307,12 +308,16 @@ class StartUpTests(lists._Lists):
         try:
             c.send('Page.navigate', url=(self.out / 'people.html').as_uri())
             c.wait_for("!!document.querySelector('[data-index-q]')", 20, 'the box')
-            self.assertTrue(c.value("document.querySelector('[data-index-q]').readOnly"))
+            self.assertFalse(c.value("document.querySelector('[data-index-q]').readOnly"))
             self.assertFalse(c.value("document.querySelector('.fbar').hasAttribute('inert')"))
             self.assertEqual(c.value("document.querySelectorAll('.sgroup-toggle').length"), 0)
-            c.value("document.querySelector('[data-index-q]').dispatchEvent(new Event('pointerdown', {bubbles: true}))")
-            c.wait_for("!document.querySelector('[data-index-q]').readOnly && document.querySelectorAll('.sgroup-toggle').length > 0",
-                       20, 'the box to come alive after a touch')
+            # Typed before the scripts arrive: it is kept and searched once they do.
+            c.value("(function () { var q = document.querySelector('[data-index-q]'); q.value = 'Ash';"
+                    " q.dispatchEvent(new Event('pointerdown', {bubbles: true})); })()")
+            c.wait_for("document.querySelectorAll('.sgroup-toggle').length > 0 && document.querySelector('[data-index-results]') && !document.querySelector('[data-index-results]').hidden",
+                       20, 'the typed search to run')
+            self.assertEqual(c.value("document.querySelector('[data-index-q]').value"), 'Ash')
+            self.assertGreater(c.value("document.querySelectorAll('[data-index-results] .prow').length"), 0)
         finally:
             c.close()
 
@@ -321,9 +326,54 @@ class StartUpTests(lists._Lists):
         self.build()
         page = self.text('people.html')
         self.assertRegex(page, r'<div class="fbar"[^>]*data-reserve data-wake')
-        self.assertIn('data-index-q readonly', page)
+        self.assertNotIn('readonly', page)   # a phone opens its keyboard
         site_js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
         self.assertIn("querySelectorAll('[data-wake]')", site_js)
+
+
+class LateRecordsScriptTests(pr._Records):
+    """The person page's Records rows keep their "N facts" buttons when the
+    records script is slow to arrive."""
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_every_row_with_facts_has_its_button_on_page_two_with_a_late_script(self):
+        import functools
+        import http.server
+        import threading
+        import time
+        from _cdp import Cdp
+        self.seed()
+        for i in range(30):
+            sid = f's-m{i:09d}'
+            self.source(sid, f'Fairview Herald notice {i}', source_type='newspaper', date=str(1860 + i))
+            self.dated(f'c-m{i:09d}', sid, 'residence', str(1860 + i), f'{1860 + i}-01-01', f'{1860 + i}-12-31')
+        self.build()
+
+        class Slow(http.server.SimpleHTTPRequestHandler):
+            def do_GET(self):
+                if self.path.endswith('fha-records.js'):
+                    time.sleep(2.5)
+                super().do_GET()
+
+            def log_message(self, *a):
+                pass
+        server = http.server.ThreadingHTTPServer(
+            ('127.0.0.1', 0), functools.partial(Slow, directory=str(self.out)))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        c = Cdp(idx.CHROME, 1440, 900)
+        try:
+            c.open(f'http://127.0.0.1:{server.server_address[1]}/persons/{pr.THOMAS}.html')
+            c.wait_for("document.querySelectorAll('ul.rrows-person > li .rrow-says-btn').length > 0", 20, 'the records buttons')
+            c.value("document.querySelector('[data-index-pager] [data-page-step=\"1\"]').click()")
+            c.wait_for("document.querySelectorAll('ul.rrows-person > li').length > 0", 10)
+            missing = c.value("Array.from(document.querySelectorAll('ul.rrows-person > li.has-says'))"
+                              ".filter(function (li) { return !li.querySelector('.rrow-says-btn'); }).length")
+            shown = c.value("document.querySelectorAll('ul.rrows-person > li.has-says').length")
+            self.assertGreater(shown, 0)
+            self.assertEqual(missing, 0)
+        finally:
+            c.close()
+            server.shutdown()
 
 
 class AvatarFocusTests(lists._Lists):

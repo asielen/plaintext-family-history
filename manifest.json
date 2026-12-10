@@ -1915,7 +1915,7 @@
     {
       "path": ".fha/tools/templates/_parts.html",
       "category": "operating",
-      "sha256": "2c9993f838b5b9b4fcc6e67d16c2f567f0bfa146beb51401bf85b8edae46ec66",
+      "sha256": "7d1e2a33ebe7de45ed6a1d0b61c7bdce14dca4c9be782acd2de18390acfc3ba6",
       "spec_version": "2.73",
       "src": "tools/templates/_parts.html"
     },
@@ -2279,7 +2279,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-index.js",
       "category": "operating",
-      "sha256": "101beaef37f0b502d7d2d6bdebd7966a4080604a3cd69fc5996af83f6232218e",
+      "sha256": "89c302270161cffb8f0c596109fe8c6f947db44e0f9114333f7304a374305064",
       "spec_version": "2.73",
       "src": "tools/templates/vendor/fha-index.js"
     },

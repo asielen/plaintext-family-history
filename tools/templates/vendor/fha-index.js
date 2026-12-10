@@ -995,8 +995,14 @@
       t.removeAttribute('inert');
       // The controls held back until now (a bar drawn with `wake`).
       t.querySelectorAll('[inert]').forEach(function (n) { n.removeAttribute('inert'); });
-      t.querySelectorAll('[data-index-q][readonly]').forEach(function (n) { n.removeAttribute('readonly'); });
     });
+    // A box that already holds what the reader typed while the scripts were
+    // on their way: search it once, and keep it.
+    if (qEl && qEl.value.trim() && !view.get().q) {
+      var typed = view.get();
+      typed.q = qEl.value.trim();
+      view.set(typed, true);
+    }
     apply();
     var start = addressAnchor();
     if (start) reveal(start);
@@ -1584,13 +1590,18 @@
       if (own) own(root); else domPage(root);
     });
   }
-  // Whenever this script starts, the list starts after every deferred script
-  // of the page has run (the person page's records script gives each row
-  // its search words first): at DOMContentLoaded, or in the next task when
-  // that has already come or is on its way (a script the lazy loader added
-  // while the page was still being read, as printing does), or at once when
-  // the page is done.
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-  else if (document.readyState === 'interactive') window.setTimeout(start, 0);
-  else start();
+  // How this script was loaded decides when the lists start. In the page
+  // (plain or deferred), they wait for DOMContentLoaded, when every other
+  // script of the page has run (the person page's records script gives each
+  // row its search words and its facts button first). Added by the site's
+  // lazy loader (not parser-inserted, not deferred), the page is already
+  // read, so they start at once, whether or not `load` has come: printing
+  // during load starts the loader early.
+  var me = document.currentScript;
+  var inPage = !!(me && (me.defer || document.readyState === 'loading'));
+  if (document.readyState === 'loading' || (inPage && document.readyState === 'interactive')) {
+    document.addEventListener('DOMContentLoaded', start);
+  } else {
+    start();
+  }
 })();

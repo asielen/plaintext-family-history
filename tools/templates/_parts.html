@@ -164,11 +164,12 @@
              the script arrives. The page must then hide it when script is
              off (a <noscript> style in its head, as photo-gallery.html
              does); without reserve the bar stays hidden until bound.
-    wake     with reserve, only the other controls are inert; the search
-             box is read-only, and reaching for it (a tap, a click, a Tab)
+    wake     with reserve, only the other controls are inert; reaching for the search box (a tap, a click, a Tab)
              starts the page's lazy scripts at once (vendor/fha-site.js,
              `data-wake`), so a reader on a slow line does not wait for the
-             page to finish loading before the box works -#}
+             page to finish loading before the box works. The box stays
+             writable (a phone opens its keyboard); what is typed before the
+             list is ready is searched once the list binds -#}
 {%- macro filter_bar(label, search=none, pills=none, sizes=none, size=none, count='', ns='', display=none, reserve=false, wake=false) -%}
 <div class="fbar" role="group" aria-label="{{ label }}" data-fbar data-index-tools {% if reserve %}{% if not wake %}inert {% endif %}data-reserve{% if wake %} data-wake{% endif %}{% else %}hidden{% endif %}
   {%- if ns %} data-ns="{{ ns }}"{% endif %}{% if size %} data-page-size="{{ size }}"{% endif %}{% if display %} data-display="{{ display }}"{% endif %}>
@@ -179,7 +180,7 @@
       <button type="button" class="ctl fbar-done" data-fbar-done>Show the list</button>
     </div>
     <div class="fbar-find">
-      {%- if search %}<span class="ctl ctl-search">{{ icon('research') }}<label for="{{ ns }}index-q" class="visually-hidden">{{ search.label }}</label><input id="{{ ns }}index-q" type="search" data-index-q{% if wake %} readonly{% endif %} placeholder="{{ search.placeholder }}"{% if search.short %} data-short-placeholder="{{ search.short }}"{% endif %} autocomplete="off"></span>{% endif %}
+      {%- if search %}<span class="ctl ctl-search">{{ icon('research') }}<label for="{{ ns }}index-q" class="visually-hidden">{{ search.label }}</label><input id="{{ ns }}index-q" type="search" data-index-q placeholder="{{ search.placeholder }}"{% if search.short %} data-short-placeholder="{{ search.short }}"{% endif %} autocomplete="off"></span>{% endif %}
       <button type="button" class="ctl fbar-toggle" aria-expanded="false" aria-controls="{{ ns }}fbar-more" data-fbar-toggle{% if wake %} inert{% endif %}>{{ icon('filter') }}Filters<span class="fbar-set" data-fbar-set></span></button>
     </div>
   </div>
