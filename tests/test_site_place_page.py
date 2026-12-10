@@ -205,7 +205,7 @@ class SharedFarmPageTests(unittest.TestCase):
     def test_a_photo_with_a_living_cousin_in_it_is_withheld(self):
         strip = _section(self.farm, 'Photographs')
         self.assertIn('Calvin at the farm', strip)
-        self.assertEqual(strip.count('<figure>'), 1)
+        self.assertEqual(strip.count('<figure'), 1)
         self.assertNotIn('Carol at the farm', self.farm)
 
     def test_the_old_frequency_list_is_gone(self):

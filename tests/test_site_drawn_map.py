@@ -134,6 +134,99 @@ class DrawnMapTests(unittest.TestCase):
             self.assertGreater(((a['x'] - b['x']) ** 2 + (a['y'] - b['y']) ** 2) ** 0.5, a['r'] + b['r'] + 4)
             self.assertTrue(a['label'] and b['label'])
 
+    def check_names_read_whole(self, v: dict) -> None:
+        """Every name on layout `v` reads whole: no other name over it, and
+        no pin under it but a smaller place's, and that only for one of the
+        three busiest places (its pin then lies under the name's halo)."""
+        cw = 12 * 0.6                               # bold 12px sans, generously
+        top3 = [p['name'] for p in sorted(v['pins'], key=lambda p: (-p['count'], p['name'].lower()))[:3]]
+        boxes = []
+        for p in v['pins']:
+            lab = p['label']
+            if not lab:
+                continue
+            width = (len(lab['text']) + 1 + len(p['count_text'])) * cw
+            x0 = {'start': lab['x'], 'end': lab['x'] - width, 'middle': lab['x'] - width / 2}[lab['anchor']]
+            box = (x0, lab['y'] - 10, x0 + width, lab['y'] + 3)
+            for o in v['pins']:
+                if o is p:
+                    continue
+                nx = min(max(o['x'], box[0]), box[2])
+                ny = min(max(o['y'], box[1]), box[3])
+                if (o['x'] - nx) ** 2 + (o['y'] - ny) ** 2 < o['r'] ** 2 - 4:
+                    self.assertIn(p['name'], top3, f'{o["name"]} lies under "{lab["text"]}" in {v["key"]}')
+                    self.assertLess(o['count'], p['count'],
+                                    f'{o["name"]} is as big as {p["name"]} and lies under its name in {v["key"]}')
+            boxes.append((p['name'], box))
+        for i, (na, a) in enumerate(boxes):
+            for nb, b in boxes[i + 1:]:
+                # Names are reckoned narrower in the build than here, so
+                # only a real overlap counts.
+                overlap_x = min(a[2], b[2]) - max(a[0], b[0])
+                overlap_y = min(a[3], b[3]) - max(a[1], b[1])
+                self.assertFalse(overlap_x > 6 and overlap_y > 2, f'{na} and {nb} overlap in {v["key"]}')
+
+    def test_no_pin_covers_any_part_of_a_name_on_a_crowded_map(self):
+        # Several towns a few miles apart, as a real family cluster reads at
+        # a country's scale: every name shown is whole, with no pin over a
+        # letter of it (a pin over "Fairview" read "irview").
+        import random
+        rnd = random.Random(11)
+        pins = [_pin('Fairview', 39.0, -95.0, 40)]
+        pins += [_pin(f'Glen {i}', 39.0 + rnd.uniform(-0.6, 0.6), -95.0 + rnd.uniform(-0.8, 0.8), 1 + i % 9)
+                 for i in range(28)]
+        pins.append(_pin('Far Town', 45.0, -75.0, 3))
+        for wide in (False, True):
+            for v in site._drawn_map(pins, wide=wide)['variants']:
+                self.assertTrue([p for p in v['pins'] if p['label']], v['key'])
+                self.check_names_read_whole(v)
+
+    def test_the_three_busiest_places_of_a_crowded_county_are_named_at_every_width(self):
+        # The auditor's case: the busiest towns sit in the middle of their
+        # county, ringed by smaller places, with a few far off. A map whose
+        # biggest pins carry no name tells a reader nothing.
+        import random
+        rnd = random.Random(5)
+        pins = [_pin('Fairview', 39.56, -95.12, 9), _pin('Underwood', 39.62, -95.02, 7),
+                _pin('Glenrock', 39.49, -95.21, 7)]
+        pins += [_pin(f'Hamlet {i}', 39.56 + rnd.uniform(-0.35, 0.35), -95.12 + rnd.uniform(-0.45, 0.45),
+                      1 + i % 4) for i in range(20)]
+        pins += [_pin('Cork', 51.9, -8.47, 2), _pin('Suwalki', 54.1, 22.93, 3), _pin('Easton', 40.69, -75.22, 2),
+                 _pin('Topeka', 39.05, -95.69, 4), _pin('Denver', 39.74, -104.99, 1), _pin('Chicago', 41.88, -87.63, 2)]
+        for wide in (False, True):
+            m = site._drawn_map(pins, wide=wide)
+            for v in m['variants']:
+                named = {p['name'] for p in v['pins'] if p['label']}
+                for top in ('Fairview', 'Underwood', 'Glenrock'):
+                    self.assertIn(top, named, f'{top} has no name in the {v["key"]} layout')
+                self.check_names_read_whole(v)
+
+    def test_a_name_set_off_from_its_pin_is_joined_by_a_line(self):
+        pins = [_pin('Fairview', 39.0, -95.0, 50)]
+        d = 0.3
+        for i, (dy, dx) in enumerate(((0, d), (0, -d), (d * 0.7, 0), (-d * 0.7, 0), (d * 0.5, d * 0.7),
+                                      (-d * 0.5, -d * 0.7), (d * 0.5, -d * 0.7), (-d * 0.5, d * 0.7))):
+            pins.append(_pin(f'Hamlet {i}', 39.0 + dy, -95.0 + dx, 1))
+        pins.append(_pin('Far Town', 45.0, -75.0, 3))
+        m = site._drawn_map(pins, wide=True)
+        html = str(_figures().drawn_map(m, 'Places'))
+        for v in m['variants']:
+            for p in v['pins']:
+                if p['label'] and p['label']['leader']:
+                    self.assertIn(f'<path class="dm-leader" d="{p["label"]["leader"]}"/>', html)
+        self.assertTrue(any(p['label'] and p['label']['leader'] for v in m['variants'] for p in v['pins']))
+
+    def test_every_name_is_drawn_after_every_pin(self):
+        # So even a name a little longer than reckoned is never under a pin.
+        m = site._drawn_map([_pin('Fairview', 39.56, -95.12, 9), _pin('Easton', 39.34, -95.11, 3),
+                             _pin('Glen', 39.45, -95.30, 1)], wide=True)
+        html = str(_figures().drawn_map(m, 'Places'))
+        for svg in re.findall(r'<svg.*?</svg>', html, re.S):
+            self.assertIn('<text', svg)
+            self.assertLess(svg.rindex('dm-dot'), svg.index('<text'))
+            # A name is still a link to its place, without being read twice.
+            self.assertRegex(svg, r'<a href="places/Fairview.html" tabindex="-1" aria-hidden="true"[^>]*>\s*<text')
+
     def test_max_pins_keeps_the_biggest_counts_the_rest_and_stays_small(self):
         import random
         rnd = random.Random(3)
@@ -144,7 +237,9 @@ class DrawnMapTests(unittest.TestCase):
         kept = sorted(p['count'] for p in m['variants'][0]['pins'])
         self.assertEqual(kept, sorted(sorted((p['count'] for p in pins), reverse=True)[:12]))
         html = str(_figures().drawn_map(m, 'Places'))
-        self.assertLess(len(html.encode('utf-8')), 8000)
+        # Every name is its own link, and a name set off has a leader line,
+        # so more names cost a little: still well under 10 KB.
+        self.assertLess(len(html.encode('utf-8')), 9000)
         self.assertIn('48 more places are not shown.', html)
         self.assertEqual(site._drawn_map(pins)['more'], 0)
 
@@ -254,7 +349,7 @@ class HomeMapRulesTests(_Built):
             self.assertNotIn(private, fig)
         # Nor the place's own position: the house and farm are drawn nowhere.
         self.assertNotIn('Hidden Lane', home)
-        self.assertEqual(len(re.findall(r'<a href=', fig)), 2)   # Fairview, in 2 layouts
+        self.assertEqual(len(re.findall(r'<a href="[^"]*" aria-label=', fig)), 2)   # Fairview's pin, in 2 layouts
 
     def test_the_owners_preview_keeps_every_place_as_its_other_lists_do(self):
         fig = _map_of(self.linked['index.html'])

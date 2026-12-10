@@ -175,8 +175,10 @@ class SharedSiteTests(unittest.TestCase):
     def test_citations_are_numbered_footnotes(self):
         desc = _described(self.page)
         self.assertRegex(desc, r'<sup class="fn-ref"><a href="\.\./sources/s-4f5f215e60\.html" aria-label="Source 1: [^"]+">1</a></sup>')
-        self.assertIn('<li id="fn-1"><a href="../sources/s-4f5f215e60.html">1880 U.S. Census',
-                      self.page)
+        # Source 1 is the first row of the Sources list (shared record
+        # rows, plan W5), which the footnote points at.
+        self.assertRegex(self.page, r'(?s)<li class="rrow" id="fn-1">.*?<span class="rrow-num">1</span>'
+                                    r'.*?<a href="\.\./sources/s-4f5f215e60\.html">1880 U\.S\. Census')
 
     def test_the_restricted_house_reads_as_its_town(self):
         # A link to the private house names the public town it sits in

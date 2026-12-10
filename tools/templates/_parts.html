@@ -14,6 +14,8 @@
     picker(key, ...)       choose one person or place by typing a name
     dropdown(key, ...)     a drop-down, for a decade or a sort
     switch(key, ...)       a joined switch: two to four buttons, one pressed
+    view_switch(...)       the same switch made of links, for two views that
+                           are two pages (List / Map)
     icon_button(name, ...) a square button showing one icon, named in words
     pager()                Previous, "Page 2 of 5", Next, under the list
     more(step)             "Show 60 more", under a list that grows instead
@@ -107,6 +109,16 @@
 <span class="seg" role="group" aria-label="{{ label }}" data-switch="{{ key }}"{% if value is not none %} data-default="{{ value }}"{% endif %}>
   {%- for o in options %}<button type="button" data-value="{{ o.value }}" aria-pressed="{{ 'true' if value is not none and o.value | string == value | string else 'false' }}">{% if o.icon %}{{ icon(o.icon) }}{% endif %}{{ o.label }}</button>{% endfor -%}
 </span>
+{%- endmacro %}
+
+{#- The same joined switch, made of links, for two views that are two pages
+    (the Places list and the family map): each option {'href', 'label',
+    'icon'}, the page she is on marked with aria-current. It works with no
+    script, since each half is a link. -#}
+{%- macro view_switch(label, options, current) -%}
+<nav class="seg seg-links" aria-label="{{ label }}">
+  {%- for o in options %}<a href="{{ o.href }}"{% if o.value == current %} aria-current="page"{% endif %}>{% if o.icon %}{{ icon(o.icon) }}{% endif %}{{ o.label }}</a>{% endfor -%}
+</nav>
 {%- endmacro %}
 
 {#- A square button showing one icon. `label` is what it does, for a
@@ -298,10 +310,15 @@
     own. `attrs` adds attributes to the row, as for record_row.
     A row for a place, an event, an album or a story in a mixed list
     ("Where this photo appears") gives `charm`, the page charm of its kind,
-    in place of a face. -#}
+    in place of a face; one with a photo of its own (a place's first
+    photo) gives `pic`, shown in a rounded square. Without `href` the name
+    is plain words (a face nobody has named). `line` and `years` may be
+    markup (a footnote, a link). -#}
 {%- macro person_row(p, attrs=none) -%}
 <li class="prow"{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
-  {%- if p.charm %}
+  {%- if p.pic %}
+  <span class="prow-face is-pic" aria-hidden="true"><img src="{{ p.pic }}" alt="" width="40" height="40" loading="lazy"></span>
+  {%- elif p.charm %}
   <span class="prow-face is-charm" aria-hidden="true"><img src="{{ p.charm }}" alt="" width="40" height="40" loading="lazy"></span>
   {%- else %}
   <span class="prow-face{% if p.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if p.face %}<img src="{{ p.face }}" alt="" width="40" height="40" loading="lazy">{% else %}{{ icon('person') }}{% endif %}</span>

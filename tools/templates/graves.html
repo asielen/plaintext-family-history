@@ -1,22 +1,67 @@
 {% extends "base.html" %}
+{% import "_parts.html" as parts %}
+{% from "_figures.html" import drawn_map %}
 {% block title %}Graves to visit - {{ site_title }}{% endblock %}
 {% block content %}
+{#- Graves to visit (TOOLING 12, "Graves to visit"; plan Z2): a drawn map
+    of the burial places, then one block per place with Directions and a
+    Print button that prints that block alone, its graves as person rows
+    (the gravestone photo, else the buried mark; when they died and were
+    buried; the plot as the record wrote it; the record). On paper each
+    block is a checklist with a box to tick at the grave. -#}
 <article class="graves">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Graves to visit</h1>
-  <p class="note graves-map-note">Map links open OpenStreetMap and need an internet connection.</p>
+  <p class="index-lede">{{ '{:,}'.format(total) }} grave{% if total != 1 %}s{% endif %} in the family's records, by the place each one is in.</p>
+  <div class="view-row screen-only">
+    <a class="ctl ctl-link" href="places.html">{{ parts.kind_icon('place') }}All places</a>
+  </div>
+  {%- if map %}{{ drawn_map(map, 'Where the graves are: each pin opens its place', 'grave', 'graves') }}{% endif %}
   {% for g in groups %}
-  <section class="grave-place">
-    <h2>{% if g.registered %}{{ g.html }}{% else %}{{ g.name }}{% endif %}</h2>
-    {% if g.registered %}
-    {% if g.hierarchy %}<p class="note">{{ g.hierarchy }}</p>{% endif %}
-    {% if g.coords %}<p class="screen-only"><a href="{{ g.map_url }}">Map</a> &middot; <a href="{{ g.directions_url }}">Directions</a></p>
-    {% else %}<p class="empty">no map position recorded yet{% if workbench %} - set it on the place page{% endif %}</p>{% endif %}
-    {% endif %}
-    <ul class="index-list">
-      {% for r in g.rows %}<li>{{ r.person_html }}{% if r.place_text %}, {{ r.place_text }}{% endif %}{% if r.burial_date %}, buried {{ r.burial_date }}{% elif r.burial_words %}, {{ r.burial_words }}{% endif %}{% if r.death_date %}, died {{ r.death_date }}{% elif r.death_words %}, {{ r.death_words }}{% endif %} {{ r.source_html }}</li>
-      {% endfor %}
+  <section class="grave-place" id="grave-place-{{ loop.index }}">
+    <div class="grave-place-head">
+      <h2>{% if g.registered %}{{ g.html }}{% else %}{{ g.name }}{% endif %}</h2>
+      <div class="grave-place-tools screen-only">
+        {%- if g.registered and g.coords %}<a class="ctl" href="{{ g.directions_url }}">{{ parts.kind_icon('place') }}Directions</a>{% endif %}
+        <button type="button" class="ctl grave-print" data-print-block hidden>Print this list</button>
+      </div>
+    </div>
+    {%- if g.registered and g.hierarchy %}<p class="note">{{ g.hierarchy }}</p>{% endif %}
+    {%- if g.registered and not g.coords and workbench %}
+    <p class="empty">No map position recorded yet. Set it on the place page.</p>
+    {%- endif %}
+    <ul class="prows grave-rows">
+      {%- for r in g.rows %}
+      {%- set bits = [] %}
+      {%- if r.death_date %}{% set _ = bits.append('died ' ~ r.death_date) %}{% elif r.death_words %}{% set _ = bits.append(r.death_words) %}{% endif %}
+      {%- if r.burial_date %}{% set _ = bits.append('buried ' ~ r.burial_date) %}{% elif r.burial_words %}{% set _ = bits.append(r.burial_words) %}{% endif %}
+      {%- if r.place_text %}{% set _ = bits.append(r.place_text | e) %}{% endif %}
+      {{ parts.person_row({'href': r.href, 'name': r.name, 'pic': r.pic, 'charm': r.charm,
+                           'line': bits | join(' · ') | safe, 'years': r.source_html}) }}
+      {%- endfor %}
     </ul>
   </section>
   {% endfor %}
 </article>
+{#- Print one block: mark the page so the print styles hide every other
+    block, print, then take the mark off. -#}
+<script>
+(function () {
+  var buttons = document.querySelectorAll('[data-print-block]');
+  Array.prototype.forEach.call(buttons, function (b) {
+    b.hidden = false;
+    b.addEventListener('click', function () {
+      var block = b.closest('.grave-place');
+      document.documentElement.classList.add('print-one');
+      block.classList.add('is-printing');
+      var done = function () {
+        document.documentElement.classList.remove('print-one');
+        block.classList.remove('is-printing');
+        window.removeEventListener('afterprint', done);
+      };
+      window.addEventListener('afterprint', done);
+      window.print();
+    });
+  });
+})();
+</script>
 {% endblock %}
