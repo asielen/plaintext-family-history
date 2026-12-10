@@ -34,8 +34,8 @@ _TABLES = ('persons', 'sources', 'claims', 'claim_persons', 'relationships',
 def _uppercase_ids(root: Path) -> None:
     def up(m: re.Match) -> str:
         return f'{m.group(1).upper()}-{m.group(2).upper()}'
-    # Deepest first, so a source's own folder (documents/{type}/{slug}_{s-id}/,
-    # SPEC §13) is renamed after the files in it, as a real archive would be.
+    # Bottom up, so a source folder named for its id (a source of several
+    # files keeps them in one) is renamed after the files inside it.
     for dirpath, dirs, files in os.walk(root, topdown=False):
         for name in files:
             path = Path(dirpath) / name

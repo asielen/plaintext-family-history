@@ -563,7 +563,7 @@ class NavAndCountTests(_Indexes):
                 self.assertIn(f'<a href="{prefix}/people.html"', page)
                 self.assertIn(f'<a href="{prefix}/places.html"', page)
                 self.assertIn(f'<a href="{prefix}/sources.html"', page)
-                self.assertNotIn('/events.html', page, 'no events, no Events link')
+                self.assertNotIn('/events.html', page, 'events live on Stories & events')
                 self.assertNotIn('Surnames</a>', page)
         self.assertIn('href="./people.html" aria-current="page"', self.text('people.html'))
         self.assertFalse((self.out / 'events.html').exists())

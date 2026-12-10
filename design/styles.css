@@ -136,7 +136,8 @@
   --measure-prose: 48.75rem;  /* narrative, 780px */
   --content-max:   73.75rem;  /* the sheet, 1180px */
   --figure-max:    40rem;     /* a centred figure, 640px */
-  --sheet-overlap: 4.5rem;    /* how far the sheet rides up over the banner */
+  --sheet-pad-top: var(--space-6);           /* the sheet's padding above its first line */
+  --sheet-pad-x:   clamp(1rem, 5vw, 4rem);   /* and at its sides */
   --page-pad:      var(--space-5);
 }
 
@@ -308,29 +309,47 @@ img { max-width: 100%; height: auto; }
 .site-nav a:hover { color: var(--link); }
 .site-nav a[aria-current="page"] { font-weight: 700; box-shadow: 0 2px 0 var(--ink); }
 
-/* The banner (site.hero on the home page). The sheet rides up over its foot,
-   so the band keeps that strip clear in its bottom padding. The owner's
-   family line, title and tagline sit on the sheet, under the picture. With
-   no picture set, the band is plain space. */
-.site-hero { position: relative; margin: 0; min-height: clamp(7.5rem, 22vw, 15.625rem);
-             display: flex; justify-content: flex-end; align-items: flex-start;
-             padding: var(--space-3) var(--space-4) calc(var(--sheet-overlap) + var(--space-3));
-             background: var(--surface-sunken); overflow: hidden; }
-.site-hero img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
-.site-hero-default { min-height: 6rem; background: none; }
-
 /* The sheet. */
 main { position: relative; max-width: var(--content-max); margin: var(--space-5) auto 0;
        background: var(--paper);
-       padding: var(--space-6) clamp(1rem, 5vw, 4rem) var(--space-7); }
-.site-hero + main { margin-top: calc(-1 * var(--sheet-overlap)); }
-main > :first-child, main > article > :first-child { margin-top: 0; }
+       padding: var(--sheet-pad-top) var(--sheet-pad-x) var(--space-7); }
+main > :first-child, main > article > :first-child:not(.home-hero) { margin-top: 0; }
+/* The home page's banner photo (site.hero) is the top of the sheet itself:
+   out through the sheet's padding to its edges, as tall as the photo's
+   shape gives at the sheet's width, never taller than 30% of the screen
+   or 20rem nor shorter than 9rem, cut to fit around `focus`. The page's
+   grey runs unbroken from the menu down to the sheet. With no photo the
+   sheet starts with the welcome. */
+.home-hero { margin: calc(-1 * var(--sheet-pad-top)) calc(-1 * var(--sheet-pad-x)) var(--space-6); }
+.home-hero img { display: block; width: 100%; height: auto; max-height: min(30vh, 20rem); min-height: 9rem;
+                 object-fit: cover; background: var(--surface-sunken); }
+/* An upright photo would be cut to a thin strip across a wide screen, so
+   from 40rem up it shows whole at the top's height, centred on the sheet. */
+@media (min-width: 40rem) {
+  .home-hero.is-upright img { width: auto; height: min(30vh, 20rem); max-width: 100%; margin: 0 auto; }
+}
 
+/* The footer: centred lines of quiet links and the privacy line. */
 .site-footer { max-width: var(--content-max); margin: 0 auto;
-               padding: var(--space-5) clamp(1rem, 5vw, 4rem) var(--space-7);
-               color: var(--muted); font-size: var(--text-sm); }
+               padding: var(--space-5) var(--sheet-pad-x) var(--space-7);
+               color: var(--muted); font-size: var(--text-sm); text-align: center; }
 .site-footer p { margin-left: auto; margin-right: auto; }
 .site-footer a { color: var(--muted); }
+/* Centred lines (Z7): the counts, the other pages, the privacy line. The
+   row is not capped at the reading measure, so on a screen 48rem wide or
+   more each line stays whole and its dots sit only between two links.
+   Narrower, the links wrap with space between them and no dots at all, so
+   no line starts or ends with one. The closing sentence may break inside
+   itself. */
+.footer-row { line-height: 2; max-width: none; }
+.footer-line { display: block; }
+.footer-item { white-space: nowrap; }
+.footer-item:not(:last-child)::after { content: "\00b7"; padding: 0 0.3em 0 0.6em; }
+.footer-row .footer-note { white-space: normal; }
+@media (max-width: 48rem) {
+  .footer-item { display: inline-block; margin: 0 0.5em; }
+  .footer-item:not(:last-child)::after { content: none; }
+}
 
 /* The page's kind ("newspaper", "wedding") under its title. */
 .ids { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0 0 var(--space-5); }
@@ -357,59 +376,194 @@ ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0;
 .tag-more ul.tag-pills { margin: var(--space-1) 0 0; }
 
 /* Homepage intro (notes/home.md). First paragraph reads as a lead. */
-.home-intro { max-width: var(--measure-prose); margin-top: var(--space-7); }
+.home-intro { max-width: var(--measure-prose); margin-top: var(--space-6); display: flow-root; }
+.home-intro > :last-child { margin-bottom: 0; }
+/* A photo in the owner's words stands at about half the column, beside
+   them, so the newspaper article and the family lines stay near the top.
+   On a phone it takes the width above the words. */
+.home-intro figure.embed { float: right; width: min(50%, 22rem); margin: 0.3rem 0 var(--space-3) var(--space-5); }
+.home-intro figure.embed .embed-img { width: 100%; height: auto; max-height: none; }
+@media (max-width: 40rem) { .home-intro figure.embed { float: none; width: auto; margin: 0 0 var(--space-4); } }
 .home-intro > p:first-child { color: var(--ink-soft); }
 
-/* The home page: the family line over the site's name, one sentence, the
-   search box and the featured ancestor beside them; then the featured
-   article, the family lines and the other ways in. Plain words and hairlines,
-   as everywhere; the only boxes are the image cards. */
-.home-top { display: flex; flex-wrap: wrap; gap: var(--space-5) var(--space-7); align-items: stretch; }
-.home-welcome { flex: 3 1 22rem; display: flex; flex-direction: column; justify-content: center; }
-.home-welcome h1 { margin: var(--space-1) 0 var(--space-3); }
+/* The home page: one grid, the welcome and the search box beside the
+   featured ancestor, the two lined up at the top; then the featured
+   article, the family lines as picture cards, the other ways in, the
+   stories, and the foot in three columns. The ancestor's column is as wide
+   as the owner set (site.hero.portrait_size), never more than 40% of the
+   sheet; the welcome takes the rest. */
+.home-top { display: grid; grid-template-columns: minmax(0, 1fr) min(var(--portrait-w), 40%);
+            gap: var(--space-5) var(--space-7); align-items: start; }
+.home-top.portrait-small { --portrait-w: 11rem; --portrait-w-phone: 6.5rem; --short-h: 12rem; }
+.home-top.portrait-medium { --portrait-w: 15rem; --portrait-w-phone: 8rem; --short-h: 15rem; }
+.home-top.portrait-large { --portrait-w: 19rem; --portrait-w-phone: 10rem; --short-h: 18rem; }
+.home-top.is-alone { grid-template-columns: minmax(0, 1fr); }
+.home-welcome { display: flex; flex-direction: column; }
+.home-welcome h1 { margin: 0 0 var(--space-3); line-height: 1.1; }
 .home-lede { font-size: var(--text-lg); max-width: 35rem; margin: 0 0 var(--space-4); }
-.site-search.home-search { position: relative; margin: 0; max-width: 35rem; width: 100%;
-                           order: 0; align-self: stretch; }   /* not the header box's place */
-.site-search.home-search input { width: 100%; font-size: var(--text-base); padding: 0.6em 0.2em; }
-.home-examples { color: var(--muted); font-size: var(--text-sm); margin: var(--space-2) 0 0; }
-.home-ancestor { flex: 1 1 16rem; max-width: 26rem; display: flex; flex-direction: column;
-                 color: var(--ink); text-decoration: none; }
+/* The search box: a 48px box with the magnifier inside and its own
+   button, not the header box's place in the masthead. */
+.site-search.home-search { position: relative; margin: 0; max-width: 40rem; width: 100%; order: 0; align-self: stretch;
+                           display: flex; align-items: center; gap: var(--space-2); min-height: 3rem;
+                           padding: 0 0.3rem 0 var(--space-3); border: 1px solid var(--rule-strong);
+                           border-radius: var(--radius-md); background: var(--paper); }
+.site-search.home-search:focus-within { border-color: var(--ink); }
+.site-search.home-search .home-search-label { display: flex; flex: none; }
+.site-search.home-search .home-search-label .icon { flex: none; width: 1.25rem; height: 1.25rem; color: var(--muted); }
+.site-search.home-search input { flex: 1 1 auto; min-width: 0; width: auto; border: 0; background: transparent;
+                                 font-size: max(var(--text-base), 16px); padding: 0.6em 0; }
+.site-search.home-search input:focus { outline: none; }
+.site-search.home-search .home-search-go { flex: none; text-decoration: none; font: inherit; font-size: var(--text-sm); font-weight: 700; min-height: 2.4rem;
+                  padding: 0 var(--space-4); border: 0; border-radius: calc(var(--radius-md) - 2px);
+                  background: var(--ink); color: var(--paper); cursor: pointer; }
+.site-search.home-search .combo-list { top: calc(100% + 4px); left: 0; right: 0; width: auto; }
+.home-examples { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
+                 color: var(--muted); font-size: var(--text-sm); margin: var(--space-3) 0 0; }
+a.pill { text-decoration: none; }
+.home-ancestor { display: flex; flex-direction: column; color: var(--ink); text-decoration: none; }
+/* The portrait in its own shape, the column's width and as tall as that
+   makes it: a picture between 2:3 upright and 3:2 across shows whole; one
+   past that carries the limit as its aspect-ratio and is cut to it around
+   the marked faces (the builder's `_portrait_shape`). */
 .home-ancestor-photo-link { display: block; }
 a.home-ancestor-name { color: var(--ink); text-decoration: none; }
 .home-ancestor:hover a.home-ancestor-name, a.home-ancestor-name:focus-visible { color: var(--link); }
-.home-ancestor-photo { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover;
-                       border-radius: var(--radius-md); background: var(--surface-sunken); }
-.home-ancestor-none { display: flex; align-items: center; justify-content: center;
+.home-ancestor-photo { display: block; width: 100%; height: auto; object-fit: cover;
+                       object-position: center 25%; border-radius: var(--radius-md); background: var(--surface-sunken); }
+/* On a phone the welcome takes the width, and the ancestor sits under
+   it with the picture, narrower, beside the words. */
+@media (max-width: 40rem) {
+  .home-top { grid-template-columns: minmax(0, 1fr); }
+  .home-ancestor { display: grid; grid-template-columns: var(--portrait-w-phone) minmax(0, 1fr);
+                   gap: var(--space-4); align-items: start; }
+  .home-ancestor .home-ancestor-text { padding-top: 0; }
+}
+/* Beside a short welcome (no home text, or a few lines) the picture is held
+   lower in its own shape (12, 15 or 18rem tall for small, medium or large),
+   so the ancestor ends near the welcome. The height is set, so nothing moves
+   when the picture arrives, and the column narrows to the picture's drawn
+   width (the builder writes its shape as --portrait-ratio), never under 11rem. */
+.home-top.is-short { grid-template-columns: minmax(0, 1fr)
+                       min(var(--portrait-w), 40%, max(11rem, calc(var(--short-h) * var(--portrait-ratio, 0.8)))); }
+.home-top.is-short .home-ancestor-photo { width: auto; max-width: 100%;
+                                          height: min(var(--short-h), calc(var(--portrait-w) / var(--portrait-ratio, 0.8))); }
+@media (max-width: 40rem) {
+  .home-top.is-short { grid-template-columns: minmax(0, 1fr); }
+  .home-top.is-short .home-ancestor-photo { width: 100%; height: auto; }
+}
+.home-ancestor-none { display: flex; align-items: center; justify-content: center; aspect-ratio: 4 / 5;
                       color: var(--muted); font-style: italic; font-size: var(--text-sm); }
 .home-ancestor-text { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-2); }
 .home-ancestor-name { font-family: var(--font-serif); font-size: var(--text-xl); font-weight: 700; line-height: 1.25; }
+/* In the small column the name is a size down, so it keeps to a line or two. */
+.home-top.portrait-small .home-ancestor-name { font-size: var(--text-lg); }
 .home-ancestor-line { font-size: var(--text-base); color: var(--ink-soft); }
 .home-section { margin-top: var(--space-7); }
 /* "From the newspapers": the headline and the article's opening lines in
    the narrative serif, under the thick rule. */
-.featured-article { margin-top: var(--space-7); border-top: var(--rule-heavy); padding-top: var(--space-3); }
+.featured-article { margin-top: var(--space-7); border-top: var(--rule-heavy); padding-top: var(--space-4);
+                    display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); gap: var(--space-5); align-items: start; }
+.featured-pic { display: block; border-radius: var(--radius-md); overflow: hidden; background: var(--surface-sunken);
+                border: 1px solid var(--rule); }
+.featured-pic img { display: block; width: 100%; max-height: 20rem; object-fit: cover; object-position: top; }
 .featured-article h2 { margin: var(--space-1) 0 var(--space-2); }
 .featured-article h2 a { color: var(--ink); text-decoration: none; }
 .featured-article h2 a:hover { color: var(--link); }
 .featured-opening { font-family: var(--font-serif); font-size: var(--text-lg); line-height: 1.75;
                     max-width: var(--measure-prose); margin: 0 0 var(--space-2); }
-.featured-more { margin: 0; }
-/* "Start with a family line": one card per family name, its places in
-   the order the family reached them. */
-ul.family-lines { list-style: none; padding: 0; margin: var(--space-3) 0 0;
-                  display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: var(--space-4); }
-.family-line { display: flex; flex-direction: column; gap: var(--space-1); height: 100%;
-               border-top: var(--rule-heavy); padding-top: var(--space-2); color: var(--ink); text-decoration: none; }
-.family-line-name { font-family: var(--font-serif); font-size: var(--text-xl); font-weight: 700; }
-.family-line:hover .family-line-name { color: var(--link); }
-.family-line-detail { font-size: var(--text-sm); color: var(--ink-soft); }
-.family-line-count { font-size: var(--text-xs); color: var(--muted); font-style: italic; }
-/* "Or explore another way": three columns that stack on a phone. */
-.home-ways { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-7); }
-.home-way { flex: 1 1 16rem; }
+.featured-people { color: var(--ink-soft); font-size: var(--text-sm); margin: 0 0 var(--space-2); }
+.featured-more { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.featured-more > a { font-weight: 700; }
+.featured-words { color: var(--muted); font-size: var(--text-sm); }
+@media (max-width: 40rem) {
+  .featured-article { grid-template-columns: minmax(0, 1fr); }
+  .featured-pic img { max-height: 14rem; }
+}
+/* "Or explore another way": two columns that stack on a phone. The map
+   and the time bar fill the wide one, so the map's labels read; the chart
+   buttons, the graves and "Are you family?" stack in the narrow one, so
+   neither column leaves a blank block beside the other. */
+.home-ways { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4) var(--space-7); }
+.home-ways-main, .home-ways-side { display: grid; gap: var(--space-2); align-content: start; min-width: 0; }
+@media (min-width: 52rem) {
+  .home-ways { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  .home-ways.is-one { grid-template-columns: minmax(0, 1fr); }
+}
+.home-way-map .drawn-map { max-width: none; }
+.home-way-time .period-bar li { min-width: 6rem; }
+/* On a phone four periods share one line, each a quarter at least. */
+@media (max-width: 40rem) { .home-way-time .period-bar li { min-width: calc(25% - 1px); } }
+.home-way-time .pb-label { white-space: nowrap; }
 .home-way h3 { font-family: var(--font-sans); font-size: var(--text-base); font-weight: 700;
-               border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-4) 0 var(--space-2); }
-.home-way h3:first-child { margin-top: var(--space-3); }
+               border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-3) 0 var(--space-2); }
+/* By chart: four small buttons, each with a drawing of its chart. */
+ul.home-charts { list-style: none; padding: 0; margin: 0; display: grid;
+                 grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: var(--space-2); }
+.home-charts a { display: flex; align-items: center; gap: var(--space-2); min-height: 2.75rem; padding: 0 var(--space-3);
+                 border: 1px solid var(--rule-strong); border-radius: var(--radius-md); color: var(--ink);
+                 text-decoration: none; font-size: var(--text-sm); }
+.home-charts a > span { display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
+.home-charts a:hover { border-color: var(--ink); }
+.home-charts .icon { width: 1.5rem; height: 1.5rem; flex: none; color: var(--accent, var(--link)); }
+.home-graves { display: flex; align-items: center; gap: var(--space-3); color: var(--ink); text-decoration: none; }
+.home-graves img { flex: none; }
+.home-graves span { text-decoration: underline; text-decoration-color: var(--rule-strong); }
+.home-graves:hover span { color: var(--link); }
+/* "Are you family?": a soft box with two name boxes and the button. */
+.home-family-box { background: var(--surface); border-radius: var(--radius-md); padding: 0 var(--space-4) var(--space-3); }
+.home-family-box h3 { border-top: 0; }
+.home-family-box p { margin: 0 0 var(--space-2); }
+.home-family-pick { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+/* Each name box takes the box's width, so its words show whole in the
+   narrow column. */
+.home-family-pick .ctl-picker { flex: 1 1 100%; width: auto; }
+.home-family-note { flex: 1 1 100%; margin: 0; min-height: 1.5em; }
+/* Stories: the first story as a wide card, the newest newspaper stories
+   under it. One card beside a list of three left a blank under the card,
+   so the two stack at every width. */
+.home-stories { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
+ul.pcards.home-story { margin: 0; grid-template-columns: minmax(0, 1fr); }
+.home-news { max-width: var(--measure-prose); }
+.home-news h3 { font-family: var(--font-sans); font-size: var(--text-base); margin: 0 0 var(--space-2); }
+/* The wide picture card (T7, the mock-up's story card): the picture at the
+   left, the words beside it; it stacks on a phone. */
+ul.pcards.is-wide { grid-template-columns: minmax(0, 1fr); max-width: 52rem; }
+@media (min-width: 36rem) {
+  ul.pcards.is-wide .pcard { flex-direction: row; }
+  ul.pcards.is-wide .pcard-pic { flex: 0 0 40%; aspect-ratio: 4 / 3; }
+  ul.pcards.is-wide .pcard-body { flex: 1 1 auto; align-self: center; }
+}
+/* The foot of the home page: three columns that stack on a phone. */
+.home-foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--space-5) var(--space-7);
+             margin-top: var(--space-7); }
+.home-foot h2 { font-size: var(--text-xl); border-top: var(--rule-heavy); padding-top: var(--space-2); margin: 0 0 var(--space-3); }
+ul.home-recent { list-style: none; padding: 0; margin: 0 0 var(--space-3); }
+ul.home-recent li { padding: var(--space-1) 0; border-bottom: 1px solid var(--rule); }
+ul.home-recent small { display: block; color: var(--muted); font-size: var(--text-xs); }
+ul.home-recent li > span { display: flex; gap: var(--space-2); align-items: flex-start; }
+ul.home-recent .icon { flex: none; margin-top: 0.2em; color: var(--muted); }
+.home-foot .family-calendar-events { list-style: none; padding: 0; margin: 0 0 var(--space-3); }
+.home-foot .family-calendar-events li { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-1) 0; }
+.cal-mark { flex: none; width: 1.4rem; height: 1.4rem; }
+.home-foot .cal-date { display: block; color: var(--muted); font-size: var(--text-xs); }
+/* A discovery as a card (Z1): the proving record's picture, the day, the
+   headline, what was found and the links behind it. */
+ul.disc-cards { list-style: none; padding: 0; margin: 0 0 var(--space-5); display: grid; gap: var(--space-4); max-width: 52rem; }
+.disc-card { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: var(--space-4); align-items: start;
+             border-top: 1px solid var(--rule); padding-top: var(--space-3); }
+.disc-card:not(:has(.disc-pic)) { grid-template-columns: minmax(0, 1fr); }
+.disc-pic { display: block; border-radius: var(--radius-sm, 4px); overflow: hidden; background: var(--surface-sunken); }
+.disc-pic img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; object-position: top; }
+.disc-pic.is-tag { background: none; }
+.disc-pic.is-tag img { width: auto; aspect-ratio: auto; object-fit: contain; }
+.disc-date { margin: 0; color: var(--muted); font-size: var(--text-sm); }
+.disc-head { font-family: var(--font-serif); font-size: var(--text-xl); margin: var(--space-1) 0; line-height: 1.3; }
+.disc-text p { margin: 0 0 var(--space-2); }
+.disc-links { margin: 0; font-size: var(--text-sm); color: var(--muted); }
+.disc-cards.is-small .disc-card { grid-template-columns: 4rem minmax(0, 1fr); gap: var(--space-3); }
+.disc-cards.is-small .disc-card:not(:has(.disc-pic)) { grid-template-columns: minmax(0, 1fr); }
+.disc-cards.is-small .disc-head { font-size: var(--text-lg); }
+.disc-year { margin-top: var(--space-6); }
 
 /* A story page (story.html): the narrative serif on its 780px line, with
    "In this story" beside it on a wide screen and under it on a phone. A
@@ -566,6 +720,9 @@ ul.search-list li { margin: 0; padding: 0.5em 0; border-bottom: 1px solid var(--
 .combo-option { padding: var(--space-1) var(--space-3); cursor: pointer; }
 .combo-option[aria-selected="true"], .combo-option:hover { background: var(--surface); }
 .combo-text { color: var(--link); }
+/* The kind's drawing beside a suggestion (person, place, record). */
+.combo-icon { float: left; width: 1rem; height: 1rem; margin: 0.2em var(--space-2) 0 0; color: var(--muted); }
+.combo-icon ~ .combo-detail { margin-left: calc(1rem + var(--space-2)); }
 .combo-detail { display: block; color: var(--muted); font-size: var(--text-xs); }
 .combo-extra { border-top: 1px solid var(--rule); font-style: italic; }
 
@@ -808,7 +965,7 @@ ul.pcards > li { margin: 0; }
          background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-md); }
 .pcard:hover { border-color: var(--ink); }
 .pcard:hover .pcard-title { text-decoration: underline; }
-.pcard-pic { position: relative; display: block; aspect-ratio: 4 / 3; background: var(--surface-sunken); }
+.pcard-pic { position: relative; display: block; aspect-ratio: 4 / 3; overflow: hidden; background: var(--surface-sunken); }
 .pcard-pic > img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .pcard-pic.is-charm { display: flex; align-items: center; justify-content: center; background: var(--surface); }
 .pcard-pic.is-charm > .pcard-charm { width: auto; height: 58%; object-fit: contain; }
@@ -861,6 +1018,13 @@ ul.pcards.pcards-strip { --strip-h: 9rem; display: flex; flex-wrap: wrap; gap: v
 .pcard.is-words:hover { outline: 1px solid var(--ink); }
 .pcard.is-words:hover .pcard-sub { text-decoration: underline; }
 @media print { .pcard.is-strip .pcard-pic::after { display: none; } }
+.pcard-text { display: block; margin-top: var(--space-1); color: var(--ink-soft); font-size: var(--text-sm); }
+/* One of our drawings (a story's stand-in) is shown whole on the soft ground. */
+.pcard-pic.is-drawn { background: var(--surface); }
+.story-pcards .pcard-pic > img { object-position: center 30%; }
+.pcard-pic.is-drawn > img { object-fit: contain; padding: var(--space-2); box-sizing: border-box; }
+/* An event row shows its drawn life mark where a record shows its tag. */
+.rrow-mark { width: 1.9rem; height: 1.9rem; }
 
 /* Files & photos */
 ul.files { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-4); }
@@ -1255,8 +1419,7 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
    padding is 5vw up to 4rem, so that starts at 80rem, in rem so larger text
    counts too) it hangs in the left margin beside the title's first line
    instead, so the title wraps exactly as it would without it. There a
-   charm is 2.6rem square, a tag 3rem by 3.9rem. The home page's curtain
-   shows only at that width. The title that holds one is marked has-symbol
+   charm is 2.6rem square, a tag 3rem by 3.9rem. The title that holds one is marked has-symbol
    by its template, so its position does not depend on :has(). */
 .page-symbol { display: inline-block; width: auto; height: 0.85em; margin-right: 0.3em; vertical-align: -0.08em; }
 .page-symbol.record-tag { height: 1.15em; vertical-align: -0.2em; }
@@ -1273,29 +1436,30 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
    its left edge where a bullet's is, so a long timeline keeps one clean edge. */
 .timeline li.tl-marked { list-style: none; position: relative; }
 .tl-mark { position: absolute; left: -1.08em; top: calc((1lh - 0.9em) / 2); width: 0.9em; height: 0.9em; }
-/* The curtain hangs from the top edge of the sheet over the home page's
-   welcome column, from the left edge its title and lede hang from, clear of
-   the featured ancestor beside it. */
-.home-welcome { position: relative; }
-.home-curtain { display: none; }
-@media (min-width: 80rem) {
-  .home-curtain { display: block; position: absolute; top: calc(-1 * var(--space-6)); left: 0;
-                  width: min(32.5rem, 100%); height: auto; pointer-events: none; }
-}
 @media screen and (prefers-color-scheme: dark) {
-  /* The marks and the curtain are drawn in dark ink; on the dark sheet they
+  /* The marks are drawn in dark ink; on the dark sheet they
      are turned light, the red kept. A charm or tag keeps its colours and gets
      a thin light edge, so its outline still reads. Screen only: paper is
      white whatever the screen was set to, so a printed mark stays ink. */
   :root:not([data-fha-light]) .tl-mark, :root:not([data-fha-light]) .icon-mark,
-  :root:not([data-fha-light]) .home-curtain { filter: invert(1) hue-rotate(180deg); }
+  :root:not([data-fha-light]) .rrow-mark,
+  :root:not([data-fha-light]) .cal-mark { filter: invert(1) hue-rotate(180deg); }
   :root:not([data-fha-light]) .page-symbol, :root:not([data-fha-light]) .rrow-tag,
+  :root:not([data-fha-light]) .home-graves img, :root:not([data-fha-light]) .disc-pic.is-tag img,
   :root:not([data-fha-light]) .rrow-badge, :root:not([data-fha-light]) .pcard-charm,
   :root:not([data-fha-light]) .prow-face.is-charm img {
     filter: drop-shadow(0 0 0.5px var(--ink-soft)) drop-shadow(0 0 0.5px var(--ink-soft)); }
 }
 @media print {
-  .page-symbol, .tl-mark, .home-curtain, .rrow-tag, .rrow-badge, .rrow-pic { display: none !important; }
+  .page-symbol, .tl-mark, .rrow-tag, .rrow-badge, .rrow-pic { display: none !important; }
+  /* The home page on paper: no search box, no pickers, no "Show another";
+     the graves drawing at its own size; a picture card's picture fills its
+     box or the card prints its words alone. */
+  .home-search, .home-examples, .home-family-box, [data-featured-another] { display: none !important; }
+  .home-graves img { width: 46px !important; max-width: 46px; height: auto !important; }
+  .home .pcard-pic { background: none; }
+  .home .pcard-pic > img { height: auto; max-height: 12rem; object-fit: contain; }
+  .home .pcard-pic.is-drawn > img { max-height: 6rem; }
   .fbar, .pager, .list-more, .list-empty .ctl { display: none !important; }
   /* No picture column on paper: the date, title and facts take the line. */
   .rrow { grid-template-columns: 8.5rem minmax(0, 1fr) auto; grid-template-areas: "date main n"; }
@@ -2490,7 +2654,7 @@ main select:focus { border-bottom-color: var(--ink); }
 
 @media print {
   @page { margin: 1.5cm; }
-  .site-nav, .site-search, .site-hero, .fha-tree-controls, .fha-tree-explorer, .chart-save, noscript,
+  .site-nav, .site-search, .home-hero, .fha-tree-controls, .fha-tree-explorer, .chart-save, noscript,
   .map-panel, .map-reset, .map-journey-picker, .map-years, .btn, .index-tools, .combo-list,
   .wb-bar, .wb-add, .wb-fix, .wb-record, .wb-pointer, .wb-fill, .wb-fill-note,
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
@@ -2547,7 +2711,7 @@ main select:focus { border-bottom-color: var(--ink); }
   body { font-size: 11pt; }
   .site-header { padding: 0 0 var(--space-3); border-bottom: var(--rule-heavy); margin-bottom: var(--space-4); }
   .site-header .home-link { font-size: 18pt; }
-  main, .site-hero + main { max-width: none; margin: 0; padding: 0; }
+  main { max-width: none; margin: 0; padding: 0; }
   /* The foot of the sheet: two short lines kept together and with the
      page's last lines, never alone on a sheet of their own. */
   .print-foot { margin: var(--space-3) 0 0; padding: var(--space-1) 0 0; border-top: 1px solid var(--rule);
