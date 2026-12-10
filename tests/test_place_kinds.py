@@ -340,29 +340,32 @@ class SiteKindTests(unittest.TestCase):
         self.assertNotIn('class="place-kind"', self.fairview_page)
 
     def test_the_index_groups_places_by_kind_with_no_kind_last(self) -> None:
-        m = re.search(r'<section class="place-kinds".*?</section>', self.index_page, re.S)
+        # The kinds are pills over the Places list (plan W1), most used
+        # first; an owner's own word is a pill as written, and the places
+        # with no kind come last. Easton (registered for the person page's
+        # map) has no kind either.
+        m = re.search(r'<div class="fbar-pills"[^>]*data-filter="kind">(.*?)</div>', self.index_page, re.S)
         self.assertIsNotNone(m)
-        section = m.group(0)
-        headings = [self._text(h) for h in re.findall(r'<h3>(.*?)</h3>', section, re.S)]
-        # An owner's own word heads its group as written, after the list's words.
-        # Easton (registered for the person page's map) has no kind either.
-        self.assertEqual(headings, ['Cemeteries 2', 'Churches 1', 'CCC Camp 1',
-                                    'Other places 2'])
-        groups = re.findall(r'<h3>.*?</h3>\s*<ul class="place-kind-list">(.*?)</ul>',
-                            section, re.S)
-        self.assertIn('Fairview Cemetery', groups[0])
-        self.assertIn('Family Cemetery', groups[0])
-        self.assertIn('Fairview, Breton County', self._text(groups[0]))
-        self.assertIn('Grace Church', groups[1])
-        self.assertIn('Breton River Camp', groups[2])
-        self.assertIn('>Fairview<', groups[3])
-        self.assertIn('Easton', groups[3])
+        pills = [self._text(p) for p in re.findall(r'<button[^>]*class="pill"[^>]*>(.*?)</button>',
+                                                    m.group(1), re.S)]
+        self.assertEqual(pills, ['All 6', 'Cemeteries 2', 'Churches 1', 'CCC Camp 1', 'Other places 2'])
+        kinds = {}
+        for kind, row in re.findall(r'<li class="prow" data-f-kind="([^"]*)"[^>]*>(.*?)</li>',
+                                    self.index_page, re.S):
+            kinds.setdefault(kind, []).append(self._text(row))
+        self.assertEqual(sorted(kinds), ['_none', 'ccc camp', 'cemetery', 'church'])
+        self.assertTrue(any('Fairview Cemetery' in r for r in kinds['cemetery']))
+        self.assertTrue(any('Family Cemetery' in r and 'Fairview, Breton County' in r
+                            for r in kinds['cemetery']))
+        self.assertTrue(any('Grace Church' in r for r in kinds['church']))
+        self.assertTrue(any('Breton River Camp' in r for r in kinds['ccc camp']))
+        self.assertTrue(any(r.startswith('Fairview') and 'Cemetery' not in r for r in kinds['_none']))
+        self.assertTrue(any('Easton' in r for r in kinds['_none']))
 
     def test_a_private_address_in_a_hierarchy_is_never_named(self) -> None:
         # SPEC §15: a shared build never names a restricted place, even as
         # words in another place's hierarchy.
-        m = re.search(r'<section class="place-kinds".*?</section>', self.index_page, re.S)
-        self.assertNotIn('214 N 5th St', m.group(0))
+        self.assertNotIn('214 N 5th St', self.index_page)
         line = re.search(r'<p class="place-kind">(.*?)</p>', self.family_cemetery_page, re.S)
         self.assertIsNotNone(line)
         self.assertEqual(self._text(line.group(1)), 'Cemetery, Fairview, Breton County')

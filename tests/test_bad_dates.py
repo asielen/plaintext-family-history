@@ -225,8 +225,11 @@ class BadDateEntryPointsTest(unittest.TestCase):
         timeline = page.split('<h2>Timeline</h2>', 1)[1].split('</section>', 1)[0]
         self.assertIn('1858', timeline)
         undated = timeline.split('<h3>Undated</h3>', 1)[1]
-        self.assertIn('Hartley-Cole wedding', undated)
-        self.assertLess(timeline.index('1858'), timeline.index('Hartley-Cole wedding'))
+        # The wedding's line names the couple, as on a person's timeline
+        # (plan W2), and links the event's page.
+        wedding = 'events/e-5h4rq3mh5j.html'
+        self.assertIn(wedding, undated)
+        self.assertLess(timeline.index('1858'), timeline.index(wedding))
 
 
 if __name__ == '__main__':
