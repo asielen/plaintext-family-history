@@ -247,7 +247,9 @@ class GravestoneRecord(unittest.TestCase):
                     ('p-gq00000001', 'Walter Quill', 's-gq00000001', 'Gravestone of Walter Quill, Fairview Cemetery', 'front'),
                     ('p-gq00000002', 'Henry Penhal', 's-gq00000002', 'Burial certificate for Henry Penhal', 'front'),
                     ('p-gq00000003', 'Ruth Penhal', 's-gq00000003', 'Interment card, Forest Lawn Memorial Park', 'front'),
-                    ('p-gq00000004', 'Mary Penhal', 's-gq00000004', 'Find a Grave page for Mary Penhal', 'grave-1')):
+                    ('p-gq00000004', 'Mary Penhal', 's-gq00000004', 'Find a Grave page for Mary Penhal', 'grave-1'),
+                    ('p-gq00000005', 'Thomas Graves', 's-gq00000005', 'Will of Thomas Graves', 'front'),
+                    ('p-gq00000006', 'Ada Penhal', 's-gq00000006', 'Graves County deed for Ada Penhal', 'front')):
                 (root / 'people' / 'stubs').mkdir(parents=True, exist_ok=True)
                 (root / 'people' / 'stubs' / f'{name.lower().replace(" ", "_")}_{pid}.md').write_text(
                     f'---\nid: {pid}\naliases: [{pid}, {name}]\nname: {name}\nsex: M\nliving: false\n'
@@ -284,6 +286,9 @@ class GravestoneRecord(unittest.TestCase):
             self.assertIn('died and buried 1917', text('Ruth Penhal'))
             # a register of a memorial park is not a picture of a grave
             self.assertIn('mark-buried', row_img('Ruth Penhal'))
+            # a surname or a county is not a grave
+            self.assertIn('mark-buried', row_img('Thomas Graves'))
+            self.assertIn('mark-buried', row_img('Ada Penhal'))
             # a captured memorial's own grave file still counts
             self.assertIn('media/thumbs/', row_img('Mary Penhal'))
 
@@ -335,6 +340,13 @@ console.log(JSON.stringify([m.placeNames(items, {{w: 900, h: 500}}, 14, []), ite
         for o in out:
             if not o:
                 continue
+            name_box = (o['x'] - (64 if o['anchor'] == 'end' else 32 if o['anchor'] == 'middle' else 0),
+                        o['y'] - 12, 0, o['y'] + 3)
+            for pin in items:
+                x0 = name_box[0]
+                self.assertFalse(x0 < pin['x'] + 6 and x0 + 64 > pin['x'] - 6
+                                 and name_box[1] < pin['y'] + 6 and name_box[3] > pin['y'] - 6,
+                                 'a name stands over a pin')
             x0 = o['x'] - (64 if o['anchor'] == 'end' else 32 if o['anchor'] == 'middle' else 0)
             boxes.append((x0, o['y'] - 12, x0 + 64, o['y'] + 3))
             if o['leader']:

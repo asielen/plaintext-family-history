@@ -15506,7 +15506,7 @@ class _SiteBuilder:
         # own record shows it on its page, so the row shows its small copy.
         return self._grave_record_picture(burial['source_id'], page_dir)
 
-    _GRAVE_WORDS_RE = re.compile(r'\b(?:gravestones?|headstones?|tombstones?|grave ?markers?|graves?|memorial (?:stone|plaque|marker))\b', re.I)
+    _GRAVE_WORDS_RE = re.compile(r'\b(?:gravestones?|headstones?|tombstones?|grave ?markers?|grave of|at the grave|grave memorial|memorial (?:stone|plaque|marker))\b', re.I)
 
     def _grave_record_picture(self, sid, page_dir: Path) -> str:
         """The small copy of the picture on a burial's own record when that

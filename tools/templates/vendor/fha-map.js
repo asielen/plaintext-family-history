@@ -585,9 +585,9 @@
     return !right && left ? 'end' : 'start';
   }
 
-  var NAMES_ALWAYS = 3;    // the busiest pins are always named, if need be over a smaller pin
+  var NAMES_ALWAYS = 3;    // the busiest pins are always tried first and furthest, never over a pin
   var NAME_STEPS = [1.2, 2.4];   // how far out, in lines of type, a name may stand from its pin
-  var NAME_STEPS_FAR = [3.6, 5, 7, 10];   // further out, for a pin that must be named
+  var NAME_STEPS_FAR = [3.6, 5, 7, 10, 14, 20];   // further out, for a pin that must be named
 
   /* Does the segment (a-b) cross or touch the box [x0, y0, x1, y1]? */
   function segHitsBox(a, b, box) {
@@ -617,7 +617,8 @@
    * ([x0, y0, x1, y1], a followed stop's number). Each name takes the first
    * free side of its pin, then a spot further out joined by a leader line,
    * then, for an `always` pin (the busiest few and every stop of a followed
-   * person), the same spots over smaller pins. Returns one entry for each
+   * person), the same spots with the leader allowed over pins (a name never
+   * stands over one). Returns one entry for each
    * item: null (no room: the pin keeps its name for a pointer) or {x, y,
    * anchor, leader: {x1, y1, x2, y2} or null}, `y` the text's baseline. */
   function placeNames(items, view, font, fixed) {
@@ -629,7 +630,7 @@
       if (b[0] < 2 || b[2] > view.w - 2 || b[1] < 2 || b[3] > view.h - 2) return false;
       if (boxes.some(function (o) { return overlaps(b, o); })) return false;
       return !items.some(function (o) {
-        return o !== q && over !== 'all' && !(over && o.n < q.n) && overlaps(b, pinBox(o));
+        return o !== q && overlaps(b, pinBox(o));
       });
     }
     /* A leader line may not run through another name, another leader or
@@ -639,7 +640,7 @@
       if (boxes.some(function (o) { return segHitsBox(a, b, o); })) return false;
       if (leaders.some(function (l) { return segsCross(a, b, l[0], l[1]); })) return false;
       if (items.some(function (o) {
-        return o !== q && over !== 'all' && !(over && o.n < q.n) && segHitsBox(a, b, pinBox(o));
+        return o !== q && !over && segHitsBox(a, b, pinBox(o));
       })) return false;
       return true;
     }
@@ -679,8 +680,9 @@
         NAME_STEPS_FAR.forEach(function (step) {
           sides.concat(corners).forEach(function (w) { tries.push([gap + font * step, w, false]); });
         });
-        tries = tries.concat(tries.map(function (t) { return [t[0], t[1], true]; }),
-                             tries.map(function (t) { return [t[0], t[1], 'all']; }));
+        // Last, the same spots with the leader allowed over other pins: a
+        // name never sits under a pin, but its line may pass one.
+        tries = tries.concat(tries.map(function (t) { return [t[0], t[1], true]; }));
       }
       for (var i = 0; i < tries.length; i++) {
         var t = tries[i], at = spot(q, q.w, t[0], t[1]);
@@ -954,11 +956,16 @@
       if (!ms) return;
       var inv = ms.inverse();
       var stops = {};
+      var nums = {};   // the followed journey's stop numbers by place, "7, 13, 17"
       if (followed >= 0) {
         journeys[followed].stops.forEach(function (stop) {
           if (shownBy(stop.year_from, upTo)) stops[stop.place] = true;
         });
+        stopNumbers(journeys[followed]).forEach(function (n) { nums[n.place] = n.label; });
       }
+      // A stop's number stands in front of its name, so a pile of stops in one
+      // county is read as a list of "7, 13 Fairview", each by its own pin.
+      numbers.selectAll('text').style('display', null);
       var items = [];
       var fixed = [];
       pins.each(function (d) {
@@ -966,6 +973,8 @@
         var label = this.querySelector('text.map-label');
         var leader = this.querySelector('path.map-leader');
         if (leader) this.removeChild(leader);
+        var oldNum = label && label.querySelector('tspan.map-label-num');
+        if (oldNum) label.removeChild(oldNum);
         // Back to the side a pointer shows it on, until it is placed.
         me.select('text.map-label').classed('is-named', false)
           .attr('x', d3.select(label).attr('data-gap')).attr('y', null).attr('dy', '0.35em')
@@ -975,6 +984,12 @@
         if (followed >= 0 && !stops[d.id]) return;
         var m = inv.multiply(ps);
         if (m.e < 0 || m.e > VIEW_W || m.f < 0 || m.f > VIEW_H) return;
+        if (stops[d.id] && nums[d.id]) {
+          var tag = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
+          tag.setAttribute('class', 'map-label-num');
+          tag.textContent = nums[d.id] + ' ';
+          label.insertBefore(tag, label.firstChild);
+        }
         var was = label.style.display;
         label.style.display = 'inline';
         var len = label.getComputedTextLength() * m.a;
@@ -982,16 +997,6 @@
         label.style.display = was;
         items.push({el: this, label: label, d: d, m: m, x: m.e, y: m.f, r: pinRadius(size(d)) * m.a,
                     n: size(d), w: len + 3, always: !!stops[d.id], tall: tall});
-        if (stops[d.id]) {   // the stop's number stands above the pin
-          var up = (pinRadius(size(d)) + 4) * m.a;
-          // Measured as drawn: "7, 13" is wider than "7".
-          var wide = tall;
-          numbers.selectAll('g').each(function (n) {
-            var t = n && n.id === d.id && this.querySelector('text');
-            if (t && t.getComputedTextLength) wide = Math.max(wide, t.getComputedTextLength() * m.a / 2 + 2);
-          });
-          fixed.push([m.e - wide, m.f - up - tall, m.e + wide, m.f - up]);
-        }
       });
       // Followed stops first, then the biggest places, so a small place's
       // name is the one that gives way.
@@ -1000,7 +1005,15 @@
       var spots = placeNames(items, {w: VIEW_W, h: VIEW_H}, font, fixed);
       items.forEach(function (it, i) {
         var at = spots[i];
-        if (!at) return;
+        if (!at) {
+          // No clean place for the name: the pin keeps its number above it
+          // and the panel lists the stop by name; a name is never drawn badly.
+          var plain = it.label.querySelector('tspan.map-label-num');
+          if (plain) it.label.removeChild(plain);
+          return;
+        }
+        numbers.selectAll('g').filter(function (n) { return n && n.id === it.d.id; })
+          .select('text').style('display', 'none');
         var k = it.m.a || 1;
         d3.select(it.label).classed('is-named', true)
           .attr('x', (at.x - it.x) / k).attr('y', (at.y - it.y) / k).attr('dy', null)

@@ -2724,6 +2724,7 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
                    fill: var(--ink); text-anchor: middle; paint-order: stroke;
                    stroke: var(--paper); stroke-width: calc(2px * var(--map-px, 1.5)); stroke-linejoin: round;
                    pointer-events: none; }
+.map-label .map-label-num { fill: var(--ink); font-weight: 700; }
 .map-follow { font-size: var(--text-xs); margin-left: var(--space-1); }
 /* A menu to choose from (the map's person, the Charts page's generations and
    paper): the page's own type on a hairline, like the search boxes. */
