@@ -761,7 +761,7 @@ class BrowserHalfTests(_Indexes):
             'const added = [];'
             'global.window = {FHA_SEARCH: {people: []}};'
             'global.document = {head: {appendChild: t => added.push(t.src)},'
-            ' createElement: () => ({}), addEventListener() {}};'
+            ' createElement: () => ({}), addEventListener() {}, readyState: "loading"};'
             'delete require.cache[require.resolve(process.argv[1])];'
             'require(process.argv[1]);'
             'let done = 0;'
