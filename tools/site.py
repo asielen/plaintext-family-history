@@ -3872,6 +3872,68 @@ def _story_years(date: str | None) -> str:
     return _humanize_edtf(date)
 
 
+def _story_minutes(body: str) -> int:
+    """How many minutes a story takes to read ("3 min read"), at least one,
+    counting the words people read: a link's target and a picture are not."""
+    words = len(re.findall(r'\w+', re.sub(r'\[\[[^\]]*\]\]', ' x ', body or '')))
+    return max(1, round(words / _READING_WORDS_A_MINUTE))
+
+
+# The parts a person plays in an event, as a relative says them. A claim's
+# role is the stored word ("spouse", "best_man"); the page says "Groom".
+_EVENT_PART_WORDS = {'deceased': 'The one who died', 'subject': ''}
+_WEDDING_KINDS = ('wedding', 'marriage', 'elopement')
+
+
+def _event_part_word(roles: list[str], sex: str, kind: str) -> str:
+    """What a person was at an event, in plain words: "Groom" or "Bride"
+    for a spouse at a wedding (by the sex the records give; "Spouse" when
+    they give none, so nobody is put in the wrong box by a guess),
+    "The one who died" for the deceased, any other role as written with
+    its underscores read as spaces. '' when the records give no part."""
+    wedding = any(w in str(kind or '').lower() for w in _WEDDING_KINDS)
+    sex = str(sex or '').strip().upper()[:1]
+    words: list[str] = []
+    for role in roles:
+        role = str(role or '').replace('_', ' ').strip().lower()
+        if not role:
+            continue
+        if role == 'spouse' and wedding:
+            word = {'M': 'groom', 'F': 'bride'}.get(sex, 'spouse')
+        else:
+            word = _EVENT_PART_WORDS.get(role, role)
+        if word and word not in words:
+            words.append(word)
+    if not words:
+        return ''
+    text = ', '.join(words)
+    return text[:1].upper() + text[1:]
+
+
+def _event_age_words(birth_edtf: str | None, event_edtf: str | None) -> str:
+    """"aged 31" or "aged 30 or 31" for someone at an event, by the same
+    reading the timeline's ages use (`_lib.age_between`); '' when the
+    records cannot say within a year, so a loose age never reads as fact."""
+    age = age_between(birth_edtf, event_edtf)
+    if age is None:
+        return ''
+    phrase = age_phrase(age)
+    return phrase if phrase.startswith('under') else f'aged {phrase}'
+
+
+def _kind_plural(kind: str) -> str:
+    """"weddings", "family parties": the plural of the last word of a kind
+    of event, keeping the case it was given."""
+    head, _sep, last = str(kind or '').strip().rpartition(' ')
+    if re.search(r'[^aeiou]y$', last):
+        last = last[:-1] + 'ies'
+    elif re.search(r'(s|x|ch|sh|z)$', last):
+        last += 'es'
+    else:
+        last += 's'
+    return f'{head} {last}' if head else last
+
+
 def _word_count(text: str) -> int:
     """How many words a transcription holds: runs of letters or digits, so
     a line of dashes or a lone punctuation mark is not a word."""
@@ -8731,6 +8793,10 @@ class _SiteBuilder:
         # Each record's small scan picture for its row in a list
         # (`_record_thumb`), made once per build.
         self._record_thumbs: dict[str, tuple | None] = {}
+        # The drawn size of each record's small picture (made from the
+        # original: the copy may still be with a worker), for an <img>'s
+        # width and height.
+        self._record_thumb_sizes: dict[str, tuple[int, int] | None] = {}
         # How a shared build names a claim's place (`_shared_place`), set once
         # the restricted places are known (`_decide_places`).
         self.shared_place_names: SharedPlaceNames | None = None
@@ -12367,6 +12433,28 @@ class _SiteBuilder:
         kind, target = made
         return self._asset_href(target, page_dir) if kind == 'file' else _rel_href(target, page_dir)
 
+    def _event_evidence(self, view: PublicEvent, page_dir: Path) -> dict | None:
+        """The event's main evidence shown beside its story (Y2): the first
+        record the story cites (else the first member record) whose page
+        shows a scan, as {'href', 'thumb', 'width', 'height', 'title',
+        'line'}: its small picture past the gate every record row's picture
+        passes (`_record_thumb`), the record's own page for the link. None
+        when no member record has a scan to show. The picture's width and
+        height are the copy's, so the page keeps its place while it loads
+        (unknown only in the owner's linked preview, which links the file)."""
+        for sid in (self._footnote_seq or []):
+            if sid == _RESTRICTED_FN or sid not in view.sources:
+                continue
+            thumb = self._record_thumb(sid, page_dir)
+            if not thumb:
+                continue
+            size = self._record_thumb_sizes.get(sid)
+            row = self._record_row(sid, page_dir)
+            return {'href': row['href'], 'thumb': thumb, 'title': row['title'],
+                    'width': size[0] if size else None, 'height': size[1] if size else None,
+                    'line': ' · '.join(x for x in (row['date'], row['held']) if x)}
+        return None
+
     def _make_record_thumb(self, sid: str) -> tuple | None:
         """('file', the scan) in the linked preview, ('thumb', its small
         copy) on the family site, or None. A scan that cannot be read is
@@ -12394,6 +12482,7 @@ class _SiteBuilder:
                 return None
             dest = self._media_dest(path, 'thumbs')
             if self._derive(resolved, dest, max_px=_THUMB_MAX_PX):
+                self._record_thumb_sizes[sid] = _drawn_size(resolved, _THUMB_MAX_PX, _THUMB_MAX_PX)
                 return ('thumb', dest)
         return None
 
@@ -12476,14 +12565,15 @@ class _SiteBuilder:
         return {'name': ' '.join(str(view.series).split()), 'events': items}
 
     def _event_people_rows(self, view: PublicEvent, page_dir: Path) -> list[dict]:
-        """"Who was there" on an event's page: one row per person the shared
-        reader lets the page name (`view.people`, subjects first), with the
-        roles their member claims give them ("spouse", "deceased") and how
-        they are related to the home person (`_kin_line`). A person with no
-        page of their own is not linked and
-        reads "No page yet", with the relationship when there is one; the
-        workbench's "add" is not part of a shared page. Nobody the reader
-        left out is listed or counted."""
+        """"Who was there" on an event's page: one entry per person the
+        shared reader lets the page name (`view.people`, subjects first),
+        with the part their member claims give them in plain words
+        ("Groom", "Witness", `_event_part_word`), how old they were that day
+        when the records say within a year (`_event_age_words`) and how they
+        are related to the home person (`_kin_line`). `person` is the dict
+        `person_row` draws (a portrait or the drawn placeholder; a person
+        with no page of their own has the name and no link). Nobody the
+        reader left out is listed or counted."""
         roles: dict[str, list[str]] = {}
         for cid in view.claims:
             pairs = claim_role_pairs(
@@ -12495,15 +12585,87 @@ class _SiteBuilder:
                 word = str(role or '').replace('_', ' ').strip()
                 if word and word != 'subject' and word not in roles.setdefault(pid, []):
                     roles[pid].append(word)
+        date, _lo, _hi = self._event_date(view)
         rows = []
         for pid in view.people:
-            rows.append({
-                'html': self._markup(self._person_link(pid, page_dir)),
-                'role': ', '.join(roles.get(pid, [])).capitalize(),
-                'kin': self._kin_line(pid) if pid in self.person_meta else '',
-                'has_page': pid in self.person_pages,
-            })
+            meta = self.person_meta.get(pid)
+            part = _event_part_word(roles.get(pid, []), meta['sex'] if meta is not None else '',
+                                    view.kind)
+            age = (_event_age_words(self._vitals_cached(pid).get('birth'), date)
+                   if date and meta is not None else '')
+            kin = self._kin_line(pid) if pid in self.person_meta else ''
+            person = self._person_row(pid, page_dir)
+            if person is None:
+                name = html.unescape(re.sub('<[^>]+>', '', str(self._person_link(pid, page_dir))))
+                person = {'href': None, 'name': name, 'years': '', 'line': '', 'face': '',
+                          'drawn': False}
+            person['line'] = ' · '.join(x for x in (part, age, kin) if x)
+            rows.append({'html': self._markup(self._person_link(pid, page_dir)), 'part': part,
+                         'age': age, 'kin': kin, 'has_page': pid in self.person_pages,
+                         'person': person})
         return rows
+
+    def _event_map(self, view: PublicEvent, people: int, page_dir: Path) -> dict | None:
+        """The small drawn map in an event's header (decision 16): one pin
+        where the event was, sized by how many people it names, linked to
+        the place's page. The place goes through the same gates as every
+        other pin (`_place_coords`: a restricted place lands on its public
+        parent; a place with no page of its own, or with no position, draws
+        nothing). None when there is nothing to draw."""
+        lid = view.place and self._public_place(view.place)
+        if not lid or lid not in self.place_pages:
+            return None
+        coords = self._place_coords(lid)
+        if coords is None:
+            return None
+        drawn = _drawn_map([{'name': self.place_names.get(lid) or fmt_id_display(lid),
+                             'href': _rel_href(self.places_dir / _page_filename(lid), page_dir),
+                             'count': people or 1, 'lat': coords[0], 'lon': coords[1]}])
+        return drawn if drawn['variants'] else None
+
+    def _event_year(self, eid: str) -> int | None:
+        """The first year an event may have been, from `_event_date`."""
+        _d, lo, _hi = self._event_date(self.event_views[eid])
+        return int(str(lo)[:4]) if lo and str(lo)[:4].isdigit() else None
+
+    def _event_more(self, eid: str, page_dir: Path) -> list[dict]:
+        """The "more like this" blocks under an event (Y3), each up to four
+        rows: [{'heading', 'rows'}]. "Other weddings in the family" is the
+        shown events of the same kind, the nearest in time first;
+        "Also in Fairview in the 1870s" is the shown events at the same
+        place in the same decade, leaving out any already listed. Only
+        events the shared reader shows are read (`event_views`), so a
+        withheld event is neither listed nor counted."""
+        view = self.event_views[eid]
+        year = self._event_year(eid)
+        out: list[dict] = []
+        used = {eid}
+
+        def near(e: str):
+            ey = self._event_year(e)
+            return (abs(ey - year) if year is not None and ey is not None else 9999,
+                    fold_accents(self.event_views[e].title).lower(), e)
+
+        kind = ' '.join(str(view.kind or '').split())
+        same = sorted((e for e, v in self.event_views.items()
+                       if e != eid and kind and ' '.join(str(v.kind or '').split()).lower() == kind.lower()),
+                      key=near)[:4]
+        if same:
+            out.append({'heading': f'Other {_kind_plural(kind.lower())} in the family',
+                        'rows': [self._event_row(e, page_dir) for e in same]})
+            used.update(same)
+        place_lid = view.place and self._public_place(view.place)
+        if place_lid and place_lid in self.place_pages and year is not None:
+            decade = year // 10 * 10
+            here = sorted((e for e, v in self.event_views.items()
+                           if e not in used and v.place and self._public_place(v.place) == place_lid
+                           and (self._event_year(e) or 0) // 10 * 10 == decade
+                           and self._event_year(e) is not None), key=near)[:4]
+            if here:
+                name = self.place_names.get(place_lid) or fmt_id_display(place_lid)
+                out.append({'heading': f'Also in {name} in the {decade}s',
+                            'rows': [self._event_row(e, page_dir) for e in here]})
+        return out
 
     def build_event_page(self, eid: str) -> None:
         """Write events/{e-id}.html: a relative can read the wedding once,
@@ -12574,6 +12736,17 @@ class _SiteBuilder:
         sources = self._footnote_list(page_dir)
         # The shared "Restricted" line is not a record a reader can open.
         record_count = sum(1 for sid in self._footnote_seq if sid != _RESTRICTED_FN)
+        # The member records as record rows (its tag or its scan, its date,
+        # kind and where it is held), each the target of its footnote number.
+        record_rows = []
+        for entry in sources:
+            if entry.get('sid'):
+                record_rows.append({**self._record_row(entry['sid'], page_dir),
+                                    'num': entry['num'], 'id': f'fn-{entry["num"]}'})
+            else:
+                record_rows.append({'num': entry['num'], 'id': f'fn-{entry["num"]}',
+                                    'title': '', 'html': entry['html']})
+        evidence = self._event_evidence(view, page_dir)
 
         # The member records' pictures and the photos marked `RELATED: e-…`
         # for it, under the strips' rule, one tile per physical photo; with
@@ -12602,12 +12775,12 @@ class _SiteBuilder:
             who = f'{len(people)} {"person" if len(people) == 1 else "people"}'
             if with_page < len(people):
                 who += f', {with_page or "none"} with a page'
-            facts.append({'label': 'Who', 'html': self._markup(
-                f'{who}, <a href="#who-was-there">see who</a>')})
+            plain = f'{len(people)} {"person" if len(people) == 1 else "people"}'
+            who = who.replace(plain, f'<a href="#who-was-there">{plain}</a>', 1)
+            facts.append({'label': 'Who', 'html': self._markup(who)})
         if record_count:
             facts.append({'label': 'Sources', 'html': self._markup(
-                f'{record_count} record{"" if record_count == 1 else "s"}, '
-                '<a href="#records">see the list</a>')})
+                f'<a href="#records">{record_count} record{"" if record_count == 1 else "s"}</a>')})
         kind = ' '.join(str(view.kind).split())
         ctx = {
             'display_id': fmt_id_display(eid), 'title': view.title, 'kind': view.kind,
@@ -12616,9 +12789,10 @@ class _SiteBuilder:
                         'href': _rel_href(self.out_dir / 'stories.html', page_dir) + '#events'}],
             'summary_html': summary_html, 'facts': facts,
             'series': self._event_series(eid, page_dir),
-            'people': people, 'has_roles': any(p['role'] for p in people),
-            'story_html': story_html,
-            'claims': claims, 'sources': sources, 'photos': photos,
+            'people': people, 'map': self._event_map(view, len(people), page_dir),
+            'story_html': story_html, 'evidence': evidence,
+            'more': self._event_more(eid, page_dir),
+            'claims': claims, 'sources': sources, 'record_rows': record_rows, 'photos': photos,
             'gallery': self._gallery_link(eid, page_dir),
             # The owner's written stories that mention this event (SPEC §17e).
             'stories': self._story_links(self._stories_mentioning('events', eid), page_dir),
@@ -20606,7 +20780,8 @@ class _SiteBuilder:
             seen.append(label)
 
     def _render_embed(self, target: str, caption: str, page_dir: Path, *,
-                      number: int | None = None, link_href: str | None = None) -> str:
+                      number: int | None = None, link_href: str | None = None,
+                      popup: dict | None = None) -> str:
         """A `![[S-id|Caption]]` prose embed → a responsive <figure>. The image is
         capped in height by CSS so a large scan never blows up the page. An
         unresolvable or withheld reference renders nothing (never a raw id).
@@ -20622,10 +20797,14 @@ class _SiteBuilder:
 
         A story page numbers its figures (`number` gives "Fig. 1." before
         the caption) and links each to its photo or source page
-        (`link_href`); every other page passes neither."""
-        href = self._image_href(
+        (`link_href`), opening the photo pop-up when it has one (`popup`,
+        `_photo_popup_item`); every other page passes none of these. The
+        picture carries its own width and height when they are known, so
+        the page keeps its place while it loads."""
+        picture = self._web_picture(
             target, page_dir, 'embeds',
             use=f'a picture in the writing on {self._page_label or "a page in " + page_dir.name + "/"}')
+        href = picture['src'] if picture else None
         if not href:
             self.messages.append(f'WARNING: embed {target!r} matched no publishable photo; skipped.')
             return ''
@@ -20639,10 +20818,14 @@ class _SiteBuilder:
         if number is not None:
             cap = f'<span class="fig-num">Fig. {number}.</span> {cap}'.rstrip()
         figcap = f'<figcaption>{cap}</figcaption>' if cap else ''
+        size = (f' width="{picture["width"]}" height="{picture["height"]}"'
+                if picture and picture.get('width') and picture.get('height') else '')
         img = (f'<img class="embed-img" src="{html.escape(href, quote=True)}" '
-               f'alt="{cap_attr}" loading="lazy">')
+               f'alt="{cap_attr}"{size} loading="lazy">')
         if link_href:
-            img = f'<a href="{html.escape(link_href, quote=True)}">{img}</a>'
+            packed = html.escape(json.dumps(popup, ensure_ascii=False, separators=(',', ':')), quote=True)
+            opens = f' data-popup="{packed}"' if popup else ''
+            img = f'<a href="{html.escape(link_href, quote=True)}"{opens}>{img}</a>'
         return f'<figure class="embed">{img}{figcap}</figure>'
 
     # - place page -
@@ -24620,8 +24803,9 @@ class _SiteBuilder:
 
         def embed(target: str, caption: str) -> str:
             figures[0] += 1
-            out = self._render_embed(target, caption, page_dir, number=figures[0],
-                                     link_href=self._story_figure_href(target, page_dir))
+            link = self._story_figure_href(target, page_dir)
+            out = self._render_embed(target, caption, page_dir, number=figures[0], link_href=link,
+                                     popup=self._story_figure_popup(target, page_dir) if link else None)
             if not out:
                 figures[0] -= 1
             return out
@@ -24632,20 +24816,50 @@ class _SiteBuilder:
             self._footnote_number(sid)
         sources = self._footnote_list(page_dir)
         mentions = {
-            'people': [self._markup(self._person_link(p, page_dir)) for p in view['people']],
+            'people': [self._story_person_row(p, page_dir) for p in view['people']],
             'places': [self._markup(self.render_token(fmt_id_display(lid), page_dir))
                        for lid in view['places']],
             'events': [self._markup(self._event_link(e, page_dir)) for e in view['events']],
         }
+        # Previous and next in the Stories list's own order.
+        order = [s for s, _v in self._sorted_stories()]
+        at = order.index(slug)
+        near = self._story_links([order[i] for i in (at - 1, at + 1) if 0 <= i < len(order)], page_dir)
+        before = near[0] if at > 0 else None
+        after = near[-1] if at + 1 < len(order) else None
+        years = _story_years(view['date'])
         self._write_page(page_dir / f'{slug}.html', 'story.html', {
             'root_prefix': '..', 'nav_current': 'stories',
             'story': {'title': view['title'], 'summary': view['summary'],
-                      'author': view['author'],
-                      'years': _story_years(view['date']),
+                      'author': view['author'], 'years': years,
+                      'minutes': _story_minutes(view['body']),
+                      'has_popup': 'data-popup="' in str(body),
+                      'previous': before, 'next': after,
                       'body': self._markup(body), 'sources': sources,
                       'source_count': len(sources), **mentions}})
         self._footnotes = None
         self._footnote_seq = []
+
+    def _story_person_row(self, pid: str, page_dir: Path) -> dict:
+        """One person in a story's "In this story" rail as the dict
+        `person_row` draws: a small portrait (or the drawn stand-in) and the
+        name linked to their page. A person this site names but gives no page
+        shows the name as the story's own links read it."""
+        row = self._person_row(pid, page_dir)
+        if row is not None:
+            row['line'] = ''
+            return row
+        name = html.unescape(re.sub('<[^>]+>', '', str(self._person_link(pid, page_dir))))
+        return {'href': None, 'name': name, 'years': '', 'line': '', 'face': '', 'drawn': False}
+
+    def _story_figure_popup(self, target: str, page_dir: Path) -> dict | None:
+        """The photo pop-up's item for a picture a story shows (what
+        `_story_figure_href` links to its photo page), or None for one with
+        no photo page of its own."""
+        path = self._resolve_photo_ref(target.strip())
+        if not path:
+            return None
+        return self._photo_popup_item(self._path_group_key(path), page_dir)
 
     def _newspaper_stories(self, page_dir: Path) -> list[dict]:
         """The Stories index's "Short newspaper stories": every newspaper
@@ -24708,8 +24922,7 @@ class _SiteBuilder:
         out = []
         for slug, link in zip(slugs, self._story_links(slugs, page_dir)):
             view = views[slug]
-            words = len(re.findall(r'\w+', re.sub(r'\[\[[^\]]*\]\]', ' x ', view['body'])))
-            minutes = max(1, round(words / _READING_WORDS_A_MINUTE))
+            minutes = _story_minutes(view['body'])
             years = _story_years(view['date'])
             out.append({**link, 'years': years, 'minutes': minutes,
                         'sub': ' · '.join(x for x in (years, f'{minutes} min read') if x),
@@ -24718,35 +24931,38 @@ class _SiteBuilder:
                                    if e in self.event_views]})
         return out
 
+    def _event_row(self, eid: str, page_dir: Path) -> dict:
+        """One event as a record row (`record_row`, U3): its drawn mark (the
+        one its line on a person's timeline shows, `timeline_mark`), else
+        the event charm; its date; its title; its kind and place; how many
+        people it names; and the first story that tells of it (U5)."""
+        view = self.event_views[eid]
+        date, _lo, _hi = self._event_date(view)
+        year = _search_year(date)
+        place = html.unescape(re.sub('<[^>]+>', '', self._event_place_html(view, page_dir)))
+        kind = ' '.join(str(view.kind or '').split())
+        kind_label = kind[:1].upper() + kind[1:]
+        people = len(view.people)
+        mark = timeline_mark(event_kind=kind) if kind else None
+        told = self._stories_mentioning('events', eid)
+        story = self._story_links(told[:1], page_dir)
+        return {
+            'sort': (int(year) if year else 9999, _index_plain(view.title), eid),
+            'href': _rel_href(self.events_dir / _page_filename(eid), page_dir),
+            'title': view.title, 'date': _humanize_edtf(date) if date else '',
+            'kind': kind_label, 'held': place, 'people': '',
+            'count_text': f'{people} {"person" if people == 1 else "people"}' if people else '',
+            'tag': (self._symbol_href(mark, page_dir) if mark
+                    else self._symbol_href('page-event', page_dir)) or '',
+            'mark': bool(mark), 'thumb': '',
+            'story': ({'href': story[0]['href'], 'title': story[0]['title']} if story else None),
+            'year': year or '', 'decade': str(int(year) // 10 * 10) if year else 'undated',
+            'text': f'{view.title} {kind} {place}'}
+
     def _event_rows(self, page_dir: Path) -> list[dict]:
         """Every event the shared reader shows, oldest first, as record rows
-        (`record_row`, U3): its drawn mark (the one its line on a person's
-        timeline shows, `timeline_mark`), else the event charm; its date;
-        its title; its kind and place; how many people it names; and the
-        first story that tells of it (U5)."""
-        rows = []
-        for eid, view in self.event_views.items():
-            date, _lo, _hi = self._event_date(view)
-            year = _search_year(date)
-            place = html.unescape(re.sub('<[^>]+>', '', self._event_place_html(view, page_dir)))
-            kind = ' '.join(str(view.kind or '').split())
-            kind_label = kind[:1].upper() + kind[1:]
-            people = len(view.people)
-            mark = timeline_mark(event_kind=kind) if kind else None
-            told = self._stories_mentioning('events', eid)
-            story = self._story_links(told[:1], page_dir)
-            rows.append({
-                'sort': (int(year) if year else 9999, _index_plain(view.title), eid),
-                'href': _rel_href(self.events_dir / _page_filename(eid), page_dir),
-                'title': view.title, 'date': _humanize_edtf(date) if date else '',
-                'kind': kind_label, 'held': place, 'people': '',
-                'count_text': f'{people} {"person" if people == 1 else "people"}' if people else '',
-                'tag': (self._symbol_href(mark, page_dir) if mark
-                        else self._symbol_href('page-event', page_dir)) or '',
-                'mark': bool(mark), 'thumb': '',
-                'story': ({'href': story[0]['href'], 'title': story[0]['title']} if story else None),
-                'year': year or '', 'decade': str(int(year) // 10 * 10) if year else 'undated',
-                'text': f'{view.title} {kind} {place}'})
+        (`_event_row`)."""
+        rows = [self._event_row(eid, page_dir) for eid in self.event_views]
         rows.sort(key=lambda r: r['sort'])
         for r in rows:
             del r['sort']
