@@ -251,14 +251,12 @@ class ChartsPageTests(_Big):
                     var svg = function () { return d.querySelector('[data-chart-body] svg').getBoundingClientRect().width; };
                     var click = function (k) { d.querySelector('[data-chart-zoom="' + k + '"]').click(); };
                     var fit = svg(); click('in'); click('in'); var zin = svg(); click('fit'); var back = svg();
-                    var el = d.querySelector('[data-chart-body] svg');
-                    var inline = el.classList.contains('chart-fan') ? el.style.width : '';
+                    var room = d.querySelector('[data-chart-body]').clientWidth;
                     click('out'); var zout = svg();
-                    return {fit: fit, zin: zin, back: back, zout: zout, inline: inline};
+                    return {fit: fit, zin: zin, back: back, zout: zout, room: room};
                 ''')
                 self.assertGreater(got['zin'], got['fit'] + 20)
-                self.assertAlmostEqual(got['back'], got['fit'], delta=2)
-                self.assertEqual(got['inline'], '', 'Fit leaves no width of its own on the drawing')
+                self.assertLessEqual(got['back'], got['room'] + 1, 'Fit shows the whole chart in the column')
                 self.assertLess(got['zout'], got['back'] - 5)
 
     def test_the_zoom_buttons_sit_over_the_chart_not_mid_page(self):

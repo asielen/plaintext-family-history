@@ -3,8 +3,8 @@ test_site_strip_captions.py: the photo strip on place and event pages says
 what each photo is, under it, the way the place pages did before the strip
 was shared with the person page (PR #738 head check).
 
-What a relative gets: under each picture on a place or event page, one short
-line with the photo's own caption, cut with an ellipsis when it is long, no
+What a relative gets: under each picture on a place or event page, up to two
+short lines with the photo's own caption, cut with an ellipsis when it is long, no
 wider than the picture, and the row the same height whether a photo has a
 caption or not, so nothing jumps; a photo with no caption shows no line of
 words, and its name for a screen reader is what the photo pop-up calls it
@@ -154,7 +154,8 @@ class StripCaptionTests(unittest.TestCase):
                       var box = a.getBoundingClientRect();
                       return {text: cap.textContent, capW: c.width, capH: c.height, capTop: c.top,
                               picBottom: pic.bottom, picW: pic.width, tileH: box.height,
-                              cut: cap.scrollWidth > cap.clientWidth,
+                              cut: cap.scrollHeight > cap.clientHeight + 1,
+                              lines: Math.round(c.height / parseFloat(getComputedStyle(cap).lineHeight)),
                               shown: getComputedStyle(cap).visibility === 'visible' && c.height > 0};
                     });""", width=width)
                 self.assertEqual(len(got), 2, got)
@@ -165,7 +166,8 @@ class StripCaptionTests(unittest.TestCase):
                     self.assertLessEqual(t['capW'], t['picW'] + 0.5, t)            # no wider than it
                     self.assertGreater(t['capH'], 8, t)
                 long = next(t for t in got if t['text'] == LONG)
-                self.assertTrue(long['cut'], long)       # one line, cut with an ellipsis
+                self.assertTrue(long['cut'], long)       # two lines, cut with an ellipsis
+                self.assertLessEqual(long['lines'], 2, long)
 
 
 if __name__ == '__main__':
