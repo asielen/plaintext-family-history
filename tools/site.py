@@ -16541,17 +16541,20 @@ class _SiteBuilder:
             # His age only on a record of his lifetime: none on one dated
             # after his death, none on one that only looks back on a life (a
             # probate, a proof argument written in 2026), and, with no death
-            # known, none on a copy or a write-up made after the last thing
-            # his records say he did (a family typescript of 1940). A
-            # firsthand record of its own day (his portrait of 1895, his
-            # mother's obituary that names him) still gives his age.
+            # known, after the last thing his records say he did only on a
+            # record marked an original of its own day (his portrait of 1895,
+            # his mother's obituary that names him), never on a copy, a
+            # write-up or a record that does not say (a family typescript of
+            # 1940), and never 100 or more.
             meta = self.source_meta[sid]
+            after_life = bool(life_end and lo and lo > life_end)
             looks_back = (meta['source_type'] in _LOOKS_BACK_SOURCE_TYPES
-                          or (str(meta['source_class'] or '').strip().lower() in ('derivative', 'authored')
-                              and life_end and lo and lo > life_end))
+                          or (after_life and str(meta['source_class'] or '').strip().lower() != 'original'))
             age = ''
             if not looks_back and not (death_hi and lo and lo > death_hi):
                 age = _records_age(birth, date)
+                if after_life and (m := re.search(r'\d+', age)) and int(m.group(0)) >= 100:
+                    age = ''
             ctx = self._source_page_ctx.get(sid) or {}
             says = []
             named = False

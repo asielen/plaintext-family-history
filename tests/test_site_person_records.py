@@ -224,6 +224,17 @@ class AuditFixTests(_Records):
                  ('s-pppppppppd', 'Estate of Thomas Hartley', 'probate', '1885', 'residence', '1880'))
         self.source('s-pppppppppe', 'Studio portrait of Thomas', source_type='photo', date='1895~')
         self.dated('c-pppppppppe', 's-pppppppppe', 'note', None, None, None)
+        self.conn.execute("UPDATE sources SET source_class = 'original' WHERE id = 's-pppppppppe'")
+        # After his last dated record, a record that does not say it is an
+        # original (most in a real archive say nothing) gives no age, and no
+        # record at all says he was 100 or more.
+        unsure = (('s-pppppppppf', 'Fairview directory', 'directory', '1898', None),
+                  ('s-pppppppppg', 'A letter naming him', 'letter', '1945', 'original'))
+        for sid, title, kind, date, klass in unsure:
+            self.source(sid, title, source_type=kind, date=date)
+            self.dated('c' + sid[1:], sid, 'note', None, None, None)
+            if klass:
+                self.conn.execute('UPDATE sources SET source_class = ? WHERE id = ?', (klass, sid))
         for sid, title, kind, date, ctype, when in later:
             self.source(sid, title, **({'source_type': kind} if kind else {}), date=date)
             if kind is None:          # a later copy
@@ -233,7 +244,7 @@ class AuditFixTests(_Records):
         self.build()
         self.assertIn('<small>age about 40</small>', self.row_of(OBIT))
         self.assertIn('<small>age about 55</small>', self.row_of('s-pppppppppe'))
-        for sid, *_ in later:
+        for sid, *_ in later + unsure:
             with self.subTest(sid):
                 row = re.sub(r'<template.*?</template>', '', self.row_of(sid), flags=re.S)
                 self.assertNotRegex(row, r'age (about )?\d')
