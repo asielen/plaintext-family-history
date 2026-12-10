@@ -192,7 +192,7 @@ class PeopleIndexTests(_Indexes):
         self.assertIn(f'persons/{EDITH}.html', page)
         self.assertNotIn(f'persons/{MARGARET}.html', page)
         # The box, sort and results are there for the script, hidden without it.
-        self.assertIn('data-index-tools inert data-reserve', page)
+        self.assertIn('data-index-tools data-reserve data-wake', page)
         self.assertIn('placeholder="Search 3 people by name"', page)
         self.assertIn('<script type="fha/lazy" data-src="data/search-data.js"></script>', page)
         self.assertIn('<script type="fha/lazy" data-src="vendor/fha-index.js"></script>', page)

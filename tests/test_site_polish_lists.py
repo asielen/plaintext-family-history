@@ -55,12 +55,13 @@ class ScriptsWaitTests(lists._Lists):
         self.build()
         for rel in ('people.html', 'people-by-time.html'):
             page = self.text(rel)
-            self.assertRegex(page, r'<div class="fbar"[^>]*inert data-reserve', rel)
+            self.assertRegex(page, r'<div class="fbar"[^>]*data-reserve data-wake', rel)
             self.assertIn('<noscript><style>.fbar[data-reserve] { display: none; }</style></noscript>', page, rel)
 
     def test_the_index_script_starts_at_once_when_the_page_is_already_loaded(self):
         js = (VENDOR / 'fha-index.js').read_text(encoding='utf-8')
-        self.assertRegex(js, r"document\.readyState === 'complete'\) start\(\);\s*else document\.addEventListener\('DOMContentLoaded', start\);")
+        self.assertIn("else if (document.readyState === 'interactive') window.setTimeout(start, 0);", js)
+        self.assertNotIn("readyState === 'complete'", js)
 
     @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
     def test_in_a_browser_the_lists_arrive_and_nothing_moves(self):
@@ -200,9 +201,42 @@ class HomeFamilyLinesTests(home_tests._Home):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
         self.assertRegex(css, r'ul\.pcards\.home-lines\s*\{[^}]*repeat\(auto-fit')
 
-    def test_a_few_names_do_not_stretch_into_huge_cards(self):
-        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
-        self.assertRegex(css, r'ul\.pcards\.home-lines\s*\{[^}]*repeat\(auto-fit, minmax\(min\(var\(--card-min\), 100%\), 18rem\)\)')
+    CARDS = ("Array.from(document.querySelectorAll('ul.home-lines > li')).map(function (li) {"
+             "var r = li.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.width)]; })")
+
+    def cards(self, width, phone=False):
+        from _cdp import Cdp
+        c = Cdp(idx.CHROME, width, 900)
+        try:
+            if phone:
+                c.phone(width)
+            c.open((self.out_dir / 'index.html').as_uri())
+            return c.value(self.CARDS)
+        finally:
+            c.close()
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_cards_keep_a_card_size_with_one_name_and_fill_the_row_with_four(self):
+        self.seed(extra_names=3)
+        self._run()
+        four_wide = self.cards(1440)
+        self.assertEqual(len(four_wide), 4)
+        self.assertEqual({t for t, _w in four_wide}, {four_wide[0][0]}, 'four across at 1440')
+        four_desk = self.cards(1050)
+        self.assertEqual({t for t, _w in four_desk}, {four_desk[0][0]}, 'four across at 1050')
+        phone = self.cards(390, phone=True)
+        self.assertEqual([t for t, _w in phone][:2], [phone[0][0]] * 2, 'two across on a phone')
+        self.assertLess(phone[0][1], 200)
+        self.assertGreater(phone[2][0], phone[0][0])
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_one_name_is_one_card_size_not_a_banner(self):
+        self.seed()
+        self._run()
+        for width, phone in ((1440, False), (390, True)):
+            cards = self.cards(width, phone)
+            self.assertEqual(len(cards), 1)
+            self.assertLessEqual(cards[0][1], 290, width)
 
     def test_a_cropped_portrait_is_centred_on_the_tagged_face(self):
         from PIL import Image
@@ -236,6 +270,60 @@ class HomeFamilyLinesTests(home_tests._Home):
             self._run()
         lines = re.search(r'<ul class="pcards home-lines".*?</ul>', self.home(), re.S).group(0)
         self.assertIn('<img src="media/wide.jpg" alt="" loading="lazy">', lines)
+
+
+class StartUpTests(lists._Lists):
+    """The People list comes alive however the page loads."""
+
+    def chrome_page(self, script, *, width=1050):
+        from _cdp import Cdp
+        self.many()
+        self.build()
+        c = Cdp(idx.CHROME, width, 900)
+        c.send('Page.enable')
+        c.send('Page.addScriptToEvaluateOnNewDocument', source=script)
+        return c
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_printing_before_the_page_has_loaded_still_brings_the_list_to_life(self):
+        # beforeprint at the end of parsing starts the lazy scripts early; the
+        # script then runs while the page is still "interactive".
+        c = self.chrome_page("document.addEventListener('DOMContentLoaded', function () {"
+                             " window.dispatchEvent(new Event('beforeprint')); });")
+        try:
+            c.open((self.out / 'people.html').as_uri())
+            c.wait_for("document.querySelectorAll('.sgroup-toggle').length > 0 && !document.querySelector('.fbar[inert]')",
+                       20, 'the list to come alive')
+        finally:
+            c.close()
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_reaching_for_the_search_box_starts_the_scripts_and_keeps_it_usable(self):
+        # The page never "finishes": the load event waits on a picture that
+        # never comes, as on a slow line, so only the reader's touch can start
+        # the scripts.
+        c = self.chrome_page("window.addEventListener('DOMContentLoaded', function () {"
+                             " var i = new Image(); i.src = 'http://10.255.255.1/never.png'; document.body.appendChild(i); });")
+        try:
+            c.send('Page.navigate', url=(self.out / 'people.html').as_uri())
+            c.wait_for("!!document.querySelector('[data-index-q]')", 20, 'the box')
+            self.assertTrue(c.value("document.querySelector('[data-index-q]').readOnly"))
+            self.assertFalse(c.value("document.querySelector('.fbar').hasAttribute('inert')"))
+            self.assertEqual(c.value("document.querySelectorAll('.sgroup-toggle').length"), 0)
+            c.value("document.querySelector('[data-index-q]').dispatchEvent(new Event('pointerdown', {bubbles: true}))")
+            c.wait_for("!document.querySelector('[data-index-q]').readOnly && document.querySelectorAll('.sgroup-toggle').length > 0",
+                       20, 'the box to come alive after a touch')
+        finally:
+            c.close()
+
+    def test_the_wake_markup_and_loader(self):
+        self.many()
+        self.build()
+        page = self.text('people.html')
+        self.assertRegex(page, r'<div class="fbar"[^>]*data-reserve data-wake')
+        self.assertIn('data-index-q readonly', page)
+        site_js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
+        self.assertIn("querySelectorAll('[data-wake]')", site_js)
 
 
 class AvatarFocusTests(lists._Lists):

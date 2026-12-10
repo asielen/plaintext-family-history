@@ -26,7 +26,7 @@
   {%- if show_search %}
   {%- call parts.filter_bar('Find a person born in this period',
         search={'label': 'Find a person by name', 'placeholder': 'Search these people by name', 'short': 'Search by name'},
-        size=50, reserve=true) %}
+        size=50, reserve=true, wake=true) %}
     {{ parts.dropdown('sort', 'Order', [{'value': 'old', 'label': 'Oldest first'}, {'value': 'new', 'label': 'Youngest first'}, {'value': 'name', 'label': 'By name'}], icon_name='sort') }}
   {%- endcall %}
   <ul class="prows" data-index-list></ul>

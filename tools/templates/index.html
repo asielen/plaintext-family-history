@@ -107,7 +107,7 @@
     {#- A picture card each (T3): the line's oldest portrait, else its
         oldest photo, else a drawing chosen by the name; where the line
         moved, from when, and how many. -#}
-    <ul class="pcards home-lines" data-size="m">
+    <ul class="pcards home-lines" data-size="m" style="--lines: {{ family_lines | length }}">
       {% for line in family_lines %}<li>{{ parts.card(line.href, line.name,
           sub=(line.places | join(' → ')) ~ (' · ' if line.places and line.first else '') ~ (('from ' ~ line.first) if line.first else ''),
           picture=none if line.focus else line.picture,

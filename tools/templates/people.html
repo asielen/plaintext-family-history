@@ -31,7 +31,7 @@
         search={'label': 'Find a person by name',
                 'placeholder': 'Search ' ~ ('{:,}'.format(count)) ~ (' person' if count == 1 else ' people') ~ ' by name',
                 'short': 'Search by name'},
-        count=count_text, display='open', reserve=true) %}
+        count=count_text, display='open', reserve=true, wake=true) %}
     <span class="people-sort" data-people-sort hidden>
       {{ parts.dropdown('sort', 'Order', [{'value': 'best', 'label': 'Best match'}, {'value': 'born', 'label': 'Year of birth'}], icon_name='sort') }}
     </span>
