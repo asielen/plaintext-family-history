@@ -1,60 +1,56 @@
 {% extends "base.html" %}
-{% import "_index.html" as idx %}
+{% import "_parts.html" as parts %}
+{% from "_figures.html" import drawn_map %}
 {% block title %}Places - {{ site_title }}{% endblock %}
 {% block content %}
-{#- The Places index (TOOLING 12, "Indexes"): every place with a page, as a
-    tree from country down to address, each with the people and records its
-    pages list. The tree opens and closes with no script; vendor/fha-index.js
-    adds the box and the sort. -#}
-<article class="index-page" data-index="places">
+{#- The Places list (TOOLING 12, "Indexes"; plan W1): a drawn map of the
+    places across the top, the List / Map switch to the family map and the
+    graves button, then one list of every place with a page, grouped by
+    country and state, each a row with its picture, what it is, where, the
+    family's years there and its counts. The whole list is in the page, so
+    it reads with no script; vendor/fha-index.js runs the filter bar (search,
+    kind pills, sort, pages) over the rows' own data- attributes. -#}
+<article class="index-page places-index" data-index="places" data-grouped data-noun-one="place" data-noun="places"
+         data-empty-text="No place matches. Try fewer letters, or another kind.">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Places</h1>
-  <p class="index-lede">Every place on this site, from country down to street, with how many people and records are tied to each.{% if has_map %} The <a href="map.html">map</a> shows the ones with a known position, and lists the rest under it.{% endif %}</p>
-  <div class="index-tools" data-index-tools hidden>
-    {{ idx.search_box('Find a place', 'Search the places by name') }}
-    {{ idx.sort_links([{'value': 'name', 'label': 'A to Z'}, {'value': 'people', 'label': 'Most people'}]) }}
+  <p class="index-lede">Every place on this site, from country down to street, with how many people and records are tied to each.</p>
+  {%- if has_map or has_graves %}
+  <div class="view-row">
+    {%- if has_map %}
+    {{ parts.view_switch('Places as a list or on the family map', [
+         {'value': 'list', 'href': 'places.html', 'label': 'List', 'icon': 'list'},
+         {'value': 'map', 'href': 'map.html', 'label': 'Map', 'icon': 'map-view'}], 'list') }}
+    {%- endif %}
+    {%- if has_graves %}<a class="ctl ctl-link" href="graves.html">{{ parts.kind_icon('grave') }}Graves to visit</a>{% endif %}
   </div>
-  {{ idx.count_line(count_text) }}
-  {% if tree %}
-  <ul class="place-tree" data-place-tree>
-    {%- for node in tree recursive %}
-    <li data-name="{{ node.name }}" data-people="{{ node.people }}"{% if node.href %} data-page{% endif %}>
-      {%- set label -%}
-        {% if node.href %}<a href="{{ node.href }}">{{ node.name }}</a>{% else %}<span class="place-heading">{{ node.name }}</span>{% endif %}
-        {%- if node.people or node.sources %} <span class="ct">
-          {%- if node.people %}{{ '{:,}'.format(node.people) }} {{ 'person' if node.people == 1 else 'people' }}{% endif %}
-          {%- if node.people and node.sources %}, {% endif %}
-          {%- if node.sources %}{{ '{:,}'.format(node.sources) }} {{ 'record' if node.sources == 1 else 'records' }}{% endif %}</span>{% endif %}
-      {%- endset %}
-      {%- if node.children %}
-      <details{% if loop.depth == 1 %} open{% endif %}><summary>{{ label }}</summary>
-        <ul>{{ loop(node.children) }}</ul>
-      </details>
-      {%- else %}{{ label }}{% endif %}
-    </li>
+  {%- endif %}
+  {%- if map %}{{ drawn_map(map, 'Where the places are: each pin opens its page', 'person', 'people') }}{% endif %}
+  {% if groups %}
+  {%- set pills = {'key': 'kind', 'label': 'What kind of place', 'options': kinds, 'all_count': total, 'keep': 6} if kinds else none %}
+  {% call parts.filter_bar('Find and sort the places',
+                           search={'label': 'Find a place by name', 'placeholder': 'Find a place by name', 'short': 'Find a place'},
+                           pills=pills, sizes=[50, 100, 200], size=100, count=count_text) %}
+    {{ parts.dropdown('sort', 'Sort the places', [
+         {'value': 'name', 'label': 'A to Z', 'by': 'name'},
+         {'value': 'people', 'label': 'Most people', 'by': 'people', 'desc': true},
+         {'value': 'records', 'label': 'Most records', 'by': 'records', 'desc': true},
+         {'value': 'year', 'label': 'Family there earliest', 'by': 'year'}], icon_name='sort') }}
+  {% endcall %}
+  <ul class="prows place-rows" data-index-list>
+    {%- for g in groups %}
+    {{ parts.list_group(g.label, g.rows | length) }}
+    {%- for r in g.rows %}
+    {%- set attrs = {'data-f-kind': r.kind, 'data-group': r.group, 'data-group-order': r.group_order,
+                     'data-s-name': r.rank, 'data-s-people': r.people, 'data-s-records': r.records,
+                     'data-text': r.text} %}
+    {%- if r.first is not none %}{% set _ = attrs.update({'data-s-year': r.first}) %}{% endif %}
+    {{ parts.person_row(r, attrs) }}
+    {%- endfor %}
     {%- endfor %}
   </ul>
+  {{ parts.pager() }}
   {% else %}
   <p class="empty">No places are published yet.</p>
-  {% endif %}
-  {#- The same places under what each one is (its `kind:`), in the order
-      of the list of place kinds, then those with no kind. Only when some
-      place has a kind. -#}
-  {% if kind_groups %}
-  <section class="place-kinds" id="by-kind">
-    <h2>Places by kind</h2>
-    {%- for g in kind_groups %}
-    <h3>{{ g.heading }} <span class="index-group-count">{{ g.places|length }}</span></h3>
-    <ul class="place-kind-list">
-      {%- for p in g.places %}
-      <li><a href="{{ p.href }}">{{ p.name }}</a>{% if p.where %} <span class="where">{{ p.where }}</span>{% endif %}
-        {%- if p.people or p.sources %} <span class="ct">
-          {%- if p.people %}{{ '{:,}'.format(p.people) }} {{ 'person' if p.people == 1 else 'people' }}{% endif %}
-          {%- if p.people and p.sources %}, {% endif %}
-          {%- if p.sources %}{{ '{:,}'.format(p.sources) }} {{ 'record' if p.sources == 1 else 'records' }}{% endif %}</span>{% endif %}</li>
-      {%- endfor %}
-    </ul>
-    {%- endfor %}
-  </section>
   {% endif %}
 </article>
 <script src="vendor/fha-index.js"></script>

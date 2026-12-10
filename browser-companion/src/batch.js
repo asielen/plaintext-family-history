@@ -350,19 +350,85 @@
 
     // ── the tab ──────────────────────────────────────────────────────────────
 
-    function waitForComplete(tabId, timeoutMs) {
-      return new Promise((resolve, reject) => {
-        const done = (fn, arg) => {
-          clearTimeout(timer);
+    // Watches the tab for "finished loading" for the whole of one page's load,
+    // across its check-ins, so a finish that comes between two of them is
+    // never lost. wait(ms) is true if the page finished, false if ms ran out.
+    function watchLoad(tabId) {
+      let finished = false;
+      let wake = null;
+      const onUpd = (id, info) => {
+        if (id === tabId && info && info.status === 'complete') {
+          finished = true;
+          if (wake) wake();
+        }
+      };
+      chrome.tabs.onUpdated.addListener(onUpd);
+      return {
+        wait(ms) {
+          if (finished) return Promise.resolve(true);
+          return new Promise((resolve) => {
+            const timer = setTimeout(() => {
+              wake = null;
+              resolve(finished);
+            }, ms);
+            wake = () => {
+              clearTimeout(timer);
+              wake = null;
+              resolve(true);
+            };
+          });
+        },
+        again() {
+          finished = false;
+        },
+        stop() {
           chrome.tabs.onUpdated.removeListener(onUpd);
-          fn(arg);
-        };
-        const onUpd = (id, info) => {
-          if (id === tabId && info && info.status === 'complete') done(resolve);
-        };
-        const timer = setTimeout(() => done(reject, new Stop('the page did not finish loading')), timeoutMs);
-        chrome.tabs.onUpdated.addListener(onUpd);
-      });
+        },
+      };
+    }
+
+    // A page the batch must never wait through or reload: a security check,
+    // a busy or error page, a sign-in wall, another site. The checks that
+    // follow every load say which, and stop the batch at once.
+    function stopPage(siteName, tab) {
+      if (CHECK_RE.test(tab.title || '') || BUSY_RE.test(tab.title || '')) return true;
+      if (!SITE_UI[siteName].hostRe.test(tab.url || '')) return true;
+      try {
+        return SIGNIN_RE.test(new URL(tab.url).pathname);
+      } catch (e) {
+        return false;
+      }
+    }
+
+    // Wait for the tab to finish loading, checking in a second and a third
+    // time before a slow connection costs the owner the batch (see
+    // PACING.loadTimeoutMs). A check-in that finds the tab complete (the event
+    // was missed) carries on; one that finds a block page stops waiting so
+    // the usual checks stop the batch; the third loads the page once more.
+    // Throws Stop with slowPage set only when all three have failed.
+    async function awaitLoad(siteName, tabId, navigate) {
+      const watch = watchLoad(tabId);
+      try {
+        await navigate();
+        for (const step of CB().loadSteps()) {
+          if (step.say) say(siteName, step.say, 'warn');
+          if (step.reload) {
+            watch.again();
+            // Sent to the queued address again, never tabs.reload: a page that
+            // has not started to arrive leaves the tab holding the PREVIOUS
+            // record, and reload would fetch that one instead.
+            await navigate();
+          }
+          if (await watch.wait(step.waitMs)) return;
+          halted();
+          const tab = await hooks.getTab(tabId);
+          if (!tab) throw new Stop('the batch’s tab was closed');
+          if (tab.status === 'complete' || stopPage(siteName, tab)) return;
+        }
+      } finally {
+        watch.stop();
+      }
+      throw Object.assign(new Stop('the page did not finish loading'), { slowPage: true });
     }
 
     // Send the batch's tab to `url` as a person would, let it settle, and
@@ -371,12 +437,10 @@
       const name = CB().SITES[siteName].name;
       const tabId = active.tabId;
       if (hooks.state.tabId !== tabId) throw new Stop('the panel was moved to another tab');
-      const loaded = waitForComplete(tabId, CB().PACING.loadTimeoutMs);
-      await new Promise((resolve, reject) => chrome.tabs.update(tabId, { url }, () =>
+      await awaitLoad(siteName, tabId, () => new Promise((resolve, reject) => chrome.tabs.update(tabId, { url }, () =>
         (chrome.runtime.lastError
           ? reject(new Stop('the batch’s tab could not be moved on (' + chrome.runtime.lastError.message + ')'))
-          : resolve())));
-      await loaded;
+          : resolve()))));
       await nap(CB().between(CB().PACING.settleMs));
       const tab = await hooks.getTab(tabId);
       if (!tab) throw new Stop('the batch’s tab was closed');
@@ -783,6 +847,7 @@
         await apply(siteName, L, [['clearGap'], ['log', 'finished: ' + countsLine(L)]], true);
         const c = CB().counts(L);
         say(siteName, 'Finished. ' + countsLine(L) +
+          (active.slowSkipped ? ' ' + CB().slowSkipsLine(active.slowSkipped) : '') +
           (c.failed ? ' The set-aside ones, with the reasons, are in ' + lib.ledgerFile + ' in the download folder.' : ''),
           c.failed ? 'warn' : 'ok');
       } catch (e) {
@@ -810,7 +875,8 @@
           say(siteName, 'Stopped: ' + e.message + '. ' + (slow
             ? 'Press Start to carry on; it waits until about ' + fmtWhen((L.pacing || {}).resumeAt) + ' before its next request. '
             : e.kind === 'halt' ? ''
-              : 'Look at the tab (signed in? a security check?), then press Start to carry on. ') + countsLine(L), 'error');
+              : 'Look at the tab (signed in? a security check?), then press Start to carry on. ') + countsLine(L) +
+            (active && active.slowSkipped ? ' ' + CB().slowSkipsLine(active.slowSkipped) : ''), 'error');
         }
       } finally {
         if (leaseTimer) clearInterval(leaseTimer);
@@ -856,6 +922,17 @@
         // Counted as the site's trouble with this record, as a 5xx is: set
         // aside after MAX_TROUBLE_TRIES Starts, with the same words (third
         // audit M2). The run still stops (and takes its break on a 503).
+        // A page that never loaded in three check-ins (a slow connection) is
+        // skipped and the batch goes on - the owner is told which ones to
+        // redo - unless MAX_FAILS_IN_A_ROW in a row never loaded: then the
+        // connection is gone or the site is holding us off, and the batch
+        // stops rather than hammer on (countFail, as for any record that
+        // cannot be saved).
+        if (e instanceof Stop && e.slowPage) {
+          (active.slowSkipped = active.slowSkipped || []).push(item.title || lib.name + ' ' + item.key);
+          await setAside(siteName, L, item, CB().slowPageWords());
+          return finishRecord(siteName, L);
+        }
         if (e instanceof Stop && e.atRecord) {
           const [stops] = await apply(siteName, L, [['markRefused', item.key]], false);
           if (stops >= CB().MAX_TROUBLE_TRIES) {
@@ -864,7 +941,18 @@
         }
         throw e;
       }
-      const page = await hooks.readPage();
+      let page = await hooks.readPage();
+      // A page that finished loading but has not shown its record yet (a
+      // slow script on a slow line) is read again, twice, before it is
+      // judged; the site is asked nothing more, only the open tab is read.
+      const showsRecord = (pg) => pg.ok && (item.mediaId ? SITE_UI[siteName].mediaPrefillFlag : SITE_UI[siteName].prefillFlag) &&
+        pg.prefill[item.mediaId ? SITE_UI[siteName].mediaPrefillFlag : SITE_UI[siteName].prefillFlag];
+      for (let again = 1; again <= 2 && !page.slowDown && !showsRecord(page); again++) {
+        say(siteName, 'This page is slow to show its record. Waiting a little longer (' + (again + 1) + ' of 3).', 'warn');
+        await nap(CB().PACING.readRetryMs);
+        halted();
+        page = await hooks.readPage();
+      }
       // A "slow down" met while the page was read (its FamilySearch image
       // check, its clippings): the break comes before any more requests.
       if (page.slowDown) {
