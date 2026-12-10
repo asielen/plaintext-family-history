@@ -83,7 +83,7 @@ class FamilyGroupTests(_Base):
         self.assertIn('Chastina Reed', page)
         # Calvin's row names his wife and links their own family page.
         self.assertIn('Calvin Hartley', page)
-        self.assertIn('href="p-cccccccccc_p-jjjjjjjjjj.html">With Harriet Webb', page)
+        self.assertRegex(page, r'<a class="fgs-down" href="p-cccccccccc_p-jjjjjjjjjj.html"><svg[^>]*>.*?</svg>With Harriet Webb')
         self.assertIn('Last updated 4 March 2026.', page)
 
     def test_married_shows_the_rings_the_person_pages_show(self):
@@ -103,8 +103,50 @@ class FamilyGroupTests(_Base):
         self._couple()
         self._run(linked=False)
         page = self._read(PAGE)
-        self.assertIn('href="../charts.html#start=p-aaaaaaaaaa&amp;type=descendants"', page)
-        self.assertIn('See this family in a chart', page)
+        self.assertRegex(page, r'<a class="ctl" href="\.\./charts\.html#start=p-aaaaaaaaaa&amp;type=descendants"><svg[^>]*>.*?</svg>Chart</a>')
+        self.assertNotIn('See this family in a chart', page)
+
+    def test_a_button_row_offers_the_chart_and_printing(self):
+        self._couple()
+        self._run(linked=False)
+        page = self._read(PAGE)
+        tools = page.split('<p class="sheet-tools">', 1)[1].split('</p>', 1)[0]
+        # Print needs script: hidden until the page's script shows it.
+        self.assertRegex(tools, r'<span class="sheet-print" hidden><button type="button" class="ctl" data-fha-print><svg[^>]*>.*?</svg>Print this sheet</button>')
+
+    def test_the_couple_is_drawn_with_the_marriage_between_them(self):
+        self._couple()
+        self._run(linked=False)
+        page = self._read(PAGE)
+        sheet = page.split('<div class="fgs"', 1)[1].split('<dl class="summary family-facts">', 1)[0]
+        self.assertEqual(sheet.count('class="fgs-person"'), 2)
+        self.assertLess(sheet.index('Thomas Hartley'), sheet.index('class="fgs-mar"'))
+        self.assertLess(sheet.index('class="fgs-mar"'), sheet.rindex('Margaret Cole'))
+        self.assertIn('<em>m. 1871</em>', sheet)
+        # A round face (the drawn stand-in when there is no portrait).
+        self.assertEqual(sheet.count('<span class="prow-face'), 2)
+
+    def test_the_parents_are_small_boxes_over_the_person_they_belong_to(self):
+        self._couple()
+        self._run(linked=False)
+        page = self._read(PAGE)
+        husband = page.split('aria-label="Husband"', 1)[1].split('</section>', 1)[0]
+        self.assertRegex(husband, r'<span class="fgs-parent"><span class="fgs-word">Father</span><a [^>]*>Caleb Hartley')
+        self.assertRegex(husband, r'<span class="fgs-word">Mother</span><a [^>]*>Chastina Reed')
+        self.assertLess(husband.index('class="fgs-parents"'), husband.index('class="fgs-person"'))
+        wife = page.split('aria-label="Wife"', 1)[1].split('</section>', 1)[0]
+        self.assertIn('<span class="fgs-word">Father</span><span class="note">Not recorded</span>', wife)
+
+    def test_children_have_life_marks_and_a_down_arrow_to_their_own_family(self):
+        self._couple()
+        self._born('p-cccccccccc', '1872-05-01')
+        self._run(linked=False)
+        page = self._read(PAGE)
+        row = page.split('<table class="claims family-children">', 1)[1].split('</tr>', 2)[1]
+        self.assertIn('mark-born.svg', row)
+        self.assertIn('1872', row)
+        self.assertIn('class="fgs-down"', row)
+        self.assertIn('prow-face fgs-kid-face', row)
 
     def test_living_and_restricted_children(self):
         self._couple()
@@ -113,10 +155,13 @@ class FamilyGroupTests(_Base):
         for leak in ('Living Daughter', 'Living Little Boy', 'Hidden Son', '1950', '2018',
                      'p-dddddddddd', 'p-eeeeeeeeee', 'p-ffffffffff'):
             self.assertNotIn(leak, page)
-        # Calvin and the grown daughter's Private row: two children, the
-        # little boy and the by-request son not counted.
+        # Calvin and the grown daughter: two children, the little boy and
+        # the by-request son not counted. The grown daughter is one grey
+        # line under the table, with no row and no name.
         self.assertRegex(page, r'<dt>(?:<svg[^>]*><path[^>]*/></svg>)?Children</dt>\s*<dd>2</dd>')
-        self.assertEqual(page.count('<span class="ftree-private">Private</span></td>'), 1)
+        self.assertIn('<p class="fgs-held">1 more child is not shown, because they may still be living.</p>', page)
+        self.assertEqual(page.count('<tr>'), 2)          # the header row and Calvin's
+        self.assertNotIn('<span class="ftree-private">Private</span></td>', page)
         self._run(linked=True)
         page = self._read(PAGE)
         for name in ('Living Daughter', 'Living Little Boy', 'Hidden Son'):
@@ -262,9 +307,9 @@ class FamilyGroupTests(_Base):
         self._parent('p-aaaaaaaaaa', 'p-cccccccccc')
         self._run(linked=False)
         page = self._read(PAGE)
-        husband = page[page.index('>Husband<'):page.index('>Wife<')]
-        self.assertRegex(husband, r'<dt>Parent</dt><dd><a [^>]*>Lee Hartley')
-        self.assertNotIn('<dt>Father</dt><dd><a', husband)
+        husband = page[page.index('aria-label="Husband"'):page.index('aria-label="Wife"')]
+        self.assertRegex(husband, r'<span class="fgs-word">Parent</span><a [^>]*>Lee Hartley')
+        self.assertNotIn('<span class="fgs-word">Father</span><a', husband)
 
     def test_a_guessed_marriage_gets_no_sheet(self):
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley',
@@ -295,11 +340,10 @@ class FamilyGroupTests(_Base):
         self._run(linked=False)
         # Caleb and Chastina are his parents but no marriage is recorded:
         # no family page for them, and no link up.
-        self.assertNotIn("Parents' family", self._read(PAGE))
+        self.assertNotIn('class="ib fgs-up"', self._read(PAGE))
         self._spouses('p-gggggggggg', 'p-hhhhhhhhhh', '1838-01-01')
         self._run(linked=False)
-        self.assertIn('href="p-gggggggggg_p-hhhhhhhhhh.html">Parents&#39; family',
-                      self._read(PAGE).replace("Parents' family", 'Parents&#39; family'))
+        self.assertRegex(self._read(PAGE), r"<a class=\"ib fgs-up\" href=\"p-gggggggggg_p-hhhhhhhhhh.html\" aria-label=\"Their parents' family: Thomas Hartley\"")
 
 
 if __name__ == '__main__':

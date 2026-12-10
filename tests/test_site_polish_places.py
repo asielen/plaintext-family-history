@@ -85,6 +85,63 @@ class MenuAndNotFoundTests(SharedBuild):
             self.assertIn('href="/family/people.html"', page)
 
 
+CHROME = next((c for c in (shutil.which('chrome'), shutil.which('google-chrome'), shutil.which('chromium'),
+                           r'C:\Program Files\Google\Chrome\Application\chrome.exe')
+               if c and Path(c).is_file()), None)
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
+class NotFoundOnAFolderHost(SharedBuild):
+    """A site kept in a folder of its host (`user.github.io/family/`), with no
+    `site: base_path:` set, still gets a styled 404 with working menu links."""
+
+    def test_the_404_finds_its_own_folder(self):
+        import http.server
+        import threading
+        from _cdp import Cdp
+        tmp = Path(tempfile.mkdtemp(prefix='fha-404-'))
+        try:
+            shutil.copytree(self.out, tmp / 'family')
+            page404 = (tmp / 'family' / '404.html').read_bytes()
+
+            class Host(http.server.SimpleHTTPRequestHandler):
+                def __init__(self, *a, **k):
+                    super().__init__(*a, directory=str(tmp), **k)
+
+                def send_error(self, code, message=None, explain=None):
+                    if code == 404:
+                        self.send_response(404)
+                        self.send_header('Content-Type', 'text/html; charset=utf-8')
+                        self.send_header('Content-Length', str(len(page404)))
+                        self.end_headers()
+                        self.wfile.write(page404)
+                    else:
+                        super().send_error(code, message, explain)
+
+                def log_message(self, *a):
+                    pass
+            server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Host)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            cdp = Cdp(CHROME, 1050, 800)
+            try:
+                cdp.send('Page.enable')
+                cdp.send('Page.navigate', url=f'http://127.0.0.1:{server.server_port}/family/nope/deeper.html')
+                cdp.wait_for("document.readyState === 'complete'", 20, 'the 404 to load')
+                cdp.wait_for("document.querySelector('.site-nav a').getAttribute('href').indexOf('/family/') === 0",
+                             10, 'the links to find the folder')
+                self.assertEqual(cdp.value("document.querySelector('.site-nav a[href$=\"people.html\"]')"
+                                           ".getAttribute('href')"), '/family/people.html')
+                self.assertIn('/family/assets/styles.css',
+                              cdp.value("document.querySelector('link[rel=stylesheet]').href"))
+                cdp.wait_for("getComputedStyle(document.querySelector('.site-nav')).display === 'flex'",
+                             10, 'the stylesheet to apply')
+            finally:
+                cdp.close()
+                server.shutdown()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class PlacePageTests(SharedBuild):
     def setUp(self):
         self.page = _read(self.out, f'places/{FAIRVIEW}.html')

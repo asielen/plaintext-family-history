@@ -1,6 +1,6 @@
 # Skill-authoring standard
 
-**This is the shared contract every `SKILL.md` in this folder conforms to.** It exists so twenty-one skills written by different sessions and models don't drift in shape, in how they gate `accepted`, in how they record their work, or in voice. When you write a new skill, copy [`today/SKILL.md`](today/SKILL.md) (the reference skill) and follow the rules below. Design lives in [`TOOLING_INTERFACE.md`](https://github.com/asielen/plaintext-family-history/blob/master/TOOLING_INTERFACE.md), the build order in [`TOOLING.md`](https://github.com/asielen/plaintext-family-history/blob/master/TOOLING.md) §15, and the operating rules in [`AGENTS.md`](../../AGENTS.md).
+**This is the shared contract every `SKILL.md` in this folder conforms to.** It exists so twenty-two skills written by different sessions and models don't drift in shape, in how they gate `accepted`, in how they record their work, or in voice. When you write a new skill, copy [`today/SKILL.md`](today/SKILL.md) (the reference skill) and follow the rules below. Design lives in [`TOOLING_INTERFACE.md`](https://github.com/asielen/plaintext-family-history/blob/master/TOOLING_INTERFACE.md), the build order in [`TOOLING.md`](https://github.com/asielen/plaintext-family-history/blob/master/TOOLING.md) §15, and the operating rules in [`AGENTS.md`](../../AGENTS.md).
 
 ---
 
@@ -68,7 +68,7 @@ Messy input is the normal condition of this work (AGENTS.md §"Who you serve"). 
 
 If a skill needs a capability **no `fha` tool provides**, it must **halt and surface that as core tool work (a TOOLING.md change)** instead of hand-rolling it in prose. A skill does not shell `exiftool`, does not edit `places.yaml` coordinates directly, does not compute Ahnentafel numbers, and does not write the SQLite index. Those are tool jobs. When you hit a missing capability while authoring a skill, stop and report it as a spec-discovery; do not paper over it with logic a skill should not hold. A skill that is blocked this way records the wanted verb in a `GAP.md` in its own folder (`transcribe-source/GAP.md` is the current example).
 
-One narrow exception exists: the **owner** may explicitly decide that a skill enacts a missing verb by a documented interim hand-edit, recorded in the skill's `GAP.md` and in TOOLING_INTERFACE.md, never silently. No current skill uses one. Blocking is the default; an interim enactment is an owner decision, not an authoring choice. When the verb exists, the skill calls it and the closed `GAP.md` is deleted.
+One narrow exception exists: the **owner** may explicitly decide that a skill enacts a missing verb by a documented interim hand-edit, recorded in the skill's `GAP.md` and in TOOLING_INTERFACE.md, never silently. `suggest-tags` is the one that does today (its `GAP.md` names the wanted `fha person tag` verb). Blocking is the default; an interim enactment is an owner decision, not an authoring choice. When the verb exists, the skill calls it and the closed `GAP.md` is deleted.
 
 ## 7. Write it down before handing back
 

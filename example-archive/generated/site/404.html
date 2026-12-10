@@ -37,7 +37,40 @@
 <article class="not-found">
   <h1>Page not found</h1>
   <p class="index-lede">That page is not on this site: try the menu above, or search for a name, a place or a record.</p>
-</article>
+</article><script>
+(function () {
+  if (location.protocol === 'file:') return;
+  var parts = location.pathname.split('/').filter(Boolean);
+  var tries = [];
+  for (var i = 0; i <= parts.length; i++) tries.push('/' + parts.slice(0, i).join('/') + (i ? '/' : ''));
+  function fix(root) {
+    if (root === '/') return;
+    var keep = ['href', 'src', 'action', 'data-root'];
+    document.querySelectorAll('a, link, script, form, img').forEach(function (n) {
+      keep.forEach(function (a) {
+        var v = n.getAttribute(a);
+        if (v === '/.') n.setAttribute(a, root.replace(/[/]$/, ''));
+        else if (v && v.indexOf('/./') === 0) n.setAttribute(a, root + v.slice(3));
+      });
+    });
+    document.querySelectorAll('script[src]').forEach(function (n) {
+      var c = document.createElement('script');
+      c.src = n.getAttribute('src');
+      n.parentNode.replaceChild(c, n);
+    });
+  }
+  (function next(i) {
+    if (i >= tries.length) return;
+    fetch(tries[i] + 'assets/styles.css', {method: 'HEAD'}).then(function (r) {
+      var type = r.headers.get('content-type') || '';
+      if (r.ok && type.indexOf('css') >= 0) {
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { fix(tries[i]); });
+        else fix(tries[i]);
+      } else next(i + 1);
+    }).catch(function () { next(i + 1); });
+  })(0);
+})();
+</script>
 
 <div class="print-foot">
   <p class="print-only">Printed from The Hartley Family Archive.</p>

@@ -587,6 +587,26 @@
 
   var NAMES_ALWAYS = 3;    // the busiest pins are always named, if need be over a smaller pin
   var NAME_STEPS = [1.2, 2.4];   // how far out, in lines of type, a name may stand from its pin
+  var NAME_STEPS_FAR = [3.6, 5, 7, 10];   // further out, for a pin that must be named
+
+  /* Does the segment (a-b) cross or touch the box [x0, y0, x1, y1]? */
+  function segHitsBox(a, b, box) {
+    var x0 = box[0], y0 = box[1], x1 = box[2], y1 = box[3];
+    if (Math.max(a[0], b[0]) < x0 || Math.min(a[0], b[0]) > x1 ||
+        Math.max(a[1], b[1]) < y0 || Math.min(a[1], b[1]) > y1) return false;
+    function side(px, py) {
+      return (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]);
+    }
+    var s1 = side(x0, y0), s2 = side(x1, y0), s3 = side(x1, y1), s4 = side(x0, y1);
+    return !((s1 > 0 && s2 > 0 && s3 > 0 && s4 > 0) || (s1 < 0 && s2 < 0 && s3 < 0 && s4 < 0));
+  }
+
+  /* Do the segments (a-b) and (c-d) cross? */
+  function segsCross(a, b, c, d) {
+    function turn(p, q, r) { return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]); }
+    var d1 = turn(a, b, c), d2 = turn(a, b, d), d3 = turn(c, d, a), d4 = turn(c, d, b);
+    return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+  }
 
   /* Where the names of a map's pins go: the drawn maps' rule (`_drawn_map`
    * in site.py), so a crowded family map names its places the way a small
@@ -602,14 +622,26 @@
    * anchor, leader: {x1, y1, x2, y2} or null}, `y` the text's baseline. */
   function placeNames(items, view, font, fixed) {
     var boxes = (fixed || []).slice();
+    var leaders = [];   // the leader lines already placed, [[x1, y1], [x2, y2]]
     function overlaps(b, o) { return b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]; }
     function pinBox(o) { return [o.x - o.r - 1, o.y - o.r - 1, o.x + o.r + 1, o.y + o.r + 1]; }
     function free(b, q, over) {
       if (b[0] < 2 || b[2] > view.w - 2 || b[1] < 2 || b[3] > view.h - 2) return false;
       if (boxes.some(function (o) { return overlaps(b, o); })) return false;
       return !items.some(function (o) {
-        return o !== q && !(over && o.n < q.n) && overlaps(b, pinBox(o));
+        return o !== q && over !== 'all' && !(over && o.n < q.n) && overlaps(b, pinBox(o));
       });
+    }
+    /* A leader line may not run through another name, another leader or
+       another pin, and no name may sit on a leader already drawn: a name
+       must be matched to its pin without guessing. */
+    function leaderOk(a, b, q, box, over) {
+      if (boxes.some(function (o) { return segHitsBox(a, b, o); })) return false;
+      if (leaders.some(function (l) { return segsCross(a, b, l[0], l[1]); })) return false;
+      if (items.some(function (o) {
+        return o !== q && over !== 'all' && !(over && o.n < q.n) && segHitsBox(a, b, pinBox(o));
+      })) return false;
+      return true;
     }
     function spot(q, tw, d, way) {
       var x = q.x, y = q.y, up = font * 0.85, down = font * 0.25, k = d * 0.7, ty, x0;
@@ -642,20 +674,29 @@
       NAME_STEPS.forEach(function (step) {
         sides.concat(corners).forEach(function (w) { tries.push([gap + font * step, w, false]); });
       });
-      if (q.always || rank < NAMES_ALWAYS) {
-        tries = tries.concat(tries.map(function (t) { return [t[0], t[1], true]; }));
+      var must = q.always || rank < NAMES_ALWAYS;
+      if (must) {
+        NAME_STEPS_FAR.forEach(function (step) {
+          sides.concat(corners).forEach(function (w) { tries.push([gap + font * step, w, false]); });
+        });
+        tries = tries.concat(tries.map(function (t) { return [t[0], t[1], true]; }),
+                             tries.map(function (t) { return [t[0], t[1], 'all']; }));
       }
       for (var i = 0; i < tries.length; i++) {
         var t = tries[i], at = spot(q, q.w, t[0], t[1]);
         if (!free(at.box, q, t[2])) continue;
-        boxes.push(at.box);
         var leader = null;
         if (t[0] > gap) {
           var dist = Math.hypot(at.end[0] - q.x, at.end[1] - q.y) || 1;
           leader = {x1: q.x + (at.end[0] - q.x) * (q.r + 1) / dist,
                     y1: q.y + (at.end[1] - q.y) * (q.r + 1) / dist,
                     x2: at.end[0], y2: at.end[1]};
+          if (!leaderOk([leader.x1, leader.y1], [leader.x2, leader.y2], q, at.box, t[2])) continue;
         }
+        // A name never stands on a leader line already drawn.
+        if (leaders.some(function (l) { return segHitsBox(l[0], l[1], at.box); })) continue;
+        boxes.push(at.box);
+        if (leader) leaders.push([[leader.x1, leader.y1], [leader.x2, leader.y2]]);
         return {x: at.x, y: at.y, anchor: at.anchor, leader: leader};
       }
       return null;
@@ -943,7 +984,13 @@
                     n: size(d), w: len + 3, always: !!stops[d.id], tall: tall});
         if (stops[d.id]) {   // the stop's number stands above the pin
           var up = (pinRadius(size(d)) + 4) * m.a;
-          fixed.push([m.e - tall, m.f - up - tall, m.e + tall, m.f - up]);
+          // Measured as drawn: "7, 13" is wider than "7".
+          var wide = tall;
+          numbers.selectAll('g').each(function (n) {
+            var t = n && n.id === d.id && this.querySelector('text');
+            if (t && t.getComputedTextLength) wide = Math.max(wide, t.getComputedTextLength() * m.a / 2 + 2);
+          });
+          fixed.push([m.e - wide, m.f - up - tall, m.e + wide, m.f - up]);
         }
       });
       // Followed stops first, then the biggest places, so a small place's
