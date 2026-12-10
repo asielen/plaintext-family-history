@@ -162,11 +162,13 @@ class PrintSiteTests(unittest.TestCase):
 
     def test_person_page_offers_a_print_button_that_never_reaches_paper(self):
         # #707: a relative who doesn't know the browser's Print menu gets a
-        # button, shown only once the script that makes it work has run, and
-        # the button itself stays off the handout.
+        # button, and the button itself stays off the handout. It is in the
+        # page from the first paint, so nothing jumps when the script runs
+        # (audit M2); without script <noscript> leaves it out.
         for page in self._person_pages():
             html = page.read_text(encoding='utf-8')
-            self.assertRegex(html, r'<p class="print-page" hidden><button type="button" class="print-button" '
+            self.assertIn('<noscript><style>.print-page { display: none; }</style></noscript>', html)
+            self.assertRegex(html, r'<p class="print-page"><button type="button" class="print-button" '
                                    r'data-fha-print><span class="print-button-label"><svg class="icon icon-print"[^>]*>.*?</svg>'
                                    r'Print this page</span></button></p>')
         self.assertIn('.print-page', _hidden_selectors(_print_block(STYLES.read_text(encoding='utf-8'))))

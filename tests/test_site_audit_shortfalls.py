@@ -590,9 +590,12 @@ class OneLinePerEventPageTests(base._Base):
             self.line(cid, 's-aaaaaaaaaa', 'death', '1918-10-12', [dead, base.THOMAS],
                       'died of influenza', 'Fairview', roles={dead: 'deceased', base.THOMAS: 'informant'})
         lines = [x for x in self.timeline() if 'influenza' in x]
-        # One line per death, each pointing at its own claim on the record.
+        # One line per death, each citing the record; on a person page a
+        # number opens the record's row under Records (DESIGN "Source
+        # citations"), so both lines carry the same number.
         self.assertEqual(len(lines), 2)
-        self.assertEqual(len({re.search(r'#(r-[0-9a-f]+)', x).group(1) for x in lines}), 2)
+        self.assertEqual([self.numbers(x) for x in lines], [['1'], ['1']])
+        self.assertTrue(all('href="#fn-1"' in x for x in lines))
 
     def test_records_that_tell_it_differently_stay_two_lines(self):
         self.source('s-aaaaaaaaaa', 'Death certificate', date='1918')

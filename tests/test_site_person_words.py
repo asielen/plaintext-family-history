@@ -200,7 +200,7 @@ class PersonPageWordsTests(_Base):
         self.assertNotIn('brick-wall', page)
         self.assertNotIn('priority', pills)
         self.assertFalse((self.out_dir / 'tags' / 'brick-wall.html').exists())
-        self.assertIn('+1<span class="visually-hidden"> more tags</span>', pills)
+        self.assertIn('+1 more<span class="visually-hidden"> tags</span>', pills)
         messages = result['messages']
         self.assertTrue(any('brick-wall' in m and 'research status' in m for m in messages),
                         messages)

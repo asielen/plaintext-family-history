@@ -48,7 +48,7 @@
     {#- A lone story is the wide card (the picture at the left), so it does
         not leave two thirds of the row empty. -#}
     <ul class="pcards{% if stories | length == 1 %} is-wide{% endif %} story-pcards" data-size="l">
-      {% for s in stories %}<li>{{ parts.card(s.href, s.title, s.sub, picture=s.picture.src, drawn=s.picture.drawn,
+      {% for s in stories %}<li>{{ parts.card(s.href, s.title, s.sub, picture=s.picture.src, drawn=s.picture.drawn, focus=s.picture.focus,
             fit='whole' if s.picture.drawn else 'cover', text=s.summary,
             lines=(['Tells of: ' ~ (s.events | join(', '))] if s.events else none)) }}</li>
       {% endfor %}
