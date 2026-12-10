@@ -879,7 +879,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "382222352429ba407e7f3dc194bc34e68e448148784b72eed7bc81b92bb3331b",
+      "sha256": "c62f639c1b6618f4a7f8a8dfa7bfa740aa607538b81ad1a604fe50a297e2a5b5",
       "spec_version": "2.73",
       "src": "design/styles.css"
     },
@@ -1250,7 +1250,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "de44818fcb1390aeeef20bbc33165be372626ab13797ea0300e0e90a41b6af46",
+      "sha256": "57d4eb9b50c32c06e8fd893fb2e20aeea9a26b99329096148e0b7327e19a832f",
       "spec_version": "2.73",
       "src": "docs/DESIGN.md"
     },
@@ -1838,7 +1838,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "9bf03e6dfc79336dcea2a4b334ed08d8d4d9bdf2a7ce4d1d8014b6d79703b85d",
+      "sha256": "9cff36d00adee7c1f86b16a44309d283771cd269ab4ac31f1b245df5137146c1",
       "spec_version": "2.73",
       "src": "tools/site.py"
     },
@@ -2104,7 +2104,7 @@
     {
       "path": ".fha/tools/templates/photo-gallery.html",
       "category": "operating",
-      "sha256": "c64510cc67b07e2eca121e80d1825d32353dcb1402a842c5218dad67d1e7d223",
+      "sha256": "9040828886991da4937d655247d32b62988c43c918cf01a58227c16d367046b6",
       "spec_version": "2.73",
       "src": "tools/templates/photo-gallery.html"
     },
@@ -2118,7 +2118,7 @@
     {
       "path": ".fha/tools/templates/photos.html",
       "category": "operating",
-      "sha256": "1e692919d5ec56017bbe207279a43a0877d529aabd28a751c31badc1ca1bcb4c",
+      "sha256": "7f11f36339ccc23c68a1a531dca3eb87b9403332bc766de1619f5cb4304fd883",
       "spec_version": "2.73",
       "src": "tools/templates/photos.html"
     },
@@ -2258,7 +2258,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-gallery.js",
       "category": "operating",
-      "sha256": "a4006513a22f2182acb3481ffd0c20e9d349102a2479fe0a8f0dd0b0349dc6c0",
+      "sha256": "e16176f20cee40e605ccc0c584533b0229e07b9c0fcd72a78169ca732a5d5c2f",
       "spec_version": "2.73",
       "src": "tools/templates/vendor/fha-gallery.js"
     },

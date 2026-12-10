@@ -1207,15 +1207,16 @@ article.source .source-reads h2 { margin-top: 0; }
   ul.pcards.is-wall > .ptile { break-inside: avoid; padding: 0 0 6pt; }
   ul.pcards.is-wall > .index-group { column-span: all; padding-top: 8pt; }
   .pcard.is-tile { height: auto; background: none; }
-  .pcard.is-tile .pcard-pic > img { width: 100%; height: auto; }
+  ul.pcards.is-wall { --print-tile-h: 8cm; --print-reserve: calc(var(--print-tile-h) + 1.5cm); }
+  .pcard.is-tile .pcard-pic > img { width: auto; max-width: 100%; height: auto; max-height: var(--print-tile-h); }
   .pcard.is-tile .pcard-body, .pcard.is-tile.cap-top .pcard-body { position: static; opacity: 1; padding: 2pt 0 0; background: none; }
   .pcard.is-tile .pcard-title, .pcard.is-tile .pcard-sub { color: #000; }
   .pcard.is-tile .pcard-title { display: block; -webkit-line-clamp: none; }
   .pcard.is-tile .pcard-badges, .photos-latest { display: none !important; }
   ul.pcards.is-wall > .index-group, ul.pcards.gallery-cards > .index-group {
-    flex-wrap: wrap; border-bottom: 0; margin-bottom: calc(6pt - 5cm); }
+    flex-wrap: wrap; border-bottom: 0; margin-bottom: calc(6pt - var(--print-reserve, 5cm)); }
   ul.pcards.is-wall > .index-group::after, ul.pcards.gallery-cards > .index-group::after {
-    content: ""; flex: 0 0 100%; height: 5cm; margin-top: 2pt; border-top: 2pt solid #000; }
+    content: ""; flex: 0 0 100%; height: var(--print-reserve, 5cm); margin-top: 2pt; border-top: 2pt solid #000; }
   .gallery-cut:not([hidden]) { display: block; }
   ul.pcards.gallery-cards { display: block; columns: 3; column-gap: 14pt; }
   ul.pcards.gallery-cards > li { break-inside: avoid; margin: 0 0 4pt; }

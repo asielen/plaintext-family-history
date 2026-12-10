@@ -224,15 +224,32 @@ class PhonePaperAndOwnerCardTests(tg._Galleries):
     def test_on_paper_a_decade_heading_holds_the_room_of_its_first_row(self):
         # Chrome ignores `break-after: avoid` before a column-spanning
         # heading, so the heading reserves a row's room itself: it is at
-        # least 5cm tall (a heading with less left on the sheet starts the
+        # least a capped tile and its caption tall (a heading with less left on the sheet starts the
         # next one), and the first row sits right under its rule anyway.
         cdp = self._open(f'galleries/{tg.THOMAS}.html', paper=True)
         got = json.loads(cdp.value("""JSON.stringify((function () {
             var h = document.querySelector('ul.is-wall > .index-group'), t = document.querySelector('ul.is-wall > .ptile'),
-                hr = h.getBoundingClientRect();
-            return {height: hr.height, gap: t.getBoundingClientRect().top - hr.top}; }()))"""))
-        self.assertGreaterEqual(got['height'], 5 * 37.8 - 2, got)        # 5cm in CSS pixels
+                hr = h.getBoundingClientRect(),
+                cap = parseFloat(getComputedStyle(t.querySelector('img')).maxHeight);
+            return {cap: cap, height: hr.height, gap: t.getBoundingClientRect().top - hr.top}; }()))"""))
+        self.assertGreater(got['height'], got['cap'] + 30, got)      # the tile cap and a caption
         self.assertLess(got['gap'], 70, got)
+
+    def test_on_paper_a_tall_first_photo_is_capped_whole_and_fits_its_headings_room(self):
+        cdp = self._open(f'galleries/{tg.THOMAS}.html', paper=True)
+        cdp.value("""(function () { var img = document.querySelector('ul.is-wall > .ptile img');
+            img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="400"/>'); }())""")
+        got = json.loads(cdp.wait_for("""(function () { var img = document.querySelector('ul.is-wall > .ptile img');
+            if (!img.complete || img.naturalHeight !== 400) return '';
+            var tile = img.closest('.ptile').getBoundingClientRect(), r = img.getBoundingClientRect(),
+                h = document.querySelector('ul.is-wall > .index-group').getBoundingClientRect();
+            var cap = parseFloat(getComputedStyle(img).maxHeight);
+            return JSON.stringify({cap: cap, img: r.height, ratio: r.width / r.height, tile: tile.height, heading: h.height}); }())""",
+                                      10, 'the tall picture'))
+        self.assertLess(got['cap'], 400, got)                                 # a cap, in print
+        self.assertAlmostEqual(got['img'], got['cap'], delta=2, msg=got)     # held to it
+        self.assertAlmostEqual(got['ratio'], 0.25, delta=0.01, msg=got)      # scaled whole, not cropped
+        self.assertLessEqual(got['tile'], got['heading'], got)               # the heading's reserve holds the tile
 
     def test_the_owner_cards_years_sit_beside_the_name(self):
         cdp = self._open(f'galleries/{tg.THOMAS}.html')
