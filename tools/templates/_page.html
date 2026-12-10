@@ -51,7 +51,13 @@
     than fit end in a "+N more" tile that opens the gallery. `title` names
     the pop-up's run of pictures. -#}
 {%- macro photo_strip(strip, title) -%}
-<ul class="pcards pcards-strip{% if strip.caps %} has-caps{% endif %}" data-popup-group data-popup-title="{{ title }}"{% if strip.gallery %} data-popup-gallery="{{ strip.gallery.id }}"{% endif %}>
+{#- The row's shape for the stylesheet: the pictures' widths over their
+    height, added up (a stand-in is square), the gaps between tiles and
+    whether a "+N more" tile ends the row, so a row a little too wide for
+    the screen can be drawn a little lower, every picture whole. -#}
+{%- set ns = namespace(ar=0) %}
+{%- for p in strip.tiles %}{% set box = p.box or (192, 144) %}{% set ns.ar = ns.ar + (1 if p.standin else box[0] / box[1]) %}{% endfor %}
+<ul class="pcards pcards-strip{% if strip.caps %} has-caps{% endif %}" style="--ar-sum: {{ '%.3f' | format(ns.ar or 1) }}; --gaps: {{ (strip.tiles | length) - 1 + (1 if strip.more else 0) }}; --more: {{ 1 if strip.more else 0 }}" data-popup-group data-popup-title="{{ title }}"{% if strip.gallery %} data-popup-gallery="{{ strip.gallery.id }}"{% endif %}>
   {%- for p in strip.tiles %}
   <li>{{ parts.card(p.page_href or p.full_href, p.label or 'A photo', picture=(none if p.standin else p.href),
                     charm=(p.charm if p.standin else none),

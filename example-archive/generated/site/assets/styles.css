@@ -805,11 +805,12 @@ ul.pcards.pcards-strip.has-caps { --cap-h: 1.5rem; }
 .pcard.is-words:hover .pcard-sub { text-decoration: underline; }
 @media print { .pcard.is-strip .pcard-pic::after { display: none; } }
 ul.pcards.pcards-strip { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
-  padding: 4px; margin-inline: -4px; scroll-padding-inline: 4px; }
-ul.pcards.pcards-strip > li { flex: 0 1 auto; }
-ul.pcards.pcards-strip > li:has(> .pcard.is-words) { flex: none; }
-ul.pcards.pcards-strip .pcard.is-strip[style*="--ar"] { min-width: calc(0.9 * var(--strip-h) * var(--ar)); }
-ul.pcards.pcards-strip .pcard.is-strip[style*="--ar"] .pcard-pic > img { width: 100%; }
+  padding: 4px; margin-inline: -4px; scroll-padding-inline: 4px;
+  container-type: inline-size; --strip-row: var(--strip-h); }
+ul.pcards.pcards-strip > li { flex: none;
+  --strip-fit: calc((100cqw - var(--gaps, 0) * var(--space-2) - var(--more, 0) * 7rem) / var(--ar-sum, 1));
+  --strip-h: min(var(--strip-row), max(var(--strip-fit),
+               clamp(0px, (0.75 * var(--strip-row) - var(--strip-fit)) * 1000, var(--strip-row)))); }
 ul.pcards.pcards-strip.has-caps { --cap-h: 2.5rem; }
 ul.pcards.pcards-strip .pcard.is-strip .pcard-cap { white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: none;
   line-height: 1.2rem; font-size: var(--text-xs); padding-top: 0.1rem; box-sizing: border-box;

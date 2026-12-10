@@ -266,9 +266,8 @@
 {%- set marks = (badges or []) + ([{'label': badge, 'icon': badge_icon}] if badge else []) %}
 {%- if shape and shape['in'] == 'strip' %}
 {%- set cap = shape.get('cap') %}
-{%- set w, h = shape.get('size') or (192, 144) %}
-<a class="pcard is-strip{% if not picture and not charm %} is-words{% endif %}{% if shape.get('cropped') %} is-cropped{% endif %}" href="{{ href }}"{% if picture %} style="--ar: {{ w }} / {{ h }}"{% endif %}{% if picture or charm %} title="{{ title }}" aria-label="{{ title }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
-  {%- if picture %}<span class="pcard-pic"><img src="{{ picture }}" alt="" width="{{ w }}" height="{{ h }}" style="aspect-ratio: {{ w }} / {{ h }}{% if shape.get('focus') %}; object-position: {{ shape.focus }}{% endif %}" loading="lazy"></span>
+<a class="pcard is-strip{% if not picture and not charm %} is-words{% endif %}{% if shape.get('cropped') %} is-cropped{% endif %}" href="{{ href }}"{% if picture or charm %} title="{{ title }}" aria-label="{{ title }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
+  {%- if picture %}<span class="pcard-pic"><img src="{{ picture }}" alt="" {% set w, h = shape.get('size') or (192, 144) %}width="{{ w }}" height="{{ h }}" style="aspect-ratio: {{ w }} / {{ h }}{% if shape.get('focus') %}; object-position: {{ shape.focus }}{% endif %}" loading="lazy"></span>
   {%- elif charm %}<span class="pcard-pic is-charm"><img class="pcard-charm" src="{{ charm }}" alt="" width="144" height="144" loading="lazy"></span>
   {%- else %}<span class="pcard-body"><span class="pcard-title">{{ title }}</span>{% if sub %}<span class="pcard-sub">{{ sub }}</span>{% endif %}</span>{% endif -%}
   {%- if cap is not none and (picture or charm) %}<span class="pcard-cap">{{ cap }}</span>{% endif -%}

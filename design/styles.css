@@ -1130,18 +1130,23 @@ ul.pcards.pcards-strip.has-caps { --cap-h: 1.5rem; }
 /* The strip stays one row however wide its pictures are: past the column
    it scrolls sideways, the "+N more" tile in its own place at the end, so
    it is never left alone on a second row and never covers a picture. A
-   row that misses the column by a little (three photos on a phone) fits
-   it instead: each picture may give up to a tenth of its width, cut from
-   its sides (--ar is the picture's shape, on the tile). The few pixels of
-   padding keep the keyboard focus ring inside the scrolling box, and a
-   tile taking focus scrolls fully into view. On paper the pictures wrap
-   and the tile, a way to another page, is left off. */
+   row that misses the column by a little (three photos on a phone) is
+   drawn lower instead, every picture whole in its own shape: the row's
+   height is the column's width over the pictures' added-up widths per
+   unit of height (--ar-sum, --gaps and --more, written on the strip by
+   `photo_strip`), never above the usual height and never under three
+   quarters of it; a row that would need less keeps its usual height and
+   scrolls. The few pixels of padding keep the keyboard focus ring inside
+   the scrolling box, and a tile taking focus scrolls fully into view. On
+   paper the pictures wrap and the tile, a way to another page, is left
+   off. */
 ul.pcards.pcards-strip { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
-  padding: 4px; margin-inline: -4px; scroll-padding-inline: 4px; }
-ul.pcards.pcards-strip > li { flex: 0 1 auto; }
-ul.pcards.pcards-strip > li:has(> .pcard.is-words) { flex: none; }
-ul.pcards.pcards-strip .pcard.is-strip[style*="--ar"] { min-width: calc(0.9 * var(--strip-h) * var(--ar)); }
-ul.pcards.pcards-strip .pcard.is-strip[style*="--ar"] .pcard-pic > img { width: 100%; }
+  padding: 4px; margin-inline: -4px; scroll-padding-inline: 4px;
+  container-type: inline-size; --strip-row: var(--strip-h); }
+ul.pcards.pcards-strip > li { flex: none;
+  --strip-fit: calc((100cqw - var(--gaps, 0) * var(--space-2) - var(--more, 0) * 7rem) / var(--ar-sum, 1));
+  --strip-h: min(var(--strip-row), max(var(--strip-fit),
+               clamp(0px, (0.75 * var(--strip-row) - var(--strip-fit)) * 1000, var(--strip-row)))); }
 /* A caption runs to two short lines under its picture, so a narrow
    portrait still says what it shows; a picture with no caption keeps the
    room empty and unmarked. */

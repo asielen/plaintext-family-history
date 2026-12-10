@@ -373,12 +373,14 @@ class StripInChromeTests(unittest.TestCase):
         import jinja2
         env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(ROOT / 'tools' / 'templates')),
                                  autoescape=True)
+        tiles = [{'page_href': 'x.html', 'label': f'Photo {n}', 'href': 'p.svg', 'standin': False,
+                  'box': (w, 144), 'cropped': False, 'focus': None, 'cap': 'A caption', 'popup_json': None}
+                 for n, w in enumerate(widths)]
+        strip = {'tiles': tiles, 'more': 5 if more else 0, 'caps': True,
+                 'gallery': {'id': 'g', 'href': 'g.html'}}
         body = env.from_string(
-            "{% import '_parts.html' as parts %}<main id=main style='padding:0 20px'>"
-            "<ul class='pcards pcards-strip has-caps'>{% for w in widths %}<li>"
-            "{{ parts.card('x.html', 'Photo ' ~ loop.index, picture=pic, shape={'in': 'strip', 'size': (w, 144), 'cap': 'A caption'}) }}"
-            "</li>{% endfor %}{% if more %}<li>{{ parts.card('g.html', '+5 more', sub='Open gallery', shape={'in': 'strip'}) }}</li>{% endif %}"
-            "</ul></main>").render(widths=widths, more=more, pic='p.svg')
+            "{% from '_page.html' import photo_strip %}<main id=main style='padding:0 20px'>"
+            "{{ photo_strip(strip, 'Photos') }}</main>").render(strip=strip)
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             (out / 'p.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
@@ -391,7 +393,9 @@ class StripInChromeTests(unittest.TestCase):
                 var u = d.querySelector('ul.pcards-strip'), ub = u.getBoundingClientRect();
                 var tiles = [].slice.call(u.querySelectorAll('.pcard.is-strip:not(.is-words)'));
                 var more = u.querySelector('.pcard.is-words');
-                var res = {sw: u.scrollWidth, cw: u.clientWidth, seen: [], cover: false, room: 99};
+                var res = {sw: u.scrollWidth, cw: u.clientWidth, seen: [], cover: false, room: 99,
+                           shape: tiles.map(function (t) { var i = t.querySelector('img').getBoundingClientRect();
+                             return [i.width, i.height, +t.querySelector('img').getAttribute('width') / 144]; })};
                 tiles.forEach(function (t) {
                   t.focus();
                   var b = t.getBoundingClientRect(), r = more && more.getBoundingClientRect();
@@ -401,11 +405,22 @@ class StripInChromeTests(unittest.TestCase):
                 });
             ''' + script + 'return res;', width=width)
 
-    def test_photos_that_nearly_fit_a_phone_fit_with_no_scrolling(self):
+    def test_photos_that_nearly_fit_a_phone_fit_whole_with_no_scrolling(self):
         for n in (1, 2, 3):
             with self.subTest(photos=n):
-                got = self.strip([110, 72, 175][:n], width=390)
+                # 180, 110 and 230 wide at 144 tall: the three miss a
+                # phone's column at its 104px row by about 45px.
+                got = self.strip([180, 110, 230][:n], width=390)
                 self.assertLessEqual(got['sw'], got['cw'], got)
+                if n == 3:
+                    self.assertLess(got['shape'][0][1], 103, 'the row is drawn lower')
+                for w, h, ratio in got['shape']:     # each picture whole, in its own shape
+                    self.assertAlmostEqual(w, h * ratio, delta=1, msg=got)
+
+    def test_a_row_far_too_wide_keeps_its_height_and_scrolls(self):
+        got = self.strip([200, 110, 190, 150, 220, 130, 200, 160], width=390)
+        self.assertGreater(got['sw'], got['cw'])
+        self.assertAlmostEqual(got['shape'][0][1], 104, delta=1, msg=got)   # 6.5rem, the phone's row
 
     def test_every_tile_shows_whole_with_room_for_its_focus_ring_when_focused(self):
         got = self.strip([200, 110, 190, 150, 220, 130, 200, 160], more=True, width=1050)
