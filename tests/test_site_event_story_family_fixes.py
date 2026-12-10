@@ -126,8 +126,6 @@ class _Big(unittest.TestCase):
             encoding='utf-8', newline='')
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             index_mod.build_index(root, {})
-            subprocess.run([sys.executable, str(ROOT / 'tools' / 'fha.py'), 'photoindex', '--root', str(root)],
-                           capture_output=True, check=False)
             cls.out = tmp / 'site'
             site.run_site(root, cls.out, linked=False)
 
@@ -253,11 +251,14 @@ class ChartsPageTests(_Big):
                     var svg = function () { return d.querySelector('[data-chart-body] svg').getBoundingClientRect().width; };
                     var click = function (k) { d.querySelector('[data-chart-zoom="' + k + '"]').click(); };
                     var fit = svg(); click('in'); click('in'); var zin = svg(); click('fit'); var back = svg();
+                    var el = d.querySelector('[data-chart-body] svg');
+                    var inline = el.classList.contains('chart-fan') ? el.style.width : '';
                     click('out'); var zout = svg();
-                    return {fit: fit, zin: zin, back: back, zout: zout};
+                    return {fit: fit, zin: zin, back: back, zout: zout, inline: inline};
                 ''')
                 self.assertGreater(got['zin'], got['fit'] + 20)
                 self.assertAlmostEqual(got['back'], got['fit'], delta=2)
+                self.assertEqual(got['inline'], '', 'Fit leaves no width of its own on the drawing')
                 self.assertLess(got['zout'], got['back'] - 5)
 
     def test_the_zoom_buttons_sit_over_the_chart_not_mid_page(self):
@@ -275,6 +276,12 @@ class RelatedPageButtonsTests(_Big):
         for dark in (False, True):
             with self.subTest(dark=dark):
                 got = measure(self.out, 'related.html#a=p-de957bcda1&b=p-fa7541e871', '''
+                    // Two ways to be related: the answer then offers "Show in the tree".
+                    var g = {people: {x: {name: 'A'}, y: {name: 'B'}, z: {name: 'C'}}};
+                    var route = function (r) { return {relationship: 'cousin', half: false, common_ancestors: [r]}; };
+                    d.querySelector('[data-relate-answer]').innerHTML = w.FhaRelate.sentencesHtml(g, 'x', 'y',
+                        {kind: 'blood', blood: {relationship: 'cousin', routes: [route('z'), route('x')]}}, 0, true);
+                    var offered = d.querySelectorAll('[data-relate-route]').length;
                     var bad = [];
                     d.querySelectorAll('button').forEach(function (b) {
                         var c = w.getComputedStyle(b);
@@ -282,8 +289,9 @@ class RelatedPageButtonsTests(_Big):
                         if (c.borderTopStyle === 'outset' || c.borderTopStyle === 'inset' || c.backgroundColor === 'rgb(239, 239, 239)' || c.backgroundColor === 'rgb(107, 107, 107)')
                             bad.push((b.className || b.textContent).slice(0, 40));
                     });
-                    return {bad: bad};
+                    return {bad: bad, offered: offered};
                 ''', dark=dark)
+                self.assertEqual(got['offered'], 1)
                 self.assertEqual(got['bad'], [])
 
 

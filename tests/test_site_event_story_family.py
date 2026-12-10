@@ -251,6 +251,7 @@ class StoryPageTests(unittest.TestCase):
 
 class StoryPageRichTests(_Rich):
 
+    @unittest.skipUnless(shutil.which('exiftool'), 'exiftool is not installed - the photo index needs it')
     def test_photographs_open_the_pop_up(self):
         page = self.page(STORY)
         self.assertIn('data-popup-group', page)
