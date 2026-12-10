@@ -224,9 +224,9 @@ The same ordering guides which problems get fixed first: a confident wrong answe
 
 ### The home banner waits for the words
 
-**The rule.** The home page's banner photo is asked for only after the page is laid out, at low priority. A screen up to 600px wide, which is every phone whatever its pixel density, takes a phone copy: the smallest copy at least 800 pixels wide and 360 tall (the phone band's 120px at three times the pixels), made only when it has at most half the pixels of the usual copy, so a long thin, an upright or a small photo keeps one copy. A wider screen keeps the usual 1200px copy. The band shows its plain grey until the picture arrives.
+**The rule.** The home page's banner photo is asked for only after the page is laid out, at low priority. A screen up to 600px wide, which is every phone whatever its pixel density, takes a phone copy: the smallest copy at least 800 pixels wide and 432 tall (the banner's 9rem, 144px, least height at three times the pixels), made only when it has at most half the pixels of the usual copy, so a long thin, an upright or a small photo keeps one copy. A wider screen keeps the usual 1200px copy. The space shows a plain grey until the picture arrives.
 
-**Why.** The banner is decoration (it carries no words and is hidden from screen readers), and fetched with the page it shares a slow phone line with the stylesheet the words wait for, which holds the first words back by about two seconds. Waiting for layout keeps the picture off the line until the stylesheet is in. The phone copy is chosen by the screen's width, since a choice by pixel density sends most phones, at three times the pixels, the full copy. It is tall enough that a long thin photo is not stretched in the 120px band, and an ordinary photo's phone copy is under half the bytes.
+**Why.** The banner is decoration (it carries no words and is hidden from screen readers), and fetched with the page it shares a slow phone line with the stylesheet the words wait for, which holds the first words back by about two seconds. Waiting for layout keeps the picture off the line until the stylesheet is in. The phone copy is chosen by the screen's width, since a choice by pixel density sends most phones, at three times the pixels, the full copy. It is tall enough that a long thin photo is not stretched at the banner's least height, and an ordinary photo's phone copy is under half the bytes.
 
 **Rejected.** A stronger JPEG compression for every picture: it changes every saved picture in every archive, which then has to be made again from the originals. Leaving the banner off phones: the banner is the welcome the owner chose. Choosing the copy by pixel density (`srcset` with `sizes`): most phones take the full copy.
 
@@ -720,7 +720,7 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ## 34. Drawn symbols mark the kind of page, record and event
 
-**The rule.** A kind of page shows a small drawn charm in the margin beside its title, a source page the tag for its `source_type` (the general source charm when the type has none), and a person's timeline a mark in place of the bullet on a line whose claim type or event kind has one; Key facts and Roles show the same mark beside that event's label. The home page has a curtain instead of a charm, and a person's own page has none. The drawings ship as SVG files in `design/symbols/`; a page links each as an image with its size set, empty alt text and `aria-hidden`, and a build copies in only the ones its pages show. A charm or tag shows at every width: on a screen 80rem wide or more it hangs in the sheet's left margin, where the side padding is at its full 4rem and holds the tag with room to spare, and on a narrower screen it sits small before the title's first word, so a phone reader sees what kind of page it is too. The curtain shows only on the wide screen, where it takes no room the words would use. Charms, tags, timeline marks and the curtain stay off paper, and none is in the menu; the marks in Key facts and Roles print, like the icons they stand in for.
+**The rule.** A kind of page shows a small drawn charm in the margin beside its title, a source page the tag for its `source_type` (the general source charm when the type has none), and a person's timeline a mark in place of the bullet on a line whose claim type or event kind has one; Key facts and Roles show the same mark beside that event's label. The home page and a person's own page have none. The drawings ship as SVG files in `design/symbols/`; a page links each as an image with its size set, empty alt text and `aria-hidden`, and a build copies in only the ones its pages show. A charm or tag shows at every width: on a screen 80rem wide or more it hangs in the sheet's left margin, where the side padding is at its full 4rem and holds the tag with room to spare, and on a narrower screen it sits small before the title's first word, so a phone reader sees what kind of page it is too. Charms, tags and timeline marks stay off paper, and none is in the menu; the marks in Key facts and Roles print, like the icons they stand in for.
 
 **Why.** A relative opening a page should see at a glance what kind of page it is, without reading the small print, and a column of bare dates reads faster with a birth, a wedding and a death marked. The words stay the same and stay where they were, so a screen reader, a printout, a phone and a reader who ignores the drawings lose nothing. One picture per event means a reader learns it once. A mapping from the controlled vocabularies (page template, `source_type`, claim type, the event kinds SPEC asks to be spelled one way) needs no new field and no guessing from free text. Linked files keep each drawing's internal ids out of the page.
 
@@ -781,3 +781,50 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 **The rule (owner decision, 2026-12-08).** A person page and a photo page show what is known and ask the reader for nothing: no "Know a date, a place or a story?", no "Tell me what you know" at the foot of a person page, no "I know who this is" under an unidentified face. The thin page's line only says that almost nothing is recorded yet. The asks live on the two pages made for them, the Questions page and "Where the records differ", which keep their "Tell me what you know" links to `site: contact_email`.
 
 **Why.** A page that keeps asking reads as unfinished and puts the reader to work before it has shown them anything. Gathering the asks on pages that are about what is still unknown lets a relative who wants to help find every open question in one place, and lets everyone else simply read.
+
+---
+
+## 38. Seven menu items, and the rest in the footer
+
+**The rule.** The menu holds at most seven items: Home, People, Places, Sources, Photos, Charts and Stories & events, each only when its page is built. Stories and events are one page (decision 15), with the short newspaper stories as its third section, and `events.html` stays as a page that sends the reader on to its section. The family map is reached from the Places page and the home page, graves and the family calendar from the home page, and Discoveries, What's new, Questions and "Where the records differ" from the footer: Discoveries always, the others only while their page has something on it. The footer is one centred row. Its counts of people, places, records and photos are on the home page only, and no page prints the day the site was made.
+
+**Why.** Twelve items wrapped to three lines on a phone and pushed every page's words down, and a relative could not tell the main ways in from the small pages. Seven fit on two short lines and name what a reader came for. Every page still has a way in. The counts are on the home page alone because a quick build (`--changed`) rebuilds only the pages its edits reach: a count on every page would leave old numbers on the rest. A build date would make two builds of one archive differ, which breaks the check that the published example matches its archive, and the date a reader needs ("what is new") is on What's new.
+
+**Rejected.**
+
+- **Map, Events and Discoveries kept in the menu.** Each is one click from a page in the menu, and the menu is on every page.
+- **The build date in the footer.** It changes every page on every build, so a quick build could not leave a page alone and the example site could never be checked against its archive. If the owner wants it, it belongs on the home page only, read from the newest `reviewed:` day rather than the clock.
+
+## 39. The home page's first words stay as fast as before
+
+**The rule.** The home page does not load the chart-saving script, loads its own script (`vendor/fha-home.js`) only once the words are on the screen, and lets every picture below the first screen (family line drawings, the clipping) wait until it is near (`loading="lazy"`). The featured newspaper article needs a scan, so its card shows the real clipping. The Stories & events page's filter bars show only past twelve rows; a shorter list is a plain list.
+
+**Why.** On a slow line every byte that downloads beside the stylesheet holds the words back. With these, the new home page, longer than the old, paints its first words no later than the old one did (about 4.6 seconds against 4.7 at 400 kbit/s on a phone). A clipping the reader can see tells her at once that this is a real page from the past; an article with only typed words does not, and its page is a click away from the Stories list. A filter bar over five rows is more control than list.
+
+**Rejected.**
+
+- **A drawn stand-in for an article with no scan.** It would look like a clipping and is not one.
+- **The filter bar on every list.** On the example's two events it was taller than the list.
+
+## 40. One title and each face once on the home page
+
+**The rule.** The home page shows one title: the family line (`hero.title`) as its h1 when there is one, with the archive's name in the masthead; else the archive's name as the h1, and the masthead leaves it out on that page only. A photograph shows once: a block lower down passes over a picture already used above it (compared by the original file, so a portrait and a small copy of the same scan count as one) and takes the next picture, or a drawing chosen by the name. "Recently added" says the month an item was added only when What's new is on.
+
+**Why.** The owner saw his archive's name twice at the top of the home page, six lines of the same words with a long name, and the same cabinet card of Thomas three times down the page. Each repeat pushes something new off the screen. The months in "Recently added" are the days the owner did his work, which the site shows only when he turns What's new on.
+
+**Rejected.**
+
+- **Hiding the repeated name with CSS.** A screen reader still reads it twice, and it prints.
+- **The family charm on every line with no portrait.** Three identical boxes read as "no picture"; a drawing per name tells the lines apart.
+
+## 41. The banner photo is the top of the sheet
+
+**The rule.** The home page's banner photo is the top of the white sheet itself: as wide as the sheet, edge to edge, as tall as its shape gives at that width between 9rem and the smaller of 30% of the screen and 20rem, cut around `site.hero.focus` when it is taller. No band sits behind it and nothing overlaps it; with no photo the sheet starts with its title. No drawing hangs over the title. The featured ancestor's picture keeps its own shape in a column of the owner's width (`site.hero.portrait_size`): whole from 2:3 upright to 3:2 across, and cut to that limit around the marked faces past it.
+
+**Why.** The owner, looking at the page at about 1100 wide: "This hero section looks awkward." The photo was a full-width band, the white sheet rode up over its lower half, and grey showed left and right below it: three layers that did not line up, with a drawn swag over the title on top. A tall cabinet portrait was cut to a landscape box that lost the head or the shoulders, and portraits are more often tall than wide.
+
+**Rejected.**
+
+- **Keeping the band, with the sheet only touching it.** The band is still wider than the sheet on a wide screen, and two edges still fail to meet.
+- **Another drawing in the curtain's place.** The photo and the title are the welcome; anything over them competes with both.
+- **A fixed portrait box for the featured ancestor.** Any one shape cuts most pictures; the column's width is fixed and the height follows the picture.

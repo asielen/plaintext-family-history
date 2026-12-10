@@ -1,28 +1,78 @@
 {% extends "base.html" %}
-{% block title %}Stories - {{ site_title }}{% endblock %}
+{% import "_parts.html" as parts %}
+{% block title %}Stories &amp; events - {{ site_title }}{% endblock %}
 {% block content %}
-{#- The Stories index (TOOLING §12, "Stories"): the owner's written stories,
-    then the newspaper records the site lists as short stories, each opening
-    its source page. Nothing here counts what the site leaves out. -#}
-<article class="index-page stories-index">
-  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Stories</h1>
+{#- "Stories & events" (TOOLING §12, "Stories & events"): what happened in
+    the family, in one place. The owner's written stories as picture cards,
+    the events as rows with their drawn mark, and the newspaper records the
+    site lists as short stories, each section left out when it is empty.
+    A section with more than a dozen items gets the shared filter bar and
+    pages; under that every item is simply there. The old events.html
+    address sends a bookmark here, to #events. Nothing here counts what the
+    site leaves out. -#}
+{% macro row_list(sec, ns, noun_one, noun, label, search_label, placeholder, short, pill_key, pill_label) %}
+{%- if sec.bar %}
+<div class="index-page" data-index="{{ ns }}" data-ns="{{ ns }}" data-sort-default="old" data-noun-one="{{ noun_one }}" data-noun="{{ noun }}" data-empty-text="Nothing matches these choices.">
+  {% call parts.filter_bar(label, search={'label': search_label, 'placeholder': placeholder, 'short': short},
+        pills={'key': pill_key, 'label': pill_label, 'options': sec.pills, 'all_count': sec.rows | length} if sec.pills | length > 1 else none,
+        sizes=[25, 50, 100], size=sec.size, count=sec.count_text, ns=ns) %}
+    {% if sec.decades | length > 1 %}{{ parts.dropdown('decade', 'Decade', sec.decades, any='Any decade', icon_name='date') }}{% endif %}
+    {{ parts.dropdown('sort', 'Order', [{'value': 'old', 'label': 'Oldest first', 'by': 'year'},
+                                        {'value': 'new', 'label': 'Newest first', 'by': 'year', 'desc': True}], icon_name='sort') }}
+  {% endcall %}
+  <ul class="rrows" data-index-list>
+    {% for r in sec.rows %}{{ parts.record_row(r, {'data-f-' ~ pill_key: r[pill_key], 'data-f-decade': r.decade, 'data-s-year': r.year, 'data-text': r.text}) }}
+    {% endfor %}
+  </ul>
+  {{ parts.pager() }}
+</div>
+{%- else %}
+<ul class="rrows">
+  {% for r in sec.rows %}{{ parts.record_row(r) }}
+  {% endfor %}
+</ul>
+{%- endif %}
+{% endmacro %}
+<article class="stories-index">
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Stories &amp; events</h1>
+  <p class="index-lede">What happened in the family: stories written about them, the days they gathered, and what the newspapers printed.</p>
+  {% set parts_on = [] %}
+  {% if stories %}{% set _ = parts_on.append(('stories', 'Stories')) %}{% endif %}
+  {% if events.rows %}{% set _ = parts_on.append(('events', 'Events')) %}{% endif %}
+  {% if newspapers.rows %}{% set _ = parts_on.append(('newspapers', 'Short newspaper stories')) %}{% endif %}
+  {% if parts_on | length > 1 %}{% from "_page.html" import page_menu %}{{ page_menu(parts_on) }}{% endif %}
+
   {% if stories %}
-  <h2>Written stories</h2>
-  <ul class="story-cards">
-    {% for s in stories %}<li><a class="story-card" href="{{ s.href }}">
-      <span class="story-card-title">{{ s.title }}</span>
-      {% if s.summary %}<span class="story-card-summary">{{ s.summary }}</span>{% endif %}
-      {% if s.years %}<span class="story-card-years">{{ s.years }}</span>{% endif %}
-    </a></li>
-    {% endfor %}
-  </ul>
+  <section class="stories-part" aria-labelledby="stories">
+    <h2 id="stories">Stories</h2>
+    {#- A lone story is the wide card (the picture at the left), so it does
+        not leave two thirds of the row empty. -#}
+    <ul class="pcards{% if stories | length == 1 %} is-wide{% endif %} story-pcards" data-size="l">
+      {% for s in stories %}<li>{{ parts.card(s.href, s.title, s.sub, picture=s.picture.src, drawn=s.picture.drawn,
+            fit='whole' if s.picture.drawn else 'cover', text=s.summary,
+            lines=(['Tells of: ' ~ (s.events | join(', '))] if s.events else none)) }}</li>
+      {% endfor %}
+    </ul>
+  </section>
   {% endif %}
-  {% if newspapers %}
-  <h2>Short newspaper stories</h2>
-  <ul class="index-rows">
-    {% for n in newspapers %}<li class="index-row"><span class="index-year">{{ n.date }}</span><span class="index-main"><a href="{{ n.href }}">{{ n.title }}</a>{% if n.paper %}<span class="index-line">{{ n.paper }}</span>{% endif %}</span></li>
-    {% endfor %}
-  </ul>
+
+  {% if events.rows %}
+  <section class="stories-part" aria-labelledby="events">
+    <h2 id="events">Events</h2>
+    <p class="index-lede">The weddings, funerals, reunions and other days the family gathered, oldest first.</p>
+    {{ row_list(events, 'ev', 'event', 'events', 'Choose which events to show', 'Search the events',
+                'Search events by name, kind or place', 'Search events', 'kind', 'Kind of event') }}
+  </section>
+  {% endif %}
+
+  {% if newspapers.rows %}
+  <section class="stories-part" aria-labelledby="newspapers">
+    <h2 id="newspapers">Short newspaper stories</h2>
+    <p class="index-lede">Notices and articles from the papers, each with its clipping or its words on the record's page.</p>
+    {{ row_list(newspapers, 'news', 'story', 'stories', 'Choose which newspaper stories to show', 'Search the newspaper stories',
+                'Search headlines, papers and people', 'Search stories', 'held', 'Newspaper') }}
+  </section>
   {% endif %}
 </article>
+{% if events.bar or newspapers.bar %}<script src="vendor/fha-index.js"></script>{% endif %}
 {% endblock %}

@@ -306,7 +306,7 @@ class HomeMapRulesTests(_Built):
     def test_the_text_list_is_gone_and_the_link_to_all_places_stays(self):
         home = self.shared['index.html']
         self.assertNotIn('class="leaders"', home)
-        self.assertRegex(home, r'All \d+ places? &rarr;')
+        self.assertRegex(home, r'All \d+ places?</a>')
 
 
 if __name__ == '__main__':

@@ -301,14 +301,16 @@ class PageTests(_Base):
         pages = sum(1 for _ in self.out.rglob('*.html'))
         self.assertEqual(result['pages'], pages)
 
-    def test_the_map_is_reached_from_places_and_counted(self):
-        # Places and the map are one menu entry (decision 17): the Places
-        # page's List / Map switch opens it, and no menu has its own item.
+    def test_the_map_is_linked_from_home_and_places_and_counted(self):
+        # The map sits under Places, not in the menu of seven (decision 17):
+        # the Places page's List / Map switch and the home page open it.
         self.seed_family()
         self.claim('c-aaaaaaaaaa', 'residence', [THOMAS], FAIRVIEW)
         result = self.build()
         self.assertTrue((self.out / 'map.html').is_file())
-        self.assertIn('href="map.html"', (self.out / 'places.html').read_text(encoding='utf-8'))
+        for rel in ('index.html', 'places.html'):
+            with self.subTest(rel):
+                self.assertIn('href="map.html"', (self.out / rel).read_text(encoding='utf-8'))
         for page in self.out.rglob('*.html'):
             nav = re.search(r'<nav class="site-nav"[^>]*>(.*?)</nav>', page.read_text(encoding='utf-8'), re.S)
             with self.subTest(str(page.relative_to(self.out))):

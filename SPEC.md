@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.71, 2026-12-09**
+**Version 2.73, 2026-12-09**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -595,8 +595,11 @@ views:
 site:                         # `fha site` presentation
   archive_name: The Hartley Family Archive   # site title (default "Family History Archive")
   hero: hartley-portrait-1895.jpg   # homepage banner: a photo reference, or a mapping
-                              #   {image:, title:, tagline:}; a photo that cannot be published is
-                              #   replaced by the default banner
+                              #   {image:, title:, tagline:, focus:, portrait_size:}; focus is the
+                              #   part of the photo kept in view ("center 30%"), portrait_size how
+                              #   wide the featured ancestor's picture stands (small | medium |
+                              #   large, default medium); with no photo, or one that cannot be
+                              #   published, the homepage has no banner photo
   home_person: p-xxxxxxxxxx   # whose pedigree the family chart page shows (default: root_person)
   home_pedigree_generations: 5   # generations of that pedigree (default 5, at most 8)
   featured_person: p-xxxxxxxxxx   # the homepage's featured ancestor (default: the home person

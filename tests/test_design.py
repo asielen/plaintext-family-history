@@ -201,7 +201,7 @@ class DarkModeTests(unittest.TestCase):
         self.assertRegex(block, r'--paper:\s*#fff')
         self.assertRegex(block, r'--ink:\s*#000')
         hidden = re.search(r'([^{}]*)\{[^}]*display:\s*none', block).group(1)
-        for sel in ('.site-hero', '.btn', '.site-search', '.site-nav'):
+        for sel in ('.home-hero', '.btn', '.site-search', '.site-nav'):
             with self.subTest(sel):
                 self.assertIn(sel, hidden)
 
@@ -213,30 +213,29 @@ def _rule(css: str, selector: str) -> str:
 
 
 class BannerTests(unittest.TestCase):
-    """The white page rides up over the banner. A title or tagline the owner
-    set (site.hero, with or without a photo) stays readable above it."""
+    """The banner photo (site.hero) is the top of the white sheet itself, and
+    a title or tagline the owner set sits on the sheet under it, readable
+    however long the tagline or narrow the phone."""
 
     def test_the_owners_words_sit_on_the_sheet_not_on_the_picture(self):
-        # The family line, title and tagline are read on white, under the
-        # banner, however long the tagline or narrow the phone.
         template = (ROOT / 'tools' / 'templates' / 'index.html').read_text(encoding='utf-8')
-        banner = re.search(r'{% block banner %}(.*?){% endblock %}', template, re.S).group(1)
-        self.assertNotIn('hero.title', banner)
-        self.assertNotIn('hero.tagline', banner)
+        self.assertNotIn('{% block banner %}', template)
+        figure = re.search(r'<figure class="home-hero.*?</figure>', template, re.S).group(0)
+        self.assertNotIn('hero.title', figure)
+        self.assertNotIn('hero.tagline', figure)
         content = template.split('{% block content %}', 1)[1]
         self.assertIn('hero.title', content)
         self.assertIn('hero.tagline', content)
 
-    def test_banner_keeps_the_overlap_clear_below_its_text(self):
-        hero = _rule(_css(), '.site-hero')
-        self.assertRegex(hero, r'padding[^;]*var\(--sheet-overlap\)')
-        self.assertNotRegex(hero, r'(?<![-\w])height:')
-        default = _rule(_css(), '.site-hero-default')
-        self.assertNotRegex(default, r'(?<![-\w])height:')
+    def test_no_page_has_a_band_behind_the_sheet(self):
+        base = (ROOT / 'tools' / 'templates' / 'base.html').read_text(encoding='utf-8')
+        self.assertNotIn('{% block banner %}', base)
+        self.assertEqual(_rule(_css(), '.site-hero'), '')
 
-    def test_banner_picture_sits_behind_the_text(self):
-        img = _rule(_css(), '.site-hero img')
-        self.assertRegex(img, r'position:\s*absolute')
+    def test_the_banner_picture_is_as_tall_as_its_shape_within_limits(self):
+        img = _rule(_css(), '.home-hero img')
+        self.assertRegex(img, r'height:\s*auto')
+        self.assertNotRegex(img, r'position:\s*absolute')
 
 
 class HomeSearchTests(unittest.TestCase):
