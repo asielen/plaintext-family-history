@@ -54,13 +54,14 @@
 <ul class="pcards pcards-strip{% if strip.caps %} has-caps{% endif %}" data-popup-group data-popup-title="{{ title }}"{% if strip.gallery %} data-popup-gallery="{{ strip.gallery.id }}"{% endif %}>
   {%- for p in strip.tiles %}
   <li>{{ parts.card(p.page_href or p.full_href, p.label or 'A photo', picture=(none if p.standin else p.href),
-                    charm=(p.charm if p.standin else none), strip=true,
-                    size=p.box, cropped=p.cropped, focus=p.focus, cap=(p.cap or '') if strip.caps else none,
+                    charm=(p.charm if p.standin else none),
+                    shape={'in': 'strip', 'size': p.box, 'cropped': p.cropped, 'focus': p.focus,
+                           'cap': (p.cap or '') if strip.caps else none},
                     attrs=({'data-popup': p.popup_json} if p.popup_json else none) if p.page_href
                           else {'target': '_blank', 'rel': 'noopener'}) }}</li>
   {%- endfor %}
   {%- if strip.more %}
-  <li>{{ parts.card(strip.gallery.href, '+' ~ '{:,}'.format(strip.more) ~ ' more', 'Open gallery', strip=true) }}</li>
+  <li>{{ parts.card(strip.gallery.href, '+' ~ '{:,}'.format(strip.more) ~ ' more', 'Open gallery', shape={'in': 'strip'}) }}</li>
   {%- endif %}
 </ul>
 {%- endmacro %}

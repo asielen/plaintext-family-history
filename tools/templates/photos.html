@@ -1,29 +1,62 @@
 {% extends "base.html" %}
-{% import "_index.html" as idx %}
+{% import "_parts.html" as parts %}
+{% from "_icons.html" import icon %}
 {% block title %}Photos - {{ site_title }}{% endblock %}
 {% block content %}
-{#- The Photos index (TOOLING 12, "Galleries"): every gallery on the site,
-    the albums first, then the people, places and events with photos, each
-    with how many photos it holds. vendor/fha-index.js adds the box, the
-    kind filter and the sort; without it the list is complete. Every count
-    is of photos the site shows. -#}
-<article class="index-page" data-index="photos" data-noun-one="gallery" data-noun="galleries">
+{#- The Photos page (TOOLING 12, "Galleries"): every gallery on the site as
+    a picture card (its cover by `_gallery_cover`'s rule, a corner badge
+    with its kind, under it "N photos" and the years), grouped Albums, People, Places
+    and Events, under the shared filter bar: kind pills with counts, a
+    search field and the order. Above them, the latest photos by date and
+    the way into "All photos". vendor/fha-index.js runs the bar over the
+    cards already in the page; without it every card is there, grouped.
+    Every count is of photos the site shows. -#}
+<article class="index-page photos-page" data-index="galleries" data-noun-one="gallery" data-noun="galleries" data-grouped data-empty-text="No gallery matches these choices.">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Photos</h1>
   <p class="index-lede">{{ '{:,}'.format(total) }} photo{{ '' if total == 1 else 's' }}, in a gallery for each person, place and event they belong to{% if kinds | selectattr('value', 'equalto', 'album') | list %} and in the family's albums{% endif %}. Each photo shows once in a gallery, with its back and other versions inside.</p>
-  <div class="index-tools" data-index-tools hidden>
-    {{ idx.search_box('Find a gallery', 'Find a person, place, event or album') }}
-    {%- if kinds | length > 1 %}
-    {{ idx.filter_links('kind', 'Show', kinds) }}
+  {%- if latest %}
+  <section class="photos-latest" aria-labelledby="latest-h">
+    <div class="photos-latest-head">
+      <h2 id="latest-h">From the latest years</h2>
+      {%- if all_href %}<a class="photos-all" href="{{ all_href }}">All {{ '{:,}'.format(total) }} photos{{ icon('next') }}</a>{% endif %}
+    </div>
+    {#- One row of the latest photos by date, each in its own shape: the
+        row is shared out by shape (a wide photo takes more of it), so it
+        ends flush with no photo cropped past the gallery's limits. Each
+        opens in the photo pop-up, through "All photos". -#}
+    <ul class="photo-row" data-popup-group data-popup-title="All photos" data-popup-gallery="all">
+      {%- for p in latest %}
+      <li style="--r: {{ p.ratio }}"><a href="{{ p.href }}" aria-label="{{ p.tile.name }}"{% if p.popup %} data-popup='{{ p.popup | tojson }}'{% endif %}><img src="{{ p.thumb }}" alt="" width="{{ p.size[0] }}" height="{{ p.size[1] }}" loading="lazy"{% if p.focus %} style="object-position: {{ p.focus }}"{% endif %}><span class="photo-row-cap" aria-hidden="true">{{ p.tile.caption }}{% if p.tile.date %}<small>{{ p.tile.date }}</small>{% endif %}</span></a></li>
+      {%- endfor %}
+    </ul>
+  </section>
+  {%- endif %}
+  <h2 class="photos-galleries-h">Galleries</h2>
+  {% call parts.filter_bar('Choose which galleries to show',
+        search={'label': 'Find a gallery', 'placeholder': 'Find a person, place, event or album', 'short': 'Find a gallery'},
+        pills=({'key': 'kind', 'label': 'Kind of gallery', 'options': kinds, 'all_count': cards | length}
+               if kinds | length > 1 else none),
+        count=count_text) %}
+    {{ parts.dropdown('sort', 'Order', [{'value': 'kind', 'label': 'By kind', 'by': 'order'},
+                                        {'value': 'photos', 'label': 'Most photos', 'desc': True},
+                                        {'value': 'az', 'label': 'A to Z'}], icon_name='sort') }}
+  {% endcall %}
+  <ul class="pcards gallery-cards" data-index-list>
+    {%- set ns = namespace(last='') %}
+    {%- for c in cards %}
+    {%- if c.group != ns.last %}{% set ns.last = c.group %}
+    {{ parts.list_group(c.group, cards | selectattr('group', 'equalto', c.group) | list | length) }}
     {%- endif %}
-    {{ idx.sort_links([{'value': '', 'label': 'By kind'}, {'value': 'photos', 'label': 'Most photos', 'desc': true}]) }}
-  </div>
-  {{ idx.count_line(count_text) }}
-  <ul class="index-rows" data-index-list>
-    {%- for r in rows %}
-    <li class="index-row" data-f-kind="{{ r.kind }}" data-s-photos="{{ r.count }}" data-text="{{ r.title }}"><span class="index-main"><a href="{{ r.href }}">{{ r.title }}</a><span class="index-line">{{ {'album': 'Album', 'person': 'Person', 'place': 'Place', 'event': 'Event'}[r.kind] }}. {{ r.line }}</span></span></li>
+    <li data-f-kind="{{ c.kind }}" data-group="{{ c.group }}" data-group-order="{{ c.group_order }}" data-s-order="{{ loop.index }}" data-s-photos="{{ c.count }}" data-s-az="{{ c.az }}" data-text="{{ c.title }} {{ c.word }}">
+      {{- parts.card(c.href, c.title, c.line or none, pictures=c.cover, charm=c.charm,
+                     badges=[{'label': c.word, 'icon': {'album': 'photo', 'person': 'person', 'place': 'place', 'event': 'event'}[c.kind]}],
+                     spoken=c.word) -}}
+    </li>
     {%- endfor %}
   </ul>
-  {{ idx.more_link() }}
 </article>
-<script src="vendor/fha-index.js"></script>
+<script src="vendor/fha-index.js" defer></script>
+{%- if latest | selectattr('popup') | list %}
+<script src="vendor/fha-popup.js" defer></script>
+{%- endif %}
 {% endblock %}

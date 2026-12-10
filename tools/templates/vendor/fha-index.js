@@ -124,10 +124,13 @@
     return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   }
 
-  /* "Showing 50 of 9,812 records", or every row when they all fit. */
-  function countText(shown, total, noun) {
+  /* "Showing 50 of 9,812 records", or every row when they all fit. With
+   * `noWords` (a list with no search box) the empty line does not ask for
+   * fewer words. */
+  function countText(shown, total, noun, noWords) {
     var word = total === 1 ? noun[0] : noun[1];
-    if (!total) return 'Nothing matches. Try fewer words, or clear a filter.';
+    if (!total) return noWords ? 'Nothing matches. Try clearing a filter.'
+                               : 'Nothing matches. Try fewer words, or clear a filter.';
     if (shown >= total) return number(total) + ' ' + word;
     return 'Showing ' + number(shown) + ' of ' + number(total) + ' ' + word;
   }
@@ -507,8 +510,12 @@
       var base = select(rows, without(state, key), cfg);
       var tally = { '': base.length };
       base.forEach(function (row) {
+        // A row may have several values (a photo in two albums): it counts
+        // once under each.
         var v = cfg.facet[key](row);
-        tally[v] = (tally[v] || 0) + 1;
+        (Array.isArray(v) ? v : [v]).forEach(function (one) {
+          tally[one] = (tally[one] || 0) + 1;
+        });
       });
       counts[key] = tally;
       if (list === null) {
@@ -542,7 +549,8 @@
    * cfg (every field but render optional):
    *   render(row)          the row's element
    *   filters[key](row, v) does the row pass choice v of key
-   *   facet[key](row)      the row's value for key, so its pills count
+   *   facet[key](row)      the row's value for key (or a list of them),
+   *                        so its pills count
    *   query(rows, q, state) the rows the words find, best first
    *   sorts[key](a, b)     a sort; sortDefault the one used with none
    *   group(sort)          function(row) giving its heading, or null
@@ -635,11 +643,24 @@
       }
       at.first = first;
       at.list = list;
-      var group = !state.q && cfg.group && cfg.group(state.sort || cfg.sortDefault);
+      var group = !state.q && cfg.group && cfg.group(state.sort || cfg.sortDefault, state);
       var groups = group ? groupCounts(list, group) : null;
-      while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+      // "Show more" (or loading as the reader scrolls) with the same
+      // choices only adds the next rows: the rows already drawn stay as
+      // they are, so a keyboard reader keeps their place and nothing on
+      // the screen moves.
+      var same = {};
+      Object.keys(state).forEach(function (k) { if (k !== 'show') same[k] = state[k]; });
+      var sig = hashOf(same) + '|' + list.length;
+      var from = first;
       var previous = null;
-      list.slice(first, last).forEach(function (row) {
+      if (!pagerEl && at.drawn && at.drawn.sig === sig && last >= at.drawn.last) {
+        from = at.drawn.last;
+        previous = at.drawn.previous;
+      } else {
+        while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+      }
+      list.slice(from, last).forEach(function (row) {
         if (group) {
           var label = group(row);
           if (label !== previous) {
@@ -652,6 +673,7 @@
         }
         listEl.appendChild(cfg.render(row));
       });
+      at.drawn = { sig: sig, last: last, previous: previous };
       var nothing = !list.length && rows.length > 0;
       if (nothing) empty();
       if (emptyEl) emptyEl.hidden = !nothing;
@@ -659,7 +681,7 @@
       root.querySelectorAll('.fbar-size').forEach(function (n) { n.hidden = nothing; });
       if (countEl) {
         countEl.textContent = pagerEl ? rangeText(first + 1, last, list.length, rows.length, cfg.noun)
-                                      : countText(last, list.length, cfg.noun);
+                                      : countText(last, list.length, cfg.noun, !qEl);
       }
       if (moreEl) {
         moreEl.hidden = !!pagerEl || list.length <= last;
@@ -912,6 +934,11 @@
           resized = setTimeout(fit, 100);
         });
         setTimeout(fit, 0);
+        // The page's own font changes the words' width when it arrives:
+        // measure again then, so a long placeholder is never left cut off.
+        if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
+          document.fonts.ready.then(fit);
+        }
       }
       qEl.addEventListener('input', function () {
         clearTimeout(timer);
@@ -951,10 +978,14 @@
       apply();
     });
     // Paper gets every row the list holds, not the 50 the screen shows, so a
-    // printed period or family never stops short without saying so.
-    window.addEventListener('beforeprint', function () { printing = true; apply(); });
-    window.addEventListener('afterprint', function () { printing = false; apply(); });
-    root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; });
+    // printed period or family never stops short without saying so. A list
+    // of pictures says cfg.printAll false (a gallery): pictures not yet
+    // fetched would print as empty boxes, so paper shows the tiles drawn.
+    if (cfg.printAll !== false) {
+      window.addEventListener('beforeprint', function () { printing = true; apply(); });
+      window.addEventListener('afterprint', function () { printing = false; apply(); });
+    }
+    root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; t.removeAttribute('inert'); });
     apply();
     var start = addressAnchor();
     if (start) reveal(start);
@@ -1420,7 +1451,7 @@
    * The first sort option is the order with none chosen, unless the root
    * says data-sort-default.
    * A root with data-grouped keeps its rows under group headings (the
-   * Places list's "USA › Kansas"): each row's data-group is its heading and
+   * Places list's "USA › Kansas", the Photos page's "Albums"): each row's data-group is its heading and
    * data-group-order the heading's place in the list. The first sort keeps
    * the headings, sorting inside each group; any other sort ("Most
    * people") ranks every row as one list without headings. The headings
