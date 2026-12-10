@@ -16,19 +16,15 @@
 <body>
 <a class="skip-link" href="#main">Skip to the page</a>
 
-<header class="site-header">
-  <a class="home-link" href="./index.html">The Hartley Family Archive</a>
+<header class="site-header"><a class="home-link" href="./index.html">The Hartley Family Archive</a>
   <nav class="site-nav" aria-label="Primary">
-    <a href="./index.html">Home</a>
+    <a href="./index.html" aria-current="page">Home</a>
     <a href="./people.html">People</a>
     <a href="./places.html">Places</a>
-    <a href="./map.html">Map</a>
     <a href="./sources.html">Sources</a>
     <a href="./photos.html">Photos</a>
     <a href="./charts.html">Charts</a>
-    <a href="./stories.html">Stories</a>
-    <a href="./events.html">Events</a>
-    <a href="./discoveries.html">Discoveries</a>
+    <a href="./stories.html">Stories &amp; events</a>
   </nav>
   <form class="site-search" action="./search.html" method="get" role="search" data-root=".">
     <label for="site-q" class="visually-hidden">Search this site</label>
@@ -36,28 +32,23 @@
     <button type="submit" class="visually-hidden" tabindex="-1">Search</button>
   </form>
 </header>
-<div class="site-hero" aria-hidden="true">
-    <picture><source media="(max-width: 600px)" srcset="media/hero/1ceb77c8eb4574c2-800.jpg" width="800" height="518"><img src="media/hero/1ceb77c8eb4574c2.jpg" width="1200" height="777" alt="" loading="lazy" fetchpriority="low" decoding="async"></picture>
-  </div>
-
 <main id="main" tabindex="-1">
-<article class="home">
-  <div class="home-top">
-    <div class="home-welcome"><img class="home-curtain" src="assets/symbols/curtain.svg" width="520" height="82" alt="" aria-hidden="true">
-      <p class="page-kind home-family">The Hartley and Bradford families</p>
-      <h1>The Hartley Family Archive</h1>
+<article class="home"><figure class="home-hero" aria-hidden="true"><picture><source media="(max-width: 600px)" srcset="media/hero/1ceb77c8eb4574c2-800.jpg" width="800" height="521"><img src="media/hero/1ceb77c8eb4574c2.jpg" width="1200" height="782" alt="" loading="lazy" fetchpriority="low" decoding="async"></picture></figure><div class="home-top portrait-medium">
+    <div class="home-welcome"><h1>The Hartley and Bradford families</h1>
       <p class="home-lede">People, places, photographs and records from one family&#39;s history, with the evidence behind every fact.</p>
       <form class="site-search home-search" action="search.html" method="get" role="search" data-root=".">
-        <label for="home-q" class="visually-hidden">Search this site</label>
-        <input id="home-q" name="q" type="search" placeholder="Search a name, a town, a record" autocomplete="off">
-        <button type="submit" class="visually-hidden" tabindex="-1">Search</button>
+        <label for="home-q" class="home-search-label"><svg class="icon icon-research" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8.5A5 5 0 1 1 3.5 8.5A5 5 0 1 1 13.5 8.5ZM12.2 12.2L16.5 16.5"/></svg><span class="visually-hidden">Search this site</span></label>
+        <input id="home-q" name="q" type="search" placeholder="Name, place or record" autocomplete="off">
+        <button type="submit" class="home-search-go">Search</button>
       </form>
-      <p class="home-examples">Try: <a href="search.html?q=Hartley">Hartley</a>, <a href="search.html?q=Lindqvist">Lindqvist</a>, <a href="search.html?q=Fairview">Fairview</a>, <a href="search.html?q=Easton">Easton</a></p>
-      
+      <p class="home-examples"><span>Try:</span> <a class="pill" href="search.html?q=Hartley">Hartley</a><a class="pill" href="search.html?q=Lindqvist">Lindqvist</a><a class="pill" href="search.html?q=Fairview">Fairview</a><a class="pill" href="search.html?q=Easton">Easton</a></p>
+      <div class="home-intro"><figure class="embed"><img class="embed-img" src="media/embeds/c2de5c70cbe9e8b5.jpg" alt="The extended family gathered for a reunion, around 1945" loading="lazy"><figcaption>The extended family gathered for a reunion, around 1945</figcaption></figure>
+<p>A record of the Hartley family and the lines that married into it: Bradford, Cole, Reed, Frost and Webb. It is drawn from census and vital records, newspapers, and the family's own papers and photographs.</p>
+<p>Start with a family line below, browse the <a href="people.html">people</a> by family name, or read through the <a href="sources.html">sources</a> the record is built on. Every fact on a person's page links back to the source that supports it.</p></div>
     </div>
     
     <div class="home-ancestor">
-      <a class="home-ancestor-photo-link" href="persons/p-de957bcda1.html" tabindex="-1" aria-hidden="true"><img class="home-ancestor-photo" src="media/profiles/0965165a5bc64e4f.jpg" alt=""></a>
+      <a class="home-ancestor-photo-link" href="persons/p-de957bcda1.html" tabindex="-1" aria-hidden="true"><img class="home-ancestor-photo" src="media/profiles/0965165a5bc64e4f.jpg" width="354" height="512" alt=""></a>
       <div class="home-ancestor-text">
         <span class="page-kind">Featured ancestor</span>
         <a class="home-ancestor-name" href="persons/p-de957bcda1.html">Thomas Edward Hartley, b. abt. 1840</a>
@@ -68,50 +59,59 @@
   </div>
   
 
+
   
   <section class="featured-article" aria-labelledby="featured-title" data-featured>
-    <p class="page-kind">From the newspapers<span data-f="where"> &middot; Fairview Champion</span><span data-f="date"> &middot; 20 December 1883</span></p>
-    <h2 id="featured-title"><a href="sources/s-ge9ac9h64p.html" data-f="title">Hunters return from the Marsh Creek, 1883</a></h2>
-    <p class="featured-opening" data-f="opening">HOME FROM THE MARSH CREEK. The hunting party which left Fairview on the morning of the 12th for a week in camp on the Marsh Creek, near Granton, returned on Wednesday evening, tired, sunburned in spite of the season, and in the best of spirits.…</p>
-    <p class="featured-more"><span data-f="words">182 words</span> &middot; <a href="sources/s-ge9ac9h64p.html" data-f="read">Read the article</a></p>
-    <p class="note">Articles of 150 words or more.</p>
+    <a class="featured-pic" href="sources/s-ge9ac9h64p.html" data-f="pic" tabindex="-1" aria-hidden="true"><img src="media/thumbs/4c2a0834bf0c7fc9.jpg" alt="" data-f="thumb" loading="lazy"></a>
+    <div class="featured-text">
+      <p class="page-kind">From the newspapers<span data-f="where"> &middot; Fairview Champion</span><span data-f="date"> &middot; 20 December 1883</span></p>
+      <h2 id="featured-title"><a href="sources/s-ge9ac9h64p.html" data-f="title">Hunters return from the Marsh Creek, 1883</a></h2>
+      <p class="featured-opening" data-f="opening">The hunting party which left Fairview on the morning of the 12th for a week in camp on the Marsh Creek, near Granton, returned on Wednesday evening, tired, sunburned in spite of the season, and in the best of spirits. The party was made up…</p>
+      <p class="featured-people" data-f="people">Thomas Edward Hartley</p>
+      <p class="featured-more"><a href="sources/s-ge9ac9h64p.html" data-f="read">Read it</a> <span class="featured-words" data-f="words">182 words</span></p>
+    </div>
     
   </section>
   
 
   
   <section class="home-section" aria-labelledby="family-lines">
-    <h2 id="family-lines">Start with a family line</h2>
-    <ul class="family-lines">
-      <li><a class="family-line" href="surnames/hartley.html">
-        <span class="family-line-name">Hartley</span>
-        <span class="family-line-detail">Easton → Fairview &middot; from 1840</span>
-        <span class="family-line-count">8 people</span>
-      </a></li>
-      <li><a class="family-line" href="surnames/lindqvist.html">
-        <span class="family-line-name">Lindqvist</span>
-        <span class="family-line-detail">from 1872</span>
-        <span class="family-line-count">6 people</span>
-      </a></li>
-      <li><a class="family-line" href="surnames/penrose.html">
-        <span class="family-line-name">Penrose</span>
-        <span class="family-line-detail">from 1876</span>
-        <span class="family-line-count">6 people</span>
-      </a></li>
-      <li><a class="family-line" href="surnames/avery.html">
-        <span class="family-line-name">Avery</span>
-        <span class="family-line-detail">from 1922</span>
-        <span class="family-line-count">2 people</span>
-      </a></li>
+    <h2 id="family-lines">Start with a family line</h2><ul class="pcards home-lines" data-size="m">
+      <li>
+<a class="pcard" href="surnames/hartley.html">
+  <span class="pcard-pic"><img src="media/profiles/012e298c1fd18d8e.jpg" alt="" loading="lazy"></span>
+  <span class="pcard-body"><span class="pcard-title">Hartley</span><span class="pcard-sub">Easton → Fairview · from 1840</span><span class="pcard-sub">8 people</span></span>
+</a></li>
+      <li>
+<a class="pcard is-whole" href="surnames/lindqvist.html">
+  <span class="pcard-pic is-drawn"><img src="assets/placeholders/story-letters.svg" alt="" loading="lazy"></span>
+  <span class="pcard-body"><span class="pcard-title">Lindqvist</span><span class="pcard-sub">from 1872</span><span class="pcard-sub">6 people</span></span>
+</a></li>
+      <li>
+<a class="pcard is-whole" href="surnames/penrose.html">
+  <span class="pcard-pic is-drawn"><img src="assets/placeholders/story-book.svg" alt="" loading="lazy"></span>
+  <span class="pcard-body"><span class="pcard-title">Penrose</span><span class="pcard-sub">from 1876</span><span class="pcard-sub">6 people</span></span>
+</a></li>
+      <li>
+<a class="pcard is-whole" href="surnames/avery.html">
+  <span class="pcard-pic is-drawn"><img src="assets/placeholders/story-lamp.svg" alt="" loading="lazy"></span>
+  <span class="pcard-body"><span class="pcard-title">Avery</span><span class="pcard-sub">from 1922</span><span class="pcard-sub">2 people</span></span>
+</a></li>
       
     </ul>
   </section>
   
 
+  
+  
+  
   <section class="home-section" aria-labelledby="other-ways">
     <h2 id="other-ways">Or explore another way</h2>
     <div class="home-ways">
-      <div class="home-way">
+      
+      <div class="home-ways-main">
+      
+      <div class="home-way home-way-map">
         <h3>By place</h3>
         
 <figure class="drawn-map">
@@ -137,10 +137,11 @@
   </div>
   
 </figure>
-        <p><a href="places.html">All 2 places &rarr;</a> &middot; <a href="map.html">The family's places on a map</a></p>
+        <p><a href="places.html">All 2 places</a> &middot; <a href="map.html">The family's places on a map</a></p>
       </div>
       
-      <div class="home-way">
+      
+      <div class="home-way home-way-time">
         <h3>By time</h3>
         <p class="note">People born in each half century.</p>
         <nav class="period-bar" aria-label="People by the half century they were born in">
@@ -153,52 +154,116 @@
 </nav>
       </div>
       
-      <div class="home-way">
-        
-        <h3>By chart</h3>
-        <p><a href="charts.html">The family tree</a> &middot; <a href="related.html">How are two people related?</a></p>
-        
-        
-        <h3>Are you family?</h3>
-        <p>Every person's page says how they are related to Thomas Edward Hartley.</p>
-        
-        <h3>Everyone and everything</h3>
-        <p><a href="people.html">People</a> &middot; <a href="sources.html">Sources</a> &middot; <a href="photos.html">Photos</a> &middot; <a href="events.html">Events</a></p>
       </div>
+      
+      
+      <div class="home-ways-side">
+      
+      <div class="home-way">
+        <h3>By chart</h3><ul class="home-charts">
+          <li><a href="charts.html#type=pedigree"><span><svg class="icon icon-chart" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8.5H7V11.5H2.5ZM13 3.5H17.5V6.5H13ZM13 13.5H17.5V16.5H13ZM7 10H10M10 5V15M10 5H13M10 15H13"/></svg>Family tree</span></a></li>
+          <li><a href="charts.html#type=fan"><span><svg class="icon icon-chart-fan" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 15A7.5 7.5 0 0 1 17.5 15ZM6.5 15A3.5 3.5 0 0 1 13.5 15M10 7.5V11.5M4.7 9.7L7.5 12.5M15.3 9.7L12.5 12.5"/></svg>Fan chart</span></a></li>
+          <li><a href="charts.html#type=descendants"><span><svg class="icon icon-chart-descendants" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H12V6H8ZM10 6V9M4 9H16M4 9V12M10 9V12M16 9V12M2.5 12H5.5V15H2.5ZM8.5 12H11.5V15H8.5ZM14.5 12H17.5V15H14.5Z"/></svg>Descendants</span></a></li>
+          <li><a href="related.html"><span><svg class="icon icon-chart-related" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 13.5A2 2 0 1 1 2.5 13.5A2 2 0 1 1 6.5 13.5ZM17.5 13.5A2 2 0 1 1 13.5 13.5A2 2 0 1 1 17.5 13.5ZM4.5 11.5V8H15.5V11.5M10 8V4.5M8 3H12"/></svg>How related</span></a></li>
+        </ul>
+      </div>
+      
+      
+      <div class="home-way">
+        <h3>Graves to visit</h3>
+        <a class="home-graves" href="graves.html"><img src="assets/symbols/page-graves.svg" alt="" width="46" height="52" loading="lazy">
+          <span>1 family grave in 1 place, with where to find each one</span></a>
+      </div>
+      
+      <div class="home-way home-family-box">
+        <h3>Are you family?</h3>
+        <p>Pick two people to see how they are related. Every person's page says how they are related to Thomas Edward Hartley.</p>
+        
+        <div class="home-family-pick" data-family hidden>
+          <span class="ctl ctl-picker" data-picker-wrap><svg class="icon icon-person" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17"/></svg><label class="visually-hidden" for="fam-pick-a">First person</label><input id="fam-pick-a" type="search" data-picker="a" placeholder="A name" autocomplete="off"></span>
+          <span class="ctl ctl-picker" data-picker-wrap><svg class="icon icon-person" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17"/></svg><label class="visually-hidden" for="fam-pick-b">Second person</label><input id="fam-pick-b" type="search" data-picker="b" placeholder="Another name" autocomplete="off"></span>
+          <button type="button" class="ctl" data-family-go disabled>Show how</button>
+          <p class="note home-family-note" data-family-note aria-live="polite"></p>
+        </div>
+        <p data-family-fallback><a href="related.html">How are two people related?</a></p>
+        
+      </div>
+      
+      </div>
+      
     </div>
   </section>
+  
 
   
   <section class="home-section" aria-labelledby="home-stories">
     <h2 id="home-stories">Stories</h2>
-    <ul class="story-cards">
-      <li><a class="story-card" href="stories/how-the-hartleys-came-to-fairview.html">
-        <span class="story-card-title">How the Hartleys came to Fairview</span>
-        <span class="story-card-summary">A New York-born bookkeeper settles in a Kansas railroad town and raises his family there.</span>
-        <span class="story-card-years">1850 to 1882</span>
-      </a></li>
+    <div class="home-stories">
+      <ul class="pcards is-wide home-story" data-size="l">
+        <li>
+<a class="pcard is-whole" href="stories/how-the-hartleys-came-to-fairview.html">
+  <span class="pcard-pic is-drawn"><img src="assets/placeholders/story-lamp.svg" alt="" loading="lazy"></span>
+  <span class="pcard-body"><span class="pcard-title">How the Hartleys came to Fairview</span><span class="pcard-text">A New York-born bookkeeper settles in a Kansas railroad town and raises his family there.</span><span class="pcard-sub">1850 to 1882 · 1 min read</span></span>
+</a></li>
+      </ul>
       
-    </ul>
-    <p><a href="stories.html">All stories</a></p>
+      
+      <div class="home-news">
+        <h3>From the newspapers</h3>
+        <ul class="rrows"><li class="rrow">
+  <span class="rrow-pic is-tag" aria-hidden="true"><img class="rrow-tag" src="assets/symbols/record-newspaper.svg" alt="" width="34" height="44" loading="lazy"></span>
+  <span class="rrow-date"><b>4 March 1948</b></span>
+  <span class="rrow-main"><a href="sources/s-vme3hhkdm1.html">Obituary - Louisa May Hartley, Fairview Gazette, March 1948</a><small class="rrow-line">Fairview Gazette · Ada Jane Hartley, Calvin George Hartley, Edwin Pryor and 3 more</small></span>
+</li><li class="rrow">
+  <span class="rrow-pic" aria-hidden="true"><img class="rrow-thumb" src="media/thumbs/4c2a0834bf0c7fc9.jpg" alt="" width="48" height="48" loading="lazy"><img class="rrow-badge" src="assets/symbols/record-newspaper.svg" alt="" width="17" height="22" loading="lazy"></span>
+  <span class="rrow-date"><b>20 December 1883</b></span>
+  <span class="rrow-main"><a href="sources/s-ge9ac9h64p.html">Hunters return from the Marsh Creek, 1883</a><small class="rrow-line">Fairview Champion · Thomas Edward Hartley</small></span>
+</li><li class="rrow">
+  <span class="rrow-pic is-tag" aria-hidden="true"><img class="rrow-tag" src="assets/symbols/record-newspaper.svg" alt="" width="34" height="44" loading="lazy"></span>
+  <span class="rrow-date"><b>March 1871</b></span>
+  <span class="rrow-main"><a href="sources/s-ea61339378.html">Marriage notice - Thomas Hartley &amp; Margaret Cole, 1871</a><small class="rrow-line">Fairview Champion · Margaret A. Cole, Thomas Edward Hartley</small></span>
+</li></ul>
+      </div>
+      
+    </div>
+    <p><a href="stories.html">All stories &amp; events</a></p>
   </section>
   
 
-  <div class="home-intro"><h3>The Hartley Family</h3>
-<p>A record of the Hartley family and the lines that married into it — Bradford, Cole, Reed, Frost, and Webb — drawn from census and vital records, newspapers, and the family's own papers and photographs.</p>
-<figure class="embed"><img class="embed-img" src="media/embeds/c2de5c70cbe9e8b5.jpg" alt="The extended family gathered for a reunion, around 1945" loading="lazy"><figcaption>The extended family gathered for a reunion, around 1945</figcaption></figure>
-<p>Start with a family line above, browse the <a href="people.html">people</a> by family name, or read through the <a href="sources.html">sources</a> the record is built on. Every fact on a person's page links back to the source that supports it.</p></div>
+  <div class="home-foot">
+    
+    <section aria-labelledby="recently-added">
+      <h2 id="recently-added">Recently added</h2>
+      <ul class="home-recent">
+        <li><span><svg class="icon icon-source" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5H12L15 5.5V17.5H5ZM12 2.5V5.5H15M7.5 9H12.5M7.5 12H12.5M7.5 15H10.5"/></svg><span class="home-recent-text"><a href="sources/s-7xzcj5506r.html">Castle family Bible register - births, marriages and deaths, 1881 to 2015</a><small>Record</small></span></span></li>
+        <li><span><svg class="icon icon-source" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5H12L15 5.5V17.5H5ZM12 2.5V5.5H15M7.5 9H12.5M7.5 12H12.5M7.5 15H10.5"/></svg><span class="home-recent-text"><a href="sources/s-ge9ac9h64p.html">Hunters return from the Marsh Creek, 1883</a><small>Record</small></span></span></li>
+        <li><span><svg class="icon icon-source" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5H12L15 5.5V17.5H5ZM12 2.5V5.5H15M7.5 9H12.5M7.5 12H12.5M7.5 15H10.5"/></svg><span class="home-recent-text"><a href="sources/s-vme3hhkdm1.html">Obituary - Louisa May Hartley, Fairview Gazette, March 1948</a><small>Record</small></span></span></li>
+        <li><span><svg class="icon icon-person" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17"/></svg><span class="home-recent-text"><a href="persons/p-scy53nxt2z.html">Arthur Penrose</a><small>Person</small></span></span></li>
+        <li><span><svg class="icon icon-person" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17"/></svg><span class="home-recent-text"><a href="persons/p-rda6xar5de.html">Carl Lindqvist</a><small>Person</small></span></span></li>
+        <li><span><svg class="icon icon-person" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17"/></svg><span class="home-recent-text"><a href="persons/p-2bwevp9s1c.html">Cody Avery</a><small>Person</small></span></span></li>
+        
+      </ul>
+      
+    </section>
+    
 
-  
-  <h2>Recent discoveries</h2>
-  <div class="discoveries-teaser">
-    <ul><li>3 July 2026: Proved the parents of Thomas Edward Hartley: Caleb Comstock Hartley and Chastina Augusta Reed, from the 1850 census and a written proof argument. See: <a href="persons/p-de957bcda1.html">Thomas Edward Hartley</a> · <a href="sources/s-3p8v6n0d5t.html">Parents of Thomas Edward Hartley - proof argument</a></li></ul>
+    
+    <section aria-labelledby="home-discoveries">
+      <h2 id="home-discoveries">Discoveries</h2>
+      <ul class="disc-cards is-small"><li class="disc-card is-small">
+  <a class="disc-pic is-tag" href="sources/s-3p8v6n0d5t.html" tabindex="-1" aria-hidden="true"><img src="assets/symbols/record-proof-argument.svg" alt="" width="34" height="44" loading="lazy"></a>
+  <div class="disc-body"><p class="disc-date">3 July 2026</p>
+    <h3 class="disc-head">Proved the parents of Thomas Edward Hartley</h3><div class="disc-text"><p>Caleb Comstock Hartley and Chastina Augusta Reed, from the 1850 census and a written proof argument.</p></div><p class="disc-links">See: <a href="persons/p-de957bcda1.html">Thomas Edward Hartley</a> · <a href="sources/s-3p8v6n0d5t.html">Parents of Thomas Edward Hartley - proof argument</a></p>
   </div>
-  <p><a href="discoveries.html">All discoveries →</a></p>
+</li></ul>
+      <p><a href="discoveries.html">All discoveries</a></p>
+    </section>
+    
+  </div>
   
-  <p><a href="graves.html">Graves to visit</a></p>
 
   
-</article>
+</article><script type="fha/lazy" data-src="vendor/fha-home.js" data-near=".featured-article, .home-family-box"></script>
 
 <div class="print-foot">
   <p class="print-only">Printed from The Hartley Family Archive.</p>
@@ -206,13 +271,14 @@
 </main>
 <footer class="site-footer">
 
-  <p>Generated by fha site. Living people and restricted material are excluded from this snapshot.</p>
-
-  <p class="date-notation-link"><a href="./dates.html">How to read the dates</a></p>
+  <p class="footer-row">
+    <span class="footer-line"> <span class="footer-item"><a href="people.html">42 people</a></span> <span class="footer-item"><a href="places.html">2 places</a></span> <span class="footer-item"><a href="sources.html">13 records</a></span> <span class="footer-item"><a href="photos.html">6 photos</a></span></span>
+    <span class="footer-line"> <span class="footer-item"><a href="./discoveries.html">Discoveries</a></span> <span class="footer-item date-notation-link"><a href="./dates.html">How to read the dates</a></span>
+</span> <span class="footer-line"><span class="footer-item footer-note">Living people and private records are left out of this copy.</span></span></p>
 </footer>
 
 <script src="./vendor/fha-site.js" defer></script>
 <script src="./vendor/fha-search.js" defer></script>
-<script src="./vendor/fha-save-chart.js" defer></script>
+
 </body>
 </html>
