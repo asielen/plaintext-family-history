@@ -1207,7 +1207,7 @@ article.source .source-reads h2 { margin-top: 0; }
   ul.pcards.is-wall > .ptile { break-inside: avoid; padding: 0 0 6pt; }
   ul.pcards.is-wall > .index-group { column-span: all; padding-top: 8pt; }
   .pcard.is-tile { height: auto; background: none; }
-  ul.pcards.is-wall { --print-tile-h: 8cm; --print-reserve: calc(var(--print-tile-h) + 1.5cm); }
+  ul.pcards.is-wall { --print-tile-h: 8cm; --print-reserve: calc(var(--print-tile-h) + 2.5cm); }
   .pcard.is-tile .pcard-pic > img { width: auto; max-width: 100%; height: auto; max-height: var(--print-tile-h); }
   .pcard.is-tile .pcard-body, .pcard.is-tile.cap-top .pcard-body { position: static; opacity: 1; padding: 2pt 0 0; background: none; }
   .pcard.is-tile .pcard-title, .pcard.is-tile .pcard-sub { color: #000; }

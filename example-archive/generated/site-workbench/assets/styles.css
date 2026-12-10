@@ -1679,7 +1679,7 @@ article.source .source-reads h2 { margin-top: 0; }
   /* A tile prints at most --print-tile-h tall, the whole picture scaled
      down, never cropped; a heading reserves that and a caption's room. One
      value, so the two cannot drift apart. */
-  ul.pcards.is-wall { --print-tile-h: 8cm; --print-reserve: calc(var(--print-tile-h) + 1.5cm); }
+  ul.pcards.is-wall { --print-tile-h: 8cm; --print-reserve: calc(var(--print-tile-h) + 2.5cm); }
   .pcard.is-tile .pcard-pic > img { width: auto; max-width: 100%; height: auto; max-height: var(--print-tile-h); }
   .pcard.is-tile .pcard-body, .pcard.is-tile.cap-top .pcard-body { position: static; opacity: 1; padding: 2pt 0 0; background: none; }
   .pcard.is-tile .pcard-title, .pcard.is-tile .pcard-sub { color: #000; }
