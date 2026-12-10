@@ -344,11 +344,17 @@ main > :first-child, main > article > :first-child { margin-top: 0; }
 .kin-line .ahnentafel-no { font-size: var(--text-xs); color: var(--muted); white-space: nowrap; }
 .kin-line .note { color: var(--muted); font-size: var(--text-sm); }
 
-/* The owner's labels on a record (research status, projects): italic words
-   between middots, never pills. Not facts. */
-ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0; margin: 0 0 var(--space-5); }
+/* The owner's tags under a person's name (SPEC §9 `tags:`): italic words
+   between middots, never pills, each a link to the page of everyone who
+   carries it. */
+ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0;
+               margin: calc(-1 * var(--space-2)) 0 var(--space-3); }
 .tag-pill { font-style: italic; font-size: var(--text-sm); color: var(--muted); margin: 0; }
 .tag-pill + .tag-pill::before { content: "\00b7"; font-style: normal; padding: 0 0.45em; }
+/* Past six tags, "+3" opens the rest. */
+.tag-more { font-size: var(--text-sm); color: var(--muted); margin: 0 0 0 0.6em; }
+.tag-more summary { cursor: pointer; }
+.tag-more ul.tag-pills { margin: var(--space-1) 0 0; }
 
 /* Homepage intro (notes/home.md). First paragraph reads as a lead. */
 .home-intro { max-width: var(--measure-prose); margin-top: var(--space-7); }
@@ -419,6 +425,17 @@ ul.family-lines { list-style: none; padding: 0; margin: var(--space-3) 0 0;
 .story-panel dl.meta { margin: 0; }
 figure.embed .fig-num { font-style: normal; font-weight: 700; }
 figure.embed a { display: block; }
+/* A picture that opens its photo page brightens a little under the pointer
+   or keyboard focus and shows a small arrow in its corner (plan B1, C2). */
+figure.embed a { position: relative; width: fit-content; max-width: 100%; margin: 0 auto; }
+figure.embed a:hover .embed-img, figure.embed a:focus-visible .embed-img { filter: brightness(1.08); }
+figure.embed a::after { content: "\2197"; position: absolute; right: var(--space-2); bottom: var(--space-2);
+                        width: 1.5rem; height: 1.5rem; border-radius: 4px;
+                        background: rgb(0 0 0 / 0.75); color: #fff; font: 700 0.8125rem/1.5rem var(--font-sans);
+                        text-align: center; opacity: 0; transition: opacity 0.12s; pointer-events: none; }
+figure.embed a:hover::after, figure.embed a:focus-visible::after { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { figure.embed a::after { transition: none; } }
+@media print { figure.embed a::after { content: none; } }
 /* The Stories index (stories.html): one card per written story, then the
    newspaper stories as a plain list. */
 ul.story-cards { list-style: none; padding: 0; margin: var(--space-3) 0 0;
@@ -1211,11 +1228,10 @@ body.popup-open { overflow: hidden; }
   .popup-panel { overflow: visible; padding-top: var(--space-3); }
 }
 
-/* A source page: the scan first, large, with the transcription beside it
-   on a wide screen; zoom buttons and a row of pages under it. The picture
-   never floats over the text; a zoomed picture scrolls inside its frame. */
-.source-top { display: grid; gap: var(--space-5); margin: 0 0 var(--space-5); }
-@media (min-width: 64rem) { .source-top.has-text { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
+/* A source page: the scan large, with zoom buttons and a row of pages under
+   it, in the record column (see "A source page's frame", below); the
+   transcription is full width under the frame. A zoomed picture scrolls
+   inside its frame. */
 .source-scan { margin: 0; }
 .scan-view { overflow: auto; max-height: 80vh; background: var(--surface-sunken);
              border-radius: var(--radius-md); text-align: center; }
@@ -1236,18 +1252,16 @@ ol.scan-pages img { width: 3.5rem; height: 3.5rem; object-fit: cover; border-rad
                     background: var(--surface-sunken); display: block; }
 ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offset: 1px; }
 .source-text h2 { margin-top: 0; }
-/* The page scrolls once: on a wide screen the scan stays in view beside a
-   long transcription instead of the text scrolling in a box of its own. */
-@media (min-width: 64rem) {
-  /* The pinned scan fits the screen exactly: its tools and pages take
-     their room and the picture's frame the rest. */
-  .source-top.has-text .source-scan { position: sticky; top: var(--space-3); align-self: start;
-                                      display: flex; flex-direction: column;
-                                      max-height: calc(100vh - 2 * var(--space-3)); }
-  .source-top.has-text .scan-view { max-height: none; flex: 0 1 auto; min-height: 8rem; }
-  .source-top.has-text .source-scan figcaption, .source-top.has-text ol.scan-pages { flex: none; }
-  .source-top.has-text ol.scan-pages { flex-wrap: nowrap; overflow-x: auto; padding-bottom: var(--space-1); }
-}
+/* "Read alongside the text" lifts the scan out of the record column and
+   pins it at the side of the screen while the text is read; fha-source.js
+   sets is-alongside (and is-beside-scan on the text, which makes room), and
+   only on a screen wide enough to offer it. The column keeps its height. */
+.source-scan.is-alongside { position: fixed; top: var(--space-4); right: var(--space-4); z-index: 2;
+                            width: min(28rem, 36vw); max-height: calc(100vh - 2 * var(--space-4)); overflow: auto;
+                            background: var(--page); padding: var(--space-3); border-radius: var(--radius-md);
+                            box-shadow: 0 2px 14px rgba(0, 0, 0, 0.18); }
+.source-scan.is-alongside .scan-view { max-height: 50vh; }
+.source-text.is-beside-scan { max-width: calc(100% - min(28rem, 36vw) - var(--space-6)); }
 /* A transcription: the transcriber's lines kept as typed, Markdown's shapes
    given, the transcriber's own marks ("[illegible]", "____") set lightly
    apart but never changed. */
@@ -1365,9 +1379,66 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
   .rrow { grid-template-columns: 8.5rem minmax(0, 1fr) auto; grid-template-areas: "date main n"; }
   .icon-mark { filter: none !important; }
   .timeline li.tl-marked { list-style: disc; }
+  ul.tl li.tl-marked::before { content: ""; }
 }
-.cite-copy { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: var(--text-sm); }
+.cite-copy { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+.cite-copy[hidden] { display: none; }
 .cite-copied { color: var(--muted); font-style: italic; }
+/* A source page's frame: the title, the facts and the citation in the
+   right column, then what the record says and who it names; the scan in the
+   left, one grid. The transcription runs full width under the frame. In the
+   page the title comes first, so a screen reader and a phone meet it before
+   the record; the columns put the record at the left from 48rem. The charm or tag beside the title hangs in the gap between
+   the columns, which is wide enough for it from 80rem. */
+.source-frame { display: grid; gap: var(--space-5); margin: 0 0 var(--space-6); }
+.source-head h1 { font-size: var(--text-xl); margin: var(--space-1) 0 var(--space-3); }
+.source-head dl.meta { margin: var(--space-4) 0; max-width: none; }
+@media (min-width: 48rem) {
+  .source-frame.has-record { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start;
+                             column-gap: var(--space-6); }
+  .source-frame.has-record .source-head { grid-column: 2; grid-row: 1; }
+  .source-frame.has-record .source-record { grid-column: 1; grid-row: 1; }
+  .source-frame.has-facts .source-record { grid-row: 1 / span 2; }
+  .source-frame.has-facts .source-facts { grid-column: 2; grid-row: 2; }
+}
+@media (min-width: 80rem) { .source-frame.has-record { column-gap: var(--space-8); } }
+/* The sections of the page are a step under the frame's title, at every width. */
+article.source h2 { font-size: var(--text-lg); margin-top: var(--space-6); }
+.source-facts h2:first-child { margin-top: 0; }
+.source-facts > * + h2 { margin-top: var(--space-6); }
+/* Every list on the page ends where the facts and the citation end. */
+article.source ul.prows, article.source ul.rrows { max-width: none; }
+.mark-legend .legend-item { white-space: nowrap; }
+/* The citation: a soft box, the small Copy button at its corner. */
+.cite-box { display: flex; gap: var(--space-3); align-items: flex-start; margin: var(--space-4) 0;
+            padding: var(--space-3) var(--space-4); background: var(--surface); border-radius: var(--radius-md); }
+.cite-text { flex: 1; min-width: 0; margin: 0; max-width: none; font-family: var(--font-serif);
+             font-size: var(--text-sm); color: var(--ink-soft); }
+/* What this record says: a mark, what it says, what it supports and for
+   whom, on light rules under the heavy one, as Key facts are. With the
+   three parts only, the header row is for a screen reader alone. */
+table.claims.says { border-top: var(--rule-heavy); font-size: var(--text-base); }
+table.claims.says th, table.claims.says td { padding: var(--space-3) var(--space-3) var(--space-3) 0; vertical-align: top; }
+table.claims.says.says-bare thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+table.claims.says td.claim-mark { width: 1.75rem; }
+table.claims.says td.say-for { width: 32%; color: var(--ink-soft); font-size: var(--text-sm); }
+.say-type { color: var(--ink); font-weight: 700; }
+.say-detail, .say-instead { display: block; margin-top: var(--space-1); font-size: var(--text-sm); color: var(--muted); }
+.say-instead { color: var(--ink-soft); }
+@media (max-width: 40rem) {
+  table.claims.says.says-bare { display: table; }
+  table.claims.says.says-bare tbody tr { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); }
+  table.claims.says.says-bare td.say-for { grid-column: 2; width: auto; padding-top: 0; }
+  table.claims.says.says-bare td { border-bottom: none; }
+  table.claims.says.says-bare tbody tr { border-bottom: 1px solid var(--rule); }
+}
+/* The records before and after this one, at the page's foot. */
+.source-step { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-4);
+               margin: var(--space-6) 0 0; padding-top: var(--space-3); border-top: 1px solid var(--rule); }
+.source-step a { display: block; max-width: 26rem; }
+.source-step small { display: block; color: var(--muted); font-size: var(--text-xs); }
+.source-step .step-next { margin-left: auto; text-align: right; }
+.prow-face .icon { width: 100%; height: 100%; padding: 0.6rem; color: var(--muted); box-sizing: border-box; }
 /* A wide table scrolls sideways inside its own box rather than the page. */
 .table-scroll { overflow-x: auto; }
 /* A census household: one row per person, one column per question. */
@@ -1677,6 +1748,13 @@ a.fha-name:hover { color: var(--accent); }
 .person-map { margin: var(--space-4) 0; }
 .person-map h3 { margin-top: 0; }
 .person-map .map-svg { max-height: 320px; cursor: default; }
+/* The life map arrives with its script: hold its room (the map's 3 to 1
+   frame) while it loads, so the page below does not jump. Without script
+   nothing is held and the numbered list is the map. */
+@media (scripting: enabled) {
+  .person-map-canvas[hidden] { display: block; visibility: hidden; width: 100%;
+                               aspect-ratio: 3 / 1; max-height: 320px; }
+}
 .person-map-stops { padding-left: var(--space-5); margin: var(--space-2) 0 0; }
 
 /* The Family section's family tree: drawn by the Charts page's renderer
@@ -1890,21 +1968,79 @@ a.fha-name:hover { color: var(--accent); }
 [data-paper="tabloid"][data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 11 / 17; }
 .chart-tiles-print { display: none; }
 
-/* Life at a glance: where the person lived (.lived-strip) beside the
-   timeline. A span sits on a thick ink rule, a single record on a hairline,
-   so the difference never rests on colour. */
-.glance { display: grid; grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr); gap: 0 var(--space-6);
-          align-items: start; }
-@media (max-width: 40rem) { .glance { grid-template-columns: minmax(0, 1fr); } }
-/* No places to show: the timeline takes the full width, not the narrow column. */
-.glance > .timeline:first-child { grid-column: 1 / -1; }
-.lived-strip { list-style: none; margin: var(--space-2) 0; padding: 0; font-size: var(--text-sm); }
-.lived-strip li { padding: var(--space-2) 0 var(--space-2) var(--space-3); margin-bottom: var(--space-2);
-                  border-left: 1px solid var(--rule-strong); }
-.lived-strip li.lived-span { border-left: var(--rule-heavy); }
-.lived-years { display: block; font-weight: 700; font-variant-numeric: tabular-nums; }
-.lived-place { color: var(--ink-soft); }
-.glance-note { font-size: var(--text-xs); }
+/* Life at a glance (plan A): short dated lines on a thin rail, each with a
+   hollow dot or its drawn mark; where the person was living runs down the
+   left edge as a strip of boxed places, each beside the lines of its years
+   (prototype .vt, .vseg). A span of years has a heavier box than a single
+   record, so the difference never rests on colour. */
+.life-tl { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-4);
+           margin: var(--space-3) 0 0; }
+.life-tl-plain { grid-template-columns: minmax(0, 1fr); }
+.tl-place { writing-mode: vertical-rl; transform: rotate(180deg); margin: -1px 0 0; max-width: none;
+            border: 1px solid var(--ink); padding: var(--space-2) var(--space-1); min-height: 5.5rem;
+            font-size: var(--text-xs); line-height: 1.3; text-align: center; background: var(--paper); }
+.tl-place-span { border-width: 2px; }
+.life-tl > .tl-place:nth-of-type(even) { background: var(--surface); }
+/* Sideways text draws a link's underline beside the letters: keep it on
+   the name's outer side, clear of the years. */
+.tl-place a { color: var(--ink); text-underline-position: right; }
+.tl-place-years { color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Lines outside every stay: no box at all, so nothing reads as an empty place. */
+.life-tl > .tl-place.tl-place-none { border-color: transparent; background: none; }
+ul.tl { list-style: none; margin: 0; padding: var(--space-1) 0; border-left: 3px solid var(--rule); max-width: none; }
+ul.tl li { position: relative; display: flex; flex-wrap: wrap; gap: 0 var(--space-4); align-items: baseline;
+           margin: 0; padding: var(--space-1) 0 var(--space-1) var(--space-5); }
+ul.tl li::before { content: ""; position: absolute; left: -0.5rem; top: calc(var(--space-1) + 0.45em);
+                   width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--paper);
+                   border: 2px solid var(--muted); }
+ul.tl li.tl-marked::before { content: none; }
+ul.tl .tl-mark { position: absolute; left: -0.6rem; top: calc(var(--space-1) + 0.2em); width: 1rem; height: 1rem; }
+ul.tl .tl-date { flex: 0 0 9.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+ul.tl .tl-what { flex: 1 1 18rem; }
+ul.tl li.tl-family { color: var(--ink-soft); font-style: italic; }
+ul.tl li.tl-family .tl-date { font-weight: 400; }
+ul.tl li.tl-context { color: var(--muted); font-size: var(--text-sm); font-style: italic; }
+ul.tl .tl-age { color: var(--muted); font-size: var(--text-xs); font-style: normal; white-space: nowrap; }
+ul.tl .tl-label { font-size: var(--text-xs); font-style: normal; font-weight: 700; margin-right: var(--space-1); }
+@media (max-width: 40rem) { ul.tl .tl-date { flex-basis: 100%; } }
+.glance-note { font-size: var(--text-xs); max-width: none; }
+/* Undated facts under the timeline (plan A4): a plain list, never in it. */
+.also-recorded-head { font-size: var(--text-base); margin-bottom: var(--space-1); }
+ul.also-recorded { margin: 0 0 var(--space-4); padding-left: var(--space-5); }
+ul.also-recorded li { margin: var(--space-1) 0; }
+/* Key facts: the wedding's page after the Married line, and the places
+   lived joined by arrows. */
+.fact-event::before { content: "\00b7"; color: var(--muted); padding-right: 0.45em; }
+.fact-arrow { color: var(--muted); }
+/* Friends & associates beside the Family section on a wide screen (plan F):
+   a ruled list, each name with how they knew the person in small type
+   under it. */
+.family-pair { display: flex; flex-wrap: wrap; gap: 0 var(--space-6); align-items: flex-start; }
+.family-pair > section:first-child { flex: 999 1 34rem; min-width: 0; }
+.family-pair > .friends { flex: 1 1 18rem; }
+.family-pair > .friends h2 { font-size: var(--text-xl); }
+dl.friends-list { margin: var(--space-3) 0 0; border-top: var(--rule-heavy); }
+dl.friends-list > div { padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
+dl.friends-list dt, dl.friends-list dd { margin: 0; }
+dl.friends-list dd { color: var(--muted); font-size: var(--text-sm); }
+/* Wide enough (plan F2): the name at the left and how they knew each other
+   at the right, in two columns; stacked on a phone. */
+.friends { container-type: inline-size; }
+@container (min-width: 26rem) {
+  dl.friends-list > div { display: grid; grid-template-columns: minmax(9rem, 2fr) 3fr;
+                          gap: var(--space-4); align-items: baseline; }
+}
+/* Research notes and Open questions close the page side by side (plan I),
+   the questions in a soft box; one over the other on a phone. */
+.notes-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+              gap: var(--space-5) var(--space-6); align-items: start; margin-top: var(--space-7); }
+.notes-pair h2 { margin-top: 0; font-size: var(--text-xl); }
+/* The same room above both headings, so they sit on one line. */
+.notes-research { padding-top: var(--space-4); }
+.notes-pair ul { margin: var(--space-2) 0 0; padding-left: var(--space-5); }
+.notes-pair li { margin: var(--space-1) 0; }
+.notes-questions { background: var(--surface); padding: var(--space-4) var(--space-5); }
+.notes-more { margin: var(--space-3) 0 0; font-size: var(--text-sm); }
 .thin-invite { background: var(--surface); padding: var(--space-4) var(--space-5); max-width: var(--measure-prose); }
 .page-menu { display: flex; flex-wrap: wrap; gap: 0 var(--space-5); margin: var(--space-6) 0 0;
              padding: var(--space-2) 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
@@ -2419,7 +2555,7 @@ main select:focus { border-bottom-color: var(--ink); }
   .site-footer, .screen-only, .elsewhere,
   .source-scan figcaption a[data-scan-full], .place-map:has(> iframe) { display: none !important; }
   .print-only-inline { display: inline !important; }
-  .scan-view, .source-top .transcript, .insp { max-height: none; overflow: visible; }
+  .scan-view, .source-text .transcript, .insp { max-height: none; overflow: visible; }
   /* A wide table prints whole rather than cut at the scroll edge. A census
      household fits the paper's width: its answers wrap onto a second line
      rather than run off the edge. */
@@ -2468,11 +2604,15 @@ main select:focus { border-bottom-color: var(--ink); }
   /* A record says what it is before its scan, on the same sheet: the kind
      line and title move above the scan, and the scan is capped so both fit
      on a Letter or A4 sheet under the site's name. */
-  /* Only a source with a scan is reordered: a flex article will not split,
-     so a text-only source printed its first sheet with the site name alone. */
-  article.source:has(.source-scan) { display: flex; flex-direction: column; }
-  article.source:has(.source-scan) > .page-kind, article.source:has(.source-scan) > h1 { order: -1; }
-  article.source > h1 { margin-bottom: var(--space-4); break-after: avoid; }
+  /* The frame is a block on paper, so the title, the scan and the facts
+     follow one another and the page splits where a sheet ends: a grid or flex
+     article will not split, which once printed a first sheet with the site
+     name alone. */
+  .source-frame { display: block; }
+  .source-scan.is-alongside { position: static; width: auto; box-shadow: none; }
+  .source-text.is-beside-scan { max-width: none; }
+  .source-head h1 { margin-bottom: var(--space-4); break-after: avoid; }
+  .source-step { display: none; }
   main .scan-view img { max-height: 7in !important; }
   /* Rotate is for reading on the screen: on paper the scan prints the way
      the file holds it, in its ordinary frame. */
@@ -2484,12 +2624,19 @@ main select:focus { border-bottom-color: var(--ink); }
   /* The family tree stays whole on its sheet, fitted to the paper's width
      (the drawing scales with its own proportions). */
   .ptree-body svg { break-inside: avoid; }
-  /* Life at a glance: the places lived run across the top and the timeline
-     follows under them, so a long timeline breaks across sheets instead of
-     moving whole to the next one. */
-  .glance { display: block; }
-  .lived-strip { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
-  .lived-strip li { margin: 0; break-inside: avoid; }
+  /* Life at a glance: a grid row does not split across sheets, so on paper
+     each place is a plain line over the lines of its years and a long
+     timeline runs on to the next sheet; a line is never split, and a place
+     keeps with its first line. */
+  .life-tl { display: block; }
+  .tl-place { writing-mode: horizontal-tb; transform: none; min-height: 0; border: 0;
+              padding: 0; margin: var(--space-3) 0 0; text-align: left; font-weight: 700;
+              break-after: avoid; }
+  /* Lines outside every stay open with a short rule and a gap, so on
+     paper they never read as more lines of the place printed above. */
+  .life-tl > .tl-place.tl-place-none { height: 0; width: 6rem; min-height: 0;
+                                       border: 0; border-top: 1px solid var(--rule); }
+  ul.tl li { break-inside: avoid; }
   /* The year scale stays with the first person under it, and a person's row is never split. */
   .who-axis { break-after: avoid; }
   .who-row { break-inside: avoid; }

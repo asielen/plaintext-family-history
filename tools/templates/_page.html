@@ -49,7 +49,9 @@
   {%- endfor %}
 </div>
 {%- if gallery %}
-<p class="photo-strip-more"><a href="{{ gallery.href }}">{% if gallery.count == 1 %}See the photo{% else %}See all {{ '{:,}'.format(gallery.count) }} photos{% endif %}</a></p>
+{%- if gallery.count > 1 %}
+<p class="photo-strip-more"><a href="{{ gallery.href }}">See all {{ '{:,}'.format(gallery.count) }} photos</a></p>
+{%- endif %}
 {%- endif %}
 {%- endmacro %}
 

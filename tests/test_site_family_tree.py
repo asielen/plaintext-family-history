@@ -332,7 +332,7 @@ class FamilyTreeTests(_TreeBase):
         self._run(linked=False)
         page = self._page('p-aaaaaaaaaa')
         friends = page[page.index('id="friends"'):]
-        friends = friends[:friends.index('</ul>')]
+        friends = friends[:friends.index('</dl>')]
         self.assertIn('Charley Layng', friends)
         self.assertNotIn('Margaret Cole', friends)
 

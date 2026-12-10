@@ -613,6 +613,7 @@
     var display = (cfg.display || []).concat(attr('data-display').split(/\s+/).filter(Boolean));
     if (!cfg.noun) cfg.noun = [attr('data-noun-one') || 'entry', attr('data-noun') || 'entries'];
     var timer = null;
+    var printing = false;   // paper holds the whole list, not the page the screen shows
     var at = { page: 1, pages: 1, first: 0, list: [] };
     var emptyEl = root.querySelector('[data-index-empty]');
 
@@ -659,7 +660,9 @@
       var size = sizeOf(state);
       var first = 0;
       var last;
-      if (pagerEl) {
+      if (printing) {
+        last = list.length;
+      } else if (pagerEl) {
         at.pages = Math.max(1, Math.ceil(list.length / size));
         at.page = Math.min(Math.max(1, parseInt(state.page, 10) || 1), at.pages);
         first = (at.page - 1) * size;
@@ -984,6 +987,10 @@
       if (id) { reveal(id); return; }
       apply();
     });
+    // Paper gets every row the list holds, not the 50 the screen shows, so a
+    // printed period or family never stops short without saying so.
+    window.addEventListener('beforeprint', function () { printing = true; apply(); });
+    window.addEventListener('afterprint', function () { printing = false; apply(); });
     root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; });
     apply();
     var start = addressAnchor();
@@ -1102,20 +1109,41 @@
   }
   api.recordRow = recordRow;
 
+  /* The small drawn person (`icon('person')` in _parts.html), for a row
+   * with no picture. */
+  function personIcon() {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    var attrs = {'class': 'icon icon-person', viewBox: '0 0 20 20', width: '18', height: '18',
+      'aria-hidden': 'true', focusable: 'false', fill: 'none', stroke: 'currentColor',
+      'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round'};
+    Object.keys(attrs).forEach(function (k) { svg.setAttribute(k, attrs[k]); });
+    var path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17');
+    svg.appendChild(path);
+    return svg;
+  }
+
   /* A person row (`person_row` in _parts.html): `p` has href, name, years,
    * line, face and drawn, or `charm` (a drawn charm's address) for a place,
-   * an event or the like in a mixed list; no `href` names the row in plain
-   * words. */
+   * an event or the like in a mixed list. With no href the name is plain
+   * words (someone the tree has no page for); with no face the drawn person
+   * stands in. */
   function personRow(p) {
     var li = el('li', 'prow');
     var face = el('span', 'prow-face' + (p.charm ? ' is-charm' : p.drawn ? ' is-drawn' : ''));
     face.setAttribute('aria-hidden', 'true');
     if (p.charm || p.face) face.appendChild(picture(null, p.charm || p.face, 40, 40));
+    else face.appendChild(personIcon());
     li.appendChild(face);
     var main = el('span', 'prow-main');
-    var a = p.href ? el('a', null, p.name) : el('span', 'prow-name', p.name);
-    if (p.href) a.href = p.href;
-    main.appendChild(a);
+    if (p.href) {
+      var a = el('a', null, p.name);
+      a.href = p.href;
+      main.appendChild(a);
+    } else {
+      main.appendChild(el('span', 'prow-name', p.name));
+    }
     if (p.line) main.appendChild(el('small', null, p.line));
     li.appendChild(main);
     li.appendChild(el('span', 'prow-years', p.years || ''));
@@ -1338,6 +1366,19 @@
     cfg.display = ['open'];
     var made = lister(root, names.people, cfg);
     view = made.view;
+    // On paper every open name lists all of its people.
+    var kept = null;
+    window.addEventListener('beforeprint', function () {
+      kept = groups.map(function (g) { return g.shown; });
+      groups.forEach(function (g) {
+        if (g.body && g.li.classList.contains('is-open')) fill(g, 1e9);
+      });
+    });
+    window.addEventListener('afterprint', function () {
+      if (!kept) return;
+      groups.forEach(function (g, i) { if (g.body && kept[i]) fill(g, kept[i]); });
+      kept = null;
+    });
     // The A to Z strip's "No family name" lands on a row that opens.
     window.addEventListener('hashchange', function () {
       var m = /^#name-(.+)$/.exec(window.location.hash);

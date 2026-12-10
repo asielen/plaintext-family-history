@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}{{ display }} - {{ site_title }}{% endblock %}
+{% block content %}
+{#- Everyone who carries one tag (SPEC §9 `tags:`), each a person the site
+    already gives a page, in birth order. The page never counts or hints at
+    people it leaves out. -#}
+<article class="tag-page">
+  <p class="page-kind">Tag</p>
+  <h1>{{ display }}</h1>
+  <p>{{ count }} {{ 'person' if count == 1 else 'people' }} on this site {{ 'carries' if count == 1 else 'carry' }} this tag.</p>
+  {#- 50 at a time once the page's script runs (vendor/fha-index.js); with
+      JavaScript off every row shows. -#}
+  <section class="index-page index-embedded" data-index="tag" data-noun-one="person" data-noun="people">
+  <ul class="index-rows" data-index-list>
+    {% for p in people %}<li class="index-row"><span class="index-year">{{ p.years }}</span><span class="index-main">{{ p.html }}{% if p.summary %}<span class="index-line">{{ p.summary }}</span>{% endif %}</span></li>
+    {% endfor %}
+  </ul>
+  {% if people | length > 50 %}<p class="index-count" data-index-count aria-live="polite"></p>{% endif %}
+  <p class="index-more"><a href="#" class="btn" data-index-more hidden>Show 50 more</a></p>
+  </section>
+  <p><a href="../people.html">Everyone on this site</a></p>
+</article>
+<script src="../vendor/fha-index.js"></script>
+{% endblock %}

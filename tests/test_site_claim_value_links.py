@@ -199,8 +199,8 @@ class SharedSiteTests(_Built):
         self.assertShared(page)
         self.assertRegex(page, 'clerk for ' + link('persons', MARGARET, 'Margaret Cole'))
         self.assertIn('hired hand for <span class="redacted">Living Person</span>', page)
-        self.assertRegex(page, 'named in ' + link('sources', LETTER, 'the Cole letter'))
-        self.assertRegex(page, 'moved to ' + link('places', FAIRVIEW, 'Fairview'))
+        self.assertRegex(page, 'Named in ' + link('sources', LETTER, 'the Cole letter'))
+        self.assertRegex(page, 'Moved to ' + link('places', FAIRVIEW, 'Fairview'))
 
     def test_person_key_facts(self) -> None:
         page = self.page(f'persons/{THOMAS}.html')
@@ -216,8 +216,8 @@ class SharedSiteTests(_Built):
     def test_source_page_claims_table(self) -> None:
         page = self.page(f'sources/{BIBLE}.html')
         self.assertShared(page)
-        self.assertRegex(page, '<td>clerk for ' + link('persons', MARGARET, 'Margaret Cole') + '</td>')
-        self.assertIn('<td>hired hand for <span class="redacted">Living Person</span></td>', page)
+        self.assertRegex(page, '<td>clerk for ' + link('persons', MARGARET, 'Margaret Cole') + '(?:<span|</td>)')
+        self.assertIn('<td>hired hand for <span class="redacted">Living Person</span>', page)
         self.assertRegex(page, '<td>named in ' + link('sources', LETTER, 'the Cole letter'))
         self.assertRegex(page, '<td>moved to ' + link('places', FAIRVIEW, 'Fairview'))
 
@@ -240,9 +240,9 @@ class SharedSiteTests(_Built):
     def test_a_place_the_words_link_is_named_once(self) -> None:
         # "moved to [[l-…|Fairview]]" at Fairview: not "moved to Fairview at Fairview".
         page = self.page(f'persons/{THOMAS}.html')
-        line = next(x for x in page.splitlines() if 'moved to' in x)
+        line = next(x for x in page.splitlines() if 'Moved to' in x)
         self.assertEqual(words(line).count('Fairview'), 1, line)
-        self.assertRegex(line, 'moved to ' + link('places', FAIRVIEW, 'Fairview'))
+        self.assertRegex(line, 'Moved to ' + link('places', FAIRVIEW, 'Fairview'))
 
     def test_a_link_in_bold_is_withheld(self) -> None:
         for rel in (f'persons/{THOMAS}.html', f'sources/{BIBLE}.html'):
@@ -252,7 +252,7 @@ class SharedSiteTests(_Built):
     def test_text_like_a_link_marker_prints_as_written(self) -> None:
         page = self.page(f'sources/{BIBLE}.html')
         self.assertRegex(page, '<td>mark 5 then '
-                         + link('persons', MARGARET, 'Margaret Cole') + '</td>')
+                         + link('persons', MARGARET, 'Margaret Cole') + '(?:<span|</td>)')
 
     def test_legacy_tokens_on_plain_text_lines(self) -> None:
         page = self.page(f'persons/{WALT}.html')
@@ -277,15 +277,15 @@ class LinkedPreviewTests(_Built):
         self.assertClean(without_edit_forms(page))
         self.assertRegex(page, 'clerk for ' + link('persons', MARGARET, 'Margaret Cole'))
         self.assertRegex(page, 'hired hand for ' + link('persons', IDA, 'Ida Wren'))
-        self.assertRegex(page, 'named in ' + link('sources', LETTER, 'the Cole letter'))
-        self.assertRegex(page, 'moved to ' + link('places', FAIRVIEW, 'Fairview'))
+        self.assertRegex(page, 'Named in ' + link('sources', LETTER, 'the Cole letter'))
+        self.assertRegex(page, 'Moved to ' + link('places', FAIRVIEW, 'Fairview'))
         self.assertRegex(page, '<span class="role-detail">hired hand for '
                          + link('persons', IDA, 'Ida Wren') + '</span>')
 
     def test_source_page_claims_table(self) -> None:
         page = self.page(f'sources/{BIBLE}.html')
         self.assertClean(without_edit_forms(page))
-        self.assertRegex(page, '<td>hired hand for ' + link('persons', IDA, 'Ida Wren') + '</td>')
+        self.assertRegex(page, '<td>hired hand for ' + link('persons', IDA, 'Ida Wren') + '(?:<span|</td>)')
 
     def test_bold_and_legacy_tokens(self) -> None:
         self.assertRegex(self.page(f'persons/{THOMAS}.html'),
