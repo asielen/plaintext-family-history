@@ -42,6 +42,7 @@
 //
 // Code map:
 //   PACING, between           the rhythm, and one random draw from a range
+//   loadSteps / slowPageWords / slowSkipsLine   the three check-ins on a slow page, and its words
 //   ancMediaUrl               an Ancestry gallery item's viewer address, checked
 //   SITES                     each site's ledger name, keys and record address
 //                             (Ancestry's: records, and a person's gallery items)
@@ -79,8 +80,19 @@
     settleMs: [4 * SEC, 8 * SEC],
     // Between two pages of the Newspapers.com clippings list.
     listPauseMs: [3 * SEC, 8 * SEC],
-    // A page that does not finish loading in this long stops the run.
+    // A slow connection must not end a walked-away-from batch. A page that
+    // has not finished loading is checked on three times before it is given
+    // up on: after loadTimeoutMs (the first look), again after loadRetryMs
+    // more, then the page is loaded once more and given loadReloadMs. All
+    // three are far longer than betweenMs[0], so the reload never asks the
+    // site sooner than the batch's own gap between two records.
     loadTimeoutMs: 90 * SEC,
+    loadRetryMs: 150 * SEC,
+    loadReloadMs: 150 * SEC,
+    // A page that finished loading but whose record is not on it yet (a slow
+    // script) is read again after this long, twice, before it is judged. It
+    // asks the site for nothing: only the open tab is read again.
+    readRetryMs: 20 * SEC,
     // A panel whose service worker did not answer (stopped by the browser
     // between two messages) asks again after this long, a few times.
     askRetryMs: 250,
@@ -102,6 +114,36 @@
   // aside after this many, one more than other stops, so a short outage over
   // a couple of Starts sets nothing aside.
   const MAX_TROUBLE_TRIES = 3;
+
+  // The three check-ins on a page that is slow to load, in order: how long to
+  // wait, whether to load the page again first, and what the owner is told.
+  // The owner is told in plain words, never about a timer.
+  function loadSteps(P) {
+    P = P || PACING;
+    return [
+      { n: 1, waitMs: P.loadTimeoutMs, reload: false, say: null },
+      { n: 2, waitMs: P.loadRetryMs, reload: false, say: 'This page is slow. Waiting a little longer (2 of 3).' },
+      { n: 3, waitMs: P.loadReloadMs, reload: true,
+        say: 'This page is still slow. Loading it again and waiting (3 of 3).' },
+    ];
+  }
+
+  // Why a record was skipped when all three check-ins failed. It is set aside
+  // like any record that could not be saved, so the owner can bring it back.
+  function slowPageWords(P) {
+    const steps = loadSteps(P);
+    const mins = Math.max(1, Math.round(steps.reduce((s, x) => s + x.waitMs, 0) / MIN));
+    return 'the page never finished loading (checked three times over about ' + mins + ' minutes), so it was skipped' +
+      ' - the connection may be slow; "Try the set-aside ones again" brings it back';
+  }
+
+  // The closing sentence naming the records skipped because they never loaded.
+  function slowSkipsLine(titles) {
+    const t = (titles || []).filter(Boolean);
+    if (!t.length) return '';
+    const shown = t.slice(0, 5).join('; ') + (t.length > 5 ? '; and ' + (t.length - 5) + ' more' : '');
+    return 'Skipped because the page never finished loading (try these again): ' + shown + '.';
+  }
 
   function between(range, rand) {
     const r = typeof rand === 'function' ? rand() : Math.random();
@@ -1065,7 +1107,7 @@
   }
 
   const api = {
-    PACING, SITES, NP_LIST_MAX_PAGES, MAX_PER_RUN, MAX_TRIES, MAX_PARTIAL, MAX_FAILS_IN_A_ROW, MAX_TROUBLE_TRIES,
+    PACING, loadSteps, slowPageWords, slowSkipsLine, SITES, NP_LIST_MAX_PAGES, MAX_PER_RUN, MAX_TRIES, MAX_PARTIAL, MAX_FAILS_IN_A_ROW, MAX_TROUBLE_TRIES,
     between, npClipUrl, npClipIdOf, ancMediaUrl, newLedger, repair, logEvent, addRecords, addClippings, addFoundClippings,
     isDone, markDone, markHeld, markSetAside, markRetry, markPartial, markRefused, requeuePartials, requeueSetAside,
     unsavedCounts, clearUnsaved,
