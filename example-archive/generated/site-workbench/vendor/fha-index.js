@@ -576,6 +576,7 @@
     var display = (cfg.display || []).concat(attr('data-display').split(/\s+/).filter(Boolean));
     if (!cfg.noun) cfg.noun = [attr('data-noun-one') || 'entry', attr('data-noun') || 'entries'];
     var timer = null;
+    var printing = false;   // paper holds the whole list, not the page the screen shows
     var at = { page: 1, pages: 1, first: 0, list: [] };
     var emptyEl = root.querySelector('[data-index-empty]');
 
@@ -622,7 +623,9 @@
       var size = sizeOf(state);
       var first = 0;
       var last;
-      if (pagerEl) {
+      if (printing) {
+        last = list.length;
+      } else if (pagerEl) {
         at.pages = Math.max(1, Math.ceil(list.length / size));
         at.page = Math.min(Math.max(1, parseInt(state.page, 10) || 1), at.pages);
         first = (at.page - 1) * size;
@@ -947,6 +950,10 @@
       if (id) { reveal(id); return; }
       apply();
     });
+    // Paper gets every row the list holds, not the 50 the screen shows, so a
+    // printed period or family never stops short without saying so.
+    window.addEventListener('beforeprint', function () { printing = true; apply(); });
+    window.addEventListener('afterprint', function () { printing = false; apply(); });
     root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; });
     apply();
     var start = addressAnchor();
@@ -1081,13 +1088,15 @@
   }
 
   /* A person row (`person_row` in _parts.html): `p` has href, name, years,
-   * line, face and drawn. With no href the name is plain words (someone the
-   * tree has no page for); with no face the drawn person stands in. */
+   * line, face and drawn, or `charm` (a drawn charm's address) for a place,
+   * an event or the like in a mixed list. With no href the name is plain
+   * words (someone the tree has no page for); with no face the drawn person
+   * stands in. */
   function personRow(p) {
     var li = el('li', 'prow');
-    var face = el('span', 'prow-face' + (p.drawn ? ' is-drawn' : ''));
+    var face = el('span', 'prow-face' + (p.charm ? ' is-charm' : p.drawn ? ' is-drawn' : ''));
     face.setAttribute('aria-hidden', 'true');
-    if (p.face) face.appendChild(picture(null, p.face, 40, 40));
+    if (p.charm || p.face) face.appendChild(picture(null, p.charm || p.face, 40, 40));
     else face.appendChild(personIcon());
     li.appendChild(face);
     var main = el('span', 'prow-main');
@@ -1129,39 +1138,270 @@
     return view;
   }
 
-  /* A row of the People page's results: years, the name as the family knew
-   * her ("Edith Louise (Hartley) Bradford"), and how she is related. */
-  function peopleIndexRow(row) {
-    var li = el('li', 'index-row');
-    li.appendChild(el('span', 'index-year', row.years || ''));
-    var main = el('span', 'index-main');
-    var a = el('a', null, row.full || row.name);
-    a.href = row.href;
-    main.appendChild(a);
-    var line = row.married || row.line;
-    if (line) main.appendChild(el('span', 'index-line', line));
-    li.appendChild(main);
-    return li;
+  /* An entry of data/search-data.js as the dict a person row draws: the
+   * name as the family knew her ("Edith Louise (Hartley) Bradford"), how
+   * she is related (or the married name a search found her by), her years as
+   * exact as known (`yx`, else `years` in the row's words) and her small
+   * round face: the portrait `f`, else one of the drawn pictures `faces[x]`.
+   * `prefix` is the way from the page to the site's root ('' on a page at
+   * the root); an address that is already absolute is left as it is. */
+  function listYears(years) {
+    var y = String(years || '');
+    if (/^b\. /.test(y)) return 'born ' + y.slice(3);
+    if (/^d\. /.test(y)) return 'died ' + y.slice(3);
+    return y.replace('-', ' to ');
   }
+  function fromRoot(path, prefix) {
+    if (!path) return '';
+    return /^(\/|[a-z][a-z0-9+.-]*:)/i.test(path) ? path : (prefix ? prefix + '/' : '') + path;
+  }
+  function entryPerson(e, names, prefix) {
+    var drawn = e.f === undefined;
+    var face = drawn ? ((names && names.faces && e.x !== undefined && names.faces[e.x]) || '')
+      : (e.f === 1 ? 'media/faces-row/' + idOf(e.href) + '.jpg' : e.f);
+    return { href: fromRoot(e.href, prefix), name: e.full || e.name,
+             years: e.yx !== undefined ? e.yx : listYears(e.years),
+             line: e.married || e.line || '', face: fromRoot(face, prefix), drawn: drawn };
+  }
+  api.entryPerson = entryPerson;
+  api.listYears = listYears;
 
+  /* The people of one family name (or of none: the entries with no `s`),
+   * in birth order, as the page builds them. */
+  function peopleOf(names, slug) {
+    var out = names.people.filter(function (e) { return (e.s || '_none') === slug; });
+    out.sort(function (a, b) {
+      return bornOf(a) - bornOf(b) || compare(a.name, b.name) || (a.href < b.href ? -1 : 1);
+    });
+    return out;
+  }
+  api.peopleOf = peopleOf;
+
+  /* The People page: a search box, then each family name as a row that
+   * opens in place. The page holds the names, the largest one's first rows
+   * and the people with no family name; the rest come from the search file
+   * as a row is opened. Which are open is kept in the address
+   * ("#open=hartley,cole"; none given means the largest only). */
   function peoplePage(root) {
     var names = window.FHA_SEARCH;
     var browse = root.querySelector('[data-index-browse]');
     var results = root.querySelector('[data-index-results]');
+    var sortBox = root.querySelector('[data-people-sort]');
     if (!names) return;
     var cfg = peopleConfig(names);
-    cfg.render = peopleIndexRow;
+    cfg.render = function (row) { return personRow(entryPerson(row, names, '')); };
+    cfg.sortDefault = 'best';
+    var groups = [];
+    var largest = '';
+    var shownNames = 0;
+    var total = names.people.length;
+    var view = null;
+
+    function setOpen(g, open) {
+      g.li.classList.toggle('is-open', open);
+      if (g.toggle) g.toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (g.body) g.body.hidden = !open;
+    }
+
+    /* "Show 50 more" under a row's people, when the search file holds more
+     * than are drawn. */
+    function addRest(g) {
+      var list = peopleOf(names, g.slug);
+      if (g.rest) { g.rest.remove(); g.rest = null; }
+      if (list.length <= g.shown) return;
+      g.rest = el('p', 'sgroup-rest');
+      var more = el('button', 'ctl', 'Show ' + number(Math.min(PAGE_SIZE, list.length - g.shown)) + ' more');
+      more.type = 'button';
+      more.addEventListener('click', function () {
+        var was = g.shown;
+        fill(g, was + PAGE_SIZE);
+        var link = g.ul.children[was] && g.ul.children[was].querySelector('a');
+        if (link) link.focus({ preventScroll: true });
+      });
+      g.rest.appendChild(more);
+      g.body.appendChild(g.rest);
+    }
+
+    /* A row's people from the search file, `n` of them. */
+    function fill(g, n) {
+      var list = peopleOf(names, g.slug);
+      if (!g.body) {
+        g.body = el('div', 'sgroup-body');
+        g.body.id = 'sg-' + g.slug;
+        g.ul = el('ul', 'prows');
+        g.body.appendChild(g.ul);
+        g.li.appendChild(g.body);
+        g.toggle.setAttribute('aria-controls', g.body.id);
+      }
+      while (g.ul.firstChild) g.ul.removeChild(g.ul.firstChild);
+      list.slice(0, n).forEach(function (e) { g.ul.appendChild(personRow(entryPerson(e, names, ''))); });
+      g.shown = Math.min(n, list.length);
+      addRest(g);
+    }
+
+    function openSlugs(state) {
+      if (state.open === undefined) return [largest];
+      return state.open === 'none' ? [] : state.open.split(',');
+    }
+
+    function sync(state) {
+      var open = openSlugs(state);
+      groups.forEach(function (g) {
+        var want = open.indexOf(g.slug) >= 0;
+        if (want && !g.body) fill(g, PAGE_SIZE);
+        setOpen(g, want);
+      });
+    }
+
+    function toggled() {
+      var state = view.get();
+      var open = groups.filter(function (g) { return g.li.classList.contains('is-open'); })
+        .map(function (g) { return g.slug; });
+      var same = open.length === 1 && open[0] === largest;
+      if (same) delete state.open; else state.open = open.length ? open.join(',') : 'none';
+      view.set(state, true);
+    }
+
+    root.querySelectorAll('.sgroup').forEach(function (li) {
+      var g = { li: li, slug: li.getAttribute('data-slug'), body: li.querySelector('.sgroup-body'),
+                ul: null, rest: null, shown: 0, toggle: null };
+      g.ul = g.body && g.body.querySelector('.prows');
+      g.shown = g.ul ? g.ul.children.length : 0;
+      if (g.slug !== '_none' && li.classList.contains('is-open')) largest = g.slug;
+      var head = li.querySelector('.sgroup-head');
+      var nameEl = li.querySelector('.sgroup-name');
+      var count = li.querySelector('.sgroup-n');
+      var page = nameEl && nameEl.tagName === 'A' ? nameEl.getAttribute('href') : '';
+      var toggle = el('button', 'sgroup-toggle');
+      toggle.type = 'button';
+      toggle.appendChild(el('span', 'sgroup-chev'));
+      toggle.lastChild.setAttribute('aria-hidden', 'true');
+      toggle.appendChild(el('span', 'sgroup-name', nameEl ? nameEl.textContent : ''));
+      if (count) toggle.appendChild(count);
+      toggle.setAttribute('aria-expanded', li.classList.contains('is-open') ? 'true' : 'false');
+      if (g.body) {
+        g.body.id = 'sg-' + g.slug;
+        toggle.setAttribute('aria-controls', g.body.id);
+      }
+      head.textContent = '';
+      head.appendChild(toggle);
+      if (page) {
+        var about = el('a', 'sgroup-page', 'Name page');
+        about.href = page;
+        about.setAttribute('aria-label', 'The ' + toggle.querySelector('.sgroup-name').textContent + ' page');
+        head.appendChild(about);
+      }
+      g.toggle = toggle;
+      // The page's "All 138 on the Hartley page" link gives way to a
+      // button, now that the script has the rest of the people.
+      var rest = g.body && g.body.querySelector('.sgroup-rest');
+      if (rest) rest.remove();
+      toggle.addEventListener('click', function () {
+        var open = !li.classList.contains('is-open');
+        if (open && !g.body) fill(g, PAGE_SIZE);
+        setOpen(g, open);
+        toggled();
+      });
+      if (g.body && g.slug !== '_none') addRest(g);
+      groups.push(g);
+      if (g.slug !== '_none') shownNames += 1;
+    });
+
     cfg.idle = function (state, act) {
       if (!act) return !state.q;
       if (browse) browse.hidden = false;
       if (results) results.hidden = true;
+      if (sortBox) sortBox.hidden = true;
+      var countEl = root.querySelector('[data-index-count]');
+      if (countEl) {
+        countEl.textContent = shownNames ? number(total) + (total === 1 ? ' person' : ' people') +
+          ' in ' + number(shownNames) + (shownNames === 1 ? ' family name' : ' family names')
+          : number(total) + (total === 1 ? ' person' : ' people');
+      }
+      sync(state);
       return true;
     };
     cfg.after = function () {
       if (browse) browse.hidden = true;
       if (results) results.hidden = false;
+      if (sortBox) sortBox.hidden = false;
     };
-    return lister(root, names.people, cfg);
+    cfg.display = ['open'];
+    var made = lister(root, names.people, cfg);
+    view = made.view;
+    // On paper every open name lists all of its people.
+    var kept = null;
+    window.addEventListener('beforeprint', function () {
+      kept = groups.map(function (g) { return g.shown; });
+      groups.forEach(function (g) {
+        if (g.body && g.li.classList.contains('is-open')) fill(g, 1e9);
+      });
+    });
+    window.addEventListener('afterprint', function () {
+      if (!kept) return;
+      groups.forEach(function (g, i) { if (g.body && kept[i]) fill(g, kept[i]); });
+      kept = null;
+    });
+    // The A to Z strip's "No family name" lands on a row that opens.
+    window.addEventListener('hashchange', function () {
+      var m = /^#name-(.+)$/.exec(window.location.hash);
+      if (!m) return;
+      groups.forEach(function (g) {
+        if (g.slug === m[1] || (m[1] === 'none' && g.slug === '_none')) {
+          if (!g.li.classList.contains('is-open')) { g.toggle.click(); }
+        }
+      });
+    });
+    // The no-script page shows the people of no family name; with script
+    // they open like the others, closed to start.
+    sync(view.get());
+    return made;
+  }
+
+  /* People by when they were born: everyone the search file gives a birth
+   * year, a period (the bar across the top) at a time, searched and sorted
+   * in the browser. The bar's links, which go to a complete list for a
+   * reader with no script, become buttons. */
+  function timePage(root) {
+    var names = window.FHA_SEARCH;
+    if (!names) return;
+    var years = parseInt(root.getAttribute('data-years'), 10) || 50;
+    root.querySelectorAll('.period-bar a[data-value]').forEach(function (a) {
+      var b = el('button', a.className);
+      b.type = 'button';
+      Array.prototype.forEach.call(a.attributes, function (at) {
+        if (at.name !== 'href' && at.name !== 'class') b.setAttribute(at.name, at.value);
+      });
+      while (a.firstChild) b.appendChild(a.firstChild);
+      b.setAttribute('aria-pressed', 'false');
+      a.parentNode.replaceChild(b, a);
+    });
+    var rows = names.people.filter(function (e) { return /^\d+$/.test(String(e.born || '')); });
+    function start(row) { return String(Math.floor(parseInt(row.born, 10) / years) * years); }
+    var view = null;
+    var cfg = {
+      filters: { when: function (row, v) { return start(row) === v; } },
+      facet: { when: start },
+      query: function (list, q) {
+        var api = searchApi();
+        return api ? api.search({ fold: names.fold, people: list }, q).people : [];
+      },
+      sorts: {
+        old: function (a, b) { return bornOf(a) - bornOf(b) || compare(a.name, b.name); },
+        'new': function (a, b) { return bornOf(b) - bornOf(a) || compare(a.name, b.name); },
+        name: function (a, b) { return compare(a.name, b.name) || bornOf(a) - bornOf(b); }
+      },
+      sortDefault: 'old',
+      group: function (sort) {
+        if (view && view.view.get().when) return null;
+        if (sort === 'name') return null;
+        return function (row) { var s = parseInt(start(row), 10); return s + ' to ' + (s + years - 1); };
+      },
+      render: function (row) { return personRow(entryPerson(row, names, '')); },
+      noun: ['person', 'people']
+    };
+    view = lister(root, rows, cfg);
+    return view;
   }
 
   /* A list already on the page (events, a surname's people, a person's
@@ -1286,7 +1526,7 @@
    * a list from its own data file adds its kind here, in a script loaded
    * after this one (FhaIndex.pages.photos = function (root) {...}); any
    * other kind is a list already in the page (domPage). */
-  var pages = { sources: sourcesPage, people: peoplePage };
+  var pages = { sources: sourcesPage, people: peoplePage, time: timePage };
   api.pages = pages;
   api.domPage = domPage;
 
