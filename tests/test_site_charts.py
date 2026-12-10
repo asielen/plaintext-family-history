@@ -371,7 +371,7 @@ class ChartReviewFixTests(_ChartsBase):
         css = (Path(__file__).resolve().parent.parent / 'design' / 'styles.css').read_text(encoding='utf-8')
         block = css[css.index('/* Printing a chart (charts.html).'):]
         block = block[block.index('@media print {'):]
-        self.assertRegex(block, r'\.chart-sheet\.chart-preview \.chart-body svg[^{]*\{[^}]*max-height: var\(--chart-h')
+        self.assertRegex(block, r'\.chart-sheet\.chart-preview \.chart-body svg[^{]*\{[^}]*max-height: (?:calc\()?var\(--chart-h')
 
 
 @unittest.skipUnless(HAS_NODE, 'node is not installed')

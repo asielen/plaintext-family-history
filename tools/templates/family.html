@@ -70,14 +70,16 @@
   <h2>Children</h2>
   <div class="table-scroll">
   <table class="claims family-children">
-    <thead><tr><th>No.</th><th>Name</th><th class="date-cell">Lived</th><th>Married</th><th>Their family</th></tr></thead>
+    <thead><tr><th>No.</th><th>Name</th><th class="date-cell">Lived</th><th>Married</th></tr></thead>
     <tbody>
     {%- for c in f.children %}
       <tr><td>{{ loop.index }}</td>
         <td><span class="fgs-kid"><span class="prow-face fgs-kid-face{% if c.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if c.face %}<img src="{{ c.face }}" alt="" width="32" height="32" loading="lazy">{% else %}{{ icon('person') }}{% endif %}</span><span>{% if c.url %}<a href="{{ c.url }}">{{ c.name }}</a>{% else %}{{ c.name }}{% endif %}{% if c.nature %} <span class="note">({{ c.nature }})</span>{% endif %}</span></span></td>
         <td class="date-cell">{% if c.born %}<span class="fgs-life">{{ label_mark('Born', symbol) }}<span class="visually-hidden">Born </span>{{ c.born }}</span>{% endif %}{% if c.died %}<span class="fgs-life">{{ label_mark('Died', symbol) }}<span class="visually-hidden">Died </span>{{ c.died }}</span>{% endif %}</td>
-        <td>{% for m in c.married %}{{ who(m) }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
-        <td>{% for fam in c.families %}<a class="fgs-down" href="{{ fam.href }}">{{ icon('down') }}With {{ fam.spouse }}</a>{% endfor %}</td></tr>
+        {#- Each husband or wife named once, their own family sheet beside
+            the name: the name opens the person, "Family sheet" the couple. -#}
+        <td class="fgs-married">{% for m in c.married %}<span class="fgs-spouse">{{ who(m) }}
+          {%- if m.family %} <a class="fgs-down" href="{{ m.family }}" aria-label="Family sheet: {{ c.name }} and {{ m.name }}">{{ icon('down') }}Family sheet</a>{% endif %}</span>{% endfor %}</td></tr>
     {%- endfor %}
     </tbody>
   </table>

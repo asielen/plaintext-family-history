@@ -4794,6 +4794,35 @@ def _pedigree_years(dates: dict | None) -> str:
     return _chart_lifespan(dates, '–')
 
 
+def _chart_years_words(y: str) -> str:
+    """A chart's short years ('1849–1904', 'b. abt. 1840', 'd. bef. 1920',
+    'b. 1918–1920, d. 1990') in words, as the page around a chart says them:
+    "1849 to 1904", "born about 1840", "died before 1920", "born 1918 to
+    1920, died 1990", as the person page says them (`_plain_lifespan`).
+    The same rule as `wordYears` in vendor/fha-charts.js, so a related page
+    reads the same with or without script."""
+    y = str(y or '').strip()
+    spelled = bool(re.match(r'[bd]\. ', y))
+    y = re.sub(r'\babt\. ', 'about ', y)
+    y = re.sub(r'\bbef\. ', 'before ', y)
+    y = re.sub(r'\baft\. ', 'after ', y)
+    y = re.sub(r'^b\. ', 'born ', y)
+    y = re.sub(r'(^|, )d\. ', r'\1died ', y)
+    return re.sub(r'\s*–\s*', ' to ', y, count=0 if spelled else 1)
+
+
+def _counted_greats(word: str) -> str:
+    """"great-great-great-grandson" as "3rd great-grandson": past
+    great-great, the count of greats is a number, which reads faster than
+    four or five repeats. Great and great-great stay spelled out. The same
+    rule as `countedGreats` in vendor/fha-relate.js."""
+    def repl(m: re.Match) -> str:
+        n = len(m.group(1)) // 6
+        tail = 'th' if 11 <= n % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')
+        return f'{n}{tail} great-'
+    return re.sub(r'((?:great-){3,})', repl, str(word or ''))
+
+
 def _fan_years(dates: dict | None) -> str:
     """The years line under a fan name: '1840-1941', 'b. 1840', 'd. 1941' or '',
     each year in `_chart_year`'s short form ('abt. 1850-bef. 1920'). Birth and
@@ -4993,6 +5022,13 @@ def _plain_year(edtf) -> str:
     about = '~' in s or '%' in s
     unsure = '?' in s or '%' in s
     return f'{"about " if about else ""}{year}{" (unconfirmed)" if unsure else ""}'
+
+
+# A numbered record row on a page that is not a person's (an event, a
+# place, a story): its count of facts that differ compares the record with
+# people's pages, not with this one, so the row leaves the mark off rather
+# than tell a reader it disagrees with "this page".
+_NOT_A_PERSON_PAGE = {'differ': 0}
 
 
 def _plain_lifespan(dates: dict | None) -> str:
@@ -7191,6 +7227,10 @@ def _cut_own_date(text: str, pattern: re.Pattern, where: str) -> str:
         # date phrase with a comma or another place phrase straight after.
         rx = (rf'\s+(?:in|on)\s+(?P<d>{core})'
               r'(?=\s*,|\s+(?:in|at|on|near|of|to|from|with|by)\s)')
+    elif where == 'bare':
+        # "to be buried 9 November 2015, Fairview Cemetery": the date on
+        # its own before a comma (an event page's record row only).
+        rx = rf'\s+(?P<d>{core})(?=\s*,)'
     else:
         rx = rf'(?:,\s*|\s+(?:on|in|of)\s+|\s+)(?P<d>{core})\s*\.?\s*$'
     m = re.search(rx, text, re.IGNORECASE)
@@ -7212,7 +7252,7 @@ def _cut_own_date(text: str, pattern: re.Pattern, where: str) -> str:
         new = text[m.end():]
     elif where == 'verb':
         new = m.group('v') + ' ' + text[m.end():]
-    elif where == 'mid':
+    elif where in ('mid', 'bare'):
         new = text[:m.start()] + text[m.end():]
     else:
         new = text[:m.start()]
@@ -7286,6 +7326,42 @@ def _drop_type_lead(value: str, claim_type) -> str:
     if m and m.end() < len(value):
         return value[m.end():]
     return value
+
+
+def _type_lead_name(value: str, claim_type) -> str:
+    """The name a "Thomas Hartley - occupation:" lead opens with, which
+    `_drop_type_lead` takes off with its type word; '' with no such lead.
+    A page about more than one person (an event's records) says it again,
+    so a reader still knows whose job the line gives."""
+    dropped = _drop_type_lead(value, claim_type)
+    if dropped == value:
+        return ''
+    return re.split(r'\s[-–—]\s', value[:len(value) - len(dropped)], maxsplit=1)[0].strip()
+
+
+# The words that already tell a reader what kind of record a line gives,
+# by claim type; a type not listed is said by its own word's start.
+_KIND_SAID = {
+    'birth': r'\bborn\b|\bbirth', 'death': r'\bdied\b|\bdeath|\bdead\b', 'marriage': r'\bmarri|\bwed',
+    'burial': r'\bburi|\binterr', 'baptism': r'\bbapti|\bchristen',
+    'residence': r'\bliv(?:ed|ing|es)\b|\bresid|\bhousehold', 'census': r'\bcensus|\benumerat',
+    'immigration': r'\bimmigra|\barriv|\bcame\b', 'divorce': r'\bdivorc',
+}
+# Kinds whose words are always a sentence of their own ("Service read by").
+_KIND_IS_SENTENCE = frozenset({'event', 'note', 'relationship', 'occupation', 'other', ''})
+
+
+def _event_line_says_kind(text: str, claim_type) -> bool:
+    """True when a record's words on an event page already say what kind of
+    record it is ("buried at Fairview", "married Margaret Cole"), so the
+    line need not open with the kind; a bare "Fairview Cemetery" does not.
+    An occupation's words are the job itself ("bookkeeper"), which reads
+    as one."""
+    kind = str(claim_type or '').strip().lower()
+    if kind in _KIND_IS_SENTENCE:
+        return True
+    said = _KIND_SAID.get(kind) or (r'\b' + re.escape(kind.replace('-', ' ')[:5]))
+    return re.search(said, text, re.I) is not None
 
 
 _DISCOVERY_DATE_RE = re.compile(r'^(\s*(?:[-*+]|#{2,3})\s+)(\d{4}-\d{2}-\d{2})(?=\s*[:.,]?\s)')
@@ -7909,6 +7985,8 @@ _PAGE_SYMBOLS = {
     'search.html': 'page-search',
     'statistics.html': 'page-numbers',
     'surname.html': 'page-surnames', 'surnames-moved.html': 'page-surnames',
+    # A tag page lists people, so it shows the people list's symbol.
+    'tag.html': 'page-person',
 }
 
 # The breadcrumb over each kind of page's title (decision 13; `_page_crumbs`
@@ -7924,6 +8002,7 @@ _CRUMB_PARENTS = {
     'person.html': [_HOME_CRUMB, ('People', 'people.html')],
     'family.html': [_HOME_CRUMB, ('People', 'people.html')],
     'surname.html': [_HOME_CRUMB, ('People', 'people.html')],
+    'tag.html': [_HOME_CRUMB, ('People', 'people.html')],
     'surnames-moved.html': [_HOME_CRUMB, ('People', 'people.html')],
     'born.html': [_HOME_CRUMB, ('People', 'people.html')],
     'by-time.html': [_HOME_CRUMB, ('People', 'people.html')],
@@ -13262,6 +13341,16 @@ class _SiteBuilder:
         kind, target = made
         return self._asset_href(target, page_dir) if kind == 'file' else _rel_href(target, page_dir)
 
+    def _event_lead_html(self, cid: str, name: str, page_dir: Path) -> str:
+        """The name a record's "Name - type:" lead gave, as the page writes a
+        person: linked when it is one of the record's people the build may
+        name (`_shown_claim_people`), else through `_value_html`, which
+        treats the words as every record line does."""
+        for pid in self._shown_claim_people(cid):
+            if name in self._names_written(pid):
+                return self._person_link(pid, page_dir)
+        return str(self._value_html(name, page_dir))
+
     def _event_evidence(self, view: PublicEvent, page_dir: Path) -> dict | None:
         """The event's main evidence shown beside its story (Y2): the first
         record the story cites (else the first member record) whose page
@@ -13543,11 +13632,49 @@ class _SiteBuilder:
                 'status, reviewed FROM claims WHERE id = ?', (cid,)).fetchone()
             if c is None:
                 continue
-            value = self._markup(self._value_html(c['value'], page_dir))
+            # One plain sentence per record, as a person page's own lines
+            # read: the record's words once, without the archive's type
+            # word ("marriage:") or the date the line already gives, and the
+            # place only when the words do not already name it.
+            raw = _drop_type_lead(c['value'] or '', c['type'])
+            value_html = str(self._value_html(raw, page_dir))
+            if not self.workbench:
+                value_html = strip_own_words(value_html, (), c['date_edtf'])
+                own = _own_date_re(c['date_edtf'])
+                if own is not None:
+                    value_html = _cut_own_date(value_html, own, 'bare')
+            # The name the type word followed stays: an event's records are
+            # about several people ("Thomas Hartley, occupation: bookkeeper").
+            # And the kind of record stays when the words alone do not say
+            # it: "Burial: Fairview Cemetery", not a bare "Fairview Cemetery"
+            # (the page draws no mark beside a line to say it instead).
+            lead = _type_lead_name(c['value'] or '', c['type'])
+            said_text = html.unescape(re.sub(r'<[^>]+>', ' ', value_html))
+            word = '' if _event_line_says_kind(said_text, c['type']) else \
+                str(c['type'] or '').strip().lower().replace('-', ' ')
+            if said_text.strip() and (lead or word):
+                rest = value_html
+                if raw[:1].islower() and rest[:1].isupper():
+                    rest = rest[:1].lower() + rest[1:]
+                if lead:
+                    value_html = (f'{self._event_lead_html(c["id"], lead, page_dir)}, '
+                                  f'{_escape(word) + ": " if word else ""}{rest}')
+                else:
+                    value_html = f'{_escape(_cap(word))}: {rest}'
+            value = self._markup(value_html)
             place = self._place_html(c['place_text'], c['place_id'], page_dir)
-            if self._value_links_place(_hold_value_links(c['value'] or '')[1],
-                                       self._shared_place(c['place_text'], c['place_id'])[1]):
+            place_text, place_id = self._shared_place(c['place_text'], c['place_id'])
+            if self._value_links_place(_hold_value_links(c['value'] or '')[1], place_id):
                 place = ''          # the words already name and link it
+            elif place:
+                short = re.sub(r'<[^>]+>', '', str(self._place_short_html(
+                    place_text, place_id, page_dir))).strip()
+                said = html.unescape(re.sub(r'<[^>]+>', ' ', value_html))
+                if short and re.search(rf'(?:\b(?:in|at|near|to|from|of|into)\s+|,\s*)'
+                                       rf'{re.escape(html.unescape(short))}\b', said, re.I):
+                    place = ''      # "..., Fairview" already says where
+            if not re.sub(r'<[^>]+>', '', value_html).strip():
+                value = self._markup(_escape(_cap(str(c['type'] or 'Record').replace('-', ' '))))
             if not self.linked and self._claim_unworded(c['id']):
                 value = self._markup(self._unworded_claim_html(c['id'], c['type'], page_dir))
                 place = self._place_html(c['place_text'], c['place_id'], page_dir)
@@ -13575,7 +13702,8 @@ class _SiteBuilder:
         for entry in sources:
             if entry.get('sid'):
                 record_rows.append({**self._record_row(entry['sid'], page_dir),
-                                    'num': entry['num'], 'id': f'fn-{entry["num"]}'})
+                                    'num': entry['num'], 'id': f'fn-{entry["num"]}',
+                                    **_NOT_A_PERSON_PAGE})
             else:
                 record_rows.append({'num': entry['num'], 'id': f'fn-{entry["num"]}',
                                     'title': '', 'html': entry['html']})
@@ -18868,8 +18996,11 @@ class _SiteBuilder:
                     continue
                 if s.get('redacted'):
                     continue
-                married.append({'name': s.get('name') or '', 'url': s.get('url')})
+                # The husband's or wife's name once, with the couple's own
+                # sheet beside it ("Family sheet"), never the name twice.
                 href = self._family_href(ch['id'], s['id'], page_dir)
+                married.append({'name': s.get('name') or '', 'url': s.get('url'),
+                                'family': href or None})
                 if href:
                     families.append({'href': href, 'spouse': s.get('name') or ''})
             dates = ch.get('dates') or {}
@@ -23463,7 +23594,7 @@ class _SiteBuilder:
             sid = s.get('sid')
             if sid and sid in self.source_pages and sid in self.source_meta:
                 r = self._record_row(sid, page_dir)
-                r.update({'num': s['num'], 'id': f"fn-{s['num']}",
+                r.update({'num': s['num'], 'id': f"fn-{s['num']}", **_NOT_A_PERSON_PAGE,
                           '_order': (0, self.source_meta[sid]['date_min'] or '9999',
                                      fold_accents(self.source_meta[sid]['title'] or '').lower())})
                 records.append(r)
@@ -24609,7 +24740,9 @@ class _SiteBuilder:
                 life=lambda p: person_life_dates(self.conn, p, kc['life_cache']))
             if rel['kind'] != 'none':
                 words = rel['path'] if (rel['kind'] == 'step' and rel['note']) else rel['words']
-                out = (words, rel['note'])
+                # Counted past great-great ("4th great-grandfather"), the
+                # same words on every page; `_lib` keeps its own spelling.
+                out = (_counted_greats(words), rel['note'])
         self._kin_words_cache[pid] = out
         return out
 
@@ -24771,7 +24904,7 @@ class _SiteBuilder:
         rel = kin_relationship(graph, pid, other, life=life)
         if rel['kind'] == 'none':
             return 'other', ''
-        words = rel['path'] if (rel['kind'] == 'step' and rel['note']) else rel['words']
+        words = _counted_greats(rel['path'] if (rel['kind'] == 'step' and rel['note']) else rel['words'])
         # A parent who raised the child is immediate family, whatever the
         # paper calls the tie: adoptive, foster or step, recorded as such,
         # or a step-parent the records show as a parent's husband or wife.
@@ -26368,8 +26501,8 @@ class _SiteBuilder:
                 'steps': steps,
                 'name': self._shown_row(meta)['name'] or fmt_id_display(pid),
                 'href': _rel_href(self.persons_dir / _page_filename(pid), self.out_dir),
-                'years': (chart.get(pid) or {}).get('y') or '',
-                'words': found[0]}))
+                'years': _chart_years_words((chart.get(pid) or {}).get('y') or ''),
+                'words': _counted_greats(found[0])}))
         out.sort(key=lambda r: r[0])     # stable: ties keep the order above
         self._relate_home_id = fmt_id_display(anchor)
         self._relate_all_lines = [line for _steps, line in out]
@@ -26963,6 +27096,18 @@ class _SiteBuilder:
         for sid in view['sources']:      # every record it lists, cited or not
             self._footnote_number(sid)
         sources = self._footnote_list(page_dir)
+        # The records as shared record rows, as an event page lists them:
+        # the scan or tag, date, kind and where held, each keeping its
+        # footnote number and anchor.
+        record_rows = []
+        for entry in sources:
+            if entry.get('sid'):
+                record_rows.append({**self._record_row(entry['sid'], page_dir),
+                                    'num': entry['num'], 'id': f'fn-{entry["num"]}',
+                                    **_NOT_A_PERSON_PAGE})
+            else:
+                record_rows.append({'num': entry['num'], 'id': f'fn-{entry["num"]}',
+                                    'title': '', 'html': entry['html']})
         mentions = {
             'people': [self._story_person_row(p, page_dir) for p in view['people']],
             'places': [self._markup(self.render_token(fmt_id_display(lid), page_dir))
@@ -26983,7 +27128,7 @@ class _SiteBuilder:
                       'minutes': _story_minutes(view['body']),
                       'has_popup': 'data-popup="' in str(body),
                       'previous': before, 'next': after,
-                      'body': self._markup(body), 'sources': sources,
+                      'body': self._markup(body), 'sources': sources, 'record_rows': record_rows,
                       'source_count': len(sources), **mentions}})
         self._footnotes = None
         self._footnote_seq = []
@@ -29039,9 +29184,13 @@ class _SiteBuilder:
         name = shown['name'] or fmt_id_display(pid)
         years = self._exact_years(pid)
         face, drawn = self._row_face(pid, page_dir)
+        line = self._distinguishing_line(pid)
+        # "born in New York" beside "born about 1840" says born once.
+        if line.startswith('born in ') and str(years or '').startswith('born '):
+            years = str(years)[len('born '):]
         return {'href': _rel_href(self.persons_dir / _page_filename(shown['id']), page_dir),
                 'name': self._maiden_form(pid, name), 'years': years,
-                'line': self._distinguishing_line(pid), 'face': face, 'drawn': drawn,
+                'line': line, 'face': face, 'drawn': drawn,
                 'focus': '' if drawn else self._row_face_focus(pid)}
 
 
@@ -30001,16 +30150,21 @@ class _SiteBuilder:
             self._footnotes = None
             rows = []
             for pid in grp['pids']:
-                vitals = self._vitals_cached(pid)
-                b = _search_year(vitals.get('birth'))
+                # The shared person row, as on every other list of people:
+                # face, name, how they are related, and their years in words.
+                row = self._person_row(pid, page_dir)
+                if row is None:
+                    continue
+                b = _search_year(self._vitals_cached(pid).get('birth'))
                 name = self.person_meta[pid]['name'] or fmt_id_display(pid)
-                rows.append({'sort': (b or '9999', name.lower(), pid),
-                             'years': _plain_lifespan(vitals),
-                             'html': self._markup(self._person_link(pid, page_dir))})
+                rows.append({**row, 'sort': (b or '9999', name.lower(), pid),
+                             'text': f'{row["name"]} {row["line"]}'})
             rows.sort(key=lambda r: r['sort'])
+            if not rows:
+                continue
             self._write_page(page_dir / f'{grp["slug"]}.html', 'tag.html', {
                 'root_prefix': '..', 'display': grp['display'], 'count': len(rows),
-                'people': rows})
+                'people': rows, 'nav_current': 'people'})
 
     def _page_count(self) -> int:
         """How many pages a build writes: one per source, person, place,

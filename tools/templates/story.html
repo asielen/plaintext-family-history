@@ -44,9 +44,14 @@
 
   {% if story.sources %}
   <h2 id="story-sources">Sources</h2>
-  <ol class="footnotes">
-    {% for s in story.sources %}<li id="fn-{{ s.num }}">{{ s.html }}</li>{% endfor %}
-  </ol>
+  {#- One shared record row each, as an event page lists its records; the
+      number is the footnote the story's words point to. -#}
+  <ul class="rrows">
+    {%- for r in story.record_rows %}
+    {%- if r.title %}{{ parts.record_row(r) }}
+    {%- else %}<li class="rrow no-pic" id="{{ r.id }}"><span class="rrow-date"><span class="rrow-num">{{ r.num }}</span></span><span class="rrow-main">{{ r.html }}</span></li>{% endif %}
+    {% endfor %}
+  </ul>
   {% endif %}
 
   {#- Before and after this one in the Stories list. -#}

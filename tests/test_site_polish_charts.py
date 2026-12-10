@@ -1,0 +1,647 @@
+"""
+test_site_polish_charts.py: the site audit's polish findings on the event,
+story, family sheet, tag, charts and related pages.
+
+What a relative gets:
+- An event's "What the records say" reads as one plain sentence per record,
+  with no archive type word and no date or place said twice.
+- A guest list with few relatives names the tie under the name, not in a
+  column that is mostly empty.
+- The family sheet names each child's husband or wife once, with a link to
+  their own family sheet beside the name.
+- A tag page lists people the way the People page does, with plain years.
+- The Descendants chart shows a child's other parent even when no marriage
+  is recorded, drawn without "m.".
+- Chart names are never smaller than about 12px: a big chart opens at a
+  readable size and pans; Fit still shows it whole. On a phone the fan opens
+  at 4 generations.
+- Chart years read "1849 to 1904" and "born about 1840", the related page
+  says "4th great-grandson", and a saved chart carries its title.
+- A story's sources are the same rows as an event's, and print cleanly.
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import re
+import shutil
+import math
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
+
+_spec = importlib.util.spec_from_file_location('fha_site_polish_charts', ROOT / 'tools' / 'site.py')
+site = importlib.util.module_from_spec(_spec)
+sys.modules['fha_site_polish_charts'] = site
+_spec.loader.exec_module(site)
+
+from test_site_event_story_family_fixes import CHROME, measure  # noqa: E402
+
+VENDOR = ROOT / 'tools' / 'templates' / 'vendor'
+CHARTS_JS = VENDOR / 'fha-charts.js'
+RELATE_JS = VENDOR / 'fha-relate.js'
+CSS = ROOT / 'design' / 'styles.css'
+HAS_NODE = shutil.which('node') is not None
+
+THOMAS = 'p-de957bcda1'
+CHARLEY = 'p-ajnng40q36'
+BRADFORD = 'p-2b3c4d5e6f'
+WEDDING = 'e-5h4rq3mh5j'
+STRANGERS = 'e-str4ng3r01'
+DIFFERS = 's-d1ffe40002'
+FAMILY = 'families/p-cd795c61e0_p-de957bcda1.html'
+STORY = 'stories/how-the-hartleys-came-to-fairview.html'
+
+
+def node(js_file: Path, script: str) -> object:
+    """Run `script` in node with `js_file` loaded as `M`; it answers with
+    `out(value)`."""
+    prelude = ("const M = require(process.argv[1]);"
+               "const out = v => process.stdout.write(JSON.stringify(v));")
+    r = subprocess.run(['node', '-e', prelude + script, str(js_file)],
+                       capture_output=True, text=True, encoding='utf-8')
+    if r.returncode:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout)
+
+
+class _Site(unittest.TestCase):
+    """The example archive plus one event whose guests are mostly not the
+    subject's family, built to a temporary folder."""
+
+    out: Path
+
+    @classmethod
+    def setUpClass(cls):
+        import index as index_mod
+        cls._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(cls._tmp.name)
+        root = tmp / 'archive'
+        shutil.copytree(ROOT / 'example-archive', root, ignore=shutil.ignore_patterns('generated', '.cache'))
+        # Twelve lodge brothers with no family on file, and Thomas.
+        brothers = [f'p-b0b0b0{n:04d}' for n in range(12)]
+        for n, pid in enumerate(brothers):
+            (root / 'people' / 'connections' / f'brother__lodge{n}_{pid}.md').write_text(
+                f'---\nid: {pid}\naliases: [{pid}, Lodge Brother {n}]\nname: Lodge Brother {n}\nsex: M\n'
+                f'living: false\nbirth: 1840\ndeath: 1900\ncreated: 2026-12-09\ntier: curated\n---\n\n'
+                f'# Lodge Brother {n}\n',
+                encoding='utf-8', newline='')
+        guests = ''.join(f'  - "[[{p}|Guest]]"\n' for p in brothers + [THOMAS])
+        (root / 'events' / f'lodge-dinner_{STRANGERS}.md').write_text(
+            f'---\nid: {STRANGERS}\naliases:\n  - {STRANGERS}\ntitle: Lodge dinner\nkind: gathering\n'
+            f'date: 1899-06\nplace: "[[l-7c1a9f4e22|Fairview]]"\nsubjects:\n  - "[[{CHARLEY}|Subject]]"\n'
+            f'people:\n{guests}claims:\n  - "[[c-60730c8524]]"\ncreated: 2026-12-09\n---\n\n## Story\nA dinner.\n',
+            encoding='utf-8', newline='')
+        # Four generations of Hartleys above Caleb, so Thomas has a
+        # great-great-great-grandfather.
+        line = ['p-075114a0f8'] + [f'p-a0a0a0{n:04d}' for n in range(4)]
+        claims = ''
+        for n, pid in enumerate(line[1:]):
+            (root / 'people' / 'connections' / f'hartley__elder{n}_{pid}.md').write_text(
+                f'---\nid: {pid}\naliases: [{pid}, Elder Hartley {n}]\nname: Elder Hartley {n}\nsex: M\n'
+                f'living: false\nbirth: {1780 - 30 * n}\ndeath: {1850 - 30 * n}\ncreated: 2026-12-09\ntier: curated\n'
+                f'---\n\n# Elder Hartley {n}\n', encoding='utf-8', newline='')
+            claims += (f'- value: {line[n]} is a child of {pid}\n  id: c-a0a0a0{n:04d}\n  type: relationship\n'
+                       f'  persons:\n    - "[[{line[n]}|Child]]"\n    - "[[{pid}|Elder Hartley {n}]]"\n'
+                       f'  status: accepted\n  reviewed: 2026-12-09\n  reviewed_by: human\n  confidence: high\n'
+                       f'  subtype: biological\n  roles:\n    child: {line[n]}\n    parent: [{pid}]\n'
+                       f'  information: primary\n  evidence: direct\n')
+        (root / 'sources' / 'other' / 'elder-hartleys_s-a0a0a00001.md').write_text(
+            '---\nid: s-a0a0a00001\naliases: [s-a0a0a00001]\ntitle: Hartley family Bible\nsource_type: other\n'
+            'source_class: original\ncitation: Test record.\ncreated: 2026-12-09\n---\n\n## Claims\n\n```yaml\n'
+            + claims + '```\n', encoding='utf-8', newline='')
+        # Two records give Lodge Brother 0 different births; the second, a
+        # newspaper, differs from his page. The story, the lodge dinner and
+        # Fairview all cite it, though none of them is about his birth.
+        def birth(sid, cid, date, title, stype, info):
+            (root / 'sources' / 'other' / f'brother-birth_{sid}.md').write_text(
+                f'---\nid: {sid}\naliases: [{sid}]\ntitle: {title}\nsource_type: {stype}\n'
+                f'source_class: original\ncitation: Test record.\ncreated: 2026-12-09\n---\n\n## Claims\n\n```yaml\n'
+                f'- value: Lodge Brother 0 born\n  id: {cid}\n  type: birth\n  date: {date}\n'
+                f'  place: "[[l-7c1a9f4e22|Fairview]]"\n'
+                f'  persons:\n    - "[[{brothers[0]}|Lodge Brother 0]]"\n  status: accepted\n'
+                f'  reviewed: 2026-12-09\n  reviewed_by: human\n  confidence: {"high" if info == "primary" else "low"}\n'
+                f'  roles:\n    child: {brothers[0]}\n  information: {info}\n  evidence: direct\n```\n',
+                encoding='utf-8', newline='')
+        birth('s-d1ffe40001', 'c-d1ffe40001', '1840-03-03', 'Birth register', 'vital', 'primary')
+        birth(DIFFERS, 'c-d1ffe40002', '1835', 'Lodge notes', 'other', 'secondary')
+        # Two brothers with the same job, each in a record that opens with
+        # his name and the archive's type word.
+        jobs = ''.join(
+            f'- value: "Lodge Brother {n} - occupation: bookkeeper, Plains Junction Railroad"\n'
+            f'  id: c-j0b0000{n:03d}\n  type: occupation\n  date: 1899\n'
+            f'  persons:\n    - "[[{brothers[n]}|Lodge Brother {n}]]"\n  status: accepted\n'
+            f'  reviewed: 2026-12-09\n  reviewed_by: human\n  confidence: high\n'
+            f'  information: primary\n  evidence: direct\n' for n in (1, 2)) + (
+            f'- value: Fairview Cemetery\n  id: c-j0b0000003\n  type: burial\n  date: 1900\n'
+            f'  persons:\n    - "[[{brothers[4]}|Lodge Brother 4]]"\n  status: accepted\n'
+            f'  reviewed: 2026-12-09\n  reviewed_by: human\n  confidence: high\n'
+            f'  roles:\n    deceased: {brothers[4]}\n  information: primary\n  evidence: direct\n')
+        (root / 'sources' / 'other' / 'lodge-jobs_s-j0b0000001.md').write_text(
+            '---\nid: s-j0b0000001\naliases: [s-j0b0000001]\ntitle: Railroad payroll\nsource_type: other\n'
+            'source_class: original\ncitation: Test record.\ncreated: 2026-12-09\n---\n\n## Claims\n\n```yaml\n'
+            + jobs + '```\n', encoding='utf-8', newline='')
+        ev = root / 'events' / f'lodge-dinner_{STRANGERS}.md'
+        ev.write_text(ev.read_text(encoding='utf-8').replace(
+            '  - "[[c-60730c8524]]"\n', '  - "[[c-60730c8524]]"\n  - "[[c-d1ffe40002]]"\n'
+            '  - "[[c-j0b0000001]]"\n  - "[[c-j0b0000002]]"\n  - "[[c-j0b0000003]]"\n'),
+            encoding='utf-8', newline='')
+        # A long story naming fourteen people, with three figures.
+        named = ''.join(f'  - "[[{p}|Someone]]"\n' for p in brothers + [THOMAS, 'p-cd795c61e0'])
+        paras = '\n\n'.join(f'Paragraph {n}. ' + 'The lodge met on the first Monday of the month above the bank. ' * 8
+                            for n in range(24))
+        fig = '\n\n![[s-a4pr5tpsmt|Thomas Edward Hartley, about 1895]]\n\n'
+        (root / 'notes' / 'narratives' / 'the-lodge-years.md').write_text(
+            f'---\ntitle: The lodge years\nsummary: Thomas and the men of the Fairview lodge.\nauthor: Alex Bradford\n'
+            f'date: 1880/1900\nshare: true\npeople:\n{named}created: 2026-12-09\n---\n\n# The lodge years\n\n'
+            f'StoryStartsHere. The lodge kept its own notes [[{DIFFERS}]]. {paras[:4000]}{fig}{paras[4000:9000]}{fig}{paras[9000:]}{fig}', encoding='utf-8', newline='')
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            index_mod.build_index(root, {})
+            cls.out = tmp / 'site'
+            site.run_site(root, cls.out, linked=False)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def page(self, rel: str) -> str:
+        return (self.out / rel).read_text(encoding='utf-8')
+
+
+class EventPageTests(_Site):
+
+    def _records(self) -> str:
+        page = self.page(f'events/{WEDDING}.html')
+        return page.split('id="what-the-records-say"', 1)[1].split('</section>', 1)[0]
+
+    def test_a_record_about_one_guest_still_says_whose_it_is(self):
+        # Two brothers held the same job; each line names its own man,
+        # linked to his page, and not the archive's "- occupation:".
+        page = self.page(f'events/{STRANGERS}.html')
+        said = page.split('id="what-the-records-say"', 1)[1].split('</section>', 1)[0]
+        rows = [re.sub(r'<sup.*?</sup>', '', r, flags=re.S) for r in re.findall(r'<li>(.*?)</li>', said, re.S)]
+        for n in (1, 2):
+            with self.subTest(brother=n):
+                row = next(r for r in rows if 'Plains Junction' in r and f'Lodge Brother {n}' in r)
+                self.assertRegex(row, rf'<a href="[^"]*p-b0b0b0000{n}\.html">Lodge Brother {n}</a>')
+                self.assertNotIn(' - occupation:', re.sub(r'<[^>]+>', '', row))
+                self.assertIn('bookkeeper, Plains Junction Railroad', row)
+
+    def test_a_record_whose_words_do_not_say_its_kind_keeps_it(self):
+        # A burial record that gives only the cemetery says it is a burial;
+        # a wedding record that says "married" needs no "Marriage:".
+        page = self.page(f'events/{STRANGERS}.html')
+        said = page.split('id="what-the-records-say"', 1)[1].split('</section>', 1)[0]
+        rows = [re.sub(r'<[^>]+>', '', re.sub(r'<sup.*?</sup>', '', r, flags=re.S))
+                for r in re.findall(r'<li>(.*?)</li>', said, re.S)]
+        self.assertIn('Burial: Fairview Cemetery', next(r for r in rows if 'Cemetery' in r))
+        wed = next(r for r in rows if 'married' in r)
+        self.assertNotIn('Marriage:', wed)
+
+    def test_a_record_reads_as_one_plain_sentence(self):
+        rows = re.findall(r'<li>(.*?)</li>', self._records(), re.S)
+        self.assertTrue(rows)
+        for row in rows:
+            text = re.sub(r'<sup.*?</sup>', '', row, flags=re.S)
+            text = re.sub(r'<[^>]+>', '', text)
+            self.assertNotRegex(text, r'(?i)\bmarriage:', 'no archive type word')
+            self.assertNotIn('Feb/Mar', text, 'the date is said once, in words')
+            self.assertEqual(text.count('Fairview'), 1, text)
+
+    def test_a_burial_says_its_date_once(self):
+        page = self.page('events/e-p2kzccfeth.html')
+        records = page.split('id="what-the-records-say"', 1)[1].split('</section>', 1)[0]
+        rows = re.findall(r'<li>(.*?)</li>', records, re.S)
+        self.assertTrue(rows)
+        for row in rows:
+            text = re.sub(r'<[^>]+>', '', re.sub(r'<sup.*?</sup>', '', row, flags=re.S))
+            self.assertEqual(text.count('9 November 2015'), 1, text)
+            self.assertNotIn('burial:', text.lower())
+
+    def test_a_mostly_empty_relationship_column_becomes_a_line_under_the_name(self):
+        page = self.page(f'events/{STRANGERS}.html')
+        self.assertIn('event-people no-kin', page)
+        self.assertNotIn('<th>Relationship</th>', page)
+
+    def test_a_guest_list_of_relatives_keeps_its_relationship_column(self):
+        # The test event's guests are mostly Hartleys: a page whose subject
+        # is their own kin keeps the column.
+        self.assertNotIn('no-kin', self.page(f'events/{WEDDING}.html'))
+
+
+class FamilySheetTests(_Site):
+
+    def test_a_childs_spouse_is_named_once_with_their_family_sheet_beside(self):
+        page = self.page(FAMILY)
+        table = page.split('class="claims family-children', 1)[1].split('</table>', 1)[0]
+        calvin = table.split('Calvin George Hartley', 1)[1].split('</tr>', 1)[0]
+        self.assertEqual(calvin.count('>Harriet Frances Webb<'), 1, 'named once on the page')
+        self.assertIn('class="fgs-down"', calvin)
+        self.assertIn('Family sheet', calvin)
+        self.assertNotIn('Their family', table)
+
+    def test_the_family_sheet_link_does_not_print(self):
+        self.assertRegex(CSS.read_text(encoding='utf-8'), r'@media print \{ a\.fgs-down \{ display: none; \} \}')
+
+
+class TagPageTests(_Site):
+
+    def test_a_tag_page_uses_the_shared_person_rows_and_header(self):
+        page = self.page('tags/freemason.html')
+        main = page.split('<main', 1)[1].split('</main>', 1)[0]
+        self.assertIn('class="prow"', main)
+        crumbs = main.split('<nav class="crumbs"', 1)[1].split('</nav>', 1)[0]
+        self.assertIn('href="../people.html">People</a>', crumbs)
+        self.assertIn('page-person.svg', main.split('</h1>', 1)[0])
+        self.assertIn('are marked', main)
+        self.assertNotIn('carry this tag', main)
+        self.assertNotIn('b. abt.', main)
+        self.assertIn('about 1840', main)
+        thomas = main.split('Thomas Edward Hartley</a>', 1)[1].split('</li>', 1)[0]
+        self.assertEqual(re.sub(r'<[^>]+>', ' ', thomas).count('born'), 1, 'born is said once')
+
+
+class CountedGreatsOnEveryPageTests(_Site):
+
+    def test_a_far_ancestor_is_a_3rd_great_grandfather_everywhere(self):
+        pages = [self.page('persons/p-a0a0a00003.html'), self.page('people.html'),
+                 (self.out / 'data' / 'search-data.js').read_text(encoding='utf-8')]
+        self.assertIn('3rd great-grandfather', pages[0])
+        for text in pages:
+            self.assertNotIn('great-great-great', text)
+
+
+class StoryPageTests(_Site):
+
+    def test_a_storys_sources_are_record_rows(self):
+        page = self.page(STORY)
+        self.assertIn('<li class="rrow" id="fn-1">', page)
+
+    @unittest.skipUnless(CHROME and importlib.util.find_spec('pypdf'), 'Chrome or pypdf is not installed')
+    def test_a_long_story_starts_on_its_first_sheet(self):
+        # The panel of fourteen people and the story share sheet 1: the
+        # story's first words are on it, not on a later sheet.
+        import pypdf
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / 'story.pdf'
+            subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                            '--virtual-time-budget=4000', '--no-pdf-header-footer', f'--print-to-pdf={pdf}',
+                            (self.out / 'stories' / 'the-lodge-years.html').as_uri()], capture_output=True, timeout=180)
+            first = pypdf.PdfReader(str(pdf)).pages[0].extract_text()
+        self.assertIn('Lodge Brother', first)
+        self.assertIn('StoryStartsHere', first)
+
+    def test_a_story_prints_its_panel_first_and_its_pictures_small(self):
+        css = CSS.read_text(encoding='utf-8')
+        self.assertRegex(css, r'\.story-pcards \.pcard-pic\s*\{\s*max-height: 2\.4in')
+
+
+class DiffersBadgeTests(_Site):
+    """A record whose fact differs from a person's page is flagged where that
+    person's facts are: on their page and in the Sources list. A story, an
+    event or a place page that cites it for something else does not say it
+    differs "from this page"."""
+
+    def _row(self, rel: str) -> str:
+        page = self.page(rel)
+        at = page.index(f'{DIFFERS}.html">')
+        return page[page.rindex('<li', 0, at):page.index('</li>', at)]
+
+    def test_the_sources_list_and_his_page_flag_it(self):
+        self.assertIn('rrow-differ', self._row('sources.html'))
+        self.assertIn('differs from what this page says', self._row('persons/p-b0b0b00000.html'))
+
+    def test_a_story_event_or_place_citing_it_does_not(self):
+        for rel in ('stories/the-lodge-years.html', f'events/{STRANGERS}.html', 'places/l-7c1a9f4e22.html'):
+            with self.subTest(rel):
+                row = self._row(rel)
+                self.assertIn('rrow-num', row)
+                self.assertNotIn('rrow-differ', row)
+                self.assertNotIn('this page', row)
+
+
+class WordsTests(unittest.TestCase):
+
+    def test_chart_years_read_in_words(self):
+        words = site._chart_years_words
+        self.assertEqual(words('1849–1904'), '1849 to 1904')
+        self.assertEqual(words('b. abt. 1840'), 'born about 1840')
+        self.assertEqual(words('d. bef. 1920'), 'died before 1920')
+        self.assertEqual(words('abt. 1850–bef. 1920'), 'about 1850 to before 1920')
+
+    def test_long_greats_are_counted(self):
+        greats = site._counted_greats
+        self.assertEqual(greats('great-great-grandson'), 'great-great-grandson')
+        self.assertEqual(greats('great-great-great-grandson'), '3rd great-grandson')
+        self.assertEqual(greats('great-great-great-great-grandfather'), '4th great-grandfather')
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class ChartScriptTests(unittest.TestCase):
+
+    def test_chart_years_read_in_words(self):
+        got = node(CHARTS_JS, "out(['1849–1904', 'b. abt. 1840', 'abt. 1850–bef. 1920'].map(M.wordYears));")
+        self.assertEqual(got, ['1849 to 1904', 'born about 1840', 'about 1850 to before 1920'])
+
+    def test_the_related_page_counts_long_greats(self):
+        got = node(RELATE_JS, "out([M.countedGreats('her great-great-great-great-grandson'),"
+                              " M.countedGreats('his great-great-grandfather')]);")
+        self.assertEqual(got, ['her 4th great-grandson', 'his great-great-grandfather'])
+
+    def test_a_child_by_a_partner_never_married_shows_both_parents(self):
+        rows = node(CHARTS_JS, """
+            const data = {people: {
+              a: {n: 'Josiah', sp: [['w', '1872', '']], b: 1845},
+              r: {n: 'Ruth'}, w: {n: 'Anna'},
+              k1: {n: 'Amos', p: [['a', '', '', ''], ['r', '', '', '']], b: 1866},
+              k2: {n: 'Henry', p: [['a', '', '', ''], ['w', '', '', '']], b: 1874},
+              k3: {n: 'Lone', p: [['a', '', '', '']], b: 1880}}};
+            const s = {root: 'a', gen: 4, dates: true, hide: false};
+            out(M.descendantRows(data, s).map(r => [r.kind, r.key, r.year || '', !!r.unwed]));""")
+        self.assertEqual(rows, [
+            ['person', 'a', '', False], ['person', 'k3', '', False],
+            ['wed', 'r', '', True], ['person', 'k1', '', False],
+            ['wed', 'w', '1872', False], ['person', 'k2', '', False]])
+
+    def test_an_adopted_child_hangs_under_the_adoptive_couple(self):
+        # Both birth parents and both adoptive parents are recorded, and the
+        # adoptive parents' marriage is not. From the adoptive father the
+        # child sits under him and the adoptive mother, never his birth
+        # father, and the adoptive mother is not left out.
+        rows = node(CHARTS_JS, """
+            const data = {people: {
+              af: {n: 'Adoptive father'}, am: {n: 'Adoptive mother'},
+              bf: {n: 'Birth father'}, bm: {n: 'Birth mother'},
+              k: {n: 'Child', p: [['bf', '', '', ''], ['bm', '', '', ''],
+                                  ['af', 'adopted', '', ''], ['am', 'adopted', '', '']], b: 1900}}};
+            const s = {root: 'af', gen: 4, dates: true, hide: false};
+            out(M.descendantRows(data, s).map(r => [r.kind, r.key, r.beside ? r.beside.key : null]));""")
+        self.assertEqual(rows, [['person', 'af', 'am'], ['person', 'k', None]])
+
+    def test_a_co_parent_on_weak_proof_is_drawn_faded(self):
+        # The father's tie to the child is firm; the mother's rests on a
+        # family story. Her box and the couple's line are faded, and the key
+        # says what faded means.
+        got = node(CHARTS_JS, """
+            const data = {start: 'a', people: {
+              a: {n: 'Josiah', s: 'm'}, r: {n: 'Ruth', s: 'f'},
+              k: {n: 'Amos', p: [['a', '', '', 'm'], ['r', '', 'w', 'f']], b: 1866}}};
+            const d = M.draw(data, {root: 'a', type: 'descendants', gen: 4, dates: true, hide: false});
+            out({svg: d.svg, weak: d.marks.weak});""")
+        ruth = re.search(r'<g [^>]*>(?:(?!</g>).)*?Ruth', got['svg'], re.S).group(0)
+        self.assertIn('chart-weak', ruth.split('>', 1)[0])
+        self.assertRegex(got['svg'], r'class="chart-marriage[^"]*chart-line-weak')
+        self.assertTrue(got['weak'])
+
+    def test_two_co_parents_of_one_kind_draw_no_couple(self):
+        # Two adoptive mothers recorded beside the adoptive father: the ties
+        # do not say which is his partner, so the child hangs from him alone.
+        rows = node(CHARTS_JS, """
+            const data = {people: {
+              af: {n: 'Father'}, m1: {n: 'One'}, m2: {n: 'Two'},
+              k: {n: 'Child', p: [['af', 'adopted', '', ''], ['m1', 'adopted', '', ''],
+                                  ['m2', 'adopted', '', '']], b: 1900}}};
+            const s = {root: 'af', gen: 4, dates: true, hide: false};
+            out(M.descendantRows(data, s).map(r => [r.kind, r.key, r.beside ? r.beside.key : null]));""")
+        self.assertEqual(rows, [['person', 'af', None], ['person', 'k', None]])
+
+    def test_an_about_marriage_year_still_orders_the_families(self):
+        # The first family's child was born in 1866; the marriage is dated
+        # "abt. 1872", so the unmarried couple comes first.
+        rows = node(CHARTS_JS, """
+            const data = {people: {
+              a: {n: 'Josiah', sp: [['w', 'abt. 1872', '']], b: 1845},
+              r: {n: 'Ruth'}, w: {n: 'Anna'},
+              k1: {n: 'Amos', p: [['a', '', '', ''], ['r', '', '', '']], b: 1866},
+              k2: {n: 'Henry', p: [['a', '', '', ''], ['w', '', '', '']], b: 1874}}};
+            const s = {root: 'a', gen: 4, dates: true, hide: false};
+            out(M.descendantRows(data, s).map(r => [r.kind, r.key, r.beside ? r.beside.key : r.year || '']));""")
+        self.assertEqual(rows, [['person', 'a', 'r'], ['person', 'k1', ''],
+                                ['wed', 'w', 'abt. 1872'], ['person', 'k2', '']])
+
+    def test_a_chart_opens_with_names_at_least_12px(self):
+        got = node(CHARTS_JS, """out([M.MIN_NAME_PX, M.zoomScale(2000, 1000, 12, 0),
+            M.zoomScale(500, 1000, 12, 0), M.zoomScale(2000, 1000, 12, 'fit'), M.zoomScale(2000, 1000, 12, 0.7)]);""")
+        self.assertEqual(got[0], 12)
+        self.assertEqual(got[1], 1, 'a wide chart opens at full size and pans')
+        self.assertEqual(got[2], 1.4)
+        self.assertEqual(got[3], 0.5, 'Fit still shows it whole')
+        self.assertEqual(got[4], 0.7, 'a chosen zoom stands')
+
+    def test_a_phone_fan_opens_at_four_generations(self):
+        got = node(CHARTS_JS, "out([M.fanGen('fan', 6, true), M.fanGen('fan', 6, false),"
+                              " M.fanGen('pedigree', 6, true), M.fanGen('fan', 3, true)]);")
+        self.assertEqual(got, [4, 6, 6, 3])
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
+class ChartsInChromeTests(_Site):
+
+    NAME_PX = '''
+        var svg = d.querySelector('[data-chart-body] svg');
+        var vb = svg.getAttribute('viewBox').split(/\\s+/).map(Number);
+        var scale = svg.getBoundingClientRect().width / vb[2];
+        var least = 99;
+        svg.querySelectorAll('text').forEach(function (t) {
+          if (/chart-years|chart-caption|chart-mark/.test(t.getAttribute('class') || '')) return;
+          if (!t.textContent.trim() || !/[A-Za-z]{2}/.test(t.textContent)) return;
+          var fs = parseFloat(t.getAttribute('font-size') || w.getComputedStyle(t).fontSize);
+          least = Math.min(least, fs * scale);
+        });
+    '''
+
+    def test_names_open_at_12px_and_fit_shows_the_whole_chart(self):
+        for kind in ('pedigree', 'fan'):
+            with self.subTest(kind=kind):
+                got = measure(self.out, f'charts.html#start={BRADFORD}&type={kind}&gen=6', self.NAME_PX + '''
+                    var opened = least;
+                    d.querySelector('[data-chart-zoom="fit"]').click();
+                    var room = d.querySelector('[data-chart-body]').clientWidth;
+                    return {opened: opened, fit: d.querySelector('[data-chart-body] svg').getBoundingClientRect().width, room: room};
+                ''', width=1440)
+                self.assertGreaterEqual(got['opened'], 11.9)
+                self.assertLessEqual(got['fit'], got['room'] + 1)
+
+    def test_a_phone_fan_opens_at_four_generations(self):
+        got = measure(self.out, f'charts.html#start={BRADFORD}&type=fan', self.NAME_PX + '''
+            return {gen: d.querySelector('[data-chart-gen]').value, least: least};
+        ''', width=390)
+        self.assertEqual(got['gen'], '4')
+        self.assertGreaterEqual(got['least'], 11.9)
+
+    def test_a_narrow_saved_chart_holds_its_whole_caption(self):
+        # A man with no wife, children or parents on file: each chart of him
+        # is one box wide, narrower than its own title. The saved drawing
+        # (the PNG is drawn from the same copy) holds every caption line.
+        lone = 'p-b0b0b00003'
+        for kind in ('descendants', 'pedigree', 'fan'):
+            with self.subTest(kind=kind):
+                got = measure(self.out, f'charts.html#start={lone}&type={kind}&gen=4', '''
+                    var svg = d.querySelector('[data-chart-body] svg');
+                    var lines = ['Descendants of Lodge Brother 3, 4 generations', 'From The Hartley Family Archive.'];
+                    var text = w.FhaSaveChart.svgFor(svg.getAttribute('data-fha-chart'), lines);
+                    var box = d.createElement('div');
+                    box.innerHTML = text.replace(/^<\\?xml[^>]*>/, '');
+                    d.body.appendChild(box);
+                    var saved = box.querySelector('svg');
+                    var vb = saved.getAttribute('viewBox').split(/\\s+/).map(Number);
+                    var out = [];
+                    saved.querySelectorAll('text').forEach(function (t) {
+                      if (lines.indexOf(t.textContent) < 0) return;
+                      var b = t.getBBox();
+                      out.push([t.textContent, b.x >= vb[0] - 0.5, b.x + b.width <= vb[0] + vb[2] + 0.5]);
+                    });
+                    return {texts: out, width: +saved.getAttribute('width'), vbw: vb[2]};
+                ''')
+                self.assertEqual(len(got['texts']), 2)
+                for line, left, right in got['texts']:
+                    self.assertTrue(left and right, line)
+                self.assertEqual(got['width'], math.ceil(got['vbw']))
+
+    def test_a_saved_chart_carries_its_title_and_the_site_font(self):
+        got = measure(self.out, f'charts.html#start={THOMAS}&type=pedigree', '''
+            var svg = d.querySelector('[data-chart-body] svg');
+            return w.FhaSaveChart.svgFor(svg.getAttribute('data-fha-chart'), ['Ancestors of Thomas', 'From the archive.']);
+        ''')
+        self.assertIn('Ancestors of Thomas', got)
+        self.assertIn('From the archive.', got)
+        self.assertNotIn('Georgia', got)
+
+    def test_a_printed_chart_and_its_key_fit_one_sheet(self):
+        # Letter landscape, the default paper: the chart, its title, key and
+        # credit on sheet 1, never a blank first sheet.
+        for frag in (f'start={BRADFORD}&type=pedigree&gen=6', 'start=p-075114a0f8&type=descendants&gen=4',
+                     'start=p-075114a0f8&type=descendants&gen=6', f'start={BRADFORD}&type=fan&gen=6'):
+            with self.subTest(chart=frag):
+                with tempfile.TemporaryDirectory() as tmp:
+                    pdf = Path(tmp) / 'chart.pdf'
+                    subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                                    '--virtual-time-budget=4000', '--no-pdf-header-footer', f'--print-to-pdf={pdf}',
+                                    (self.out / 'charts.html').as_uri() + '#' + frag],
+                                   capture_output=True, timeout=180)
+                    sheets = len(re.findall(rb'/Type\s*/Page[^s]', pdf.read_bytes()))
+                self.assertEqual(sheets, 1)
+
+    def test_a_tall_relationship_tree_prints_on_one_sheet(self):
+        # Edith and her 5th great-grandfather: nine people in one column.
+        # The related page has no chart key above the drawing, so the print
+        # cap there is the sheet's height alone.
+        if not importlib.util.find_spec('pypdf'):
+            self.skipTest('pypdf is not installed')
+        import pypdf
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / 'related.pdf'
+            subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                            '--virtual-time-budget=4000', '--no-pdf-header-footer', f'--print-to-pdf={pdf}',
+                            (self.out / 'related.html').as_uri() + '#a=p-a0a0a00003&b=p-5e6f7g8h9j'],
+                           capture_output=True, timeout=180)
+            text = '\n'.join(p.extract_text() for p in pypdf.PdfReader(str(pdf)).pages)
+            sheets = len(re.findall(rb'/Type\s*/Page[^s]', pdf.read_bytes()))
+        self.assertIn('Elder Hartley 3', text)
+        self.assertEqual(sheets, 1)
+
+    def test_print_rules_never_lean_on_a_page_scoped_variable_alone(self):
+        # A var() with no fallback whose property is set only under a page's
+        # own selector voids the whole declaration on every other page.
+        css = CSS.read_text(encoding='utf-8')
+        self.assertNotRegex(css, r'var\(--chart-head-h\)')
+
+    def test_the_charts_page_passes_its_title_to_the_save(self):
+        js = CHARTS_JS.read_text(encoding='utf-8')
+        self.assertRegex(js, r'var caption = \[chartTitle\(data, state\)')
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
+class StripInChromeTests(unittest.TestCase):
+    """The shared photo strip, drawn by the real card macro and stylesheet
+    on a bare page: pictures of the given widths (144 tall), with or
+    without a "+N more" tile."""
+
+    def strip(self, widths, more=False, width=1050, script=''):
+        import jinja2
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(ROOT / 'tools' / 'templates')),
+                                 autoescape=True)
+        tiles = [{'page_href': 'x.html', 'label': f'Photo {n}', 'href': 'p.svg', 'standin': False,
+                  'box': (w, 144), 'cropped': False, 'focus': None, 'cap': 'A caption', 'popup_json': None}
+                 for n, w in enumerate(widths)]
+        strip = {'tiles': tiles, 'more': 5 if more else 0, 'caps': True,
+                 'gallery': {'id': 'g', 'href': 'g.html'}}
+        body = env.from_string(
+            "{% from '_page.html' import photo_strip %}<main id=main style='padding:0 20px'>"
+            "{{ photo_strip(strip, 'Photos') }}</main>").render(strip=strip)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / 'p.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
+                                       encoding='utf-8')
+            (out / 'page.html').write_text(
+                f'<!doctype html><html><head><meta name="viewport" content="width=device-width">'
+                f'<link rel="stylesheet" href="{CSS.as_uri()}"></head><body>{body}'
+                f'<script src="{(VENDOR / "fha-site.js").as_uri()}"></script></body></html>', encoding='utf-8')
+            return measure(out, 'page.html', '''
+                var u = d.querySelector('ul.pcards-strip'), ub = u.getBoundingClientRect();
+                var tiles = [].slice.call(u.querySelectorAll('.pcard.is-strip:not(.is-words)'));
+                var more = u.querySelector('.pcard.is-words');
+                var res = {sw: u.scrollWidth, cw: u.clientWidth, seen: [], cover: false, room: 99,
+                           shape: tiles.map(function (t) { var i = t.querySelector('img').getBoundingClientRect();
+                             return [i.width, i.height, +t.querySelector('img').getAttribute('width') / 144]; })};
+                tiles.forEach(function (t) {
+                  t.focus();
+                  var b = t.getBoundingClientRect(), r = more && more.getBoundingClientRect();
+                  res.seen.push(b.left >= ub.left - 0.5 && b.right <= ub.right + 0.5);
+                  res.room = Math.min(res.room, b.top - ub.top, b.left - ub.left, ub.right - b.right);
+                  if (r && b.right > r.left + 0.5 && b.left < r.right - 0.5) res.cover = true;
+                });
+            ''' + script + 'return res;', width=width)
+
+    def test_photos_that_nearly_fit_a_phone_fit_whole_with_no_scrolling(self):
+        for n in (1, 2, 3):
+            with self.subTest(photos=n):
+                # 180, 110 and 230 wide at 144 tall: the three miss a
+                # phone's column at its 104px row by about 45px.
+                got = self.strip([180, 110, 230][:n], width=390)
+                self.assertLessEqual(got['sw'], got['cw'], got)
+                if n == 3:
+                    self.assertLess(got['shape'][0][1], 103, 'the row is drawn lower')
+                for w, h, ratio in got['shape']:     # each picture whole, in its own shape
+                    self.assertAlmostEqual(w, h * ratio, delta=1, msg=got)
+
+    def test_a_row_far_too_wide_keeps_its_height_and_scrolls(self):
+        got = self.strip([200, 110, 190, 150, 220, 130, 200, 160], width=390)
+        self.assertGreater(got['sw'], got['cw'])
+        self.assertAlmostEqual(got['shape'][0][1], 104, delta=1, msg=got)   # 6.5rem, the phone's row
+
+    def test_every_tile_shows_whole_with_room_for_its_focus_ring_when_focused(self):
+        got = self.strip([200, 110, 190, 150, 220, 130, 200, 160], more=True, width=1050)
+        self.assertGreater(got['sw'], got['cw'], 'the long strip scrolls')
+        self.assertTrue(all(got['seen']), got)
+        self.assertGreaterEqual(got['room'], 3.9, 'room for a 2px ring 2px out')
+
+    def test_the_more_tile_never_covers_a_picture(self):
+        got = self.strip([200, 110, 190, 150, 220, 130, 200, 160], more=True, width=1050)
+        self.assertFalse(got['cover'], got)
+
+
+class PrintAndStripRulesTests(unittest.TestCase):
+
+    def setUp(self):
+        self.css = CSS.read_text(encoding='utf-8')
+
+    def test_the_photo_strip_keeps_one_row_on_screen(self):
+        self.assertRegex(self.css, r'ul\.pcards\.pcards-strip \{ flex-wrap: nowrap; overflow-x: auto;')
+
+    def test_the_more_photos_links_do_not_print(self):
+        self.assertRegex(self.css, r'ul\.pcards\.pcards-strip > li:has\(> \.pcard\.is-words\) \{ display: none; \}')
+
+    def test_a_printed_chart_says_where_it_came_from_once(self):
+        self.assertIn('.charts-page .print-only { display: none !important; }', self.css)
+
+
+if __name__ == '__main__':
+    unittest.main()
