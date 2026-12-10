@@ -158,6 +158,17 @@ class _Base(unittest.TestCase):
             self.conn.execute(
                 'INSERT INTO source_people(source_id, person_id) VALUES (?,?)', (sid, pid))
 
+    def _keep_for_the_dead(self, sid):
+        """Make `sid` a document kept for a dead woman's fact (SPEC §21): a
+        record whose picture tags a living person names him, so without a
+        kept fact it would stay out whole; with one its page stays, and its
+        picture alone is held back by the living-tagged gate."""
+        self.conn.execute("UPDATE sources SET source_type = 'vital-record' WHERE id = ?", (sid,))
+        if self.conn.execute("SELECT 1 FROM persons WHERE id = 'p-dddddddddd'").fetchone() is None:
+            self._seed_person('p-dddddddddd', 'Dora Dennis', surname='Dennis', sex='F')
+        self._seed_claim('c-' + sid[2:], sid, 'residence', 'Dora lived here', date_edtf='1880',
+                         persons=('p-dddddddddd',))
+
     def _seed_claim(self, cid, sid, ctype, value, *, status='accepted', date_edtf=None,
                     place_text=None, persons=(), confidence=None, reviewed=None, negated=0,
                     roles=None, date_min=None, subtype=None):
@@ -2494,6 +2505,7 @@ class AssetTests(_Base):
         # must still fire - a stale catalog may not publish a living person.
         self._seed_person('p-aaaaaaaaaa', 'Living Larry', living='true')
         self._seed_source('s-1111111111', 'Photo Source', source_type='photo')
+        self._keep_for_the_dead('s-1111111111')
         img = self.archive_root / 'photos' / '1880' / 'pic.jpg'
         img.parent.mkdir(parents=True, exist_ok=True)
         img.write_bytes(b'not-a-real-image-but-exists')
@@ -2701,6 +2713,7 @@ class AssetTests(_Base):
         # than re-resolving (and re-publishing) the image on its own.
         self._seed_person('p-aaaaaaaaaa', 'Living Larry', living='true')
         self._seed_source('s-1111111111', 'Photo Source', source_type='photo')
+        self._keep_for_the_dead('s-1111111111')
         img = self.archive_root / 'photos' / '1880' / 'pic.jpg'
         img.parent.mkdir(parents=True, exist_ok=True)
         img.write_bytes(b'not-a-real-image-but-exists')
@@ -2736,6 +2749,7 @@ class AssetTests(_Base):
         # _standalone_image_entry).
         self._seed_person('p-aaaaaaaaaa', 'Living Larry', living='true')
         self._seed_source('s-1111111111', 'Photo Source', source_type='photo')
+        self._keep_for_the_dead('s-1111111111')
         img = self.archive_root / 'photos' / '1880' / 'pic.jpg'
         img.parent.mkdir(parents=True, exist_ok=True)
         img.write_bytes(b'not-a-real-image-but-exists')
@@ -2880,6 +2894,7 @@ class DerivativeCacheTests(_Base):
         self._image('photos/1900/public.png', colour=(7, 8, 9))
         self._photo_source('s-1111111111', 'photos/1880/private.png')
         self._photo_source('s-2222222222', 'photos/1890/jane.png')
+        self._keep_for_the_dead('s-2222222222')
         # One picture stays public, so the rebuild below really runs through
         # the cache: withholding has to happen with saved copies in play.
         self._photo_source('s-3333333333', 'photos/1900/public.png')
@@ -3348,6 +3363,7 @@ class DerivativeCacheTests(_Base):
     def test_a_held_back_picture_with_no_role_is_named_without_its_file_name(self):
         self._seed_person('p-aaaaaaaaaa', 'Living Larry', living='true')
         self._seed_source('s-1111111111', 'Photo Source', source_type='photo')
+        self._keep_for_the_dead('s-1111111111')
         self._image('photos/1880/larry-at-the-lake.png', size=(400, 300))
         self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                           ('s-1111111111', 'photos/1880/larry-at-the-lake.png', None))
@@ -4102,6 +4118,7 @@ class ParallelPictureTests(_Base):
         self._image('photos/1900/public.png', colour=(7, 8, 9))
         self._photo_source('s-1111111111', 'photos/1880/private.png', restricted=1)
         self._photo_source('s-2222222222', 'photos/1890/jane.png')
+        self._keep_for_the_dead('s-2222222222')
         self._photo_source('s-3333333333', 'photos/1900/public.png')
         pconn = self._make_photos_db()
         for rel in ('photos/1880/private.png', 'photos/1890/jane.png', 'photos/1900/public.png'):
@@ -4679,6 +4696,7 @@ class LivingPhotoCheckUnavailableTests(_Base):
         # other file changed since would publish it anyway.
         self._seed_person('p-aaaaaaaaaa', 'Living Larry', living='true')
         self._seed_photo_source()
+        self._keep_for_the_dead('s-1111111111')
         self._stale_catalog_tagging('p-aaaaaaaaaa')
         res = self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
@@ -4934,6 +4952,7 @@ class LivingPhotoCheckUnavailableTests(_Base):
         # hand, so it ships with a warning (owner decision on #622).
         self._seed_one_picture('hero', ref='S-1111111111')
         self._seed_source('s-1111111111', 'Reunion photo', source_type='photo')
+        self._keep_for_the_dead('s-1111111111')
         self.conn.execute(
             'INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
             ('s-1111111111', 'photos/1950/reunion.png', 'front'))

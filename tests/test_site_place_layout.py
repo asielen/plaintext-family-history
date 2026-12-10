@@ -429,7 +429,7 @@ class ReviewRoundTests(unittest.TestCase):
 
     def test_an_organization_on_a_kept_record_links_a_search_that_finds_it(self):
         # Its only record, an obituary naming the living widow, is kept for
-        # the dead man's facts and found by its safe label (SPEC 21), so the
+        # the dead man's facts and found by its title (SPEC 21), so the
         # club's name links a search that finds it, never an empty one.
         row = _facts(self.page)['Organizations']
         self.assertIn('Fairview Rotary Club', row)

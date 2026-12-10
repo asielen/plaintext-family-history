@@ -762,23 +762,25 @@ rows:
 class TestChangedBuildKeptForTheDead(_ArchiveCase):
     """The Bradford notes and the 2015 obituary are kept for the dead while
     they name the living (SPEC 21): a quick build after editing them writes
-    what a full build writes, safe titles and all."""
+    what a full build writes, and never links the living."""
 
     NOTES = 'sources/other/bradford-family-genealogy-notes_s-fc3456789d.md'
+    LIVING = ('persons/p-3c4d5e6f7g', 'persons/p-0a1b2c3d4e')   # Carol, Alex
 
-    def test_a_title_that_comes_to_name_the_living_reads_as_its_label(self):
+    def test_a_retitled_record_matches_a_full_build(self):
         self.edit(self.NOTES, 'title: Bradford family genealogy notes - handwritten, undated',
                   'title: Notes Carol Bradford kept')
         self.changed_build()
         self.assert_matches_full()
-        self.assert_nowhere('Notes Carol Bradford kept')
+        for link in self.LIVING:
+            self.assert_nowhere(link)
 
     def test_an_edit_beside_them_matches_a_full_build(self):
         self.edit(LODGE_ROSTER, 'status: accepted', 'status: rejected')
         self.changed_build()
         self.assert_matches_full()
-        for words in ('88 Elm Street', 'Carol A. Bradford', 'Survivors include'):
-            self.assert_nowhere(words)
+        for link in self.LIVING:
+            self.assert_nowhere(link)
 
 
 class TestChangedBuildRelatedSources(_ArchiveCase):

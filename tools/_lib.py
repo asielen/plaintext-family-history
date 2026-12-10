@@ -3927,7 +3927,11 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # so a shared site build stops reading every record for them. A v21 index has
 # no table; it would still be safe (every record is read), only slow, but the
 # bump makes the one rebuild that fills it happen at once.
-INDEX_SCHEMA_VERSION = 22
+# 23: claim_role_people, the people a claim's `roles:` names but its
+# `persons:` leaves out, so a shared site counts them as named (SPEC §21). A
+# v22 index has no table, and a living informant named only there would let
+# the record's words publish; bump to force the rebuild.
+INDEX_SCHEMA_VERSION = 23
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).

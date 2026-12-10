@@ -438,8 +438,10 @@ class HandPickedPhotoTests(unittest.TestCase):
         self.assertFalse(self.shipped('photos/hp-strip-related.jpg'), self.media)
 
     def test_the_source_page_itself_still_withholds_it(self):
-        page = (self.out / 'sources' / f'{GARDEN}.html').read_text(encoding='utf-8')
-        self.assertIn('image kept in the archive', page)
+        # The catalog tags Livia in its only picture, so the photograph names
+        # a living person and, with no fact the site keeps, stays out whole
+        # (SPEC 21); only the owner's own placing ships the picture.
+        self.assertFalse((self.out / 'sources' / f'{GARDEN}.html').exists())
 
 
 class HandPickedLintTests(unittest.TestCase):

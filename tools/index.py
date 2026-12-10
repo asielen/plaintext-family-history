@@ -372,6 +372,15 @@ CREATE TABLE IF NOT EXISTS claim_persons(
   position INTEGER,
   role TEXT
 );
+-- claim_role_people: a person a claim's `roles:` names who is missing from
+-- its `persons:` (lint's W133, a broken map). Nothing derives from them, but
+-- a shared site must still know the record names them (SPEC §21), so a
+-- living informant named only there keeps the record's words home.
+CREATE TABLE IF NOT EXISTS claim_role_people(
+  claim_id TEXT,
+  person_id TEXT,
+  role TEXT
+);
 -- claim_links: links from claims to other claims, sources, or hypotheses.
 CREATE TABLE IF NOT EXISTS claim_links(
   claim_id TEXT,
@@ -731,7 +740,7 @@ def _drop_tables(conn: sqlite3.Connection) -> None:
         'meta',
         'persons', 'person_variants', 'person_face_tags', 'person_files',
         'person_external', 'sources', 'source_files', 'claims', 'claim_persons',
-        'claim_links', 'source_people', 'source_places', 'relationships',
+        'claim_role_people', 'claim_links', 'source_people', 'source_places', 'relationships',
         'places', 'place_names', 'place_history', 'search_log', 'hypotheses',
         'hypothesis_persons', 'citations', 'aliases', 'notes_fts', 'transcripts_fts',
         'events', 'event_people', 'event_sources', 'event_claims',
@@ -1915,6 +1924,13 @@ def _index_source(
                 'INSERT INTO claim_persons(claim_id, person_id, position, role) VALUES (?,?,?,?)',
                 (cid, ppid, pos, role),
             )
+        # Anyone `roles:` names whom `persons:` leaves out: no row above, so
+        # nothing derives from them, but the record still names them.
+        for rpid in sorted({p for _rn, pids in resolved_roles for p in pids} - written):
+            conn.execute(
+                'INSERT INTO claim_role_people(claim_id, person_id, role) VALUES (?,?,?)',
+                (cid, rpid, join_claim_roles(rn for rn, pids in resolved_roles if rpid in pids)),
+            )
 
         # claim_links - targets are C-ids, possibly wrapped (`[[C-…]]`).
         # ID-shaped only, deliberately: the claim-time alias map carries only
@@ -3066,6 +3082,8 @@ def upsert_source(
             if existing_claim_ids:
                 placeholders = ','.join('?' * len(existing_claim_ids))
                 conn.execute(f'DELETE FROM claim_persons WHERE claim_id IN ({placeholders})', existing_claim_ids)
+                conn.execute(f'DELETE FROM claim_role_people WHERE claim_id IN ({placeholders})',
+                             existing_claim_ids)
                 conn.execute(f'DELETE FROM claim_links WHERE claim_id IN ({placeholders})', existing_claim_ids)
             conn.execute('DELETE FROM claims WHERE source_id=?', (sid,))
             if source_path:
@@ -4196,7 +4214,7 @@ def _forget_source_file(conn: sqlite3.Connection, rel: str, fts_rowids,
     row = conn.execute('SELECT id FROM sources WHERE path=?', (rel,)).fetchone()
     if row:
         sid = row[0]
-        for table in ('claim_persons', 'claim_links'):
+        for table in ('claim_persons', 'claim_role_people', 'claim_links'):
             conn.execute(f'DELETE FROM {table} WHERE claim_id IN '
                          '(SELECT id FROM claims WHERE source_id=?)', (sid,))
         conn.execute('DELETE FROM claims WHERE source_id=?', (sid,))

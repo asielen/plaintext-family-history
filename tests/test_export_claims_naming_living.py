@@ -396,41 +396,43 @@ class SharedSiteTests(_SiteBase):
         # Its source is cited by name and linked, not withheld.
         self.assertIn('s-8888888888.html', self.page(f'persons/{CALVIN}.html'))
 
-    def test_the_census_source_page_keeps_its_words_home_and_never_lists_the_living(self):
-        # A record kept only for the dead keeps its own words and pictures
-        # home (SPEC 2.75, 21), and a citation naming the living grandson
-        # reads as its kind instead; no claim row, link or label names him.
+    def test_the_census_source_page_shows_its_words_but_never_lists_the_living(self):
+        # "Showing a living person's name is fine, just don't connect the
+        # dots" (owner, 2026-11-23): the citation, the record's own words,
+        # may print his name; no claim row, link or label names him.
         self.census()
         page = self.page('sources/s-8888888888.html')
-        self.assertNotIn('Pip', page)
-        self.assertIn('class="note kept-home"', page)
+        self.assertIn('grandson Pip Hartley', page)          # the record's own words
         self.assertNotIn(PIP, page)
         self.assertNotIn(site._LIVING_LABEL, page)
         self.assertNotIn('age 9', page)                      # the claim's wording
         self.assertNotIn('household_member', page)
         self.assertIn(f'{CALVIN}.html', page)
 
-    def test_the_living_grandson_is_on_no_page(self):
+    def test_the_living_grandson_is_on_no_page_but_the_census_source(self):
         self.census()
         for rel, text in self.every_page_text().items():
             self.assertNotIn(PIP, text, rel)
             self.assertNotIn('age 9', text, rel)
-            self.assertNotIn('Pip', text, rel)
+            if rel != 'sources/s-8888888888.html':
+                self.assertNotIn('Pip', text, rel)
 
-    def test_search_never_finds_the_living_grandson_through_the_census_title(self):
-        # A title naming the living grandson reads as the record's kind
-        # (SPEC 2.75, 21): the census is listed and found by that label,
-        # and nothing anywhere finds Pip through it.
+    def test_search_finds_the_census_by_its_title_but_never_the_living_grandson(self):
+        # The census page exists and its title is shown as written (owner,
+        # 2026-11-23 and 2026-12-10: a name is not a tie), so it is listed
+        # and found by that title like any record; the grandson himself is
+        # no one the search file knows.
         self.census()
         self.conn.execute("UPDATE sources SET title = '1940 census, Calvin and Pip Hartley' "
                           "WHERE id = 's-8888888888'")
         self.build()
-        search = self.page('data/search-data.js') + self.page('data/sources-data.js')
-        self.assertNotIn('Pip', search)
-        self.assertIn('"href":"sources/s-8888888888.html"', search.replace(': ', ':'))
-        self.assertIn('Calvin Hartley', search)
-        for rel, text in self.every_page_text().items():
-            self.assertNotIn('Pip', text, rel)
+        data = self.page('data/search-data.js')
+        sources = self.page('data/sources-data.js')
+        self.assertIn('1940 census, Calvin and Pip Hartley', sources)
+        self.assertIn('s-8888888888', sources)
+        self.assertNotIn('Pip', data)          # no person, no token
+        self.assertNotIn(PIP, data + sources)
+        self.assertIn('Calvin Hartley', data)
         self.assertTrue((self.out / 'sources' / 's-8888888888.html').exists())
 
     def test_a_photograph_naming_a_living_grandson_stays_home(self):

@@ -164,12 +164,12 @@ class _Base(unittest.TestCase):
                          for p in self.out.rglob('*')
                          if p.is_file() and p.suffix in ('.html', '.json', '.js'))
 
-    def assert_withheld(self, sid=SID, stem=SESSION, line='a recording, kept in the archive'):
+    def assert_withheld(self, sid=SID, stem=SESSION):
         """Plays nothing, copies nothing, and never names the file."""
         html = self.page(sid)
         self.assertNotIn('<audio', html)
         self.assertNotIn('play-from', html)
-        self.assertIn(line, html)
+        self.assertIn('a recording, kept in the archive', html)
         self.assertNotIn(stem, self.all_output())
         self.assertNotIn('grandpa-farm-stories', self.all_output())
         self.assertEqual([p for p in self.media() if p.suffix != '.jpg'], [])
@@ -208,7 +208,11 @@ class SharedSiteTests(_Base):
         self.person(QUIET, 'Ruth Hartley', extra='restricted: by-request\n')
         self.source(speakers=(GRANDPA, QUIET))
         self.build()
-        self.assert_withheld()
+        # Heard on it, she is named by it: a record naming a restricted
+        # person stays out whole (SPEC 21), recording and all.
+        self.assertFalse((self.out / 'sources' / f'{SID}.html').exists())
+        self.assertNotIn(SESSION, self.all_output())
+        self.assertEqual([p for p in self.media() if p.suffix != '.jpg'], [])
 
     def test_no_speakers_list_keeps_the_recording_home(self):
         self.source(speakers=None)
@@ -266,8 +270,7 @@ class SharedSiteTests(_Base):
              'roles': f'{{spouse: [{GRANDPA}], witness: [{LIVE}]}}', 'anchor': '00:14:32'}])
         self.build()
         self.assertIn('Walter Hartley', self.page())   # the page itself stays
-        # Kept for the dead (SPEC 21): one line says its words stay home.
-        self.assert_withheld(line='class="note kept-home"')
+        self.assert_withheld()
 
     def test_a_claim_marked_private_holds_the_recording_back(self):
         # The recording is the evidence for that private fact: playing it

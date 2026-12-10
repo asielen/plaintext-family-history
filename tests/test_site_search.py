@@ -327,8 +327,8 @@ class PrivacyTests(_Base):
         self.person(EDITH, 'Edith Brown')
         self.source('s-rrrrrrrrrr', 'Brown marriage')
         self.marriage('c-rrrrrrrrrr', 's-rrrrrrrrrr', EDITH, LIVE)
-        # A record about the unknown-status person and a deceased one: withheld
-        # whole on a shared site, because it names her.
+        # A record about the unknown-status person and a deceased one: kept
+        # for his fact without its wording, and never naming her as a person.
         self.source('s-ssssssssss', 'Unwin family letter')
         self.claim('c-ssssssssss', 's-ssssssssss', 'residence', '1960', [UNK, THOMAS])
         # A private record and a by-request record, each about Thomas.
@@ -342,7 +342,14 @@ class PrivacyTests(_Base):
     def test_no_withheld_person_record_or_count_is_in_the_shared_file(self):
         self.seed_everyone()
         self.build()
-        text = self.data_text()
+        # The letter naming Ursula is kept for Thomas's fact, so it is listed
+        # under its title as written (SPEC 21: a name is not a tie); every
+        # other trace of her is checked with that one entry set aside.
+        letter = [e for e in self.data()['sources'] if e['href'] == 'sources/s-ssssssssss.html']
+        self.assertEqual([e['title'] for e in letter], ['Unwin family letter'])
+        data = self.data()
+        data['sources'] = [e for e in data['sources'] if e not in letter]
+        text = json.dumps(data, ensure_ascii=False)
         folded = ' '.join(t for p in self.data()['people'] for t in p['t'].split())
         for pid, (name, year) in WITHHELD.items():
             with self.subTest(name):
@@ -353,7 +360,7 @@ class PrivacyTests(_Base):
                     self.assertNotIn(word.lower(), text.lower())
                     for tok in site._search_fold(word):
                         self.assertNotIn(tok, folded)
-        for title in ('Unwin family letter', 'Sealed adoption file', 'Pension bundle',
+        for title in ('Sealed adoption file', 'Pension bundle',
                       'Genetic match list', 'Register volume'):
             self.assertNotIn(title, text)
         names = sorted(p['name'] for p in self.data()['people'])

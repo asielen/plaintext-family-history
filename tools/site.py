@@ -421,6 +421,7 @@ from urllib.parse import quote as _urlquote
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    vital_subjects,
     PLACE_SPAN_MAX_GAP,
     TRANSCRIPT_TEXT_SUFFIXES,  # the typed-text kinds a record's words are read from
     format_size,
@@ -7996,28 +7997,16 @@ def _scan_rank(is_primary, role) -> int:
     return 0 if is_primary else 1 if str(role or '').strip().lower() == 'front' else 2
 
 
-def _fold_words(text) -> str:
-    """`text` as its whole words, accents and case folded, one space apart."""
-    return ' '.join(re.findall(r"[^\W_]+(?:['’][^\W_]+)*", fold_accents(str(text or '')).casefold()))
+# Claim types that are their own subject's dated happening, never a date
+# borrowed from the record (`_withhold_claims_dated_as_withheld`).
+_OWN_DAY_TYPES = frozenset({'birth', 'baptism', 'christening', 'death', 'burial',
+                            'marriage', 'divorce'})
 
 
-def _names_in_text(text: str, names, struck=()) -> bool:
-    """Whether `text` holds any of `names` as whole words, accents and
-    case aside ("Talk with AMY Tillman" holds "Amy"), once every whole
-    `struck` phrase is taken out ("Obituary - James Robert Bradford",
-    with "James Robert Bradford" struck, holds no "James")."""
-    folded = _fold_words(text)
-    if not folded:
-        return False
-    padded = f' {folded} '
-    for phrase in sorted({_fold_words(x) for x in struck} - {''}, key=len, reverse=True):
-        while f' {phrase} ' in padded:
-            padded = padded.replace(f' {phrase} ', ' | ')
-    for name in names:
-        words = _fold_words(name)
-        if words and f' {words} ' in padded:
-            return True
-    return False
+def _edtf_years_only(edtf) -> str:
+    """An EDTF date cut to its years, its qualifiers kept: "1950-04-03"
+    reads "1950", "1950-04~" "1950~", "1950-04/1951-02" "1950/1951"."""
+    return re.sub(r'(\d{4})-(?:\d{2}|XX)(?:-(?:\d{2}|XX))?', r'\1', str(edtf or ''))
 
 
 def _source_type_label(source_type) -> str:
@@ -9824,13 +9813,16 @@ class _SiteBuilder:
         # claim on them is kept (SPEC §21).
         self._sources_naming_living: set[str] = set()
         # Those of them that have a page on this shared build: the page shows
-        # their citation and kept claims, never their own words or pictures
-        # (SPEC §21: a living person's birth date or address is never in
-        # public output, and the words can print them), and a title or
-        # citation naming one of their living people reads as a plain label
-        # ("Newspaper, 2015") wherever it is shown (`_kept_source_label`).
+        # the record as any other (its words and scan too, SPEC §21) but
+        # never lists, links or labels the living people it names.
         self._kept_home: set[str] = set()
-        self._relabelled: dict[str, str] = {}
+        # The withheld claims that are a hidden person's own birth or
+        # baptism (`_hidden_birth_claims`): their record's date shows as a
+        # year, and no fact on it gives that day (SPEC §21).
+        self._hidden_births: set[str] = set()
+        # Who else each record names, outside `people:` and its claims'
+        # `persons:` (`_source_extra_named_pids`).
+        self._source_extra_named: dict[str, set[str]] = {}
         self.restricted_claims: set[str] = set()         # claim ids withheld
         # A family recording plays on the shared site only when SPEC §19
         # allows it: sid -> {'speakers': [pid], 'recording_ok': bool,
@@ -10050,6 +10042,9 @@ class _SiteBuilder:
         # The linked preview asks a public twin which places a shared build
         # would hold back, before registering its own SQL functions over the
         # twin's (`_decide_places`).
+        # The photo catalog first: its face tags say who a record's pictures
+        # name, which the privacy decision counts (`_source_extra_named_pids`).
+        self._open_photos()
         if self.linked:
             self._decide_places()
         self._decide_privacy()
@@ -10082,7 +10077,6 @@ class _SiteBuilder:
         if self.linked:
             self._load_open_questions()
 
-        self._open_photos()
         self._load_events()
 
     def _load_meta(self) -> None:
@@ -10126,6 +10120,12 @@ class _SiteBuilder:
         # (claims attached to the source that name a withheld participant).
         source_living: set[str] = set()
         if not self.linked:
+            # Everyone else the record names: `roles:` alone, `speakers:`,
+            # face tags on its pictures (`_source_extra_named_pids`).
+            self._source_extra_named = self._source_extra_named_pids()
+            for sid_, pids_ in self._source_extra_named.items():
+                if pids_ & redacted_ids:
+                    source_living.add(sid_)
             for row in self.conn.execute(
                 "SELECT sp.source_id FROM source_people sp "
                 "WHERE fha_person_redacted(sp.person_id)"
@@ -10162,6 +10162,10 @@ class _SiteBuilder:
                 ):
                     source_living.add(row['source_id'])
                     self.restricted_person_sources.add(row['source_id'])
+                for sid_, pids_ in self._source_extra_named.items():
+                    if pids_ & restricted_ids:
+                        source_living.add(sid_)
+                        self.restricted_person_sources.add(sid_)
 
             # A child's birth stays on the shared site when her godmother is
             # still alive, and a census stays on a dead father's page when
@@ -10176,6 +10180,10 @@ class _SiteBuilder:
                     'SELECT claim_id, person_id, role FROM claim_persons '
                     'ORDER BY claim_id, position'):
                 people.setdefault(row['claim_id'], []).append((row['person_id'], row['role']))
+            # A person `roles:` names whom `persons:` leaves out (lint's W133)
+            # is still named by the claim, so the verdict counts them too.
+            for cid_, pid_, role_ in self._claim_role_people():
+                people.setdefault(cid_, []).append((pid_, role_))
             types = dict(self.conn.execute('SELECT id, type FROM claims').fetchall())
             negated = {r[0] for r in self.conn.execute(
                 'SELECT id FROM claims WHERE COALESCE(negated, 0) = 1')}
@@ -10190,6 +10198,8 @@ class _SiteBuilder:
                     verdict = CLAIM_WITHHELD
                 if verdict in (CLAIM_UNWORDED, CLAIM_WITHHELD):
                     self._claim_verdicts[cid] = verdict
+            self._hidden_births = self._hidden_birth_claims(people, types, redacted_ids)
+            self._withhold_claims_dated_as_withheld()
 
             # The source of a kept claim gets its page and its citation,
             # like any other (SPEC §21): the census is part of the dead
@@ -10239,121 +10249,147 @@ class _SiteBuilder:
         if not self.linked:
             self._kept_home = {sid for sid in self._sources_naming_living
                                if sid in self.source_pages}
-            self._relabel_kept_sources()
+            self._year_only_kept_dates()
 
-    def _kept_source_names(self, sid: str) -> list[str]:
-        """The names a record kept for the dead must not show in its title
-        or citation (`_relabel_kept_sources`): for every living, unknown or
-        restricted person it names (in `people:` or on a claim), their full
-        name, each given name, and each other name the archive holds for
-        them (`name_variants`, `also_known_as`, nicknames, private names
-        too). A surname alone is not one while a person the record shows
-        carries it too ("Bradford family papers" names the dead Bradfords
-        as much as the living); a surname no shown person carries points
-        only at the hidden one, so it is one. A `people:` entry that
-        resolves to nobody counts as living (SPEC §19), so its name is one
-        too."""
-        pids: set[str] = set()
-        shown_surnames: set[str] = set()
-        for (pid,) in self.conn.execute(
-                'SELECT person_id FROM source_people WHERE source_id = ? '
-                'UNION SELECT cp.person_id FROM claims c JOIN claim_persons cp '
-                'ON cp.claim_id = c.id WHERE c.source_id = ?', (sid, sid)):
-            row = self.person_meta.get(pid)
-            if row is None or self._person_is_redacted(row) or pid in self.restricted_persons:
-                pids.add(pid)
-            elif row['surname']:
-                shown_surnames.add(fold_accents(str(row['surname'])).casefold())
+    def _claim_role_people(self) -> list[tuple[str, str, str]]:
+        """(claim id, person id, roles) for each person a claim's `roles:`
+        names but its `persons:` leaves out (the index's
+        `claim_role_people`; none from an index built before it)."""
+        try:
+            return [tuple(r) for r in self.conn.execute(
+                'SELECT claim_id, person_id, role FROM claim_role_people')]
+        except sqlite3.OperationalError:
+            return []
 
-        def lone_surname(word: str) -> None:
-            if len(word) >= 2 and fold_accents(word).casefold() not in shown_surnames:
-                names.append(word)
+    def _source_extra_named_pids(self) -> dict[str, set[str]]:
+        """{source id: person ids} for the people a record names outside
+        `people:` and its claims' `persons:`: a claim's `roles:` alone, the
+        `speakers:` of its recordings, and the face tags on its pictures in
+        the photo catalog (SPEC §21: a record naming a living person anywhere
+        names them). Merges followed to the survivor's id too."""
+        out: dict[str, set[str]] = {}
 
-        names: list[str] = []
-        for pid in sorted(pids):
-            row = self.person_meta.get(pid)
-            if row is not None:
-                full = ' '.join(str(row['name'] or '').split())
-                if full:
-                    names.append(full)
-                    surname = fold_accents(str(row['surname'] or '')).casefold()
-                    words = re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)*", full)
-                    last = len(words) - 1
-                    for i, w in enumerate(words):
-                        if fold_accents(w).casefold() == surname or (i == last and not surname):
-                            lone_surname(w)
-                        elif len(w) >= 2:
-                            names.append(w)
-            for (v,) in self.conn.execute(
-                    'SELECT variant FROM person_variants WHERE person_id = ? '
-                    'UNION SELECT alias FROM aliases WHERE canonical_id = ?', (pid, pid)):
-                v = ' '.join(str(v or '').split())
-                if v and not re.fullmatch(r'(?i)p-[0-9a-z]+', v):
-                    names.append(v)
-        # `people:` entries the tree has no record for (`_source_listed_names`).
-        for _pid, name, kind in self._source_listed_names(sid):
-            name = ' '.join(str(name or '').split())
-            if kind == 'known' or not name or re.fullmatch(r'(?i)p-[0-9a-z]+', name):
-                continue
-            names.append(name)
-            words = re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)*", name)
-            names.extend(w for w in (words[:-1] if len(words) > 1 else words) if len(w) >= 2)
-            if len(words) > 1:
-                lone_surname(words[-1])
-        return list(dict.fromkeys(names))
+        def add(sid: str, pid) -> None:
+            pid = normalize_id(str(pid or ''))
+            if pid and sid in self.source_meta:
+                out.setdefault(sid, set()).update({pid, self._merge_survivor(pid)}
+                                                  if pid in self.person_meta else {pid})
 
-    def _kept_source_struck(self, sid: str) -> list[str]:
-        """The names struck from a kept record's title or citation before
-        `_kept_source_names` is tested against it: the full name and every
-        name variant of more than one word of each person the record names
-        whom the page shows, so a dead man's own name ("Obituary - James
-        Robert Bradford") never matches a living son's given name. A lone
-        given name or surname is never struck, and neither is a phrase that
-        is also the name of one of its hidden people (a father and a living
-        son of one name), so that case still reads as the plain label."""
-        hidden = {_fold_words(n) for n in self._kept_source_names(sid)}
-        out: list[str] = []
-        for (pid,) in self.conn.execute(
-                'SELECT person_id FROM source_people WHERE source_id = ? '
-                'UNION SELECT cp.person_id FROM claims c JOIN claim_persons cp '
-                'ON cp.claim_id = c.id WHERE c.source_id = ?', (sid, sid)):
-            row = self.person_meta.get(pid)
-            if row is None or self._person_is_redacted(row) or pid in self.restricted_persons:
-                continue
-            phrases = [row['name']] + [v for (v,) in self.conn.execute(
-                'SELECT variant FROM person_variants WHERE person_id = ?', (pid,))]
-            for phrase in phrases:
-                folded = _fold_words(phrase)
-                if len(folded.split()) > 1 and folded not in hidden:
-                    out.append(folded)
-        return sorted(set(out))
+        claim_source = dict(self.conn.execute(
+            'SELECT id, source_id FROM claims WHERE source_id IS NOT NULL').fetchall())
+        for cid, pid, _role in self._claim_role_people():
+            if cid in claim_source:
+                add(claim_source[cid], pid)
+        for sid in self._recording_source_ids():
+            rec = self._recording_record(sid)
+            if rec is not None:
+                for pid in self._resolve_person_refs(rec['meta'].get('speakers'))[0]:
+                    add(sid, pid)
+        conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
+        if conn is not None:
+            tags: dict[str, set[str]] = {}
+            try:
+                for path, ref in conn.execute('SELECT path, person_ref FROM photo_people'):
+                    if ref:
+                        tags.setdefault(_live_alias(str(path or '')), set()).add(str(ref))
+            except sqlite3.DatabaseError:
+                tags = {}
+            if tags:
+                for sid, path in self.conn.execute(
+                        'SELECT source_id, path FROM source_files WHERE path IS NOT NULL'):
+                    for ref in tags.get(str(path), ()):
+                        add(sid, ref)
+        return out
 
-    def _kept_source_label(self, sid: str) -> str:
-        """The plain name a record kept for the dead goes by when its own
-        title or citation names one of its living people: its kind and its
-        year, "Newspaper, 2015", "Record, about 1980"."""
-        row = self.source_meta[sid]
-        kind = _source_type_label(row['source_type'])
-        kind = 'Record' if kind == 'Other' else kind
-        year = _year_words(row['date_edtf']) if row['date_edtf'] else ''
-        return f'{kind}, {year}' if year else kind
+    def _recording_source_ids(self) -> list[str]:
+        """The sources holding an audio or video file, in id order."""
+        return sorted({
+            row['source_id'] for row in self.conn.execute(
+                'SELECT source_id, path FROM source_files WHERE path IS NOT NULL')
+            if row['source_id'] in self.source_meta
+            and Path(row['path']).suffix.lower() in _RECORDING_SUFFIXES})
 
-    def _relabel_kept_sources(self) -> None:
-        """A shared build's records kept for the dead (`_kept_home`) whose
-        title names one of their living people (`_kept_source_names`, whole
-        words, accents and case aside) take the plain label in its place,
-        in the one row every page, list, footnote, heading and data file
-        reads the title from, so no caller can show the old one (SPEC §21:
-        the page never labels a living person)."""
-        for sid in sorted(self._kept_home):
+    def _recording_record(self, sid: str):
+        """A recording source's record (`read_record`), read once per build;
+        None when it has no path, will not read, or its claims will not."""
+        cache = self.__dict__.setdefault('_recording_records', {})
+        if sid not in cache:
             row = self.source_meta[sid]
-            if _names_in_text(str(row['title'] or ''), self._kept_source_names(sid),
-                              self._kept_source_struck(sid)):
-                label = self._kept_source_label(sid)
-                fixed = {k: row[k] for k in row.keys()}
-                fixed['title'] = label
-                self.source_meta[sid] = fixed
-                self._relabelled[sid] = label
+            rec = None
+            if row['path']:
+                try:
+                    rec = read_record(self.archive_root / row['path'],
+                                      on_decode_error=_raise_friendly_decode_error)
+                except Exception:   # noqa: BLE001 - unreadable means nothing is shared
+                    rec = None
+                if rec is not None and rec['parse_errors']:
+                    rec = None
+            cache[sid] = rec
+        return cache[sid]
+
+    def _hidden_birth_claims(self, people: dict, types: dict, hidden: set[str]) -> set[str]:
+        """The withheld claims that are a living, unknown or restricted
+        person's own birth or baptism (the `child` on it, `_lib.vital_subjects`;
+        with no subject said, any hidden person on it), SPEC §21's list."""
+        out: set[str] = set()
+        for cid, rows in people.items():
+            if (str(types.get(cid) or '').lower() not in ('birth', 'baptism')
+                    or self._claim_verdicts.get(cid) != CLAIM_WITHHELD):
+                continue
+            subjects = vital_subjects(types.get(cid), claim_role_pairs(rows))
+            named = [pid for pid, _role in rows] if subjects is None else subjects
+            if any(pid in hidden for pid in named):
+                out.add(cid)
+        return out
+
+    def _withhold_claims_dated_as_withheld(self) -> None:
+        """A claim on the record of a hidden person's own birth or baptism
+        (`_hidden_births`) dated that day or month is withheld too: the
+        father's occupation on his living daughter's birth certificate is
+        dated her birthday, and shown, the site would state it (SPEC §21,
+        "not even as a day and month"). A year alone is left, as the
+        record's own date is."""
+        withheld = set(self._hidden_births)
+        if not withheld:
+            return
+        by_source: dict[str, list] = {}
+        for row in self.conn.execute(
+                'SELECT id, source_id, type, date_edtf FROM claims WHERE source_id IS NOT NULL'):
+            by_source.setdefault(row['source_id'], []).append(row)
+        for rows in by_source.values():
+            dates = {r['date_edtf'] for r in rows
+                     if normalize_id(str(r['id'])) in withheld or r['id'] in withheld}
+            dates = {d for d in dates if d and re.search(r'\d{4}-\d{2}', str(d))}
+            if not dates:
+                continue
+            for r in rows:
+                # Another person's own vital on a register (a twin's birth)
+                # is their own fact, dated by itself; only a fact borrowing
+                # the record's day (an occupation, a residence) is held.
+                if (r['date_edtf'] in dates and r['id'] not in withheld
+                        and str(r['type'] or '').lower() not in _OWN_DAY_TYPES):
+                    self._claim_verdicts[r['id']] = CLAIM_WITHHELD
+
+    def _year_only_kept_dates(self) -> None:
+        """A record of a hidden person's own birth or baptism
+        (`_hidden_births`) shows its date as a year only, in the one row
+        every page, list, data file and Earlier/Later link reads it from:
+        its own date is that person's birthday, which the site never states
+        (SPEC §21). Its sort key starts the year, so its place among the
+        year's records says nothing of the day. Its own words and scan are
+        the record's, not the site's, and show as written."""
+        sids = {row['source_id'] for row in self.conn.execute(
+            'SELECT id, source_id FROM claims WHERE source_id IS NOT NULL')
+            if row['id'] in self._hidden_births}
+        for sid in sorted(sids & self.source_pages):
+            row = self.source_meta[sid]
+            if not row['date_edtf'] and not row['date_min']:
+                continue
+            fixed = {k: row[k] for k in row.keys()}
+            fixed['date_edtf'] = _edtf_years_only(row['date_edtf']) if row['date_edtf'] else row['date_edtf']
+            if row['date_min']:
+                fixed['date_min'] = f"{str(row['date_min'])[:4]}-01-01"
+            self.source_meta[sid] = fixed
 
     def _decide_places(self) -> None:
         """Ask the shared reader which places a shared build holds back
@@ -10675,24 +10711,13 @@ class _SiteBuilder:
         it would publish what the marker keeps home. A record that cannot be
         read shares nothing. The linked preview and the workbench are the
         owner's own copies and play everything, so they need no verdict."""
-        sids = sorted({
-            row['source_id'] for row in self.conn.execute(
-                'SELECT source_id, path FROM source_files WHERE path IS NOT NULL')
-            if row['source_id'] in self.source_meta
-            and Path(row['path']).suffix.lower() in _RECORDING_SUFFIXES})
-        for sid in sids:
+        for sid in self._recording_source_ids():
             info = {'speakers': [], 'recording_ok': False, 'public': False,
                     'quotes': [], 'quotes_public': False}
             self.recordings[sid] = info
             row = self.source_meta[sid]
-            if not row['path']:
-                continue
-            try:
-                rec = read_record(self.archive_root / row['path'],
-                                  on_decode_error=_raise_friendly_decode_error)
-            except Exception:   # noqa: BLE001 - unreadable means nothing is shared
-                continue
-            if rec['parse_errors']:
+            rec = self._recording_record(sid)
+            if rec is None:
                 continue
             meta = rec['meta']
             info['recording_ok'] = recording_ok_marked(meta)
@@ -12563,15 +12588,9 @@ class _SiteBuilder:
             shown_rows.append(c)
 
         files, scans = self._source_file_entries(sid, page_dir)
-        kept_home = sid in self._kept_home
-        if kept_home and _names_in_text(citation, self._kept_source_names(sid),
-                                        self._kept_source_struck(sid)):
-            # A citation naming one of its living people (its author, say)
-            # reads as the record's plain label (SPEC §21).
-            citation = self._kept_source_label(sid)
         # "play from 14:32" beside a fact taken from a recording that plays
         # on this page (a withheld recording has no player, so no link).
-        recordings = [] if kept_home else self.recording_files.get(sid, [])
+        recordings = self.recording_files.get(sid, [])
         for claim, anchor in zip(claims, anchors):
             claim['play'] = self._play_link(anchor, recordings) if recordings else None
         # What differs from a person's page comes first, saying what the page
@@ -12613,7 +12632,7 @@ class _SiteBuilder:
             places = [self._place_html(None, lid, page_dir) for lid in set_in]
         source_type = row['source_type'] or ''
         argument = (self._proof_argument_html(record_body, row['path'], page_dir)
-                    if source_type == 'proof-argument' and not kept_home else [])
+                    if source_type == 'proof-argument' else [])
         pictures = self._source_pictures(row['title'] or fmt_id_display(sid), scans, page_dir)
         transcript, translation = self._source_texts(sid)
         transcript = self._source_text_view(transcript, scans, files, recordings, pictures=pictures)
@@ -12665,9 +12684,6 @@ class _SiteBuilder:
             # A census household keeps its own rule even here: every row and
             # answer of a withheld person is left out (`_source_household`).
             'household': self._source_household(sid, row, record_body, shown_rows, page_dir),
-            # Kept for the dead while it names the living: its own words and
-            # pictures stay in the archive, and the page says so once.
-            'kept_home': kept_home,
             # The marks in "What this record says", and the legend under it
             # only when one is used.
             'marks': {k: {'sign': v[0], 'words': v[1]} for k, v in _CLAIM_MARKS.items()},
@@ -12991,8 +13007,7 @@ class _SiteBuilder:
         related only when the same person is named in both. A place a
         shared build withholds is never the link. `repository:` says where a record is
         kept or was found, so it links nothing. Only records with a page
-        (a record kept for the dead that names the living goes by its safe
-        title, `_relabel_kept_sources`)."""
+        (a record kept for the dead that names the living among them)."""
         def listable(other: str) -> bool:
             return other != sid and other in self.source_pages
 
@@ -13458,8 +13473,6 @@ class _SiteBuilder:
 
         Read once per source per build: the home page's featured article
         asks again, and a damaged marker must warn once, not twice."""
-        if sid in self._kept_home:
-            return None, None
         return self._memo(self._source_texts_cache, sid, lambda: self._read_source_texts(sid))
 
     def _read_source_texts(self, sid: str) -> tuple[dict | None, dict | None]:
@@ -13522,12 +13535,7 @@ class _SiteBuilder:
         naming a living person - so the viewer can never show what the Files
         list itself would have hidden; it reuses that list's own entries
         rather than re-resolving the file, so a missing/omitted image
-        degrades identically in both places.
-
-        A record kept for the dead while it names the living (`_kept_home`)
-        lists no file and shows no picture on a shared build (SPEC §21)."""
-        if sid in self._kept_home:
-            return [], []
+        degrades identically in both places."""
         entries: list[dict] = []
         candidates: list[tuple[int, dict]] = []   # (rank, entry) for resolvable images
         recordings: list[dict] = []
@@ -13637,7 +13645,7 @@ class _SiteBuilder:
         once per build and reused by every page; the linked preview links
         the file itself."""
         sid = normalize_id(sid)
-        if sid not in self.source_pages or sid in self._kept_home:
+        if sid not in self.source_pages:
             return None
         made = self._memo(self._record_thumbs, sid, lambda: self._make_record_thumb(sid))
         if made is None:
@@ -22448,7 +22456,7 @@ class _SiteBuilder:
         if not re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
             return None
         sid = normalize_id(ref.strip())
-        if (not self.linked and (sid not in self.source_pages or sid in self._kept_home)
+        if (not self.linked and sid not in self.source_pages
                 and not self._hand_pick_allows(ref.strip(), self._source_reason([sid]))):
             return None
         try:
@@ -22728,10 +22736,7 @@ class _SiteBuilder:
             alias_keys: set[str] = set()
             for r in rows:
                 stored, sid = r['path'], r['source_id']
-                # A record kept for the dead while it names the living has a
-                # page but keeps its pictures at home, as a withheld one does.
-                if (not stored or not sid or (normalize_id(str(sid)) in self.source_pages
-                                              and normalize_id(str(sid)) not in self._kept_home)):
+                if not stored or not sid or normalize_id(str(sid)) in self.source_pages:
                     continue
                 spelled = posixpath.normpath(str(stored).replace('\\', '/'))
                 alias_keys.add(spelled.lower())
@@ -29050,8 +29055,8 @@ class _SiteBuilder:
             if not source_public(sid):
                 continue
             # A census kept for a dead grandfather whose living grandson is
-            # in it is found by its safe title (`_relabel_kept_sources`), as
-            # every page lists it: one count, one rule.
+            # in it is found by its title, as every page lists it: one
+            # count, one rule.
             row = self.source_meta[sid]
             title = row['title'] or fmt_id_display(sid)
             # The record's own date, as written ("1940~" is 1940; its

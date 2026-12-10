@@ -11,10 +11,10 @@ test_site_final_records.py: what a relative reads on a record's own page
   transcript follows.
 - A record that names a living relative and holds a fact the site keeps
   (his obituary, naming his living widow) has its page and its citation
-  (SPEC 21); the widow is never listed, linked or labelled on it, its own
-  words and pictures stay in the archive (they can print her address or
-  her birth date), and a title or citation naming her reads as a plain
-  label ("Interview, 1998") everywhere. A record left out only because it
+  (SPEC 21), with its title, citation, words and scan as written; the
+  widow is never listed, linked or labelled on it, and the record of a
+  living person's own birth states its date as a year. A record left out
+  only because it
   names a living person reads "Withheld", never "Restricted", which is the
   owner's own mark.
 
@@ -224,10 +224,9 @@ class SourceNamingTheLivingTests(_Page):
         page = self.page(OBIT)
         self.assertIn('Obituary - Thomas Edward Hartley', page)
         self.assertIn('A citation.', page)
-        # Its own words stay in the archive (SPEC 21), and the page says so.
-        self.assertNotIn('He leaves a son', page)
-        self.assertNotIn('id="transcription"', page)
-        self.assertIn('own words and pictures are kept in the archive', page)
+        # Its own words show as printed, naming him (SPEC 21: a name is not
+        # a tie)...
+        self.assertIn('He leaves a son, Walter.', page)
         # ...and the page never lists, links or labels him.
         self.assertNotIn(LIVE, page)
         self.assertNotIn('Livesey', page)
@@ -399,9 +398,9 @@ TALK = 's-tttttttttt'
 
 class KeptForTheDeadTests(_Page):
     """A record kept for a dead man's facts while it names a living woman
-    (SPEC 21): its title and citation never name her anywhere, its own
-    words and pictures stay home, and it is listed and counted like any
-    record (delta audit MUST 1, MUST 2, SHOULD 3)."""
+    (SPEC 21): its page, title, citation, kept facts, words and scan show
+    as written, she is never listed, linked or labelled on it, and it is
+    listed and counted like any record."""
 
     def seed(self, title='Talk with Amy Tillman', *, source_type='interview', extra=''):
         self.seed_couple()
@@ -418,131 +417,69 @@ class KeptForTheDeadTests(_Page):
                        for f in (out or self.out).rglob('*')
                        if f.is_file() and f.suffix in ('.html', '.js', '.json', '.txt', '.xml'))
 
-    def test_a_title_naming_her_reads_as_a_plain_label_everywhere(self):
+    def test_its_title_and_citation_show_as_written(self):
+        # A name is not a tie (owner, 2026-12-10): the title names her, but
+        # nothing lists, links or labels her as a person.
         self.seed()
-        self.build()
-        text = self.site_text()
-        for word in ('Amy', 'Tillman', AMY):
-            self.assertNotIn(word, text)
-        page = self.page(TALK)
-        self.assertIn('Interview, 1998</h1>', page)
-        self.assertIn('<title>Interview, 1998 - ', page)
-        thomas = (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
-        self.assertIn(f'{TALK}.html', thomas)
-        self.assertIn('Interview, 1998', thomas)
-        data = base._js_data((self.out / 'data' / 'sources-data.js').read_text(encoding='utf-8'),
-                             'FHA_SOURCES')['sources']
-        self.assertIn('Interview, 1998', [e['title'] for e in data])
-        # The owner's own preview keeps the title.
-        out = self.root / 'linked'
-        self.build(linked=True, out=out)
-        self.assertIn('Talk with Amy Tillman', self.page(TALK, out=out))
-
-    def test_a_surname_a_shown_relative_shares_is_kept(self):
-        self.seed('Tillman family store ledger')
-        self.person('p-hhhhhhhhhh', 'Henry Tillman', sex='M')
-        self.names(TALK, 'p-hhhhhhhhhh')
-        self.build()
-        self.assertIn('Tillman family store ledger</h1>', self.page(TALK))
-
-    def test_a_surname_only_she_carries_counts(self):
-        # Nobody the page shows is a Tillman, so the word points at her alone.
-        self.seed('Tillman family store ledger')
-        self.build()
-        self.assertIn('Interview, 1998</h1>', self.page(TALK))
-        self.assertNotIn('Tillman', self.site_text())
-
-    def _with_living_edward(self, title, name='Edward Tillman'):
-        self.seed(title)
-        self.person('p-wwwwwwwwww', name, living='true', sex='M')
-        self.names(TALK, 'p-wwwwwwwwww')
-        self.build()
-        return self.page(TALK)
-
-    def test_the_dead_mans_own_name_is_struck_before_the_test(self):
-        # Edward is living, but the only "Edward" here is in Thomas Edward
-        # Hartley's own name, whom the page shows.
-        page = self._with_living_edward('Obituary - Thomas Edward Hartley')
-        self.assertIn('Obituary - Thomas Edward Hartley</h1>', page)
-
-    def test_a_second_given_name_outside_the_struck_name_still_counts(self):
-        page = self._with_living_edward('Thomas Edward Hartley and Edward at the lake')
-        self.assertIn('Interview, 1998</h1>', page)
-        self.assertNotIn('at the lake', self.site_text())
-
-    def test_a_living_son_of_the_same_name_is_never_struck(self):
-        # Father and living son share one name: the phrase is his too, so
-        # it is not struck and the title reads as the plain label.
-        page = self._with_living_edward('Obituary - Thomas Edward Hartley',
-                                        name='Thomas Edward Hartley')
-        self.assertIn('Interview, 1998</h1>', page)
-
-    def test_a_given_name_a_nickname_and_a_variant_each_count(self):
-        self.conn.execute("INSERT INTO person_variants(person_id, variant) VALUES (?, 'Sunny')", (AMY,))
-        self.conn.execute("INSERT INTO person_variants(person_id, variant) VALUES (?, 'Ámy Lynne')",
-                          (AMY,))
-        for title in ('Letters from LYNN', 'Notes by Sunny', 'Diary of Amy Lynne', 'Talk with Ámy'):
-            with self.subTest(title):
-                self.conn.execute('DELETE FROM sources')
-                self.conn.execute('DELETE FROM claims')
-                self.conn.execute('DELETE FROM claim_persons')
-                self.conn.execute('DELETE FROM source_people')
-                self.conn.execute('DELETE FROM persons')
-                self.conn.execute('DELETE FROM relationships')
-                self.seed(title)
-                self.build()
-                self.assertIn('Interview, 1998</h1>', self.page(TALK))
-
-    def test_a_name_that_resolves_to_nobody_counts_as_living(self):
-        self.seed('Talk with Rosa', extra='people:\n  - "[[Rosa Delgado]]"')
-        self.build()
-        page = self.page(TALK)
-        self.assertNotIn('Rosa', self.site_text())
-        self.assertIn('Interview, 1998</h1>', page)
-
-    def test_a_citation_naming_her_reads_as_the_label(self):
-        self.seed('Store memories')
         path = self.root / f'sources/interview/src_{TALK}.md'
         path.write_text(path.read_text(encoding='utf-8').replace(
             'citation: "A citation."', 'citation: "Interview of Amy L. Tillman by the owner, 1998."'),
             encoding='utf-8')
         self.build()
         page = self.page(TALK)
-        self.assertIn('Store memories</h1>', page)
-        self.assertIn('<p class="cite-text" data-cite-text>Interview, 1998</p>', page)
-        self.assertNotIn('Tillman', self.site_text())
+        self.assertIn('Talk with Amy Tillman</h1>', page)
+        self.assertIn('<title>Talk with Amy Tillman - ', page)
+        self.assertIn('Interview of Amy L. Tillman by the owner, 1998.', page)
+        thomas = (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+        self.assertIn('Talk with Amy Tillman', thomas)
+        data = base._js_data((self.out / 'data' / 'sources-data.js').read_text(encoding='utf-8'),
+                             'FHA_SOURCES')['sources']
+        self.assertIn('Talk with Amy Tillman', [e['title'] for e in data])
+        text = self.site_text()
+        self.assertNotIn(AMY, text)
+        self.assertNotIn('Amy Lynn Tillman', text)
+        self.assertNotIn(site._LIVING_LABEL, page)
+        self.assertIn('Thomas kept the store', page)
 
-    def test_words_pictures_files_and_argument_stay_home(self):
+    def test_a_name_that_resolves_to_nobody_is_not_listed(self):
+        self.seed('Store memories', extra='people:\n  - "[[Rosa Delgado]]"')
+        self.build()
+        self.assertNotIn('Rosa', self.page(TALK))
+
+    def test_its_words_scan_and_argument_show_but_never_list_her(self):
+        # SPEC 21: the record's own words and images may print her name, her
+        # address, even her birth date; the page never lists, links or labels
+        # her, and no data file names her as a person.
         self.seed('Store memories', source_type='proof-argument')
-        self.body(TALK, f'\n## The question\n\nWho kept the store? Amy says [[{THOMAS}]].\n',
-                  'proof-argument')
+        self.body(TALK, f'\n## The question\n\nWho kept the store? [[{THOMAS}]] did, '
+                        f'and [[{AMY}]] remembers.\n', 'proof-argument')
         self.file(TALK, 'documents/interviews/talk-transcript_s-tttttttttt.txt', 'transcript',
                   'Amy: Grandpa kept the store. I was born 15 March 1955.\n')
-        self.file(TALK, 'documents/interviews/talk-notes_s-tttttttttt.md', '',
-                  'Amy lives at 88 Elm Street.\n')
-        names = ['talk-transcript_s-tttttttttt', 'talk-notes_s-tttttttttt']
+        self.conn.execute('INSERT INTO source_files(source_id, path, role, is_primary) VALUES (?,?,?,0)',
+                          (TALK, 'documents/interviews/talk-transcript_s-tttttttttt.txt', 'transcript'))
+        scanned = False
         if site._PIL_AVAILABLE:
             from PIL import Image
             img = self.root / 'documents' / 'interviews' / 'talk-scan_s-tttttttttt.jpg'
             Image.new('RGB', (60, 40), (90, 90, 90)).save(img)
             self.conn.execute('INSERT INTO source_files(source_id, path, role, is_primary) '
                               'VALUES (?,?,?,1)', (TALK, 'documents/interviews/talk-scan_s-tttttttttt.jpg', None))
-            names.append('talk-scan_s-tttttttttt')
+            scanned = True
         self.build()
         page = self.page(TALK)
-        for gone in ('Grandpa kept the store', '15 March 1955', '1955', 'Elm Street',
-                     'Who kept the store', 'id="transcription"', 'id="argument"',
-                     'class="ws"', 'media/', *names):
-            self.assertNotIn(gone, page, gone)
-        self.assertIn('own words and pictures are kept in the archive', page)
-        self.assertIn('Thomas kept the store', page)       # its kept fact
-        self.assertFalse(list((self.out / 'media').rglob('*talk*')) if (self.out / 'media').exists() else [])
-        # A record naming nobody living keeps showing everything.
-        self.file('s-bbbbbbbbbb', 'documents/vital-record/reg_s-bbbbbbbbbb.txt', 'transcript',
-                  'Margaret Cole, born 1845.\n')
-        self.build()
-        self.assertIn('Margaret Cole, born 1845.', self.page('s-bbbbbbbbbb'))
-        self.assertNotIn('kept in the archive, because', self.page('s-bbbbbbbbbb'))
+        self.assertIn('I was born 15 March 1955.', page)      # the record's own words
+        self.assertIn('Who kept the store?', page)             # its argument
+        self.assertIn('<span class="redacted">Living Person</span>', page)   # her link
+        self.assertIn('Thomas kept the store', page)           # its kept fact
+        if scanned:
+            self.assertRegex(page, r'<img[^>]+src="[^"]*media/[^"]+"')
+        self.assertNotIn('own words and pictures are kept', page)
+        text = self.site_text()
+        self.assertNotIn(AMY, text)
+        self.assertNotIn('Amy Lynn Tillman', text)
+        named = page[page.index('id="people-named"'):]
+        named = named[:named.index('</ul>')]
+        self.assertNotIn('Amy', named)
 
     def test_it_is_listed_searched_and_counted_like_any_record(self):
         self.seed('Store memories')
@@ -552,14 +489,130 @@ class KeptForTheDeadTests(_Page):
         self.build()
         data = base._js_data((self.out / 'data' / 'sources-data.js').read_text(encoding='utf-8'),
                              'FHA_SOURCES')['sources']
-        listed = {_e['href'] for _e in data}
-        self.assertIn(f'sources/{TALK}.html', listed)
+        listed = {_e['href']: _e['title'] for _e in data}
+        self.assertEqual(listed.get(f'sources/{TALK}.html'), 'Store memories')
         at_fairview = [e for e in data if e.get('l')]      # the list's place filter
         place = (self.out / 'places' / f'{base.KANSAS}.html').read_text(encoding='utf-8')
         self.assertEqual(len(set(re.findall(r'sources/(s-\w+)\.html', place))), 2)
         self.assertIn('2 records', place)
         self.assertIn('2 records', (self.out / 'places.html').read_text(encoding='utf-8'))
         self.assertEqual(len(at_fairview), 2, at_fairview)
+
+    def test_with_no_kept_fact_it_stays_out_whole_title_and_all(self):
+        self.seed('Talk with Amy Tillman')
+        self.conn.execute("DELETE FROM claims WHERE id = 'c-tttttttttt'")
+        self.build()
+        self.assertFalse((self.out / 'sources' / f'{TALK}.html').exists())
+        self.assertNotIn('Talk with Amy Tillman', self.site_text())
+
+
+ZOE = 'p-zzzzzzzzzz'
+CERT = 's-dddddddddd'
+
+
+class KeptRecordDatesAndPeopleTests(_Page):
+    """Delta audit 2: the record of a living person's own birth states its
+    date as a year only (its own words keep theirs), and anyone a record
+    names anywhere (`roles:`, `speakers:`, face tags) counts toward it
+    naming a living person."""
+
+    seed = KeptForTheDeadTests.seed
+    site_text = KeptForTheDeadTests.site_text
+
+    def _certificate(self, occupation_date):
+        self.seed_couple()
+        self.person(AMY, 'Amy Lynn Tillman', living='true')
+        self.source(CERT, 'Birth certificate', source_type='vital-record', date='1950-04-03')
+        self.conn.execute("UPDATE sources SET date_min = '1950-04-03' WHERE id = ?", (CERT,))
+        self.claim('c-dddddddddd', CERT, 'birth', '1950-04-03', [AMY, THOMAS],
+                   roles={AMY: 'child', THOMAS: 'parent'})
+        self.claim('c-eeeeeeeeee', CERT, 'occupation', occupation_date, [THOMAS])
+        self.conn.execute("UPDATE claims SET value = 'Thomas kept the store' "
+                          "WHERE id = 'c-eeeeeeeeee'")
+        self.build()
+
+    def assert_no_birthday(self):
+        text = self.site_text()
+        for day in ('1950-04', '3 April 1950', 'April 3, 1950', 'April 1950', '03 Apr'):
+            self.assertNotIn(day, text, day)
+
+    def test_a_kept_birth_certificate_shows_its_year_only(self):
+        self._certificate('1950')
+        page = self.page(CERT)
+        self.assertIn('Thomas kept the store', page)       # kept, for the father
+        self.assertIn('1950', page)
+        self.assert_no_birthday()
+        data = base._js_data((self.out / 'data' / 'sources-data.js').read_text(encoding='utf-8'),
+                             'FHA_SOURCES')['sources']
+        (entry,) = [e for e in data if e['href'] == f'sources/{CERT}.html']
+        self.assertNotIn('04', str(entry.get('dt', '')))
+        # The owner's own preview keeps the day.
+        out = self.root / 'linked'
+        self.build(linked=True, out=out)
+        self.assertRegex(self.page(CERT, out=out), r'April 1950|1950-04-03')
+
+    def test_a_fact_dated_the_withheld_birthday_is_withheld(self):
+        self._certificate('1950-04-03')
+        self.assert_no_birthday()
+        thomas = (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+        self.assertNotIn('Thomas kept the store', thomas)
+
+    def test_a_person_named_only_under_roles_counts(self):
+        # A living informant under `roles:` alone (W133): the claim is kept
+        # without its wording, as for any living person on it.
+        self.seed_couple()
+        self.person(ZOE, 'Zoë Ångström', living='true')
+        self.source(TALK, 'Store notes', source_type='interview', date='1998')
+        self.claim('c-tttttttttt', TALK, 'occupation', '1890', [THOMAS])
+        self.conn.execute("UPDATE claims SET value = 'Thomas kept the store, Zoë says' "
+                          "WHERE id = 'c-tttttttttt'")
+        self.conn.execute("INSERT INTO claim_role_people(claim_id, person_id, role) "
+                          "VALUES ('c-tttttttttt', ?, 'informant')", (ZOE,))
+        self.build()
+        page = self.page(TALK)
+        self.assertNotIn('Zoë says', self.site_text())
+        self.assertIn(f'persons/{THOMAS}.html', page)
+        self.assertNotIn(ZOE, self.site_text())
+
+    def test_a_speaker_counts(self):
+        # A living speaker on a record with no kept fact: it stays out.
+        self.seed_couple()
+        self.person(ZOE, 'Zoë Ångström', living='true')
+        self.source(TALK, 'Kitchen talk', source_type='interview', date='1998',
+                    extra=f'speakers:\n  - "[[{ZOE}]]"')
+        self.conn.execute('INSERT INTO source_files(source_id, path, role, is_primary) VALUES (?,?,?,1)',
+                          (TALK, 'documents/interviews/talk_s-tttttttttt.mp3', None))
+        self.build()
+        self.assertFalse((self.out / 'sources' / f'{TALK}.html').exists())
+        self.assertNotIn('Kitchen talk', self.site_text())
+
+    def test_a_face_tag_counts(self):
+        # A photograph with a living person tagged in it stays out (SPEC 21's
+        # photo rule), though only the catalog names her.
+        import unittest.mock
+        self.seed_couple()
+        self.person(ZOE, 'Zoë Ångström', living='true')
+        self.source(TALK, 'Store picnic', source_type='photo', date='1998')
+        self.claim('c-tttttttttt', TALK, 'residence', '1890', [THOMAS])
+        self.conn.execute('INSERT INTO source_files(source_id, path, role, is_primary) VALUES (?,?,?,1)',
+                          (TALK, 'photos/picnic.jpg', None))
+        catalog = base.sqlite3.connect(':memory:')
+        catalog.row_factory = base.sqlite3.Row
+        catalog.executescript(
+            'CREATE TABLE photos(path TEXT, group_id TEXT);'
+            'CREATE TABLE photo_people(path TEXT, person_ref TEXT);'
+            'CREATE TABLE photo_keywords(path TEXT, keyword TEXT);')
+        catalog.execute("INSERT INTO photos VALUES ('photos/picnic.jpg', 'g1')")
+        catalog.execute("INSERT INTO photo_people VALUES ('photos/picnic.jpg', ?)", (ZOE,))
+
+        def stale_catalog(builder):
+            builder.photos_status = 'stale'
+            builder.photos_gate_conn = catalog
+
+        with unittest.mock.patch.object(site._SiteBuilder, '_open_photos', stale_catalog):
+            self.build()
+        self.assertFalse((self.out / 'sources' / f'{TALK}.html').exists())
+        self.assertNotIn('Store picnic', self.site_text())
 
 
 class RecordsThroughShownTiesTests(_Page):
