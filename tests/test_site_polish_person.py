@@ -555,17 +555,30 @@ class PersonStoriesTests(_Base):
             f'---\ntitle: Going west\nsummary: The move.\ndate: 1870\nshare: true\n'
             f'people:\n  - "[[{TOM}]]"\n---\n\n# Going west\n\n![[wide.jpg|The wagon]]\n',
             encoding='utf-8')
+        # Pictures go to the workers from the first one on, so on the first
+        # build the small copy is not on disk yet when the card is drawn.
+        from test_site import _InlineExecutor
+        (self.archive_root / 'fha.yaml').write_text('site:\n  picture_workers: 2\n',
+                                                    encoding='utf-8')
         builder = site._SiteBuilder
-        with unittest.mock.patch.object(builder, '_resolve_image_source', lambda s, *a, **k: pic), \
+        with unittest.mock.patch.object(site, '_PICTURES_BEFORE_POOL', 0, create=True), \
+                unittest.mock.patch('concurrent.futures.ProcessPoolExecutor', _InlineExecutor), \
+                unittest.mock.patch.object(builder, '_resolve_image_source', lambda s, *a, **k: pic), \
                 unittest.mock.patch.object(builder, '_catalog_path', lambda s, p: 'wide.jpg'), \
                 unittest.mock.patch.object(builder, '_face_boxes',
                                            lambda s, p: [(0.92, 0.4, 0.08, 0.2)] if p else []):
-            self._run(linked=False)
-        page = self._read(f'persons/{TOM}.html')
-        part = page[page.index('<h2 id="stories">'):]
-        img = re.search(r'<a class="pcard[^"]*"[^>]*>\s*<span class="pcard-pic[^"]*">\s*(<img[^>]*>)',
-                        part).group(1)
-        self.assertIn('object-position: 100%', img)
+            imgs = []
+            for _build in range(2):
+                # The first build is into an empty folder, before any small
+                # copy exists; the second finds them made. Both crop alike.
+                self._run(linked=False)
+                page = self._read(f'persons/{TOM}.html')
+                part = page[page.index('<h2 id="stories">'):]
+                imgs.append(re.search(
+                    r'<a class="pcard[^"]*"[^>]*>\s*<span class="pcard-pic[^"]*">\s*(<img[^>]*>)',
+                    part).group(1))
+        self.assertIn('object-position: 100%', imgs[0])
+        self.assertEqual(imgs[0], imgs[1])
 
 
 @unittest.skipUnless(shutil.which('node'), 'node is not installed')

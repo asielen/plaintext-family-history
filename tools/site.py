@@ -26733,8 +26733,10 @@ class _SiteBuilder:
                 return None
             kind, target, original = made
             # The card's 4:3 tile crops the photo; it keeps the marked
-            # faces in view, as the photo strips do (`_crop_focus`).
-            size = _drawn_size(Path(target), _THUMB_MAX_PX, _THUMB_MAX_PX)
+            # faces in view, as the photo strips do (`_crop_focus`). Its
+            # shape is read from the original: the small copy may still be
+            # with the picture workers, and two builds must crop alike.
+            size = _drawn_size(Path(original), _THUMB_MAX_PX, _THUMB_MAX_PX)
             faces = self._face_boxes(self._catalog_path(Path(original)) or '')
             focus = _crop_focus(size[0] / size[1], 4 / 3, faces) if size and faces else ''
             return (kind, target, focus)
