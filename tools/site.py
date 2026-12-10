@@ -12861,6 +12861,13 @@ class _SiteBuilder:
                 entry = self._photo_entry({'path': path, 'caption': ''}, page_dir)
                 if entry:
                     photos.append(entry)
+        # The place page's photo row: a photo with a page of its own opens in
+        # the photo pop-up, and a picture cropped to the row's shapes is
+        # centred on its faces.
+        for p in photos:
+            if p.get('page_href') and p.get('key'):
+                p['popup'] = self._photo_popup_item(p['key'], page_dir, gallery=eid)
+            p['focus'] = self._photo_focus(p)
 
         date, _lo, _hi = self._event_date(view)
         place_html = self._event_place_html(view, page_dir)

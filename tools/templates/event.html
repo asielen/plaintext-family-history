@@ -166,4 +166,7 @@
 
   {{ cite_line(event.title, site_title, event.last_updated) }}
 </article>
+{%- if event.photos | selectattr('popup') | list %}
+<script src="{{ root_prefix }}/vendor/fha-popup.js" defer></script>
+{%- endif %}
 {% endblock %}
