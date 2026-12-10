@@ -1186,7 +1186,8 @@ def _dm_nice_step(span: float) -> float:
     return 90
 
 
-def _drawn_map(places: list[dict], max_pins: int = _DM_MAX_PINS, wide: bool = False) -> dict:
+def _drawn_map(places: list[dict], max_pins: int = _DM_MAX_PINS, wide: bool = False,
+               min_span: float = _DM_MIN_SPAN) -> dict:
     """A small map made at build time, for `drawn_map()` in
     templates/_figures.html. `places` is [{'name', 'href', 'count', 'lat',
     'lon'}]; the caller has already applied the site's rules for which
@@ -1200,6 +1201,9 @@ def _drawn_map(places: list[dict], max_pins: int = _DM_MAX_PINS, wide: bool = Fa
     faint graticule, and a pin per place sized by its count with its label
     on the side that is free (a label that fits nowhere is left off; the pin
     keeps its name for a screen reader and a tooltip).
+
+    `min_span` is the least the map covers, in degrees; a map of one place
+    passes `_DM_LAND_MIN_SPAN` so the land is drawn around its pin.
 
     `max_pins` keeps the places with the most people and counts the rest in
     `more`, so a long list stays light in the page; the caller says where
@@ -1231,8 +1235,8 @@ def _drawn_map(places: list[dict], max_pins: int = _DM_MAX_PINS, wide: bool = Fa
     kx = max(math.cos(math.radians(mid_lat)), 0.2)
     # Map units are degrees of latitude: x is longitude narrowed by kx.
     xs = [lon * kx for lon in lons]
-    dw = max(max(xs) - min(xs), _DM_MIN_SPAN)
-    dh = max(max(lats) - min(lats), _DM_MIN_SPAN * 0.6)
+    dw = max(max(xs) - min(xs), min_span)
+    dh = max(max(lats) - min(lats), min_span * 0.6)
     cx = (max(xs) + min(xs)) / 2
     cy = (max(lats) + min(lats)) / 2
     max_count = max(int(p.get('count') or 0) for p in usable) or 1
@@ -4003,15 +4007,25 @@ def _event_part_word(roles: list[str], sex: str, kind: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def _event_age_words(birth_edtf: str | None, event_edtf: str | None) -> str:
-    """"aged 31" or "aged 30 or 31" for someone at an event, by the same
-    reading the timeline's ages use (`_lib.age_between`); '' when the
-    records cannot say within a year, so a loose age never reads as fact."""
-    age = age_between(birth_edtf, event_edtf)
-    if age is None:
+def _event_age_words(birth_edtf: str | None, event_edtf: str | None, death_edtf: str | None = None,
+                     *, own_funeral: bool = False) -> str:
+    """"aged 31", "aged 30 or 31" or "aged about 31" for someone at an event,
+    by the same reading as a Records row (`_records_age`, which rests on
+    `_lib.age_between`: nothing past 110 years, nothing the records cannot
+    say within a year). '' as well when their own death is recorded before
+    the event (a funeral's list of relatives names the dead too: nobody is
+    "81" thirty years after dying) and at their own funeral or burial, so a
+    loose or impossible age never reads as fact."""
+    if own_funeral:
         return ''
-    phrase = age_phrase(age)
-    return phrase if phrase.startswith('under') else f'aged {phrase}'
+    if death_edtf and event_edtf:
+        try:
+            if edtf_bounds_strict(event_edtf)[0] > edtf_bounds_strict(death_edtf)[1]:
+                return ''
+        except (ValueError, TypeError):
+            pass
+    age = _records_age(birth_edtf or '', event_edtf or '')
+    return age.replace('age ', 'aged ', 1) if age else ''
 
 
 def _kind_plural(kind: str) -> str:
@@ -12860,8 +12874,11 @@ class _SiteBuilder:
             meta = self.person_meta.get(pid)
             part = _event_part_word(roles.get(pid, []), meta['sex'] if meta is not None else '',
                                     view.kind)
-            age = (_event_age_words(self._vitals_cached(pid).get('birth'), date)
-                   if date and meta is not None else '')
+            vitals = self._vitals_cached(pid) if meta is not None else {}
+            own_funeral = (pid in view.subjects
+                           and bool(re.search(r'funeral|burial|memorial|wake|interment', str(view.kind or ''), re.I)))
+            age = (_event_age_words(vitals.get('birth'), date, vitals.get('death'),
+                                    own_funeral=own_funeral) if date and meta is not None else '')
             kin = self._kin_line(pid) if pid in self.person_meta else ''
             person = self._person_row(pid, page_dir)
             if person is None:
@@ -12869,7 +12886,7 @@ class _SiteBuilder:
                 person = {'href': None, 'name': name, 'years': '', 'line': '', 'face': '',
                           'drawn': False}
             person['line'] = ' · '.join(x for x in (part, age, kin) if x)
-            rows.append({'html': self._markup(self._person_link(pid, page_dir)), 'part': part,
+            rows.append({'html': self._markup(self._person_link(pid, page_dir)), 'part': part, 'role': part,
                          'age': age, 'kin': kin, 'has_page': pid in self.person_pages,
                          'person': person})
         return rows
@@ -12889,7 +12906,8 @@ class _SiteBuilder:
             return None
         drawn = _drawn_map([{'name': self.place_names.get(lid) or fmt_id_display(lid),
                              'href': _rel_href(self.places_dir / _page_filename(lid), page_dir),
-                             'count': people or 1, 'lat': coords[0], 'lon': coords[1]}])
+                             'count': people or 1, 'lat': coords[0], 'lon': coords[1]}],
+                            min_span=_DM_LAND_MIN_SPAN)
         return drawn if drawn['variants'] else None
 
     def _event_year(self, eid: str) -> int | None:
