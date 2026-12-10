@@ -23,7 +23,7 @@
     <div class="record-rail">
       {#- Where it was, drawn when the site was built: one pin, linked to the
           place's page, which prints and needs no connection. -#}
-      {% if event.map %}{{ drawn_map(event.map, 'Where it was held', one='person' if event.people else 'event', many='people') }}{% endif %}
+      {% if event.map %}{{ drawn_map(event.map, 'Where it was held', counts=false) }}{% endif %}
       {% if event.series %}
       {#- The other events the owner grouped with this one (`series:`), in
           date order, this one in bold. Only events this site shows are

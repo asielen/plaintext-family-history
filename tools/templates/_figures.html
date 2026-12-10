@@ -18,8 +18,9 @@
     under the map counts what it leaves out: places with no coordinates and
     places beyond the page's pin limit. With nothing to draw, `fallback` (a
     list of {name, href, count}) is shown as a short named list instead, so
-    the block is never blank. -#}
-{% macro drawn_map(m, label, one='person', many='people', fallback=none) -%}
+    the block is never blank. `counts=false` leaves the counts off the pins'
+    labels and names, for a map of one place (an event's header). -#}
+{% macro drawn_map(m, label, one='person', many='people', fallback=none, counts=true) -%}
 {%- if m -%}
 {%- if m.variants %}
 <figure class="drawn-map">
@@ -30,11 +31,11 @@
     {%- if v.land %}<path class="dm-land" d="{{ v.land }}"/>{% endif %}
     {%- if v.grid %}<path class="dm-grid" d="{{ v.grid }}"/>{% endif %}
     {%- for pin in v.pins %}
-    <a href="{{ pin.href }}" aria-label="{{ pin.name }}, {{ pin.count_text }} {{ one if pin.count == 1 else many }}">
+    <a href="{{ pin.href }}" aria-label="{{ pin.name }}{% if counts %}, {{ pin.count_text }} {{ one if pin.count == 1 else many }}{% endif %}">
       {%- if pin.tap > pin.r %}<circle class="h" cx="{{ pin.x }}" cy="{{ pin.y }}" r="{{ pin.tap }}"/>{% endif %}
       <circle class="dm-dot" cx="{{ pin.x }}" cy="{{ pin.y }}" r="{{ pin.r }}"/>
-      {%- if pin.label %}<text x="{{ pin.label.x }}" y="{{ pin.label.y }}"{% if pin.label.anchor != 'start' %} text-anchor="{{ pin.label.anchor }}"{% endif %}>{{ pin.label.text }} <tspan>{{ pin.count_text }}</tspan></text>
-      {%- else %}<title>{{ pin.name }}, {{ pin.count_text }} {{ one if pin.count == 1 else many }}</title>{% endif %}
+      {%- if pin.label %}<text x="{{ pin.label.x }}" y="{{ pin.label.y }}"{% if pin.label.anchor != 'start' %} text-anchor="{{ pin.label.anchor }}"{% endif %}>{{ pin.label.text }}{% if counts %} <tspan>{{ pin.count_text }}</tspan>{% endif %}</text>
+      {%- else %}<title>{{ pin.name }}{% if counts %}, {{ pin.count_text }} {{ one if pin.count == 1 else many }}{% endif %}</title>{% endif %}
     </a>
     {%- endfor %}
   </svg>

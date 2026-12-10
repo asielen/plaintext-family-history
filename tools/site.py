@@ -3934,6 +3934,25 @@ def _kind_plural(kind: str) -> str:
     return f'{head} {last}' if head else last
 
 
+def _year_words(edtf) -> str:
+    """A birth or death year for a family group sheet, in words: the chart's
+    short forms ("abt. 1850", "bef. 1920") read "about 1850", "before 1920"."""
+    year = _chart_year(edtf)
+    for short, word in (('abt.', 'about'), ('bef.', 'before'), ('aft.', 'after')):
+        year = year.replace(short, word)
+    return year
+
+
+def _life_words(dates: dict | None) -> str:
+    """"1840 to 1920", "born about 1840" or "died 1920": a couple's years
+    in the sheet's boxes, '' when the records give none."""
+    dates = dates or {}
+    b, d = _year_words(dates.get('birth')), _year_words(dates.get('death'))
+    if b and d:
+        return f'{b} to {d}'
+    return f'born {b}' if b else (f'died {d}' if d else '')
+
+
 def _word_count(text: str) -> int:
     """How many words a transcription holds: runs of letters or digits, so
     a line of dashes or a lone punctuation mark is not a word."""
@@ -17343,13 +17362,15 @@ class _SiteBuilder:
                 if self._claim_row_is_publishable(r['id'], r['source_id'], r['status'])
                 and self._claim_verdicts.get(r['id']) != CLAIM_WITHHELD
                 and self._claim_marries(r['id'], a, b)]
-        out = {'when': '', 'place': '', 'event': None}
+        out = {'when': '', 'place': '', 'event': None, 'year': ''}
         if not rows:
             when = self._marriage_start(a, b)
             out['when'] = when[:4] if when else ''
+            out['year'] = out['when']
             return out
         r = sorted(rows, key=self._vital_order(rows))[0]
         out['when'] = self._date_html(r['date_edtf'])
+        out['year'] = _search_year(r['date_edtf'])
         out['place'] = self._place_html(r['place_text'], r['place_id'], page_dir)
         ids = {normalize_id(str(x['id'])) for x in rows}
         for eid in sorted(self.event_views):
@@ -17415,19 +17436,32 @@ class _SiteBuilder:
         fa, mo = ahnen.get(2, {}).get('pid'), ahnen.get(3, {}).get('pid')
         if fa and mo and father and mother and not father['private'] and not mother['private']:
             up = self._family_href(fa, mo, page_dir)
-        return {'name': me['name'], 'url': me['url'],
-                'years': _chart_lifespan(me.get('dates'), ' to '),
+        face, drawn = self._family_face(pid, page_dir)
+        return {'name': me['name'], 'url': me['url'], 'face': face, 'drawn': drawn,
+                'years': _life_words(me.get('dates')),
                 'father': father, 'mother': mother, 'parents_family': up,
                 'father_word': father['word'] if father else 'Father',
                 'mother_word': mother['word'] if mother else 'Mother'}
 
-    def _family_children(self, husband: str, wife: str, page_dir: Path) -> list[dict]:
+    def _family_face(self, pid: str, page_dir: Path) -> tuple[str, bool]:
+        """A person's small round face on a family group sheet: their
+        portrait, else the drawn picture their own page shows (the same rule
+        a person row follows), as (picture, drawn)."""
+        face = self._profile_photo_href(pid, page_dir)
+        if face:
+            return face, False
+        return self._placeholder_href(pid, page_dir) or '', True
+
+    def _family_children(self, husband: str, wife: str, page_dir: Path) -> tuple[list[dict], int]:
         """The couple's children for the family group sheet, oldest first:
         every child either parent's tree shows with the other parent as
-        their other parent, neither tie a step tie. A living adult is a row
-        reading "Private" and nothing else; a living child not known to be
-        an adult, and a restricted or by-request child, is left out with no
-        row and no count (`_build_family_wings` with Private cards)."""
+        their other parent, neither tie a step tie. Returns (rows, private).
+        A living adult is counted in `private` and has no row: the sheet says
+        "1 more child is not shown" and gives no name, year or tie; a living
+        child not known to be an adult, and a restricted or by-request
+        child, is left out with no row and no count (`_build_family_wings`
+        with Private cards). A shown child has their small face and the
+        year of their birth and of their death apart, for the life marks."""
         found: dict[str, dict] = {}
         for me, other in ((husband, wife), (wife, husband)):
             for ch in self._build_family_wings(me, page_dir, private_cards=True)['children']:
@@ -17438,9 +17472,10 @@ class _SiteBuilder:
                     continue
                 found[ch['id']] = ch
         rows = []
+        private = 0
         for ch in self._by_life_entries(list(found.values())):
             if ch.get('private'):
-                rows.append({'private': True})
+                private += 1
                 continue
             natures = self._shown_parent_natures(ch['id'])
             nature = natures.get(husband) or natures.get(wife) or ''
@@ -17456,11 +17491,15 @@ class _SiteBuilder:
                 href = self._family_href(ch['id'], s['id'], page_dir)
                 if href:
                     families.append({'href': href, 'spouse': s.get('name') or ''})
-            rows.append({'private': False, 'name': ch.get('name') or '', 'url': ch.get('url'),
-                         'years': _chart_lifespan(ch.get('dates'), ' to '),
+            dates = ch.get('dates') or {}
+            face, drawn = self._family_face(ch['id'], page_dir)
+            rows.append({'name': ch.get('name') or '', 'url': ch.get('url'),
+                         'face': face, 'drawn': drawn,
+                         'born': _year_words(dates.get('birth')),
+                         'died': _year_words(dates.get('death')),
                          'nature': {'adoptive': 'adopted'}.get(nature, nature),
                          'married': married, 'families': families})
-        return rows
+        return rows, private
 
     def _family_updated(self, husband: str, wife: str) -> str | None:
         """The page's "last updated" date: the newest review date of an
@@ -17492,7 +17531,7 @@ class _SiteBuilder:
             self._page_label = f'families/{key}.html'
             h = self._family_member(husband, page_dir)
             w = self._family_member(wife, page_dir)
-            children = self._family_children(husband, wife, page_dir)
+            children, private = self._family_children(husband, wife, page_dir)
             title = f"{h['name']} & {w['name']}"
             h['role'], w['role'] = self._family_roles(husband, wife)[1]
             # "See this family in a chart": the Charts page's Descendants,
@@ -17508,7 +17547,8 @@ class _SiteBuilder:
                 'root_prefix': '..',
                 'family': {'title': title, 'husband': h, 'wife': w,
                            'marriage': self._couple_marriage(husband, wife, page_dir),
-                           'children': children, 'chart_href': chart_href,
+                           'children': children, 'private': private,
+                           'child_count': len(children) + private, 'chart_href': chart_href,
                            'updated': _long_date(self._family_updated(husband, wife))},
             })
 

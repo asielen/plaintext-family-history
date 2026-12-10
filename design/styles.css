@@ -1905,15 +1905,12 @@ a.fha-name:hover { color: var(--accent); }
 @media print { .swarm-tip { display: none; }
                .swarm-chart svg, .swarm-dot { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 
-/* A family group page (families/*.html): the couple side by side on a
-   wide screen, then the children as a ledger table. It prints as a family
-   group sheet, the two still side by side. */
-.family-couple { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-6); }
-@media (max-width: 48rem) { .family-couple { grid-template-columns: minmax(0, 1fr); } }
-.family-spouse h2 { margin-top: 0; }
+/* A family group page (families/*.html): the couple drawn side by side (the
+   .fgs block, below), then the children as a ledger table. It prints as a
+   family group sheet, the two still side by side. */
 .family-children td:first-child { width: 3rem; }
+.family-children td { vertical-align: middle; }
 .family-cite { margin-top: var(--space-6); }
-@media print { .family-couple { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* The Charts page (charts.html, vendor/fha-charts.js): one style for the
    fan, pedigree and descendants. Boxes are tree boxes on --surface; with
@@ -2558,7 +2555,7 @@ ul.prows-cards > .prow .prow-face { grid-row: 1 / span 2; align-self: start; }
 .story-panel ul.prows { border-top: 0; }
 .story-panel .prow { grid-template-columns: 2rem minmax(0, 1fr) auto; padding: var(--space-1) 0; }
 .story-panel .prow-face { width: 2rem; height: 2rem; }
-.story-panel .prow-main small { display: none; }
+.story-panel .prow-main small, .story-panel .prow-years { display: none; }
 .story-body figure.embed { margin: var(--space-6) 0; max-width: none; text-align: left; }
 .story-body figure.embed a { width: 100%; margin: 0; }
 .story-body figure.embed .embed-img { width: 100%; height: auto; max-height: min(34rem, 80vh); object-fit: contain;
@@ -2575,6 +2572,62 @@ ul.prows-cards > .prow .prow-face { grid-row: 1 / span 2; align-self: start; }
 .story-nav .next small { justify-content: flex-end; }
 .story-nav b { font-family: var(--font-serif); color: var(--link); }
 @media print { .story-nav, .story-body figure.embed a::after { display: none; } }
+
+/* A family group sheet: the couple drawn side by side with their parents in
+   small boxes above (an arrow opens the parents' own sheet), the double
+   marriage line between them, then the children as a table with life marks. */
+.sheet-tools { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: var(--space-3) 0 var(--space-5); }
+.sheet-tools .ctl { text-decoration: none; cursor: pointer; }
+.sheet-tools a.ctl:hover { border-color: var(--ink); }
+.sheet-print[hidden] { display: none; }
+.fgs { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 0 var(--space-3); margin: var(--space-4) 0 var(--space-6); }
+.fgs-side { display: flex; flex-direction: column; justify-content: flex-end; gap: var(--space-3); min-width: 0; }
+.fgs-parents { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); padding-bottom: var(--space-4); }
+.fgs-parent { display: flex; flex-direction: column; gap: 1px; min-width: 7rem; flex: 1 1 7rem; max-width: 14rem; padding: var(--space-2) var(--space-3);
+              border: 1px solid var(--rule-strong); border-radius: var(--radius-md); background: var(--surface); font-size: var(--text-sm); }
+.fgs-word { font-size: var(--text-xs); color: var(--muted); text-transform: uppercase; letter-spacing: var(--tracking-caps); }
+.fgs-parents::after { content: ""; position: absolute; left: 50%; bottom: 0; height: var(--space-4); border-left: 1px solid var(--rule-strong); }
+.fgs-up { position: absolute; left: 50%; bottom: calc(var(--space-4) - 1.1rem); transform: translateX(-50%) rotate(180deg); width: 1.8rem; height: 1.8rem;
+          background: var(--paper); z-index: 1; }
+.fgs-up .icon { width: 1.1em; height: 1.1em; }
+.fgs-person { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); border: 1.5px solid var(--ink); border-radius: var(--radius-md);
+              background: var(--surface); min-height: 5.5rem; }
+.fgs-person .prow-face { width: 3.5rem; height: 3.5rem; flex: none; display: flex; align-items: center; justify-content: center; }
+.fgs-person .prow-face .icon { width: 1.6rem; height: 1.6rem; color: var(--muted); }
+.fgs-who { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.fgs-who .page-kind { margin: 0; }
+.fgs-who b { font-family: var(--font-serif); font-size: var(--text-lg); }
+.fgs-who small { display: block; color: var(--muted); font-size: var(--text-sm); }
+.fgs-mar { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-width: 4.5rem; padding-bottom: 2.4rem; }
+.fgs-mar em { font-size: var(--text-xs); font-style: normal; color: var(--muted); margin-top: var(--space-1); white-space: nowrap; }
+.fgs-mar-line { display: block; width: 100%; height: 5px; border-top: 1.2px solid var(--ink); border-bottom: 1.2px solid var(--ink); }
+@media (max-width: 40rem) {
+  .fgs { grid-template-columns: minmax(0, 1fr); gap: var(--space-4) 0; }
+  .fgs-mar { padding: 0; flex-direction: row; justify-content: center; gap: var(--space-3); min-width: 0; }
+  .fgs-mar-line { width: 3rem; }
+  .fgs-mar { order: 0; }
+  .fgs-side:last-of-type { order: 2; }
+}
+.fgs-kid { display: inline-flex; align-items: center; gap: var(--space-2); }
+.fgs-kid-face { width: 2rem; height: 2rem; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.fgs-kid-face .icon { width: 1.1rem; height: 1.1rem; color: var(--muted); }
+.fgs-life { display: inline-flex; align-items: center; gap: var(--space-1); margin-right: var(--space-3); white-space: nowrap; }
+.fgs-life .icon { width: 1.1rem; height: 1.1rem; }
+a.fgs-down { display: flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+a.fgs-down .icon { width: 1em; height: 1em; }
+@media screen and (max-width: 40rem) {
+  /* On a phone each child is a small card, not a row of cramped columns. */
+  .family-children, .family-children tbody, .family-children tr, .family-children td { display: block; width: auto; }
+  .family-children thead, .family-children td:first-child { display: none; }
+  .family-children tr { padding: var(--space-3) 0; border-bottom: 1px solid var(--rule); }
+  table.claims.family-children td { border: 0; padding: var(--space-1) 0; }
+  .family-children td:empty { display: none; }
+  .family-children td.date-cell { padding-left: 2.75rem; }
+  .family-children td:nth-child(4)::before { content: "Married "; color: var(--muted); }
+  .family-children td:nth-child(4), .family-children td:nth-child(5) { padding-left: 2.75rem; }
+}
+.fgs-held { color: var(--muted); font-size: var(--text-sm); margin: var(--space-2) 0 0; }
+@media print { .sheet-tools, .fgs-up { display: none !important; } .fgs { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); } }
 
 /* ===== Figures: the drawn map and the period bar (tools/templates/_figures.html) =====
    Unit DM. Kept in one block so it merges cleanly; docs/DESIGN.md has the

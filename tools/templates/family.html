@@ -1,47 +1,70 @@
 {% extends "base.html" %}
-{% from "_icons.html" import label_mark %}
+{% from "_icons.html" import icon, label_mark %}
 {% set f = family %}
 {% block title %}{{ f.title }} - {{ site_title }}{% endblock %}
 {% block content %}
 {#- A family group page (TOOLING 12, "Family group page"): one couple,
-    their marriage, each one's parents and their children. It prints as a
-    family group sheet. Every person here has been through the family
-    tree's privacy rule: a living adult child is a row reading "Private",
-    and a living child not known to be an adult leaves no row and no count. -#}
+    their marriage, each one's parents and their children, drawn as a
+    family and printing as a family group sheet. Every person here has been
+    through the family tree's privacy rule: a living adult child is counted
+    in one grey line ("1 more child is not shown") with no name, year or
+    tie, and a living child not known to be an adult leaves no row and no
+    count. -#}
 {% macro who(p) -%}
 {%- if p is none %}<span class="note">Not recorded</span>
 {%- elif p.private %}<span class="ftree-private">Private</span>
 {%- elif p.url %}<a href="{{ p.url }}">{{ p.name }}</a>
 {%- else %}{{ p.name }}{% endif %}
 {%- endmacro %}
+{#- One parent of the husband or the wife: a small box with the word over it. -#}
+{% macro parent_box(p, word) -%}
+<span class="fgs-parent"><span class="fgs-word">{{ p.word if p else word }}</span>{{ who(p) }}</span>
+{%- endmacro %}
 <article class="family-group">
   <p class="page-kind">Family group</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ f.title }}</h1>
+
+  {#- Chart is another page, so it is a link; Print needs script, so it is
+      hidden until the page's script shows it. -#}
+  <p class="sheet-tools">
+    {%- if f.chart_href %}<a class="ctl" href="{{ f.chart_href }}">{{ icon('chart') }}Chart</a>{% endif %}
+    <span class="sheet-print" hidden><button type="button" class="ctl" data-fha-print>{{ icon('print') }}Print this sheet</button></span>
+  </p>
+
+  <div class="fgs" role="group" aria-label="The couple and their parents">
+  {%- for p in (f.husband, f.wife) %}
+    <section class="fgs-side" aria-label="{{ p.role }}">
+      {#- Above each of them, their own parents; the arrow opens the parents'
+          own family sheet when there is one. -#}
+      <div class="fgs-parents">
+        {{ parent_box(p.father, p.father_word) }}{{ parent_box(p.mother, p.mother_word) }}
+        {%- if p.parents_family %}
+        <a class="ib fgs-up" href="{{ p.parents_family }}" aria-label="Their parents' family: {{ p.name }}" title="Their parents' family">{{ icon('down') }}</a>
+        {%- endif %}
+      </div>
+      <div class="fgs-person">
+        <span class="prow-face{% if p.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if p.face %}<img src="{{ p.face }}" alt="" width="56" height="56">{% else %}{{ icon('person') }}{% endif %}</span>
+        <div class="fgs-who">
+          <p class="page-kind">{{ p.role }}</p>
+          <b>{% if p.url %}<a href="{{ p.url }}">{{ p.name }}</a>{% else %}{{ p.name }}{% endif %}</b>
+          {%- if p.years %}<small>{{ p.years }}</small>{% endif %}
+        </div>
+      </div>
+    </section>
+    {%- if loop.first %}
+    <div class="fgs-mar" aria-hidden="true"><span class="fgs-mar-line"></span>{% if f.marriage.year %}<em>m. {{ f.marriage.year }}</em>{% endif %}</div>
+    {%- endif %}
+  {%- endfor %}
+  </div>
+
   <dl class="summary family-facts">
     {%- if f.marriage.when or f.marriage.place %}
     <dt>{{ label_mark('Married', symbol) }}Married</dt>
     <dd>{{ f.marriage.when }}{% if f.marriage.when and f.marriage.place %}, {% endif %}{{ f.marriage.place }}{% if f.marriage.event %} (<a href="{{ f.marriage.event.href }}">{{ f.marriage.event.title }}</a>){% endif %}</dd>
     {%- endif %}
     <dt>{{ label_mark('Children', symbol) }}Children</dt>
-    <dd>{{ f.children | length }}</dd>
+    <dd>{{ f.child_count }}</dd>
   </dl>
-
-  <div class="family-couple">
-  {%- for p in (f.husband, f.wife) %}
-    <section class="family-spouse" aria-label="{{ p.role }}">
-      <p class="page-kind">{{ p.role }}</p>
-      <h2>{% if p.url %}<a href="{{ p.url }}">{{ p.name }}</a>{% else %}{{ p.name }}{% endif %}</h2>
-      <dl class="summary">
-        {%- if p.years %}<dt>Lived</dt><dd>{{ p.years }}</dd>{% endif %}
-        <dt>{{ p.father_word }}</dt><dd>{{ who(p.father) }}</dd>
-        <dt>{{ p.mother_word }}</dt><dd>{{ who(p.mother) }}</dd>
-      </dl>
-      {%- if p.parents_family %}
-      <p><a href="{{ p.parents_family }}">Parents' family</a></p>
-      {%- endif %}
-    </section>
-  {%- endfor %}
-  </div>
 
   {%- if f.children %}
   <h2>Children</h2>
@@ -50,23 +73,18 @@
     <thead><tr><th>No.</th><th>Name</th><th class="date-cell">Lived</th><th>Married</th><th>Their family</th></tr></thead>
     <tbody>
     {%- for c in f.children %}
-    {%- if c.private %}
-      <tr><td>{{ loop.index }}</td><td><span class="ftree-private">Private</span></td><td></td><td></td><td></td></tr>
-    {%- else %}
       <tr><td>{{ loop.index }}</td>
-        <td>{% if c.url %}<a href="{{ c.url }}">{{ c.name }}</a>{% else %}{{ c.name }}{% endif %}{% if c.nature %} <span class="note">({{ c.nature }})</span>{% endif %}</td>
-        <td class="date-cell">{{ c.years }}</td>
+        <td><span class="fgs-kid"><span class="prow-face fgs-kid-face{% if c.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if c.face %}<img src="{{ c.face }}" alt="" width="32" height="32" loading="lazy">{% else %}{{ icon('person') }}{% endif %}</span><span>{% if c.url %}<a href="{{ c.url }}">{{ c.name }}</a>{% else %}{{ c.name }}{% endif %}{% if c.nature %} <span class="note">({{ c.nature }})</span>{% endif %}</span></span></td>
+        <td class="date-cell">{% if c.born %}<span class="fgs-life">{{ label_mark('Born', symbol) }}{{ c.born }}</span>{% endif %}{% if c.died %}<span class="fgs-life">{{ label_mark('Died', symbol) }}{{ c.died }}</span>{% endif %}</td>
         <td>{% for m in c.married %}{{ who(m) }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
-        <td>{% for fam in c.families %}<a href="{{ fam.href }}">With {{ fam.spouse }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>
-    {%- endif %}
+        <td>{% for fam in c.families %}<a class="fgs-down" href="{{ fam.href }}">{{ icon('down') }}With {{ fam.spouse }}</a>{% endfor %}</td></tr>
     {%- endfor %}
     </tbody>
   </table>
   </div>
   {%- endif %}
-
-  {%- if f.chart_href %}
-  <p class="ftree-links"><a href="{{ f.chart_href }}">See this family in a chart</a></p>
+  {%- if f.private %}
+  <p class="fgs-held">{{ f.private }} more {{ 'child is' if f.private == 1 else 'children are' }} not shown, because they may still be living.</p>
   {%- endif %}
 
   <p class="note family-cite">Cite this page: {{ site_title }}, &ldquo;{{ f.title }}, family group.&rdquo;{% if f.updated %} Last updated {{ f.updated }}.{% endif %}</p>
