@@ -30,11 +30,10 @@
     {#- The indexes (TOOLING 12, "Indexes"): the way in to every person,
         place, record and event, built for archives of thousands. #}
     <a href="{{ root_prefix }}/people.html"{% if nav_current == 'people' %} aria-current="page"{% endif %}>People</a>
+    {#- Places holds the family map and the graves (decision 17): the
+        Places page's List / Map switch opens map.html, and Places is the
+        current item on the map and graves pages too. #}
     <a href="{{ root_prefix }}/places.html"{% if nav_current == 'places' %} aria-current="page"{% endif %}>Places</a>
-    {#- The family map (map.html), built only when a place has a pin. #}
-    {%- if has_map %}
-    <a href="{{ root_prefix }}/map.html">Map</a>
-    {%- endif %}
     <a href="{{ root_prefix }}/sources.html"{% if nav_current == 'sources' %} aria-current="page"{% endif %}>Sources</a>
     {%- if has_photos %}
     <a href="{{ root_prefix }}/photos.html"{% if nav_current == 'photos' %} aria-current="page"{% endif %}>Photos</a>

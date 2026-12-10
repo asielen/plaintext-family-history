@@ -40,8 +40,8 @@
 {%- endmacro %}
 
 {#- The strip keeps each photo's own shape (plan W5): one row height, each
-    picture as wide as its shape makes it, the shape held between 2:3 (a
-    tall portrait) and 16:9 (a wide view); only a picture past those is
+    picture as wide as its shape makes it, the shape held between 1:2 (a
+    tall portrait) and 2:1 (a wide view), the owner's clamp; only a picture past those is
     cropped, about its faces when the page gives `focus`. `--r` is the
     shape the picture is drawn at. A photo with `popup` opens in the photo
     pop-up (vendor/fha-popup.js, which the page loads). -#}
@@ -50,7 +50,7 @@
 <div class="photo-strip photo-row"{% if pops %} data-popup-group data-popup-title="{{ alt }}"{% if gallery and gallery.id %} data-popup-gallery="{{ gallery.id }}"{% endif %}{% endif %}>
   {%- for p in photos %}
   {%- set raw = (p.size[0] / p.size[1]) if p.size and p.size[1] else 1.333 %}
-  {%- set r = [[raw, 0.667] | max, 1.778] | min %}
+  {%- set r = [[raw, 0.5] | max, 2.0] | min %}
   <figure style="--r:{{ '%.3f' | format(r) }}">
     {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}"{% if p.popup %} data-popup='{{ p.popup | tojson }}'{% endif %}>{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}" width="{{ (r * 144) | round | int }}" height="144" alt="{{ p.caption or alt }}" loading="lazy"{% if p.focus %} style="object-position:{{ p.focus }}"{% endif %}></a>{% endif %}
     {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}

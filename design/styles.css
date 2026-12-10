@@ -2255,7 +2255,8 @@ a.ctl:hover { border-color: var(--ink); }
 
 /* The wide drawn map across the top of a list (drawn_map with wide): the
    short wide layout on a box 40rem and up, the ordinary ones below. */
-.drawn-map.dm-wide { max-width: none; }
+/* As wide as the list under it (ul.prows), so the page keeps one edge. */
+.drawn-map.dm-wide { max-width: 60rem; }
 .dm-wide .dm-svg.dm-xl { display: none; }
 @container (min-width: 40rem) { .dm-wide .dm-svg.dm-sm, .dm-wide .dm-svg.dm-lg { display: none; }
                                 .dm-wide .dm-svg.dm-xl { display: block; } }
@@ -2315,7 +2316,9 @@ a.ctl:hover { border-color: var(--ink); }
    (its shape, held between 2:3 and 16:9 by --r), the crop on the faces
    only past that. */
 .photo-row figure { width: calc(var(--r, 1.333) * 9rem); max-width: 100%; }
-.photo-row img.thumb { display: block; width: 100%; height: 9rem; object-fit: cover; }
+/* The thumb's own 10rem cap would crop a wide photo inside its wider
+   figure; the figure's width is the picture's shape. */
+.photo-row img.thumb { display: block; width: 100%; max-width: none; max-height: none; height: 9rem; object-fit: cover; }
 @media (max-width: 30rem) {
   .photo-row figure { width: calc(var(--r, 1.333) * 6.5rem); }
   .photo-row img.thumb { height: 6.5rem; }

@@ -1186,7 +1186,9 @@
    * people") ranks every row as one list without headings. The headings
    * the page was built with (li.index-group, for a reader with no script)
    * are dropped and drawn again with the counts of what shows; words typed
-   * in the search field list the matches without headings, best first. */
+   * in the search field list the matches without headings, in the first
+   * sort's order over the whole list (A to Z), so they read in an order
+   * the reader can see. */
   function domPage(root) {
     var listEl = root.querySelector('[data-index-list]');
     if (!listEl) return null;
@@ -1222,7 +1224,15 @@
       filters[key] = function (row, v) { return word(row, key).split(/\s+/).indexOf(v) >= 0; };
     });
     var sorts = {};
+    var flat = {};
     function bySort(key, field, desc) {
+      flat[key] = function (x, y) {
+        var a1 = parseFloat(own(x.el, 'data-s-' + field));
+        var b1 = parseFloat(own(y.el, 'data-s-' + field));
+        if (isNaN(a1)) a1 = desc ? -Infinity : Infinity;
+        if (isNaN(b1)) b1 = desc ? -Infinity : Infinity;
+        return (desc ? b1 - a1 : a1 - b1) || x.order - y.order;
+      };
       sorts[key] = function (x, y) {
         var a1 = parseFloat(own(x.el, 'data-s-' + field));
         var b1 = parseFloat(own(y.el, 'data-s-' + field));
@@ -1254,9 +1264,13 @@
       } : null,
       query: function (list, q) {
         var words = plain(q).split(/\s+/).filter(Boolean);
-        return list.filter(function (row) {
+        var found = list.filter(function (row) {
           return words.every(function (w) { return row.text.indexOf(w) >= 0; });
         });
+        // A grouped list drops its headings while searching, so the matches
+        // follow the first sort over the whole list, not the hidden groups.
+        if (grouped && flat[sortDefault]) found.sort(flat[sortDefault]);
+        return found;
       },
       anchor: function (row, id) {
         return row.el.id === id || !!row.el.querySelector('[id="' + id.replace(/["\\]/g, '') + '"]');

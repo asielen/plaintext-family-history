@@ -1214,21 +1214,25 @@ def _drawn_map(places: list[dict], max_pins: int = _DM_MAX_PINS, wide: bool = Fa
             grid.append(f'M0 {_dm_num(y)}H{w}')
             k += 1
         # Pins, then labels. Every pin is an obstacle before any label is
-        # placed; the biggest place gets the first choice of side.
+        # placed; the biggest place gets the first choice of side. On a map
+        # across a list page (`wide`), where pins crowd, a label may lie over
+        # a smaller place's pin, so the busiest places are always named.
         pins = []
         for p in usable:
             x, y = project(p['lon'], p['lat'])
             n = int(p.get('count') or 0)
             r = v['r_min'] + (v['r_max'] - v['r_min']) * math.sqrt(n / max_count)
             pins.append({'x': x, 'y': y, 'r': r, 'p': p, 'n': n})
-        boxes = [(q['x'] - q['r'] - 1, q['y'] - q['r'] - 1, q['x'] + q['r'] + 1, q['y'] + q['r'] + 1)
-                 for q in pins]
+        pin_boxes = [((q['x'] - q['r'] - 1, q['y'] - q['r'] - 1, q['x'] + q['r'] + 1, q['y'] + q['r'] + 1),
+                      q['n']) for q in pins]
+        boxes: list = []                    # the labels placed so far
 
-        def free(b):
+        def free(b, n=None):
             if b[0] < 2 or b[2] > w - 2 or b[1] < 2 or b[3] > h - 2:
                 return False
+            hit = [o for o, on in pin_boxes if not (wide and n is not None and on < n)] + boxes
             return not any(b[0] < o[2] and b[2] > o[0] and b[1] < o[3] and b[3] > o[1]
-                           for o in boxes)
+                           for o in hit)
 
         cw = font * 0.56
         drawn_pins = []
@@ -1256,7 +1260,7 @@ def _drawn_map(places: list[dict], max_pins: int = _DM_MAX_PINS, wide: bool = Fa
                     else:
                         b = (q['x'] - tw / 2, q['y'] + gap, q['x'] + tw / 2, q['y'] + gap + font * 1.05)
                         tx, ty, anchor = q['x'], q['y'] + gap + font * 0.8, 'middle'
-                    if free(b):
+                    if free(b, q['n']):
                         boxes.append(b)
                         label = {'text': text, 'x': tx, 'y': ty, 'anchor': anchor}
                         break
@@ -14678,24 +14682,39 @@ class _SiteBuilder:
         return ordered
 
     def _grave_photo(self, pid: str, burial: sqlite3.Row, place: dict, page_dir: Path) -> str:
-        """The picture a graves-list row shows: a photo of the person that
-        belongs to the burial's own record, or to a record that names the
-        burial place (the gravestone, as a rule), the small copy a strip
-        loads; '' when there is none. Passes the strips' rule, so a photo a
-        shared build holds back is never the picture here."""
+        """The picture a graves-list row shows, only when it is of the grave:
+        a photo of the person that belongs to the burial's own record, or to
+        a record that names the burial place when that place is a cemetery
+        (its `kind:`, or a plot `within:` one). A burial recorded only at a
+        town never takes a photo from the town's records, so a portrait
+        taken there is never read as a gravestone; when unsure the row keeps
+        the buried mark. The small copy a strip loads, '' when there is
+        none. Passes the strips' rule, so a photo a shared build holds back
+        is never the picture here."""
         rows = self._person_photo_rows(pid)
         if not rows:
             return ''
         wanted = set()
         if burial['source_id']:
             wanted.add(normalize_id(str(burial['source_id'])))
-        if place.get('key'):
+        if place.get('key') and self._is_cemetery(place['key']):
             wanted |= {normalize_id(str(r[0])) for r in self.conn.execute(
                 'SELECT DISTINCT source_id FROM source_places WHERE place_id = ?',
                 (place['key'],)) if r[0]}
         rows = [r for r in rows if r['source_id'] and normalize_id(str(r['source_id'])) in wanted]
         strip = self._photo_strip(rows, page_dir, 1) if rows else []
         return strip[0]['href'] if strip else ''
+
+    def _is_cemetery(self, lid: str) -> bool:
+        """Whether a place is a cemetery or sits `within:` one (a plot)."""
+        seen = set()
+        while lid and lid in self.place_meta and lid not in seen:
+            seen.add(lid)
+            if place_kind_key(str(self.place_meta[lid]['kind'] or '').strip()) == 'cemetery':
+                return True
+            up = self.place_meta[lid]['within']
+            lid = normalize_id(str(up)) if up else ''
+        return False
 
     def build_graves_page(self) -> None:
         """Write graves.html when anyone has an accepted burial to list
@@ -14720,7 +14739,9 @@ class _SiteBuilder:
         m = _drawn_map(pins, wide=True) if pins else None
         self._write_page(self.out_dir / 'graves.html', 'graves.html',
                          {'root_prefix': '.', 'groups': groups, 'nav_current': 'places',
-                          'map': m if m and m['variants'] else None,
+                          # One pin in an empty grid tells nothing: a map
+                          # only for two places or more.
+                          'map': m if m and m['variants'] and m['drawn'] >= 2 else None,
                           'total': sum(len(g['rows']) for g in groups)})
 
     # - family map -
@@ -14951,7 +14972,9 @@ class _SiteBuilder:
             events = p['events']
             return {'href': p['href'], 'name': p['name'], 'pic': glance.get('pic') or '',
                     'charm': charm,
-                    'line': p['label'] if p.get('label') and p['label'] != p['name'] else '',
+                    # Where it is: the places above it, never its own name
+                    # again ("Washington County, New York, USA").
+                    'line': ', '.join(self._place_where(p['id'])),
                     'years': f'{events:,} event{"" if events == 1 else "s"}'}
 
         for g in ordered:
@@ -19372,7 +19395,7 @@ class _SiteBuilder:
     def _photo_focus(self, entry: dict) -> str | None:
         """Where a strip crops one picture (a CSS object-position, "42% 30%"),
         for a picture whose shape is past what a strip shows whole (taller
-        than 2:3 or wider than 16:9, `photo_strip` in _page.html): the middle
+        than 1:2 or wider than 2:1, `photo_strip` in _page.html): the middle
         of the faces marked on it, so a cropped group photo keeps its people.
         None for a picture the strip shows whole, or one with no face marked
         (it is cropped about its middle). Only where the faces are is read,
@@ -19381,7 +19404,7 @@ class _SiteBuilder:
         if not size or not size[1] or not entry.get('key') or self.photos_conn is None:
             return None
         ratio = size[0] / size[1]
-        if 2 / 3 - 0.005 <= ratio <= 16 / 9 + 0.005:
+        if 1 / 2 - 0.005 <= ratio <= 2 + 0.005:
             return None
         row = self._photo_page_groups().get(entry['key'])
         if row is None:
@@ -21108,7 +21131,10 @@ class _SiteBuilder:
                 subjects = [p for p, role in people if role in self._PLACE_VITAL_ROLES]
                 if (len(subjects) == 1 and subjects[0] in shown
                         and not record_says_more(plain, ctype, names=names, place=places)):
-                    return life_line_html(ctype, who=link(subjects[0]), place=at, prep=prep), True
+                    line = life_line_html(ctype, who=link(subjects[0]), place=at, prep=prep)
+                    # At this place itself: "born here", as a residence
+                    # reads "living here".
+                    return (line if at else line + ' here'), True
             elif ctype == 'marriage':
                 couple = [p for p, role in people if role in self._PLACE_SPOUSE_ROLES]
                 if (len(couple) == 2 and all(p in shown for p in couple)
@@ -21131,7 +21157,17 @@ class _SiteBuilder:
         # The record's own sentence.
         value = str(self._value_html(raw, page_dir))
         if unworded:
+            # A record held back for naming someone living reads as the
+            # people it is about and what kind of record it is ("Henry
+            # Bradford, residence"): its names are already linked, so none
+            # is said again in front.
             value = str(self._unworded_claim_html(c['id'], c['type'], page_dir))
+            word = _timeline_type_word(c['type'], timeline_mark(c['type']) is not None)
+            if word:
+                value = f'{value}, {_escape(word)}' if value else _escape(word[:1].upper() + word[1:])
+            if at:
+                value += f' {prep} {at}'
+            return value, False
         lower_start = value[:1].islower()
         # The name it opens with, linked; then the rest without its date
         # (`strip_own_words` reads the date straight after the verb, as on
@@ -21154,7 +21190,7 @@ class _SiteBuilder:
             value += f' {prep} {at}'
         rest = []
         for p in shown:
-            if p == opened:
+            if p == opened or link(p) in value:
                 continue
             # A name the sentence already says ("Baptism of Amos Calwell")
             # is linked where it stands, not said again in front.
@@ -26345,7 +26381,8 @@ class _SiteBuilder:
         every place with a page and its own map position, its pin sized by
         the people its row counts. A place with no position of its own is
         not drawn (its town's pin stands for it) and is counted under the
-        map. None when no place has a position."""
+        map. None when fewer than two places have a position: one pin in an
+        empty grid tells the reader nothing."""
         pins = []
         for r in rows:
             lid = _href_id(r['href'])
@@ -26357,7 +26394,7 @@ class _SiteBuilder:
             pins.append({'name': r['name'], 'href': r['href'], 'count': r['people'],
                          'lat': meta['lat'], 'lon': meta['lon']})
         m = _drawn_map(pins, wide=True)
-        return m if m['variants'] else None
+        return m if m['variants'] and m['drawn'] >= 2 else None
 
     def build_places_index(self) -> None:
         """`places.html` (TOOLING §12, "Indexes"; plan W1): a drawn map of
@@ -27312,7 +27349,8 @@ class _SiteBuilder:
                 ),
                 # The search box in every page's header (base.html).
                 'show_search': self.show_search,
-                # The "Map" item in every page's menu, only when map.html is built.
+                # Whether map.html is built (the Places page's List / Map
+                # switch; the menu has no item of its own for it).
                 'has_map': self._map_data() is not None,
                 # Nav link to questions.html (base.html): only when this
                 # build writes that page and it lists a question, so the menu

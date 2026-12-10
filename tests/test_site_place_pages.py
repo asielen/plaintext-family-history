@@ -21,11 +21,13 @@ not from the code's output.
 
 import atexit
 import contextlib
+import html
 import importlib.util
 import io
 import json
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -47,6 +49,11 @@ LOUISA = 'p-nf819w33dy'
 THOMAS = 'p-de957bcda1'
 CAROL = 'p-3c4d5e6f7g'          # living unknown
 OBITUARY_1948 = 'sources/newspaper/fairview-gazette-hartley-obituary-1948_s-vme3hhkdm1.md'
+PORTRAIT = 'sources/photos/thomas-hartley-studio-portrait_s-a4pr5tpsmt.md'
+FAMILY_NOTES = 'sources/other/hartley-family-notes_s-fa1234567b.md'
+CHROME = next((c for c in (shutil.which('chrome'), shutil.which('google-chrome'), shutil.which('chromium'),
+                           r'C:\Program Files\Google\Chrome\Application\chrome.exe')
+               if c and Path(c).is_file()), None)
 
 
 def _add_claims(root: Path, source_rel: str, claim_yaml: str) -> None:
@@ -126,6 +133,70 @@ class _Shared(unittest.TestCase):
 
     def page(self, rel: str) -> str:
         return (self.out / rel).read_text(encoding='utf-8')
+
+    def probe(self, rel: str, script: str, width: int = 1050, hash_: str = '') -> object:
+        """Run `script` (a function body that returns a JSON-able value)
+        in headless Chrome on a copy of a built page, after it has loaded,
+        and return what it gave. The copy sits beside the page, so its
+        links, styles and pictures resolve; its pictures load at once."""
+        src = self.out / rel
+        html_text = src.read_text(encoding='utf-8').replace(' loading="lazy"', '')
+        probe = ('<script>window.addEventListener("load", function () { setTimeout(function () {'
+                 'var out = (function () {' + script + '})();'
+                 'document.body.setAttribute("data-out", JSON.stringify(out)); }, 300); });</script>')
+        copy = src.with_name('_probe_' + src.name)
+        copy.write_text(html_text.replace('</body>', probe + '</body>'), encoding='utf-8')
+        try:
+            r = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                                '--virtual-time-budget=5000', f'--window-size={width},900', '--dump-dom',
+                                copy.as_uri() + (('#' + hash_) if hash_ else '')],
+                               capture_output=True, text=True, encoding='utf-8', timeout=180)
+        finally:
+            copy.unlink()
+        m = re.search(r'data-out="([^"]*)"', r.stdout)
+        self.assertIsNotNone(m, 'the probe did not finish')
+        return json.loads(html.unescape(m.group(1)))
+
+
+_TOWN: tempfile.TemporaryDirectory | None = None
+
+
+def _town_site() -> Path:
+    """A second build of the plain example archive (no cemetery added):
+    Thomas buried in Fairview, the town, his studio portrait's record naming
+    Fairview, and a residence record at Fairview naming him with his living
+    cousin Carol."""
+    global _TOWN
+    if _TOWN is None:
+        _TOWN = tempfile.TemporaryDirectory()
+        atexit.register(_TOWN.cleanup)
+        tmp = Path(_TOWN.name)
+        root = tmp / 'archive'
+        shutil.copytree(ROOT / 'example-archive', root,
+                        ignore=shutil.ignore_patterns('generated', '.cache'))
+        portrait = root / PORTRAIT
+        text = portrait.read_text(encoding='utf-8')
+        portrait.write_text(text.replace('people:\n', f'places: ["[[{FAIRVIEW}|Fairview]]"]\npeople:\n', 1),
+                            encoding='utf-8', newline='')
+        _add_claims(root, FAMILY_NOTES, (
+            f'- value: Thomas Edward Hartley buried in Fairview\n  id: c-town000001\n'
+            f'  type: burial\n  persons:\n    - "[[{THOMAS}|Thomas Edward Hartley]]"\n'
+            f'  roles:\n    deceased: {THOMAS}\n  date: 1910\n  place: {FAIRVIEW}\n'
+            '  status: accepted\n  reviewed: 2026-12-03\n'
+            '- value: Thomas Edward Hartley and Carol Simmons lived in Fairview\n  id: c-town000002\n'
+            f'  type: residence\n  persons:\n    - "[[{THOMAS}|Thomas Edward Hartley]]"\n'
+            f'    - "[[{CAROL}|Carol Anne Simmons]]"\n  date: 1890\n  place: {FAIRVIEW}\n'
+            '  status: accepted\n  reviewed: 2026-12-03\n'))
+        _build(root, tmp / 'site')
+    return Path(_TOWN.name) / 'site'
+
+
+class _Town(_Shared):
+    """Pages of the second build."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = _town_site()
 
 
 class PlacesListTests(_Shared):
@@ -324,9 +395,10 @@ class PlacePhotosAndRecordsTests(_Shared):
         self.assertIn("data-popup='", strip.group(0))
         ratios = [float(r) for r in re.findall(r'--r:([\d.]+)', strip.group(0))]
         self.assertTrue(ratios)
+        # The owner's clamp: 1:2 to 2:1.
         for r in ratios:
-            self.assertGreaterEqual(r, 0.666)
-            self.assertLessEqual(r, 1.778)
+            self.assertGreaterEqual(r, 0.5)
+            self.assertLessEqual(r, 2.0)
         self.assertIn('vendor/fha-popup.js', page)
 
     def test_sources_are_record_rows_that_keep_their_footnote_numbers(self):
@@ -383,6 +455,126 @@ class GravesTests(_Shared):
     def test_the_internet_note_is_gone(self):
         self.assertNotIn('need an internet connection', self.page('graves.html'))
 
+
+
+class MenuTests(_Shared):
+    """W7 (decision 17): Places and the family map are one menu entry."""
+
+    def test_no_page_has_a_map_item_in_its_menu(self):
+        for page in sorted(self.out.rglob('*.html')):
+            nav = re.search(r'<nav class="site-nav"[^>]*>(.*?)</nav>', page.read_text(encoding='utf-8'), re.S)
+            if nav is None:
+                continue
+            with self.subTest(str(page.relative_to(self.out))):
+                self.assertNotIn('map.html', nav.group(1))
+
+    def test_places_is_the_current_item_on_the_map_and_graves_pages(self):
+        for rel in ('map.html', 'graves.html', 'places.html'):
+            with self.subTest(rel):
+                nav = re.search(r'<nav class="site-nav"[^>]*>(.*?)</nav>', self.page(rel), re.S).group(1)
+                self.assertRegex(nav, r'<a href="\./places\.html" aria-current="page">Places</a>')
+
+    def test_the_map_is_still_reached_from_places_and_keeps_its_address(self):
+        self.assertTrue((self.out / 'map.html').is_file())
+        self.assertIn('href="map.html"', self.page('places.html'))
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
+class InTheBrowserTests(_Shared):
+    """What a reader's browser actually draws, not what the page asks for."""
+
+    def test_the_photo_row_draws_each_photo_in_its_own_shape(self):
+        # The owner's rule: nothing between 1:2 and 2:1 is cropped.
+        got = self.probe(f'places/{FAIRVIEW}.html', """
+            return [].map.call(document.querySelectorAll('.photo-row img'), function (i) {
+              return [i.naturalWidth, i.naturalHeight, i.clientWidth, i.clientHeight]; });""")
+        self.assertTrue(got)
+        for nw, nh, cw, ch in got:
+            self.assertTrue(nw and nh and ch, (nw, nh, cw, ch))
+            want = min(max(nw / nh, 0.5), 2.0)
+            self.assertAlmostEqual(cw / ch, want, delta=0.03 * want, msg=(nw, nh, cw, ch))
+
+    def test_a_search_lists_the_matches_a_to_z(self):
+        got = self.probe('places.html', """
+            return [].filter.call(document.querySelectorAll('[data-index-list] > li.prow'), function (li) {
+              return !li.hidden; }).map(function (li) { return li.querySelector('.prow-main a').textContent; });""",
+                         hash_='q=e')
+        self.assertEqual(got, ['Easton', 'Fairview', 'Fairview Cemetery'])
+
+    def test_the_map_across_the_places_list_is_no_wider_than_the_list(self):
+        got = self.probe('places.html', """
+            var f = document.querySelector('.drawn-map').getBoundingClientRect();
+            var l = document.querySelector('[data-index-list]').getBoundingClientRect();
+            return [f.left, f.right, l.left, l.right];""", width=1440)
+        fl, fr, ll, lr = got
+        self.assertLessEqual(fr - fl, lr - ll + 1, got)
+
+
+class DrawnMapLabelTests(unittest.TestCase):
+    """A map across a list page names its busiest places even where pins
+    crowd (finding 5)."""
+
+    def test_the_busiest_place_keeps_its_label_in_a_cluster(self):
+        # A busy town ringed close by small places, as Kansas reads at a
+        # country's scale.
+        pins = [{'name': 'Fairview', 'href': 'f.html', 'count': 50, 'lat': 39.0, 'lon': -95.0}]
+        d = 0.3
+        ring = ((0, d), (0, -d), (d * 0.7, 0), (-d * 0.7, 0),
+                (d * 0.5, d * 0.7), (-d * 0.5, -d * 0.7), (d * 0.5, -d * 0.7), (-d * 0.5, d * 0.7))
+        for i, (dy, dx) in enumerate(ring):
+            pins.append({'name': f'Hamlet {i}', 'href': f'h{i}.html', 'count': 1,
+                         'lat': 39.0 + dy, 'lon': -95.0 + dx})
+        pins.append({'name': 'Far Town', 'href': 'x.html', 'count': 3, 'lat': 45.0, 'lon': -75.0})
+        m = site._drawn_map(pins, wide=True)
+        xl = next(v for v in m['variants'] if v['key'] == 'xl')
+        fairview = next(p for p in xl['pins'] if p['name'] == 'Fairview')
+        self.assertIsNotNone(fairview['label'])
+
+
+class GravesMapTests(_Town):
+    """One burial place makes no map: one pin in an empty grid tells
+    nothing (finding 5)."""
+
+    def test_one_burial_place_draws_no_map(self):
+        page = self.page('graves.html')
+        self.assertEqual(len(re.findall(r'<section class="grave-place"', page)), 1, 'one place in this build')
+        self.assertNotIn('class="drawn-map', page)
+
+
+class GravePhotoTests(_Town):
+    """A grave row shows a photo only when it is of the grave (finding 2)."""
+
+    def test_a_portrait_taken_in_the_burial_town_is_not_the_gravestone(self):
+        page = self.page('graves.html')
+        row = next(r for r in re.findall(r'<li class="prow"[^>]*>.*?</li>', page, re.S)
+                   if f'persons/{THOMAS}.html' in r)
+        self.assertNotIn('media/', row)
+        self.assertIn('mark-buried', row)
+
+
+class TownTimelineTests(_Town):
+    """Finding 3 and 6: a held-back record names its person once; a birth
+    or death at the town itself reads "here"."""
+
+    def tl_lines(self, lid=FAIRVIEW) -> list[str]:
+        sec = _section(self.page(f'places/{lid}.html'), 'timeline')
+        return [_text(x) for x in re.findall(r'<li[^>]*>.*?</li>', sec, re.S)]
+
+    def test_a_record_held_back_for_a_living_cousin_names_thomas_once(self):
+        line = next(x for x in self.tl_lines() if x.startswith('1890 '))
+        self.assertEqual(line.count('Thomas Edward Hartley'), 1, line)
+        self.assertNotIn('Carol', line)
+
+    def test_a_birth_and_a_death_at_the_town_read_here(self):
+        lines = self.tl_lines()
+        self.assertTrue(any(re.search(r'James Robert Bradford born here( \d+)?$', x) for x in lines), lines)
+
+    def test_the_family_maps_place_rows_say_where_not_the_name_again(self):
+        page = self.page('map.html')
+        rows = re.findall(r'<li class="prow"[^>]*>.*?</li>', page, re.S)
+        easton = _text(next(r for r in rows if f'places/{EASTON}.html' in r))
+        self.assertIn('Washington County', easton)
+        self.assertEqual(easton.count('Easton'), 1, easton)
 
 if __name__ == '__main__':
     unittest.main()
