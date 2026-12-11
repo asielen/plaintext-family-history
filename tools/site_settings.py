@@ -468,6 +468,16 @@ def _hero_parts(old) -> list[tuple[str, object]]:
     return []
 
 
+def _undo_line(lead: str, name: str, old) -> str:
+    """The command that puts `old` back. An album name with a comma in it cannot
+    be typed to `set albums` (commas separate names there), so for that the line
+    to write by hand is shown instead of a command that would write two albums."""
+    if isinstance(old, list) and any(',' in str(v) for v in old):
+        return (f'{lead}: `fha site set` cannot write an album name that has a comma in it, '
+                f'so put it back by hand in fha.yaml as {name}: {render(old)}')
+    return f'{lead}: {_quoted_command("set", name, old)}'
+
+
 def _quoted_command(verb: str, name: str, value=None) -> str:
     cmd = f'fha site {verb} {name}'
     if value is not None:
@@ -533,7 +543,7 @@ def change(archive_root: Path, name: str, raw_value: str | None, *, remove: bool
             for sub, sub_value in _hero_parts(old):
                 out.append(f'To put it back: {_quoted_command("set", f"{shown}.{sub}", sub_value)}')
         else:
-            out.append(f'To put it back: {_quoted_command("set", shown, old)}')
+            out.append(_undo_line('To put it back', shown, old))
     elif old is None:
         out.append(f'{"Would set" if dry_run else "Set"} {shown} to {show(value)} in fha.yaml. '
                    f'It was not set before (the site used: {setting.default}).')
@@ -541,7 +551,7 @@ def change(archive_root: Path, name: str, raw_value: str | None, *, remove: bool
     else:
         out.append(f'{"Would change" if dry_run else "Changed"} {shown} in fha.yaml from '
                    f'{show(old)} to {show(value)}.')
-        out.append(f'To undo: {_quoted_command("set", shown, old)}')
+        out.append(_undo_line('To undo', shown, old))
     out.extend(cautions)
     if dry_run:
         out.append('(dry run: fha.yaml was not changed.)')

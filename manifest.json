@@ -1264,7 +1264,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "11682a0dc6e9b07e7ddb661f8bb50b1ccd1edc09fec2c5c05e6dd9ff29db8116",
+      "sha256": "c60fe436433cbc1e5bbc8c15ef30d8ce8b57f9eb65e5fc70f9ceef0316e79eee",
       "spec_version": "2.77",
       "src": "tools/_lib.py"
     },
@@ -1838,7 +1838,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "c6689be02ccbf08fc12257cd7a0c475c3ae34c7ddb2c511aaf8df8a4e051cd05",
+      "sha256": "8856a45f02a2d879cb1a22c76e26e043140209f489fb3f64732e6c8061a4d965",
       "spec_version": "2.77",
       "src": "tools/site.py"
     },
@@ -1887,7 +1887,7 @@
     {
       "path": ".fha/tools/site_settings.py",
       "category": "operating",
-      "sha256": "826adbfa52e4ccf958fcf3e8ad3e570ee7e69bdafe8a87a0e6e71e5a16f23237",
+      "sha256": "11c077115d2d9f348d22542b181524fac0462d4fef37e557f0f46487b6ce762a",
       "spec_version": "2.77",
       "src": "tools/site_settings.py"
     },
@@ -2631,7 +2631,7 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "e36708db1be06293bc398fd3fbbff8a9f96bb668c13b49159921d5ad62ee677d",
+      "sha256": "c49d240d608671e8acd32dc1fd19ed9356dd313c6188bfcb96c5825cf206628d",
       "spec_version": "2.77"
     },
     {

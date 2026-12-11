@@ -294,6 +294,67 @@ class ReviewFixTests(_Base):
         self.assertEqual(self.text(), 'site:\n  calendar: true\n')
 
 
+class AlbumUndoTests(_Base):
+    def test_the_undo_of_a_plain_list_puts_the_same_list_back(self) -> None:
+        self.write('site:\n  albums: [Reunions, The Farm]\n')
+        _c, out, _e = run(self.root, 'set', 'albums', 'Other')
+        undo = [ln for ln in out.splitlines() if ln.startswith('To undo: ')][0]
+        import shlex
+        words = shlex.split(undo.split('fha site ', 1)[1], posix=sys.platform != 'win32')
+        words = [w.strip('"') for w in words]
+        run(self.root, *words)
+        self.assertEqual(self.site_cfg()['albums'], ['Reunions', 'The Farm'])
+
+    def test_a_name_with_a_comma_gets_no_undo_command_that_would_write_two_albums(self) -> None:
+        self.write('site:\n  albums: ["Christmas, 1980"]\n')
+        _c, out, _e = run(self.root, 'set', 'albums', 'Other')
+        self.assertNotIn('fha site set albums', out)
+        self.assertIn('by hand', out)
+        self.assertIn('Christmas, 1980', out)
+        self.write('site:
+  albums: ["Christmas, 1980"]
+')
+        _c, out, _e = run(self.root, 'unset', 'albums')
+        self.assertNotIn('fha site set albums', out)
+        self.assertIn('by hand', out)
+
+
+class HeroFinderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / 'fha.yaml').write_text(
+            'roots:\n  photos: photos\nphotos_ignore:\n  - Flickr Export\n', encoding='utf-8')
+        for rel in ('1900/a.jpg', 'Flickr Export/dup.jpg', '1900/dup.jpg',
+                    '1910/two.jpg', '1920/two.jpg'):
+            f = self.root / 'photos' / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(b'x')
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_a_copy_in_an_ignored_folder_does_not_make_the_name_ambiguous(self) -> None:
+        finder = site._hero_finder(self.root)
+        self.assertIsNotNone(finder('dup.jpg'))
+        code, _out, err = run_with_finder(self.root, 'hero.image', 'dup.jpg')
+        self.assertEqual(code, 0, err)
+
+    def test_two_real_copies_are_still_refused(self) -> None:
+        code, _out, err = run_with_finder(self.root, 'hero.image', 'two.jpg')
+        self.assertEqual(code, 2)
+        self.assertIn('could not find', err)
+
+
+def run_with_finder(root: Path, name: str, value: str) -> tuple[int, str, str]:
+    args = argparse.Namespace(step='set', words=[name, value], root=str(root),
+                              list_settings=False, dry_run=False)
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = ss.cmd_settings(args, find_picture_for=site._hero_finder)
+    return code, out.getvalue(), err.getvalue()
+
+
 class HiddenKeyTests(_Base):
     def refused_unchanged(self, original: str, *words: str) -> None:
         self.write(original)

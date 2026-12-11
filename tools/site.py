@@ -412,6 +412,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+import types
 import unicodedata
 import warnings
 import zlib
@@ -33108,7 +33109,13 @@ def run_pictures(archive_root: Path, *, progress=None) -> dict:
 def _hero_finder(archive_root: Path):
     """How `fha site set hero.image` checks a photo file name: the way the build looks."""
     fha_config = load_fha_yaml(archive_root)
-    return lambda ref: _find_hero_picture(archive_root, fha_config, ref)
+    # The build's own resolution, so a name the build finds is accepted here and a
+    # name it would refuse (two photos of that name) is refused here.
+    stub = types.SimpleNamespace(
+        fha_config=fha_config, archive_root=archive_root, messages=[], photo_name_walks={},
+        _unit=None, _note_external=lambda path: None)
+    stub._photo_name_walk = lambda ref: _SiteBuilder._photo_name_walk(stub, ref)
+    return lambda ref: _SiteBuilder._resolve_asset_path(stub, ref)
 
 
 @heavy_command('fha site pictures')

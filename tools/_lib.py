@@ -12642,7 +12642,7 @@ SITE_SETTINGS: tuple[SiteSetting, ...] = (
             'Which photos the shared site shows beyond your records\' own: marked or all.',
             choices=('marked', 'all')),
     SiteSetting('albums', 'albums', 'none',
-            'The ALBUM: names the shared site shows as photo albums, separated by commas.'),
+            'The ALBUM: names the shared site shows as photo albums, separated by commas (a name with a comma in it has to be written in fha.yaml by hand).'),
 )
 
 SITE_SETTING_BY_NAME: dict[str, SiteSetting] = {s.name: s for s in SITE_SETTINGS}
