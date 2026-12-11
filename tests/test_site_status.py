@@ -409,6 +409,42 @@ class Reporter(unittest.TestCase):
         self.assertEqual(names[:2], ['Getting ready', 'Pictures'])
 
 
+class FrozenConsole(unittest.TestCase):
+    """A console frozen by a mouse selection must not freeze the build or
+    stop its status file."""
+
+    def test_a_blocked_draw_slows_nothing_and_the_file_keeps_moving(self):
+        gate = threading.Event()
+
+        class Frozen(io.StringIO):
+            encoding = 'utf-8'
+
+            def write(self, text):
+                gate.wait(3)
+                return len(text)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            now = [1000.0]
+            rep = ss.StatusReporter(Path(tmp), mode='standalone', view='screen', stream=Frozen(),
+                                    ticker=False, clock=lambda: now[0])
+            rep.stage_started('persons')
+            drawing = threading.Thread(target=rep.flush)
+            drawing.start()                    # stuck in the console's write
+            time.sleep(0.2)
+            began = time.perf_counter()
+            for _ in range(100):
+                rep.unit_started('x')
+                rep.unit_done()
+            took = time.perf_counter() - began
+            now[0] += 5
+            rep.flush(force=True)              # another draw is stuck: skip it, still write
+            moved = ss.read_status(Path(tmp))['updated']
+            gate.set()
+            drawing.join()
+        self.assertLess(took, 0.5)
+        self.assertEqual(moved, 1005.0)
+
+
 class Stale(unittest.TestCase):
     def test_a_status_not_rewritten_for_two_minutes_has_stopped_whoever_has_its_pid(self):
         st = status(updated=NOW)

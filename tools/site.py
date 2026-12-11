@@ -31788,6 +31788,7 @@ def _plain_note(text: str, *, full: bool = False) -> str:
     for prefix in ('WARNING:', 'NOTE:', 'ERROR:'):
         if first.startswith(prefix):
             first = first[len(prefix):].strip()
+    first = first[:1].upper() + first[1:]
     if full or len(first) <= 240:
         return first
     return first[:237].rstrip() + '...'

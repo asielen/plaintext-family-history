@@ -745,6 +745,7 @@ class StatusReporter:
         self.passes = 1
         self.get_notes = lambda: 0
         self._lock = threading.RLock()
+        self._draw_lock = threading.Lock()   # one draw at a time; see `flush`
         self._began = False
         self._pictures = {'made': 0, 'reused': 0, 'failed': 0}
         self._attention: str | None = None
@@ -796,7 +797,7 @@ class StatusReporter:
         if self.view == 'lines' and PHASE_GROUP[key] != self._last_group_line:
             self._last_group_line = PHASE_GROUP[key]
             self._write_line(render_line(self.snapshot()))
-        self.flush(force=first)
+        self.flush(force=first, draw=False)
         if first:
             self._start_ticker()
 
@@ -855,7 +856,7 @@ class StatusReporter:
                 self.kind = 'full build'
             if kind:
                 self._attention = kind
-        self.flush(force=True)
+        self.flush(force=True, draw=False)
 
     def finish(self, state: str = 'finished', *, pages: int | None = None,
                notes: list[str] | None = None, warnings: list[str] | None = None) -> None:
@@ -918,19 +919,28 @@ class StatusReporter:
             except Exception:  # noqa: BLE001 - a failure to draw never stops a build
                 pass
 
-    def flush(self, force: bool = False) -> None:
-        """Write the status file (every two seconds) and redraw the view
-        (every second) or print the minute's line, when it is time."""
+    def flush(self, force: bool = False, draw: bool = True) -> None:
+        """Write the status file (every two seconds) and, when `draw` is set
+        (the ticker's job; the build's own thread passes False), redraw the
+        view (every second) or print the minute's line.
+
+        The data lock is held only to take the snapshot and write the file.
+        Drawing waits on a console that may be frozen (a mouse selection in
+        the classic console), so it has its own lock and is skipped, not
+        waited for, while another draw is still stuck: the build and the
+        status file never wait on the screen."""
         if not self._began:
             return
-        with self._lock:   # one writer and one drawer at a time (the ticker and the build both call this)
+        with self._lock:
             now = self.clock()
             status = self.snapshot(now)
             if force or now - self._last_write >= WRITE_EVERY:
                 self._last_write = now
                 self._write(status)
-            if self.state != 'running':
-                return
+            running = self.state == 'running'
+        if not (draw and running) or not self._draw_lock.acquire(blocking=False):
+            return
+        try:
             if self._drawer is not None:
                 pct = status.get('percent')
                 self._drawer.draw(
@@ -939,6 +949,8 @@ class StatusReporter:
                     f'{status["title"]} {pct}%' if pct is not None else f'{status["title"]}, building')
             elif self.view == 'lines' and now - self._last_line >= LINE_EVERY:
                 self._write_line(render_line(status))
+        finally:
+            self._draw_lock.release()
 
     def _write(self, status: dict) -> None:
         with self._lock:
