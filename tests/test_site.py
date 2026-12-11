@@ -10021,7 +10021,11 @@ class OutputGuardTests(_Base):
             site._SiteBuilder.build_index_page = original
         self.assertFalse(out.exists())
         self.assertTrue((staging / 'vendor' / 'fha-tree.js').exists())
-        self.assertFalse((staging / 'index.html').exists())
+        # The real home page is not written; a linked build's early look
+        # holds the "still being built" page in its place (closest first).
+        home = staging / 'index.html'
+        self.assertTrue(not home.exists()
+                        or 'Still being built' in home.read_text(encoding='utf-8'))
         self.assertTrue((staging / '.fha-site').exists())
         res = self._run_to(out)
         self.assertEqual(res['status'], 'ok')            # rebuilt, not refused
