@@ -9724,9 +9724,11 @@ class _SiteBuilder:
         # again (`site_shared.SharedPages`, made in `run`).
         self._shared_refs: set[str] | None = None
         self.shared_pages: site_shared.SharedPages | None = None
-        # The photo catalog's contents (`site_changes.photo_catalog_digest`),
-        # set by `_site_payload`.
+        # The photo catalog's size and time and a hash of its contents, read
+        # as one pair (`site_changes.photo_catalog_state`), set by
+        # `_site_payload` and kept in the journal's first line.
         self.photos_digest: str | None = None
+        self.photos_sig: list[int] | None = None
         # What each photo page shows, worked out once (`_photo_facts`): the
         # person pages' pop-up and the galleries read the same facts.
         self._photo_facts_cache: dict[str, dict | None] = {}
@@ -32014,19 +32016,20 @@ def _site_payload(
                 announce(how)
         elif changed:
             manifest = site_changes.load_manifest(archive_root, out_dir)
-            builder.photos_digest = site_changes.photo_catalog_digest(archive_root, manifest)
+            builder.photos_sig, builder.photos_digest = site_changes.photo_catalog_state(
+                archive_root, manifest)
             found = ('the index is older than the records; run `fha index` first'
                      if index_stale else
                      site_changes.plan_changed_build(
                          builder, manifest, inputs, mode=mode, tools=tools,
                          decisions=decisions, out_dir=out_dir, archive_root=archive_root,
-                         photos_digest=builder.photos_digest))
+                         photos_state=(builder.photos_sig, builder.photos_digest)))
             if isinstance(found, str):
                 how = f'Built every page: {found}.'
             else:
                 plan = found
         if manifest is None:
-            builder.photos_digest = site_changes.photo_catalog_digest(archive_root)
+            builder.photos_sig, builder.photos_digest = site_changes.photo_catalog_state(archive_root)
         resume = plan is not None and plan.resume
         staged = staging is not None and (plan is None or resume)
         if plan is None or resume:
@@ -32049,8 +32052,7 @@ def _site_payload(
             made._ancestry_url_trees()      # read once, before any page, for the record
             writer.start({
                 'mode': mode, 'tools': tools, 'config': config_sig, 'inputs': inputs,
-                'photos': site_changes.photo_catalog_sig(archive_root),
-                'photos_digest': made.photos_digest,
+                'photos': made.photos_sig, 'photos_digest': made.photos_digest,
                 'decisions': decisions, 'reach': site_changes.record_reach(made),
                 'ancestry': made.ancestry_by_source, 'staged': staged,
             }, carried)
@@ -32082,6 +32084,7 @@ def _site_payload(
                     builder.close()
                     status.restart_pass(full=True)
                     builder = new_builder(earlier)
+                    builder.photos_sig = earlier.photos_sig
                     builder.photos_digest = earlier.photos_digest
                     writer.close()
                     refused = _clear_staging(archive_root, out_dir, staging)
@@ -32120,6 +32123,7 @@ def _site_payload(
                     builder.close()
                     status.restart_pass(full=True)
                     builder = new_builder(earlier)
+                    builder.photos_sig = earlier.photos_sig
                     builder.photos_digest = earlier.photos_digest
                     start_journal(builder, [])
                     pages = builder.run()

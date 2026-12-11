@@ -16,7 +16,7 @@ out from the current records, privacy decisions included, and only its
 writing is skipped when nothing in it changed.
 
 PHOTO PAGES AND GALLERIES, BUILT ONLY WHEN THEIR INPUTS CHANGED
-(`SharedPlan`). Each photo page and gallery is a unit of the journal, like a
+(`SharedPages`). Each photo page and gallery is a unit of the journal, like a
 record page (`ph:<photo group>`, `g:<gallery>`), whose line keeps the files
 it wrote, the outside files it read, its warnings, what it left for the
 pages after it (a photo's title and web picture, which the gallery tiles
@@ -31,19 +31,22 @@ the photo catalog's contents, every privacy decision, the private keyword
 names, the albums listed). A quick build writes a photo page or gallery again
 when:
 
-  - any privacy decision changed, a change is noted for every page (`*`: the
-    photo catalog's contents, `fha.yaml`), a file changed that the build
-    cannot place, the menu changed, or the build record has no fingerprints
-    (`Plan.all_shared`, `SharedPlan.start`): then every one, as before;
+  - any privacy decision changed, this build notes a change for every page
+    (`*`: the photo catalog's contents, `fha.yaml`), a file changed that the
+    build cannot place, a menu item changed that `site_menu` does not write
+    into the pages it kept, or the build record has no fingerprints
+    (`Plan.all_shared`, `SharedPages.start`): then every one, as before;
   - its own inputs changed: for a photo, the pages that show it, the
     galleries it is in (their order and size, which photos have pages),
     whom the names on its faces mean, its year; for a gallery, its own
     shape and every photo in it;
   - an outside file it read changed, came or went;
-  - a record it shows looks different (its card changed);
+  - a record it shows looks different (its card changed, or its card could
+    not be worked out, now or last time);
   - for a gallery, a photo in it was written again;
   - it is new.
-Otherwise its line is read back (`SharedPages.replay`) and its files kept.
+Otherwise its line is read back (`site._SiteBuilder._shared_unit`) and its
+files kept.
 A failure to make any of these decisions means "write it again".
 
 Privacy is never decided here: every decision is remade from the current
@@ -235,6 +238,20 @@ def _catalog_ties(builder, key: str) -> tuple[list, list[str]]:
     return faces, sorted(refs)
 
 
+# The card of a record that could not be worked out: never the same as the
+# last build's, so the page that shows it is written again.
+_UNKNOWN = '?'
+
+
+def _unpatched(menu) -> dict | None:
+    """The menu items a quick build cannot write into the pages it kept
+    (all but `site_menu.PATCHABLE`)."""
+    if not isinstance(menu, dict):
+        return menu
+    import site_menu   # noqa: PLC0415 - site_menu needs nothing from here
+    return {k: v for k, v in menu.items() if k not in site_menu.PATCHABLE}
+
+
 class SharedPages:
     """Which photo pages and galleries this build writes again, and the
     fingerprints it keeps for the next one (see the module docstring)."""
@@ -253,6 +270,7 @@ class SharedPages:
         self.written: set[str] = set()
         self._locals: dict[str, str] = {}
         self._ties: dict[str, list[str]] = {}
+        self._shapes: dict[str, str] = {}
         self.global_now: str | None = None
 
     def start(self, catalog: str | None, menu_before) -> None:
@@ -263,17 +281,20 @@ class SharedPages:
             return
         if self.global_now != self.old.get('global'):
             self.every = True
-        elif not b._menu_worked_out or menu_before != b.site_decisions('menu')['after:menu']:
-            # The menu is on every page (3c patches it in place; until then
-            # a changed menu writes every page again).
+        elif not b._menu_worked_out or _unpatched(menu_before) != _unpatched(
+                b.site_decisions('menu')['after:menu']):
+            # The menu is on every page. A quick build writes the items
+            # `site_menu` can patch into the pages it kept; any other item
+            # that came or went writes every photo page and gallery again.
             self.every = True
 
     def card(self, ref: str) -> str:
         if ref not in self.cards:
             try:
-                self.cards[ref] = card(self.b, ref, self.encode)
+                self.cards[ref] = (self.shape(ref[8:]) if ref.startswith('gallery:')
+                                   else card(self.b, ref, self.encode))
             except Exception:  # noqa: BLE001 - a card that cannot be worked out is "changed"
-                self.cards[ref] = '?'
+                self.cards[ref] = _UNKNOWN
         return self.cards[ref]
 
     def photo_local(self, key: str) -> str:
@@ -282,7 +303,7 @@ class SharedPages:
             b = self.b
             faces, ties = _catalog_ties(b, key)
             self._ties[key] = ties
-            galleries = [(gid, gallery_shape(b, gid)) for gid in b._galleries_of.get(key, ())]
+            galleries = [(gid, self.shape(gid)) for gid in b._galleries_of.get(key, ())]
             self._locals[key] = digest((list(b._photo_seen_on.get(key, ())), galleries, faces,
                                         ties, b._group_year(key)))
         return self._locals[key]
@@ -291,11 +312,17 @@ class SharedPages:
         self.photo_local(key)
         return self._ties.get(key, [])
 
+    def shape(self, gid: str) -> str:
+        """A gallery's shape (`gallery_shape`) as a short hash, made once a
+        build: every photo in a gallery of thousands reads it."""
+        if gid not in self._shapes:
+            self._shapes[gid] = digest(gallery_shape(self.b, gid))
+        return self._shapes[gid]
+
     def gallery_local(self, gid: str) -> str:
-        b = self.b
-        shape = gallery_shape(b, gid)
-        keys = shape[4] if shape else []
-        return digest((shape, [self.photo_local(k) for k in keys]))
+        g = self.b._galleries().get(gid)
+        keys = list(g['keys']) if g is not None else []
+        return digest((self.shape(gid), [self.photo_local(k) for k in keys]))
 
     def needed(self, key: str, local: str, members=()) -> bool:
         """Must this photo page or gallery (`key`, 'ph:'/'g:') be written
@@ -309,7 +336,11 @@ class SharedPages:
             return True
         if any(f'ph:{k}' in self.written for k in members):
             return True
-        return any(self.old_cards.get(ref) != self.card(ref) for ref in rec['refs'])
+        for ref in rec['refs']:
+            now = self.card(ref)
+            if now == _UNKNOWN or self.old_cards.get(ref) != now:
+                return True
+        return False
 
     def note(self, key: str, refs) -> None:
         """This page was written or kept: remember the cards of what it shows."""

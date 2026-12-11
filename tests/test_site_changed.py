@@ -44,6 +44,7 @@ from fha import _load_site_module  # noqa: E402
 import _lib  # noqa: E402
 import site_changes  # noqa: E402
 import site_menu  # noqa: E402
+import site_shared  # noqa: E402
 
 site = _load_site_module()
 
@@ -117,10 +118,12 @@ _PHOTO_FACES = {
 }
 
 
-def write_photo_catalog(root: Path, *, extra_keywords: dict | None = None) -> None:
+def write_photo_catalog(root: Path, *, extra_keywords: dict | None = None,
+                        captions: dict | None = None, later: int = 10_000) -> None:
     """example-archive's photo catalog (`_PHOTOS`), fresh, as `fha
     photoindex` writes it after a scan; the file is made anew each time, as
-    a rescan touches it even when nothing in it changed."""
+    a rescan touches it even when nothing in it changed. `captions` sets a
+    file's caption; `later` is how many seconds ahead the file's time is."""
     import sqlite3
     from photoindex import _DDL
     path = root / '.cache' / 'photos.sqlite'
@@ -132,6 +135,7 @@ def write_photo_catalog(root: Path, *, extra_keywords: dict | None = None) -> No
                  ('{"photos_ignore": [], "photos_root": "photos"}',))
     for name, group, primary, role, caption, edtf, sid in _PHOTOS:
         rel = f'photos/{name}'
+        caption = (captions or {}).get(name, caption)
         group = group and f'STEM:photos:{group}' or f'SOURCE:{sid}'
         st = (root / rel).stat()
         conn.execute('INSERT INTO photos(path, mtime, size, caption, edtf, source_id, group_id, '
@@ -152,8 +156,8 @@ def write_photo_catalog(root: Path, *, extra_keywords: dict | None = None) -> No
                          'VALUES (?,?,?,?)', (rel, face, 'Face', area))
     conn.commit()
     conn.close()
-    later = time.time() + 10_000
-    os.utime(path, (later, later))
+    when = time.time() + later
+    os.utime(path, (when, when))
     _lib.write_path_manifest(_lib.photoindex_manifest_path(root), {
         **{_lib.path_to_alias(p, 'photos', {}, root): p.stat().st_mtime
            for p in (root / 'photos').rglob('*') if p.is_file()},
@@ -255,7 +259,8 @@ class _ArchiveCase(unittest.TestCase):
         after an edit (a person's record is part of its freshness)."""
         _quiet(index_mod.update_index, self.root, {}, changed=True)
         if self.photos:
-            write_photo_catalog(self.root, extra_keywords=getattr(self, 'extra_keywords', None))
+            write_photo_catalog(self.root, extra_keywords=getattr(self, 'extra_keywords', None),
+                                captions=getattr(self, 'captions', None))
         result = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
         self.assertEqual(result['status'], 'ok', result['messages'])
         return result
@@ -1467,6 +1472,49 @@ class TestChangedBuildPhotoPages(_ArchiveCase):
         self.built_photo_pages(lambda: self.edit(
             CALEB, 'name: Caleb Comstock Hartley', 'name: Caleb C. Hartley'))
 
+    def test_a_place_in_a_photo_renamed(self) -> None:
+        """Fairview renamed: the photo pop-ups on Caleb's and Chastina's pages
+        name the new place, as a full build does (the test compares)."""
+        _result, photos, _galleries = self.built_photo_pages(lambda: self.edit(
+            'places/places.yaml', '- id: l-7c1a9f4e22\n  name: Fairview\n',
+            '- id: l-7c1a9f4e22\n  name: Fair View\n'))
+        self.assertIn('STEM:photos:caleb-chastina-hartley', photos)
+
+    def test_a_rescan_while_the_build_starts_is_seen_by_the_next(self) -> None:
+        """The photos are scanned again, with a new caption, just after a quick
+        build has planned: the next quick build sees the change, so the
+        caption never stays old with nothing waiting."""
+        caption = {'frances-hartley-winter.jpg': 'Frances in the deep snow'}
+        real = site_changes.plan_changed_build
+
+        def plan_then_rescan(*args, **kwargs):
+            # The build has the catalog open, so the rescan writes into it, as
+            # `fha photoindex` does.
+            import sqlite3
+            found = real(*args, **kwargs)
+            path = self.root / '.cache' / 'photos.sqlite'
+            conn = sqlite3.connect(str(path))
+            conn.execute('UPDATE photos SET caption = ? WHERE path = ?',
+                         ('Frances in the deep snow', 'photos/frances-hartley-winter.jpg'))
+            conn.commit()
+            conn.close()
+            when = time.time() + 20_000
+            os.utime(path, (when, when))
+            return found
+        with unittest.mock.patch.object(site_changes, 'plan_changed_build', plan_then_rescan):
+            self.changed_build()
+        result = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        shown = any(b'Frances in the deep snow' in data
+                    for rel, data in site_files(self.out).items() if rel.startswith('photos/'))
+        self.assertTrue(shown or ('*', 'privacy') in self.pending(), self.pending())
+        self.captions = caption
+        self.full_build()
+        self.assertTrue(any(b'Frances in the deep snow' in data
+                            for rel, data in site_files(self.out).items()
+                            if rel.startswith('photos/')))
+        self.assert_matches_full()
+
     def test_a_marked_photo_waits_with_every_page(self) -> None:
         """A new mark in the catalog is a privacy change for every page: every
         photo page and gallery is written again, and the folder waits for the
@@ -1494,6 +1542,21 @@ class TestChangedBuildPhotoPages(_ArchiveCase):
         self.assertEqual(photo_files_naming_him(), [])
         self.full_build()
         self.assertEqual(photo_files_naming_him(), [])
+
+
+class TestSharedPagesCards(unittest.TestCase):
+    """What a photo page or gallery shows of a record that cannot be worked
+    out counts as changed every time, so the page never stays as it was."""
+
+    def test_a_card_that_cannot_be_worked_out_writes_the_page_again(self) -> None:
+        import types
+        plan = types.SimpleNamespace(
+            resume=False, all_shared=False, outside_changed=set(),
+            shared={'global': 'g', 'cards': {'p-0000000001': '?'}},
+            units={'ph:a': {'local': 'L', 'refs': ['p-0000000001']}})
+        shared = site_shared.SharedPages(object(), plan)
+        with unittest.mock.patch.object(site_shared, 'card', side_effect=RuntimeError):
+            self.assertTrue(shared.needed('ph:a', 'L'))
 
 
 class TestChangedBuildPhotoPagesLinked(TestChangedBuildPhotoPages):
