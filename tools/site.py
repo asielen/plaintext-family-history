@@ -31895,6 +31895,13 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
     messages = list(result['messages'])
     loud = [m for m in messages if str(m).startswith(('WARNING', 'ERROR'))]
     held = [m for m in result.get('notes') or [] if m == site_changes.PRIVACY_WAITING]
+    if ok and captured is not None:
+        # The tools' own warnings written straight to the error output while
+        # it was held back ("index may be stale - run `fha index`") belong in
+        # the summary with their fix, not only in the log. Python's own
+        # library warnings stay in the log.
+        held += [ln.strip() for ln in captured.getvalue().splitlines()
+                 if ln.startswith(('WARNING', 'ERROR'))]
     notes = ([_plain_note(m) for m in messages if m not in loud]
              + [_plain_note(m) for m in result.get('notes') or [] if m not in held])
     if reporter is not None:

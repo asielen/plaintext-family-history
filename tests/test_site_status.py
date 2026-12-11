@@ -704,6 +704,18 @@ class CommandLine(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn('Run `fha index`', err)
 
+    def test_a_stale_index_warning_reaches_the_summary_of_a_finished_build(self):
+        def stale(root, out, *, status=None, **k):
+            print('WARNING: index may be stale - a record file is newer than '
+                  '.cache/index.sqlite (or one was deleted). Run `fha index` to refresh.',
+                  file=sys.stderr)
+            status.stage_started('persons')
+            return {'status': 'ok', 'messages': [], 'out_dir': out, 'pages': 3, 'notes': []}
+        code, err = self.on_a_terminal(stale)
+        self.assertIn('Index may be stale', err)
+        self.assertIn('fha index', err)
+        self.assertNotIn('Nothing needs you', err)
+
     def test_a_waiting_privacy_change_is_never_cut_off_the_summary(self):
         def busy(root, out, *, status=None, **k):
             status.stage_started('persons')
