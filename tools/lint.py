@@ -10042,7 +10042,7 @@ def _sex_from_name_leads(registry: Registry) -> list[tuple[str, str]]:
 
 
 def pending_site_rebuilds(archive_root: Path) -> tuple[list[Finding], list[str]]:
-    """W204: what quick (`fha site --changed`) builds of the shared site left
+    """W204: what quick builds (plain `fha site`) of the shared site left
     for a full build, read from the small pending-rebuild logs
     (`_lib.pending_rebuild_*`), never the site's build record. Only the
     shared (standalone) site: the linked preview is the owner's own.
@@ -10066,23 +10066,24 @@ def pending_site_rebuilds(archive_root: Path) -> tuple[list[Finding], list[str]]
         if header.get(PENDING_REBUILD_DAMAGED):
             findings.append(Finding('W', 'W204', path, (
                 'The list of family-site pages waiting for a full build is damaged, so a '
-                'privacy change may be waiting: run `fha site` now, and before sharing the site.')))
+                'privacy change may be waiting: run `fha site --full` now, and before sharing '
+                'the site.')))
         elif any(reason == PENDING_REBUILD_PRIVACY for _e, reason in entries):
             findings.append(Finding('W', 'W204', path, (
-                f'A privacy change is waiting: run `fha site` before sharing the site in {out}. '
-                f'Quick builds left {what} for a full build, and some pages there may still '
-                'show what the change keeps private.')))
+                f'A privacy change is waiting: run `fha site --full` before sharing the site in '
+                f'{out}. Quick builds left {what} for a full build, and some pages there may '
+                'still show what the change keeps private.')))
         elif everything or n >= PENDING_REBUILD_URGENT_AT:
             findings.append(Finding('W', 'W204', path, (
                 f'The family site in {out} is well out of date ({what} changed since its last '
-                'full build): run `fha site` now.')))
+                'full build): run `fha site --full` now.')))
         elif n >= PENDING_REBUILD_WARN_AT:
             findings.append(Finding('W', 'W204', path, (
                 f'The family site in {out} has {what} changed since its last full build; '
-                'run `fha site` soon to bring every page up to date.')))
+                'run `fha site --full` soon to bring every page up to date.')))
         else:
             notes.append(f'Some pages of the family site in {out} are out of date ({what}); '
-                         'run `fha site` when convenient.')
+                         'run `fha site --full` when convenient, and before sharing it.')
     return findings, notes
 
 

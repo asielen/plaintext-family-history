@@ -2684,7 +2684,9 @@ def _verb_publish(state, kw, dry_run):
 
 
 def _echo_publish(kw):
-    return 'fha site --standalone'
+    # Publish builds every page (`run_site`'s own default), which on the
+    # command line is `--full`: plain `fha site` is the quick build.
+    return 'fha site --full'
 
 
 def _verb_index(state, kw, dry_run):
