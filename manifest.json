@@ -1852,7 +1852,7 @@
     {
       "path": ".fha/tools/site_status.py",
       "category": "operating",
-      "sha256": "f4e3e2d97dde5bf89dff1a8dbeb046802f046f3ede2b0d160e5e7870d51b73eb",
+      "sha256": "dafbd5b52e2b3fde175a08f2d457f004d53a6ee5351debc203e6c44e7cf0e26c",
       "spec_version": "2.76",
       "src": "tools/site_status.py"
     },

@@ -179,6 +179,7 @@ class BuildTimer:
 STATUS_FILE = Path('.cache') / 'site-builds' / 'status.json'
 LOG_FILE = Path('.cache') / 'site-builds' / 'last-build.log'
 STATUS_VERSION = 1
+JOIN_WAIT = 3.0            # seconds finish waits for each helper thread
 WRITE_EVERY = 2.0          # seconds between writes of status.json
 DRAW_EVERY = 1.0           # seconds between redraws of the view
 LINE_EVERY = 60.0          # seconds between progress lines off a terminal
@@ -751,7 +752,10 @@ class StatusReporter:
         self._attention: str | None = None
         self._summary: dict | None = None
         self._ticker = ticker
-        self._thread: threading.Thread | None = None
+        self._thread: threading.Thread | None = None       # writes the status file
+        self._draw_thread: threading.Thread | None = None  # draws the view
+        self._closed = False
+        self._latest: tuple[dict, float] | None = None
         self._stop = threading.Event()
         self._stages: dict = {}
         self._reset_stages()
@@ -862,10 +866,13 @@ class StatusReporter:
                notes: list[str] | None = None, warnings: list[str] | None = None) -> None:
         """The build ended: 'finished', 'stopped' (Ctrl+C) or 'failed'. Writes
         the last status and, on a terminal, replaces the view with the summary."""
+        self._closed = True    # no frame is drawn after this
         self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=3.0)
-            self._thread = None
+        for name in ('_thread', '_draw_thread'):
+            thread = getattr(self, name)
+            if thread is not None:
+                thread.join(timeout=JOIN_WAIT)   # a draw stuck in a frozen console is left behind
+                setattr(self, name, None)
         with self._lock:
             now = self.clock()
             self._close_stage(now)
@@ -908,14 +915,23 @@ class StatusReporter:
     def _start_ticker(self) -> None:
         if self._ticker and self._thread is None:
             self._stop.clear()
-            self._thread = threading.Thread(target=self._run, name='fha-site-status',
-                                            daemon=True)
+            self._thread = threading.Thread(target=self._run, args=(False,),
+                                            name='fha-site-status', daemon=True)
             self._thread.start()
+            if self.view != 'none':
+                # Drawing waits on a console that may be frozen, so it gets
+                # its own thread: the one that writes the file never waits on it.
+                self._draw_thread = threading.Thread(target=self._run, args=(True,),
+                                                     name='fha-site-draw', daemon=True)
+                self._draw_thread.start()
 
-    def _run(self) -> None:
+    def _run(self, drawing: bool) -> None:
         while not self._stop.wait(DRAW_EVERY):
             try:
-                self.flush()
+                if drawing:
+                    self._draw_once()
+                else:
+                    self.flush(draw=False)
             except Exception:  # noqa: BLE001 - a failure to draw never stops a build
                 pass
 
@@ -938,9 +954,19 @@ class StatusReporter:
                 self._last_write = now
                 self._write(status)
             running = self.state == 'running'
-        if not (draw and running) or not self._draw_lock.acquire(blocking=False):
+            self._latest = (status, now)
+        if draw and running:
+            self._draw_once()
+
+    def _draw_once(self) -> None:
+        """Draw the latest snapshot, unless a draw is already stuck or the
+        build has ended."""
+        if self._latest is None or not self._draw_lock.acquire(blocking=False):
             return
         try:
+            status, now = self._latest
+            if self._closed or status['state'] != 'running':
+                return
             if self._drawer is not None:
                 pct = status.get('percent')
                 self._drawer.draw(

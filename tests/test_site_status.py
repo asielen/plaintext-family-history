@@ -411,38 +411,52 @@ class Reporter(unittest.TestCase):
 
 class FrozenConsole(unittest.TestCase):
     """A console frozen by a mouse selection must not freeze the build or
-    stop its status file."""
+    stop its status file. Nothing here calls `flush` by hand: the real
+    ticker and draw threads run."""
 
-    def test_a_blocked_draw_slows_nothing_and_the_file_keeps_moving(self):
-        gate = threading.Event()
-
+    def frozen(self, gate):
         class Frozen(io.StringIO):
             encoding = 'utf-8'
 
             def write(self, text):
                 gate.wait(3)
                 return len(text)
+        return Frozen()
 
-        with tempfile.TemporaryDirectory() as tmp:
-            now = [1000.0]
-            rep = ss.StatusReporter(Path(tmp), mode='standalone', view='screen', stream=Frozen(),
-                                    ticker=False, clock=lambda: now[0])
+    def test_a_blocked_draw_slows_nothing_and_the_file_keeps_moving(self):
+        gate = threading.Event()
+        with tempfile.TemporaryDirectory() as tmp,                 mock.patch.object(ss, 'DRAW_EVERY', 0.05), mock.patch.object(ss, 'WRITE_EVERY', 0.05):
+            root = Path(tmp)
+            rep = ss.StatusReporter(root, mode='standalone', view='screen',
+                                    stream=self.frozen(gate), ticker=True)
             rep.stage_started('persons')
-            drawing = threading.Thread(target=rep.flush)
-            drawing.start()                    # stuck in the console's write
-            time.sleep(0.2)
+            time.sleep(0.3)                        # the draw thread is now stuck in write
+            first = ss.read_status(root)['updated']
             began = time.perf_counter()
             for _ in range(100):
                 rep.unit_started('x')
                 rep.unit_done()
             took = time.perf_counter() - began
-            now[0] += 5
-            rep.flush(force=True)              # another draw is stuck: skip it, still write
-            moved = ss.read_status(Path(tmp))['updated']
+            time.sleep(0.4)
+            later = ss.read_status(root)['updated']
             gate.set()
-            drawing.join()
+            rep.finish('finished', pages=1)
         self.assertLess(took, 0.5)
-        self.assertEqual(moved, 1005.0)
+        self.assertGreater(later, first + 0.2)
+
+    def test_finish_ends_even_if_the_draw_is_stuck(self):
+        gate = threading.Event()
+        with tempfile.TemporaryDirectory() as tmp,                 mock.patch.object(ss, 'DRAW_EVERY', 0.05), mock.patch.object(ss, 'JOIN_WAIT', 0.2):
+            root = Path(tmp)
+            rep = ss.StatusReporter(root, mode='standalone', view='screen',
+                                    stream=self.frozen(gate), ticker=True)
+            rep.stage_started('persons')
+            time.sleep(0.3)
+            began = time.perf_counter()
+            threading.Timer(0.5, gate.set).start()   # the selection is let go
+            rep.finish('finished', pages=1)
+            self.assertLess(time.perf_counter() - began, 3.0)
+            self.assertEqual(ss.read_status(root)['state'], 'finished')
 
 
 class Stale(unittest.TestCase):
