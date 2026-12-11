@@ -122,6 +122,7 @@ from _lib import (
     normalize_id, pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path,
     pending_rebuild_read, record_freshness_snapshot, record_manifest_is_stale,
 )
+import site_css
 import site_journal
 
 MANIFEST_VERSION = 3
@@ -215,17 +216,23 @@ def forget_build(archive_root: Path, out_dir: Path) -> None:
 def site_tools_fingerprint() -> str:
     """A hash of every file of the running tools (the page templates, the
     tree library and the design system included). A build record from other
-    tools forces a full build."""
+    tools forces a full build. The owner's own style sheets, `custom.css` and
+    the `css/` folder of the design package, are left out: changing a colour
+    must not cost a full build, and every build copies them afresh
+    (`site_css`)."""
     here = Path(__file__).resolve().parent
     digest = hashlib.sha256()
-    for folder in (here, here.parent / 'design'):
+    for folder in (here, site_css.DESIGN_DIR):
         if not folder.is_dir():
             continue
         for dirpath, dirs, files in os.walk(folder):
             dirs[:] = sorted(d for d in dirs if d != '__pycache__')
             for name in sorted(files):
                 path = Path(dirpath) / name
-                digest.update(os.path.relpath(path, folder).replace('\\', '/').encode('utf-8'))
+                rel = os.path.relpath(path, folder).replace('\\', '/')
+                if folder != here and not site_css.in_fingerprint(rel):
+                    continue
+                digest.update(rel.encode('utf-8'))
                 try:
                     digest.update(path.read_bytes())
                 except OSError:

@@ -133,6 +133,7 @@ from _lib import (  # noqa: E402 - a look at the lock file, never taking it
 configure_utf8_stdout()
 
 # The engines serve drives in-process. Front-door imports (see module docstring).
+import site_css  # noqa: E402 - the owner's extra style sheets, linked on its pages too
 import capture  # noqa: E402
 import claim  # noqa: E402
 import confirm  # noqa: E402
@@ -1414,6 +1415,7 @@ def _workbench_context(state: ServeState, *, review_count: int | None = None,
         'site_title': state.site_title,
         'footer_note': '',
         'root_prefix': '.',
+        'extra_css': site_css.css_names(),
     }
 
 

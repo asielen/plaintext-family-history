@@ -25,6 +25,15 @@
     {%- endif -%}
 {%- endmacro -%}
 
+{#- The owner's extra style sheets (`.fha/design/css/`), one link each, in
+    file-name order, after custom.css (`site_css.py`). Each link starts on its
+    own line; with none the macro writes nothing. #}
+{%- macro css_links(root_prefix, names) -%}
+{%- for name in names %}
+<link rel="stylesheet" href="{{ root_prefix }}/assets/css/{{ name|urlencode }}">
+{%- endfor -%}
+{%- endmacro -%}
+
 {%- macro footer_links(root_prefix, has_whats_new, questions_page_built, has_records_differ) -%}
 {%- if has_whats_new %} <span class="footer-item"><a href="{{ root_prefix }}/whats-new.html">What's new</a></span>{% endif %}
     {%- if questions_page_built %} <span class="footer-item"><a href="{{ root_prefix }}/questions.html">Questions</a></span>{% endif %}
