@@ -239,7 +239,8 @@ fha person aka <p-id> --add NAME [--private] | --remove NAME | --list   other na
 fha person restrict <p-id> [--off]                 keep a person out of the shared site (a privacy
                             change: only on the owner's explicit yes; then `fha site --full`)
 fha person edit|note <p-id> --section … --text …  bounded prose write to Biography/Stories/
-                            Research Notes (edit replaces/appends; note is append-only)
+                            Research Notes/Open Questions (edit replaces/appends; note is
+                            append-only; --first puts the text directly under the heading)
 fha person edit-note <p-id> --section … --old-text … --text …   rewrite ONE existing
                             Stories/Research Notes entry (named by its exact text)
 fha source new --type proof-argument --title "…"   start a written proof argument (sources/proofs/), the one source made without a file

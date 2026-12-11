@@ -10400,6 +10400,85 @@ def append_paragraph_to_section(
     return _reopen_crlf_last_line(new_lines, closed), False, old_content
 
 
+def prepend_paragraph_to_section(
+    lines: list[str], body_start: int, heading_text: str, paragraph: str, cr: str,
+    *, is_placeholder=None,
+) -> tuple[list[str], bool, str]:
+    """`append_paragraph_to_section`'s mirror: put `paragraph` FIRST under
+    `## {heading_text}`, ahead of what is already there. For text that must
+    sit directly under the heading (a drafted block's AI marker reaches back
+    to the heading, so it must not sit below the owner's own lines or it would
+    withhold them). Returns `(new_lines, created, old_content)` as the append
+    does.
+
+    What was there is kept byte for byte: the new lines go in front of it, with
+    one blank line between unless the existing content already starts with
+    one, or both sides are list lines (`- ...`, `* ...`), which join into one
+    list. A section holding only the scaffold's placeholder is replaced, as
+    the append does. A missing heading is created at EOF."""
+    lines, closed = _close_crlf_last_line(lines, cr)
+    located = section_bounds(lines, body_start, heading_text)
+    body_text = paragraph.strip('\n')
+    if located is None:
+        return (_reopen_crlf_last_line(
+            create_section_at_eof(lines, heading_text, body_text, cr), closed), True, '')
+    _, content_start, content_end = located
+    old_content_lines = lines[content_start:content_end]
+    old_content = '\n'.join(old_content_lines)
+    trimmed = list(old_content_lines)
+    while trimmed and trimmed[-1].strip() == '':
+        trimmed.pop()
+    is_empty = not trimmed or (len(trimmed) == 1
+                               and trimmed[0].strip() in ('*(none yet)*', '(none yet)'))
+    if not is_empty and is_placeholder is not None:
+        is_empty = is_placeholder(heading_text, old_content)
+    new_lines = list(lines[:content_start])
+    new_lines.extend(f'{ln}{cr}' for ln in body_text.split('\n'))
+    if is_empty:
+        if content_end < len(lines):
+            new_lines.append(cr)
+        elif lines_end_with_newline(lines):
+            new_lines.append('')
+        new_lines.extend(lines[content_end:])
+        return _reopen_crlf_last_line(new_lines, closed), False, old_content
+    first_old = lines[content_start].strip()
+    last_new = body_text.split('\n')[-1].strip()
+    both_list = re.match(r'^[-*] ', last_new) and re.match(r'^[-*] ', first_old)
+    if first_old != '' and not both_list:
+        new_lines.append(cr)
+    new_lines.extend(lines[content_start:])
+    return _reopen_crlf_last_line(new_lines, closed), False, old_content
+
+
+def ensure_section_in_order(
+    lines: list[str], body_start: int, heading_text: str, cr: str,
+    *, before: tuple[str, ...] = ('Friends & Family',), after: str = 'Research Notes',
+) -> tuple[list[str], bool]:
+    """Make sure `## {heading_text}` exists, in the place SPEC §16 gives it,
+    so a section the template never scaffolds (Open Questions) is not made at
+    the end of the file where lint would flag it. A missing heading is
+    inserted, empty, in front of the first of `before` that exists, else in
+    front of whatever heading follows `after`; with neither, the lines come
+    back unchanged and the section writer makes it at EOF. Returns
+    `(lines, inserted)`."""
+    if section_bounds(lines, body_start, heading_text) is not None:
+        return lines, False
+    at = None
+    for name in before:
+        located = section_bounds(lines, body_start, name)
+        if located is not None:
+            at = located[0]
+            break
+    if at is None:
+        located = section_bounds(lines, body_start, after)
+        if located is not None and located[2] < len(lines):
+            at = located[2]
+    if at is None:
+        return lines, False
+    new_lines = list(lines[:at]) + [f'## {heading_text}{cr}', cr] + list(lines[at:])
+    return new_lines, True
+
+
 def split_log_entries(text: str) -> list[str]:
     """Split an append-log section's text into its entries (paragraph runs).
 

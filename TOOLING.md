@@ -599,9 +599,9 @@ fha person new --from-file PEOPLE.tsv [--force] [--dry-run]
 fha person rename <p-id> "New Name" [--keep-variant] [--surname TEXT] [--dry-run] [--root PATH]
 fha person relate <p-id> (--parent|--child|--sibling|--spouse) <p-id2> [--subtype WORD] [--reciprocal] [--working-answer H-ID] [--dry-run]
 fha person estimate <p-id> [--birth DATE|-] [--death DATE|-] [--birth-place PLACE|-] [--death-place PLACE|-] [--dry-run]
-fha person edit <p-id> --section biography|stories|research (--text TEXT|--file PATH) [--append] [--dry-run]
-fha person note <p-id> --section stories|research --text TEXT [--dry-run]
-fha person edit-note <p-id> --section stories|research --old-text TEXT --text TEXT [--dry-run]
+fha person edit <p-id> --section biography|stories|research|questions (--text TEXT|--file PATH) [--append | --first] [--dry-run]
+fha person note <p-id> --section stories|research|questions --text TEXT [--first] [--dry-run]
+fha person edit-note <p-id> --section stories|research|questions --old-text TEXT --text TEXT [--dry-run]
 fha person promote <p-id> [--into FOLDER] [--dry-run] [--root PATH]
 ```
 
@@ -661,9 +661,10 @@ Steps 1-3 and 6 roll back on failure and on Ctrl+C (which then goes on up, after
 
 ### Prose verbs: `edit`, `note`, `edit-note`
 
-Bounded edits of `## Biography`, `## Stories`, `## Research Notes`; everything else stays byte-for-byte.
-- **`edit`** replaces (or `--append`s) from `--text`/`--file`; warns (exit raised) when a replacement drops a balanced private fence.
-- **`note`** (Stories/Research Notes) always appends a paragraph; refuses when the section's fence is unbalanced.
+Bounded edits of `## Biography`, `## Stories`, `## Research Notes`, `## Open Questions`; everything else stays byte-for-byte.
+- **`edit`** replaces (or `--append`s, or `--first` puts at the top) from `--text`/`--file`; warns (exit raised) when a replacement drops a balanced private fence. `--append` and `--first` together are refused.
+- **`note`** (Stories/Research Notes/Open Questions) always adds a paragraph, at the end or, with `--first`, directly under the heading; refuses when the section's fence is unbalanced.
+- **`questions` and `--first`.** `--section questions` is the profile's own `## Open Questions` list (SPEC §16b): plain lines a relative can read, which the site shows at the foot of the page. The section is never scaffolded, so a first write makes its heading where SPEC §9 orders it: in front of `## Friends & Family`, else in front of whatever heading follows `## Research Notes`, else at the end (lint W109 flags it anywhere else). `--first` (on `edit` and `note`, for any section) puts the new text directly under the heading and leaves what the owner wrote there below it byte for byte, one blank line between unless both sides are list lines (`- ...`), which join into one list. A section holding only the scaffold's placeholder is replaced, as `note` does. This is how `write-biography` writes a drafted block: its `AI-DRAFT` marker reaches back to the heading, so the block has to sit above his lines, never below. Without `--first` the text lands behind his lines, inside the draft's reach.
 - **`edit-note`** rewrites ONE paragraph (what one `note` wrote): the workbench per-entry edit button. Named by its exact text `--old-text`, never position. It must be the whole paragraph: exact match, else exactly one match after collapsing whitespace. Misses refuse (exit 3) with `data['reason']`: `entry-partial` (part of one; quotes its opening words, or counts matches), `entry-spans` (several paragraphs; checked first), `entry-not-found`, `entry-ambiguous` (duplicate text; edit the file), `no-section`. Empty `--text` refused. `fha serve` re-words all but `entry-ambiguous` as "reload the page".
 
 ### The private fence (`<!-- private -->` … `<!-- /private -->`)
@@ -2420,7 +2421,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 |---|---|
 | `fha person relate <p-id> (--parent\|--child\|--sibling\|--spouse) <p-id2>` (T C) | Jot an unsourced family-tie belief (§3c): always `status: hypothesis`, no `--status` flag. `--subtype`, `--reciprocal` mirrors the entry onto `p-id2`, `--working-answer h-…` links the question entry it rests on. `--dry-run`. |
 | `fha person estimate <p-id> [--birth DATE\|-] [--death DATE\|-]` (T C) | Provisional, unsourced birth/death estimate (§3c), superseded once a sourced vital claim exists. `--dry-run`. |
-| `fha person edit <p-id> --section …` / `fha person note <p-id> --section …` (T C) | Bounded prose write-backs to a curated profile's Biography/Stories/Research Notes (§3c): `edit` replaces or (`--append`) appends via `--text`/`--file`; `note` is always append-only. `--dry-run`. |
+| `fha person edit <p-id> --section …` / `fha person note <p-id> --section …` (T C) | Bounded prose write-backs to a curated profile's Biography/Stories/Research Notes/Open Questions (§3c): `edit` replaces or (`--append`, `--first`) adds via `--text`/`--file`; `note` only adds, at the end or (`--first`) at the top. `--dry-run`. |
 | `fha person edit-note <p-id> --section … --old-text … --text …` (T C) | Rewrite ONE existing Stories/Research Notes entry, named by its exact current text (§3c): the workbench's per-entry edit button; every other entry untouched. `--dry-run`. |
 | `fha person promote <p-id> [--into FOLDER]` (T C) | Graduate a direct-line stub to a curated record (§3c, the §5 carve-out): tier flip + move out of `stubs/` into the derived couple folder + backfill any missing §16 body section (never a research file, which exists only once something is written in it), via the shared engine behind `fha views brackets --fix-promote`. Direct-line-only; explicitly human-invoked, never automatic. `--dry-run`. |
 | `fha source new --type proof-argument --title TEXT` (T C) | Start a written proof argument as a source record under `sources/proofs/` (§3d), the one source made without a file: the question, evidence, reasoning and conclusion headings come empty. Any other `--type` is refused with a pointer to `fha process`. `--people`, `--date`, `--dry-run`. |

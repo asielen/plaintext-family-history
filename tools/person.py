@@ -16,9 +16,9 @@ person.py - fha person: deterministic person-field write-backs (TOOLING §3c).
   fha person relate <p-id> (--parent|--child|--sibling|--spouse) <p-id2>
                      [--subtype WORD] [--reciprocal] [--dry-run]
   fha person estimate <p-id> [--birth DATE|-] [--death DATE|-] [--dry-run]
-  fha person edit <p-id> --section biography|stories|research
-                   (--text TEXT | --file PATH) [--append] [--dry-run]
-  fha person note <p-id> --section stories|research --text TEXT [--dry-run]
+  fha person edit <p-id> --section biography|stories|research|questions
+                   (--text TEXT | --file PATH) [--append | --first] [--dry-run]
+  fha person note <p-id> --section stories|research|questions --text TEXT [--first] [--dry-run]
 
 The `living:` flag is the switch every privacy decision hangs on: `fha site`,
 `fha gedcom`, and `fha packet` all redact (or refuse) around it, and `unknown`
@@ -300,6 +300,8 @@ from _lib import (
     PromotionError,
     Result,
     append_paragraph_to_section,
+    ensure_section_in_order,
+    prepend_paragraph_to_section,
     build_ahnentafel_map,
     claim_is_own_vital,
     person_section_is_unfilled,
@@ -4243,6 +4245,7 @@ SECTION_HEADINGS = {
     'biography': 'Biography',
     'stories': 'Stories',
     'research': 'Research Notes',
+    'questions': 'Open Questions',
 }
 
 # The redaction fence a human wraps around text meant to stay out of shared
@@ -4288,6 +4291,27 @@ def _replace_section(
     return replace_section_content(lines, body_start, heading_text, new_text, cr)
 
 
+def _prepare_questions(
+    lines: list[str], body_start: int, section: str, cr: str,
+) -> tuple[list[str], bool]:
+    """Open Questions is never scaffolded (SPEC §16b) and sits between Research
+    Notes and Friends & Family (§9, lint W109 otherwise), so a first write makes
+    its heading there rather than at the end of the file."""
+    if section != 'questions':
+        return lines, False
+    return ensure_section_in_order(lines, body_start, SECTION_HEADINGS[section], cr)
+
+
+def _prepend_to_section(
+    lines: list[str], body_start: int, heading_text: str, new_text: str, cr: str,
+) -> tuple[list[str], bool, str]:
+    """Thin wrapper over `_lib.prepend_paragraph_to_section`: `new_text` goes
+    FIRST under the heading, the owner's own lines below it untouched."""
+    return prepend_paragraph_to_section(
+        lines, body_start, heading_text, new_text, cr,
+        is_placeholder=person_section_is_unfilled)
+
+
 def _append_to_section(
     lines: list[str], body_start: int, heading_text: str, new_text: str, cr: str,
 ) -> tuple[list[str], bool, str]:
@@ -4309,8 +4333,9 @@ def _append_to_section(
 def run_edit(
     archive_root: Path, person_id: str, section: str, text: str | None = None,
     file_path: str | None = None, append: bool = False, dry_run: bool = False,
+    first: bool = False,
 ) -> Result:
-    """Replace (default) or append to one curated-profile prose section;
+    """Replace (default), append to, or (`first`) add at the top of one curated-profile prose section;
     return a Result.
 
     Exactly one of `text`/`file_path` must be given (no stdin mode - see the
@@ -4340,6 +4365,11 @@ def run_edit(
             result, 'refused',
             'give exactly one of --text or --file - the prose to write, or a '
             'file that already holds it. Neither (or both) was given.')
+    if first and append:
+        return _refuse_result(
+            result, 'refused',
+            '--first puts the text at the top and --append puts it at the end: '
+            'choose one. Nothing was changed.')
 
     if file_path is not None:
         try:
@@ -4377,24 +4407,29 @@ def run_edit(
     cr = '\r' if lines[0].endswith('\r') else ''
     heading_text = SECTION_HEADINGS[section]
 
-    if append:
+    lines, made_in_order = _prepare_questions(lines, fence_end + 1, section, cr)
+    if first:
+        new_lines, created, old_content = _prepend_to_section(
+            lines, fence_end + 1, heading_text, new_text, cr)
+    elif append:
         new_lines, created, old_content = _append_to_section(
             lines, fence_end + 1, heading_text, new_text, cr)
     else:
         new_lines, created, old_content = _replace_section(
             lines, fence_end + 1, heading_text, new_text, cr)
+    created = created or made_in_order
     new_full_text = '\n'.join(new_lines)
     # A link in the text is written in the archive's link form (SPEC §18).
     new_full_text = convert_written_links(old_text, new_full_text, link_writer(archive_root))
 
     warn_private_dropped = False
-    if not append:
+    if not append and not first:
         had_private = _PRIVATE_OPEN in old_content and _PRIVATE_CLOSE in old_content
         keeps_private = _PRIVATE_OPEN in new_text and _PRIVATE_CLOSE in new_text
         warn_private_dropped = had_private and not keeps_private
 
     warn_stub = str(before_meta.get('tier') or '').strip().lower() == 'stub'
-    verb = 'append to' if append else 'replace'
+    verb = 'add at the top of' if first else ('append to' if append else 'replace')
 
     # A dropped '[' or ']' turns a `[[S-id|caption]]` wikilink or `![[S-id]]`
     # photo embed into text the renderer can no longer recognize at all -
@@ -4455,7 +4490,7 @@ def run_edit(
         result.add('info',
                    f'Created ## {heading_text} in {label} and wrote the text.', path=path)
     else:
-        verb_done = 'Appended to' if append else 'Replaced'
+        verb_done = 'Added at the top of' if first else ('Appended to' if append else 'Replaced')
         result.add('info', f'{verb_done} ## {heading_text} in {label}.', path=path)
     if warn_private_dropped:
         result.add('warning',
@@ -4479,6 +4514,7 @@ def run_edit(
 
 def run_note(
     archive_root: Path, person_id: str, section: str, text: str, dry_run: bool = False,
+    first: bool = False,
 ) -> Result:
     """Append TEXT as a new paragraph at the end of a Stories/Research Notes
     section, creating the section if missing; return a Result.
@@ -4494,10 +4530,10 @@ def run_note(
     """
     result = Result(data={'status': None, 'person_id': None, 'path': None, 'section': section})
 
-    if section not in ('stories', 'research'):
+    if section not in ('stories', 'research', 'questions'):
         return _refuse_result(
             result, 'refused',
-            f'{section!r} is not a section note can add to. Use stories or research.')
+            f'{section!r} is not a section note can add to. Use stories, research or questions.')
     if not str(text or '').strip():
         return _refuse_result(
             result, 'refused',
@@ -4523,8 +4559,10 @@ def run_note(
     cr = '\r' if lines[0].endswith('\r') else ''
     heading_text = SECTION_HEADINGS[section]
 
-    new_lines, created, old_content = _append_to_section(
-        lines, fence_end + 1, heading_text, text, cr)
+    lines, made_in_order = _prepare_questions(lines, fence_end + 1, section, cr)
+    add_to = _prepend_to_section if first else _append_to_section
+    new_lines, created, old_content = add_to(lines, fence_end + 1, heading_text, text, cr)
+    created = created or made_in_order
 
     opens = old_content.count(_PRIVATE_OPEN)
     closes = old_content.count(_PRIVATE_CLOSE)
@@ -4549,8 +4587,8 @@ def run_note(
                        'and add the note.')
         else:
             result.add('info',
-                       f'[dry-run] Would append a paragraph to ## {heading_text} '
-                       f'in {path.name}.')
+                       f'[dry-run] Would {"add a paragraph at the top of" if first else "append a paragraph to"} '
+                       f'## {heading_text} in {path.name}.')
         for dline in difflib.unified_diff(
             old_text.splitlines(), new_full_text.splitlines(),
             fromfile=f'{path} (before)', tofile=f'{path} (after)', lineterm='',
@@ -4573,7 +4611,7 @@ def run_note(
         result.add('info',
                    f'Created ## {heading_text} in {label} and added the note.', path=path)
     else:
-        result.add('info', f'Added a note to ## {heading_text} in {label}.', path=path)
+        result.add('info', f'Added a note {"at the top of" if first else "to"} ## {heading_text} in {label}.', path=path)
     return result
 
 
@@ -4600,10 +4638,10 @@ def run_edit_note(
     """
     result = Result(data={'status': None, 'person_id': None, 'path': None, 'section': section})
 
-    if section not in ('stories', 'research'):
+    if section not in ('stories', 'research', 'questions'):
         return _refuse_result(
             result, 'refused',
-            f'{section!r} is not a section edit-note can change. Use stories or research.')
+            f'{section!r} is not a section edit-note can change. Use stories, research or questions.')
     if not str(old_text or '').strip():
         return _refuse_result(
             result, 'refused',
@@ -4874,7 +4912,7 @@ def _cmd_edit(args: argparse.Namespace) -> int:
     return _emit_write('fha person edit', args, archive_root, run_edit(
         archive_root, person_id=args.person_id, section=args.section,
         text=args.text, file_path=args.file, append=bool(args.append),
-        dry_run=bool(getattr(args, 'dry_run', False))))
+        dry_run=bool(getattr(args, 'dry_run', False)), first=bool(getattr(args, 'first', False))))
 
 
 def _cmd_note(args: argparse.Namespace) -> int:
@@ -4883,7 +4921,8 @@ def _cmd_note(args: argparse.Namespace) -> int:
         return EXIT_FAILURE
     return _emit_write('fha person note', args, archive_root, run_note(
         archive_root, person_id=args.person_id, section=args.section,
-        text=args.text, dry_run=bool(getattr(args, 'dry_run', False))))
+        text=args.text, dry_run=bool(getattr(args, 'dry_run', False)),
+        first=bool(getattr(args, 'first', False))))
 
 
 def _cmd_edit_note(args: argparse.Namespace) -> int:
@@ -4918,9 +4957,9 @@ Update a person's record directly, one field or section at a time.
   fha person restrict <p-id> [--off]
   fha person relate <p-id> --parent|--child|--sibling|--spouse <p-id2>
   fha person estimate <p-id> --birth DATE --death DATE
-  fha person edit <p-id> --section biography|stories|research --text TEXT
-  fha person note <p-id> --section stories|research --text TEXT
-  fha person edit-note <p-id> --section stories|research --old-text TEXT --text TEXT
+  fha person edit <p-id> --section biography|stories|research|questions --text TEXT [--first]
+  fha person note <p-id> --section stories|research|questions --text TEXT [--first]
+  fha person edit-note <p-id> --section stories|research|questions --old-text TEXT --text TEXT
 
 new mints a brand-new person and writes their stub record. promote graduates
 a direct-line stub to curated (tier flip, couple-folder filing, research
@@ -5412,13 +5451,16 @@ def _add_edit_arguments(sub: argparse._SubParsersAction) -> None:
     ed.add_argument('person_id', metavar='p-id',
                     help='The person whose profile gets edited.')
     ed.add_argument('--section', required=True,
-                    choices=('biography', 'stories', 'research'),
-                    help='Which section to edit.')
+                    choices=('biography', 'stories', 'research', 'questions'),
+                    help='Which section to edit (questions is the Open Questions list).')
     group = ed.add_mutually_exclusive_group(required=True)
     group.add_argument('--text', metavar='TEXT', help='The prose to write.')
     group.add_argument('--file', metavar='PATH', help='A file already holding the prose.')
     ed.add_argument('--append', action='store_true',
                     help='Add as a new paragraph at the end instead of replacing.')
+    ed.add_argument('--first', action='store_true',
+                    help='Add at the top, directly under the heading, instead of replacing; '
+                         'what is there stays below it untouched.')
     ed.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
                     help='Archive root (auto-detected if omitted).')
     ed.add_argument('--dry-run', action='store_true', dest='dry_run',
@@ -5449,9 +5491,12 @@ def _add_note_arguments(sub: argparse._SubParsersAction) -> None:
     )
     nt.add_argument('person_id', metavar='p-id',
                     help='The person whose profile gets the note.')
-    nt.add_argument('--section', required=True, choices=('stories', 'research'),
+    nt.add_argument('--section', required=True, choices=('stories', 'research', 'questions'),
                     help='Which section to append to.')
     nt.add_argument('--text', metavar='TEXT', required=True, help='The note to add.')
+    nt.add_argument('--first', action='store_true',
+                    help='Put the note at the top of the section, directly under the '
+                         'heading, instead of at the end.')
     nt.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
                     help='Archive root (auto-detected if omitted).')
     nt.add_argument('--dry-run', action='store_true', dest='dry_run',
@@ -5482,7 +5527,7 @@ def _add_edit_note_arguments(sub: argparse._SubParsersAction) -> None:
     )
     en.add_argument('person_id', metavar='p-id',
                     help='The person whose entry is being corrected.')
-    en.add_argument('--section', required=True, choices=('stories', 'research'),
+    en.add_argument('--section', required=True, choices=('stories', 'research', 'questions'),
                     help='Which section the entry lives in.')
     en.add_argument('--old-text', metavar='TEXT', required=True, dest='old_text',
                     help="The entry's current text: the whole paragraph, exactly as it stands.")

@@ -1684,9 +1684,9 @@ Update a person's record directly, one field or section at a time.
   fha person restrict <p-id> [--off]
   fha person relate <p-id> --parent|--child|--sibling|--spouse <p-id2>
   fha person estimate <p-id> --birth DATE --death DATE
-  fha person edit <p-id> --section biography|stories|research --text TEXT
-  fha person note <p-id> --section stories|research --text TEXT
-  fha person edit-note <p-id> --section stories|research --old-text TEXT --text TEXT
+  fha person edit <p-id> --section biography|stories|research|questions --text TEXT [--first]
+  fha person note <p-id> --section stories|research|questions --text TEXT [--first]
+  fha person edit-note <p-id> --section stories|research|questions --old-text TEXT --text TEXT
 
 new mints a brand-new person and writes their stub record. promote graduates
 a direct-line stub to curated (tier flip, couple-folder filing, research
@@ -2046,10 +2046,11 @@ every other section are left byte-for-byte alone.
 | Argument | What it does |
 |---|---|
 | `p-id` | The person whose profile gets edited. |
-| `--section` `{biography,stories,research}` | Which section to edit. |
+| `--section` `{biography,stories,research,questions}` | Which section to edit (questions is the Open Questions list). |
 | `--text` `TEXT` | The prose to write. |
 | `--file` `PATH` | A file already holding the prose. |
 | `--append` | Add as a new paragraph at the end instead of replacing. |
+| `--first` | Add at the top, directly under the heading, instead of replacing; what is there stays below it untouched. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
 
@@ -2073,8 +2074,9 @@ side of it the new text belongs on.
 | Argument | What it does |
 |---|---|
 | `p-id` | The person whose profile gets the note. |
-| `--section` `{stories,research}` | Which section to append to. |
+| `--section` `{stories,research,questions}` | Which section to append to. |
 | `--text` `TEXT` | The note to add. |
+| `--first` | Put the note at the top of the section, directly under the heading, instead of at the end. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
 
@@ -2098,7 +2100,7 @@ entry stays a hand edit to the record file.
 | Argument | What it does |
 |---|---|
 | `p-id` | The person whose entry is being corrected. |
-| `--section` `{stories,research}` | Which section the entry lives in. |
+| `--section` `{stories,research,questions}` | Which section the entry lives in. |
 | `--old-text` `TEXT` | The entry's current text: the whole paragraph, exactly as it stands. |
 | `--text` `TEXT` | The corrected entry text. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |

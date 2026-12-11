@@ -747,6 +747,130 @@ class StorySetTests(_StoryBase):
         self.assertTrue(self.text().endswith('Via fha.\n'))
 
 
+# ── person edit / note --section questions, --first ──────────────────────────
+
+FULL_BODY = (
+    '\n'
+    '# Thomas Hartley\n'
+    '\n'
+    '## Sources\n'
+    '(generated)\n'
+    '\n'
+    '## Biography\n'
+    'Born in Fairview.\n'
+    '\n'
+    '## Stories\n'
+    'None yet.\n'
+    '\n'
+    '## Research Notes\n'
+    'Check the 1880 census.\n'
+    '\n'
+    '## Friends & Family\n'
+    'The Coles next door.\n')
+
+
+class PersonQuestionsTests(_PersonBase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.write_body(FULL_BODY)
+
+    def write_body(self, body: str, nl: str = '\n') -> None:
+        head = _person(THOMAS, 'Thomas Hartley').split('---\n', 2)
+        text = '---\n' + head[1] + '---\n' + body
+        self.path.write_bytes(text.replace('\n', nl).encode('utf-8'))
+
+    def test_edit_creates_open_questions_between_research_notes_and_friends(self) -> None:
+        before = self.text()
+        result = person.run_edit(self.root, THOMAS, 'questions', text='- When did he die?')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        after = self.text()
+        self.assertEqual(after, before.replace(
+            '## Friends & Family\n', '## Open Questions\n- When did he die?\n\n## Friends & Family\n'))
+
+    def test_edit_replaces_an_existing_section(self) -> None:
+        person.run_edit(self.root, THOMAS, 'questions', text='- First?')
+        before = self.text()
+        person.run_edit(self.root, THOMAS, 'questions', text='- Second?')
+        self.assertEqual(self.text(), before.replace('- First?', '- Second?'))
+
+    def test_first_puts_the_new_lines_under_the_heading_above_his_own(self) -> None:
+        person.run_edit(self.root, THOMAS, 'questions', text='- His own question?')
+        before = self.text()
+        result = person.run_edit(self.root, THOMAS, 'questions', text='- New one?', first=True)
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertEqual(self.text(), before.replace(
+            '## Open Questions\n- His own question?', '## Open Questions\n- New one?\n- His own question?'))
+
+    def test_first_with_a_draft_marker_keeps_his_lines_below_it(self) -> None:
+        person.run_edit(self.root, THOMAS, 'questions', text='- His own question?')
+        marker = '<!-- AI-DRAFT 2026-12-11 model - notes for the person page -->'
+        person.run_note(self.root, THOMAS, 'questions', f'- Drafted?\n{marker}', first=True)
+        text = self.text()
+        self.assertIn(f'## Open Questions\n- Drafted?\n{marker}\n\n- His own question?\n', text)
+        cleaned, problem = __import__('_lib').strip_unaccepted_drafts(text)
+        self.assertIsNone(problem)
+        self.assertIn('His own question?', cleaned)
+        self.assertNotIn('Drafted?', cleaned)
+
+    def test_first_with_no_section_creates_it_in_order(self) -> None:
+        result = person.run_note(self.root, THOMAS, 'questions', '- Where was she born?',
+                                 first=True)
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        text = self.text()
+        self.assertLess(text.index('## Research Notes'), text.index('## Open Questions'))
+        self.assertLess(text.index('## Open Questions'), text.index('## Friends & Family'))
+
+    def test_without_friends_and_family_it_lands_after_research_notes_at_the_end(self) -> None:
+        self.write_body(FULL_BODY.replace('## Friends & Family\nThe Coles next door.\n', ''))
+        result = person.run_note(self.root, THOMAS, 'questions', '- Why Fairview?')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertTrue(self.text().endswith('Check the 1880 census.\n\n## Open Questions\n'
+                                             '- Why Fairview?\n'))
+
+    def test_note_and_edit_note_work_on_questions(self) -> None:
+        person.run_note(self.root, THOMAS, 'questions', '- One?')
+        person.run_note(self.root, THOMAS, 'questions', '- Two?')
+        before = self.text()
+        result = person.run_edit_note(self.root, THOMAS, 'questions', '- Two?', '- Two, reworded?')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertEqual(self.text(), before.replace('- Two?', '- Two, reworded?'))
+
+    def test_first_and_append_together_are_refused(self) -> None:
+        before = self.path.read_bytes()
+        result = person.run_edit(self.root, THOMAS, 'questions', text='- x', append=True,
+                                 first=True)
+        self.assertEqual(result.exit_code, EXIT_FAILURE)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_first_works_on_research_notes_too_and_other_sections_stay(self) -> None:
+        before = self.text()
+        person.run_note(self.root, THOMAS, 'research', 'Top note.', first=True)
+        self.assertEqual(self.text(), before.replace(
+            '## Research Notes\nCheck', '## Research Notes\nTop note.\n\nCheck'))
+
+    def test_dry_run_changes_nothing(self) -> None:
+        before = self.path.read_bytes()
+        result = person.run_edit(self.root, THOMAS, 'questions', text='- x?', dry_run=True)
+        self.assertEqual(result.data['status'], 'dry-run')
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertIn('+## Open Questions', self.said(result))
+
+    def test_a_crlf_profile_keeps_its_endings(self) -> None:
+        self.write_body(FULL_BODY, nl='\r\n')
+        person.run_note(self.root, THOMAS, 'questions', '- CRLF?', first=True)
+        raw = self.path.read_bytes()
+        self.assertEqual(raw.count(b'\n'), raw.count(b'\r\n'))
+        self.assertIn(b'## Open Questions\r\n- CRLF?\r\n', raw)
+
+    def test_the_command_line_takes_questions_and_first(self) -> None:
+        import fha
+        code, out, _ = _run(fha.main, ['person', 'note', THOMAS, '--section', 'questions',
+                                       '--text', '- Via fha?', '--first',
+                                       '--root', str(self.root)])
+        self.assertEqual(code, EXIT_CLEAN, out)
+        self.assertIn('## Open Questions\n- Via fha?\n', self.text())
+
+
 # ── the skills use the verbs ─────────────────────────────────────────────────
 
 SKILLS = ROOT / '.claude' / 'skills'
@@ -774,6 +898,13 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
             text = path.read_text(encoding='utf-8')
             self.assertNotRegex(text, r'(?i)(add|set|write) `?share: true`?[ ,]', path.name)
             self.assertNotRegex(text, r'(?i)edit the `(share|summary|author)`', path.name)
+
+    def test_write_biography_writes_notes_and_questions_with_first(self) -> None:
+        text = _skill('write-biography')
+        self.assertIn('fha person note <p-id> --section research --first', text)
+        self.assertIn('--section questions --first', text)
+        self.assertNotIn('writes these lines into the file directly', text)
+        self.assertNotIn('Create the `## Open Questions` heading when the profile has none', text)
 
     def test_no_skill_tells_the_agent_to_edit_home_md_by_hand(self) -> None:
         import re
