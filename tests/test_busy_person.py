@@ -104,6 +104,12 @@ class BusyPersonArchive(unittest.TestCase):
         self.assertEqual(kinds[places['Fourth Ward']], 'district')
         self.assertEqual(kinds[places['Breton County']], 'county')
 
+    def test_the_first_wedding_is_an_event_holding_its_five_records(self):
+        eid = self.ids['events'][0]
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM events WHERE id = ?', (eid,)).fetchone()[0], 1)
+        self.assertEqual(self.db.execute(
+            'SELECT COUNT(*) FROM event_claims WHERE event_id = ?', (eid,)).fetchone()[0], 5)
+
     def test_the_site_builds_and_the_man_has_a_page(self):
         self.assertEqual(self.result['status'], 'ok', self.result.get('messages'))
         page = self.out / 'persons' / f'{self.ids["man"]}.html'

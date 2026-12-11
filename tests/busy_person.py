@@ -99,7 +99,16 @@ Other shapes
                      and never lists the man or his father as having been
                      there.
 
-`ids` holds: `man`, `father`, `mother`, `siblings`, `sibling_spouses`,
+Event record
+------------
+    events/hartley-cole-wedding-1864_{e-id}.md  The man's first wedding
+                     (`kind: wedding`, `subjects:` the man and Sarah), gathering
+                     the five marriage records above, with a two-sentence
+                     story. Real archives have no event records yet, so the
+                     timeline work can be tried on one here. A claim belongs to
+                     at most one event (SPEC §15a).
+
+`ids` holds: `events` (the one event's id, in a list), `man`, `father`, `mother`, `siblings`, `sibling_spouses`,
 `wives` (in marriage order), `children`, `grandson`, `visitors`, `places`
 (name to id), `sources` (key to id) and `counts` (what the lists above say).
 """
@@ -108,6 +117,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 import sys
 from pathlib import Path
 
@@ -143,6 +153,7 @@ class _Builder:
         self.places: dict[str, str] = {}
         self.place_lines: list[str] = []
         self.sources: dict[str, str] = {}
+        self.claims_of: dict[str, list[str]] = {}
 
     # -- ids -----------------------------------------------------------------
     def person(self, name: str, sex: str, living: bool = False) -> str:
@@ -198,6 +209,7 @@ class _Builder:
         sid = _id('s', 100 + self.n_source)
         self.n_source += 1
         self.sources[key] = sid
+        self.claims_of[key] = [m for t in claims for m in re.findall(r'^- id: (c-\S+)', t, re.M)]
         stem = f'{_slug(title)[:60]}_{sid}'
         head = ['---', f'id: {sid}', f'title: {_quote(title)}', f'source_type: {stype}',
                 f"source_date: '{date}'", 'source_class: original']
@@ -460,6 +472,25 @@ def make_busy_archive(root: Path, living_visitors: bool = False) -> dict:
                 roles={'subject': visitors, 'mentioned': [man, father]})],
              visitors + [man, father], [quillan])
 
+    # One event record: the first wedding, gathering its five records.
+    eid = _id('e', 100)
+    keys = [f'marriage-1-{n}' for n in range(1, 6)]
+    link = lambda pid: f'[[{pid}|{b.people[pid]["name"]}]]'   # noqa: E731
+    event = '\n'.join(
+        ['---', f'id: {eid}', 'aliases:', f'  - {eid}', 'title: Hartley-Cole wedding, 1864', 'kind: wedding',
+         'date: 1864-06-12', f'place: "[[{ashford}|Ashford]]"', 'subjects:', f'  - "{link(man)}"',
+         f'  - "{link(sarah)}"', 'people:', f'  - "{link(man)}"', f'  - "{link(sarah)}"', 'sources:']
+        + [f'  - "[[{b.sources[k]}]]"' for k in keys] + ['claims:']
+        + [f'  - "[[{cid}]]"' for k in keys for cid in b.claims_of[k]]
+        + ['summary: Amos Hartley and Sarah Cole marry in Ashford in June 1864.', 'created: 2026-12-01', '---', '',
+           "> **This event's record - yours to write.** One happening in the family: who it",
+           '> belongs to, who was there, the records of it, and its story. Tools add the people',
+           '> and sources of its claims; everything else here is yours.', '', '## Story',
+           f'{link(man)} and {link(sarah)} were married at Ashford on 12 June 1864 [[{b.sources["marriage-1-1"]}]]. '
+           f'The marriage was announced in the Ashford paper a few days later [[{b.sources["marriage-1-3"]}]].',
+           '', '## Notes', ''])
+    _write(root / 'events' / f'hartley-cole-wedding-1864_{eid}.md', event)
+
     # Three written stories.
     stories = [('How Amos Hartley came to Millbrook', '1865/1885',
                 'He left Ohio with a young wife and a wagon, and made a mill town his home.'),
@@ -490,7 +521,7 @@ def make_busy_archive(root: Path, living_visitors: bool = False) -> dict:
     return {'man': man, 'father': father, 'mother': mother, 'siblings': [hannah, orrin],
             'sibling_spouses': [peter, louisa], 'wives': wives, 'children': children,
             'grandson': frank, 'visitors': visitors,
-            'places': dict(b.places), 'sources': dict(b.sources),
+            'events': [eid], 'places': dict(b.places), 'sources': dict(b.sources),
             'people': {pid: p['name'] for pid, p in b.people.items()},
             'counts': {'births': 12, 'marriage_records': 5, 'deaths': 6, 'burials': 3,
                        'clippings': 40, 'undated': 10, 'stories': 3}}
