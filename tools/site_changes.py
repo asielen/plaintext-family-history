@@ -90,7 +90,6 @@ A log that exists but cannot be read reads as a privacy change on every page
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import sys
@@ -102,8 +101,9 @@ from _lib import (
     normalize_id, pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path,
     pending_rebuild_read, record_freshness_snapshot, record_manifest_is_stale,
 )
+import site_journal
 
-MANIFEST_VERSION = 2
+MANIFEST_VERSION = 3
 MANIFEST_DIR = Path('.cache') / 'site-builds'
 
 # The archive folders whose files a site build reads, walked to find what
@@ -163,22 +163,15 @@ def _page_owners(category: str, key: str) -> list[str]:
 
 
 def manifest_path(archive_root: Path, out_dir: Path) -> Path:
-    """Where the build record for the site in `out_dir` lives."""
-    try:
-        key = str(out_dir.resolve())
-    except OSError:
-        key = str(out_dir)
-    digest = hashlib.sha256(os.path.normcase(key).encode('utf-8')).hexdigest()[:16]
-    return archive_root / MANIFEST_DIR / f'{digest}.json'
+    """Where the build record for the site in `out_dir` lives: the folder's
+    journal (`site_journal`)."""
+    return site_journal.journal_path(archive_root, out_dir)
 
 
 def forget_build(archive_root: Path, out_dir: Path) -> None:
-    """Remove the build record before a build changes the folder, so a
-    build that stops half way leaves none (the next build is a full one)."""
-    try:
-        manifest_path(archive_root, out_dir).unlink()
-    except OSError:
-        pass
+    """Remove the folder's build record (its journal), so the next build of
+    it is a full one."""
+    site_journal.forget(archive_root, out_dir)
 
 
 def site_tools_fingerprint() -> str:
@@ -381,6 +374,10 @@ class Plan:
     changed_files: list[str] = field(default_factory=list)
     # (record ID or path, reason) this build leaves for the next full one.
     deferred: list[tuple[str, str]] = field(default_factory=list)
+    # A build carrying on from a stopped one (`site_journal`): a full build
+    # whose finished pages are read back from the journal, written into the
+    # staging folder.
+    resume: bool = False
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -388,8 +385,12 @@ class Plan:
 
 def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                        mode: str, tools: str, decisions: dict,
-                       out_dir: Path, archive_root: Path) -> Plan | str:
-    """The `--changed` plan, or the plain reason a full build is needed."""
+                       out_dir: Path, archive_root: Path, resume: bool = False) -> Plan | str:
+    """The `--changed` plan, or the plain reason a full build is needed.
+
+    `resume`: the plan of a build carrying on from a stopped one
+    (`site_journal`), whose staging folder was still being written, so it
+    has no folder listing to check, and no pending-rebuild log of its own."""
     if mode == 'workbench':
         return 'the workbench always builds every page'
     if manifest is None:
@@ -400,11 +401,13 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         return f"the last build of this folder was a {manifest.get('mode')} build"
     if manifest.get('tools') != tools:
         return 'the tools have changed since the last build'
-    if manifest.get('outputs') != scan_outputs(out_dir):
-        return 'the site folder is not as the last build left it'
-    log_header, _waiting = pending_rebuild_read(pending_rebuild_path(archive_root, log_target(out_dir)))
-    if log_header.get(PENDING_REBUILD_DAMAGED):
-        return 'the list of pages waiting for a full build could not be read'
+    if not resume:
+        if manifest.get('outputs') != scan_outputs(out_dir):
+            return 'the site folder is not as the last build left it'
+        log_header, _waiting = pending_rebuild_read(
+            pending_rebuild_path(archive_root, log_target(out_dir)))
+        if log_header.get(PENDING_REBUILD_DAMAGED):
+            return 'the list of pages waiting for a full build could not be read'
     old = manifest.get('decisions') or {}
 
     def changed_in(category: str) -> set[str]:
@@ -774,54 +777,23 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
 
 
 def load_manifest(archive_root: Path, out_dir: Path) -> dict | None:
-    try:
-        with open(manifest_path(archive_root, out_dir), encoding='utf-8') as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
+    """The record of the last finished build of `out_dir`, read from its
+    journal, or None when its last build did not finish in place."""
+    return site_journal.build_record(
+        site_journal.read_journal(manifest_path(archive_root, out_dir)))
 
 
-def save_manifest(builder, archive_root: Path, out_dir: Path, *, inputs: dict,
-                  mode: str, tools: str, decisions: dict) -> None:
-    """Write the record of a finished build (see the module docstring). A
-    record that cannot be written only means the next `--changed` build is
-    a full one."""
-    data = {
-        'version': MANIFEST_VERSION,
-        'mode': mode,
-        'tools': tools,
-        'inputs': inputs,
-        'photos': _photo_catalog_sig(archive_root),
-        'external': builder.external_reads,
-        'decisions': decisions,
-        'reach': record_reach(builder),
-        'static': builder.static_files(),
-        'units': builder.unit_log,
-        'ancestry': builder.ancestry_by_source,
-        'photo_names': builder.photo_name_walks,
-        'outputs': scan_outputs(out_dir),
-    }
-    path = manifest_path(archive_root, out_dir)
-    tmp = path.with_suffix('.tmp')
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(tmp, 'w', encoding='utf-8') as fh:
-            json.dump(data, fh, ensure_ascii=False, separators=(',', ':'))
-        os.replace(tmp, path)
-    except OSError:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
+def photo_catalog_sig(archive_root: Path) -> list[int] | None:
+    """The photo catalog's size and time, kept in the journal's first line."""
+    return _photo_catalog_sig(archive_root)
 
 
 # - what a quick build leaves for the next full one -
 
 def log_target(out_dir: Path) -> str:
     """The pending-rebuild log name of a site folder (`_lib.pending_rebuild_*`),
-    `site-<hash>`, the same hash as its build record."""
-    return 'site-' + manifest_path(Path('.'), out_dir).stem
+    `site-<hash>`, the same hash as its journal's name."""
+    return 'site-' + site_journal.folder_key(out_dir)
 
 
 def privacy_waiting(archive_root: Path, out_dir: Path, deferred=()) -> bool:
