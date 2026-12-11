@@ -765,6 +765,8 @@ class UntagPersonTests(unittest.TestCase):
         self.assertIn('Untagged 1 photo', text)
         self.assertIn('photoindex tag-person', text)
         self.assertIn('NOT READY TO SHARE', text)
+        self.assertIn('still shows the tag', text)
+        self.assertNotIn('marked NOT READY', text)
 
     def test_a_copy_showing_the_person_through_its_group_names_the_copy_with_the_keyword(self) -> None:
         conn = sqlite3.connect(self.db)

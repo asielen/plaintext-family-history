@@ -3621,9 +3621,9 @@ _RESTRICT_DESCRIPTION = """Keep a source out of the shared site, packets and exp
   fha source restrict s-2b3c4d5e6f --off
 
 This is a privacy change. It writes restricted: true, so the record is left
-out of what you share. Run `fha site --full` afterwards: the site built
-earlier still shows it until then, and the shared folder stays marked NOT
-READY TO SHARE. --off takes a plain restricted: true back off; a typed marker
+out of what you share. The site built earlier
+still shows it, so run `fha site --full` before you share it again (a quick
+`fha site` marks the folder NOT READY TO SHARE until then). --off takes a plain restricted: true back off; a typed marker
 (dna, by-request) is never lifted by this command."""
 
 

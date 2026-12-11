@@ -6338,8 +6338,8 @@ def _cmd_untag_person(args: argparse.Namespace) -> int:
           + ' '.join(shell_quote(p) for p in result['untagged']))
     print("Lightroom's own catalog may write the keyword back on its next metadata save, "
           'so take it off there too.')
-    print('The shared site picks this up the next time it is built; a photo change '
-          'leaves the shared folder marked NOT READY TO SHARE until `fha site --full`.')
+    print('The shared site you built earlier still shows the tag. Run `fha site --full` before '
+          'you share it again; a quick `fha site` marks the folder NOT READY TO SHARE until then.')
     return EXIT_CLEAN
 
 

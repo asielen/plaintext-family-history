@@ -1924,7 +1924,7 @@ Add or remove the labels under a person's name on the site (a trade, a war, a lo
 Keep a person out of the shared site, packets and exports (a privacy change).
 
 ```text
-Write restricted: true on a person, which keeps them out of the shared site, packets and exports. This is a privacy change: run `fha site --full` afterwards, and the shared folder stays marked NOT READY TO SHARE until you do. --off takes a plain restricted: true back off; a typed marker such as by-request is never lifted by this command.
+Write restricted: true on a person, which keeps them out of the shared site, packets and exports. This is a privacy change: the site you built earlier still shows them, so run `fha site --full` before you share it again (a quick `fha site` marks the folder NOT READY TO SHARE until then). --off takes a plain restricted: true back off; a typed marker such as by-request is never lifted by this command.
 ```
 
 | Argument | What it does |
@@ -2297,9 +2297,9 @@ Keep a source out of the shared site, packets and exports.
   fha source restrict s-2b3c4d5e6f --off
 
 This is a privacy change. It writes restricted: true, so the record is left
-out of what you share. Run `fha site --full` afterwards: the site built
-earlier still shows it until then, and the shared folder stays marked NOT
-READY TO SHARE. --off takes a plain restricted: true back off; a typed marker
+out of what you share. The site built earlier
+still shows it, so run `fha site --full` before you share it again (a quick
+`fha site` marks the folder NOT READY TO SHARE until then). --off takes a plain restricted: true back off; a typed marker
 (dna, by-request) is never lifted by this command.
 ```
 

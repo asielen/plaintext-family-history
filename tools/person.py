@@ -4747,9 +4747,9 @@ def _add_restrict_arguments(sub: argparse._SubParsersAction) -> None:
         'restrict',
         help='Keep a person out of the shared site, packets and exports (a privacy change).',
         description='Write restricted: true on a person, which keeps them out of the shared '
-                    'site, packets and exports. This is a privacy change: run `fha site '
-                    '--full` afterwards, and the shared folder stays marked NOT READY TO '
-                    'SHARE until you do. --off takes a plain restricted: true back off; a '
+                    'site, packets and exports. This is a privacy change: the site you built earlier '
+                    'still shows them, so run `fha site --full` before you share it again (a '
+                    'quick `fha site` marks the folder NOT READY TO SHARE until then). --off takes a plain restricted: true back off; a '
                     'typed marker such as by-request is never lifted by this command.',
     )
     rs.add_argument('person_id', metavar='p-id', help='The person to update (e.g. p-2b3c4d5e6f).')
