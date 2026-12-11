@@ -404,6 +404,7 @@ class RecordsInChromeTests(_Records):
         var out = {before: list.children.length, chosen: !!list.querySelector('.is-chosen'),
                    panel: document.querySelector('[data-says-body]').innerHTML,
                    firstShown: list.children[0].id,
+                   shown: Array.prototype.map.call(list.children, function (li) { return li.id; }),
                    chosenId: (list.querySelector('.is-chosen') || {}).id || ''};
         window.dispatchEvent(new Event('beforeprint'));
         out.printing = list.querySelectorAll(':scope > li:not([hidden])').length;
@@ -436,7 +437,7 @@ class RecordsInChromeTests(_Records):
     })();
     </script></head>"""
 
-    def probe(self, slow_list=False) -> dict:
+    def probe(self, slow_list=False, anchor='') -> dict:
         import html as _html
         import json
         import subprocess
@@ -446,7 +447,7 @@ class RecordsInChromeTests(_Records):
             text = text.replace('</head>', self.SLOW_LIST, 1)
         page.write_text(text, encoding='utf-8')
         r = subprocess.run([idx.CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                            '--window-size=1440,900', '--virtual-time-budget=4000', '--dump-dom', page.as_uri()],
+                            '--window-size=1440,900', '--virtual-time-budget=4000', '--dump-dom', page.as_uri() + anchor],
                            capture_output=True, text=True, encoding='utf-8', timeout=120)
         m = re.search(r'data-out="([^"]*)"', r.stdout)
         self.assertIsNotNone(m, 'the probe did not finish')
@@ -459,6 +460,18 @@ class RecordsInChromeTests(_Records):
             self.source(sid, f'Fairview Herald notice {i}', source_type='newspaper', date=str(1860 + i))
             self.dated(f'c-m{i:09d}', sid, 'residence', str(1860 + i), f'{1860 + i}-01-01', f'{1860 + i}-12-31')
         self.build()
+
+    def test_a_footnote_on_page_two_opens_the_panel_on_a_row_of_that_page(self):
+        # The address names a record beyond the first 25: the list draws that
+        # page, and the panel opens on the first record shown there that differs
+        # from the page (else the first with facts), not on page 1's.
+        self.many()
+        out = self.probe(anchor='#fn-30')
+        self.assertNotEqual(out['firstShown'], 'fn-1')      # page 2 is showing
+        self.assertTrue(out['chosen'], 'the space beside the list is empty')
+        # The record that differs from the page is on this page: it is the one.
+        self.assertIn(out['chosenId'], out['shown'])
+        self.assertEqual(out['chosenId'], 'fn-3')
 
     def test_a_list_that_starts_late_still_opens_on_a_row_of_its_first_page(self):
         # The record that differs from the page is on page 2: opening before

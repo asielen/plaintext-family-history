@@ -14,7 +14,8 @@
  * that differs from the page (else the first with facts), so the space
  * beside the list is never empty. It opens on a row of the page the list
  * shows: when the shared list's script is on the page, this waits for the
- * list to draw its first page (its `fha-list-drawn` event, or the
+ * list to draw its first view, the page its address names included (a
+ * footnote's #fn-30 lands on page 2) (its `fha-list-drawn` event, or the
  * `data-drawn` mark if that came first); with no list script, or if it
  * fails to load, it opens at once on the rows as built.
  *
