@@ -75,6 +75,18 @@ def digest(value) -> str:
     return hashlib.sha256(repr(value).encode('utf-8')).hexdigest()[:16]
 
 
+def _words_digest(builder):
+    """`digest` of a value with any slot markers in it filled in with this
+    build's own words, so the hash is the same in every build."""
+    if getattr(builder, 'slots', None) is None:
+        return digest
+
+    def words(value) -> str:
+        text = builder._filled(repr(value), 'photo page check')
+        return hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]
+    return words
+
+
 # - writing only what changed -
 
 def page_bytes(text: str, newline: str | None = None) -> bytes:
@@ -159,6 +171,9 @@ def card(builder, ref: str, encode=repr) -> str:
     source's facts into plain values (`site._encode_page_value`)."""
     b = builder
     photos = b.photos_dir
+    # A row may carry a slot marker (`site_slots`), new in every build: hash
+    # the words the page shows, or every photo page would be written again.
+    digest = _words_digest(b)
     if ref.startswith('story:'):
         views = b._story_views()
         view = views.get(ref[6:])
