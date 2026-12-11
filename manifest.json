@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.76",
-  "generated": "2026-12-10",
+  "generated": "2026-12-11",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -2616,7 +2616,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "28fb16f374dd49b55dc9185bb34065b08e9e85ee22f950ad5c95a7568972105c",
+      "sha256": "ff62bb18c4b02397e59d2e0c61029296bc2da79b1e500b85b6971b4a679df617",
       "spec_version": "2.76",
       "src": "TOOLING.md"
     },
