@@ -25,6 +25,7 @@ import site_changes  # noqa: E402
 import site_css  # noqa: E402
 from site_equivalence import site_files  # noqa: E402
 from fha import _load_site_module  # noqa: E402
+from test_site_both import _BothCase  # noqa: E402
 from test_site_changed import _ArchiveCase, _quiet  # noqa: E402
 
 site = _load_site_module()
@@ -224,6 +225,52 @@ class TestExtraCssQuickBuild(_CssCase):
         self.assertEqual((changed, unmarked), (1, ['persons/b.html']))
         self.assertIn('../assets/css/x.css', marked.read_text(encoding='utf-8'))
         self.assertEqual(bare.read_text(encoding='utf-8'), '<html>made by hand</html>')
+
+class TestExtraCssBothSites(_BothCase):
+    """`fha site --both`: each site has its own journal, and both get the
+    owner's style sheets."""
+
+    def setUp(self) -> None:
+        _reset_design()
+        patcher = unittest.mock.patch.object(site_css, 'DESIGN_DIR', _COPY)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(_reset_design)
+        super().setUp()
+
+    def test_a_colour_change_and_a_new_sheet_reach_both_sites_as_quick_builds(self) -> None:
+        self.both()
+        (_COPY / 'custom.css').write_text(':root { --accent: #123456 }\n', encoding='utf-8')
+        out = self.both(changed=True)
+        self.assertIsNotNone(out['shared']['rebuilt'], out['shared']['notes'])
+        self.assertIsNotNone(out['linked']['rebuilt'], out['linked']['notes'])
+        for folder in (self.shared_out, self.linked_out):
+            self.assertEqual((folder / 'assets' / 'custom.css').read_text(encoding='utf-8'),
+                             ':root { --accent: #123456 }\n')
+        self.assert_each_site_as_alone()
+        (_COPY / 'css').mkdir()
+        (_COPY / 'css' / 'extra.css').write_text('p { color: green }\n', encoding='utf-8')
+        out = self.both(changed=True)
+        self.assertIsNotNone(out['shared']['rebuilt'], out['shared']['notes'])
+        self.assertIsNotNone(out['linked']['rebuilt'], out['linked']['notes'])
+        for folder in (self.shared_out, self.linked_out):
+            self.assertTrue((folder / 'assets' / 'css' / 'extra.css').is_file())
+            self.assertIn(b'assets/css/extra.css">', (folder / 'index.html').read_bytes())
+        self.assert_each_site_as_alone()
+
+    def test_each_sites_stopped_build_starts_again_when_a_sheet_comes(self) -> None:
+        def stops(builder):
+            raise KeyboardInterrupt
+        with unittest.mock.patch.object(site._SiteBuilder, 'build_discoveries_page', stops):
+            with self.assertRaises(KeyboardInterrupt):
+                _quiet(site.run_both, self.root, self.shared_out, self.linked_out)
+        (_COPY / 'css').mkdir()
+        (_COPY / 'css' / 'extra.css').write_text('p { color: green }\n', encoding='utf-8')
+        out = self.both(changed=True)
+        self.assertTrue(any('style sheet was added' in n for n in out['shared']['notes']),
+                        out['shared']['notes'])
+        self.assert_each_site_as_alone()
+
 
 if __name__ == '__main__':
     unittest.main()
