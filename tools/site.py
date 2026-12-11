@@ -612,6 +612,7 @@ from _lib import (
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
 import site_changes  # noqa: E402 - `fha site --changed`
+import site_css  # noqa: E402 - the owner's extra style sheets
 import site_journal  # noqa: E402 - the journal, the staging folder and resuming
 import site_menu  # noqa: E402 - the menu patched into pages a quick build left as they were
 import site_order  # noqa: E402 - closest family first
@@ -10161,8 +10162,14 @@ class _SiteBuilder:
                 loader=jinja2.FileSystemLoader(str(Path(__file__).parent / 'templates')),
                 autoescape=jinja2.select_autoescape(['html']),
             )
+            self.env.globals['extra_css'] = []
         else:  # pragma: no cover - guarded earlier in run_site
             self.env = None
+        # The owner's extra style sheets (`site_css`), read when the build
+        # starts; the style sheets already in the last build's record show
+        # whether a quick build must write new links into the other pages.
+        self.css_names: list[str] = []
+        self.css_changed = False
 
     def _set_out_dir(self, out_dir: Path) -> None:
         """The folder the pages are written into, and its subfolders. A full
@@ -27412,31 +27419,27 @@ class _SiteBuilder:
         source is the repo-root `design/` package (see docs/DESIGN.md); a missing
         package is a packaging error, surfaced plainly rather than silently
         leaving every page unstyled."""
-        src = Path(__file__).resolve().parent.parent / 'design'
+        src = site_css.DESIGN_DIR
         if not src.is_dir():
             self.messages.append('WARNING: design/ package is missing; generated pages will be unstyled.')
             return
         try:
             self.assets_dir.mkdir(parents=True, exist_ok=True)
-            for name in ('styles.css', 'custom.css'):
-                f = src / name
-                if not f.is_file():
-                    continue
-                if name == 'styles.css' and not self.workbench:
+            f = src / 'styles.css'
+            if f.is_file():
+                if not self.workbench:
                     # A quarter of the stylesheet is notes for whoever edits
                     # it; a relative on a slow line waits for every byte
                     # before the page shows. The built copy leaves them out
                     # (design/styles.css keeps them; the workbench copy too).
-                    (self.assets_dir / name).write_bytes(
+                    (self.assets_dir / 'styles.css').write_bytes(
                         _css_without_comments(f.read_text(encoding='utf-8')).encode('utf-8'))
                 else:
-                    shutil.copy2(f, self.assets_dir / name)
-            # Pages always link custom.css; write an empty stub if the source has
-            # none so the link never 404s.
-            if not (self.assets_dir / 'custom.css').is_file():
-                (self.assets_dir / 'custom.css').write_text(
-                    '/* Local overrides - linked after styles.css. See docs/DESIGN.md. */\n',
-                    encoding='utf-8')
+                    shutil.copy2(f, self.assets_dir / 'styles.css')
+            # custom.css (an empty stub if the source has none, so the link
+            # never 404s) and the extra style sheets: also copied by a quick
+            # build, since they are not part of "the tools" (`_copy_css`).
+            self._copy_css()
             fonts = src / 'fonts'
             if fonts.is_dir():
                 shutil.copytree(fonts, self.assets_dir / 'fonts', dirs_exist_ok=True)
@@ -27453,6 +27456,21 @@ class _SiteBuilder:
                         shutil.copy2(f, self.assets_dir / name)
         except OSError as e:
             self.messages.append(f'WARNING: could not copy the design assets into the site ({e}).')
+
+    def _copy_css(self) -> None:
+        """Copy `custom.css` and the extra style sheets of `design/css/` into
+        the site (`site_css`). Every build does this, a quick one too: they
+        are the owner's, not part of the tools, so a changed colour reaches
+        the site without a full build."""
+        try:
+            site_css.copy_css(self.assets_dir)
+        except site_css.CssFolderError as e:
+            self.messages.append(f'WARNING: {e.plain()} The site keeps its old style sheets.')
+        except OSError as e:
+            named = f' {Path(e.filename).name}' if getattr(e, 'filename', None) else 's'
+            self.messages.append(f'WARNING: could not copy the style sheet{named} into the site '
+                                 f'({e.strerror or e}). The site shows its old styles until '
+                                 'you run `fha site` again.')
 
     # - home pedigree (#115) -
 
@@ -31567,6 +31585,11 @@ class _SiteBuilder:
             self.slots = site_slots.SlotTable(
                 site_slots.LINKED if self.linked else site_slots.SHARED)
         self._stage('ready')
+        # The owner's extra style sheets, linked on every page this build
+        # writes (base.html reads `extra_css`).
+        self.css_names = site_css.css_names()
+        if self.env is not None:
+            self.env.globals['extra_css'] = self.css_names
         if plan is None:
             self._reset_output()
             # Stamp ownership the moment _reset_output succeeds: the tool owns the
@@ -31586,6 +31609,17 @@ class _SiteBuilder:
             self._copy_assets()
             if resume:
                 plan.static_files = self.static_files()
+        else:
+            # A quick build leaves the tools' files as they were but copies
+            # the owner's style sheets again: they are not the tools. A sheet
+            # added or taken away since the last build changes the links on
+            # every page (`site_css.patch_site`, once the pages are written).
+            self._copy_css()
+            was = site_css.names_in(plan.static_files)
+            self.css_changed = was != site_css.css_names()
+            plan.static_files = ([f for f in plan.static_files
+                                  if f not in site_css.files_for(was)]
+                                 + site_css.files_for(site_css.css_names()))
         # Every page's menu leaves out Questions and Records differ when
         # they have nothing to show, so both lists are known before the
         # first page is written.
@@ -32790,6 +32824,13 @@ def _site_payload(
                 # so it lives beside 'messages', not in it).
                 'reset_preview': builder.reset_preview(),
             }
+        try:
+            site_css.css_names()
+        except site_css.CssFolderError as exc:
+            # Before anything is written: the site stays exactly as it was,
+            # sheets and links included.
+            return {'status': 'reset-failed', 'out_dir': out_dir, 'pages': 0,
+                    'messages': [f'ERROR: {exc.plain()}']}
         tools = site_changes.site_tools_fingerprint()
         config_sig = site_journal.file_sig(archive_root / 'fha.yaml')
         decisions = builder.site_decisions('before')
@@ -32797,6 +32838,7 @@ def _site_payload(
         plan = None
         how = None
         menu_note = None
+        css_note = None
         journal = None
         if unfinished:
             journal = site_journal.read_journal(journal_file)
@@ -32869,6 +32911,7 @@ def _site_payload(
             made._ancestry_url_trees()      # read once, before any page, for the record
             writer.start({
                 'mode': mode, 'tools': tools, 'config': config_sig, 'inputs': inputs,
+                'css': site_css.css_names(),
                 'photos': made.photos_sig, 'photos_digest': made.photos_digest,
                 'decisions': decisions, 'reach': site_changes.record_reach(made),
                 'ancestry': made.ancestry_by_source, 'staged': staged,
@@ -32920,6 +32963,22 @@ def _site_payload(
                     how = ('Started the build again from the beginning: the menu or the '
                            'family, photo or story pages changed since the last build stopped.')
             elif plan is not None:
+                if builder.css_changed:
+                    # A style sheet came or went: write the new links into
+                    # the pages this build did not rebuild (`site_css`).
+                    # A page the tools did not make is left, and said so.
+                    patched_css, unmarked_css = site_css.patch_site(
+                        out_dir, builder.env, builder.css_names,
+                        builder.owned_paths(), (_SKIPPED_PAGE,))
+                    if unmarked_css:
+                        css_note = (f'{len(unmarked_css)} page{"s" if len(unmarked_css) != 1 else ""} '
+                                    f'could not be given the new style sheet links (not made by these '
+                                    f'tools, or edited by hand). Run `fha site --full` to bring '
+                                    f'them up to date.')
+                    elif patched_css:
+                        css_note = (f'The style sheets changed, and the new links were put on '
+                                    f'{patched_css} page{"s" if patched_css != 1 else ""} '
+                                    f'without rebuilding them.')
                 menu_keys = site_menu.changed_keys(manifest, after)
                 came, went = site_changes.after_changes(manifest, after, menu_keys)
                 waiting = site_changes.privacy_waiting(archive_root, out_dir, plan.deferred)
@@ -33025,6 +33084,7 @@ def _site_payload(
         return {'status': 'ok', 'messages': builder.messages, 'out_dir': out_dir, 'pages': pages,
                 'notes': (builder.place_notes + builder.question_notes + builder.cache_notes
                           + ([how] if how else []) + ([menu_note] if menu_note else [])
+                          + ([css_note] if css_note else [])
                           + waiting_notes),
                 'rebuilt': None if plan is None or resume else sorted(plan.rebuild),
                 'deferred': None if plan is None or resume else list(plan.deferred),
@@ -33128,7 +33188,8 @@ def _resume_plan(builder: _SiteBuilder, journal, inputs: dict, *, mode: str, too
     a page that would only be noted ("Related sources") is built again."""
     if journal is None:
         return 'the record of the last build could not be read'
-    reason = site_journal.head_mismatch(journal.head, mode=mode, tools=tools, config=config)
+    reason = site_journal.head_mismatch(journal.head, mode=mode, tools=tools, config=config,
+                                        css=site_css.css_names())
     if reason:
         return reason
     if index_stale:
@@ -33180,9 +33241,32 @@ def _finish_swap(archive_root: Path, out_dir: Path, staging: Path, journal, writ
                  mode: str, how: str) -> dict:
     """Put a finished build waiting in staging in place; the payload."""
     built = journal.built
-    problem = site_journal.swap(out_dir, staging, built.get('owned') or [])
+    # The owner's style sheets are not part of the tools: the site that goes in
+    # place always has the ones in the design folder now, even when the build
+    # finished before the last edit to them (a swap that failed and is tried
+    # again after a colour change).
     messages: list[str] = []
     notes = [how] if how else []
+    try:
+        site_css.copy_css(staging / 'assets')
+    except OSError as exc:
+        # Never put a site in place with the old colours and call it done:
+        # the finished build stays waiting for the next try.
+        if isinstance(exc, site_css.CssFolderError):
+            messages.append(f'WARNING: the new site is built, but {exc.plain()} It was not '
+                            'put in place; the finished build is still waiting.')
+        else:
+            where = Path(exc.filename).name if exc.filename else 'a style sheet'
+            messages.append(
+                f'WARNING: the new site is built, but the style sheet {where} could not be '
+                f'copied into it ({exc.strerror or exc}), so it was not put in place. Close '
+                'any program that has that file open, then run `fha site` again: it will '
+                'only put the finished build in place.')
+        return {'status': 'ok', 'messages': messages, 'out_dir': out_dir,
+                'pages': built.get('pages') or 0, 'notes': notes, 'rebuilt': None,
+                'deferred': None, 'skipped': list(built.get('skipped') or []),
+                'swapped': False}
+    problem = site_journal.swap(out_dir, staging, built.get('owned') or [])
     if problem:
         messages.append(_swap_failed_message(problem, out_dir, archive_root))
     else:
@@ -33234,6 +33318,15 @@ def _swap_payload(archive_root: Path, out_dir: Path, staging: Path | None,
         return {'status': 'no-swap', 'out_dir': out_dir, 'pages': 0, 'messages': [
             'The tools have been updated since the waiting build was made, so it is not '
             'put in place as it is. Run `fha site` to build the site with the new tools.']}
+    try:
+        sheets = site_css.css_names()
+    except site_css.CssFolderError as exc:
+        return {'status': 'no-swap', 'out_dir': out_dir, 'pages': 0,
+                'messages': [f'The waiting build was not put in place: {exc.plain()}']}
+    if (head.get('css') or []) != sheets:
+        return {'status': 'no-swap', 'out_dir': out_dir, 'pages': 0, 'messages': [
+            'A style sheet was added or taken away since the waiting build was made, so it is '
+            'not put in place as it is. Run `fha site` to build the site again.']}
     if (head.get('inputs') != site_changes.scan_inputs(archive_root)
             or head.get('photos') != site_changes.photo_catalog_sig(archive_root)
             or head.get('config') != site_journal.file_sig(archive_root / 'fha.yaml')):

@@ -60,7 +60,7 @@ Generated pages link the stylesheet, then the override:
 <link rel="stylesheet" href="{root}/assets/custom.css">
 ```
 
-`custom.css` comes last on purpose: a CSS-literate user restyles the whole archive from that one file without touching templates or code. Because pages link one shared stylesheet, there is a single place to change anything.
+`custom.css` comes last on purpose: a CSS-literate user restyles the whole archive from that one file without touching templates or code. Because pages link one shared stylesheet, there is a single place to change anything. Any `.css` file in `.fha/design/css/` is linked right after `custom.css`, in file-name order, as `assets/css/<name>` (`tools/site_css.py`).
 
 The built site's `assets/styles.css` is `design/styles.css` without its `/* … */` notes (`_css_without_comments` in `site.py`; quoted strings and `url(…)` are copied as written), headed by one line saying where the notes are. The notes are about a quarter of the file, and a relative on a slow line waits for the whole stylesheet before a page shows. The workbench copy keeps them, and `custom.css` is copied as written.
 

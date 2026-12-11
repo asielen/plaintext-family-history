@@ -123,6 +123,10 @@ The names you can change are listed in DESIGN.md under "Tokens". The main ones: 
 
 Or ask your assistant to open the stylesheet for you.
 
+**More than one file.** If you would rather keep your changes in separate pieces (one for colours, one for the printed page, say), put each piece in its own file ending in `.css` in a folder called `css` beside `custom.css`: `.fha/design/css/`. Create the folder if it is not there. Every build copies those files into the site and every page uses them, after `custom.css`, in the order of their file names. To control the order, start the names with numbers: `1-colours.css`, then `2-print.css`. Delete a file and its changes are gone from the next build. An update never touches this folder either.
+
+**How fast a change shows.** A change to `custom.css`, or to a file in `css`, shows up at the next `fha site` in about the time of any small change, not the long wait of a full build. Adding or removing a file in `css` takes a little longer, because every page has to learn about it; the build does that for you without rebuilding the pages. Only a change to the stock design files in `.fha/design/` (the ones an update brings) makes the next build a full one.
+
 ### 4. The facts themselves: your records
 
 Most of the site shows your archive as it is. To change what a person's page *says*, improve that person's record: accept a claim, write a biography paragraph, choose their portrait photo, add a place's history (a person who lived there while it changed hands gets a grey "Place history" line on their timeline). That's ordinary genealogy work, and the site shows it the next time you build. There is no separate website content to maintain.

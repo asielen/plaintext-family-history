@@ -270,7 +270,8 @@ def _record(journal: Journal, *, outputs) -> dict:
     }
 
 
-def head_mismatch(head: dict, *, mode: str, tools: str, config: list | None) -> str | None:
+def head_mismatch(head: dict, *, mode: str, tools: str, config: list | None,
+                  css: list | None = None) -> str | None:
     """Why a journal's first line cannot be trusted any more, in plain
     words, or None."""
     if head.get('mode') != mode:
@@ -279,6 +280,9 @@ def head_mismatch(head: dict, *, mode: str, tools: str, config: list | None) -> 
         return 'the tools have changed since it stopped'
     if head.get('config') != config:
         return 'fha.yaml has changed since it stopped'
+    if css is not None and (head.get('css') or []) != css:
+        # Every page written before the stop links the old list of sheets.
+        return 'a style sheet was added or taken away since it stopped'
     return None
 
 

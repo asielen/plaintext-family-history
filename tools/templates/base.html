@@ -17,6 +17,9 @@
    the site's assets/ by fha site (_copy_assets), so pages stay offline. #}
 <link rel="stylesheet" href="{{ root_prefix }}/assets/styles.css">
 <link rel="stylesheet" href="{{ root_prefix }}/assets/custom.css">
+{#- Any further style sheets of the owner's, between markers so a quick build
+    that gains or loses one can write the links again (`site_css.py`). #}
+<!-- fha:css root="{{ root_prefix }}" -->{{ chrome.css_links(root_prefix, extra_css|default([])) }}<!-- /fha:css -->
 {% if workbench %}<link rel="stylesheet" href="{{ root_prefix }}/assets/workbench.css">{% endif %}
 </head>
 <body{% block body_attrs %}{% endblock %}>
