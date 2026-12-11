@@ -73,7 +73,7 @@ class StopAt(site_status._Quiet):
             return
         if self.seen >= self.after:
             self.fired = True
-            raise KeyboardInterrupt('stop requested')
+            raise site_status.BuildStopRequested('stopped on request')
         self.seen += 1
 
 

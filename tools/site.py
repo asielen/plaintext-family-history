@@ -3,7 +3,8 @@
 site.py - fha site: the static-HTML family explorer (TOOLING §12).
 
   fha site [--out PATH] [--standalone | --linked] [--dry-run] [--quiet] [--root PATH]
-  fha site --status | --watch [--root PATH]
+  fha site --status | --watch | --stop [--root PATH]
+  fha site --background [the build flags] [--root PATH]
 
 ARCHITECTURE OVERVIEW
 ----------------------
@@ -612,6 +613,7 @@ from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 import site_changes  # noqa: E402 - `fha site --changed`
 import site_journal  # noqa: E402 - the journal, the staging folder and resuming
 import site_pictures  # noqa: E402 - the Pictures step (`fha site pictures`)
+import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
 
 configure_utf8_stdout()
@@ -19535,6 +19537,7 @@ class _SiteBuilder:
         `_family_pages`: the couple, their marriage, each one's parents, and
         their children as a table. It prints as a family group sheet."""
         for key, (husband, wife) in sorted(self._family_pages().items()):
+            self.status.check_stop()   # `fha site --stop`
             path = self.families_dir / f'{key}.html'
             page_dir = self.families_dir
             self._page_label = f'families/{key}.html'
@@ -21220,6 +21223,7 @@ class _SiteBuilder:
         """Every gallery page (`_galleries`) and the Photos index."""
         galleries = self._galleries()
         for gid in galleries:
+            self.status.check_stop()   # `fha site --stop`
             self.build_gallery_page(gid)
         if galleries:
             self.build_photos_index()
@@ -21483,6 +21487,7 @@ class _SiteBuilder:
     def build_photo_pages(self) -> None:
         """One page per photo the site shows (`_photo_page_groups`)."""
         for key in self._photo_page_groups():
+            self.status.check_stop()   # `fha site --stop`
             self.build_photo_page(key)
 
     def _photo_versions(self, key: str) -> list:
@@ -27550,6 +27555,7 @@ class _SiteBuilder:
         """Write `stories/{slug}.html` for every story page
         (`_story_views`), and `stories.html` listing them."""
         for slug in self._story_views():
+            self.status.check_stop()   # `fha site --stop`
             self.build_story_page(slug)
         if self._stories_page_built():
             self.build_stories_index()
@@ -31212,9 +31218,7 @@ class _SiteBuilder:
     def _check_stop(self) -> None:
         """Between units: end the build here when asked to (`fha site
         --stop`), never inside a unit."""
-        stop = getattr(self.status, 'check_stop', None)
-        if stop is not None:
-            stop()
+        self.status.check_stop()
 
     def _stage(self, key: str) -> None:
         """Begin stage `key`: timed, reported, and noted in the journal, so a
@@ -32309,7 +32313,18 @@ def _display_path(p: Path, archive_root: Path) -> str:
 
 def _cmd_site(args: argparse.Namespace) -> int:
     """`fha site`. `--status` and `--watch` only read the build's status file,
-    so they never wait for the long-run lock a build holds."""
+    so they never wait for the long-run lock a build holds. `--background`
+    starts the build detached and `--stop` ends a running one
+    (`site_background`)."""
+    if getattr(args, 'background', False):
+        return site_background.cmd_background(args)
+    if getattr(args, 'stop', False):
+        if getattr(args, 'dry_run', False):
+            print('`--dry-run` changes nothing, so it cannot stop a build. '
+                  'Leave out `--dry-run` to stop it, or use `fha site --status` to look.',
+                  file=sys.stderr)
+            return EXIT_FAILURE
+        return site_background.cmd_stop(args)
     if getattr(args, 'status', False) or getattr(args, 'watch', False):
         archive_root = resolve_root_arg(args)
         if archive_root is None:
@@ -32479,6 +32494,19 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
             swap=getattr(args, 'swap', False),
             announce=announce,
         )
+    except site_status.BuildStopRequested:
+        # `fha site --stop`: a plain, finished stop, not a crash or a Ctrl+C.
+        if reporter is not None:
+            reporter.finish('stopped')
+            _write_build_log(archive_root, command, [], [],
+                             captured.getvalue() if captured is not None else '',
+                             error='Stopped on request with `fha site --stop`.')
+        # A full build carries on from its journal; a quick build wrote in
+        # place, so the next build is a full one.
+        then = ('build the site again' if getattr(args, 'changed', False)
+                else 'carry on from where it stopped')
+        print(f'The site build stopped on request. Run `{command}` to {then}.', file=stream)
+        return EXIT_FAILURE
     except KeyboardInterrupt:
         if reporter is not None:
             reporter.finish('stopped')
@@ -32609,6 +32637,12 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
     seeing.add_argument('--watch', action='store_true', dest='watch',
                         help='Watch a running build from this window. Closing it never stops '
                              'the build.')
+    seeing.add_argument('--stop', action='store_true', dest='stop',
+                        help='End a running site build after the record it is on. '
+                             'Run the same `fha site` command to build again.')
+    p.add_argument('--background', action='store_true', dest='background',
+                   help='Start the build in the background, at low priority, and give '
+                        'this window back. Watch it with --watch, stop it with --stop.')
     p.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
 
 
@@ -32625,6 +32659,8 @@ Build a browsable family website you can open in any browser.
   fha site --watch        Watch a running build; closing the window leaves it running
   fha site --fresh        Start over, rather than carry on from where a stopped build left off
   fha site --swap         Put a finished build that is waiting in place as it is
+  fha site --background   Build with this window free; low priority, nothing to keep open
+  fha site --stop         End a running build after the record it is on
 
 A stopped build carries on from where it stopped the next time you run it.
 The site opens from a plain file with no server: build it, then open it.
