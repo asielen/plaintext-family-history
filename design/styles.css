@@ -115,14 +115,19 @@
   --text-2xl:  2.125rem;   /* 34px  section headings           */
   --text-3xl:  clamp(2.125rem, 4.6vw, 3rem);   /* 34–48px  the page title */
 
+  --text-scale: 1;   /* 1 = as designed; the page's text and everything sized in rem grow with it */
+
   --leading-body:  1.55;
   --leading-prose: 1.75;
   --leading-tight: 1.15;
   --tracking-caps: 0.08em;   /* the "Private" tree card only */
 
   /* — Spacing (4px base) — */
-  --space-1: 0.25rem;  --space-2: 0.5rem;  --space-3: 0.75rem;  --space-4: 1rem;
-  --space-5: 1.5rem;   --space-6: 2rem;    --space-7: 3.5rem;   --space-8: 4.5rem;
+  --space-scale: 1;   /* 1 = as designed; `fha site look spacing` changes it */
+  --space-1: calc(0.25rem * var(--space-scale));  --space-2: calc(0.5rem * var(--space-scale));
+  --space-3: calc(0.75rem * var(--space-scale));  --space-4: calc(1rem * var(--space-scale));
+  --space-5: calc(1.5rem * var(--space-scale));   --space-6: calc(2rem * var(--space-scale));
+  --space-7: calc(3.5rem * var(--space-scale));   --space-8: calc(4.5rem * var(--space-scale));
 
   /* — Shape — */
   --radius-sm: 2px;    /* inputs, code */
@@ -139,6 +144,8 @@
   --sheet-pad-top: var(--space-6);           /* the sheet's padding above its first line */
   --sheet-pad-x:   clamp(1rem, 5vw, 4rem);   /* and at its sides */
   --page-pad:      var(--space-5);
+  --portrait-width: 9rem;   /* the portrait on a person page */
+  --card-min:       10rem;  /* the narrowest a picture tile may be (the middle size) */
 }
 
 /* Dark: the same roles, darker values. Follows the reader's device setting.
@@ -211,7 +218,7 @@ html:root[data-fha-light] {
    ("Show 50 more", the map's reset, suggestion lists). A component rule
    that sets `display` (.btn is inline-flex) would otherwise show them. */
 [hidden] { display: none !important; }
-html { -webkit-text-size-adjust: 100%; background: var(--page); }
+html { -webkit-text-size-adjust: 100%; background: var(--page); font-size: calc(100% * var(--text-scale)); }
 
 body {
   margin: 0;
@@ -1076,7 +1083,7 @@ table.date-marks strong { font-variant-numeric: tabular-nums lining-nums; }
 
 /* A picture card: its photo, else the page charm drawn large on a soft
    ground, so no card is a blank box; a few words in a dark corner badge. */
-ul.pcards { --card-min: 10rem; list-style: none; padding: 0; margin: 0; max-width: none; display: grid;
+ul.pcards { list-style: none; padding: 0; margin: 0; max-width: none; display: grid;
             grid-template-columns: repeat(auto-fill, minmax(min(var(--card-min), 100%), 1fr)); gap: var(--space-3); }
 /* Three tile sizes: data-size on the list, or a size switch whose key is a
    display key (data-view-tile on the list's root). */
@@ -2238,12 +2245,12 @@ a.fha-name:hover { color: var(--accent); }
    from the page, clamped to 1:2 and 2:1 around the marked faces), so the
    height follows and the room is kept before the picture arrives. The
    drawn stand-in and the "No photo yet" box keep the upright plate. */
-.person-portrait { float: right; width: 9rem; height: auto; aspect-ratio: 9 / 11; object-fit: cover;
+.person-portrait { float: right; width: var(--portrait-width); height: auto; aspect-ratio: 9 / 11; object-fit: cover;
                    border-radius: var(--radius-md); background: var(--surface-sunken);
                    margin: 0 0 var(--space-4) var(--space-5); }
 /* On a phone a short head (a name and no summary) would leave Key facts
    squeezed into the strip beside the portrait: they start under it. */
-@media (max-width: 32rem) { .person-portrait { width: 7rem; } .person-facts { clear: right; } }
+@media (max-width: 32rem) { .person-portrait { width: min(var(--portrait-width), 7rem); } .person-facts { clear: right; } }
 /* On the narrowest phones the portrait sits above the name, so a long name
    has the whole line and only a word longer than the line ever breaks. */
 @media screen and (max-width: 22.5rem) {

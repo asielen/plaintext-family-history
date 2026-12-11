@@ -128,6 +128,33 @@ The size scale is 13, 15, 17, 19, 26, 34, and 34 to 48 for the page title (`--te
 - `--sheet-pad-top` (32px) and `--sheet-pad-x` (`clamp(1rem, 5vw, 4rem)`) are the sheet's padding above its first line and at its sides; the home page's banner photo reaches out through them to the sheet's edges.
 - `--shadow-photo` is `none`. Nothing floats.
 
+### The look dials
+
+Eleven dials, each a plain name for one or two of these tokens, work with `fha site look NAME VALUE`, so an owner never has to write the CSS (`docs/CUSTOMIZING_SITE.md`). The command writes them in a marked block at the very top of `custom.css`, between `/* fha:look - written by fha site look; edit the rest of this file freely */` and `/* /fha:look */`. Everything below the block is the owner's own and wins over it. The dials are the names in the first column; `--reset` puts one back.
+
+| Dial | Token written | Default | Kind |
+|---|---|---|---|
+| `page` | `--page` | `#f2f1ee` (dark `#101010`) | colour, with `--dark` for dark screens |
+| `paper` | `--paper` | `#ffffff` (dark `#1a1a1a`) | colour, with `--dark` |
+| `ink` | `--ink` | `#111111` (dark `#eeeeee`) | colour, with `--dark` |
+| `accent` | `--accent` | `#b3261e` (dark `#ff8f85`) | colour, with `--dark` |
+| `links` | `--link` | the accent | colour, with `--dark` |
+| `heading-font` | `--font-display` and `--font-serif` | Playfair Display | typeface list |
+| `body-font` | `--font-sans` | Lato | typeface list |
+| `text-size` | `--text-scale` | `1` | 80% to 160%, or smaller, normal, larger, largest |
+| `spacing` | `--space-scale` | `1` | 70% to 160%, or tighter, normal, roomier, roomiest |
+| `portrait-size` | `--portrait-width` | `9rem` | 6rem to 16rem, or small, normal, large, largest |
+| `tile-size` | `--card-min` | `10rem` | 6rem to 24rem, or small, normal, large, largest |
+
+Four tokens exist for the dials alone, each with the value the site always had, so a site with no dial looks exactly as it did:
+
+- `--text-scale` multiplies the root font size (`html { font-size: calc(100% * var(--text-scale)) }`). Everything sized in `rem` grows with it, the spacing steps included.
+- `--space-scale` multiplies every `--space-N` step, which are written `calc(Nrem * var(--space-scale))`.
+- `--portrait-width` is the width of the portrait on a person page. On a phone the portrait never goes past `7rem`.
+- `--card-min` is the narrowest a picture tile may be, on lists of people and photos. It is the middle size: the S and L buttons keep their own `7rem` and `15rem`, and the gallery cards keep `13rem`.
+
+A dial change is a quick build: `custom.css` is not part of the tools, so `fha site` copies it and rebuilds no page.
+
 ---
 
 ## Layout

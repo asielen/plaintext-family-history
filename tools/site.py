@@ -6,6 +6,7 @@ site.py - fha site: the static-HTML family explorer (TOOLING §12).
   fha site --status | --watch | --stop [--root PATH]
   fha site --background [the build flags] [--root PATH]
   fha site set NAME VALUE | unset NAME | set --list [--dry-run] [--root PATH]   (site_settings.py)
+  fha site look NAME VALUE [--dark VALUE] | --reset [NAME] | --list [--dry-run]   (site_look.py)
 
 ARCHITECTURE OVERVIEW
 ----------------------
@@ -620,6 +621,7 @@ import site_pictures  # noqa: E402 - the Pictures step (`fha site pictures`)
 import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
 import site_settings  # noqa: E402 - `fha site set` and `fha site unset`
+import site_look  # noqa: E402 - `fha site look`
 import site_slots  # noqa: E402 - one page render, filled in for either site
 import site_both  # noqa: E402 - `fha site --both`: both sites in one run
 import site_shared  # noqa: E402 - shared pages written only when they change
@@ -33586,6 +33588,12 @@ def _cmd_site(args: argparse.Namespace) -> int:
     so they never wait for the long-run lock a build holds. `--background`
     starts the build detached and `--stop` ends a running one
     (`site_background`)."""
+    if getattr(args, 'step', None) == 'look':
+        return site_look.cmd_look(args)
+    if getattr(args, 'dark', None) is not None or getattr(args, 'reset', False):
+        print('`--dark` and `--reset` only mean something with `look`, as in '
+              '`fha site look accent "#3e4a3a" --dark "#9fc29a"`.', file=sys.stderr)
+        return EXIT_FAILURE
     if getattr(args, 'step', None) in ('set', 'unset'):
         return site_settings.cmd_settings(args, find_picture_for=_hero_finder)
     if getattr(args, 'words', None) or getattr(args, 'list_settings', False):
@@ -34021,13 +34029,22 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
 
 
 def _add_site_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument('step', nargs='?', choices=['pictures', 'set', 'unset'], default=None,
+    p.add_argument('step', nargs='?', choices=['pictures', 'set', 'unset', 'look'], default=None,
                    help='`pictures`: only save the web copy of every picture, write no pages. '
-                        '`set` and `unset`: change a site setting in fha.yaml (build nothing).')
+                        '`set` and `unset`: change a site setting in fha.yaml (build nothing). '
+                        '`look`: change the colours, text size, typefaces, spacing, '
+                        'portrait or tile size in custom.css (build nothing).')
     p.add_argument('words', nargs='*', metavar='SETTING VALUE',
-                   help='With `set`: the setting and its new value. With `unset`: the setting.')
+                   help='With `set`: the setting and its new value. With `unset`: the setting. '
+                        'With `look`: the dial and its new value.')
     p.add_argument('--list', action='store_true', dest='list_settings',
-                   help='With `set`: show every setting, its value now and what it does.')
+                   help='With `set`: show every setting, its value now and what it does. '
+                        'With `look`: show every dial.')
+    p.add_argument('--dark', metavar='VALUE', dest='dark', default=None,
+                   help='With `look` and a colour dial: the colour to use on dark screens.')
+    p.add_argument('--reset', action='store_true', dest='reset',
+                   help='With `look`: put one dial (or every dial, with no name) back to the '
+                        "design's own.")
     p.add_argument('--out', metavar='PATH', dest='out',
                    help='Output directory (default: generated/site/, or generated/site-linked/ with --linked).')
     mode = p.add_mutually_exclusive_group()
@@ -34089,6 +34106,9 @@ Build a browsable family website you can open in any browser.
                           fha site set hero.focus "center 30%"; --dry-run shows it first
   fha site unset NAME     Take a setting out of fha.yaml; the site goes back to its own choice
   fha site set --list     Every setting, its value now and what it does
+  fha site look NAME VALUE  Change the colours, text size, typefaces, spacing, portrait or
+                          tile size in custom.css (builds nothing), e.g. fha site look text-size larger
+  fha site look --list    Every dial, its value now and what it accepts; --reset puts one back
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
   fha site --fresh        Start over, rather than carry on from where a stopped build left off

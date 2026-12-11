@@ -93,6 +93,23 @@ The photo you name in `image` gets a web-sized copy with its hidden location and
 
 ### 3. The look: `.fha/design/custom.css`
 
+**The quick way: the dials.** You do not have to write any CSS to change the common things. One command changes each of them and says what it did:
+
+```
+fha site look text-size larger
+fha site look page "#f5efe0"
+fha site look accent "#3e4a3a" --dark "#9fc29a"
+fha site look portrait-size large
+fha site look --list
+fha site look --reset text-size
+```
+
+The dials are `page` (the colour behind the page), `paper` (the page itself), `ink` (the words), `accent` (links and pins), `links` (links alone), `heading-font` and `body-font` (the two typefaces), `text-size`, `spacing`, `portrait-size` (the portrait on a person's page) and `tile-size` (the picture tiles). A size can be a word, like `larger`, or a number, like `120%` or `11rem`; `fha site look --list` shows what each one accepts and what it is set to now. A colour can be a code like `#f5efe0` or a plain name like `ivory`. Add `--dark` with a second colour for people whose phone or computer is set to dark mode; without it, dark screens keep the design's own dark colours, and the command tells you so. If your colours would be hard to read together, the command says so, but it still makes the change.
+
+Every change prints what it replaced and the exact command that puts it back, and `fha site look --reset` with no name puts every dial back. The command only edits `custom.css` and never builds the site. Add `--dry-run` to see the change without making it. It keeps the dials in a short block at the very top of the file, marked with `fha:look`. Do not edit inside the block. Anything you write below it is yours, is never touched, and wins over the dials. A dial change is a quick build: run `fha site` and it shows up in about the time of any small change.
+
+For anything the dials do not cover, write CSS below the block, as described next.
+
 If you (or a helper) know a little CSS, one stylesheet restyles the **entire** site (colours, fonts, spacing, every page and the family tree) from one file. Most changes are a line or two:
 
 ```css
