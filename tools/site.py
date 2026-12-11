@@ -30608,14 +30608,14 @@ class _SiteBuilder:
     def _write_page(self, path: Path, template: str, ctx: dict) -> None:
         """Render `template` with shared context and write it. Per-page failures
         are caught and reported so one bad page never aborts the whole build."""
-        started = time.perf_counter()
         try:
             self._write_page_now(path, template, ctx)
         finally:
-            self.timings.page_written()
-            if self._unit is None:   # a record page is timed whole, in `_build_unit`
-                self.timings.page_time(_posix_rel(path, self.out_dir),
-                                       time.perf_counter() - started)
+            # A page's time runs from the page before it, so a list page's
+            # gathering counts too; a record page is timed whole, in `_build_unit`.
+            secs = self.timings.page_written()
+            if self._unit is None:
+                self.timings.page_time(_posix_rel(path, self.out_dir), secs)
             # The page is done: a hand-placed photo's warning on the next page
             # must never name this one (`_page_label`).
             self._page_label = ''

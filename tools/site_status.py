@@ -59,6 +59,7 @@ class BuildTimer:
         self._pages_now = 0
         self._current: tuple[str, float, int] | None = None
         self._page_secs: dict[str, float] = {}   # each page's slowest time
+        self._mark = time.perf_counter()          # when the last page (or stage) ended
 
     def begin(self, key: str) -> None:
         """Start timing phase `key`, ending the one running. Time adds to any
@@ -66,7 +67,8 @@ class BuildTimer:
         if key not in PHASE_GROUP:
             raise KeyError(f'unknown build phase: {key}')
         self.end()
-        self._current = (key, time.perf_counter(), self._pages_now)
+        self._mark = time.perf_counter()
+        self._current = (key, self._mark, self._pages_now)
 
     def end(self) -> None:
         """End the running phase, if any."""
@@ -77,8 +79,14 @@ class BuildTimer:
         self.seconds[key] = self.seconds.get(key, 0.0) + time.perf_counter() - start
         self.pages[key] = self.pages.get(key, 0) + self._pages_now - pages_before
 
-    def page_written(self) -> None:
+    def page_written(self) -> float:
+        """Count one page and return the seconds since the last page (or the
+        stage's start): the page's own work, the facts gathered for it
+        included."""
         self._pages_now += 1
+        now = time.perf_counter()
+        secs, self._mark = now - self._mark, now
+        return secs
 
     def page_time(self, path: str, seconds: float) -> None:
         """Note how long `path` (relative to the site folder) took; a page

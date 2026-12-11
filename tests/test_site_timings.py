@@ -12,6 +12,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -116,6 +117,17 @@ class SecondPass(unittest.TestCase):
         self.assertEqual(len(rows), site_status.SLOWEST)
         self.assertEqual(rows[0], {'path': 'persons/p29.html', 'seconds': 30.0})
         self.assertEqual(len({r['path'] for r in rows}), site_status.SLOWEST)
+
+    def test_a_shared_page_counts_the_work_before_its_write(self):
+        # A list page that spends 10 s gathering its facts and 0.1 s writing
+        # is a 10.1 s page: the time since the previous page (or the stage's
+        # start) is the page's.
+        clock = iter([0.0, 10.1, 10.5])
+        t = site_status.BuildTimer()
+        with mock.patch.object(site_status.time, 'perf_counter', lambda: next(clock)):
+            t.begin('shared')                                  # the stage starts at 0.0
+            self.assertAlmostEqual(t.page_written(), 10.1)     # facts gathered, page written
+            self.assertAlmostEqual(t.page_written(), 0.4)      # the next page starts from 10.1
 
     def test_quick_build_leaves_the_last_full_file_alone(self):
         import tempfile
