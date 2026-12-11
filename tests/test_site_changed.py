@@ -18,8 +18,10 @@ checked too.
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import io
+import json
 import os
 import random
 import re
@@ -68,23 +70,67 @@ def _touch_later(path: Path) -> None:
     os.utime(path, ns=(now, now))
 
 
+# Every case starts from the same thing: example-archive plus the class's own
+# changes (`prepare_archive`), indexed and built once in full. That start is
+# built once a test run per kind of start (the process's first case of that
+# kind builds it as before and keeps a copy); every later case copies the
+# copy (a fraction of a second) instead of building again. A case never
+# touches the kept copy: it edits its own.
+_STARTS: dict[tuple, tuple[Path, Path, Path]] = {}
+_STARTS_TMP: tempfile.TemporaryDirectory | None = None
+
+
+def _start_dir() -> Path:
+    global _STARTS_TMP
+    if _STARTS_TMP is None:
+        _STARTS_TMP = tempfile.TemporaryDirectory()
+        atexit.register(_STARTS_TMP.cleanup)
+    return Path(_STARTS_TMP.name)
+
+
 class _ArchiveCase(unittest.TestCase):
     """A fresh copy of example-archive, indexed, with one full build of its
     site (and that build's record) in `self.out`."""
 
     linked = False
 
+    def _start_key(self) -> tuple:
+        return (type(self).prepare_archive, self.linked, getattr(self, 'recording_ok', None))
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / 'archive'
+        self.out = Path(self._tmp.name) / 'site'
+        key = self._start_key()
+        kept = _STARTS.get(key)
+        if kept is not None:
+            self._copy_start(kept)
+            return
         shutil.copytree(ROOT / 'example-archive', self.root,
                         ignore=shutil.ignore_patterns('generated', '.cache'))
-        self.out = Path(self._tmp.name) / 'site'
         self.prepare_archive()
         _quiet(index_mod.build_index, self.root, {})
         result = _quiet(site.run_site, self.root, self.out, linked=self.linked)
         self.assertEqual(result['status'], 'ok', result['messages'])
+        keep = _start_dir() / f'start{len(_STARTS)}'
+        shutil.copytree(self._tmp.name, keep, ignore=shutil.ignore_patterns('site-full'))
+        _STARTS[key] = (keep, self.root, self.out)
+
+    def _copy_start(self, kept: tuple[Path, Path, Path]) -> None:
+        """This case's own copy of the kept start. The build record is named
+        for the site folder's path, so it moves to this copy's name."""
+        folder, built_root, built_out = kept
+        shutil.copytree(folder / 'archive', self.root)
+        shutil.copytree(folder / 'site', self.out)
+        record = self.root / site_changes.MANIFEST_DIR / site_changes.manifest_path(
+            self.root, built_out).name
+        text = record.read_text(encoding='utf-8')
+        # The record names the files a page read by full path.
+        for form in (str, Path.as_posix):
+            text = text.replace(json.dumps(form(built_root))[1:-1], json.dumps(form(self.root))[1:-1])
+        record.unlink()
+        site_changes.manifest_path(self.root, self.out).write_text(text, encoding='utf-8')
 
     def prepare_archive(self) -> None:
         """Changes to the archive before its first index and build."""
