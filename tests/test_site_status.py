@@ -661,7 +661,7 @@ class CommandLine(unittest.TestCase):
         self.assertTrue(std.startswith('Site built: '), std)
         lines = [ln for ln in err.splitlines() if ln.split(' (')[0].split(':')[0] in ss.GROUPS]
         self.assertEqual([ln.split(' (')[0].split(':')[0] for ln in lines][:3],
-                         ['Getting ready', 'Source pages', 'Person pages'])
+                         ['Getting ready', 'Pictures', 'Source pages'])
         self.assertEqual(ss.read_status(root)['state'], 'finished')
         self.assertTrue((root / ss.LOG_FILE).exists())
 

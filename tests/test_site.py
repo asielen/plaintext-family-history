@@ -37,6 +37,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import _lib
 import chart_cases
+import site_pictures
 from index import _DDL as INDEX_DDL
 from photoindex import _DDL as PHOTOS_DDL
 from _lib import (
@@ -2790,6 +2791,12 @@ def _no_record_row_pictures(test: unittest.TestCase) -> None:
                                          lambda self, sid, page_dir: None)
     patcher.start()
     test.addCleanup(patcher.stop)
+    # The Pictures step makes that small copy ahead too; leave it out as well.
+    wanted = site_pictures.wanted
+    ahead = unittest.mock.patch.object(
+        site_pictures, 'wanted', lambda *a, **kw: wanted(*a, **{**kw, 'source_thumbs': False}))
+    ahead.start()
+    test.addCleanup(ahead.stop)
 
 
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
@@ -2839,7 +2846,7 @@ class DerivativeCacheTests(_Base):
     def _run_spied(self, **kw):
         """Build once, recording every original the build had to decode."""
         with unittest.mock.patch.object(
-                site, '_make_derivative', wraps=site._make_derivative) as spy:
+                site, '_picture_bytes', wraps=site._picture_bytes) as spy:
             res = self._run(**kw)
         return res, [Path(c.args[0]).name for c in spy.call_args_list]
 
@@ -2945,7 +2952,7 @@ class DerivativeCacheTests(_Base):
 
         def build(out: Path):
             with unittest.mock.patch.object(
-                    site, '_make_derivative', wraps=site._make_derivative) as spy:
+                    site, '_picture_bytes', wraps=site._picture_bytes) as spy:
                 res = site.run_site(root, out, linked=False)
             self.assertEqual(res['status'], 'ok', res['messages'])
             files = {p.relative_to(out).as_posix(): p.read_bytes()
@@ -3131,7 +3138,7 @@ class DerivativeCacheTests(_Base):
         self._make_photos_fresh()
         code, out, err = self._cli()
         self.assertEqual(code, site.EXIT_CLEAN, err)
-        [note] = self._cache_notes()
+        note = self._cache_notes()[0]   # the full-size copy; the small one stays good
         note.write_text('{', encoding='utf-8')
 
         code, out, err = self._cli()
@@ -3192,7 +3199,7 @@ class DerivativeCacheTests(_Base):
             res, decoded = self._run_spied(linked=False)
         self.assertEqual(res['status'], 'ok', res['messages'])
         self.assertEqual(res.exit_code, site.EXIT_WARNINGS if res['messages'] else site.EXIT_CLEAN)
-        self.assertEqual(decoded, ['pic.png'])              # made from the original
+        self.assertEqual(set(decoded), {'pic.png'})         # made from the original
         self.assertEqual(self._media(), good)
         self.assertTrue(any('could not open the saved web pictures' in m for m in res['notes']),
                         res['notes'])
@@ -3454,7 +3461,7 @@ class DerivativeCacheTests(_Base):
         future = time.time() + 5
         os.utime(moved / '.cache' / 'index.sqlite', (future, future))
         with unittest.mock.patch.object(
-                site, '_make_derivative', wraps=site._make_derivative) as spy:
+                site, '_picture_bytes', wraps=site._picture_bytes) as spy:
             res = site.run_site(moved, moved / '.cache' / 'site', linked=False)
         self.assertEqual(res['status'], 'ok', res['messages'])
         self.assertEqual(spy.call_count, 0, 'pictures were made again after the archive moved')
@@ -3504,7 +3511,7 @@ class DerivativeCacheTests(_Base):
         self._photo_source('s-1111111111', 'photos/1880/pic.png')
         self._photo_source('s-2222222222', 'Photos/1880/PIC.png')
         _, decoded = self._run_spied(linked=False)
-        self.assertEqual(decoded, ['pic.png'])
+        self.assertEqual([d.lower() for d in decoded], ['pic.png'])
         self.assertEqual(len(self._cache_notes()), 1)
 
     # A `roots:` change that gives a file a new key (PR #264 audit, F1): the
@@ -3885,6 +3892,18 @@ class HomeBannerSizesTests(_Base):
         self.assertFalse((self.out_dir / 'media').exists())
 
 
+class _InProcessSpy:
+    """The pictures this process decoded: `_picture_bytes` calls, less the
+    ones the inline stand-in for the workers made through `_picture_job`."""
+
+    def __init__(self, spy) -> None:
+        self._spy = spy
+
+    @property
+    def call_count(self) -> int:
+        return self._spy.call_count - len(_InlineExecutor.submitted)
+
+
 class _InlineExecutor:
     """A stand-in for ProcessPoolExecutor that runs each job the moment it is
     handed over, in this process, and records what it was given. It keeps the
@@ -3998,8 +4017,9 @@ class ParallelPictureTests(_Base):
             if inline:
                 stack.enter_context(unittest.mock.patch(
                     'concurrent.futures.ProcessPoolExecutor', _InlineExecutor))
-            yield stack.enter_context(unittest.mock.patch.object(
-                site, '_make_derivative', wraps=site._make_derivative))
+            spy = stack.enter_context(unittest.mock.patch.object(
+                site, '_picture_bytes', wraps=site._picture_bytes))
+            yield _InProcessSpy(spy)
 
     def _fresh_build(self, **workers_kw):
         """A first build: nothing saved yet. Returns (site files, messages,
@@ -4048,23 +4068,25 @@ class ParallelPictureTests(_Base):
         parallel, parallel_messages, parallel_notes, parallel_decoded = build('parallel', 2)
         media = [rel for rel in serial if rel.startswith('media/')]
         self.assertGreater(len(media), 3)
-        # One decode per distinct picture: the same photo placed in two
-        # spots (a portrait that a story also shows as a figure) is made
-        # once and its saved copy written to the second spot.
+        # The Pictures step makes each web copy once, ahead of the pages (and
+        # a few it could not foresee, such as portraits, during them); a
+        # photo shown in two spots is one saved copy written twice.
         distinct = len({serial[rel] for rel in media})
-        self.assertEqual(serial_decoded, distinct)
-        self.assertEqual(parallel_decoded, 0, 'the pictures were not made by the workers')
+        self.assertGreaterEqual(serial_decoded, distinct)
+        self.assertLess(parallel_decoded, serial_decoded,
+                        'the pictures were not made by the workers')
         self.assertEqual(sorted(parallel), sorted(serial))
         self.assertEqual([rel for rel in serial if serial[rel] != parallel[rel]], [])
         self.assertEqual(parallel_messages, serial_messages)
         self.assertEqual(parallel_notes, serial_notes)
-        self.assertEqual(len(list((root / '.cache' / 'site-derivatives').glob('*.json'))),
-                         distinct, 'every picture the workers made should be saved')
+        self.assertGreaterEqual(len(list((root / '.cache' / 'site-derivatives').glob('*.json'))),
+                                distinct, 'every picture the workers made should be saved')
 
     def test_a_picture_the_workers_cannot_make_gives_the_serial_pages_and_warnings(self):
-        # The pages are written before a worker's answer arrives. When one
-        # picture fails, the build is redone one at a time - and must come
-        # out exactly as a build without workers, warning order included.
+        # Every picture is made before the first page is written, so a
+        # picture that fails is known by then: its pages leave it off, with
+        # its warning, and the build does not go round again. The pages and
+        # warnings equal a build without workers.
         self._three_sources_and_a_broken_scan()
         self._set_workers(1)
         serial, serial_messages, _, _ = self._fresh_build()
@@ -4075,11 +4097,11 @@ class ParallelPictureTests(_Base):
         with unittest.mock.patch.object(
                 site._SiteBuilder, 'run', autospec=True, side_effect=site._SiteBuilder.run) as run:
             parallel, parallel_messages, _, decoded = self._fresh_build()
-        self.assertEqual(run.call_count, 2, 'the failed picture should trigger one serial rebuild')
+        self.assertEqual(run.call_count, 1, 'a failed picture sent the build round again')
         self.assertEqual(sorted(_InlineExecutor.submitted),
                          ['broken.jpg', 'pic1.png', 'pic2.png', 'pic3.png'])
-        self.assertEqual(decoded, 1, 'the rebuild should copy what the workers made, '
-                                     'and retry only the broken scan')
+        self.assertEqual(decoded, 0, 'the pages copied what the step made')
+        self.assertEqual(len(list(self._cache_dir().glob('*.failed'))), 1)
         self.assertEqual(sorted(parallel), sorted(serial))
         self.assertEqual([rel for rel in serial if serial[rel] != parallel[rel]], [])
         self.assertEqual(parallel_messages, serial_messages)
@@ -4105,11 +4127,13 @@ class ParallelPictureTests(_Base):
 
     # - privacy is decided before a picture is handed over -
 
-    def test_a_withheld_or_living_picture_never_reaches_a_worker(self):
-        # On the candidate lists: a living person's photo on a published
-        # source page, and a restricted source's scan. Both are refused by
-        # their gates before any picture is made. (A banner placed by hand
-        # would ship by the owner's choice, #622, so none is set here.)
+    def test_a_withheld_or_living_picture_is_made_ahead_but_never_published(self):
+        # The Pictures step saves a copy of every picture, whoever it shows,
+        # in the private cache. On the candidate lists: a living person's
+        # photo on a published source page, and a restricted source's scan.
+        # Their gates still refuse them at the pages, so neither reaches
+        # media/ or any page. (A banner placed by hand would ship by the
+        # owner's choice, #622, so none is set here.)
         (self.archive_root / 'fha.yaml').write_text(
             'roots:\n  photos: photos\nsite:\n  picture_workers: 2\n', encoding='utf-8')
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe', living='true')
@@ -4133,10 +4157,18 @@ class ParallelPictureTests(_Base):
         with self._workers():
             res = self._run(linked=False)
         self.assertEqual(res['status'], 'ok', res['messages'])
-        self.assertEqual(_InlineExecutor.submitted, ['public.png'])
+        self.assertEqual(sorted(set(_InlineExecutor.submitted)),
+                         ['jane.png', 'private.png', 'public.png'])
         self.assertEqual([rel.split('/')[-1] for rel in self._media()],
                          [site.media_file_name('photos/1900/public.png')])
-        self.assertEqual(len(self._cache_notes()), 1, 'only the public picture may be made')
+        # The copies made ahead stay in the private cache...
+        self.assertGreaterEqual(len(self._cache_notes()), 3)
+        # ...and no file of the built site holds a withheld picture's bytes.
+        withheld = {p.read_bytes() for p in self._cache_dir().glob('*.jpg')} - {
+            data for rel, data in self._media().items()}
+        built = {p.read_bytes() for p in self.out_dir.rglob('*') if p.is_file()}
+        self.assertTrue(withheld)
+        self.assertFalse(withheld & built)
         self.assertIn('image kept in the archive',
                       self._read('sources/s-2222222222.html'))
         # Neither the withheld file's name nor its caption reaches the home page.
@@ -4232,7 +4264,8 @@ class ParallelPictureTests(_Base):
         # The handed-back picture was made here, and so was every one after
         # it, so each answer was known before its page: no second pass.
         self.assertEqual(run.call_count, 1)
-        self.assertEqual(decoded, 4)
+        # Four made here; the spy takes the one handed over off its count.
+        self.assertEqual(decoded, 3)
         self.assertEqual((files, messages, notes), serial[:3])
 
     # - saved pictures -
@@ -4302,10 +4335,10 @@ class ParallelPictureTests(_Base):
         self.assertEqual(len(serial), 1, serial)
         self.assertEqual(self._shown_warnings(2, 1), serial)
 
-    def test_a_broken_scans_warning_shows_once_despite_the_second_pass(self):
-        # A huge scan that warns and then cannot be made: its failure in a
-        # worker sends the build round again, one at a time, where it warns
-        # again. Python must still show it once, as a one-at-a-time build does.
+    def test_a_broken_scans_warning_shows_once(self):
+        # A huge scan that warns and then cannot be made: it warns in the
+        # Pictures step. Python must still show it once, as a one-at-a-time
+        # build does, however many times a page asks for it.
         self._huge_scan('photos/1880/huge.png', 9600, truncate=True)
         self._photo_source('s-1111111111', 'photos/1880/huge.png')
         serial = self._shown_warnings(1, 0)
@@ -4313,16 +4346,16 @@ class ParallelPictureTests(_Base):
         with unittest.mock.patch.object(site._SiteBuilder, 'run', autospec=True,
                                         side_effect=site._SiteBuilder.run) as run:
             parallel = self._shown_warnings(2, 0)
-        self.assertEqual(run.call_count, 2, 'the broken scan should have gone to a worker')
+        self.assertEqual(run.call_count, 1, 'the broken scan sent the build round again')
         self.assertEqual(parallel, serial)
 
     # - scans that can never be made (PR #242 audit F2) -
 
-    def test_scans_that_never_work_do_not_make_every_rebuild_go_round_twice(self):
-        # More broken scans than the first few made in-process: on a rebuild
-        # they are the only misses, so one reached a worker, failed, and sent
-        # every rebuild round a second time. A failed scan now leaves a note,
-        # and the next build makes it here, at once.
+    def test_scans_that_never_work_are_known_before_any_page_is_written(self):
+        # More broken scans than the first few made in-process. The step
+        # leaves each a `.failed` note, the pages leave them off with one
+        # warning each, no build goes round twice, and the next build tries
+        # them here, at once, never in a worker.
         broken = []
         for i in range(10):
             rel = f'photos/1890/broken{i}.jpg'
@@ -4341,7 +4374,7 @@ class ParallelPictureTests(_Base):
                                              side_effect=site._SiteBuilder.run)
         with run_spy as run:
             self._fresh_build(before_pool=site._PICTURES_BEFORE_POOL)
-        self.assertEqual(run.call_count, 2, 'the first build should go round twice')
+        self.assertEqual(run.call_count, 1, 'the first build went round twice')
         self.assertEqual(len(list(self._cache_dir().glob('*.failed'))), 10)
 
         for _ in range(2):
@@ -4417,7 +4450,8 @@ class ParallelPictureTests(_Base):
                 unittest.mock.patch.object(site._PicturePool, 'close', spy_close):
             with self.assertRaises(KeyboardInterrupt):
                 self._run(linked=False)
-        self.assertEqual(closes, [True], 'the workers were not stopped as an interrupted build')
+        # The step had finished and let its helpers go before the interrupt.
+        self.assertEqual(closes, [False])
         self.assertEqual(multiprocessing.active_children(), [])
         leftovers = [p.name for p in self._cache_dir().glob('*')] if self._cache_dir().is_dir() else []
         self.assertFalse([n for n in leftovers if n.startswith('.tmp-')], leftovers)
@@ -4481,6 +4515,203 @@ class ParallelPictureTests(_Base):
 
 
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
+class PicturesFirstTests(_Base):
+    """`fha site pictures` (TOOLING §12, "Pictures first"): every web copy is
+    saved before any page is written, so a first build shows one honest
+    Pictures stage, a picture that cannot be made is known before its pages
+    are, and no build goes round twice. The pages are the same as ever, and
+    a picture reaches media/ only when a page asks for it."""
+
+    _make_photos_db = AssetTests._make_photos_db
+    _make_photos_fresh = AssetTests._make_photos_fresh
+    _image = DerivativeCacheTests._image
+    _photo_source = DerivativeCacheTests._photo_source
+    _cache_dir = DerivativeCacheTests._cache_dir
+    _cache_notes = DerivativeCacheTests._cache_notes
+    _media = DerivativeCacheTests._media
+    _site_files = ParallelPictureTests._site_files
+    _workers = ParallelPictureTests._workers
+    _set_workers = ParallelPictureTests._set_workers
+    _three_sources_and_a_broken_scan = ParallelPictureTests._three_sources_and_a_broken_scan
+
+    def setUp(self) -> None:
+        super().setUp()
+        _no_record_row_pictures(self)
+        _InlineExecutor.submitted = []
+        (self.archive_root / 'fha.yaml').write_text('roots:\n  photos: photos\n', encoding='utf-8')
+
+    def _pictures(self, **kw):
+        """`fha site pictures`, as the library entry point runs it."""
+        self.conn.commit()
+        future = time.time() + 5
+        os.utime(self.archive_root / '.cache' / 'index.sqlite', (future, future))
+        write_path_manifest(
+            index_manifest_path(self.archive_root), record_path_manifest(self.archive_root))
+        return site.run_pictures(self.archive_root, **kw)
+
+    def _two_sources(self) -> None:
+        for i, colour in enumerate(((200, 10, 10), (10, 200, 10)), start=1):
+            self._image(f'photos/1880/pic{i}.png', colour=colour)
+            self._photo_source(f's-{i}{i}{i}{i}{i}{i}{i}{i}{i}{i}', f'photos/1880/pic{i}.png')
+
+    def test_the_command_saves_every_picture_and_writes_no_pages(self):
+        self._two_sources()
+        out = self._pictures()
+        self.assertEqual(out['status'], 'ok', out['messages'])
+        self.assertEqual((out['result'].total, out['result'].made, out['result'].saved), (2, 2, 0))
+        self.assertEqual(len(self._cache_notes()), 2)
+        self.assertFalse(self.out_dir.exists(), 'the command wrote a site')
+
+    def test_the_command_makes_only_what_is_missing_and_can_be_run_again(self):
+        self._two_sources()
+        self._pictures()
+        with unittest.mock.patch.object(site, '_picture_bytes',
+                                        wraps=site._picture_bytes) as spy:
+            again = self._pictures()
+        self.assertEqual(spy.call_count, 0)
+        self.assertEqual((again['result'].made, again['result'].saved), (0, 2))
+        self._image('photos/1880/pic3.png', colour=(1, 2, 3))
+        self._photo_source('s-3333333333', 'photos/1880/pic3.png')
+        with unittest.mock.patch.object(site, '_picture_bytes',
+                                        wraps=site._picture_bytes) as spy:
+            third = self._pictures()
+        self.assertEqual([Path(c.args[0]).name for c in spy.call_args_list], ['pic3.png'])
+        self.assertEqual((third['result'].made, third['result'].saved), (1, 2))
+
+    def test_a_stopped_run_keeps_what_it_made_and_carries_on(self):
+        self._two_sources()
+        real = site._picture_bytes
+        calls = []
+
+        def stops_on_the_second(src, *a, **kw):
+            calls.append(Path(src).name)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            return real(src, *a, **kw)
+
+        with unittest.mock.patch.object(site, '_picture_bytes', stops_on_the_second):
+            with self.assertRaises(KeyboardInterrupt):
+                self._pictures()
+        self.assertEqual(len(self._cache_notes()), 1)
+        again = self._pictures()
+        self.assertEqual((again['result'].made, again['result'].saved), (1, 1))
+        self.assertEqual(len(self._cache_notes()), 2)
+
+    def test_a_full_build_makes_every_picture_before_the_first_page(self):
+        self._two_sources()
+        seen = []
+        real = site._SiteBuilder.build_source_page
+
+        def first_page(builder, sid):
+            seen.append(len(self._cache_notes()))
+            return real(builder, sid)
+
+        with unittest.mock.patch.object(site._SiteBuilder, 'build_source_page', first_page):
+            res = self._run(linked=False)
+        self.assertEqual(res['status'], 'ok', res['messages'])
+        self.assertEqual(seen[0], 2, 'a page was written before the pictures were made')
+        timing = json.loads((self.archive_root / '.cache' / 'site-builds'
+                             / 'last-timings.json').read_text(encoding='utf-8'))
+        self.assertIn('pictures', timing['phases'])
+        self.assertEqual(timing['phases']['pictures']['group'], 'Pictures')
+
+    def test_a_picture_that_cannot_be_made_is_left_off_with_one_warning_and_no_second_pass(self):
+        self._three_sources_and_a_broken_scan()
+        # The broken scan is on two source pages' lists: still one warning.
+        self._photo_source('s-5555555555', 'photos/1890/broken.jpg')
+        with unittest.mock.patch.object(site._SiteBuilder, 'run', autospec=True,
+                                        side_effect=site._SiteBuilder.run) as run:
+            res = self._run(linked=False)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(len(list(self._cache_dir().glob('*.failed'))), 1)
+        said = [m for m in res['messages'] if 'broken.jpg' in m]
+        self.assertEqual(len(said), len(set(said)), said)
+        self.assertEqual(len([m for m in said if 'could not build a web image' in m]), 1)
+        self.assertIn('image could not be processed', self._read('sources/s-4444444444.html'))
+        self.assertFalse(hasattr(site._SiteBuilder, 'needs_serial_rebuild'))
+
+    def test_a_quick_build_and_the_linked_preview_have_no_pictures_step(self):
+        self._two_sources()
+        self._run(linked=False)
+        with unittest.mock.patch.object(site._SiteBuilder, '_pictures_step') as step:
+            res = self._run_changed()
+        self.assertEqual(res['status'], 'ok', res['messages'])
+        self.assertIsNotNone(res['rebuilt'], 'not a quick build')
+        self.assertEqual(step.call_count, 0)
+        shutil.rmtree(self._cache_dir())
+        self._run(linked=True)
+        self.assertFalse(self._cache_dir().exists(), 'the preview made saved pictures')
+
+    def _run_changed(self):
+        self.conn.commit()
+        future = time.time() + 5
+        os.utime(self.archive_root / '.cache' / 'index.sqlite', (future, future))
+        write_path_manifest(
+            index_manifest_path(self.archive_root), record_path_manifest(self.archive_root))
+        return site.run_site(self.archive_root, self.out_dir, linked=False, changed=True)
+
+    def test_pictures_made_ahead_are_kept_when_no_page_uses_them(self):
+        self._image('photos/1880/sealed.png', colour=(5, 5, 5))
+        self._image('photos/1880/open.png', colour=(9, 9, 9))
+        self._photo_source('s-1111111111', 'photos/1880/sealed.png', restricted=1)
+        self._photo_source('s-2222222222', 'photos/1880/open.png')
+        self._pictures()
+        self.assertEqual(len(self._cache_notes()), 2)
+        res = self._run(linked=False)
+        self.assertEqual(res['status'], 'ok', res['messages'])
+        self.assertEqual(len(self._cache_notes()), 2, 'pruning removed a picture no page used')
+        self._run(linked=False)
+        self.assertEqual(len(self._cache_notes()), 2)
+        # Kept in the private cache, never published.
+        self.assertEqual([rel.split('/')[-1] for rel in self._media()],
+                         [site.media_file_name('photos/1880/open.png')])
+
+    def test_a_picture_that_changed_since_the_step_is_made_in_the_main_process(self):
+        from PIL import Image
+        self._two_sources()
+        self._pictures()
+        changed = self.archive_root / 'photos' / '1880' / 'pic1.png'
+        Image.new('RGB', (2000, 1500), (250, 0, 0)).save(changed)
+        _age(changed, 1800)
+        with unittest.mock.patch.object(site, '_picture_bytes', wraps=site._picture_bytes) as spy:
+            res = self._run(linked=False)
+        self.assertEqual(res['status'], 'ok', res['messages'])
+        # Made once more: by the Pictures step of this very build.
+        self.assertEqual([Path(c.args[0]).name for c in spy.call_args_list], ['pic1.png'])
+        expected = self.archive_root / 'expected.jpg'
+        self.assertTrue(site._make_derivative(changed, expected))
+        shown = [d for rel, d in self._media().items()
+                 if rel.endswith(site.media_file_name('photos/1880/pic1.png'))]
+        self.assertEqual(shown, [expected.read_bytes()])
+
+    def test_the_command_reports_in_plain_words_and_by_exit_code(self):
+        self._three_sources_and_a_broken_scan()
+        self.conn.commit()
+        future = time.time() + 5
+        os.utime(self.archive_root / '.cache' / 'index.sqlite', (future, future))
+        write_path_manifest(
+            index_manifest_path(self.archive_root), record_path_manifest(self.archive_root))
+        args = argparse.Namespace(root=str(self.archive_root), step='pictures', quiet=True)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = site._cmd_site(args)
+        self.assertEqual(code, site.EXIT_WARNINGS, err.getvalue())
+        self.assertIn('4 wanted', out.getvalue())
+        self.assertIn('3 made now', out.getvalue())
+        self.assertIn('1 could not be made', out.getvalue())
+
+    def test_the_site_is_the_same_with_and_without_the_step(self):
+        self._three_sources_and_a_broken_scan()
+        with_step = self._run(linked=False)
+        files = self._site_files()
+        shutil.rmtree(self._cache_dir())
+        with unittest.mock.patch.object(site._SiteBuilder, '_pictures_step', lambda self: None):
+            without = self._run(linked=False)
+        self.assertEqual(self._site_files(), files)
+        self.assertEqual(without['messages'], with_step['messages'])
+
+
+@unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
 class RecordThumbPictureTests(_Base):
     """The Sources list's small copy of each scan (media/thumbs) is a second
     picture made from every scan, so it keeps the promises the page's own
@@ -4517,7 +4748,7 @@ class RecordThumbPictureTests(_Base):
         with unittest.mock.patch.object(
                 site._SiteBuilder, 'run', autospec=True, side_effect=site._SiteBuilder.run) as run:
             parallel, parallel_messages, _, _ = self._fresh_build()
-        self.assertEqual(run.call_count, 2, 'the broken scan should send the build back to serial')
+        self.assertEqual(run.call_count, 1, 'the broken scan sent the build round again')
         self.assertEqual(sorted(parallel), sorted(serial))
         self.assertEqual([rel for rel in serial if serial[rel] != parallel[rel]], [])
         self.assertEqual(parallel_messages, serial_messages)
