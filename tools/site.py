@@ -607,6 +607,7 @@ from _lib import (
     walk_files,)
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 import site_changes  # noqa: E402 - `fha site --changed`
+import site_status  # noqa: E402 - phase names and the build's timing file
 
 configure_utf8_stdout()
 
@@ -9681,6 +9682,9 @@ class _SiteBuilder:
         # as if it had worked, so the build is redone one picture at a time
         # (`_site_payload`), exactly as a build without workers would run.
         self.needs_serial_rebuild = False
+        # Seconds per phase and the slowest pages, saved after the build
+        # (`site_status`); it reads and changes nothing the pages show.
+        self.timings = site_status.BuildTimer()
         # Set once every picture handed to the workers has landed. Until then,
         # stopping the workers means the build was interrupted (`_close_pictures`).
         self._pictures_finished = False
@@ -12260,13 +12264,13 @@ class _SiteBuilder:
         self._derived_from[os.path.normcase(os.path.abspath(dest))] = os.path.normcase(os.path.abspath(src))
         cache = self.derivative_cache
         if cache is None:
-            return _make_derivative(src, dest, max_px, crop)
+            return self._make_counted(src, dest, max_px, crop)
         self._collect_pictures()   # write out whatever the workers have finished
         try:
             st = os.stat(src)
         except OSError:
             self._collect_pictures(dest)
-            return _make_derivative(src, dest, max_px, crop)
+            return self._make_counted(src, dest, max_px, crop)
         fields = cache.entry_fields(src, st, max_px, dest.suffix, crop)
         key = cache.entry_key(fields)
         if self._derived_dests.get(dest) == key:
@@ -12282,7 +12286,8 @@ class _SiteBuilder:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(data)
             except OSError:
-                return _make_derivative(src, dest, max_px, crop)
+                return self._make_counted(src, dest, max_px, crop)
+            self.timings.picture('reused')
             self._derived_dests[dest] = key
             return True
         # A face crop is small and few: it is made here, never sent to a worker.
@@ -12290,12 +12295,20 @@ class _SiteBuilder:
             self._derived_dests[dest] = key
             return True
         self._collect_pictures(dest)
-        if not _make_derivative(src, dest, max_px, crop):
+        if not self._make_counted(src, dest, max_px, crop):
             self._note_failure(src, st, key, fields)
             return False
         self._derived_dests[dest] = key
         self._save_for_reuse(src, st, key, fields, dest)
         return True
+
+    def _make_counted(self, src: Path, dest: Path, max_px: int,
+                      crop: tuple[float, float, float, float] | None = None) -> bool:
+        """`_make_derivative`, counting the picture as made or failed for the
+        timing file (`site_status`)."""
+        ok = _make_derivative(src, dest, max_px, crop)
+        self.timings.picture('made' if ok else 'failed')
+        return ok
 
     def _save_for_reuse(self, src: Path, st: os.stat_result, key: str, fields: dict,
                         dest: Path, data: bytes | None = None) -> None:
@@ -12392,7 +12405,7 @@ class _SiteBuilder:
         if broken:
             if self._picture_pool is not None:
                 self._picture_pool.broken = True
-            if not _make_derivative(job.src, job.dest, job.max_px):
+            if not self._make_counted(job.src, job.dest, job.max_px):
                 self._note_failure(job.src, job.st, job.key, job.fields)
                 self.needs_serial_rebuild = True
                 return
@@ -12401,6 +12414,7 @@ class _SiteBuilder:
         for message, category, filename, lineno in caught:
             _warn_as_raised_at(message, category, filename, lineno)
         if data is None:
+            self.timings.picture('failed')
             self._note_failure(job.src, job.st, job.key, job.fields)
             self.needs_serial_rebuild = True
             return
@@ -12408,8 +12422,10 @@ class _SiteBuilder:
             job.dest.parent.mkdir(parents=True, exist_ok=True)
             job.dest.write_bytes(data)
         except OSError:
+            self.timings.picture('failed')
             self.needs_serial_rebuild = True
             return
+        self.timings.picture('made')
         self._save_for_reuse(job.src, job.st, job.key, job.fields, job.dest, data)
 
     def _close_pictures(self) -> None:
@@ -30592,9 +30608,14 @@ class _SiteBuilder:
     def _write_page(self, path: Path, template: str, ctx: dict) -> None:
         """Render `template` with shared context and write it. Per-page failures
         are caught and reported so one bad page never aborts the whole build."""
+        started = time.perf_counter()
         try:
             self._write_page_now(path, template, ctx)
         finally:
+            self.timings.page_written()
+            if self._unit is None:   # a record page is timed whole, in `_build_unit`
+                self.timings.page_time(_posix_rel(path, self.out_dir),
+                                       time.perf_counter() - started)
             # The page is done: a hand-placed photo's warning on the next page
             # must never name this one (`_page_label`).
             self._page_label = ''
@@ -30746,6 +30767,8 @@ class _SiteBuilder:
         from that build's record (`_build_unit`). The shared pages (home,
         indexes, search, charts, calendar and the rest) are always rebuilt.
         None, the default, builds everything from an emptied folder."""
+        timings = self.timings
+        timings.begin('ready')
         if plan is None:
             self._reset_output()
             # Stamp ownership the moment _reset_output succeeds: the tool owns the
@@ -30769,6 +30792,7 @@ class _SiteBuilder:
         if self.show_questions:
             self._shared_questions()
         self._records_differ()
+        timings.begin('sources')
         for sid in sorted(self.source_pages):
             self._build_unit(f's:{sid}', self.build_source_page, sid, plan)
         self._fill_related_sources()
@@ -30777,17 +30801,25 @@ class _SiteBuilder:
                 f'NOTE: {self._recordings_without_ffmpeg} recording(s) were left off the '
                 'shareable site because ffmpeg is not installed. Install ffmpeg (it comes '
                 'with ffprobe), then run fha site again.')
+        timings.begin('persons')
         for pid in sorted(self.person_pages):
             self._build_unit(f'p:{pid}', self.build_person_page, pid, plan)
+        timings.begin('places')
         for lid in sorted(self.place_pages):
             self._build_unit(f'l:{lid}', self.build_place_page, lid, plan)
+        timings.begin('events')
         for eid in sorted(self.event_views):
             self._build_unit(f'e:{eid}', self.build_event_page, eid, plan)
+        timings.begin('families')
         self.build_family_pages()
+        timings.begin('stories')
         self.build_story_pages()
         # After every strip, so each photo page can say where it appears.
+        timings.begin('photos')
         self.build_photo_pages()
+        timings.begin('galleries')
         self.build_gallery_pages()
+        timings.begin('shared')
         if not self.linked:
             # One note per photo held only because a face's name is shared
             # with someone private: the photo is named, never the person.
@@ -30834,6 +30866,7 @@ class _SiteBuilder:
             self.build_search_page()
         if self.show_statistics:
             self.build_statistics_page()
+        timings.begin('finish')
         self._finish_pictures()
         if plan is None:
             self._prune_file_meta()
@@ -30853,6 +30886,7 @@ class _SiteBuilder:
             said: set[str] = set()
             self.messages = [m for m in self.messages if not (m in said or said.add(m))]
         self._write_marker()
+        timings.end()
         return self._page_count()
 
     # - rebuilding only what changed (`fha site --changed`, site_changes.py) -
@@ -30930,10 +30964,15 @@ class _SiteBuilder:
         recordings_before = self._recordings_without_ffmpeg
         messages_before = len(self.messages)
         self._unit = {'files': set(), 'reads': set(), 'walks': set()}
+        started = time.perf_counter()
         try:
             build(arg)
         finally:
             unit, self._unit = self._unit, None
+            pages = sorted(_posix_rel(f, self.out_dir) for f in unit['files']
+                           if f.suffix == '.html')
+            if pages:
+                self.timings.page_time(pages[0], time.perf_counter() - started)
             rec = {
                 'files': sorted(_posix_rel(f, self.out_dir) for f in unit['files']),
                 'messages': self.messages[messages_before:],
@@ -31352,13 +31391,17 @@ def _site_payload(
     def new_builder(**extra) -> _SiteBuilder:
         made = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
                             workbench=workbench, workbench_context=workbench_context, **extra)
+        made.timings.begin('ready')
         made.prepare()
+        made.timings.end()
         return made
 
     builder = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
                            workbench=workbench, workbench_context=workbench_context)
     try:
+        builder.timings.begin('ready')
         builder.prepare()
+        builder.timings.end()
         if dry_run:
             return {
                 'status': 'dry-run', 'messages': builder.messages, 'out_dir': out_dir,
@@ -31440,6 +31483,8 @@ def _site_payload(
         if not builder.needs_serial_rebuild:
             site_changes.save_manifest(builder, archive_root, out_dir, inputs=inputs,
                                        mode=mode, tools=tools, decisions={**decisions, **after})
+        if not builder.needs_serial_rebuild:
+            builder.timings.write(archive_root, mode=mode)
         if plan is not None:
             how = (f'Rebuilt {len(plan.rebuild)} of {len(builder.unit_log)} record pages '
                    'and the shared pages; the rest were already up to date.')
