@@ -300,6 +300,11 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    set_person_living         - THE living-flag writer: `fha person set-living` and
 #                                 `fha claim`'s death-claim accept (#246) share it;
 #                                 `only_from=` makes it compare-and-set
+#    edit_frontmatter_field    - THE one-field writer for `fha person tag|restrict` and
+#                                 `fha source restrict|set-title`: replace, add or drop one
+#                                 top-level key, nothing else in the file moves
+#    tag_slug / PERSON_FRONTMATTER_KEY_ORDER / RESEARCH_STATUS_TAGS - what a tag is called
+#                                 on its page, where `tags:` sits, the words that are not tags
 #    section_bounds            - locate one `## Heading` prose section's line span
 #    lines_end_with_newline    - did this split('\n') list end in the EOF sentinel?
 #    create_section_at_eof     - shared "heading missing, append it at EOF" tail
@@ -9253,6 +9258,290 @@ def frontmatter_edit_problem(
         if meta.get(key) != before_meta.get(key):
             return f'the {key!r} field would change value'
     return None
+
+
+# ── One frontmatter field, one writer ─────────────────────────────────────────
+# `fha person tag`, `fha person restrict`, `fha source restrict` and `fha source
+# set-title` each change ONE top-level key of a record's header and nothing else.
+# The edit is text surgery (the owner's comments, key order and line endings
+# survive), checked by re-reading the result before a byte is written. It lives
+# here once because four verbs in two tools need it, and tools never import tools.
+
+# SPEC §9: the order tools write a person's header keys in, then the Appendix A
+# extensions. `fha lint --format` sorts by it and `edit_frontmatter_field` places a
+# key it adds by it.
+PERSON_FRONTMATTER_KEY_ORDER: tuple[str, ...] = (
+    'id', 'aliases', 'name', 'surname', 'name_variants', 'name_at_birth',
+    'married_name', 'also_known_as', 'face_tags', 'profile_photo', 'sex',
+    'living', 'birth', 'birth_place', 'death', 'death_place', 'tags',
+    'summary', 'page_sections', 'restricted', 'relationships', 'created', 'tier',
+    'no_known_marriages', 'no_known_children', 'gender', 'external_ids',
+)
+
+# The research-status words an old template put in tags: ("brick-wall",
+# "todo"), which a relative would read as a fact about the person (SPEC
+# §9). The family site holds back exactly these, written in any case with
+# hyphens, spaces or underscores, and no other tag: "civil-war-veteran"
+# publishes. docs/DESIGN.md names this list.
+RESEARCH_STATUS_TAGS = frozenset((
+    'brick-wall', 'brickwall', 'priority', 'high-priority', 'low-priority', 'todo', 'to-do',
+    'needs-review', 'needs-research', 'needs-work', 'needs-source', 'needs-sources',
+    'research', 'in-progress', 'wip', 'follow-up', 'followup', 'unverified', 'unsourced',
+    'incomplete', 'check'))
+
+
+def is_research_status_tag(tag: str) -> bool:
+    """True for a tag on the fixed list of research-status words
+    (`RESEARCH_STATUS_TAGS`), in any case, its words joined by hyphens,
+    spaces or underscores ("Brick Wall" is "brick-wall")."""
+    key = '-'.join(re.split(r'[\s_\-]+', str(tag).strip().lower())).strip('-')
+    return key in RESEARCH_STATUS_TAGS
+
+
+def tag_slug(tag: str) -> str:
+    """A tag's page name: "Civil War veteran" is `civil-war-veteran`.
+    Letters of any alphabet are kept, so "Weteran wojny" keeps its
+    letters; '' for a tag of punctuation alone. Two spellings with one slug
+    share one tag page on the site."""
+    return re.sub(r'[^\w]+', '-', str(tag).strip().lower()).strip('-_')
+
+
+def tag_text(value: object) -> str | None:
+    """One tag as the site reads it: its words with the spaces tidied, or
+    None when the value is not text (a mapping from an unquoted colon, a
+    yes/no, a list, nothing)."""
+    if isinstance(value, bool) or value is None or isinstance(value, (dict, list)):
+        return None
+    text = ' '.join(str(value).split())
+    return text or None
+
+
+def archive_tag_spellings(archive_root: str | Path) -> dict[str, dict[str, int]]:
+    """Every tag the archive's people carry, as `{slug: {spelling: people}}`.
+
+    Read from the person files themselves (the index does not keep tags), so
+    a stale index never hides a spelling someone already uses. Merged
+    tombstones and companion files are skipped; a record that will not read is
+    passed over (the tag verbs only use this to suggest an existing spelling)."""
+    out: dict[str, dict[str, int]] = {}
+    people_dir = Path(archive_root) / 'people'
+    if not people_dir.is_dir():
+        return out
+    for path in sorted(walk_files(people_dir, suffix='.md')):
+        parsed = parse_filename(path)
+        if not parsed or parsed.get('id_type') != 'P' or parsed.get('is_companion'):
+            continue
+        try:
+            text = read_text_exact(path)
+        except OSError:
+            continue
+        fm = FRONT_RE.match(text)
+        if fm is None or 'tags' not in fm.group(1):
+            continue
+        try:
+            meta = safe_load_yaml(fm.group(1))
+        except yaml.YAMLError:
+            continue
+        if not isinstance(meta, dict) or is_merged_meta(meta):
+            continue
+        raw = meta.get('tags')
+        seen: set[str] = set()
+        for item in (raw if isinstance(raw, list) else [raw]):
+            tag = tag_text(item)
+            if tag is None or tag in seen or not tag_slug(tag):
+                continue
+            seen.add(tag)
+            spellings = out.setdefault(tag_slug(tag), {})
+            spellings[tag] = spellings.get(tag, 0) + 1
+    return out
+
+
+def restricted_field_plan(
+    meta: dict, *, off: bool, noun: str, undo_command: str, redo_command: str,
+) -> tuple[str, 'FieldEdit | str']:
+    """Plan a `restricted:` change on a person or source header (SPEC §19).
+
+    `noun` is "person" or "source" for the owner's sentences; `undo_command`
+    puts back what a change replaced, and `redo_command` is the verb itself
+    (named when this one refuses). Returns ('edit', FieldEdit), ('already',
+    words) or ('refused', words).
+
+    Turning it ON writes `restricted: true`; a record that already carries
+    any typed marker (`by-request`, `dna`, a word of the owner's) is as
+    restricted as it can be and is left as it is. Turning it OFF lifts only a
+    plain `true`: a typed marker was set for a reason (a relative asked, or
+    the record is DNA), so it comes off by a hand edit he makes knowingly."""
+    raw = meta.get('restricted')
+    held = raw not in (None, False, '', 'false')
+    plain_true = raw is True or (isinstance(raw, str) and raw.strip().lower() == 'true')
+    shown = 'restricted' if not held else (
+        'restricted' if plain_true else f'restricted ({raw})')
+    if not off:
+        if held:
+            return 'already', f'already restricted ({raw if not plain_true else "true"}): nothing to change.'
+        return 'edit', FieldEdit(['restricted: true'], 'not restricted', 'restricted',
+                                 undo_command)
+    if not held:
+        return 'already', 'not restricted: nothing to change.'
+    if not plain_true:
+        return 'refused', (
+            f'this {noun} is marked `restricted: {raw}`, a marker that was set on purpose '
+            f'(SPEC §19), so `{redo_command} --off` will not lift it. If it is meant to '
+            'come off, open the record and change the line yourself. Nothing was written.')
+    if str(meta.get('source_type') or '').strip().lower() == 'dna':
+        return 'refused', ('a DNA source is always restricted (SPEC §19), so `--off` will '
+                           'not lift it. Nothing was written.')
+    return 'edit', FieldEdit(['restricted: false'], shown, 'not restricted', undo_command)
+
+
+def restricted_site_note(*, off: bool, noun: str) -> list[str]:
+    """The plain words a `restrict` verb prints after it writes: what the
+    change means for what leaves the archive, and that the shared site must be
+    rebuilt in full (the build marks the shared folder NOT READY TO SHARE
+    until it is)."""
+    if off:
+        return [
+            f'This is a privacy change: this {noun} is no longer kept out of what you share. '
+            'Their page and facts can reach the shared site, packets and exports again, '
+            'as far as the other privacy rules allow (a living person stays private).',
+            'Run `fha site --full` before you share the site. Until then the shared '
+            'folder is marked NOT READY TO SHARE.']
+    return [
+        f'This is a privacy change: this {noun} is now kept out of the shared site, packets and '
+        'exports (`--include-restricted` can still bring them into a packet you build '
+        'yourself).',
+        'The site you built earlier still shows them until it is rebuilt. Run '
+        '`fha site --full` before you share it again. Until then the shared folder is '
+        'marked NOT READY TO SHARE.']
+
+
+@dataclasses.dataclass
+class FieldEdit:
+    """What `edit_frontmatter_field` is to write: the key's new lines (the
+    first reads `key: ...`, written at column 0 with no line ending), or None
+    to drop the key; how the value reads now and after, in words for the
+    owner; and the command that puts the old value back."""
+    lines: list[str] | None
+    old: str
+    new: str
+    undo: str | None = None
+
+
+def frontmatter_value_end(lines: list[str], index: int, end: int) -> int:
+    """The line after the last line of the top-level key at `lines[index]`:
+    its indented continuation lines and a block list's `- item` lines, never
+    the blank lines after them, a column-0 comment or the next key."""
+    last = index
+    j = index + 1
+    while j < end:
+        line = lines[j]
+        if not line.strip():
+            j += 1
+            continue
+        if line[:1] in (' ', '\t') or line.startswith('- ') or line.rstrip('\r') == '-':
+            last = j
+            j += 1
+            continue
+        break
+    return last + 1
+
+
+def edit_frontmatter_field(
+    path: Path, text: str, before_meta: dict, key: str, edit: FieldEdit, *,
+    order: Iterable[str], label: str, noun: str, dry_run: bool, result: Result,
+) -> Result:
+    """Write one top-level header key of a record, or preview it; mutate and
+    return `result` (`data['status']`: 'ok', 'dry-run' or 'refused').
+
+    `text` is the record's exact bytes as text (`read_text_exact`) and
+    `before_meta` its header read strictly (`parse_frontmatter_strict`). Only
+    the lines of `key` change: its own span is replaced (a trailing comment on
+    a one-line value stays), or a new key lands after the last key that
+    comes before it in `order`, or the key is dropped when `edit.lines` is
+    None. Every other byte of the file is as it was, line endings included.
+
+    The rewrite is read back before anything is written: the header must
+    still parse, `id:` must be unchanged, and no other field may appear,
+    vanish or change (`frontmatter_edit_problem`). A header the editor cannot
+    own with certainty (the key twice, the key inside another field's value,
+    the key written some way other than its own line) is a plain refusal with
+    nothing written. The write is atomic: the old bytes stay if it dies."""
+    def refuse(message: str) -> Result:
+        return result_fail(result, 'refused', message)
+
+    lines = text.split('\n')
+    bounds = frontmatter_fence_span(lines)
+    if bounds is None:
+        return refuse(f'could not locate the frontmatter fences in {path.name} to edit '
+                      f'safely. Open {path} and make the change by hand, then run '
+                      '`fha lint`. Nothing was written.')
+    start, end = bounds
+    key_lines = frontmatter_key_line_indexes(lines, start + 1, end, key)
+    if len(key_lines) > 1:
+        return refuse(f'{path.name} has more than one top-level {key}: line in its header, '
+                      'so the right one to edit cannot be chosen safely. Open '
+                      f'{path} and fix the duplicate by hand, then run `fha lint`. '
+                      'Nothing was written.')
+    if key_lines and key not in before_meta:
+        return refuse(f"{path.name} has a {key}: line that belongs to another field's "
+                      f'value, not a real {key} field, so it cannot be edited safely. '
+                      f'Open {path} and make the change by hand, then run `fha lint`. '
+                      'Nothing was written.')
+    if not key_lines and key in before_meta:
+        return refuse(f'the {key} field in {path.name} is not written as its own line, so '
+                      f'it cannot be edited safely. Open {path} and make the change by '
+                      'hand, then run `fha lint`. Nothing was written.')
+    cr = '\r' if lines[start].endswith('\r') else ''
+    new_lines = list(lines)
+    fresh = None if edit.lines is None else [ln + cr for ln in edit.lines]
+    if key_lines:
+        first = key_lines[0]
+        last = frontmatter_value_end(lines, first, end)
+        if fresh is not None:
+            if last == first + 1 and len(fresh) == 1:
+                comment = scalar_line_comment(lines[first].rstrip('\r'))
+                if comment:
+                    fresh = [fresh[0].rstrip('\r') + comment + cr]
+            new_lines[first:last] = fresh
+        else:
+            new_lines[first:last] = []
+    elif fresh is not None:
+        order = list(order)
+        anchors = []
+        if key in order:
+            for earlier in order[:order.index(key)]:
+                anchors += [frontmatter_value_end(lines, i, end)
+                            for i in frontmatter_key_line_indexes(lines, start + 1, end, earlier)]
+        at = max(anchors) if anchors else end
+        new_lines[at:at] = fresh
+    new_text = '\n'.join(new_lines)
+    problem = frontmatter_edit_problem(new_text, before_meta=before_meta, changed_keys={key})
+    if problem is not None:
+        return refuse(f'Refusing to change {label}: {problem}, so saving could corrupt the '
+                      f'record. Nothing was written. Open {path} and make the change by '
+                      'hand, then run `fha lint` to check it.')
+    result.data['old'] = edit.old
+    result.data['new'] = edit.new
+    if dry_run:
+        result.data['status'] = 'dry-run'
+        result.add('info', f'[dry-run] Would change {label} {noun}: {edit.old} -> {edit.new}.')
+        for dline in difflib.unified_diff(
+                text.splitlines(), new_text.splitlines(),
+                fromfile=f'{path} (before)', tofile=f'{path} (after)', lineterm=''):
+            result.add('info', dline)
+        result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
+        return result
+    try:
+        write_text_exact_atomic(path, reapply_newline(new_text, text))
+    except OSError as e:
+        return refuse(f'cannot write {path}: {e}. Check the file is not open elsewhere and '
+                      'the folder is writable, then retry.')
+    result.data['status'] = 'ok'
+    result.note_changed(path)
+    result.add('info', f'{label} {noun} changed: {edit.old} -> {edit.new}.', path=path)
+    if edit.undo:
+        result.add('info', f'To undo: {edit.undo}')
+    return result
 
 
 # ── The living flag (SPEC §9/§19) - the one writer ────────────────────────────

@@ -74,6 +74,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     source_dates_agree,               # W162 date rule, shared with fha compare
+    PERSON_FRONTMATTER_KEY_ORDER,
     SOURCE_FRONTMATTER_KEY_ORDER,
     one_person_problems,              # W163-W165: dates that cannot all be true
     family_problems,                  # W166-W170: the same, across a family
@@ -8325,13 +8326,7 @@ def _check_roots_change(archive_root: Path, fha_config: dict, findings: list[Fin
 # as it was.
 
 # SPEC §9: the person frontmatter key order, then the Appendix A extensions.
-_FRONTMATTER_KEY_ORDER_PERSONS = [
-    'id', 'aliases', 'name', 'surname', 'name_variants', 'name_at_birth',
-    'married_name', 'also_known_as', 'face_tags', 'profile_photo', 'sex',
-    'living', 'birth', 'birth_place', 'death', 'death_place', 'tags',
-    'summary', 'page_sections', 'restricted', 'relationships', 'created', 'tier',
-    'no_known_marriages', 'no_known_children', 'gender', 'external_ids',
-]
+_FRONTMATTER_KEY_ORDER_PERSONS = list(PERSON_FRONTMATTER_KEY_ORDER)
 # SPEC §14: the source frontmatter key order, then the Appendix A extensions.
 _FRONTMATTER_KEY_ORDER_SOURCES = list(SOURCE_FRONTMATTER_KEY_ORDER)
 # SPEC §14: each `files:` entry's keys.

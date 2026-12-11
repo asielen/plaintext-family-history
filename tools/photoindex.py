@@ -34,7 +34,7 @@ SQLite alongside keywords, so grouping, person resolution, and the FTS table
 can be recomputed in full after every scan from already-scraped rows.
 
 `fha photoindex reconcile` and `fha photoindex
-tag-person` are the two sub-commands that touch on-disk state or embedded
+tag-person` (and its inverse `untag-person`) are the sub-commands that touch on-disk state or embedded
 metadata. `reconcile` heals drift between the catalog's
 stored paths and what is actually on disk (a file moved outside `fha` is
 re-matched when exactly one untracked file has its exact filename and
@@ -168,6 +168,9 @@ CODE MAP
                                  than batching all candidates into one call
     _refresh_photo_fts_keywords - resync photo_fts.keywords for just-tagged paths
     apply_tag_person          - write the P-id keyword + update photo_keywords/photo_people/photo_fts
+  Untag-person (fha photoindex untag-person; the inverse, same safeguards)
+    run_untag_person_plan     - which named photos carry the person's keyword (read-only; CLI previews it)
+    apply_untag_person        - take the keyword out of the file + update photo_keywords/photo_people/photo_fts
 
   Set-summary (fha photoindex set-summary)
     _trailing_ai_block_start  - locate a mixed comment's clearly-delimited trailing AI block
@@ -192,7 +195,7 @@ CODE MAP
 
   CLI
     register                  - attach 'photoindex' to the main fha parser; wires 'find',
-                                 'gallery', 'triage', 'report', 'reconcile', 'tag-person',
+                                 'gallery', 'triage', 'report', 'reconcile', 'tag-person', 'untag-person',
                                  'set-summary'
     _resolve_root_and_config  - shared --root/fha.yaml preamble for every _cmd_* handler
     _print_photoindex_status  - shared absent/unreadable/stale message + exit-code mapping
@@ -203,6 +206,7 @@ CODE MAP
     _cmd_report               - argparse -> run_report bridge
     _cmd_reconcile            - argparse -> run_reconcile bridge
     _cmd_tag_person           - argparse -> run_tag_person_plan -> preview/confirm -> apply_tag_person
+    _cmd_untag_person         - argparse -> run_untag_person_plan -> preview/confirm -> apply_untag_person
     _cmd_set_summary          - argparse -> run_set_summary_plan -> preview/confirm -> run_set_summary
     _standalone_main          - for `python tools/photoindex.py` direct invocation
 """
@@ -261,6 +265,8 @@ from _lib import (
     index_manifest_path,
     is_catalogued_photo_name,
     write_embedded_keywords,
+    fha_launcher,
+    shell_quote,
     PUBLISH_KEYWORD, RELATED_KEYWORD_PREFIX, ALBUM_KEYWORD_PREFIX,
     is_publish_keyword, related_keyword_target, album_keyword_name, album_name_key,
     is_related_keyword,
@@ -4069,6 +4075,186 @@ def apply_tag_person(
     return _add_backup_messages(result, backup)
 
 
+# ── Untag-person (fha photoindex untag-person) ─────────────────────
+
+def run_untag_person_plan(
+    archive_root: Path,
+    fha_config: dict,
+    person_id: str,
+    paths: list[str],
+) -> Result:
+    """
+    Resolve which of the named photos carry `person_id`'s bare P-id keyword,
+    without writing anything: the inverse of `run_tag_person_plan`, so the
+    command can preview and ask before any original file is touched.
+
+    A wrong tag puts a photo on the wrong person's page, so taking one back
+    is as much a part of tagging as adding it. Raises ValueError for an
+    invalid or unknown P-id or a path the catalog does not know; otherwise
+    returns a Result whose data is {'status', 'person_id', 'candidates':
+    [path, ...] (files that carry the keyword), 'keywords': {path: [the
+    keyword texts as embedded]}, 'not_tagged': [path, ...]}. The keyword
+    texts are the rows the catalog read from each file, so a keyword an older
+    tool wrote with a capital P comes out as it is spelled.
+    """
+    if not paths:
+        raise ValueError('name the photo to take the tag off')
+    if not is_valid_id(person_id) or id_type_of(person_id) != 'P':
+        raise ValueError(f'{person_id!r} is not a valid p-id')
+    person_id = normalize_id(person_id)
+    if person_id not in scan_person_record_ids(archive_root):
+        raise ValueError(f'{person_id} is not a known person in the archive')
+
+    def _failed(status: str) -> Result:
+        return Result(ok=False, exit_code=EXIT_FAILURE, data={
+            'status': status, 'person_id': person_id, 'candidates': [],
+            'keywords': {}, 'not_tagged': []})
+
+    status, _lag = photoindex_status(archive_root, fha_config)
+    if status in ('absent', 'unreadable'):
+        return _failed(status)
+
+    conn = sqlite3.connect(str(archive_root / '.cache' / 'photos.sqlite'))
+    conn.row_factory = sqlite3.Row
+    try:
+        if not _schema_is_usable(conn):
+            return _failed(_unusable_status(status))
+        try:
+            resolved = [_resolve_catalog_path(conn, archive_root, fha_config, raw) for raw in paths]
+            seen: set[str] = set()
+            wanted = [p for p in resolved if not (p in seen or seen.add(p))]
+            keywords: dict[str, list[str]] = {}
+            for path in wanted:
+                rows = conn.execute(
+                    'SELECT keyword FROM photo_keywords WHERE path=? AND LOWER(keyword)=?',
+                    (path, person_id.lower())).fetchall()
+                if rows:
+                    keywords[path] = [row['keyword'] for row in rows]
+            return Result(data={
+                'status': status, 'person_id': person_id,
+                'candidates': [p for p in wanted if p in keywords],
+                'keywords': keywords,
+                'not_tagged': [p for p in wanted if p not in keywords],
+            })
+        except sqlite3.Error:
+            return _failed('unreadable')
+    finally:
+        conn.close()
+
+
+def _run_exiftool_remove(
+    items: list[tuple[Path, list[str]]], *, backup: OriginalBackup,
+) -> dict[Path, str | None]:
+    """Take each file's own keyword texts out of its embedded keywords, one
+    exiftool run per file (so a failure on one never hides the others), each
+    behind its pristine copy: the inverse of `_run_exiftool_write`, through
+    the same `_lib.write_embedded_keywords`. Returns `{path: None}` for a
+    write that worked and `{path: text}` for one that did not."""
+    return {
+        path: write_embedded_keywords(
+            path, remove=words, backup=backup, command='fha photoindex untag-person')
+        for path, words in items
+    }
+
+
+def apply_untag_person(
+    archive_root: Path, fha_config: dict, person_id: str, candidates: list[str],
+    keywords: dict[str, list[str]], backup: OriginalBackup | None = None,
+) -> Result:
+    """
+    Take the bare P-id keyword out of each candidate photo's embedded
+    metadata, then update the cache so `photo_people` and `photo_fts` stop
+    listing the person for it without waiting for a rescan. Same guards as
+    `apply_tag_person`: a pristine copy of each file first (`backup`, TOOLING
+    §13f), one exiftool write per file so a failure on one never hides the
+    others, the cache updated per file that succeeded, the path manifest
+    patched for the files rewritten, and a RuntimeError naming the files
+    already written if the cache update itself fails.
+
+    Only the person's own keyword leaves (`write_embedded_keywords(remove=)`
+    takes the exact value out of every keyword field); every other keyword,
+    caption and face region stays. A face region that carries the person's
+    NAME is not touched, so a photo can still resolve to the person through
+    it: `data['still']` lists the paths where the person is still found after
+    the rebuild, for the command to say so.
+
+    Returns a Result whose data is {'untagged': [path, ...], 'failed':
+    [(path, error), ...], 'still': [path, ...]}, with the rewritten files in
+    `changed`.
+    """
+    if is_working_copy(archive_root):
+        return Result(
+            ok=True, exit_code=EXIT_CLEAN,
+            data={'status': 'working-copy', 'untagged': [], 'failed': [], 'still': []},
+        ).add(
+            'warning',
+            'photoindex untag-person is not available in working-copy mode - '
+            'the photo files are on the main machine. '
+            'Run this command there.',
+        )
+    if not candidates:
+        return Result(data={'untagged': [], 'failed': [], 'still': []})
+    pid = normalize_id(person_id)
+    if backup is None:
+        backup = OriginalBackup(archive_root, fha_config)
+        backup.announce()
+    abs_paths = [resolve_path(p, fha_config, archive_root) for p in candidates]
+    write_results = _run_exiftool_remove(
+        [(abs_path, keywords.get(path) or [pid])
+         for path, abs_path in zip(candidates, abs_paths)], backup=backup)
+
+    untagged: list[str] = []
+    failed: list[tuple[str, str]] = []
+    still: list[str] = []
+    conn = sqlite3.connect(str(archive_root / '.cache' / 'photos.sqlite'))
+    try:
+        try:
+            for path, abs_path in zip(candidates, abs_paths):
+                error = write_results[abs_path]
+                if error is not None:
+                    failed.append((path, error))
+                    continue
+                untagged.append(path)
+                conn.execute('DELETE FROM photo_keywords WHERE path=? AND LOWER(keyword)=?',
+                             (path, pid.lower()))
+            if untagged:
+                _refresh_photo_fts_keywords(conn, untagged)
+                # Rebuilt, not patched: a keyword on one variant had marked every
+                # variant of the photo (TOOLING §9), so the sibling rows go too.
+                _rebuild_photo_people(conn, archive_root)
+                for path in untagged:
+                    if conn.execute('SELECT 1 FROM photo_people WHERE path=? AND person_ref=? '
+                                    'LIMIT 1', (path, pid)).fetchone():
+                        still.append(path)
+            conn.commit()
+        except sqlite3.Error as e:
+            written = ', '.join(untagged) if untagged else 'none'
+            raise RuntimeError(
+                f'photo cache update failed after taking the in-file keyword off: {written} ({e})'
+            ) from e
+    finally:
+        conn.close()
+
+    if untagged:
+        abs_by_candidate = dict(zip(candidates, abs_paths))
+        manifest_updates: dict[str, float] = {}
+        for path in untagged:
+            try:
+                manifest_updates[path] = abs_by_candidate[path].stat().st_mtime
+            except OSError:
+                pass   # vanished right after the write; next scan heals it
+        if manifest_updates:
+            update_path_manifest(photoindex_manifest_path(archive_root), manifest_updates)
+
+    result = Result(
+        ok=(not failed),
+        exit_code=(EXIT_FAILURE if failed else EXIT_CLEAN),
+        data={'untagged': untagged, 'failed': failed, 'still': still},
+        changed=list(untagged),
+    )
+    return _add_backup_messages(result, backup)
+
+
 # ── Set-summary (fha photoindex set-summary) ───────────────────────
 
 # A blank line (tolerating \r\n and stray spaces) followed by the AI marker -
@@ -5295,6 +5481,14 @@ def _add_photoindex_args(p: argparse.ArgumentParser) -> None:
     tag_p.add_argument('--dry-run', action='store_true', dest='dry_run', help='Preview the candidate list without writing or prompting')
     tag_p.set_defaults(func=_cmd_tag_person)
 
+    untag_p = deferred.add_parser(
+        'untag-person', help='Take a wrong p-id keyword back off a photo (the inverse of tag-person)')
+    untag_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS, help='Archive root (overrides auto-detection)')
+    untag_p.add_argument('photo', metavar='PHOTO', help='The photo, as fha photoindex find prints it (or its file path)')
+    untag_p.add_argument('person_id', metavar='p-id', help='Person whose tag to remove')
+    untag_p.add_argument('--dry-run', action='store_true', dest='dry_run', help='Preview the photo list without writing or prompting')
+    untag_p.set_defaults(func=_cmd_untag_person)
+
     publish_p = deferred.add_parser(
         'publish', help='Mark photos for the family site (PUBLISH: Family Site), with an album or a related person, event or place')
     publish_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS, help='Archive root (overrides auto-detection)')
@@ -5327,6 +5521,7 @@ Make your photo library searchable without opening Lightroom.
   fha photoindex gallery --person <p-id>  A clickable HTML page of the same photos
   fha photoindex triage --top 20       Un-filed photos to process next
   fha photoindex tag-person <p-id>     Tag a face across every copy
+  fha photoindex untag-person PHOTO <p-id>  Take a wrong tag back off one photo
   fha photoindex publish <photos or folder>   Mark photos for the family site
   fha photoindex set-summary <path> --text "..."   Update a photo's AI summary
 
@@ -5998,6 +6193,95 @@ def _cmd_tag_person(args: argparse.Namespace) -> int:
         return EXIT_FAILURE
 
     print(f"Tagged {len(result['tagged'])} photo(s).")
+    return EXIT_CLEAN
+
+
+def _cmd_untag_person(args: argparse.Namespace) -> int:
+    resolved = _resolve_root_and_config(args)
+    if isinstance(resolved, int):
+        return resolved
+    archive_root, fha_config = resolved
+
+    if is_working_copy(archive_root):
+        print(
+            'photoindex untag-person is not available in working-copy mode - '
+            'the photo files are on the main machine. '
+            'Run this command there.',
+            file=sys.stderr,
+        )
+        return EXIT_CLEAN
+
+    try:
+        plan = run_untag_person_plan(
+            archive_root, fha_config, getattr(args, 'person_id', ''),
+            [getattr(args, 'photo', '')],
+        )
+    except ValueError as e:
+        print(f'ERROR: {e}', file=sys.stderr)
+        return EXIT_FAILURE
+
+    exit_code = _print_photoindex_status(
+        plan['status'], require_fresh=True, archive_root=archive_root,
+        fha_config=fha_config)
+    if exit_code is not None:
+        return exit_code
+
+    if plan['not_tagged']:
+        print(f"Not tagged with {plan['person_id']}: " + ', '.join(plan['not_tagged']))
+
+    candidates = plan['candidates']
+    if not candidates:
+        print('No tagged photos to untag.')
+        return EXIT_CLEAN
+
+    print(f"Will take {plan['person_id']} off {len(candidates)} photo(s):")
+    for path in candidates:
+        print(f'  {path}')
+
+    # Announced BEFORE the prompt, for the reason given in _cmd_tag_person.
+    backup = OriginalBackup(archive_root, fha_config)
+    backup.announce()
+    _print_backup_messages(backup)
+
+    if getattr(args, 'dry_run', False):
+        print('\n(dry-run: no changes written)')
+        return EXIT_CLEAN
+
+    try:
+        answer = input('\nUntag these photos? [y/N] ').strip().lower()
+    except EOFError:
+        answer = ''
+    if answer != 'y':
+        print('Aborted - no changes written.')
+        return EXIT_CLEAN
+
+    try:
+        result = apply_untag_person(
+            archive_root, fha_config, plan['person_id'], candidates, plan['keywords'],
+            backup=backup)
+    except RuntimeError as e:
+        print(f'ERROR: {e}', file=sys.stderr)
+        return EXIT_FAILURE
+
+    _print_backup_messages(result)
+    if result['failed']:
+        print(
+            f"Untagged {len(result['untagged'])} photo(s); {len(result['failed'])} failed:",
+            file=sys.stderr,
+        )
+        for path, error in result['failed']:
+            print(f'  {path}: {error}', file=sys.stderr)
+        return EXIT_FAILURE
+
+    print(f"Untagged {len(result['untagged'])} photo(s).")
+    for path in result['still']:
+        print(f"  {path} is still found for {plan['person_id']}: a face name on the photo, "
+              "the person's face_tags: line, or another copy of the same photo still "
+              'ties them. Those are not changed by this command.')
+    print(f"To undo: {fha_launcher()} photoindex tag-person {plan['person_id']} --paths "
+          + ' '.join(shell_quote(p) for p in result['untagged']))
+    print('The shared site picks this up the next time it is built; a photo change '
+          'leaves the shared folder marked NOT READY TO SHARE until `fha site --full`.')
     return EXIT_CLEAN
 
 

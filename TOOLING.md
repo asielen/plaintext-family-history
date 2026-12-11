@@ -584,13 +584,15 @@ The `review-claims` skill (§16) and `fha report` drive `fha claim`; the accept 
 
 ## 3c. `fha person`: person-field write-backs
 
-Safe one-line commands for the person-record fields and prose that exports and the workbench depend on. Twelve verbs.
+Safe one-line commands for the person-record fields and prose that exports and the workbench depend on. Fourteen verbs.
 
 ```
 fha person set-living <p-id> true|false|unknown [--dry-run] [--root PATH]
 fha person set-profile-photo <p-id> PHOTO [--dry-run] [--root PATH]
 fha person set-sex <p-id> M|F|intersex|unknown [--dry-run] [--root PATH]
 fha person set-external-id <p-id> SITE ID [--replace] [--dry-run] [--root PATH]
+fha person tag <p-id> (--add TAG... | --remove TAG... | --list) [--dry-run] [--root PATH]
+fha person restrict <p-id> [--off] [--dry-run] [--root PATH]
 fha person new "Name" [--sex M|F|intersex|unknown] [--gender TEXT] [--birth DATE] [--death DATE] [--birth-place TEXT] [--death-place TEXT] [--surname TEXT] [--force] [--dry-run]
 fha person new --from-file PEOPLE.tsv [--force] [--dry-run]
 fha person rename <p-id> "New Name" [--keep-variant] [--surname TEXT] [--dry-run] [--root PATH]
@@ -602,7 +604,7 @@ fha person edit-note <p-id> --section stories|research --old-text TEXT --text TE
 fha person promote <p-id> [--into FOLDER] [--dry-run] [--root PATH]
 ```
 
-### Single-field verbs (`set-living`, `set-sex`, `set-profile-photo`)
+### Single-field verbs (`set-living`, `set-sex`, `set-profile-photo`, `tag`, `restrict`)
 
 - Locate by scanning `people/` for `_{p-id}.md`, never the index.
 - Change only the one top-level key line (hand comment and CRLF kept). A missing key is inserted in template order (`living:` after `name:`; `sex:` after `name`/`name_variants`/`face_tags`, before `living`).
@@ -614,6 +616,10 @@ fha person promote <p-id> [--into FOLDER] [--dry-run] [--root PATH]
 **`set-sex`.** M | F | intersex | unknown, case-folded. `sex:` drives Ahnentafel placement (§7: `F` mother/odd slot, else father/even; W120). A live change says to run `fha views brackets`, `--realign` to apply; placement reads the indexed `sex:`, which the write-through (§2) has already updated, and when it could not, the change says to run `fha index` first. Workbench verb `person.set-sex`.
 
 **`set-profile-photo`.** Sets `profile_photo:` (SPEC §9). `PHOTO` (filename, path or s-id) is written as given, safely quoted, and resolved leniently at site build; unresolvable just shows no portrait.
+
+**`tag`.** Adds, removes or lists the owner's labels in `tags:` (SPEC §9), so no skill edits that line by hand. A tag is a label, never a fact and never a research status: a research-status word (`brick-wall`, `todo`, the list the site holds back) is refused, and `--remove` still takes one off. An added tag takes the spelling the archive already uses when it differs only in capitals, hyphens or spacing (the site gives those one page), and a new tag that is merely close to one in use is written and flagged, with the command that swaps it. `--list` shows the person's tags and every tag in use with its count, read from the person files, not the index. The list keeps the style the record has (a bracketed line stays one line, a block list gets `- item` lines and keeps his own), is quoted where YAML needs it, and a new `tags:` line lands after `death_place:` where §9 puts it; a plain-text `tags: A, B` becomes a list holding that one tag, as the site already reads it. The last tag removed drops the line. A tag that is not text (an unquoted colon makes a mapping) is refused with nothing written. It prints the old and new tags and the command that undoes the change.
+
+**`restrict`.** Writes `restricted: true` (SPEC §9, §19), or `restricted: false` with `--off`. A privacy change, and it says so: the shared site, packets and exports leave the person out, the site built earlier still shows them until it is rebuilt, and the shared folder carries `NOT READY TO SHARE` until `fha site --full` (§12); the output names that command. A record that already carries a typed marker (`by-request`, `dna`, the owner's own word) is left as it is, and `--off` lifts only a plain `true`: a typed marker was set on purpose and comes off by a hand edit. A skill runs it only on the owner's explicit yes for that one change, never from a "hide this page" request (which is not a reason to change who may be shared).
 
 **`set-external-id`.** Writes or replaces one key of `external_ids:` (SPEC A.7), so the next capture and the WikiTree export match the right person. The site name is lower-case letters, numbers and `_`. Known sites' ids are shape-checked so a pasted web address is refused (`wikitree` Name-123, `findagrave` all numbers, `ancestry` the tree and person numbers as `tree/person` or the person number alone, `familysearch` XXXX-XXX, written in capitals); other sites are taken as typed. A different id already there needs `--replace` (status `needs-replace`); a site name typed with capitals by hand is refused with a by-hand fix rather than doubled. An id another person holds (any key case, anywhere under `people/`, by file scan; an Ancestry person number alone and the same number with its tree count as one, `_lib.same_external_id`) is refused naming that person; a person file the scan cannot read also refuses, since it might be the holder. Guard: every other `external_ids:` entry and every other field must read back unchanged; a one-line `external_ids: {...}` is refused with a by-hand fix. Exit codes and statuses as `set-living`, plus `needs-replace`.
 
@@ -678,7 +684,7 @@ After a move the index is updated in place (rows moved, tier applied), so batche
 
 ## 3d. `fha source`: source-field write-backs
 
-Write-backs to a source's own text and files. Seven verbs; all locate the record by scanning `sources/`.
+Write-backs to a source's own text and files. Nine verbs; all locate the record by scanning `sources/`.
 
 ```
 fha source new --type proof-argument --title TEXT [--people P-IDS] [--date EDTF] [--dry-run] [--root PATH]
@@ -687,6 +693,8 @@ fha source extract <s-id> [--pages RANGES] [--copy LABEL] [--dry-run] [--root PA
 fha source edit-note <s-id> --old-text TEXT --text TEXT [--dry-run] [--root PATH]
 fha source clear-keyword <s-id> --keyword TEXT [--replace-with TEXT] [--file NAME] [--dry-run] [--root PATH]
 fha source set-primary <s-id> --file NAME [--dry-run] [--root PATH]
+fha source set-title <s-id> TITLE [--dry-run] [--root PATH]
+fha source restrict <s-id> [--off] [--dry-run] [--root PATH]
 fha source merge <keeper> <retiree> [--dry-run] [--root PATH]
 ```
 
@@ -721,6 +729,10 @@ fha source merge <keeper> <retiree> [--dry-run] [--root PATH]
 **`set-primary`.** Moves the main-file mark (the fix §3a's `wrong_main_image` names). Text surgery on frontmatter `files:` only: the `--file` entry (alias or bare name, exact then case-insensitive) gets `is_primary: true`; the old main entry gets `is_primary: false`, the role its filename spells (`back`, `negative`, `page-2`; else `variant`) and `copy:` if its name has an unrecorded copy letter. Nothing else changes; no photo is touched.
 
 Refuses, nothing written: `--file` matches none, several, or a non-photos-root entry; one-line list or entry form; 2+ other files already marked main; current main file not a photo; result without exactly one `is_primary: true`. The new text must parse to the planned list with all else unchanged before the atomic write (CRLF kept); then it is re-read and restored if wrong. `--dry-run` previews in words plus a diff; rerun is `already`.
+
+**`set-title`.** Changes the record's `title:` (SPEC §14). Refuses an empty title. The line is quoted where YAML needs it (a colon or ` #` in a title is safe), every other field and the whole body stay as they were, and the file name keeps its old slug: identity is the S-id, so nothing that links to the record moves. Prints the old title and the command that puts it back.
+
+**`restrict`.** `restricted: true`, or `false` with `--off`, on a source (SPEC §14, §19), with the same privacy wording and the same rules as `fha person restrict` (§3c): `--off` lifts only a plain `true`, and a DNA source is always restricted.
 
 **`merge`.** Makes two records of one piece of evidence into one (SPEC §9 "Merged sources"): the retiree folds into the keeper and its record file is removed.
 - **Files.** Documents-root files are renamed beside where they are into the keeper's grammar, `{slug}[-{copy}][-{role}]_{keeper}.{ext}`, by `--more`'s naming rule (`_lib.attachment_base`); `original_filename:` keeps the entry's own, else the name the file had. Photos-root files are never renamed. A file whose role and copy label the keeper already has takes the next free copy letter (`b`, `c`, ...); the retiree's main file is no longer main. Every file that holds keywords gets `SOURCE: {keeper}` in place of the retiree's, through the one keyword writer (§6 Keywords). Files are compared as the file on disk they name (resolved path, letter case folded where the filesystem folds it), not as typed, and a new name carries the keeper's id once, at its end.
@@ -1508,6 +1520,8 @@ Versions of one physical photo are one logical photo. Key: (1) shared s-id; else
 
 **`fha photoindex tag-person <p-id> [--from-face-tag "X" | --paths PATH…] [--dry-run]`** writes the bare p-id keyword (IPTC, XMP subject, hierarchical subject; §6) after a preview.
 
+**`fha photoindex untag-person PHOTO <p-id> [--dry-run]`** is the inverse: it takes a wrong bare p-id keyword back off one catalogued photo, because a wrong tag puts the photo on the wrong page and can tie a living person to it. It follows `tag-person`'s rules exactly: a preview of the files that carry the keyword, one `[y/N]` before any original is touched, the §13f safety copy first (and its warning before the prompt), one exiftool write per file with per-file failures reported, the cache and path manifest patched for the files rewritten. Only the person's own keyword leaves (every keyword field); other keywords, captions and face regions stay, so a face name or the person's `face_tags:` can still tie the photo to them, and the command says so for each such photo. It prints the `tag-person` command that puts the tag back and notes that a photo change leaves the shared folder `NOT READY TO SHARE` until `fha site --full`.
+
 **`fha photoindex publish <photo-or-folder>… [--album NAME] [--related ID]… [--remove] [--recursive] [--dry-run]`** marks photos for the shared family site (SPEC §20 rule 9, §21) without a photo manager. A target is a catalogued photo (alias form, as `find` prints it, or a path under the photos root) or a folder (its own catalogued photos; `--recursive` adds its subfolders). It writes `PUBLISH: Family Site`, plus `ALBUM: NAME` and one `RELATED: <id>` per `--related` (a person, event or place in the archive; anything else is refused), through `_lib.write_embedded_keywords` (all three fields, §6; `originals_backup:`, §13f). The plan (`run_publish_plan`) and the write (`apply_publish`) are split as for tag-person: preview, then `[y/N]`; `--dry-run` previews only. A photo whose group is a source gets no `PUBLISH:` (the site shows it already) but still takes an album or a `RELATED:` code; a keyword the photo already has, in any spelling, is not written twice. `--remove` takes off `PUBLISH:`, or only the named `--album`/`--related` keywords, as they are spelled on the photo. An album not under `site: albums:` gets a note. Needs a fresh catalog; refuses in working-copy mode; patches `photo_keywords`, `photo_fts` and the manifest like tag-person, so the site sees the marks without a rescan.
 
 The site reads these keywords from `photo_keywords` at group level (`_lib.is_publish_keyword`, `related_keyword_target`, `album_keyword_name`; case and spacing do not matter).
@@ -1611,13 +1625,14 @@ Elevation: human confirms, mint an l-id (+`within:`), then backfill `place:` per
 **Human-directed writes** (the workbench place page):
 
 ```
-fha places set <l-id> [--coords "LAT, LON"] [--aka NAME]... [--history "PERIOD | HIERARCHY"]... [--dry-run]
+fha places set <l-id> [--coords "LAT, LON"] [--kind WORD] [--aka NAME]... [--history "PERIOD | HIERARCHY"]... [--dry-run]
 fha places note <l-id> --text TEXT [--dry-run]
 fha places edit-note <l-id> --old-text TEXT --text TEXT [--dry-run]
 fha places page <l-id> [--dry-run]
 ```
 
 - `set` fully replaces each given field. `--coords`: decimal degrees in any forgiving shape ("39.5631, -95.1216"), or degrees, minutes and seconds as a gravestone or survey gives them ("39°33'47\"N, 95°07'18\"W", "N39.5631 W95.1216", minutes or seconds optional, a comma or the direction letter between the two); lettered parts are read by their letter, so a longitude-first pair is swapped and the preview says so; unlettered parts are latitude first. DMS is stored rounded to six decimal places. Strict ±90/±180, minutes and seconds under 60; a packed or hyphenated form is refused with the comma form to copy. `--aka`: the whole `alt_names:` list, one verbatim name per flag ("Washington, D.C." is one alias). `--history`: the whole `history:` list; the period follows the claim-date rule (EDTF kept, loose wording normalized, unreadable refused).
+- `--kind WORD` writes the place's `kind:` (SPEC §15) right after `name:`. The word must be on the built-in list or in the owner's `place_kinds:` in `fha.yaml` (the list lint W202 reads); any other word is refused with the list and the line to add to `fha.yaml`, because no command writes `place_kinds:`. Written lowercase; `--kind -` takes the line off. It prints the old kind and the command that puts it back.
 - `note` appends a dated paragraph to `notes:` (SPEC §15), written as a `notes: |` block.
 - `edit-note` rewrites one entry named by its exact text, with `fha person edit-note`'s rules and reason codes (part of a note / several notes / not found / ambiguous / empty replacement) and workbench wording (§3c).
 - Surgical edits preserving comments. No `[y/N]` gate: the human supplied the values.
@@ -2346,6 +2361,8 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 | `fha confirm <verb> …` (T C) | Act on a detection candidate, report prompt, or confirmed decision: `xref`, `cooccur`, `dismiss`, `undismiss`, `place`, `discovery`, `search`, `draft`, `merge` (§14a3). The deterministic writer for the read-only detectors and the merge-identities skill. Every verb `--dry-run`. |
 | `fha person set-living <p-id> true\|false\|unknown` (T C) | Flip one person's living flag, the switch every export redaction hangs on (§3c). Surgical one-line edit, `--dry-run` previews. The only other writer is the human's own accept of a death/burial claim, which marks the person it names `deceased:` (or the claim's one person) as `false` when they read `unknown`, never a `living: true` (§3b). |
 | `fha person set-profile-photo <p-id> PHOTO` (T C) | Set the record's `profile_photo:` portrait (page hero + tree thumbnail, SPEC §9). Filename/path/s-id written as given, resolved leniently at build time; same surgical-edit guards and `--dry-run` as `set-living`. The workbench picker echoes exactly this command. |
+| `fha person tag <p-id> --add/--remove/--list` (T C) | Add, remove or list a person's own labels in `tags:` (§3c): takes the spelling the archive already uses, flags a near miss, refuses a research-status word, quotes what YAML needs. `--dry-run`. |
+| `fha person restrict <p-id> [--off]` (T C) | Keep a person out of the shared site, packets and exports (`restricted: true`; §3c). A privacy change: names `fha site --full` and the NOT READY marker. `--dry-run`. |
 
 **`fha person new "Name" […]` (T C)**: mint a brand-new person from nothing and write their stub (§3c).
 - `--sex`/`--gender`/`--birth`/`--death` all optional; vitals PROVISIONAL until a sourced claim supersedes them.
@@ -2380,6 +2397,8 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 |---|---|
 | `fha source edit-note <s-id> --old-text … --text …` (T C) | Rewrite ONE existing `## Notes` paragraph, named by its exact current text (§3d): the source-page twin of `person edit-note`. `--dry-run`. |
 | `fha source set-primary <s-id> --file NAME` (T C) | Make the named photo a source record's main image (§3d) by moving `is_primary: true` to its `files:` entry (and `is_primary: false` onto the old one): the fix `fha doctor` names when a record calls a photo's back its main image. Edits only the record's `files:` list; no photo is renamed. `--dry-run`. |
+| `fha source set-title <s-id> TITLE` (T C) | Change a source record's `title:` (§3d), quoted safely; the file name keeps its slug. `--dry-run`. |
+| `fha source restrict <s-id> [--off]` (T C) | Keep a source out of the shared site, packets and exports (`restricted: true`; §3d). A privacy change, worded as for a person. `--dry-run`. |
 | `fha source merge <keeper> <retiree>` (T C) | Make two source records of one piece of evidence into one (§3d): an index entry and the document it indexes, or one record saved from two sites. The retiree's files are re-keyed to the keeper (documents renamed, photos keyword only), its claims move with their ids, its notes and links are added, and its record is removed; its id stays in the keeper's `aliases:`. Refused when the two records' accepted claims are about different people. `--dry-run`. |
 | `fha source clear-keyword <s-id> --keyword … [--replace-with …]` (T C) | Clear or correct one embedded keyword on a source's documents-root file (§3d): the tool-mediated fix for a stray keyword `fha lint --with-exif` (W131) finds. Removes the EXACT on-file value (case-insensitive match against `--keyword`) from every keyword field; `--replace-with` corrects it (into every keyword field the file takes) instead of just clearing it. `--dry-run`. |
 | `fha lint` (T C) | After any batch of edits; the done-gate. Alias: **`fha check`**. Flags: `--with-exif`, fix modes (diff-previewed), `--timings`. Before a commit, `fha lint --changed` reports only on what changed since the last commit and the records it links to; a full `fha lint` stays the check before a release and after `fha update-tools`. |
@@ -2429,7 +2448,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 | `fha normalize-links [--dry-run \| --write] [--obsidian]` (T C) | With `--obsidian`, or whenever `fha.yaml` says `links: obsidian`, also points every person, source and claim link in prose and frontmatter at the record's file (SPEC §18): `[[stem\|Name]]`, `[[stem\|s-…]]`, `[[source_stem#Claims\|c-…]]`, and a place link at its place note once `fha views places` has written it (`[[fairview_l-…\|Fairview]]`), a stale stem becoming the current one, display text kept (`_lib.rewrite_record_links_to_stems`). While some place has no note it says so and names `fha views places`. Place links with no note, the claims block, inline code and GENERATED regions are left alone, and a claim link with its own display is left and reported. Each record is one atomic write; a second run changes nothing. Code and GENERATED regions (a place page's facts and lists, a profile's `## Sources`, which the next refresh rewrites) are skipped in both modes (`_lib.code_line_mask`, `_lib.generated_region_line_mask`), and code includes a paragraph indented four spaces or a tab after a blank line, which Markdown reads as code, so its links are left as written. Tidy citations/cross-links to the standard form: single-bracket `[s-…]` → `[[s-…]]`; a resolved human stem → canonical `[[s-…]]` (keeping the stem in `aliases:`), while a file-stem link is already settled and left as written; a source's `people:` / `places:` and a claim's `persons:` → one `- "[[p-…\|Name]]"` line per entry, whatever form they were written in (`p-…  # Name`, a bare ID, `[[Ken Smith]]`). A display a person wrote is kept; the record's name is added only where there is none (bare ID when the record has no usable name; an entry that does not resolve is left as written). A trailing `# note` stays on its line unless it only repeats the person's name. `fha claim --persons` keeps notes and displays the same way. `roles:` and `place:` stay bare. An `![[…]]` embed by name (`![[Fairview]]`) is left as written: Obsidian finds an embed by its file name only, so an ID would break it. Flags ambiguous name-links (alias clash, W113) rather than guessing. Dry-run by default; returns a `Result`. Sits beside the formatter: deliberately not part of it (the formatter never rewrites prose). |
 | `fha places geocode` / `places lint` (T C) | Coordinate, hierarchy and spelling backfill from GeoNames (one table, one human yes); registry hygiene. |
 | `fha places link [--apply]` / `fha places candidates --register` (T C) | Linking claims written before their place was registered (dry run first); registering every recurring place text at once (one list, one yes). |
-| `fha places set <l-id> …` / `fha places note <l-id> --text …` / `fha places edit-note <l-id> …` (T C) | Human-directed registry edits (§10): coordinates / also-known-as / names-over-time (each a full per-field replace, dry-run diff first), a dated research note appended to the place's `notes:`, and a per-entry rewrite of one existing note (named by its whole current paragraph). The workbench place page's edit buttons drive exactly these. |
+| `fha places set <l-id> …` / `fha places note <l-id> --text …` / `fha places edit-note <l-id> …` (T C) | Human-directed registry edits (§10): coordinates / kind (`--kind`, checked against the place-kind list) / also-known-as / names-over-time (each a full per-field replace, dry-run diff first), a dated research note appended to the place's `notes:`, and a per-entry rewrite of one existing note (named by its whole current paragraph). The workbench place page's edit buttons drive exactly these. |
 | `fha places page <l-id> [--dry-run]` (T C) | The owner wants to write up a place: gives it a page of its own in `places/` (§10), turning its generated note into the page in Obsidian mode. |
 | `fha convert-mining [--apply]` (T C) | Converts prior transcript-mining output (T###/R###/Q### records) into conformant sources, `suggested` claims, stories and questions. |
 | `fha photoindex find / report` (T C) | Ad-hoc photo search; cross-variant date-conflict review. |
@@ -2437,6 +2456,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 | `fha reconcile` / `photoindex reconcile` (T C) | Re-tie moved files to their records after any reorganizing session (§9): documents by filename s-id and filed photos by their exact name and embedded `SOURCE:` keyword (record `files:` entries rewritten surgically; photo keywords from a current catalog or, with `--with-exif`, read by exiftool), plus the photo catalog by its own machinery. `--dry-run` previews. |
 | `fha reorganize [--dry-run] [--apply] [--yes] [--batch-size N] [--group-threshold N] [--limit N]` (T C) | "The documents folder is a mess, tidy it up." Plans (and, with `--apply`, executes in checked batches) the SPEC §12.1 layout: a source with two or more files of its own gets `documents/{type}/{slug}_{s-id}/`, a retyped record's files follow it to the new type folder, shared files stay. Only loose files, and a retyped record's own s-id folder left under its old type folder, move; nothing inside a human-made folder (§9a). Dry-run by default; the records each batch touched are checked on disk, and `fha reconcile` runs once before and once after. |
 | `fha photoindex tag-person` (T C) | Writing bare `p-id` keywords across a face-tag match or onto specific photos (previewed). |
+| `fha photoindex untag-person PHOTO <p-id>` (T C) | Taking a wrong `p-id` keyword back off a photo (previewed, one `[y/N]`, safety copy first). |
 | `fha photoindex publish` (T C) | Marking photos, a folder or several, for the family site, with an album or a related person, event or place (previewed). |
 | `fha photoindex set-summary` (T C) | Writing/refreshing a photo's embedded AI summary (`UserComment`): one path or a whole variation group; AI-marked, human comment text preserved verbatim (previewed). |
 

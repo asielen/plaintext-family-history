@@ -202,6 +202,20 @@ class WriteCommandsKeepTheIndexFresh(_ArchiveCase):
         self.written('person', 'set-profile-photo', THOMAS, 's-a4pr5tpsmt')
         self.assert_fresh()
 
+    def test_person_tag_and_restrict(self) -> None:
+        out = self.written('person', 'tag', THOMAS, '--add', 'Civil War veteran')
+        self.assertIn('To undo:', out)
+        self.assert_fresh()
+        out = self.written('person', 'restrict', CODY)
+        self.assertIn('fha site --full', out)
+        self.assert_fresh()
+
+    def test_source_set_title_and_restrict(self) -> None:
+        self.written('source', 'set-title', NOTES_SOURCE, 'Typed notes: the binder, #2')
+        self.assert_fresh()
+        self.written('source', 'restrict', NOTES_SOURCE)
+        self.assert_fresh()
+
     def test_person_rename_moves_the_couple_folder(self) -> None:
         # Renaming a direct-line ancestor renames his couple folder too, so
         # every file in it moves.
@@ -366,7 +380,8 @@ class PlacesAreReadWithoutAFullRebuild(_ArchiveCase):
 
     def test_places_note_and_set_bring_the_index_up_to_date(self) -> None:
         for args in (('places', 'note', 'l-7c1a9f4e22', '--text', 'The depot burned in 1901.'),
-                     ('places', 'set', 'l-7c1a9f4e22', '--aka', 'Fair View')):
+                     ('places', 'set', 'l-7c1a9f4e22', '--aka', 'Fair View'),
+                     ('places', 'set', 'l-7c1a9f4e22', '--kind', 'cemetery')):
             with self.subTest(args[1]):
                 rc, out = self.run_fha(*args)
                 self.assertNotEqual(rc, EXIT_FAILURE, out)
