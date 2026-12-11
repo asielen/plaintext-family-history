@@ -9,6 +9,7 @@ touched.
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import tempfile
@@ -23,7 +24,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import site_changes  # noqa: E402
 import site_css  # noqa: E402
 from site_equivalence import site_files  # noqa: E402
-from test_site_changed import _ArchiveCase  # noqa: E402
+from fha import _load_site_module  # noqa: E402
+from test_site_changed import _ArchiveCase, _quiet  # noqa: E402
+
+site = _load_site_module()
 
 _DESIGN = tempfile.TemporaryDirectory()
 _COPY = Path(_DESIGN.name) / 'design'
@@ -128,6 +132,48 @@ class TestExtraCssQuickBuild(_CssCase):
         self.assertEqual((self.out / 'assets' / 'css' / 'extra.css').read_text(encoding='utf-8'),
                          'p { color: purple }\n')
         self.assert_matches_full()
+
+    def test_a_sheet_added_after_a_full_build_stopped_starts_that_build_again(self) -> None:
+        # The pages written before the stop link the old list of sheets, so
+        # carrying on would leave them behind.
+        def stops(builder):
+            raise KeyboardInterrupt
+        with unittest.mock.patch.object(site._SiteBuilder, 'build_discoveries_page', stops):
+            with self.assertRaises(KeyboardInterrupt):
+                _quiet(site.run_site, self.root, self.out)
+        self.add_css('extra.css', 'p { color: green }\n')
+        result = self.changed_build()
+        self.assertTrue(any('style sheet was added or taken away' in n for n in result['notes']),
+                        result['notes'])
+        self.assert_matches_full()
+
+    def test_a_waiting_build_is_not_put_in_place_after_a_sheet_comes_or_goes(self) -> None:
+        import site_journal
+        head = {'mode': 'standalone', 'tools': 't', 'config': None, 'css': []}
+        same = site_journal.head_mismatch(head, mode='standalone', tools='t', config=None, css=[])
+        self.assertIsNone(same)
+        why = site_journal.head_mismatch(head, mode='standalone', tools='t', config=None,
+                                         css=['extra.css'])
+        self.assertIn('style sheet', why)
+
+    def test_a_sheet_renamed_only_in_capitals_keeps_its_file_on_the_site(self) -> None:
+        self.add_css('extra.css', 'p { color: green }\n')
+        self.changed_build()
+        os.rename(_COPY / 'css' / 'extra.css', _COPY / 'css' / 'Extra.css')
+        self.changed_build()
+        self.assertEqual(sorted(p.name for p in (self.out / 'assets' / 'css').iterdir()),
+                         ['Extra.css'])
+        self.assertTrue(all(b'assets/css/Extra.css"' in v for k, v in self.pages().items()
+                            if b'<!-- fha:css' in v))
+        self.assert_matches_full()
+
+    def test_mixed_capitals_do_not_make_every_quick_build_patch_every_page(self) -> None:
+        self.add_css('Print.css', 'p { color: green }\n')
+        self.add_css('colours.css', 'p { color: blue }\n')
+        self.changed_build()
+        with unittest.mock.patch.object(site_css, 'patch_site', wraps=site_css.patch_site) as spy:
+            self.changed_build()
+        self.assertEqual(spy.call_count, 0)
 
     def test_a_page_without_the_markers_is_left_alone_and_reported(self) -> None:
         import jinja2

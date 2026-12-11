@@ -35,6 +35,12 @@ CUSTOM_STUB = '/* Local overrides - linked after styles.css. See docs/DESIGN.md.
 _MARK = re.compile(r'<!-- fha:css root="([\w./-]*)" -->(.*?)<!-- /fha:css -->', re.DOTALL)
 
 
+def sort_key(name: str) -> tuple[str, str]:
+    """The one order the sheets are linked in: by name ignoring capitals, then
+    as written. Everything that lists or compares sheet names uses it."""
+    return (name.lower(), name)
+
+
 def css_names(design: Path | None = None) -> list[str]:
     """The extra style sheets' file names, in the order they are linked:
     by name, ignoring capitals, then as written. Only plain `.css` files in
@@ -47,7 +53,7 @@ def css_names(design: Path | None = None) -> list[str]:
         return []
     names = [e.name for e in entries
              if e.name.lower().endswith('.css') and e.is_file(follow_symlinks=False)]
-    return sorted(names, key=lambda n: (n.lower(), n))
+    return sorted(names, key=sort_key)
 
 
 def in_fingerprint(rel: str) -> bool:
@@ -75,8 +81,21 @@ def copy_css(assets_dir: Path, design: Path | None = None) -> list[str]:
         if not same:
             (assets_dir / 'custom.css').write_bytes(CUSTOM_STUB.encode('utf-8'))
     names = css_names(src)
+    folder = assets_dir / CSS_FOLDER
+    if folder.is_dir():
+        # A sheet that is gone, or whose name now differs only in capitals,
+        # goes first: on a file system that ignores capitals the old file
+        # would otherwise be taken for the new one and keep its old name.
+        for entry in os.scandir(folder):
+            if entry.name not in names and entry.is_file(follow_symlinks=False):
+                os.unlink(entry.path)
+        if not names:
+            try:
+                folder.rmdir()      # only when empty
+            except OSError:
+                pass
     if names:
-        (assets_dir / CSS_FOLDER).mkdir(parents=True, exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True)
     for name in names:
         _copy_if_changed(src / CSS_FOLDER / name, assets_dir / CSS_FOLDER / name)
     return names
@@ -97,7 +116,8 @@ def names_in(files: list[str]) -> list[str]:
     """The extra style sheet names in a list of site-relative file paths (a
     build record's `static` list)."""
     start = SITE_CSS_FOLDER + '/'
-    return sorted(f[len(start):] for f in files if f.startswith(start) and '/' not in f[len(start):])
+    return sorted((f[len(start):] for f in files if f.startswith(start) and '/' not in f[len(start):]),
+                  key=sort_key)
 
 
 def files_for(names: list[str]) -> list[str]:

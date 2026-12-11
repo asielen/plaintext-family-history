@@ -611,7 +611,7 @@ from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 import site_changes  # noqa: E402 - `fha site --changed`
 import site_css  # noqa: E402 - the owner's extra style sheets
 import site_journal  # noqa: E402 - the journal, the staging folder and resuming
-import site_menu # noqa: E402 - the menu patched into pages a quick build left as they were
+import site_menu  # noqa: E402 - the menu patched into pages a quick build left as they were
 import site_order  # noqa: E402 - closest family first
 import site_pictures  # noqa: E402 - the Pictures step (`fha site pictures`)
 import site_background  # noqa: E402 - `--background` and `--stop`
@@ -32468,6 +32468,7 @@ def _site_payload(
             made._ancestry_url_trees()      # read once, before any page, for the record
             writer.start({
                 'mode': mode, 'tools': tools, 'config': config_sig, 'inputs': inputs,
+                'css': site_css.css_names(),
                 'photos': made.photos_sig, 'photos_digest': made.photos_digest,
                 'decisions': decisions, 'reach': site_changes.record_reach(made),
                 'ancestry': made.ancestry_by_source, 'staged': staged,
@@ -32694,7 +32695,8 @@ def _resume_plan(builder: _SiteBuilder, journal, inputs: dict, *, mode: str, too
     a page that would only be noted ("Related sources") is built again."""
     if journal is None:
         return 'the record of the last build could not be read'
-    reason = site_journal.head_mismatch(journal.head, mode=mode, tools=tools, config=config)
+    reason = site_journal.head_mismatch(journal.head, mode=mode, tools=tools, config=config,
+                                        css=site_css.css_names())
     if reason:
         return reason
     if index_stale:
@@ -32800,6 +32802,10 @@ def _swap_payload(archive_root: Path, out_dir: Path, staging: Path | None,
         return {'status': 'no-swap', 'out_dir': out_dir, 'pages': 0, 'messages': [
             'The tools have been updated since the waiting build was made, so it is not '
             'put in place as it is. Run `fha site` to build the site with the new tools.']}
+    if (head.get('css') or []) != site_css.css_names():
+        return {'status': 'no-swap', 'out_dir': out_dir, 'pages': 0, 'messages': [
+            'A style sheet was added or taken away since the waiting build was made, so it is '
+            'not put in place as it is. Run `fha site` to build the site again.']}
     if (head.get('inputs') != site_changes.scan_inputs(archive_root)
             or head.get('photos') != site_changes.photo_catalog_sig(archive_root)
             or head.get('config') != site_journal.file_sig(archive_root / 'fha.yaml')):
