@@ -3,7 +3,8 @@
 site.py - fha site: the static-HTML family explorer (TOOLING §12).
 
   fha site [--out PATH] [--standalone | --linked] [--dry-run] [--quiet] [--root PATH]
-  fha site --status | --watch [--root PATH]
+  fha site --status | --watch | --stop [--root PATH]
+  fha site --background [the build flags] [--root PATH]
 
 ARCHITECTURE OVERVIEW
 ----------------------
@@ -608,6 +609,7 @@ from _lib import (
     walk_files,)
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 import site_changes  # noqa: E402 - `fha site --changed`
+import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
 
 configure_utf8_stdout()
@@ -31017,6 +31019,7 @@ class _SiteBuilder:
         does not name the page, the page is not built: the last build's
         record of it is read back instead, so the shared pages see exactly
         what a full build would have given them."""
+        self.status.check_stop()   # `fha site --stop`: end between records, never inside one
         if plan is not None and key not in plan.rebuild:
             self._replay_unit(key, plan.previous_unit(key))
             return
@@ -31780,7 +31783,13 @@ def _display_path(p: Path, archive_root: Path) -> str:
 
 def _cmd_site(args: argparse.Namespace) -> int:
     """`fha site`. `--status` and `--watch` only read the build's status file,
-    so they never wait for the long-run lock a build holds."""
+    so they never wait for the long-run lock a build holds. `--background`
+    starts the build detached and `--stop` ends a running one
+    (`site_background`)."""
+    if getattr(args, 'background', False):
+        return site_background.cmd_background(args)
+    if getattr(args, 'stop', False):
+        return site_background.cmd_stop(args)
     if getattr(args, 'status', False) or getattr(args, 'watch', False):
         archive_root = resolve_root_arg(args)
         if archive_root is None:
@@ -31869,6 +31878,16 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
             changed=getattr(args, 'changed', False),
             status=reporter,
         )
+    except site_status.BuildStopRequested:
+        # `fha site --stop`: a plain, finished stop, not a crash or a Ctrl+C.
+        if reporter is not None:
+            reporter.finish('stopped')
+            _write_build_log(archive_root, command, [], [],
+                             captured.getvalue() if captured is not None else '',
+                             error='Stopped on request with `fha site --stop`.')
+        print('The site build stopped on request. Run `fha site` to build the site again.',
+              file=stream)
+        return EXIT_FAILURE
     except KeyboardInterrupt:
         if reporter is not None:
             reporter.finish('stopped')
@@ -31983,6 +32002,12 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
     seeing.add_argument('--watch', action='store_true', dest='watch',
                         help='Watch a running build from this window. Closing it never stops '
                              'the build.')
+    seeing.add_argument('--stop', action='store_true', dest='stop',
+                        help='End a running site build after the page it is on. '
+                             'Run `fha site` to build again.')
+    p.add_argument('--background', action='store_true', dest='background',
+                   help='Start the build in the background, at low priority, and give '
+                        'this window back. Watch it with --watch, stop it with --stop.')
     p.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
 
 
@@ -31996,6 +32021,8 @@ Build a browsable family website you can open in any browser.
   fha site --changed      Rebuild only what your edits since the last build reach
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
+  fha site --background   Build with this window free; low priority, nothing to keep open
+  fha site --stop         End a running build after the page it is on
 
 The site opens from a plain file with no server: build it, then open it.
 Living people and restricted material are redacted by default."""

@@ -178,8 +178,10 @@ class BuildTimer:
 
 STATUS_FILE = Path('.cache') / 'site-builds' / 'status.json'
 LOG_FILE = Path('.cache') / 'site-builds' / 'last-build.log'
+STOP_FILE = Path('.cache') / 'site-builds' / 'stop-request.json'
+STOP_CHECK_EVERY = 0.5     # seconds between looks for a request to stop
 STATUS_VERSION = 1
-JOIN_WAIT = 3.0            # seconds finish waits for each helper thread
+JOIN_WAIT = 3.0           # seconds finish waits for each helper thread
 WRITE_EVERY = 2.0          # seconds between writes of status.json
 DRAW_EVERY = 1.0           # seconds between redraws of the view
 LINE_EVERY = 60.0          # seconds between progress lines off a terminal
@@ -347,7 +349,29 @@ def attention_sentence(kind: str, *, finish: float | None = None, command: str =
     return ''
 
 
-STALE_AFTER = 120.0   # a running build rewrites its status every 2 seconds
+class BuildStopRequested(KeyboardInterrupt):
+    """The owner ran `fha site --stop`: the build ends after the record it is
+    on. A KeyboardInterrupt, so everything that unwinds for Ctrl+C unwinds
+    for this."""
+
+
+def read_stop_request(archive_root: Path) -> int | None:
+    """The process number a stop request names, or None when there is none."""
+    try:
+        data = json.loads((Path(archive_root) / STOP_FILE).read_text(encoding='utf-8'))
+        return int(data.get('pid'))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def clear_stop_request(archive_root: Path) -> None:
+    try:
+        (Path(archive_root) / STOP_FILE).unlink()
+    except OSError:
+        pass
+
+
+STALE_AFTER = 120.0  # a running build rewrites its status every 2 seconds
 
 
 def effective_status(status: dict, alive: bool | None = None, now: float | None = None) -> dict:
@@ -767,6 +791,7 @@ class StatusReporter:
         self._last_group_line: str | None = None
         self._low_disk_at = -1e9
         self._low_disk = False
+        self._stop_checked = float('-inf')
         screen = view == 'screen'
         self._drawer = Drawer(self.stream) if screen else None
         self._unicode = can_draw_blocks(self.stream) if screen else True
@@ -804,6 +829,16 @@ class StatusReporter:
         self.flush(force=first, draw=False)
         if first:
             self._start_ticker()
+
+    def check_stop(self) -> None:
+        """Between records: end the build when `fha site --stop` asked this
+        very process to (a request naming another process is not ours)."""
+        now = time.monotonic()
+        if now - self._stop_checked < STOP_CHECK_EVERY:
+            return
+        self._stop_checked = now
+        if read_stop_request(self.root) == os.getpid():
+            raise BuildStopRequested('stopped on request')
 
     def set_kind(self, kind: str) -> None:
         """'full build' or 'quick build' (a quick build that cannot be one says so)."""
@@ -868,6 +903,8 @@ class StatusReporter:
         the last status and, on a terminal, replaces the view with the summary."""
         self._closed = True    # no frame is drawn after this
         self._stop.set()
+        if read_stop_request(self.root) == os.getpid():
+            clear_stop_request(self.root)   # answered: a later build must not read it
         for name in ('_thread', '_draw_thread'):
             thread = getattr(self, name)
             if thread is not None:
