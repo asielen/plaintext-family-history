@@ -43,6 +43,7 @@ from site_equivalence import site_differences, site_files, full_build_files  # n
 from fha import _load_site_module  # noqa: E402
 import _lib  # noqa: E402
 import site_changes  # noqa: E402
+import site_menu  # noqa: E402
 
 site = _load_site_module()
 
@@ -1129,55 +1130,78 @@ class TestChangedBuildLinked(_ArchiveCase):
 
 class TestChangedBuildMenu(_ArchiveCase):
     """The menu leaves out Records differ while nothing differs. When a fact
-    starts to differ, a quick build never turns itself into a full one: the
-    pages it rebuilds get the new menu, the rest wait for the next full
-    build, the pending-rebuild log keeps that (lint counts it), and the
-    build says so in plain words with the command that finishes it."""
+    starts to differ, a quick build writes the new link into the header and
+    footer of the pages it did not rebuild (between the markers base.html
+    leaves, `site_menu`), so the folder equals a full build without
+    rebuilding every page. A page with no markers is never patched blind: the
+    build makes every page."""
 
     CENSUS_BIRTH = ('- value: Thomas Hartley born about 1840 in New York\n'
                     '  id: c-1b9d4e7a30\n  type: birth\n  persons:\n'
                     '    - "[[p-de957bcda1|Thomas Edward Hartley]]"\n  date: 1840~\n')
 
-    def menu(self, data: bytes) -> str | None:
-        m = re.search(rb'<nav class="site-nav".*?</nav>', data, re.S)
-        if not m:
-            return None
-        nav = re.sub(rb' aria-current="page"', b'', m.group(0))
-        nav = re.sub(rb'href="[./]*', b'href="', nav).decode('utf-8')
-        # Records differ is a footer link; the rest of the footer row
-        # changes from page to page, so only that link is compared.
-        foot = re.search(rb'<p class="footer-row">.*?</p>', data, re.S)
-        if foot and b'records-differ.html' in foot.group(0):
-            nav += ' footer: Records differ'
-        return nav
-
-    def test_a_fact_that_starts_to_differ_is_noted_and_its_pages_get_the_link(self) -> None:
-        menus = {self.menu(d) for r, d in site_files(self.out).items() if r.endswith('.html')}
-        menus.discard(None)
-        self.assertEqual(len(menus), 1)
-        self.assertNotIn('Records differ', next(iter(menus)))
+    def make_it_differ(self) -> None:
         self.edit(CENSUS_1880, self.CENSUS_BIRTH, self.CENSUS_BIRTH.replace('1840~', '1830'))
+
+    def test_a_fact_that_starts_to_differ_puts_the_link_on_every_page(self) -> None:
+        before = site_files(self.out)
+        self.assertFalse(any(b'records-differ.html' in d for r, d in before.items()
+                             if r.endswith('.html')))
+        self.make_it_differ()
         result = self.changed_build()
         self.assert_targeted(result)
-        # Told in plain words, with the command that finishes the job.
-        self.assertIn('The menu now has "Records differ". Only the pages rebuilt this time '
-                      'show it; the others still show the old menu until the next full '
-                      'build. Run `fha site` without --changed to put it on every page.',
-                      result['notes'])
-        # Kept for the next full build, where lint counts it.
-        self.assertIn(('*', 'links'), self.pending())
-        # The pages this build wrote carry the new menu.
-        files = site_files(self.out)
-        for rel in ('records-differ.html', 'index.html', 'persons/p-de957bcda1.html',
-                    'sources/s-4f5f215e60.html'):
+        # Nothing is left for a full build, and no page keeps the old menu.
+        self.assertEqual(self.pending(), [])
+        self.assertFalse(any('still show the old menu' in n for n in result['notes']),
+                         result['notes'])
+        self.assertTrue(any('The menu changed, and the new menu was put on ' in n
+                            for n in result['notes']), result['notes'])
+        self.assert_matches_full()
+        # Pages the build did not rebuild were patched, not rebuilt.
+        after = site_files(self.out)
+        rebuilt = set(result['rebuilt'])
+        untouched = [rel for rel in after if rel.startswith('persons/')
+                     and f'p:{rel[8:-5]}' not in rebuilt and rel in before]
+        self.assertTrue(untouched)
+        for rel in untouched:
             with self.subTest(rel):
-                self.assertIn('Records differ', self.menu(files[rel]))
-        # A full build puts it on every page and clears the log.
-        self.full_build()
-        menus = {self.menu(d) for r, d in site_files(self.out).items() if r.endswith('.html')}
-        menus.discard(None)
-        self.assertEqual(len(menus), 1, menus)
-        self.assertIn('Records differ', next(iter(menus)))
+                self.assertIn(b'records-differ.html', after[rel])
+                self.assertEqual(
+                    re.sub(rb'<!-- fha:footer.*?<!-- /fha:footer -->', b'', after[rel], flags=re.S),
+                    re.sub(rb'<!-- fha:footer.*?<!-- /fha:footer -->', b'', before[rel], flags=re.S))
+
+    def test_a_section_that_goes_is_patched_out_of_every_page(self) -> None:
+        self.make_it_differ()
+        self.changed_build()
+        self.edit(CENSUS_1880, self.CENSUS_BIRTH.replace('1840~', '1830'), self.CENSUS_BIRTH)
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertEqual(self.pending(), [])
+        self.assert_matches_full()
+        self.assertFalse(any(b'records-differ.html' in d for r, d in site_files(self.out).items()
+                             if r.endswith('.html')))
+
+    def test_a_page_without_markers_is_never_patched_blind(self) -> None:
+        # A page made by older tools has no markers: nothing is written, and
+        # the build makes every page instead.
+        menu = {'photos': '1', 'records_differ': '1'}
+        import jinja2
+        env = jinja2.Environment(
+            loader=jinja2.FileSystemLoader(str(ROOT / 'tools' / 'templates')),
+            autoescape=jinja2.select_autoescape(['html']))
+        pages = {rel: (self.out / rel).read_bytes() for rel in ('index.html', 'people.html')}
+        old = pages['people.html'].decode('utf-8')
+        (self.out / 'people.html').write_bytes(
+            re.sub(r'<!-- /?fha:(menu|footer)[^>]*-->', '', old).encode('utf-8'))
+        patched, unmarked = site_menu.patch_site(self.out, env, menu)
+        self.assertEqual((patched, unmarked), (0, ['people.html']))
+        self.assertEqual((self.out / 'index.html').read_bytes(), pages['index.html'])
+        # With its markers back the same call patches the pages.
+        (self.out / 'people.html').write_bytes(pages['people.html'])
+        patched, unmarked = site_menu.patch_site(self.out, env, menu)
+        self.assertEqual(unmarked, [])
+        self.assertGreater(patched, 0)
+        self.assertIn(b'records-differ.html', (self.out / 'people.html').read_bytes())
 
 
 _STATUS = re.compile(r'^(  status: )(accepted|suggested|rejected)$', re.M)
