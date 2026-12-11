@@ -206,8 +206,26 @@ class ScratchArchive(unittest.TestCase):
                                    capture_output=True, check=False)
                 else:
                     os.kill(pid, 9)
-        deadline = time.time() + 10
-        while time.time() < deadline and any(_lib.pid_is_running(p) for p in pids):
+        for p in pids:
+            if p != os.getpid():
+                self.ended(p, timeout=10)
+
+    def ended(self, pid, timeout=15):
+        """Has the child ended? This test process started it, so on Linux an
+        ended child stays a zombie (and counts as running) until reaped here.
+        For the owner the starting command has long exited, so the system
+        reaps it."""
+        deadline = time.time() + timeout
+        while True:
+            if os.name != 'nt':
+                try:
+                    os.waitpid(pid, os.WNOHANG)
+                except ChildProcessError:
+                    pass
+            if not _lib.pid_is_running(pid):
+                return True
+            if time.time() > deadline:
+                return False
             time.sleep(0.2)
 
     def slow(self):
@@ -282,7 +300,7 @@ class RealChild(ScratchArchive):
         self.assertEqual(status['state'], 'stopped')
         self.assertIn('fha site', status['attention']['text'])
         self.assertEqual(status['attention']['kind'], 'stopped')
-        self.assertFalse(_lib.pid_is_running(pid))
+        self.assertTrue(self.ended(pid))
         self.assertFalse(_lib.heavy_run_lock_path(self.root).exists(), 'the lock is released')
         self.assertFalse((self.root / bg.STOP_FILE).exists())
         self.assertIn('Stopped', (self.root / ss.LOG_FILE).read_text(encoding='utf-8'))
