@@ -128,7 +128,8 @@ class _ArchiveCase(unittest.TestCase):
         text = record.read_text(encoding='utf-8')
         # The record names the files a page read by full path.
         for form in (str, Path.as_posix):
-            text = text.replace(json.dumps(form(built_root))[1:-1], json.dumps(form(self.root))[1:-1])
+            text = text.replace(json.dumps(form(built_root), ensure_ascii=False)[1:-1],
+                                json.dumps(form(self.root), ensure_ascii=False)[1:-1])
         record.unlink()
         site_changes.manifest_path(self.root, self.out).write_text(text, encoding='utf-8')
 
