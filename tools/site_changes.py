@@ -35,7 +35,8 @@ the workbench (it bakes per-session values into every page; to use this
 there, serve.py `_build_snapshot_pages` would copy the pages on show into
 the folder being built and first move those values out of the pages), and,
 found after the pages are written, a shared page that went (a family or
-gallery page, a menu item) with no privacy change waiting, since a page
+gallery page, a menu item `site_menu` does not write into the pages, or a
+page with no menu markers) with no privacy change waiting, since a page
 left as it was would still link it.
 
 REBUILT AT ONCE (`plan_changed_build`, `_expand`):
@@ -83,7 +84,9 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
     carries `NOT_READY_FILE` until the full build (`finish_build`);
   - `links`: the records whose pages should link a family page (its couple)
     or gallery (its person, place or event) that came, `*` for any other
-    shared page or menu item that came; a shared page that went while a
+    shared page or menu item that came (not the items `site_menu` writes
+    into every page: Photos, Stories & events, What's new, Questions and
+    Where the records differ); a shared page that went while a
     privacy change waits is noted the same way under `privacy`;
   - `unknown`: a changed file this module cannot place.
 A log that exists but cannot be read reads as a privacy change on every page
@@ -134,19 +137,25 @@ PRIVACY_WAITING = 'A privacy change is waiting: run `fha site` before sharing th
 _KIN_REACH = 3
 
 
-def after_changes(manifest: dict | None, after: dict) -> tuple[list[str], list[str]]:
+def after_changes(manifest: dict | None, after: dict,
+                  patched_menu: frozenset | set = frozenset()) -> tuple[list[str], list[str]]:
     """After a `--changed` build, compare the shared decisions worked out
     while the pages were written (family, surname, period, gallery, story
     and photo pages, the menu) with the last build's: (the records whose
     pages should now link a shared page that came or changed, the records
     whose pages may still link one that went). A family page belongs to its
     couple and a gallery to its person, place or event; any other shared
-    page or menu item to every page (`*`)."""
+    page or menu item to every page (`*`). `patched_menu` names menu items a
+    quick build writes into the other pages itself (`site_menu`): they are
+    left out, since no page keeps the old menu."""
     old = (manifest or {}).get('decisions') or {}
     came: set[str] = set()
     went: set[str] = set()
     for category, now in after.items():
         before = old.get(category) or {}
+        if category == 'after:menu' and patched_menu:
+            now = {k: v for k, v in now.items() if k not in patched_menu}
+            before = {k: v for k, v in before.items() if k not in patched_menu}
         gone = set(before) - set(now)
         new = set(now) - set(before) | {k for k in set(before) & set(now) if before[k] != now[k]}
         for keys, into in ((gone, went), (new, came)):

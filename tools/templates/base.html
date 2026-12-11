@@ -1,3 +1,4 @@
+{%- import "_chrome.html" as chrome -%}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -33,22 +34,10 @@
       Questions and "Where the records differ" from the footer below, which
       every page carries. #}
   <nav class="site-nav" aria-label="Primary">
-    <a href="{{ root_prefix }}/index.html"{% if nav_current == 'home' %} aria-current="page"{% endif %}>Home</a>
-    <a href="{{ root_prefix }}/people.html"{% if nav_current == 'people' %} aria-current="page"{% endif %}>People</a>
-    {#- Places holds the family map and the graves (decision 17): the
-        Places page's List / Map switch opens map.html, and Places is the
-        current item on the map and graves pages too. #}
-    <a href="{{ root_prefix }}/places.html"{% if nav_current == 'places' %} aria-current="page"{% endif %}>Places</a>
-    <a href="{{ root_prefix }}/sources.html"{% if nav_current == 'sources' %} aria-current="page"{% endif %}>Sources</a>
-    {%- if has_photos %}
-    <a href="{{ root_prefix }}/photos.html"{% if nav_current == 'photos' %} aria-current="page"{% endif %}>Photos</a>
-    {%- endif %}
-    {%- if has_charts %}
-    <a href="{{ root_prefix }}/charts.html"{% if nav_current == 'charts' %} aria-current="page"{% endif %}>Charts</a>
-    {%- endif %}
-    {%- if has_stories %}
-    <a href="{{ root_prefix }}/stories.html"{% if nav_current == 'stories' %} aria-current="page"{% endif %}>Stories &amp; events</a>
-    {%- endif %}
+    {#- Between the markers, the menu's links: written again, in every page a
+        quick build did not rebuild, when a section comes or goes
+        (`site_menu.py`; the macro is in `_chrome.html`). #}
+    <!-- fha:menu root="{{ root_prefix }}" current="{{ nav_current }}" -->{{ chrome.nav_links(root_prefix, nav_current, has_photos, has_charts, has_stories) }}<!-- /fha:menu -->
   </nav>
   {%- if show_search %}
   {#- One box on every page (fha.yaml `site: search`, on unless false). It
@@ -104,9 +93,7 @@
     {#- The Discoveries page is always built, and this is its way in from
         every page, even before the first entry. #}
     {{- ' ' }}<span class="footer-item"><a href="{{ root_prefix }}/discoveries.html">Discoveries</a></span>
-    {%- if has_whats_new %} <span class="footer-item"><a href="{{ root_prefix }}/whats-new.html">What's new</a></span>{% endif %}
-    {%- if questions_page_built %} <span class="footer-item"><a href="{{ root_prefix }}/questions.html">Questions</a></span>{% endif %}
-    {%- if has_records_differ %} <span class="footer-item"><a href="{{ root_prefix }}/records-differ.html">Where the records differ</a></span>{% endif %}
+    {#- -#}<!-- fha:footer root="{{ root_prefix }}" -->{{ chrome.footer_links(root_prefix, has_whats_new, questions_page_built, has_records_differ) }}<!-- /fha:footer -->
     {#- The reader's legend for the marks a date can carry (~ ? X /
         [..1920]) lives on dates.html, so it is written once; every page
         links it, because any page can show a mark. #}

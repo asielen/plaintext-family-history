@@ -610,6 +610,7 @@ from _lib import (
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 import site_changes  # noqa: E402 - `fha site --changed`
 import site_journal  # noqa: E402 - the journal, the staging folder and resuming
+import site_menu  # noqa: E402 - the menu patched into pages a quick build left as they were
 import site_pictures  # noqa: E402 - the Pictures step (`fha site pictures`)
 import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
@@ -31998,9 +31999,23 @@ def _site_payload(
                     how = ('Started the build again from the beginning: the menu or the '
                            'family, photo or story pages changed since the last build stopped.')
             elif plan is not None:
-                came, went = site_changes.after_changes(manifest, after)
+                menu_keys = site_menu.changed_keys(manifest, after)
+                came, went = site_changes.after_changes(manifest, after, menu_keys)
                 waiting = site_changes.privacy_waiting(archive_root, out_dir, plan.deferred)
-                if went and not waiting:
+                every_page = bool(went and not waiting)
+                if menu_keys and not every_page:
+                    # A section came or went: write the new menu into the pages
+                    # this build did not rebuild (site_menu). A page with no
+                    # markers is never patched blind: build every page.
+                    patched, unmarked = site_menu.patch_site(
+                        out_dir, builder.env, after.get('after:menu') or {},
+                        builder.owned_paths(), (_SKIPPED_PAGE,))
+                    if unmarked:
+                        every_page = True
+                    elif patched:
+                        menu_note = (f'The menu changed, and the new menu was put on {patched} '
+                                     f'page{"s" if patched != 1 else ""} without rebuilding them.')
+                if every_page:
                     # A family, surname or period page, a gallery or a menu
                     # item went: a page not rebuilt may still link to it.
                     # Build everything.
@@ -32012,14 +32027,16 @@ def _site_payload(
                     pages = builder.run()
                     after = builder.site_decisions('after')
                     plan = None
-                    how = 'Built every page: a page many pages link to went.'
+                    how = ('Built every page: a page many pages link to went.' if went
+                           else 'Built every page: some pages were not made by these tools or '
+                                'were edited by hand, so the menu could not be changed in place.')
                 else:
                     # Pages left as they were may miss a link to a new shared
                     # page, or (with a privacy change waiting, which already
                     # keeps the folder from being shared) link one that went.
                     plan.deferred += [(rid, site_changes.PENDING_REBUILD_PRIVACY) for rid in went]
                     plan.deferred += [(rid, 'links') for rid in came]
-                    menu_note = _menu_gained_note(manifest, after)
+                    menu_note = _menu_gained_note(manifest, after, menu_keys) or menu_note
         except KeyboardInterrupt:
             # Ctrl+C or `--stop`: the time spent so far, for the build that
             # carries this one on (a hard kill loses it, and that build's
@@ -32282,15 +32299,16 @@ _MENU_LABELS = {
 }
 
 
-def _menu_gained_note(manifest: dict | None, after: dict) -> str | None:
+def _menu_gained_note(manifest: dict | None, after: dict, patched: frozenset | set = frozenset()) -> str | None:
     """The plain line a quick build gives when the menu gained an item
     ("Records differ" once a fact starts to differ). The menu is on every
     page, but a quick build rebuilds only the pages its edits reach, and
     never turns itself into a full build: the rest keep the old menu, the
     pending-rebuild log holds the `*` `links` entry that lint counts, and
-    this line says so and how to finish. None when nothing came."""
+    this line says so and how to finish. None when nothing came. Items
+    written into the other pages (`site_menu`, `patched`) are not counted."""
     before = (((manifest or {}).get('decisions') or {}).get('after:menu')) or {}
-    came = [k for k in (after.get('after:menu') or {}) if k not in before]
+    came = [k for k in (after.get('after:menu') or {}) if k not in before and k not in patched]
     if not came:
         return None
     names = ' and '.join(f'"{_MENU_LABELS.get(k, k)}"' for k in came)
