@@ -70,6 +70,95 @@ def _touch_later(path: Path) -> None:
     os.utime(path, ns=(now, now))
 
 
+# example-archive's photo catalog as `fha photoindex` leaves it, written by
+# hand so the cases need no exiftool: (path, group, primary, role, caption,
+# date, source), and each file's keywords, people and named faces.
+_PHOTOS = [
+    ('bradford-home-1954.jpg', 'bradford-home-1954', 1, None, None, None, None),
+    ('caleb-chastina-hartley-back.jpg', 'caleb-chastina-hartley', 0, 'back',
+     'Father and Mother, at home', None, None),
+    ('caleb-chastina-hartley-crop.jpg', 'caleb-chastina-hartley', 0, 'crop', None, None, None),
+    ('caleb-chastina-hartley.jpg', 'caleb-chastina-hartley', 1, None, None, None, None),
+    ('calvin-hartley-garden.jpg', 'calvin-hartley-garden', 1, None, None, None, None),
+    ('clara-frost-portrait.jpg', 'clara-frost-portrait', 1, None, None, None, None),
+    ('coronado-tent-city-postcard.jpg', 'coronado-tent-city-postcard', 1, None, None, None, None),
+    ('ethel-hartley-portrait.jpg', 'ethel-hartley-portrait', 1, None, None, None, None),
+    ('frances-hartley-winter.jpg', 'frances-hartley-winter', 1, None, None, '1937-01-27', None),
+    ('hartley-family-gathering.jpg', 'hartley-family-gathering', 1, None, None, None, None),
+    ('margaret-cole-portrait.jpg', 'margaret-cole-portrait', 1, None, None, None, None),
+    ('thomas-hartley-portrait.jpg', None, 1, None, None, None, 's-a4pr5tpsmt'),
+]
+_PHOTO_KEYWORDS = {
+    'bradford-home-1954.jpg': ['PUBLISH: Family Site', 'RELATED: p-2b3c4d5e6f',
+                               'RELATED: l-7c1a9f4e22'],
+    'caleb-chastina-hartley.jpg': ['PUBLISH: Family Site', 'RELATED: l-7c1a9f4e22',
+                                   'ALBUM: Old Fairview'],
+    'clara-frost-portrait.jpg': ['p-7g8h9jkamb', 'PUBLISH: Family Site'],
+    'frances-hartley-winter.jpg': ['snow', 'p-83e768cacb', 'PUBLISH: Family Site'],
+    'hartley-family-gathering.jpg': ['PUBLISH: Family Site', 'RELATED: e-ghwvgcn0g7',
+                                     'RELATED: l-7c1a9f4e22', 'ALBUM: Old Fairview'],
+    'thomas-hartley-portrait.jpg': ['SOURCE: s-a4pr5tpsmt', 'p-de957bcda1'],
+}
+_PHOTO_PEOPLE = {
+    'caleb-chastina-hartley.jpg': [('p-075114a0f8', 'name-match'), ('p-d00c678c1a', 'name-match')],
+    'caleb-chastina-hartley-back.jpg': [('p-075114a0f8', 'name-match'),
+                                        ('p-d00c678c1a', 'name-match')],
+    'caleb-chastina-hartley-crop.jpg': [('p-075114a0f8', 'name-match'),
+                                        ('p-d00c678c1a', 'name-match')],
+    'clara-frost-portrait.jpg': [('p-7g8h9jkamb', 'pid-keyword')],
+    'frances-hartley-winter.jpg': [('p-83e768cacb', 'pid-keyword')],
+    'thomas-hartley-portrait.jpg': [('p-de957bcda1', 'pid-keyword')],
+}
+_PHOTO_FACES = {
+    'caleb-chastina-hartley.jpg': [
+        ('Chastina Augusta Reed', '{"H":0.109,"Unit":"normalized","W":0.117,"X":0.345,"Y":0.234}'),
+        ('Caleb Comstock Hartley', '{"H":0.117,"Unit":"normalized","W":0.164,"X":0.626,"Y":0.211}')],
+}
+
+
+def write_photo_catalog(root: Path, *, extra_keywords: dict | None = None) -> None:
+    """example-archive's photo catalog (`_PHOTOS`), fresh, as `fha
+    photoindex` writes it after a scan; the file is made anew each time, as
+    a rescan touches it even when nothing in it changed."""
+    import sqlite3
+    from photoindex import _DDL
+    path = root / '.cache' / 'photos.sqlite'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    conn = sqlite3.connect(str(path))
+    conn.executescript(_DDL)
+    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('build_config', ?)",
+                 ('{"photos_ignore": [], "photos_root": "photos"}',))
+    for name, group, primary, role, caption, edtf, sid in _PHOTOS:
+        rel = f'photos/{name}'
+        group = group and f'STEM:photos:{group}' or f'SOURCE:{sid}'
+        st = (root / rel).stat()
+        conn.execute('INSERT INTO photos(path, mtime, size, caption, edtf, source_id, group_id, '
+                     'is_primary, variant_role) VALUES (?,?,?,?,?,?,?,?,?)',
+                     (rel, st.st_mtime, st.st_size, caption, edtf, sid, group, primary, role))
+        if primary:
+            conn.execute('INSERT INTO photo_groups(group_id, primary_path, edtf_resolved, '
+                         'file_count) VALUES (?,?,?,?)',
+                         (group, rel, edtf, sum(1 for p in _PHOTOS if p[1] == group[12:])
+                          or 1))
+        for kw in _PHOTO_KEYWORDS.get(name, []) + (extra_keywords or {}).get(name, []):
+            conn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)', (rel, kw))
+        for pid, via in _PHOTO_PEOPLE.get(name, []):
+            conn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
+                         (rel, pid, via))
+        for face, area in _PHOTO_FACES.get(name, []):
+            conn.execute('INSERT INTO photo_face_regions(path, name, region_type, area_json) '
+                         'VALUES (?,?,?,?)', (rel, face, 'Face', area))
+    conn.commit()
+    conn.close()
+    later = time.time() + 10_000
+    os.utime(path, (later, later))
+    _lib.write_path_manifest(_lib.photoindex_manifest_path(root), {
+        **{_lib.path_to_alias(p, 'photos', {}, root): p.stat().st_mtime
+           for p in (root / 'photos').rglob('*') if p.is_file()},
+        **_lib.photoindex_record_manifest(root)})
+
+
 # Every case starts from the same thing: example-archive plus the class's own
 # changes (`prepare_archive`), indexed and built once in full. That start is
 # built once a test run per kind of start (the process's first case of that
@@ -93,9 +182,13 @@ class _ArchiveCase(unittest.TestCase):
     site (and that build's record) in `self.out`."""
 
     linked = False
+    # With the example archive's photo catalog (`write_photo_catalog`), so
+    # the site has its photo pages and galleries.
+    photos = False
 
     def _start_key(self) -> tuple:
-        return (type(self).prepare_archive, self.linked, getattr(self, 'recording_ok', None))
+        return (type(self).prepare_archive, self.linked, getattr(self, 'recording_ok', None),
+                self.photos)
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -111,6 +204,8 @@ class _ArchiveCase(unittest.TestCase):
                         ignore=shutil.ignore_patterns('generated', '.cache'))
         self.prepare_archive()
         _quiet(index_mod.build_index, self.root, {})
+        if self.photos:
+            write_photo_catalog(self.root)
         result = _quiet(site.run_site, self.root, self.out, linked=self.linked)
         self.assertEqual(result['status'], 'ok', result['messages'])
         keep = _start_dir() / f'start{len(_STARTS)}'
@@ -154,8 +249,12 @@ class _ArchiveCase(unittest.TestCase):
     # - builds -
 
     def changed_build(self) -> dict:
-        """Catch the index up, as every write command does, then `--changed`."""
+        """Catch the index up, as every write command does, then `--changed`.
+        With photos, the catalog is scanned again first, as the owner does
+        after an edit (a person's record is part of its freshness)."""
         _quiet(index_mod.update_index, self.root, {}, changed=True)
+        if self.photos:
+            write_photo_catalog(self.root, extra_keywords=getattr(self, 'extra_keywords', None))
         result = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
         self.assertEqual(result['status'], 'ok', result['messages'])
         return result
@@ -1217,6 +1316,138 @@ class TestChangedBuildMenu(_ArchiveCase):
         self.assertIn('Records differ', next(iter(menus)))
 
 
+CALEB = 'people/stubs/hartley__caleb_comstock_p-075114a0f8.md'
+CENSUS_1850 = 'sources/census/1850-census-easton-hartley-household_s-7k2m9q4w1e.md'
+
+
+class TestChangedBuildPhotoPages(_ArchiveCase):
+    """With photos: a quick build writes a photo page or gallery again only
+    when something it shows changed, and still matches a full build."""
+
+    photos = True
+
+    def built_photo_pages(self, edit) -> tuple[dict, list[str], list[str]]:
+        """Run `edit`, then a quick build (`assert_rewrites_only_what_changes`):
+        (the result, the photo groups whose pages were built, the galleries
+        built)."""
+        photos, galleries = [], []
+        real_photo, real_gallery = site._SiteBuilder.build_photo_page, site._SiteBuilder.build_gallery_page
+
+        def photo(builder, key):
+            photos.append(key)
+            return real_photo(builder, key)
+
+        def gallery(builder, gid):
+            galleries.append(gid)
+            return real_gallery(builder, gid)
+        quick = self.changed_build
+
+        def counted() -> dict:
+            with unittest.mock.patch.object(site._SiteBuilder, 'build_photo_page', photo), \
+                    unittest.mock.patch.object(site._SiteBuilder, 'build_gallery_page', gallery):
+                return quick()
+        self.changed_build = counted
+        try:
+            result = self.assert_rewrites_only_what_changes(edit)
+        finally:
+            del self.changed_build
+        return result, sorted(photos), sorted(galleries)
+
+    def test_the_start_has_photo_pages_and_galleries(self) -> None:
+        names = site_files(self.out)
+        self.assertGreaterEqual(sum(1 for rel in names if rel.startswith('photos/')), 6)
+        self.assertGreaterEqual(sum(1 for rel in names if rel.startswith('galleries/')), 5)
+
+    def test_nothing_changed_writes_no_photo_page(self) -> None:
+        """The catalog scanned again with nothing new in it changes the
+        file's time only: no photo page or gallery is written, nothing waits
+        for a full build, and the folder is not marked "not ready"."""
+        _result, photos, galleries = self.built_photo_pages(lambda: None)
+        self.assertEqual((photos, galleries), ([], []))
+        self.assertEqual(self.pending(), [])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+
+    def test_a_biography_edit_writes_no_photo_page(self) -> None:
+        _result, photos, galleries = self.built_photo_pages(lambda: self.edit(
+            THOMAS, 'He spent most of his adult life', 'He spent nearly all of his adult life'))
+        self.assertEqual((photos, galleries), ([], []))
+
+    def test_a_person_in_a_photo_renamed(self) -> None:
+        """Caleb's new name is on his photo's page and in the galleries that
+        hold it; a photo he is not in is left as it was."""
+        _result, photos, galleries = self.built_photo_pages(lambda: self.edit(
+            CALEB, 'name: Caleb Comstock Hartley', 'name: Caleb C. Hartley'))
+        self.assertIn('STEM:photos:caleb-chastina-hartley', photos)
+        self.assertNotIn('STEM:photos:frances-hartley-winter', photos)
+        self.assertIn('all', galleries)
+
+    def test_new_years_for_a_person_in_a_photo(self) -> None:
+        """A death recorded for Caleb changes the years beside his name on
+        his photo's page."""
+        death = ('- value: Caleb C. Hartley died in 1870\n  id: c-zz44444401\n  type: death\n'
+                 '  persons:\n    - "[[p-075114a0f8|Caleb Comstock Hartley]]"\n  date: 1870\n'
+                 '  status: accepted\n  confidence: medium\n\n')
+        _result, photos, _galleries = self.built_photo_pages(
+            lambda: self.edit(CENSUS_1850, '```yaml\n', '```yaml\n' + death))
+        self.assertIn('STEM:photos:caleb-chastina-hartley', photos)
+        self.assertNotIn('STEM:photos:frances-hartley-winter', photos)
+
+    def test_a_photo_put_into_a_biography(self) -> None:
+        """Frances's winter photo now shows in Thomas's life story: its page
+        says so ("Where this photo appears"), and so do the galleries."""
+        _result, photos, _galleries = self.built_photo_pages(lambda: self.edit(
+            THOMAS, '## Stories', '![[frances-hartley-winter.jpg|Frances in the snow]]\n\n## Stories'))
+        self.assertIn('STEM:photos:frances-hartley-winter', photos)
+        self.assertNotIn('STEM:photos:clara-frost-portrait', photos)
+
+    def test_a_photo_page_kept_through_two_quick_builds(self) -> None:
+        """A page read back by one quick build is still right after the next."""
+        self.built_photo_pages(lambda: self.edit(
+            THOMAS, 'He spent most of his adult life', 'He spent nearly all of his adult life'))
+        self.built_photo_pages(lambda: self.edit(
+            CALEB, 'name: Caleb Comstock Hartley', 'name: Caleb C. Hartley'))
+
+    def test_a_marked_photo_waits_with_every_page(self) -> None:
+        """A new mark in the catalog is a privacy change for every page: every
+        photo page and gallery is written again, and the folder waits for the
+        full build."""
+        self.extra_keywords = {'calvin-hartley-garden.jpg': ['PUBLISH: Family Site']}
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertIn(('*', 'privacy'), self.pending())
+        self.assertTrue((self.out / site_changes.NOT_READY_FILE).is_file())
+        self.full_build()
+        self.assert_matches_full()
+
+    def test_a_person_in_a_photo_marked_living(self) -> None:
+        """Caleb marked living: his photo is taken off at once or waits, as for
+        every page; every photo page and gallery is written again."""
+        self.edit(CALEB, 'living: false', 'living: true')
+        result = self.changed_build()
+        self.assert_privacy_waiting(result, 'p-075114a0f8', exact_for=['p-075114a0f8'])
+
+        def photo_files_naming_him() -> list[str]:
+            return [rel for rel, data in site_files(self.out).items()
+                    if rel.startswith(('photos/', 'galleries/', 'data/gallery-'))
+                    and b'Caleb Comstock Hartley' in data]
+        # Already off every photo page and gallery, before the full build.
+        self.assertEqual(photo_files_naming_him(), [])
+        self.full_build()
+        self.assertEqual(photo_files_naming_him(), [])
+
+
+class TestChangedBuildPhotoPagesLinked(TestChangedBuildPhotoPages):
+    """The same on the owner's preview, which has a page for every photo."""
+
+    linked = True
+
+    def test_a_marked_photo_waits_with_every_page(self) -> None:
+        self.skipTest('the preview shows every photo, marked or not')
+
+    def test_a_person_in_a_photo_marked_living(self) -> None:
+        self.skipTest('the preview shows living people')
+
+
 _STATUS = re.compile(r'^(  status: )(accepted|suggested|rejected)$', re.M)
 _DATE = re.compile(r'^(  date: )(\d{4})', re.M)
 
@@ -1253,6 +1484,12 @@ class TestChangedBuildRandomEdits(_ArchiveCase):
             want = full_build_files(site, self.root, self.out)
             lines = site_differences(site_files(self.out), want)
             self.assertEqual(lines, [], f'seed {seed}: {done}')
+
+
+class TestChangedBuildRandomEditsWithPhotos(TestChangedBuildRandomEdits):
+    """The same edits with the photo pages and galleries in the site."""
+
+    photos = True
 
 
 if __name__ == '__main__':

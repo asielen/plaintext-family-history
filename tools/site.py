@@ -9714,6 +9714,9 @@ class _SiteBuilder:
         # again (`site_shared.SharedPages`, made in `run`).
         self._shared_refs: set[str] | None = None
         self.shared_pages: site_shared.SharedPages | None = None
+        # The photo catalog's contents (`site_changes.photo_catalog_digest`),
+        # set by `_site_payload`.
+        self.photos_digest: str | None = None
         # What each photo page shows, worked out once (`_photo_facts`): the
         # person pages' pop-up and the galleries read the same facts.
         self._photo_facts_cache: dict[str, dict | None] = {}
@@ -21247,11 +21250,13 @@ class _SiteBuilder:
         return item
 
     def build_gallery_pages(self) -> None:
-        """Every gallery page (`_galleries`) and the Photos index."""
+        """Every gallery page (`_galleries`) and the Photos index. A quick
+        build writes again only the galleries whose inputs changed
+        (`_shared_unit`)."""
         galleries = self._galleries()
         for gid in galleries:
             self.status.check_stop()   # `fha site --stop`
-            self.build_gallery_page(gid)
+            self._shared_unit(f'g:{gid}', self.build_gallery_page, gid)
         if galleries:
             self.build_photos_index()
 
@@ -21512,10 +21517,68 @@ class _SiteBuilder:
         return out
 
     def build_photo_pages(self) -> None:
-        """One page per photo the site shows (`_photo_page_groups`)."""
+        """One page per photo the site shows (`_photo_page_groups`). A quick
+        build writes again only the ones whose inputs changed
+        (`_shared_unit`)."""
         for key in self._photo_page_groups():
             self.status.check_stop()   # `fha site --stop`
-            self.build_photo_page(key)
+            self._shared_unit(f'ph:{key}', self.build_photo_page, key)
+
+    def _shared_unit(self, key: str, build, arg: str) -> None:
+        """Build one photo page (`ph:` and its photo group) or gallery (`g:`
+        and its id) as a unit of the journal, or, in a quick build where
+        nothing it shows changed, read its line back (`site_shared`): the
+        files it wrote are kept, its warnings said again, and what it left
+        for the pages after it (a photo's title and web picture, for the
+        gallery tiles) put back. With no `shared_pages` (a builder run on
+        its own), the page is simply built."""
+        shared = self.shared_pages
+        if shared is None:
+            build(arg)
+            return
+        kind, rid = key.split(':', 1)
+        if kind == 'ph':
+            local, members, ties = shared.photo_local(rid), (), shared.photo_ties(rid)
+        else:
+            local, ties = shared.gallery_local(rid), []
+            members = self._galleries()[rid]['keys']
+        old = shared.units.get(key)
+        if not shared.needed(key, local, members):
+            self.messages.extend(old.get('messages') or [])
+            if 'title' in old:
+                self._photo_titles[rid] = _decode_page_value(old['title'])
+            if old.get('web') is not None:
+                self._photo_web[rid] = _decode_page_value(old['web'])
+            self.shared_files.update(self.out_dir / rel for rel in old.get('files') or [])
+            self.unit_log[key] = old
+            self._journal_unit(key, old)
+            shared.note(key, old['refs'])
+            return
+        failures_before = len(self._page_failures)
+        messages_before = len(self.messages)
+        self._unit = {'files': set(), 'reads': set(), 'walks': set()}
+        self._shared_refs = set()
+        try:
+            build(arg)
+        finally:
+            unit, self._unit = self._unit, None
+            refs, self._shared_refs = self._shared_refs, None
+            self.shared_files.update(unit['files'])
+        shared.written.add(key)
+        if len(self._page_failures) > failures_before:
+            return       # no line: the next build makes it again
+        rec = {'files': sorted(_posix_rel(f, self.out_dir) for f in unit['files']),
+               'messages': self.messages[messages_before:],
+               'reads': sorted(unit['reads']), 'walks': sorted(unit['walks']),
+               'local': local, 'refs': sorted(refs | set(ties))}
+        if kind == 'ph':
+            if rid in self._photo_titles:
+                rec['title'] = _encode_page_value(self._photo_titles[rid])
+            if rid in self._photo_web:
+                rec['web'] = _encode_page_value(self._photo_web[rid])
+        self.unit_log[key] = rec
+        self._journal_unit(key, rec)
+        shared.note(key, rec['refs'])
 
     def _photo_versions(self, key: str) -> list:
         """Every file of one physical photo still on disk (its front, back,
@@ -31006,6 +31069,10 @@ class _SiteBuilder:
         self._shared_step('stories', self.build_story_pages)
         # After every strip, so each photo page can say where it appears.
         self._stage('photos')
+        # Which photo pages and galleries a quick build writes again
+        # (`site_shared`); a full build keeps their fingerprints for the next.
+        self.shared_pages = site_shared.SharedPages(self, plan, _encode_page_value)
+        self.shared_pages.start(self.photos_digest, plan.menu if plan is not None else None)
         self._shared_step('photos', self.build_photo_pages)
         self._stage('galleries')
         self._shared_step('galleries', self.build_gallery_pages)
@@ -31320,7 +31387,7 @@ class _SiteBuilder:
         ready = {
             'after:family': lambda: {k: '1' for k in self._family_cache},
             'after:surname': lambda: {g['slug']: '1' for g in self._surname_cache},
-            'after:gallery': lambda: {k: hashlib.sha256(repr(v).encode('utf-8')).hexdigest()[:12]
+            'after:gallery': lambda: {k: self._gallery_decision(v)
                                       for k, v in self._gallery_cache.items()},
             'after:story': lambda: {k: '1' for k in self._stories_cache},
             'after:photo': lambda: {k: '1' for k in self._photo_pages},
@@ -31515,7 +31582,7 @@ class _SiteBuilder:
                 'after:family': flags(self._family_pages()),
                 'after:surname': flags(g['slug'] for g in self._surname_groups()),
                 'after:period': flags(p['file'] for p in self._birth_periods()),
-                'after:gallery': {k: h(v) for k, v in self._galleries().items()},
+                'after:gallery': {k: self._gallery_decision(v) for k, v in self._galleries().items()},
                 'after:story': flags(self._story_views()),
                 'after:photo': flags(self._photo_page_groups()),
                 'after:menu': menu,
@@ -31564,6 +31631,15 @@ class _SiteBuilder:
                                         and self._shown_row(self.person_meta[
                                             self._kinship_anchor()])['name']))},
         }
+
+    def _gallery_decision(self, gallery: dict) -> str:
+        """A gallery as `site_decisions('after')` keeps it: a short hash of
+        what it holds, with the page it belongs to named from the site folder
+        (a full build writes into a staging folder, a quick one in place, and
+        the same gallery must hash the same in both)."""
+        page = gallery.get('page')
+        value = {**gallery, 'page': _posix_rel(page, self.out_dir) if page else None}
+        return hashlib.sha256(repr(value).encode('utf-8')).hexdigest()[:12]
 
     def _reset_targets(self) -> list[Path]:
         """The output paths a rebuild clears - the one list `_reset_output`
@@ -31863,15 +31939,19 @@ def _site_payload(
                 announce(how)
         elif changed:
             manifest = site_changes.load_manifest(archive_root, out_dir)
+            builder.photos_digest = site_changes.photo_catalog_digest(archive_root, manifest)
             found = ('the index is older than the records; run `fha index` first'
                      if index_stale else
                      site_changes.plan_changed_build(
                          builder, manifest, inputs, mode=mode, tools=tools,
-                         decisions=decisions, out_dir=out_dir, archive_root=archive_root))
+                         decisions=decisions, out_dir=out_dir, archive_root=archive_root,
+                         photos_digest=builder.photos_digest))
             if isinstance(found, str):
                 how = f'Built every page: {found}.'
             else:
                 plan = found
+        if manifest is None:
+            builder.photos_digest = site_changes.photo_catalog_digest(archive_root)
         resume = plan is not None and plan.resume
         staged = staging is not None and (plan is None or resume)
         if plan is None or resume:
@@ -31895,6 +31975,7 @@ def _site_payload(
             writer.start({
                 'mode': mode, 'tools': tools, 'config': config_sig, 'inputs': inputs,
                 'photos': site_changes.photo_catalog_sig(archive_root),
+                'photos_digest': made.photos_digest,
                 'decisions': decisions, 'reach': site_changes.record_reach(made),
                 'ancestry': made.ancestry_by_source, 'staged': staged,
             }, carried)
@@ -31926,6 +32007,7 @@ def _site_payload(
                     builder.close()
                     status.restart_pass(full=True)
                     builder = new_builder(earlier)
+                    builder.photos_digest = earlier.photos_digest
                     writer.close()
                     refused = _clear_staging(archive_root, out_dir, staging)
                     if refused:
@@ -31949,6 +32031,7 @@ def _site_payload(
                     builder.close()
                     status.restart_pass(full=True)
                     builder = new_builder(earlier)
+                    builder.photos_digest = earlier.photos_digest
                     start_journal(builder, [])
                     pages = builder.run()
                     after = builder.site_decisions('after')
@@ -31979,7 +32062,9 @@ def _site_payload(
         writer.write({'t': 'built', 'decisions': after, 'external': builder.external_reads,
                       'photo_names': builder.photo_name_walks, 'static': builder.static_files(),
                       'owned': builder.owned_paths(), 'skipped': builder.skipped,
-                      'pages': pages})
+                      'pages': pages,
+                      'shared': (builder.shared_pages.record()
+                                 if builder.shared_pages is not None else None)})
         # A build that carried a stopped one on is a full build when it holds
         # the stopped runs' time too (the journal's `timings` line).
         builder.timings.write(archive_root, mode=mode,
@@ -32009,8 +32094,12 @@ def _site_payload(
                 deferred=None if plan is None else plan.deferred)
             writer.write({'t': 'end', 'outputs': site_changes.scan_outputs(out_dir)})
         if plan is not None and not resume:
-            how = (f'Rebuilt {len(plan.rebuild)} of {len(builder.unit_log)} record pages '
-                   'and the shared pages; the rest were already up to date.')
+            records = sum(1 for key in builder.unit_log if key[:2] in ('s:', 'p:', 'l:', 'e:'))
+            photos = len(builder.unit_log) - records
+            written = len(builder.shared_pages.written) if builder.shared_pages is not None else 0
+            how = (f'Rebuilt {len(plan.rebuild)} of {records} record pages'
+                   + (f', {written} of {photos} photo and gallery pages' if photos else '')
+                   + ' and the lists; the rest were already up to date.')
         return {'status': 'ok', 'messages': builder.messages, 'out_dir': out_dir, 'pages': pages,
                 'notes': (builder.place_notes + builder.question_notes + builder.cache_notes
                           + ([how] if how else []) + ([menu_note] if menu_note else [])

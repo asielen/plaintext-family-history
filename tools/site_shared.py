@@ -198,9 +198,12 @@ def global_fingerprint(builder, catalog: str | None) -> str:
     contents, every privacy decision, the names a photo's keywords may not
     show, the albums `fha.yaml` lists, the kind of site."""
     b = builder
-    privacy = {cat: v for cat, v in (b.journal_decisions or {}).items()
-               if cat.startswith('privacy:')}
-    return digest((b.linked, catalog, digest(sorted(privacy.items())),
+    # Sorted all the way down: a decision made from a set lists its records
+    # in a different order in each run.
+    privacy = sorted((cat, sorted(v.items()) if isinstance(v, dict) else v)
+                     for cat, v in (b.journal_decisions or {}).items()
+                     if cat.startswith('privacy:'))
+    return digest((b.linked, catalog, digest(privacy),
                    sorted(b._private_keyword_names()), b._listed_albums()))
 
 
