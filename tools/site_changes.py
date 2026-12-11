@@ -124,6 +124,9 @@ _PLACES_YAML = 'places/places.yaml'
 # The file a shared site folder carries while a privacy change waits for a
 # full build (see `finish_build`).
 NOT_READY_FILE = 'NOT READY TO SHARE - run fha site.txt'
+# The note a quick build leaves when a privacy change waits for a full build.
+# The end-of-build summary shows it among the warnings, never cut off.
+PRIVACY_WAITING = 'A privacy change is waiting: run `fha site` before sharing the site.'
 # How far, in family steps, a person's change shows on relatives' pages.
 _KIN_REACH = 3
 
@@ -878,7 +881,7 @@ def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> l
         lines.append('Relationship wording on some pages may be out of date until the next '
                      'full build (`fha site`).')
     if privacy:
-        lines.append('A privacy change is waiting: run `fha site` before sharing the site.')
+        lines.append(PRIVACY_WAITING)
     return lines
 
 

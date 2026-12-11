@@ -2372,6 +2372,8 @@ Build a browsable family website you can open in any browser.
   fha site --standalone   The same shareable snapshot, named explicitly
   fha site --linked       An unredacted local preview (for yourself, not to share)
   fha site --changed      Rebuild only what your edits since the last build reach
+  fha site --status       Say how the build is going (or how the last one ended)
+  fha site --watch        Watch a running build; closing the window leaves it running
 
 The site opens from a plain file with no server: build it, then open it.
 Living people and restricted material are redacted by default.
@@ -2384,6 +2386,9 @@ Living people and restricted material are redacted by default.
 | `--linked` | Local developer preview: real paths, no copies, no redaction. |
 | `--dry-run` | Report how many pages would be built and what a rebuild would first remove from the output folder, without writing anything. |
 | `--changed` | Rebuild only the pages your edits since the last build reach (a full build when that cannot be done safely). The folder ends up the same as after a full build. |
+| `--quiet` | Print no progress, only what a build always printed. |
+| `--status` | Say once how the site build is going, or how the last one ended. Builds nothing. |
+| `--watch` | Watch a running build from this window. Closing it never stops the build. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
