@@ -138,7 +138,8 @@
   }
 
   /* Children of everyone, from the parent lists: {parent: [[child, nature, mark]]},
-   * oldest first (by birth year, a Private card last, then by key). */
+   * oldest first (by `o`, the undated after them by name, a Private card
+   * last, then by key). */
   function childrenIndex(data) {
     var kids = {};
     Object.keys(data.people).sort().forEach(function (key) {
@@ -147,13 +148,15 @@
       });
     });
     Object.keys(kids).forEach(function (k) {
-      // Oldest first, the undated after them by name, as the person
-      // page's family tree orders them (`_by_life`), so one family reads
-      // in one order on every chart.
+      // The person page's own order (`_by_life`): the earliest day the
+      // birth allows (`o`, "about 1880" begins in 1879), the undated after
+      // them, then the name, so one family reads in one order on every chart.
       kids[k].sort(function (a, b) {
         var pa = data.people[a[0]] || {}, pb = data.people[b[0]] || {};
-        var ba = pa.b || 99999, bb = pb.b || 99999, na = pa.n || '', nb = pb.n || '';
-        return ba - bb || (na < nb ? -1 : na > nb ? 1 : 0) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+        var oa = pa.o || '￿', ob = pb.o || '￿', na = pa.n || '', nb = pb.n || '';
+        if (pa.pv !== pb.pv) return pa.pv ? 1 : -1;
+        return (oa < ob ? -1 : oa > ob ? 1 : 0) || (na < nb ? -1 : na > nb ? 1 : 0) ||
+          (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
       });
     });
     return kids;

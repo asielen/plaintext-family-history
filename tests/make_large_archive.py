@@ -22,7 +22,7 @@ What it writes, as plain archive files `fha index` reads:
     `married_name:`;
   - sources/{type}/*.md: births, marriages, deaths, censuses and newspaper
     items with accepted claims naming the people, with places, and parent and
-    marriage ties so relationships and the relationship line work.
+    marriage ties so relationships and the family-tree numbers work.
 
 Run it by hand to make a copy to look at:
 
@@ -115,7 +115,7 @@ def make_archive(root: Path, people: int = 2000, sources: int = 10000, seed: int
     _write(root / 'places' / 'places.yaml', '\n'.join(place_lines) + '\n')
 
     # People, in generations: each person after the first 40 gets parents
-    # from an earlier couple, so the relationship line has paths to walk.
+    # from an earlier couple, so the relationship page has paths to walk.
     pids = [_id('p', n) for n in range(people)]
     info: dict[str, dict] = {}
     for n, pid in enumerate(pids):

@@ -375,6 +375,31 @@ class ChartReviewFixTests(_ChartsBase):
 
 
 @unittest.skipUnless(HAS_NODE, 'node is not installed')
+class ChildOrderTests(_ChartsBase):
+    """A family's children read in one order on the person page and on every
+    chart, however close their births are."""
+
+    def test_close_births_come_in_the_person_pages_order(self):
+        # "About 1880" begins in 1879, so Anna ties Zeke on the earliest day
+        # and comes first by name; Ned's January birth comes before Mary's
+        # December one in the same year. Sorting on the bare year read Zeke,
+        # Anna, Mary, Ned.
+        self._seed_person('p-aaaaaaaaaa', 'Dad Hartley', surname='Hartley')
+        kids = {'p-bbbbbbbbbb': ('Anna Hartley', '1880~'), 'p-cccccccccc': ('Zeke Hartley', '1879'),
+                'p-dddddddddd': ('Mary Hartley', '1880-12-01'), 'p-eeeeeeeeee': ('Ned Hartley', '1880-01-05')}
+        for pid, (name, born) in kids.items():
+            self._seed_person(pid, name, surname='Hartley', sex='F' if name[0] in 'AM' else 'M')
+            self._born(pid, born)
+            self._parent(pid, 'p-aaaaaaaaaa')
+        self._run(linked=False)
+        data = self._data()
+        chart = _node("out(C.childrenIndex(data)['p-aaaaaaaaaa'].map(k => data.people[k[0]].n));", data)
+        self.assertEqual(chart, ['Anna Hartley', 'Zeke Hartley', 'Ned Hartley', 'Mary Hartley'])
+        page = self._read('persons/p-aaaaaaaaaa.html')
+        self.assertEqual(sorted(chart, key=page.index), chart)
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
 class ChartDrawingTests(_ChartsBase):
     """vendor/fha-charts.js run in node over a real build's data file."""
 

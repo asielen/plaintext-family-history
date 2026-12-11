@@ -152,7 +152,7 @@
   // ── The graph ─────────────────────────────────────────────────────────────
 
   /* The family graph from the page's two data files, built as
-   * `_relate_kin_graph` builds it (tools/site.py) and read by the rules of
+   * `relate_kin_graph` builds it (tests/test_site_related.py) and read by the rules of
    * `_kinship_graph_from_rows`: rows in index order (person, kind of tie,
    * other person), a tie seen twice is one hop, a parent tie of an
    * unlisted kind counts as by birth, and two people with a parent in

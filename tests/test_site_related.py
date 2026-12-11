@@ -37,13 +37,75 @@ from test_site import site  # noqa: E402
 
 import _lib  # noqa: E402
 from _lib import (KinshipGraph, is_genetic_parent_subtype, kinship_answer,  # noqa: E402
-                  kinship_path, _kin_bounds)
+                  kinship_path, _kin_bounds, _kinship_graph_from_rows)
 
 ROOT = Path(__file__).resolve().parents[1]
 RELATE_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-relate.js'
 WORDS = ROOT / 'tests' / 'fixtures' / 'relate-golden' / 'kinship-words.json'
 EXAMPLE = ROOT / 'example-archive'
 HAS_NODE = shutil.which('node') is not None
+
+
+# How a sentence on the relationship page names a Private card it has to mention ("may
+# instead have been a living relative's wife"). A Private card is never named.
+RELATE_PRIVATE_NAME = 'a living relative'
+
+
+def relate_kin_graph(chart: dict, extra: dict) -> KinshipGraph:
+    """The family graph the relationship page works on, built from the two
+    files it loads: `data/chart-data.js` (everyone, with parents and
+    husbands or wives) and `data/related-data.js` (dates and half-sibling
+    records). `vendor/fha-relate.js` builds the same graph from the same
+    files by the same steps, so its answers are `fha relate`'s answers for
+    that graph; these tests run both over every pair to keep it so.
+
+    The rows go through `_lib`'s one rule (`_kinship_graph_from_rows`) in
+    the order `kin_graph` reads the index (person, kind of tie, other
+    person), because the shortest chain takes the first of two equal ones
+    it meets. An unsourced guess (mark 'h', the workbench) is left out, as
+    `fha relate` leaves it out. A Private card is "a living relative" with
+    no sex, and a marriage's dates are already (earliest, latest) days."""
+    people = chart.get('people') or {}
+    dates = {}
+    for a, b, s_lo, s_hi, e_lo, e_hi in extra.get('marriages') or []:
+        dates[frozenset((a, b))] = ((s_lo, s_hi), (e_lo, e_hi))
+    rows: list[dict] = []
+    for key, person in people.items():
+        for tie in person.get('p') or []:
+            if len(tie) > 2 and tie[2] == 'h':
+                continue
+            sub = tie[1] or None
+            rows.append({'person_id': key, 'rel': 'parent', 'other_id': tie[0], 'subtype': sub})
+            rows.append({'person_id': tie[0], 'rel': 'child', 'other_id': key, 'subtype': sub})
+        for tie in person.get('sp') or []:
+            if len(tie) > 2 and tie[2] == 'h':
+                continue
+            start, end = dates.get(frozenset((key, tie[0])), (None, None))
+            rows.append({'person_id': key, 'rel': 'spouse', 'other_id': tie[0],
+                         'date_start': start, 'date_end': end})
+    rows = [r for r in rows if r['person_id'] in people and r['other_id'] in people]
+    rows.sort(key=lambda r: (r['person_id'], r['rel'], r['other_id']))
+    named = {key: {'name': RELATE_PRIVATE_NAME if p.get('pv') else (p.get('n') or key),
+                   'sex': '' if p.get('pv') else str(p.get('s') or '').upper()}
+             for key, p in people.items()}
+    graph = _kinship_graph_from_rows(named, rows)
+    graph.half_sibling_pairs = {frozenset(pair) for pair in extra.get('half') or []}
+    return graph
+
+
+def relate_life(extra: dict):
+    """The `life` callable `marriage_answer`'s step-parent date rule reads,
+    from `data/related-data.js`: each person's birth and death as
+    (earliest, latest) days, or None when nothing is written for them."""
+    life = extra.get('life') or {}
+
+    def read(key: str):
+        got = life.get(key)
+        if not got:
+            return None
+        return {'born': (got[0], got[1]),
+                'died': (got[2], got[3]) if len(got) > 2 else None}
+    return read
 
 
 def _node_skip_reason(has_node: bool, env) -> str | None:
@@ -98,9 +160,9 @@ out(data.map(c => {
 
 def _py_answers(case: dict) -> dict:
     """`_lib`'s answers for every pair of a case, on the graph the page's
-    data files make (`site._relate_kin_graph`)."""
-    graph = site._relate_kin_graph(case['chart'], case['extra'])
-    life = site._relate_life(case['extra'])
+    data files make (`relate_kin_graph`)."""
+    graph = relate_kin_graph(case['chart'], case['extra'])
+    life = relate_life(case['extra'])
     out = {}
     for a, b in case['pairs']:
         ans = kinship_answer(graph, a, b, life=life)

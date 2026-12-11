@@ -266,16 +266,15 @@ class TagPageTests(_Site):
         self.assertEqual(re.sub(r'<[^>]+>', ' ', thomas).count('born'), 1, 'born is said once')
 
 
-class CountedGreatsOnEveryPageTests(_Site):
+class CountedGreatsTests(_Site):
 
-    def test_a_far_ancestor_is_a_3rd_great_grandfather_everywhere(self):
-        pages = [self.page('persons/p-a0a0a00003.html'), self.page('people.html'),
-                 (self.out / 'data' / 'search-data.js').read_text(encoding='utf-8')]
-        # The person page says nothing of how he is related to the home
-        # person; where words are given, they count the greats.
-        self.assertNotIn('great-grandfather', pages[0])
-        for text in pages:
-            self.assertNotIn('great-great-great', text)
+    def test_a_far_ancestor_is_a_3rd_great_grandfather_on_the_relationship_page(self):
+        # Only the relationship page says how someone is related to the home
+        # person; its list for a reader without script counts the greats.
+        related = self.page('related.html')
+        row = related[related.index('Elder Hartley 3</a>'):]
+        self.assertIn('3rd great-grandfather', row[:row.index('</li>')])
+        self.assertNotIn('great-great-great', related)
 
 
 class StoryPageTests(_Site):

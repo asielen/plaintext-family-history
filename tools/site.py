@@ -259,8 +259,7 @@ CODE MAP
                                  related?") and data/related-data.js: the dates
                                  and half-sibling records fha relate's engine
                                  needs beside the chart data; vendor/fha-relate.js
-                                 answers in the browser (_relate_kin_graph is
-                                 the same graph in Python, for the tests)
+                                 answers in the browser
     _make_tree_ctx             - build a tree, write data/tree_*.json, return template ctx
     _copy_vendor               - copy the vendored renderer/adapter into the site
 
@@ -348,7 +347,8 @@ CODE MAP
           from every page's footer
       .build_not_found_page: 404.html, the page a host shows for an
           address that is not on the site
-      ._kin_words: how a person is related to the home person, once each
+      ._kin_words: how a person is related to the home person, for the
+          relationship page's list without script
       ._maiden_form / ._distinguishing_line: "Edith Louise (Hartley)
           Bradford" and the line that tells two of one name apart
       ._link_sources: the people and places each record is listed under
@@ -536,7 +536,7 @@ from _lib import (
     kin_graph,
     kin_relationship,
     person_life_dates,
-    KinshipGraph, _kinship_graph_from_rows, _kin_bounds, _kin_life_reader, _kin_step_state,
+    _kin_bounds, _kin_life_reader, _kin_step_state,
     kinship_relatives,
     resolve_root_generation,
     root_generation_seed_position,
@@ -883,69 +883,8 @@ _CHART_GENERATIONS_MAX = 6
 
 # The "How are two people related?" page (`related.html`). With JavaScript
 # off it lists how the home person's nearest relatives are related to them,
-# the line each person page prints, at most this many, nearest first.
+# at most this many, nearest first.
 _RELATE_FALLBACK_MAX = 50
-# How a sentence on that page names a Private card it has to mention ("may
-# instead have been a living relative's wife"). A Private card is never named.
-_RELATE_PRIVATE_NAME = 'a living relative'
-
-
-def _relate_kin_graph(chart: dict, extra: dict) -> KinshipGraph:
-    """The family graph the relationship page works on, built from the two
-    files it loads: `data/chart-data.js` (everyone, with parents and
-    husbands or wives) and `data/related-data.js` (dates and half-sibling
-    records). `vendor/fha-relate.js` builds the same graph from the same
-    files by the same steps, so its answers are `fha relate`'s answers for
-    that graph; the tests run both over every pair to keep it so.
-
-    The rows go through `_lib`'s one rule (`_kinship_graph_from_rows`) in
-    the order `kin_graph` reads the index (person, kind of tie, other
-    person), because the shortest chain takes the first of two equal ones
-    it meets. An unsourced guess (mark 'h', the workbench) is left out, as
-    `fha relate` leaves it out. A Private card is "a living relative" with
-    no sex, and a marriage's dates are already (earliest, latest) days."""
-    people = chart.get('people') or {}
-    dates = {}
-    for a, b, s_lo, s_hi, e_lo, e_hi in extra.get('marriages') or []:
-        dates[frozenset((a, b))] = ((s_lo, s_hi), (e_lo, e_hi))
-    rows: list[dict] = []
-    for key, person in people.items():
-        for tie in person.get('p') or []:
-            if len(tie) > 2 and tie[2] == 'h':
-                continue
-            sub = tie[1] or None
-            rows.append({'person_id': key, 'rel': 'parent', 'other_id': tie[0], 'subtype': sub})
-            rows.append({'person_id': tie[0], 'rel': 'child', 'other_id': key, 'subtype': sub})
-        for tie in person.get('sp') or []:
-            if len(tie) > 2 and tie[2] == 'h':
-                continue
-            start, end = dates.get(frozenset((key, tie[0])), (None, None))
-            rows.append({'person_id': key, 'rel': 'spouse', 'other_id': tie[0],
-                         'date_start': start, 'date_end': end})
-    rows = [r for r in rows if r['person_id'] in people and r['other_id'] in people]
-    rows.sort(key=lambda r: (r['person_id'], r['rel'], r['other_id']))
-    named = {key: {'name': _RELATE_PRIVATE_NAME if p.get('pv') else (p.get('n') or key),
-                   'sex': '' if p.get('pv') else str(p.get('s') or '').upper()}
-             for key, p in people.items()}
-    graph = _kinship_graph_from_rows(named, rows)
-    graph.half_sibling_pairs = {frozenset(pair) for pair in extra.get('half') or []}
-    return graph
-
-
-def _relate_life(extra: dict):
-    """The `life` callable `marriage_answer`'s step-parent date rule reads,
-    from `data/related-data.js`: each person's birth and death as
-    (earliest, latest) days, or None when nothing is written for them."""
-    life = extra.get('life') or {}
-
-    def read(key: str):
-        got = life.get(key)
-        if not got:
-            return None
-        return {'born': (got[0], got[1]),
-                'died': (got[2], got[3]) if len(got) > 2 else None}
-    return read
-
 # Fan geometry, in SVG user units (`_render_fan_svg`). A ring's labels follow
 # the arc while its mid-radius arc is at least _FAN_ARC_MIN long; arc rings are
 # _FAN_T_ARC thick, radial rings _FAN_T_RADIAL (room for a name read outward).
@@ -9674,7 +9613,7 @@ class _SiteBuilder:
         # Search's memos (`_vitals_cached`, `_public_other_names`).
         self._vitals_cache: dict[str, dict] = {}
         self._other_names_cache: dict[str, list[tuple[str, str]]] = {}
-        self._kin_words_cache: dict[str, tuple[str, str | None] | None] = {}
+        self._kin_words_cache: dict[str, str | None] = {}
         # place id -> (people, records) its page lists, filled as place pages
         # are built and read by the Places and Sources indexes.
         self._place_tally: dict[str, tuple[set[str], set[str]]] = {}
@@ -19183,11 +19122,17 @@ class _SiteBuilder:
         """Brothers, sisters and children oldest first, by the birth the
         charts show; the undated after, by name, then id."""
         def key(p: str):
-            born = self._vitals_cached(p).get('birth')
-            lo = edtf_bounds(born)[0] if born else None
+            lo = self._birth_first_day(p)
             meta = self.person_meta.get(p)
             return (lo is None, lo or '', (meta['name'] if meta is not None else '') or '', p)
         return sorted(pids, key=key)
+
+    def _birth_first_day(self, pid: str) -> str | None:
+        """The earliest day the birth the charts show allows ("1879-01-01"
+        for "about 1880"), or None when it is undated: the key `_by_life`
+        and the charts' own child order (`o` in the chart data) sort on."""
+        born = self._vitals_cached(pid).get('birth')
+        return (edtf_bounds(born)[0] or None) if born else None
 
     def _child_text(self, kid: str, page_dir: Path) -> str:
         """A child's link, with the years the charts show ("(1872 to 1949)")
@@ -25099,13 +25044,14 @@ class _SiteBuilder:
         """Which parent, spouse and sibling ties the relationship page and
         the family-tree number may be worked out through.
 
-        A cousin reading a shared page is told "great-grandmother" and a
-        number, and neither may rest on a tie the site will not show. Linked
+        A cousin reading a shared page sees a family-tree number and, on
+        the relationship page, "great-grandmother", and neither may rest
+        on a tie the site will not show. Linked
         and workbench builds are private previews: every tie counts. A shared
         build uses a tie only when its own claim may be shown, and never
         through a restricted or by-request person (their edges are dropped).
         Living and unknown people are fine to pass through (owner decision
-        D16): the words never name them."""
+        D16): the answers never name them."""
         if self.linked:
             return True
         if not self._claim_row_is_publishable(
@@ -25119,9 +25065,10 @@ class _SiteBuilder:
         return True
 
     def _kinship_anchor(self) -> str | None:
-        """Whose relative each page says the person is: the person the home
-        page is centred on (`site.home_person`, else `root_person`), and in
-        the workbench the owner, as "Your ...". A shared build never names a
+        """Who the family-tree numbers count from and the relationship page
+        opens on: the person the home page is centred on
+        (`site.home_person`, else `root_person`), and in the workbench the
+        owner (`root_person`). A shared build never names a
         living person, so a hub who would be hidden hands off to the closest
         ancestor who may be shown, as the home pedigree's fallback does."""
         site_cfg = self.fha_config.get('site') or {}
@@ -25168,13 +25115,11 @@ class _SiteBuilder:
         }
         return self._kinship
 
-    def _kin_words(self, pid: str) -> tuple[str, str | None] | None:
-        """How `pid` is related to the home person, as words ("great-
+    def _kin_words(self, pid: str) -> str | None:
+        """How `pid` is related to the home person, in words ("great-
         grandmother", or "father's wife" when the dates cannot settle a
-        step tie) and the note the private builds print beside them; None
-        for the home person and for anyone with no path. Worked out once per
-        person per build, for the list the relationship page shows when its
-        script cannot run."""
+        step tie), for the list the relationship page shows when its script
+        cannot run; None for the home person and for anyone with no path."""
         if pid in self._kin_words_cache:
             return self._kin_words_cache[pid]
         kc = self._kinship_context()
@@ -25186,9 +25131,9 @@ class _SiteBuilder:
                 life=lambda p: person_life_dates(self.conn, p, kc['life_cache']))
             if rel['kind'] != 'none':
                 words = rel['path'] if (rel['kind'] == 'step' and rel['note']) else rel['words']
-                # Counted past great-great ("4th great-grandfather"), the
-                # same words on every page; `_lib` keeps its own spelling.
-                out = (_counted_greats(words), rel['note'])
+                # Counted past great-great ("4th great-grandfather"), as
+                # the bubble chart counts them; `_lib` keeps its own spelling.
+                out = _counted_greats(words)
         self._kin_words_cache[pid] = out
         return out
 
@@ -26429,7 +26374,7 @@ class _SiteBuilder:
         Returns None when no person has a page (the site then has no Charts
         page). Otherwise {'start', 'people': {key: {...}}}, each person
         {'n' name, 'y' years, 's' 'm'|'f'|'', 'u' page link, 'b' birth year,
-        'pv' Private, 'l' living (private builds only), 'p' [[parent key,
+        'o' the earliest day the birth allows (`_birth_first_day`), 'pv' Private, 'l' living (private builds only), 'p' [[parent key,
         nature, mark, place]], 'sp' [[spouse key, marriage year, mark]]};
         nature is the tie's subtype ('' for a birth tie), mark 'w' for a tie
         resting on a low-confidence record, 'h' for an unsourced guess;
@@ -26565,6 +26510,12 @@ class _SiteBuilder:
             born = _chart_bare_year(str((entry.get('dates') or {}).get('birth') or ''))
             if born:
                 person['b'] = int(born)
+            # A family's children read in one order on every chart and on
+            # the person page: the charts sort on the same earliest day
+            # `_by_life` does ("about 1880" begins in 1879), then the name.
+            first_day = self._birth_first_day(pid)
+            if first_day:
+                person['o'] = first_day
             if self.linked and meta is not None and self._person_is_redacted(meta):
                 person['l'] = 1
             people[keys[pid]] = person
@@ -26854,8 +26805,8 @@ class _SiteBuilder:
 
     def _relate_home_lines(self) -> tuple[str, list[dict]]:
         """What the relationship page shows with JavaScript off: the home
-        person's name and their nearest relatives with a page, each with the
-        line their own page prints (`_kin_words`), at most
+        person's name and their nearest relatives with a page, each with how
+        they are related to the home person (`_kin_words`), at most
         `_RELATE_FALLBACK_MAX`.
 
         Nearest means fewest steps in the line that explains the tie
@@ -26882,8 +26833,8 @@ class _SiteBuilder:
                     or self._shown_row(meta)['id'] != pid
                     or (not self.linked and self._person_is_redacted(meta))):
                 continue
-            found = self._kin_words(pid)
-            if not found:
+            words = self._kin_words(pid)
+            if not words:
                 continue
             path = kin_relationship(graph, anchor, pid, life=life)['path']
             steps = path.count("'s ") + 1 if path else 0
@@ -26893,7 +26844,7 @@ class _SiteBuilder:
                 'name': self._shown_row(meta)['name'] or fmt_id_display(pid),
                 'href': _rel_href(self.persons_dir / _page_filename(pid), self.out_dir),
                 'years': _chart_years_words((chart.get(pid) or {}).get('y') or ''),
-                'words': _counted_greats(found[0])}))
+                'words': words}))
         out.sort(key=lambda r: r[0])     # stable: ties keep the order above
         self._relate_home_id = fmt_id_display(anchor)
         self._relate_all_lines = [line for _steps, line in out]
@@ -29553,8 +29504,8 @@ class _SiteBuilder:
 
     def _person_row(self, pid: str, page_dir: Path) -> dict | None:
         """One person as a person row (`person_row` in _parts.html,
-        `personRow` in vendor/fha-index.js): href, name, years, line (how
-        they are related to the home person, else where born), face (their
+        `personRow` in vendor/fha-index.js): href, name, years, line (where
+        they were born), face (their
         portrait, else the drawn picture their own page shows) and drawn
         (True for the drawn one). None for anyone without a page of their
         own (a living relative, a withheld person, an unknown id): the row
@@ -30404,7 +30355,7 @@ class _SiteBuilder:
         a person for (TOOLING §12); the People index (`people.html`) is the
         way to them. Each lists its people in birth order, each with the
         name as the family knew her ("Edith Louise (Hartley) Bradford") and
-        how she is related to the home person, 50 at a time in the browser.
+        where she was born, 50 at a time in the browser.
         Nothing is written when no name qualifies: an empty page would
         reveal that a name exists only because someone hidden carries it.
         `_reset_targets` clears the folder on every rebuild."""
