@@ -2,7 +2,8 @@
 site_changes.py - `fha site --changed`: rebuild the pages a change reaches,
 and note the rest for the next full build.
 
-A full `fha site` empties its folder and writes every page. After a small
+A full `fha site` writes every page (into a staging folder it swaps in,
+`site_journal`). After a small
 edit (a claim reviewed, a biography touched) most of those pages come out
 byte for byte the same, so `--changed` rebuilds the record pages the edit
 reaches, plus the shared pages (home, indexes, search, charts, calendar,
@@ -14,15 +15,17 @@ pending-rebuild log (`_lib.pending_rebuild_*`), which `fha lint` reads
 `--changed` folder against a full build: byte for byte, or with only the
 pages the log names different.
 
-THE BUILD RECORD. Every real build (full or not) leaves a record of itself
-in `.cache/site-builds/` (never in the site folder, which is shared): the
-mode, the tools, every input file's size and time, every output file's size
-and time, the outside files read, copied or looked for, the whole-site
-decisions per record (`_SiteBuilder.site_decisions`), and for each record
-page what it wrote, used and left for the shared pages
-(`_SiteBuilder._build_unit`). The record is removed before a build touches
-the folder and written only when the build finishes, so an interrupted
-build leaves none and the next build is a full one.
+THE BUILD RECORD. Every real build (full or not) keeps a journal of itself
+in `.cache/site-builds/` (never in the site folder, which is shared;
+`site_journal`): the mode, the tools, every input file's size and time,
+the outside files read, copied or looked for, the whole-site decisions per
+record (`_SiteBuilder.site_decisions`), for each record page what it
+wrote, used and left for the shared pages (`_SiteBuilder._build_unit`),
+and, once the folder is complete and in place, every output file's size
+and time. A build starts the journal afresh before it writes, and only a
+journal with that last line is a record (`load_manifest`), so a quick
+build that stops half way leaves none and the next build is a full one. A
+full build that stops carries on from its journal (`site_journal`).
 
 ALWAYS A FULL BUILD (`plan_changed_build` returns the reason): no record
 for this folder, a record from other tools or another mode (shared, linked

@@ -2375,9 +2375,12 @@ Build a browsable family website you can open in any browser.
   fha site pictures       Only make the web copy of every picture (a full build does this first)
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
+  fha site --fresh        Start over, rather than carry on from where a stopped build left off
+  fha site --swap         Put a finished build that is waiting in place as it is
   fha site --background   Build with this window free; low priority, nothing to keep open
   fha site --stop         End a running build after the record it is on
 
+A stopped build carries on from where it stopped the next time you run it.
 The site opens from a plain file with no server: build it, then open it.
 Living people and restricted material are redacted by default.
 ```
@@ -2390,6 +2393,8 @@ Living people and restricted material are redacted by default.
 | `--linked` | Local developer preview: real paths, no copies, no redaction. |
 | `--dry-run` | Report how many pages would be built and what a rebuild would first remove from the output folder, without writing anything. |
 | `--changed` | Rebuild only the pages your edits since the last build reach (a full build when that cannot be done safely). The folder ends up the same as after a full build. |
+| `--fresh` | Start the build over from the beginning, rather than carry on from where a stopped build left off. |
+| `--swap` | Put a finished build that is waiting (one with pages it could not build) in place as it is. Builds nothing. |
 | `--quiet` | Print no progress, only what a build always printed. |
 | `--status` | Say once how the site build is going, or how the last one ended. Builds nothing. |
 | `--watch` | Watch a running build from this window. Closing it never stops the build. |
