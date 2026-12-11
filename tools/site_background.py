@@ -76,6 +76,8 @@ def child_flags(root: Path, args) -> list[str]:
     flags.append('--linked' if getattr(args, 'linked', False) else '--standalone')
     if getattr(args, 'changed', False):
         flags.append('--changed')
+    if getattr(args, 'fresh', False):
+        flags.append('--fresh')
     return flags
 
 

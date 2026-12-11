@@ -20,12 +20,14 @@ import atexit
 import contextlib
 import io
 import os
+import re
 import shutil
 import sys
 import tempfile
 import time
 import unittest
 import unittest.mock
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -354,6 +356,19 @@ class SkippedPageTests(_Case):
         self.assertIn('tools have been updated', ' '.join(result['messages']))
         self.assertTrue(self.staging.is_dir(), 'the waiting build is left for `fha site`')
 
+    def test_swap_refuses_a_waiting_build_that_has_lost_pages(self):
+        # Saying yes to the page it could not build is not saying yes to
+        # another that has gone since.
+        with self.failing():
+            self.build()
+        lost = next(p for p in (self.staging / 'persons').glob('p-*.html')
+                    if p.stem != THOMAS_ID)
+        lost.unlink()
+        result = _quiet(site.run_site, self.root, self.out, swap=True)
+        self.assertEqual(result['status'], 'no-swap')
+        self.assertIn('gone missing', ' '.join(result['messages']))
+        self.assertFalse(self.out.exists())
+
     def test_the_preview_is_swapped_with_a_plain_page_in_place(self):
         with self.failing():
             result = self.build(linked=True)
@@ -511,6 +526,25 @@ class SwapSafetyTests(_Case):
                                           full_build_files(site, self.root,
                                                            Path(self._tmp.name) / 'check')), [])
         self.assertEqual(sorted(p.name for p in real.parent.iterdir()), ['site'])
+
+    def test_a_preview_through_a_link_opens_its_originals(self):
+        """The preview folder is a junction to a folder at another depth: its
+        pages are opened through the link, so a link to an original scan must
+        work from there, not from the folder the build wrote in."""
+        real = Path(self._tmp.name) / 'synced' / 'deep' / 'er' / 'site'
+        real.mkdir(parents=True)
+        make_junction(self.out, real)
+        self.build(linked=True)
+        leaving = []
+        for page in self.out.rglob('*.html'):
+            text = page.read_text(encoding='utf-8')
+            for href in re.findall(r'(?:href|src)="(\.\./[^"#?]+)"', text):
+                target = os.path.normpath(os.path.join(page.parent, urllib.parse.unquote(href)))
+                if not target.startswith(os.path.normpath(str(self.out)) + os.sep):
+                    leaving.append((page, href, target))
+        self.assertTrue(leaving, 'the preview links some originals in the archive')
+        broken = [f'{p.name}: {h}' for p, h, t in leaving if not os.path.exists(t)]
+        self.assertEqual(broken, [])
 
 
 class WordsAndTimingsTests(_Case):

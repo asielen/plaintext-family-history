@@ -9523,6 +9523,11 @@ class _SiteBuilder:
         self.archive_root = archive_root
         self.fha_config = fha_config
         self.out_dir = out_dir
+        # The folder the pages are opened from, when they are written somewhere
+        # else (the staging folder, `_site_payload`). A link that leaves the
+        # site (an original photo in the preview) is made from here, so it
+        # still works when the output folder is a link to a folder elsewhere.
+        self.opened_from: Path | None = None
         self.linked = linked          # False = standalone (default, redacted)
         # Workbench mode is serve-only (never a CLI surface): it turns on the
         # editing chrome in the templates (`{% if workbench %}`) and rewrites
@@ -12269,7 +12274,21 @@ class _SiteBuilder:
             alias_url = self._root_alias_url(resolved)
             if alias_url is not None:
                 return alias_url
-        return _rel_href(resolved, page_dir)
+        return _rel_href(resolved, self._opened_page_dir(resolved, page_dir))
+
+    def _opened_page_dir(self, target: Path, page_dir: Path) -> Path:
+        """The page's folder as it is opened, for a link to `target` outside
+        the site (`opened_from`). A link within the site is the same from
+        either folder and is left to the folder the page is written in."""
+        if self.opened_from is None:
+            return page_dir
+        out = os.path.normcase(os.path.abspath(self.out_dir))
+        if os.path.normcase(os.path.abspath(target)).startswith(out + os.sep):
+            return page_dir
+        try:
+            return self.opened_from / Path(page_dir).relative_to(self.out_dir)
+        except ValueError:
+            return page_dir
 
     def _root_alias_url(self, resolved: Path) -> str | None:
         """Map an absolute asset path to serve's `/root/<alias>/<relpath>` URL, or
@@ -31847,6 +31866,7 @@ def _site_payload(
                 refused = _clear_staging(archive_root, out_dir, staging)     # a fresh start
                 if refused:
                     return refused
+            builder.opened_from = out_dir
             builder._set_out_dir(staging)
         try:
             site_journal.legacy_record_path(archive_root, out_dir).unlink()
@@ -32144,6 +32164,13 @@ def _swap_payload(archive_root: Path, out_dir: Path, staging: Path | None,
         return {'status': 'no-swap', 'out_dir': out_dir, 'pages': 0, 'messages': [
             'Records have changed since the waiting build was made, so it is not put in '
             'place as it is. Run `fha site` to bring it up to date.']}
+    if (site_journal.units_missing_files(journal, staging)
+            or site_journal.shared_files_missing(journal, staging)):
+        # Accepting the pages it named as skipped is not accepting others
+        # that have gone since (a file taken by antivirus).
+        return {'status': 'no-swap', 'out_dir': out_dir, 'pages': 0, 'messages': [
+            'Some pages of the waiting build have gone missing since it was made, so it is '
+            'not put in place. Run `fha site` to build them again.']}
     skipped = journal.built.get('skipped') or []
     how = None
     if skipped:
@@ -32401,6 +32428,12 @@ def _cmd_site(args: argparse.Namespace) -> int:
         print('`fha site pictures` runs in this window: stop it with Ctrl+C, and run it '
               'again later to carry on. To build the whole site in the background, '
               'use `fha site --background`.', file=sys.stderr)
+        return EXIT_FAILURE
+    if getattr(args, 'background', False) and getattr(args, 'swap', False):
+        # Putting a waiting build in place takes a moment and builds nothing.
+        print('`fha site --swap` only puts the waiting build in place, which takes a moment, '
+              'so it does not run in the background. Leave out `--background`.',
+              file=sys.stderr)
         return EXIT_FAILURE
     if getattr(args, 'background', False):
         return site_background.cmd_background(args)
