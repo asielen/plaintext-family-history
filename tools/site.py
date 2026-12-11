@@ -614,6 +614,7 @@ import site_menu  # noqa: E402 - the menu patched into pages a quick build left 
 import site_pictures  # noqa: E402 - the Pictures step (`fha site pictures`)
 import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
+import site_slots  # noqa: E402 - one page render, filled in for either site
 
 configure_utf8_stdout()
 
@@ -1769,6 +1770,24 @@ def _research_known(word: str) -> str:
 def _escape(text: str) -> str:
     """html.escape, never quoting - we only emit text into element bodies here."""
     return html.escape(text, quote=False)
+
+
+def _says_where(value: str, date: str, place: str) -> str:
+    """The date and place under a record's words on a person page's
+    Records list, each only when the words do not already say it ("born
+    about 1840 in New York"), as HTML: empty for neither."""
+    def words(text: str) -> str:
+        return _index_plain(re.sub(r'<[^>]+>', '', html.unescape(text)))
+    said = words(value)
+    return jinja2.utils.markupsafe.Markup(', '.join(
+        b for b in (date, place) if b and words(b).split(',')[0].strip() not in said))
+
+
+def _html_text(text: str):
+    """Plain words as the HTML a template would write for them (Jinja's
+    own escaping), marked as HTML: a slot's text is the exact text that
+    lands on the page (`site_slots`)."""
+    return jinja2.utils.markupsafe.escape(text)
 
 
 # The AI-DRAFT prose exclusion (strip_unaccepted_drafts) lives in _lib - one
@@ -9540,6 +9559,12 @@ class _SiteBuilder:
         # self.workbench, which is False for both `fha site` modes.
         self.workbench = workbench
         self.workbench_context = workbench_context or {}
+        # Where a page says one thing on the shared site and another in the
+        # preview, the render holds a marked slot and each site's words are
+        # filled in when the page is written (`_slot`, `site_slots`). Set up
+        # by `run`; a builder used for one fragment, never run, gives its
+        # own words straight away.
+        self.slots: site_slots.SlotTable | None = None
         self.messages: list[str] = []
         # Lines about the saved-picture cache itself (`_DerivativeCache.notes`).
         # Kept apart from `messages` on purpose: a damaged or unwritable cache
@@ -9779,7 +9804,7 @@ class _SiteBuilder:
         self._source_differ_counts: dict[str, int] = {}
         # Each record's small scan picture for its row in a list
         # (`_record_thumb`), made once per build.
-        self._record_thumbs: dict[str, tuple | None] = {}
+        self._record_thumbs: dict[tuple[str, bool], tuple | None] = {}
         # The drawn size of each record's small picture (made from the
         # original: the copy may still be with a worker), for an <img>'s
         # width and height.
@@ -10006,8 +10031,8 @@ class _SiteBuilder:
         # A person's profile photo is resolved once (front-matter read + photo
         # lookup + derivative) and reused across their page and every tree node
         # they appear in. Value: the publishable image file, or None.
-        self._profile_photo_cache: dict[str, Path | None] = {}
-        self._row_face_cache: dict[str, tuple[Path, bool] | None] = {}
+        self._profile_photo_cache: dict[tuple[str, bool], Path | None] = {}
+        self._row_face_cache: dict[tuple[str, bool], tuple[Path, bool] | None] = {}
         self._row_face_origin: dict[str, Path] = {}
         self._row_focus_cache: dict[str, str] = {}
         self._face_path_map: dict[str, str] | None = None
@@ -12760,11 +12785,13 @@ class _SiteBuilder:
             # the sentence does not already say them.
             said = html.unescape(re.sub(r'<[^>]+>', '', str(value))).casefold()
             place_label = self._place_label(*self._shared_place(c['place_text'], c['place_id']))
-            plain_date = (_humanize_edtf(c['date_edtf']) if c['date_edtf'] and not self.linked
-                          else str(c['date_edtf'] or '')).casefold()
+            raw_date = str(c['date_edtf'] or '')
+            show_date = self._choice(
+                shared=lambda: bool(raw_date) and _humanize_edtf(raw_date).casefold() not in said,
+                linked=lambda: bool(raw_date) and raw_date.casefold() not in said)
             place_head = (claim_place_parts(place_label) or ('',))[0]
             claims.append({
-                'show_date': bool(plain_date) and plain_date not in said,
+                'show_date': show_date,
                 'show_place': bool(place_head) and place_head not in said,
                 'instead': self._claim_instead(c, pairs, about, page_dir),
                 'type': c['type'],
@@ -12872,6 +12899,8 @@ class _SiteBuilder:
         else:
             listed = [f for f in files if not f.get('audio_href')
                       and not (any(f is s for s in scans) or f.get('path') in shown_texts)]
+        # Who gave the facts the page shows, for how far to trust it.
+        information = {str(c['information'] or '').strip().lower() for c in shown_rows}
 
         ctx = {
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
@@ -12886,14 +12915,11 @@ class _SiteBuilder:
             'newspaper': self._paper_name(sid),
             # The owner reads the genealogist's terms; a relative on the
             # shared site reads what kind of record it is and who said it.
-            'reliability': (_reliability_words(
-                row['source_class'],
-                {str(c['information'] or '').strip().lower() for c in shown_rows})
-                if self.linked else _record_kind_words(
-                    row['source_class'],
-                    {str(c['information'] or '').strip().lower() for c in shown_rows},
-                    source_type)),
-            'reliability_label': 'Reliability' if self.linked else 'Kind of record',
+            'reliability': self._slot(
+                shared=lambda: _record_kind_words(row['source_class'], information, source_type),
+                linked=lambda: _reliability_words(row['source_class'], information)),
+            'reliability_label': self._slot(shared=lambda: 'Kind of record',
+                                            linked=lambda: 'Reliability'),
             'places': [self._markup(str(p)) for p in places],
             'source_class': row['source_class'] or '', 'claims': claims, 'files': listed,
             'players': players,
@@ -13380,8 +13406,8 @@ class _SiteBuilder:
                                           | {_posix_rel(f, self.out_dir) for f in unit['files']})
                     rec['reads'] = sorted(set(rec['reads']) | unit['reads'])
                     rec['walks'] = sorted(set(rec['walks']) | unit['walks'])
-                path.write_text(text.replace(marker, tmpl.render(rows=rows).strip(), 1),
-                                encoding='utf-8')
+                rows_html = self._filled(tmpl.render(rows=rows).strip(), path.name)
+                path.write_text(text.replace(marker, rows_html, 1), encoding='utf-8')
         finally:
             # A page left unwritten by a failure above is still written.
             for path, packed in held.items():
@@ -13874,13 +13900,17 @@ class _SiteBuilder:
         sid = normalize_id(sid)
         if sid not in self.source_pages:
             return None
-        made = self._memo(self._record_thumbs, sid, lambda: self._make_record_thumb(sid))
-        if made is None:
-            return None
-        # A link that leaves the site (the preview's scan or saved copy) is
-        # made from the folder the page is opened from (`_asset_href`).
-        _kind, target = made
-        return self._asset_href(target, page_dir)
+
+        def href(linked: bool) -> str | None:
+            made = self._memo(self._record_thumbs, (sid, linked),
+                              lambda: self._make_record_thumb(sid, linked))
+            if made is None:
+                return None
+            # A link that leaves the site (the preview's scan or saved copy)
+            # is made from the folder the page is opened from (`_asset_href`).
+            _kind, target = made
+            return self._asset_href(target, page_dir)
+        return self._slot(shared=lambda: href(False), linked=lambda: href(True))
 
     def _event_lead_html(self, cid: str, name: str, page_dir: Path) -> str:
         """The name a record's "Name - type:" lead gave, as the page writes a
@@ -13908,19 +13938,21 @@ class _SiteBuilder:
             thumb = self._record_thumb(sid, page_dir)
             if not thumb:
                 continue
-            size = self._record_thumb_sizes.get(sid)
+            # The preview links its picture without measuring it.
+            size = self._choice(shared=lambda: self._record_thumb_sizes.get(sid),
+                                linked=lambda: None)
             row = self._record_row(sid, page_dir)
             return {'href': row['href'], 'thumb': thumb, 'title': row['title'],
                     'width': size[0] if size else None, 'height': size[1] if size else None,
                     'line': ' · '.join(x for x in (row['date'], row['held']) if x)}
         return None
 
-    def _make_record_thumb(self, sid: str) -> tuple | None:
+    def _make_record_thumb(self, sid: str, linked: bool) -> tuple | None:
         """('thumb', its small copy) on the family site, and in the linked
-        preview when `fha site pictures` saved one (`_preview_copy`), else
-        ('file', the scan) in the linked preview; or None. A scan that cannot be read is
-        passed over for the next, as the page's viewer passes over it; its
-        warning is the source page's."""
+        preview (`linked`) when `fha site pictures` saved one
+        (`_preview_copy`), else ('file', the scan) in the linked preview; or
+        None. A scan that cannot be read is passed over for the next, as the
+        page's viewer passes over it; its warning is the source page's."""
         rows = self.conn.execute(
             'SELECT path, role, is_primary FROM source_files WHERE source_id = ? ORDER BY rowid',
             (sid,)).fetchall()
@@ -13928,7 +13960,7 @@ class _SiteBuilder:
                         for i, f in enumerate(rows)
                         if f['path'] and Path(f['path']).suffix.lower() in _IMAGE_SUFFIXES)
         for _rank, _i, path in ranked:
-            if self._source_file_withheld(path):
+            if not linked and self._source_file_withheld(path):
                 continue
             try:
                 resolved = resolve_path(path, self.fha_config, self.archive_root)
@@ -13937,7 +13969,7 @@ class _SiteBuilder:
             self._note_external(resolved)
             if not resolved.is_file():
                 continue
-            if self.linked:
+            if linked:
                 saved = self._preview_copy(resolved, _THUMB_MAX_PX)
                 return ('thumb', saved) if saved else ('file', resolved)
             if not _PIL_AVAILABLE:
@@ -15873,8 +15905,14 @@ class _SiteBuilder:
         raw = str(edtf or '').strip()
         if not raw:
             return ''
-        if self.linked:
-            return raw
+        # The preview's words are the stored form itself. A form escaping
+        # would change is no slot (`site_slots`): the page keeps its own
+        # site's words there.
+        return self._slot(shared=lambda: self._date_words_html(raw), linked=lambda: raw)
+
+    def _date_words_html(self, raw: str):
+        """`_date_html` for the shared site: the date in words, its stored
+        form kept in the markup."""
         words = _humanize_edtf(raw)
         if words == raw:
             # Already words, or not a date the archive can read (shown as
@@ -15894,9 +15932,8 @@ class _SiteBuilder:
         carries no internal id but the link still holds when other claims
         are added to the record (#705)."""
         cid = normalize_id(str(cid))
-        if self.linked:
-            return fmt_id_display(cid)
-        return 'r-' + hashlib.sha1(cid.encode('utf-8')).hexdigest()[:8]
+        return self._slot(shared=lambda: 'r-' + hashlib.sha1(cid.encode('utf-8')).hexdigest()[:8],
+                          linked=lambda: fmt_id_display(cid))
 
     def _source_obtained(self, sid: str | None) -> str:
         """The source an index, abstract or transcription's original was
@@ -18540,13 +18577,11 @@ class _SiteBuilder:
                 mark = (c.get('marks') or {}).get(pid, '')
                 # The date and place under the words, each only when the
                 # words do not already say it ("born about 1840 in New York").
-                said = _index_plain(re.sub(r'<[^>]+>', '', html.unescape(str(c.get('value') or ''))))
-                where = [str(b) for b in (c.get('date'), c.get('place')) if str(b or '')
-                         and _index_plain(re.sub(r'<[^>]+>', '', html.unescape(str(b)))).split(',')[0].strip()
-                         not in said]
+                where = self._derived('says-where', _says_where, str(c.get('value') or ''),
+                                      str(c.get('date') or ''), str(c.get('place') or ''))
                 says.append({
                     'mark': mark, 'supports': c.get('supports') or '',
-                    'value': c.get('value') or '', 'where': self._markup(', '.join(where)),
+                    'value': c.get('value') or '', 'where': self._markup(where),
                     'href': f'{row["href"]}#{c["row_id"]}' if row['href'] and c.get('row_id') else '',
                     'page_has': self._page_has_html(pid, c.get('type'), page_dir)
                                 if mark == 'conflicts' else ''})
@@ -21188,9 +21223,11 @@ class _SiteBuilder:
         self._note_external(resolved)
         if not resolved.is_file():
             return None
-        if self.linked:
-            saved = self._preview_copy(resolved, _THUMB_MAX_PX)
-            return self._asset_href(saved or resolved, page_dir)
+        return self._slot(shared=lambda: self._shared_photo_thumb(path, resolved, page_dir),
+                          linked=lambda: self._preview_href(resolved, _THUMB_MAX_PX, page_dir))
+
+    def _shared_photo_thumb(self, path: str, resolved: Path, page_dir: Path) -> str | None:
+        """`_photo_thumb` on the family site: the small stripped copy."""
         if not _PIL_AVAILABLE:
             return None
         self._warn_if_moved_sealed(resolved)
@@ -21199,6 +21236,11 @@ class _SiteBuilder:
             self.messages.append(f'WARNING: could not build a small picture for {path} (left out of its galleries; a photo strip shows the larger picture instead)')
             return None
         return _rel_href(dest, page_dir)
+
+    def _preview_href(self, resolved: Path, max_px: int, page_dir: Path) -> str:
+        """The preview's link to a picture drawn small: the saved small
+        copy (`_preview_copy`), else the file itself."""
+        return self._asset_href(self._preview_copy(resolved, max_px) or resolved, page_dir)
 
     def _face_centre(self, path: str) -> tuple[float, float] | None:
         """The middle of the faces marked on a photo (`_face_boxes`), as
@@ -21614,8 +21656,11 @@ class _SiteBuilder:
         self._note_external(resolved)
         if not resolved.is_file():
             return None
-        if self.linked:
-            return self._asset_href(resolved, page_dir)
+        return self._slot(shared=lambda: self._shared_version_href(path, resolved, page_dir),
+                          linked=lambda: self._asset_href(resolved, page_dir))
+
+    def _shared_version_href(self, path: str, resolved: Path, page_dir: Path) -> str | None:
+        """`_photo_version_href` on the family site: the stripped web copy."""
         if not _PIL_AVAILABLE:
             return None
         self._warn_if_moved_sealed(resolved)
@@ -22072,7 +22117,7 @@ class _SiteBuilder:
         if date_how == "The record's date":
             # The record's date comes as its page shows it (HTML); the
             # pop-up and the heading want its words.
-            date_text = html.unescape(re.sub('<[^>]+>', '', str(date or '')))
+            date_text = html.unescape(re.sub('<[^>]+>', '', self._settled(str(date or ''))))
         elif date and not self.linked:
             date_text = _humanize_edtf(str(date))
         else:
@@ -22105,7 +22150,8 @@ class _SiteBuilder:
             href += f'#in={gallery}'
         # The facts' links are written from photos/ (`_photo_facts_now`).
         def here(h: str) -> str:
-            return _rebase_href(h, self.photos_dir, page_dir)
+            # A slot's link is rebased for each site from its own words.
+            return self._derived('rebased link', lambda x: _rebase_href(x, self.photos_dir, page_dir), h)
         item = {'h': href, 'w': here(facts['versions'][0]['href']), 'c': facts['title']}
         if facts['date_text']:
             item['d'] = facts['date_text']
@@ -22227,7 +22273,7 @@ class _SiteBuilder:
         per = {}
         for v in versions:
             own = v['edtf']
-            if own and own != str(facts['date'] or ''):
+            if own and own != self._settled(str(facts['date'] or '')):
                 how = 'A best guess, written on the photo' if '~' in own else 'Written on the photo'
                 per[v['index']] = esc(f'{self._date_html(own)} <small class="insp-how">{how}</small>')
             else:
@@ -22364,15 +22410,17 @@ class _SiteBuilder:
 
     # - profile photo (a person's chosen main portrait) -
 
-    def _profile_photo_file(self, pid: str) -> Path | None:
+    def _profile_photo_file(self, pid: str, linked: bool | None = None) -> Path | None:
         """The publishable image file for a person's `profile_photo:` field - a
         fresh EXIF-stripped derivative in standalone, the original in linked - or
         None when unset, unresolvable, or withheld. Resolved once per person and
-        reused across their page and every tree node they appear in."""
+        reused across their page and every tree node they appear in. For
+        this build's own site, or the one `linked` names."""
         def choose():
-            chosen = self._resolve_profile_photo(pid)
-            return chosen if chosen is not None else self._resolve_face_photo(pid)
-        return self._memo(self._profile_photo_cache, pid, choose)
+            chosen = self._resolve_profile_photo(pid, linked)
+            return chosen if chosen is not None else self._resolve_face_photo(pid, linked)
+        linked = bool(self.linked) if linked is None else linked
+        return self._memo(self._profile_photo_cache, (pid, linked), choose)
 
     def _face_names(self) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
         """(face tag -> people, name or variant -> people), read once from the
@@ -22403,7 +22451,7 @@ class _SiteBuilder:
         hit = tags.get(region_name) or names.get(region_name)
         return bool(hit) and hit == {pid}
 
-    def _resolve_face_photo(self, pid: str) -> Path | None:
+    def _resolve_face_photo(self, pid: str, linked: bool) -> Path | None:
         """Great-aunt Ada has no portrait chosen, but a photo names her face:
         her portrait is that face, cut out of the photo. Used wherever a
         portrait shows (her page, the trees, the wall calendar).
@@ -22416,7 +22464,7 @@ class _SiteBuilder:
         with none of those, nothing is shown and nothing is said. Of the
         photos that name her, the group's primary comes first, then the
         biggest face, then the path."""
-        if self.photos_conn is None or self.linked or not _PIL_AVAILABLE:
+        if self.photos_conn is None or linked or not _PIL_AVAILABLE:
             return None   # a linked preview makes no pictures (TOOLING §12)
         meta = self.person_meta.get(pid)
         if meta is None or self._person_is_redacted(meta):
@@ -22500,8 +22548,12 @@ class _SiteBuilder:
         return self._markup('From a group photo.')
 
     def _profile_photo_href(self, pid: str, page_dir: Path) -> str | None:
-        f = self._profile_photo_file(pid)
-        return self._asset_href(f, page_dir) if f else None
+        """The link to a person's portrait (`_profile_photo_file`) from
+        `page_dir`, each site's own, or None."""
+        def href(linked: bool) -> str | None:
+            f = self._profile_photo_file(pid, linked)
+            return self._asset_href(f, page_dir) if f else None
+        return self._slot(shared=lambda: href(False), linked=lambda: href(True))
 
     def _placeholder_href(self, pid: str, page_dir: Path) -> str | None:
         """Ida Mae Castle has no photo, so her page shows a ready-drawn
@@ -22557,19 +22609,25 @@ class _SiteBuilder:
         shared site (a withheld person) gets the stand-in for a sex not
         recorded, as their page does. ('', True) when the tools' drawings
         are missing."""
-        def pick() -> tuple[Path, bool] | None:
-            big = self._profile_photo_file(pid)
+        def pick(linked: bool) -> tuple[Path, bool] | None:
+            big = self._profile_photo_file(pid, linked)
             if big is None:
                 return None
-            origin = self._row_face_origin.get(pid)
+            # The family site's portrait was made from an original, which
+            # is cut down again; the preview links its portrait as it is.
+            origin = None if linked else self._row_face_origin.get(pid)
             if origin is not None:
                 small = self.media_dir / 'faces-row' / f'{normalize_id(pid)}.jpg'
                 if self._derive(origin, small, max_px=_ROW_FACE_PX):
                     return small, False
             return big, False
-        found = self._memo(self._row_face_cache, pid, pick)
-        if found is not None:
-            return self._asset_href(found[0], page_dir), False
+
+        def href(linked: bool) -> str | None:
+            found = self._memo(self._row_face_cache, (pid, linked), lambda: pick(linked))
+            return self._asset_href(found[0], page_dir) if found is not None else None
+        face = self._slot(shared=lambda: href(False), linked=lambda: href(True))
+        if face is not None:
+            return face, False
         return self._placeholder_href(pid, page_dir) or '', True
 
     def _resolve_asset_path(self, ref: str) -> Path | None:
@@ -22761,8 +22819,10 @@ class _SiteBuilder:
             return Path(cand)
         return None
 
-    def _resolve_image_source(self, ref: str, use: str | None = None) -> Path | None:
-        """The publishable on-disk file for a photo reference, or None.
+    def _resolve_image_source(self, ref: str, use: str | None = None,
+                              linked: bool | None = None) -> Path | None:
+        """The publishable on-disk file for a photo reference, or None, for
+        this build's own site or the one `linked` names.
 
         Standalone: a file attached to a source that gets no page in this
         snapshot - restricted, DNA, `rights.publication_ok: false`, or held
@@ -22780,7 +22840,7 @@ class _SiteBuilder:
         self._hand_pick_reasons = []
         try:
             found = self._find_image_source(ref)
-            if found is None or self.linked:
+            if found is None or (self.linked if linked is None else linked):
                 return found
             # The file's own attachment, and - whatever state the catalog is
             # in - its physical photo's other versions: a restored copy of a
@@ -23061,15 +23121,16 @@ class _SiteBuilder:
             return None
         return None
 
-    def _resolve_profile_photo(self, pid: str) -> Path | None:
+    def _resolve_profile_photo(self, pid: str, linked: bool) -> Path | None:
         """Read the person's `profile_photo:` field, resolve it (a catalogued
-        photo or a path/filename on disk), and produce a small derivative. Any
-        miss is a warn-and-skip, never a build failure."""
+        photo or a path/filename on disk), and produce a small derivative
+        (the file itself in the `linked` preview). Any miss is a
+        warn-and-skip, never a build failure."""
         meta = self.person_meta.get(pid)
         if meta is None:
             return None
         # A living/redacted person gets no portrait in the shared snapshot.
-        if not self.linked and self._person_is_redacted(meta):
+        if not linked and self._person_is_redacted(meta):
             return None
         try:
             rec = read_record(self.archive_root / meta['path'],
@@ -23098,12 +23159,12 @@ class _SiteBuilder:
             return None
         resolved = self._resolve_image_source(
             ref, use=f'the portrait of {meta["name"] or fmt_id_display(pid)} '
-                     f'(profile_photo: in {fmt_id_display(pid)})')
+                     f'(profile_photo: in {fmt_id_display(pid)})', linked=linked)
         if resolved is None:
             self.messages.append(
                 f'WARNING: profile_photo for {fmt_id_display(pid)} ("{ref}") matched no photo; skipped.')
             return None
-        if self.linked:
+        if linked:
             return resolved
         if not _PIL_AVAILABLE:
             return None
@@ -27158,7 +27219,8 @@ class _SiteBuilder:
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
             (self.data_dir / f'tree_{normalize_id(seed)}_{mode}.json').write_text(
-                json.dumps(tree, indent=2, ensure_ascii=False), encoding='utf-8')
+                self._filled(json.dumps(tree, indent=2, ensure_ascii=False), 'tree data'),
+                encoding='utf-8')
         except OSError as e:
             self.messages.append(f'WARNING: could not write tree data for {fmt_id_display(seed)} ({e}).')
         return {'data_json': self._markup(_json_for_script(tree)), 'caption': caption,
@@ -28378,8 +28440,11 @@ class _SiteBuilder:
         same origin."""
         if not href:
             return None
-        path = os.path.normcase(os.path.abspath(page_dir / href))
-        return self._derived_from.get(path, path)
+
+        def origin(link: str) -> str:
+            path = os.path.normcase(os.path.abspath(page_dir / link))
+            return self._derived_from.get(path, path)
+        return self._decided(origin, href)
 
     def _family_line_picture(self, grp: dict, page_dir: Path, used: set[str]) -> dict:
         """The picture on one family line's card (`_family_lines`):
@@ -29375,7 +29440,8 @@ class _SiteBuilder:
         self._note_output(path)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(_search_data_js(data, global_name), encoding='utf-8', newline='\n')
+            path.write_text(self._filled(_search_data_js(data, global_name), name),
+                            encoding='utf-8', newline='\n')
         except OSError as e:
             self.messages.append(
                 f'WARNING: could not write {path.name} ({e}), so {lost}. '
@@ -29400,7 +29466,8 @@ class _SiteBuilder:
             if face and not drawn:
                 # A portrait cut down for rows is named for the person, so
                 # the file's address is not repeated in the list.
-                entry['f'] = 1 if face == f'media/faces-row/{normalize_id(pid)}.jpg' else face
+                own_cut = f'media/faces-row/{normalize_id(pid)}.jpg'
+                entry['f'] = self._decided(lambda f: 1 if f == own_cut else f, face)
                 focus = self._row_face_focus(pid)
                 if focus:
                     entry['fp'] = focus
@@ -30886,6 +30953,102 @@ class _SiteBuilder:
                 out.append({'label': gallery.get('title') or '', 'href': gallery['page_href']})
         return out
 
+    def _keep_both_sites(self) -> None:
+        """Render this shared build's pages so that each can also be filled
+        in for the owner's preview (`_page_text` with `site_slots.LINKED`):
+        every slot keeps both sites' words. Groundwork for one run that
+        writes both sites (#746, 4c). Every place the build still chooses
+        by `self.linked` counts a miss (`site_slots.SiteFlag`), so a page
+        that went through one is known not to fill in for the preview
+        (`slots.take_misses`). Called before `run`."""
+        if self.linked:
+            raise ValueError('a build that keeps both sites renders for the shared site')
+        self.slots = site_slots.SlotTable(site_slots.SHARED, (site_slots.LINKED,))
+        self.linked = self.slots.flag(False)
+        # The preview's small pictures are the saved copies (`_preview_copy`).
+        if self.preview_cache is None and not self.workbench and _PIL_AVAILABLE:
+            self.preview_cache = _DerivativeCache(self.archive_root, self.fha_config)
+
+    def _slot(self, *, shared, linked):
+        """Where the two sites put different words in one place on a page:
+        a marked slot (`site_slots`) holding each site's words, filled in
+        when the page is written (`_page_text`), in place of choosing by
+        `self.linked` here. `shared` and `linked` are functions giving that
+        site's exact text, each from the page's own inputs and that site's
+        rules alone (never `self.linked`), so the shared words never come
+        from the preview's. A builder that is not running (`self.slots`
+        None) gives its own site's words."""
+        if self.slots is None:
+            return (linked if self.linked else shared)()
+        return self.slots.slot({site_slots.SHARED: shared, site_slots.LINKED: linked})
+
+    def _block(self, *, shared, linked):
+        """A block of a page, or a piece of a tag, that only one site has:
+        each site's exact HTML, empty for the site without it, filled in
+        when the page is written (`site_slots.SlotTable.block`). Printed,
+        never tested."""
+        if self.slots is None:
+            return self._markup((linked if self.linked else shared)())
+        return self._markup(self.slots.block(
+            {site_slots.SHARED: shared, site_slots.LINKED: linked}))
+
+    def _owner_only(self, caller):
+        """`{% call owner_only() %}...{% endcall %}` in a template: what is
+        inside is on the owner's preview only, as a block (`_block`)."""
+        return self._block(shared=lambda: '', linked=caller)
+
+    def _shared_only(self, caller):
+        """`{% call shared_only() %}...{% endcall %}`: on the family site
+        only (`_block`)."""
+        return self._block(shared=caller, linked=lambda: '')
+
+    def _derived(self, name: str, fn, *args):
+        """`fn(*args)`, worked out for each site from its own words when an
+        argument holds a slot (`site_slots.SlotTable.derive`): for a choice
+        a page makes by reading words a slot fills in."""
+        if self.slots is None:
+            return fn(*args)
+        return self.slots.derive(name, fn, *args)
+
+    def _settled(self, text: str) -> str:
+        """`text` with this build's own words in its slots, for a choice
+        made by reading them (`site_slots.SlotTable.settle`)."""
+        if self.slots is None:
+            return text
+        return self.slots.settle(text)
+
+    def _decided(self, fn, *args):
+        """`fn(*args)` with this build's own words in the arguments' slots,
+        for a choice made by reading them (`site_slots.SlotTable.decide`)."""
+        if self.slots is None:
+            return fn(*args)
+        return self.slots.decide(fn, *args)
+
+    def _choice(self, *, shared, linked):
+        """Where the two sites make a different choice (show a line or
+        not): this build's own site's answer. `shared` and `linked` are
+        functions giving each site's answer; when the build keeps both
+        sites and the answers differ, the page cannot be filled in for the
+        other site, which counts as a miss (`site_slots`)."""
+        if self.slots is None:
+            return (linked if self.linked else shared)()
+        return self.slots.choose({site_slots.SHARED: shared, site_slots.LINKED: linked})
+
+    def _filled(self, text: str, where: str = 'page', site: str | None = None) -> str:
+        """`text` with its slots filled in for `site` (this build's own by
+        default). Raises when a marker is left over, so none is ever
+        written to either site."""
+        if self.slots is None:
+            return site_slots.check_filled(text, where)
+        return self.slots.fill(text, site, where)
+
+    def _page_text(self, text: str, path: Path, site: str | None = None) -> str:
+        """The rendered page `path` as it is written for `site` (this
+        build's own by default): its slots filled in, then the printed dates
+        legend left off when nothing on it needs one, which reads the filled
+        words."""
+        return _drop_unneeded_dates_legend(self._filled(text, path.name, site))
+
     def _write_page_now(self, path: Path, template: str, ctx: dict) -> None:
         try:
             tmpl = self.env.get_template(template)
@@ -30896,11 +31059,9 @@ class _SiteBuilder:
                 'site_title': (str(site_cfg.get('archive_name')
                                    or self.fha_config.get('archive_name') or '').strip()
                                or 'Family History Archive'),
-                'footer_note': (
-                    'Living people and private records are left out of this copy.'
-                    if not self.linked else
-                    "The owner's preview: nothing is left out. Do not share it."
-                ),
+                'footer_note': self._slot(
+                    shared=lambda: _html_text('Living people and private records are left out of this copy.'),
+                    linked=lambda: _html_text("The owner's preview: nothing is left out. Do not share it.")),
                 # The footer's "What's new" link (base.html), on every page
                 # when whats-new.html is built.
                 'has_whats_new': self.show_whats_new,
@@ -30968,10 +31129,17 @@ class _SiteBuilder:
             # page, People), unless the page says otherwise.
             if template in _NAV_SECTION:
                 full['nav_current'] = _NAV_SECTION[template]
+            # Blocks only one site has (`_block`), and the template's own
+            # question "is this the preview?", which a build that keeps both
+            # sites counts as a choice (`site_slots.SiteFlag`).
+            full['owner_only'] = self._owner_only
+            full['shared_only'] = self._shared_only
             full.update(ctx)
+            if 'linked' in full and self.slots is not None:
+                full['linked'] = self.slots.flag(full['linked'])
             self._note_output(path)
             path.parent.mkdir(parents=True, exist_ok=True)
-            text = _drop_unneeded_dates_legend(tmpl.render(**full))
+            text = self._page_text(tmpl.render(**full), path)
             if template == 'source.html' and normalize_id(path.stem) in self._related_pending:
                 # Its "Related sources" need other pages' fact counts, known
                 # only when every source page is built: hold the page (packed
@@ -31003,6 +31171,10 @@ class _SiteBuilder:
         timings = self.timings
         resume = plan is not None and plan.resume
         whole = plan is None or resume       # a full build, fresh or carried on
+        if self.slots is None:
+            # This build's own site's words only (`_slot`).
+            self.slots = site_slots.SlotTable(
+                site_slots.LINKED if self.linked else site_slots.SHARED)
         self._stage('ready')
         if plan is None:
             self._reset_output()
@@ -31300,6 +31472,10 @@ class _SiteBuilder:
                 rec['tally'] = [sorted(pids), sorted(sids)]
                 if rid in self._place_glance:
                     rec['glance'] = self._place_glance[rid]
+            if self.slots is not None:
+                # The record outlives this build and its markers would not:
+                # it keeps this build's own words (`site_slots.fill_value`).
+                rec = site_slots.fill_value(rec, functools.partial(self._filled, where=key))
             self.unit_log[key] = rec
             self._merge_unit(rec, replayed=False)
         problem = (f'{type(failed).__name__}: {failed}' if failed is not None else
