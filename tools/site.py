@@ -9552,7 +9552,9 @@ class _SiteBuilder:
         self.preview_cache: _DerivativeCache | None = (
             _DerivativeCache(archive_root, fha_config)
             if linked and not workbench and _PIL_AVAILABLE else None)
-        self._preview_copies: dict[tuple[str, int], Path | None] = {}
+        # (original, size limit) -> (the saved copy's note and picture, the
+        # copy when it is saved, else None).
+        self._preview_copies: dict[tuple[str, int], tuple[tuple[Path, ...], Path | None]] = {}
         # Making pictures side by side (#239, `_PicturePool`): the Pictures
         # step starts the helpers, and only when more than one is wanted.
         self._picture_setting_warning: str | None = None
@@ -12362,17 +12364,31 @@ class _SiteBuilder:
         changed since: the note records its size and time) gets None, and the
         caller links the original, as the preview always did. Only the owner's
         preview asks: a shared build never reads this, so `media/` is
-        unchanged."""
+        unchanged.
+
+        Every page that asks records the saved copy's note and picture as
+        files it read (`_note_external`), found or not, so a quick build
+        (`--changed`) rebuilds that page when `fha site pictures` saves the
+        copy later, or when the cache is cleared or pruned: the page never
+        keeps the original once a copy is saved, nor a link to a copy that
+        is gone."""
         cache = self.preview_cache
         if cache is None:
             return None
         memo_key = (str(src), max_px)
         if memo_key in self._preview_copies:
-            return self._preview_copies[memo_key]
+            entry, found = self._preview_copies[memo_key]
+            for path in entry:
+                self._note_external(path)
+            return found
         found: Path | None = None
+        entry: tuple[Path, ...] = ()
         try:
             fields = cache.entry_fields(src, os.stat(src), max_px, site_pictures.SUFFIX)
             key = cache.entry_key(fields)
+            entry = (cache.dir / f'{key}.json', cache.dir / f'{key}{site_pictures.SUFFIX}')
+            for path in entry:
+                self._note_external(path)
             if cache.has(key, fields):
                 found = cache.dir / f'{key}{site_pictures.SUFFIX}'
                 # So the home page still sees a small picture and the
@@ -12381,7 +12397,7 @@ class _SiteBuilder:
                     os.path.normcase(os.path.abspath(src)))
         except OSError:
             found = None
-        self._preview_copies[memo_key] = found
+        self._preview_copies[memo_key] = (entry, found)
         return found
 
     def _media_dest(self, alias_path: str, subdir: str) -> Path:
@@ -13830,7 +13846,8 @@ class _SiteBuilder:
         passes (`_record_thumb`), the record's own page for the link. None
         when no member record has a scan to show. The picture's width and
         height are the copy's, so the page keeps its place while it loads
-        (unknown only in the owner's linked preview, which links the file)."""
+        (unknown only in the owner's linked preview, which links the saved
+        copy or the file without measuring it)."""
         for sid in (self._footnote_seq or []):
             if sid in _WITHHELD_KEYS or sid not in view.sources:
                 continue
@@ -13845,8 +13862,9 @@ class _SiteBuilder:
         return None
 
     def _make_record_thumb(self, sid: str) -> tuple | None:
-        """('file', the scan) in the linked preview, ('thumb', its small
-        copy) on the family site, or None. A scan that cannot be read is
+        """('thumb', its small copy) on the family site, and in the linked
+        preview when `fha site pictures` saved one (`_preview_copy`), else
+        ('file', the scan) in the linked preview; or None. A scan that cannot be read is
         passed over for the next, as the page's viewer passes over it; its
         warning is the source page's."""
         rows = self.conn.execute(
@@ -21147,7 +21165,8 @@ class _SiteBuilder:
         # Worked out from the original, never read from the small copy,
         # which a build with picture workers may not have written yet: the
         # numbers are the copy's on every machine (`_small_copy_size`). The
-        # linked preview draws the original itself.
+        # linked preview takes the original's size, whether it draws the
+        # original or the saved copy: the shape is the same.
         try:
             original = resolve_path(path, self.fha_config, self.archive_root)
             size = (_picture_size(original) if self.linked
