@@ -10362,7 +10362,7 @@ class _SiteBuilder:
         and gives its year.
 
         Every page, list, data file and sort key reads a claim's date from
-        the index's `claims` table, so a shared build puts a temporary view
+        the index's `claims` table, so a shared build puts a temporary copy
         of that name in front of it, holding the cut dates (SQLite finds a
         `temp` object before a `main` one of the same name). The index file
         is never written, and the next build on this connection starts
@@ -10386,20 +10386,31 @@ class _SiteBuilder:
         if not cut:
             return
         columns = [c[1] for c in self.conn.execute('PRAGMA main.table_info(claims)')]
-        # `rowid` too: some reads keep the index's order by it.
-        picked = ', '.join(['c.rowid AS rowid'] + [
-            f'COALESCE(y.{c}, c.{c}) AS {c}' if c in ('date_edtf', 'date_min', 'date_max')
-            else f'c.{c} AS {c}' for c in columns])
+        # A copy of the table, not a view over it: SQLite cannot fold a view
+        # that joins into the right side of a LEFT JOIN, so every page's
+        # `relationships LEFT JOIN claims` read the whole claims table again
+        # (a person page took seconds). A table has indexes, like the real one.
+        # `rowid` is kept as it is: some reads keep the index's order by it.
+        self.conn.execute('CREATE TEMP TABLE claims AS SELECT * FROM main.claims WHERE 0')
+        picked = ', '.join(
+            f'COALESCE(y.{c}, c.{c})' if c in ('date_edtf', 'date_min', 'date_max')
+            else f'c.{c}' for c in columns)
         self.conn.execute('CREATE TEMP TABLE fha_year_only_claims('
                           'id TEXT PRIMARY KEY, date_edtf TEXT, date_min TEXT, date_max TEXT)')
         self.conn.executemany('INSERT INTO temp.fha_year_only_claims VALUES (?,?,?,?)', cut)
-        self.conn.execute(f'CREATE TEMP VIEW claims AS SELECT {picked} FROM main.claims c '
-                          'LEFT JOIN temp.fha_year_only_claims y ON y.id = c.id')
+        self.conn.execute(f'INSERT INTO temp.claims(rowid, {", ".join(columns)}) '
+                          f'SELECT c.rowid, {picked} FROM main.claims c '
+                          'LEFT JOIN temp.fha_year_only_claims y ON y.id = c.id '
+                          'ORDER BY c.rowid')
+        # The indexes the real table has, and the place index the pages ask by.
+        self.conn.execute('CREATE UNIQUE INDEX temp.idx_year_only_claims_id ON claims(id)')
+        self.conn.execute('CREATE INDEX temp.idx_year_only_claims_source_id ON claims(source_id)')
+        self.conn.execute('CREATE INDEX temp.idx_year_only_claims_place_id ON claims(place_id)')
 
     def _drop_year_only_facts(self) -> None:
-        """Take away an earlier shared build's view of cut dates
-        (`_year_only_facts`), so this build reads the index as it is."""
-        self.conn.execute('DROP VIEW IF EXISTS temp.claims')
+        """Take away an earlier shared build's copy of the claims with cut
+        dates (`_year_only_facts`), so this build reads the index as it is."""
+        self.conn.execute('DROP TABLE IF EXISTS temp.claims')
         self.conn.execute('DROP TABLE IF EXISTS temp.fha_year_only_claims')
 
     def _year_only_kept_dates(self) -> None:

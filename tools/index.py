@@ -732,6 +732,14 @@ def _get_db(cache_dir: Path) -> sqlite3.Connection:
     db_path = cache_dir / 'index.sqlite'
     conn = sqlite3.connect(str(db_path))
     conn.executescript(_DDL)
+    # A place page and a place's gallery ask for the claims at one place; with
+    # no index that read every claim once per place. It is made here, not in
+    # `_DDL`: a cache from before claims had a `place_id` column is still on
+    # disk when `fha index` opens it to rebuild, and an index on a column it
+    # lacks would stop the rebuild that cures it. Same upgrade path as the
+    # indexes in `_DDL` (no schema bump; the next write adds it).
+    if any(row[1] == 'place_id' for row in conn.execute('PRAGMA table_info(claims)')):
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_claims_place_id ON claims(place_id)')
     return conn
 
 
