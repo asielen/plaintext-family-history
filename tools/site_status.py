@@ -203,7 +203,7 @@ _NOW_LABEL = {
     'photos': ('photo pages', 'the photo pages'),
     'galleries': ('photo galleries', 'the photo galleries'),
     'shared': ('lists, charts and search', 'the lists, charts and search'),
-    'finish': ('the last pictures and tidying up', 'the last pictures'),
+    'finish': ('tidying up', 'tidying up'),
 }
 
 
@@ -334,9 +334,6 @@ def attention_sentence(kind: str, *, finish: float | None = None, command: str =
     where = f' during {group}' if group else ''
     if kind == 'helpers':
         return 'The picture helpers stopped, so pictures now take longer.' + when
-    if kind == 'second-pass':
-        return ('A picture could not be made, so the site is being built again '
-                'without the helpers.' + when)
     if kind == 'disk':
         return 'The disk is almost full. Free some space, or the build will stop.'
     if kind == 'stopped':
