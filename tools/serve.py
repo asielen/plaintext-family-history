@@ -133,6 +133,7 @@ from _lib import (  # noqa: E402 - a look at the lock file, never taking it
 configure_utf8_stdout()
 
 # The engines serve drives in-process. Front-door imports (see module docstring).
+import site_home  # noqa: E402 - the home page words, written the same way as `fha site home`
 import site_css  # noqa: E402 - the owner's extra style sheets, linked on its pages too
 import capture  # noqa: E402
 import claim  # noqa: E402
@@ -2716,47 +2717,10 @@ def _echo_index(kw):
 
 def _verb_home_edit(state, kw, dry_run):
     """Bounded write of notes/home.md - parity with editing the file directly.
-    Dry-run shows a unified diff (contract SS6).
-
-    Reads/writes through `read_text_exact`/`write_text_exact_atomic` and reapplies the
-    file's own newline convention with `reapply_newline` (the same byte-faithful
-    pattern the surgical claim/profile editors use) - a plain `Path.read_text`/
-    `write_text` round-trip would silently convert every line of a CRLF-authored
-    notes/home.md to LF, churning the whole file instead of just the human's
-    edit. A brand-new file has no existing convention to match, so it gets the
-    plain '\\n' the caller already builds `new` with."""
-    import difflib
-    text = kw.get('text')
-    if text is None or not str(text).strip():
-        return Result(ok=False, exit_code=EXIT_FAILURE).add(
-            'error', 'the homepage intro was empty - nothing to write.')
-    path = state.archive_root / 'notes' / 'home.md'
-    new = str(text)
-    if not new.endswith('\n'):
-        new += '\n'
-    old = read_text_exact(path) if path.exists() else ''
-    new = reapply_newline(new, old)
-    if old == new:
-        return Result(ok=True, exit_code=EXIT_CLEAN).add('info', 'no change - notes/home.md already matches.')
-    result = Result(data={'status': 'dry-run' if dry_run else 'ok'})
-    diff = list(difflib.unified_diff(
-        old.splitlines(), new.splitlines(),
-        fromfile='notes/home.md (before)', tofile='notes/home.md (after)', lineterm=''))
-    for line in diff[:60]:
-        result.add('info', line)
-    if dry_run:
-        return result
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # Atomic so the refusal below is true: the human typed this homepage
-        # intro into a browser form and gets one line of feedback, so 'could
-        # not write' has to mean the old text is still there.
-        write_text_exact_atomic(path, new)
-    except OSError as e:
-        return Result(ok=False, exit_code=EXIT_FAILURE).add('error', f'could not write notes/home.md: {e}')
-    result.note_changed(path)
-    result.add('info', 'notes/home.md updated.')
-    return result
+    Dry-run shows a unified diff (contract SS6). The write itself is
+    `site_home.edit_home`, the one `fha site home` uses too: it keeps a CRLF
+    file's line endings and writes atomically."""
+    return site_home.edit_home(state.archive_root, kw.get('text'), dry_run)
 
 
 def _echo_home_edit(kw):

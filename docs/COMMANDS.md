@@ -2497,7 +2497,10 @@ Living people and restricted material are redacted by default.
 
 | Argument | What it does |
 |---|---|
-| `[{pictures,set,unset,look}]` | `pictures`: only save the web copy of every picture, write no pages. `set` and `unset`: change a site setting in fha.yaml (build nothing). `look`: change the colours, text size, typefaces, spacing, portrait or tile size in custom.css (build nothing). |
+| `[{pictures,set,unset,look,home}]` | `pictures`: only save the web copy of every picture, write no pages. `set` and `unset`: change a site setting in fha.yaml (build nothing). `look`: change the colours, text size, typefaces, spacing, portrait or tile size in custom.css (build nothing). `home`: write the words at the top of the home page (notes/home.md; build nothing). |
+| `--text` `TEXT` | With `home`: the new home page words, written whole. |
+| `--file` `PATH` | With `home`: take the new home page words from this text file. |
+| `--show` | With `home`: print the home page words as they are now. |
 | `[SETTING VALUE ...]` | With `set`: the setting and its new value. With `unset`: the setting. With `look`: the dial and its new value. |
 | `--list` | With `set`: show every setting, its value now and what it does. With `look`: show every dial. |
 | `--dark` `VALUE` | With `look` and a colour dial: the colour to use on dark screens. |

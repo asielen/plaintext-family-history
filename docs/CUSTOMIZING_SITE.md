@@ -20,6 +20,8 @@ There are five places. All are plain files you edit in a normal text editor (Not
 
 Your archive comes with a `notes/home.md` file holding some starter text. Rewrite it in your own words: who the archive is for, where the family comes from, what a visitor is looking at. It's ordinary Markdown, so you can use headings, links and paragraphs, and you can put a **photo** in the text (see below). Whatever you write here appears on the homepage under the title and the search box, beside the featured ancestor, photo and all. A few paragraphs fill that column nicely; with only a line or two the featured ancestor's picture is shown a little smaller so the two sides still end together. The page's title is already above it, so it needs no heading of its own, and a photo in it shows at about half the column's width beside your words. An older `home.md` may link to parts of the homepage that are now pages of their own, such as `[family tree](#tree)`, `[people](#people)` or `[sources](#sources)`. Those links go nowhere now; `fha site` and `fha lint` say which ones, and you point them at `charts.html`, `people.html` or `sources.html` instead.
 
+You can change the words from the command line instead of opening the file: `fha site home --show` prints them, `fha site home --text "Welcome to the Hartley family archive."` replaces them, and `fha site home --file welcome.txt` takes them from a text file. Add `--dry-run` to see what would change first. Each change prints the old words and the command that puts them back.
+
 The assistant can draft or polish it with you. It's the first thing a visitor reads, so put it in your own voice.
 
 ### 2. The name and the homepage banner: `fha.yaml`
