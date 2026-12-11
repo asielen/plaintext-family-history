@@ -4709,6 +4709,75 @@ class PicturesFirstTests(_Base):
         self.assertIn('3 made now', out.getvalue())
         self.assertIn('1 could not be made', out.getvalue())
 
+    def _pictures_command(self, **flags):
+        self.conn.commit()
+        future = time.time() + 5
+        os.utime(self.archive_root / '.cache' / 'index.sqlite', (future, future))
+        write_path_manifest(
+            index_manifest_path(self.archive_root), record_path_manifest(self.archive_root))
+        args = argparse.Namespace(root=str(self.archive_root), step='pictures', quiet=True,
+                                  **flags)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = site._cmd_site(args)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_dry_run_of_the_pictures_makes_nothing(self):
+        self._two_sources()
+        code, out, err = self._pictures_command(dry_run=True)
+        self.assertEqual(code, site.EXIT_FAILURE)
+        self.assertIn('--dry-run', err)
+        self.assertFalse(self._cache_dir().exists() and any(self._cache_dir().iterdir()))
+
+    def test_a_picture_folder_that_cannot_be_written_is_a_failure_said_plainly(self):
+        self._two_sources()
+
+        def refuse(cache, key, fields, data):
+            cache.write_error = 'No space left on device'
+        with unittest.mock.patch.object(site._DerivativeCache, 'save', refuse):
+            code, out, err = self._pictures_command()
+        self.assertEqual(code, site.EXIT_FAILURE, out + err)
+        self.assertIn('could not be written', err)
+        self.assertIn('No space left on device', err)
+        self.assertNotIn('The site is complete', out + err)
+
+    def test_a_stop_is_heard_while_the_helpers_last_pictures_come_in(self):
+        import concurrent.futures
+        import site_status
+
+        class Late(concurrent.futures.Future):
+            def done(self):            # never "done" early: everything waits for the end
+                return False
+
+        class Pool:
+            broken = False
+            queue_limit = 100
+
+            def submit(self, src, px, suffix):
+                f = Late()
+                f.set_result((b'x', []))
+                return f
+
+            def close(self, abort=False):
+                self.aborted = abort
+
+        self._two_sources()
+        cache = site._DerivativeCache(self.archive_root, {'roots': {'photos': 'photos'}})
+        requests = [site_pictures.Request(self.archive_root / f'photos/1880/pic{i}.png', 1200)
+                    for i in (1, 2)]
+        calls = []
+
+        def check_stop():
+            calls.append(1)
+            if len(calls) > len(requests):          # the first check after the last request
+                raise site_status.BuildStopRequested('stop')
+        pool = Pool()
+        with self.assertRaises(site_status.BuildStopRequested):
+            site_pictures.fill(cache, requests, make_bytes=lambda *a: b'x',
+                               settled=lambda src, st: True, pool=pool, made_here_first=0,
+                               check_stop=check_stop)
+        self.assertTrue(pool.aborted)
+
     def test_a_picture_a_helper_gives_up_on_is_tried_again_here(self):
         # A helper can fail for a passing reason (no memory while others decode
         # big scans) and hand back nothing for a picture this process can

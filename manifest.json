@@ -1838,7 +1838,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "68e3162187d247240a4c9858f575f36705710d58aeb56e15b55a49a3efe34ec6",
+      "sha256": "4bf98cb574b69f19593ed6ac39742f6ac708bc1db3df707ddd5a5d4123c96d5e",
       "spec_version": "2.76",
       "src": "tools/site.py"
     },
@@ -1859,7 +1859,7 @@
     {
       "path": ".fha/tools/site_pictures.py",
       "category": "operating",
-      "sha256": "b9c350821cc37fcfd6d60fef9bbec254fe7f8c86cdfe0737a73af055883805d1",
+      "sha256": "a0ab06ca0c54ca00f327cf1cc2cd53bb7c369d1330c4893f595576530671268e",
       "spec_version": "2.76",
       "src": "tools/site_pictures.py"
     },

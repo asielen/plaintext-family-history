@@ -31864,6 +31864,11 @@ def _cmd_site(args: argparse.Namespace) -> int:
     so they never wait for the long-run lock a build holds. `--background`
     starts the build detached and `--stop` ends a running one
     (`site_background`)."""
+    if getattr(args, 'step', None) == 'pictures' and getattr(args, 'dry_run', False):
+        print('`fha site pictures` has no dry run: it only fills the private saved-picture '
+              'folder and writes no pages. Leave out `--dry-run` to make the pictures.',
+              file=sys.stderr)
+        return EXIT_FAILURE
     if getattr(args, 'step', None) == 'pictures' and (
             getattr(args, 'background', False) or getattr(args, 'stop', False)):
         # Making the pictures is quick to stop with Ctrl+C and writes no status
@@ -31924,6 +31929,13 @@ def run_pictures(archive_root: Path, *, progress=None) -> dict:
             pool=_PicturePool(workers) if workers > 1 else None,
             made_here_first=_PICTURES_BEFORE_POOL, warn=_warn_as_raised_at,
             helper_can_open=_helpers_can_open, tick=progress)
+        if cache.write_error is not None:
+            # The cache's own note is worded for a site build ("The site is
+            # complete"); the command says it in its own words instead.
+            messages += [n for n in cache.notes()
+                         if not n.startswith('Note: could not save web pictures')]
+            return {'status': 'cache-error', 'messages': messages, 'result': result,
+                    'error': str(cache.write_error)}
         messages += cache.notes()
         return {'status': 'ok', 'messages': messages, 'result': result}
     finally:
@@ -31949,6 +31961,15 @@ def _cmd_site_pictures(args: argparse.Namespace) -> int:
     if status == 'no-pillow':
         print('Pictures need Pillow, which is not installed. Install it with '
               f'`{pip_command("pillow")}`, then run `fha site pictures` again.', file=sys.stderr)
+        return EXIT_FAILURE
+    if status == 'cache-error':
+        for m in out['messages']:
+            print(m, file=sys.stderr)
+        r = out['result']
+        print(f'The saved-picture folder (.cache/site-derivatives) could not be written '
+              f'({out["error"]}), so the pictures stopped after {r.made:,} made now. '
+              'Free some disk space or check the folder can be written to, then run '
+              '`fha site pictures` again: it carries on from there.', file=sys.stderr)
         return EXIT_FAILURE
     if status != 'ok':
         for m in out['messages']:
