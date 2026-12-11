@@ -9538,7 +9538,7 @@ class _SiteBuilder:
         # back is working as it should.
         self.question_notes: list[str] = []
         # Saved web pictures from earlier builds (standalone only - the linked
-        # preview points at the originals and makes no derivatives at all).
+        # preview makes no derivatives; it only reads them, `preview_cache`).
         self.derivative_cache: _DerivativeCache | None = (
             None if linked or not _PIL_AVAILABLE
             else derivative_cache or _DerivativeCache(archive_root, fha_config))
@@ -9546,6 +9546,13 @@ class _SiteBuilder:
         # (or has handed to the workers to write), so a photo shown on many
         # pages is made once, not once per page.
         self._derived_dests: dict[Path, str] = {}
+        # The owner's linked preview reads the same saved pictures, never
+        # writes one (`_preview_copy`). Not the workbench, whose pages are
+        # served from a snapshot that cannot reach `.cache/`.
+        self.preview_cache: _DerivativeCache | None = (
+            _DerivativeCache(archive_root, fha_config)
+            if linked and not workbench and _PIL_AVAILABLE else None)
+        self._preview_copies: dict[tuple[str, int], Path | None] = {}
         # Making pictures side by side (#239, `_PicturePool`): the Pictures
         # step starts the helpers, and only when more than one is wanted.
         self._picture_setting_warning: str | None = None
@@ -12322,11 +12329,17 @@ class _SiteBuilder:
 
         if self.linked:
             href = self._asset_href(resolved, page_dir)
-            return {
+            entry = {
                 'label': label, 'note': role_note,
                 'link_href': href,
                 'thumb_href': href if is_image else None,
             }
+            # The Files list draws the picture small; the scan viewer and
+            # the link keep the original.
+            saved = self._preview_copy(resolved, _DERIVATIVE_MAX_PX) if is_image else None
+            if saved:
+                entry['small_href'] = _rel_href(saved, page_dir)
+            return entry
 
         # standalone
         if is_image:
@@ -12336,6 +12349,40 @@ class _SiteBuilder:
             return None  # signal: caller handles derivative creation (needs sid)
         return {'label': label, 'note': _with_role_note('original kept in the archive', role_note),
                 'link_href': None, 'thumb_href': None}
+
+    def _preview_copy(self, src: Path, max_px: int) -> Path | None:
+        """The saved small picture of `src` for the linked preview, or None.
+
+        What it gives the owner: a preview page full of photos loads the small
+        pictures `fha site pictures` already saved, not every full-size scan.
+        A click still opens the original. The copy is read where it sits, in
+        the private picture cache (`.cache/site-derivatives/`); nothing is
+        copied, made or written, so a preview build is as quick as before. A
+        picture the cache does not have (never made, or the original has
+        changed since: the note records its size and time) gets None, and the
+        caller links the original, as the preview always did. Only the owner's
+        preview asks: a shared build never reads this, so `media/` is
+        unchanged."""
+        cache = self.preview_cache
+        if cache is None:
+            return None
+        memo_key = (str(src), max_px)
+        if memo_key in self._preview_copies:
+            return self._preview_copies[memo_key]
+        found: Path | None = None
+        try:
+            fields = cache.entry_fields(src, os.stat(src), max_px, site_pictures.SUFFIX)
+            key = cache.entry_key(fields)
+            if cache.has(key, fields):
+                found = cache.dir / f'{key}{site_pictures.SUFFIX}'
+                # So the home page still sees a small picture and the
+                # original as one photograph (`_picture_origin`).
+                self._derived_from[os.path.normcase(os.path.abspath(found))] = (
+                    os.path.normcase(os.path.abspath(src)))
+        except OSError:
+            found = None
+        self._preview_copies[memo_key] = found
+        return found
 
     def _media_dest(self, alias_path: str, subdir: str) -> Path:
         """Collision-free derivative path under media/{subdir}.
@@ -13755,7 +13802,7 @@ class _SiteBuilder:
         It is made and cached as a photo's gallery tile is (`_photo_thumb`):
         one stripped copy at most `_THUMB_MAX_PX` in `media/thumbs/`, made
         once per build and reused by every page; the linked preview links
-        the file itself."""
+        the saved small copy, else the file itself (`_preview_copy`)."""
         sid = normalize_id(sid)
         if sid not in self.source_pages:
             return None
@@ -13819,7 +13866,8 @@ class _SiteBuilder:
             if not resolved.is_file():
                 continue
             if self.linked:
-                return ('file', resolved)
+                saved = self._preview_copy(resolved, _THUMB_MAX_PX)
+                return ('thumb', saved) if saved else ('file', resolved)
             if not _PIL_AVAILABLE:
                 return None
             dest = self._media_dest(path, 'thumbs')
@@ -20875,7 +20923,10 @@ class _SiteBuilder:
                 if key in self._photo_page_groups() else None)
         if self.linked:
             href = self._asset_href(resolved, page_dir)
-            return {'href': href, 'full_href': href, 'caption': caption, 'page_href': page,
+            # The strip draws the small picture a gallery tile uses (the
+            # original when none is saved); a click opens the original.
+            return {'href': self._photo_thumb(row['path'], page_dir) or href,
+                    'full_href': href, 'caption': caption, 'page_href': page,
                     'key': key, 'path': row['path'],
                     'shape': _drawn_size(resolved, 1 << 30, 1 << 30)}
         if not _PIL_AVAILABLE:
@@ -21056,8 +21107,8 @@ class _SiteBuilder:
 
     def _photo_thumb(self, path: str, page_dir: Path) -> str | None:
         """A gallery tile's picture: one small stripped copy (`media/thumbs/`,
-        at most `_THUMB_MAX_PX`), drawn small, medium or large by CSS, or the
-        real file in the linked preview. None when it cannot be made."""
+        at most `_THUMB_MAX_PX`), drawn small, medium or large by CSS; in the
+        linked preview the saved copy, else the real file. None when it cannot be made."""
         try:
             resolved = resolve_path(path, self.fha_config, self.archive_root)
         except Exception:  # noqa: BLE001 - an unresolvable row shows nothing
@@ -21066,7 +21117,8 @@ class _SiteBuilder:
         if not resolved.is_file():
             return None
         if self.linked:
-            return self._asset_href(resolved, page_dir)
+            saved = self._preview_copy(resolved, _THUMB_MAX_PX)
+            return _rel_href(saved, page_dir) if saved else self._asset_href(resolved, page_dir)
         if not _PIL_AVAILABLE:
             return None
         self._warn_if_moved_sealed(resolved)
@@ -27657,7 +27709,8 @@ class _SiteBuilder:
                 if resolved is None:
                     continue
                 if self.linked:
-                    return ('file', resolved, resolved)
+                    saved = self._preview_copy(resolved, _THUMB_MAX_PX)
+                    return ('thumb', saved, resolved) if saved else ('file', resolved, resolved)
                 if not _PIL_AVAILABLE:
                     return None
                 dest = self._media_dest(self._display_path(resolved), 'thumbs')
