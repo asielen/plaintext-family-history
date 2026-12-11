@@ -2374,6 +2374,8 @@ Build a browsable family website you can open in any browser.
   fha site --changed      Rebuild only what your edits since the last build reach
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
+  fha site --background   Build with this window free; low priority, nothing to keep open
+  fha site --stop         End a running build after the record it is on
 
 The site opens from a plain file with no server: build it, then open it.
 Living people and restricted material are redacted by default.
@@ -2389,6 +2391,8 @@ Living people and restricted material are redacted by default.
 | `--quiet` | Print no progress, only what a build always printed. |
 | `--status` | Say once how the site build is going, or how the last one ended. Builds nothing. |
 | `--watch` | Watch a running build from this window. Closing it never stops the build. |
+| `--stop` | End a running site build after the record it is on. Run the same `fha site` command to build again. |
+| `--background` | Start the build in the background, at low priority, and give this window back. Watch it with --watch, stop it with --stop. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
