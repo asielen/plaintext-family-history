@@ -394,48 +394,97 @@ class RecordsInChromeTests(_Records):
     """The Records list in a real browser, on a wide screen: paper gets
     every record, and the panel goes when its row leaves the list."""
 
+    # Runs once the list has drawn its first page (its own mark, not a
+    # time), then one turn later so the records script has had its say.
     PROBE = """<script>
-    window.addEventListener('load', function () { setTimeout(function () {
-      var list = document.querySelector('ul.rrows-person');
-      var out = {before: list.children.length, chosen: !!list.querySelector('.is-chosen'),
-                 panel: document.querySelector('[data-says-body]').innerHTML};
-      window.dispatchEvent(new Event('beforeprint'));
-      out.printing = list.querySelectorAll(':scope > li:not([hidden])').length;
-      out.order = Array.prototype.map.call(list.children, function (li) { return li.id; }).slice(0, 3);
-      window.dispatchEvent(new Event('afterprint'));
-      setTimeout(function () {
+    (function () {
+      var root = document.querySelector('.records-list');
+      function probe() {
+        var list = document.querySelector('ul.rrows-person');
+        var out = {before: list.children.length, chosen: !!list.querySelector('.is-chosen'),
+                   panel: document.querySelector('[data-says-body]').innerHTML,
+                   firstShown: list.children[0].id,
+                   shown: Array.prototype.map.call(list.children, function (li) { return li.id; }),
+                   chosenId: (list.querySelector('.is-chosen') || {}).id || ''};
+        window.dispatchEvent(new Event('beforeprint'));
+        out.printing = list.querySelectorAll(':scope > li:not([hidden])').length;
+        out.order = Array.prototype.map.call(list.children, function (li) { return li.id; }).slice(0, 3);
+        window.dispatchEvent(new Event('afterprint'));
         out.after = list.children.length;
         var next = document.querySelector('[data-index-pager] [data-page-step="1"]');
         if (next) next.click();
-        setTimeout(function () {
-          out.chosenAfterPaging = !!document.querySelector('.rrow.is-chosen');
-          out.panelHidden = document.getElementById('records-says').hidden;
-          document.body.setAttribute('data-out', JSON.stringify(out));
-        }, 150);
-      }, 150);
-    }, 300); });
+        out.chosenAfterPaging = !!document.querySelector('.rrow.is-chosen');
+        out.panelHidden = document.getElementById('records-says').hidden;
+        document.body.setAttribute('data-out', JSON.stringify(out));
+      }
+      function drawn() { setTimeout(probe, 0); }
+      if (root.hasAttribute('data-drawn')) drawn();
+      else root.addEventListener('fha-list-drawn', drawn, {once: true});
+    })();
     </script></body>"""
 
-    def probe(self) -> dict:
+    # The shared list starts late: its DOMContentLoaded start waits 400 ms,
+    # as on a slow machine, while the records script runs on time.
+    SLOW_LIST = """<script>
+    (function () {
+      var add = document.addEventListener;
+      document.addEventListener = function (type, fn, opts) {
+        if (type === 'DOMContentLoaded' && fn && fn.name === 'start') {
+          return add.call(document, type, function () { setTimeout(fn, 400); }, opts);
+        }
+        return add.call(document, type, fn, opts);
+      };
+    })();
+    </script></head>"""
+
+    def probe(self, slow_list=False, anchor='') -> dict:
         import html as _html
         import json
         import subprocess
         page = self.out / 'persons' / f'{THOMAS}.html'
-        page.write_text(page.read_text(encoding='utf-8').replace('</body>', self.PROBE), encoding='utf-8')
+        text = page.read_text(encoding='utf-8').replace('</body>', self.PROBE)
+        if slow_list:
+            text = text.replace('</head>', self.SLOW_LIST, 1)
+        page.write_text(text, encoding='utf-8')
         r = subprocess.run([idx.CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                            '--window-size=1440,900', '--virtual-time-budget=4000', '--dump-dom', page.as_uri()],
+                            '--window-size=1440,900', '--virtual-time-budget=4000', '--dump-dom', page.as_uri() + anchor],
                            capture_output=True, text=True, encoding='utf-8', timeout=120)
         m = re.search(r'data-out="([^"]*)"', r.stdout)
         self.assertIsNotNone(m, 'the probe did not finish')
         return json.loads(_html.unescape(m.group(1)))
 
-    def test_paper_gets_every_record_and_the_panel_follows_the_list(self):
+    def many(self):
         self.seed()
         for i in range(30):
             sid = f's-m{i:09d}'
             self.source(sid, f'Fairview Herald notice {i}', source_type='newspaper', date=str(1860 + i))
             self.dated(f'c-m{i:09d}', sid, 'residence', str(1860 + i), f'{1860 + i}-01-01', f'{1860 + i}-12-31')
         self.build()
+
+    def test_a_footnote_on_page_two_opens_the_panel_on_a_row_of_that_page(self):
+        # The address names a record beyond the first 25: the list draws that
+        # page, and the panel opens on the first record shown there that differs
+        # from the page (else the first with facts), not on page 1's.
+        self.many()
+        out = self.probe(anchor='#fn-30')
+        self.assertNotEqual(out['firstShown'], 'fn-1')      # page 2 is showing
+        self.assertTrue(out['chosen'], 'the space beside the list is empty')
+        # The record that differs from the page is on this page: it is the one.
+        self.assertIn(out['chosenId'], out['shown'])
+        self.assertEqual(out['chosenId'], 'fn-3')
+
+    def test_a_list_that_starts_late_still_opens_on_a_row_of_its_first_page(self):
+        # The record that differs from the page is on page 2: opening before
+        # the list drew would pick it, and the panel would close at once.
+        self.many()
+        out = self.probe(slow_list=True)
+        self.assertEqual(out['before'], 25)
+        self.assertTrue(out['chosen'], 'the space beside the list is empty')
+        self.assertEqual(out['chosenId'], out['firstShown'])
+        self.assertIn('Easton birth register', out['panel'])
+
+    def test_paper_gets_every_record_and_the_panel_follows_the_list(self):
+        self.many()
         out = self.probe()
         self.assertEqual(out['before'], 25)          # the first page on screen
         self.assertEqual(out['printing'], 33)        # every record on paper
