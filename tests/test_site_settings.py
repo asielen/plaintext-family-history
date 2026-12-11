@@ -1,0 +1,408 @@
+"""`fha site set`, `fha site unset`, `fha site set --list` (TOOLING §12, "Site settings").
+
+What the owner gets: a plain command that changes one setting of his site in
+`fha.yaml` after checking its name and value, leaves every comment and blank
+line of the file where it was, and says in words what changed and how to put
+it back. A misspelt name is refused with the name he probably meant, and
+`fha lint` (W206) warns about one already in the file.
+
+Expected answers come from the rules (TOOLING §12, SPEC §12.4), not from the
+code's output. `tools/site.py` is read as text to make sure the list of
+settings here is the list the build reads.
+
+Run: py -3.14 -m pytest tests/test_site_settings.py -q -n 1
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import importlib.util
+import io
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+
+import lint  # noqa: E402
+import site_settings as ss  # noqa: E402
+from _lib import SITE_SETTINGS, load_fha_yaml  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location('fha_site_settings_tests', ROOT / 'tools' / 'site.py')
+site = importlib.util.module_from_spec(_spec)
+sys.modules['fha_site_settings_tests'] = site
+_spec.loader.exec_module(site)
+
+EXAMPLE = ROOT / 'example-archive'
+HARTLEY = 'p-de957bcda1'   # Thomas Hartley, in the example archive
+
+CONFIG = """\
+# fha.yaml - my archive
+root_person: p-0a1b2c3d4e     # Alex James Bradford
+
+roots:
+  photos: photos
+
+site:
+  archive_name: The Hartley Family Archive   # shown on every page
+  hero:
+    image: s-ea61339378
+    title: The Hartley and Bradford families
+  home_person: p-de957bcda1   # pedigree starts at Thomas
+  albums: [Old Fairview]
+
+# trailing note
+"""
+
+
+def run(root: Path, *words: str, dry_run: bool = False) -> tuple[int, str, str]:
+    args = argparse.Namespace(step=words[0], words=list(words[1:]), root=str(root),
+                              list_settings=False, dry_run=dry_run)
+    if '--list' in words:
+        args.words = [w for w in words[1:] if w != '--list']
+        args.list_settings = True
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = ss.cmd_settings(args)
+    return code, out.getvalue(), err.getvalue()
+
+
+class _Base(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / 'archive'
+        self.root.mkdir()
+        self.write(CONFIG)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def write(self, text: str, newline: str = '\n') -> None:
+        (self.root / 'fha.yaml').write_bytes(text.replace('\n', newline).encode('utf-8'))
+
+    def text(self) -> str:
+        return (self.root / 'fha.yaml').read_bytes().decode('utf-8')
+
+    def site_cfg(self) -> dict:
+        return yaml.safe_load(self.text())['site']
+
+
+class SettingTests(_Base):
+    def test_a_new_setting_is_added_to_the_site_block_and_nothing_else_moves(self) -> None:
+        code, out, _err = run(self.root, 'set', 'calendar', 'yes')
+        self.assertEqual(code, 0)
+        self.assertEqual(self.text(), CONFIG.replace(
+            '  albums: [Old Fairview]\n', '  albums: [Old Fairview]\n  calendar: true\n'))
+        self.assertIn('Set calendar to true', out)
+        self.assertIn('fha site unset calendar', out)
+
+    def test_a_changed_setting_keeps_its_comment_and_says_what_it_was(self) -> None:
+        code, out, _err = run(self.root, 'set', 'archive_name', 'The Bradford Family')
+        self.assertEqual(code, 0)
+        self.assertIn('  archive_name: The Bradford Family   # shown on every page\n', self.text())
+        self.assertIn('from The Hartley Family Archive to The Bradford Family', out)
+        self.assertIn('To undo: fha site set archive_name "The Hartley Family Archive"', out)
+
+    def test_a_dotted_key_writes_inside_the_banner(self) -> None:
+        run(self.root, 'set', 'hero.focus', 'center 30%')
+        self.assertEqual(self.site_cfg()['hero']['focus'], 'center 30%')
+        self.assertIn('    title: The Hartley and Bradford families\n    focus: center 30%\n',
+                      self.text())
+
+    def test_a_banner_written_as_a_bare_photo_becomes_a_mapping_keeping_the_photo(self) -> None:
+        self.write(CONFIG.replace('  hero:\n    image: s-ea61339378\n    title: The Hartley '
+                                  'and Bradford families\n', '  hero: s-ea61339378   # the banner\n'))
+        code, _out, _err = run(self.root, 'set', 'hero.tagline', 'Six generations')
+        self.assertEqual(code, 0)
+        self.assertEqual(self.site_cfg()['hero'], {'image': 's-ea61339378', 'tagline': 'Six generations'})
+        self.assertIn('hero:   # the banner\n', self.text())
+
+    def test_a_file_with_no_site_block_gets_one_at_the_end(self) -> None:
+        self.write('# mine\nroot_person: p-0a1b2c3d4e\n')
+        run(self.root, 'set', 'hero.focus', 'left top')
+        self.assertEqual(self.text(), '# mine\nroot_person: p-0a1b2c3d4e\n\nsite:\n  hero:\n'
+                                      '    focus: left top\n')
+
+    def test_a_list_is_written_in_one_line_in_place_of_the_old_one(self) -> None:
+        self.write(CONFIG.replace('  albums: [Old Fairview]\n', '  albums:\n    - Old Fairview\n'
+                                  '  search: false\n'))
+        run(self.root, 'set', 'albums', 'Reunions, The Farm')
+        self.assertEqual(self.site_cfg()['albums'], ['Reunions', 'The Farm'])
+        self.assertEqual(self.site_cfg()['search'], False)
+        self.assertNotIn('- Old Fairview', self.text())
+
+    def test_windows_line_endings_stay(self) -> None:
+        self.write(CONFIG, newline='\r\n')
+        run(self.root, 'set', 'calendar', 'true')
+        raw = self.text()
+        self.assertEqual(raw.count('\n'), raw.count('\r\n'))
+        self.assertEqual(self.site_cfg()['calendar'], True)
+
+    def test_a_dry_run_shows_the_change_and_writes_nothing(self) -> None:
+        code, out, _err = run(self.root, 'set', 'calendar', 'true', dry_run=True)
+        self.assertEqual(code, 0)
+        self.assertIn('Would set calendar', out)
+        self.assertEqual(self.text(), CONFIG)
+
+    def test_unset_removes_the_line_and_says_how_to_put_it_back(self) -> None:
+        code, out, _err = run(self.root, 'unset', 'home_person')
+        self.assertEqual(code, 0)
+        self.assertNotIn('home_person', self.text())
+        self.assertIn('fha site set home_person p-de957bcda1', out)
+
+    def test_unset_of_the_last_banner_part_takes_the_empty_banner_with_it(self) -> None:
+        run(self.root, 'unset', 'hero.image')
+        run(self.root, 'unset', 'hero.title')
+        self.assertNotIn('hero', self.site_cfg())
+        self.assertNotIn('hero:', self.text())
+
+    def test_unset_of_a_setting_that_is_not_there_changes_nothing(self) -> None:
+        code, out, _err = run(self.root, 'unset', 'calendar')
+        self.assertEqual(code, 0)
+        self.assertIn('was not set', out)
+        self.assertEqual(self.text(), CONFIG)
+
+    def test_set_then_unset_gives_back_the_same_file(self) -> None:
+        run(self.root, 'set', 'hero.focus', 'center 30%')
+        run(self.root, 'set', 'fan_degrees', '270')
+        run(self.root, 'unset', 'hero.focus')
+        run(self.root, 'unset', 'fan_degrees')
+        self.assertEqual(self.text(), CONFIG)
+
+    def test_a_site_block_written_on_one_line_is_refused_not_rewritten(self) -> None:
+        one_line = 'root_person: p-0a1b2c3d4e\nsite: {archive_name: Mine}\n'
+        self.write(one_line)
+        code, _out, err = run(self.root, 'set', 'calendar', 'true')
+        self.assertEqual(code, 2)
+        self.assertIn('one line', err)
+        self.assertEqual(self.text(), one_line)
+
+
+class RefusalTests(_Base):
+    def refused(self, *words: str) -> str:
+        code, _out, err = run(self.root, *words)
+        self.assertEqual(code, 2, err)
+        self.assertEqual(self.text(), CONFIG, 'a refused change must write nothing')
+        return err
+
+    def test_a_misspelt_name_gets_the_nearest_name(self) -> None:
+        self.assertIn('`fan_degrees`', self.refused('set', 'fan_dgrees', '180'))
+        self.assertIn('`hero.focus`', self.refused('set', 'focus', 'top'))
+        self.assertIn('`search`', self.refused('set', 'serach', 'false'))
+
+    def test_a_name_with_dashes_is_read_as_the_setting(self) -> None:
+        code, _out, _err = run(self.root, 'set', 'fan-degrees', '360')
+        self.assertEqual(code, 0)
+        self.assertEqual(self.site_cfg()['fan_degrees'], 360)
+
+    def test_values_are_checked_the_way_the_build_checks_them(self) -> None:
+        for words in (
+            ('calendar', 'maybe'), ('fan_degrees', '90'), ('fan_generations', '7'),
+            ('home_pedigree_generations', '9'), ('home_pedigree_generations', '0'),
+            ('featured_article_min_words', '0'), ('featured_article_min_words', 'many'),
+            ('picture_workers', '0'), ('photos', 'everything'), ('hero.portrait_size', 'huge'),
+            ('hero.focus', 'somewhere nice'), ('hero.focus', '10px 20px'),
+            ('contact_email', 'not an address'), ('ancestry_tree', 'abc'),
+            ('archive_name', ''), ('hero', 'a.jpg'), ('albums', ' , '),
+        ):
+            with self.subTest(words=words):
+                self.refused('set', *words)
+
+    def test_good_values_are_accepted(self) -> None:
+        for name, value, expected in (
+            ('fan_degrees', '360', 360), ('fan_generations', '6', 6),
+            ('home_pedigree_generations', '8', 8), ('picture_workers', 'AUTO', 'auto'),
+            ('picture_workers', '3', 3), ('photos', 'All', 'all'),
+            ('hero.portrait_size', 'Large', 'large'), ('ancestry_tree', '382013742308', '382013742308'),
+            ('contact_email', 'family@example.com', 'family@example.com'),
+            ('search', 'off', False), ('hero.focus', '50% 20%', '50% 20%'),
+            ('archive_name', 'Hartley: a family', 'Hartley: a family'),
+        ):
+            with self.subTest(name=name):
+                code, _out, err = run(self.root, 'set', name, value)
+                self.assertEqual(code, 0, err)
+                parts = name.split('.')
+                got = self.site_cfg()
+                for p in parts:
+                    got = got[p]
+                self.assertEqual(got, expected)
+
+    def test_a_tree_number_stays_text_so_the_build_reads_it_as_digits(self) -> None:
+        run(self.root, 'set', 'ancestry_tree', '382013742308')
+        self.assertIsInstance(self.site_cfg()['ancestry_tree'], str)
+
+    def test_the_wrong_number_of_words_says_how_to_ask(self) -> None:
+        self.assertIn('fha site set hero.focus', self.refused('set', 'calendar'))
+        self.assertIn('fha site unset hero.focus', self.refused('unset'))
+        self.assertIn('fha site unset hero.focus', self.refused('unset', 'a', 'b'))
+
+
+class WarningTests(_Base):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._copy = tempfile.TemporaryDirectory()
+        cls.archive = Path(cls._copy.name) / 'example'
+        shutil.copytree(EXAMPLE, cls.archive, ignore=shutil.ignore_patterns('generated', '.cache'))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._copy.cleanup()
+
+    def setUp(self) -> None:
+        self.root = self.archive
+        self.original = (self.root / 'fha.yaml').read_bytes()
+
+    def tearDown(self) -> None:
+        (self.root / 'fha.yaml').write_bytes(self.original)
+
+    def test_setting_what_is_already_there_changes_nothing(self) -> None:
+        code, out, _err = run(self.root, 'set', 'home_person', HARTLEY.upper())
+        self.assertEqual(code, 0)
+        self.assertIn('already', out)
+        self.assertEqual((self.root / 'fha.yaml').read_bytes(), self.original)
+
+    def test_a_person_who_is_not_in_the_archive_is_refused(self) -> None:
+        for name in ('home_person', 'featured_person'):
+            code, _out, err = run(self.root, 'set', name, 'p-0000000000')
+            self.assertEqual(code, 2)
+            self.assertIn('no person p-0000000000', err)
+        self.assertEqual((self.root / 'fha.yaml').read_bytes(), self.original)
+
+    def test_something_that_is_not_a_person_number_is_refused(self) -> None:
+        code, _out, err = run(self.root, 'set', 'home_person', 's-ea61339378')
+        self.assertEqual(code, 2)
+        self.assertIn('person number', err)
+
+    def test_a_banner_source_that_does_not_exist_is_refused(self) -> None:
+        code, _out, err = run(self.root, 'set', 'hero.image', 's-0000000000')
+        self.assertEqual(code, 2)
+        self.assertIn('no source s-0000000000', err)
+
+    def test_sharing_all_photos_and_albums_say_what_stays_private(self) -> None:
+        _c, out, _e = run(self.root, 'set', 'photos', 'all')
+        self.assertIn('Living people and private records are still left out', out)
+        _c, out, _e = run(self.root, 'set', 'albums', 'Reunions')
+        self.assertIn('Living people and private records are still left out', out)
+
+    def test_a_featured_person_who_is_living_is_allowed_with_a_note(self) -> None:
+        living = None
+        for path in (self.root / 'people').rglob('*.md'):
+            id_ = re.search(r'_(p-[0-9a-z]{10})\.md$', path.name)
+            if id_ and re.search(r'^living: true\s*$', path.read_text(encoding='utf-8'), re.M):
+                living = id_.group(1)
+        self.assertIsNotNone(living, 'the example archive has a living person')
+        code, out, _err = run(self.root, 'set', 'featured_person', living)
+        self.assertEqual(code, 0)
+        self.assertIn('marked as living', out)
+
+
+class ListTests(_Base):
+    def test_the_list_shows_every_setting_with_its_value_or_its_default(self) -> None:
+        code, out, _err = run(self.root, 'set', '--list')
+        self.assertEqual(code, 0)
+        for setting in SITE_SETTINGS:
+            self.assertIn(setting.name, out)
+        self.assertRegex(out, r'archive_name\s+The Hartley Family Archive')
+        self.assertRegex(out, r'calendar\s+\(not set; the site uses: off\)')
+
+    def test_the_list_names_a_setting_the_site_does_not_read(self) -> None:
+        self.write(CONFIG.replace('  albums: [Old Fairview]\n', '  fan_dgrees: 270\n'))
+        _code, out, _err = run(self.root, 'set', '--list')
+        self.assertIn('fan_dgrees (did you mean fan_degrees', out)
+
+
+class LintTests(_Base):
+    def w206(self) -> list[str]:
+        (self.root / 'people').mkdir(exist_ok=True)
+        (self.root / 'sources').mkdir(exist_ok=True)
+        (self.root / 'places').mkdir(exist_ok=True)
+        findings, _registry = lint._run_lint_core(self.root, load_fha_yaml(self.root))
+        return [f.message for f in findings if f.code == 'W206']
+
+    def test_a_site_setting_the_build_does_not_read_is_named_with_the_nearest_name(self) -> None:
+        self.write(CONFIG.replace('  albums: [Old Fairview]\n',
+                                  '  fan_dgrees: 270\n  hero2: x\n').replace(
+                                      '    title:', '    taglin: hi\n    title:'))
+        found = self.w206()
+        self.assertEqual(len(found), 3, found)
+        self.assertTrue(any('"fan_dgrees"' in m and '`fan_degrees`' in m for m in found), found)
+        self.assertTrue(any('"hero.taglin"' in m and '`hero.tagline`' in m for m in found), found)
+
+    def test_a_correct_file_is_quiet(self) -> None:
+        self.assertEqual(self.w206(), [])
+
+
+class SameListAsTheBuildTests(unittest.TestCase):
+    """The list here is the list `tools/site.py` reads (so a new build setting
+    cannot be left out of `fha site set` and lint W206)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.source = (ROOT / 'tools' / 'site.py').read_text(encoding='utf-8')
+
+    def read_by_build(self) -> set[str]:
+        s = self.source
+        names = set(re.findall(r"site_cfg\.get\('(\w+)'\)", s))
+        names |= set(re.findall(r"_site_switch\(\s*site_cfg,\s*'(\w+)'", s))
+        names |= set(re.findall(r"whole\('(\w+)'", s))
+        names |= {f'hero.{k}' for k in re.findall(r"hero_cfg\.get\('(\w+)'\)", s)}
+        return names
+
+    def test_every_setting_the_build_reads_is_on_the_list(self) -> None:
+        known = {x.name for x in SITE_SETTINGS}
+        missing = self.read_by_build() - known
+        self.assertFalse(missing, f'site.py reads these `site:` settings that fha site set does not '
+                                  f'know (add them to _lib.SITE_SETTINGS): {sorted(missing)}')
+
+    def test_every_setting_on_the_list_is_read_by_the_build(self) -> None:
+        read = self.read_by_build() | {'hero', 'timeline_record_pictures'}
+        for setting in SITE_SETTINGS:
+            with self.subTest(setting=setting.name):
+                self.assertTrue(setting.name in read or f"'{setting.name}'" in self.source,
+                                f'{setting.name} is on the list but site.py never reads it')
+
+    def test_the_limits_match_the_build(self) -> None:
+        by = {x.name: x for x in SITE_SETTINGS}
+        self.assertEqual(by['home_pedigree_generations'].high, site._HOME_PEDIGREE_GENERATIONS_MAX)
+        self.assertEqual(by['fan_generations'].high, site._FAN_GENERATIONS_MAX)
+        self.assertEqual(tuple(by['fan_degrees'].choices), tuple(site._FAN_DEGREES))
+        self.assertEqual(tuple(by['hero.portrait_size'].choices), tuple(site._PORTRAIT_SIZES))
+        self.assertEqual(ss._PICTURE_WORKERS_LIMIT, site._PICTURE_WORKERS_LIMIT)
+        for good in ('center 30%', 'left top', '50% 20%', 'Center', 'top'):
+            self.assertTrue(ss._FOCUS_RE.match(good) and site._HERO_FOCUS_RE.match(good), good)
+        for bad in ('middle', '10px', 'left top bottom', ''):
+            self.assertFalse(ss._FOCUS_RE.match(bad) or site._HERO_FOCUS_RE.match(bad), bad)
+
+
+class CommandLineTests(unittest.TestCase):
+    def parse(self, *argv: str) -> argparse.Namespace:
+        parser = argparse.ArgumentParser()
+        site._add_site_args(parser)
+        return parser.parse_args(list(argv))
+
+    def test_set_unset_and_list_parse_and_a_plain_build_is_not_one_of_them(self) -> None:
+        a = self.parse('set', 'hero.focus', 'center 30%')
+        self.assertEqual((a.step, a.words), ('set', ['hero.focus', 'center 30%']))
+        b = self.parse('set', '--list')
+        self.assertTrue(b.list_settings)
+        c = self.parse('unset', 'hero.focus')
+        self.assertEqual((c.step, c.words), ('unset', ['hero.focus']))
+        d = self.parse('--full')
+        self.assertEqual((d.step, d.words, d.list_settings), (None, [], False))
+
+    def test_the_list_flag_without_set_is_not_taken_for_a_build(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = site._cmd_site(self.parse('--list'))
+        self.assertNotEqual(code, 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

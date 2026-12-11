@@ -24,7 +24,18 @@ The assistant can draft or polish it with you. It's the first thing a visitor re
 
 ### 2. The name and the homepage banner: `fha.yaml`
 
-Your archive's settings file, `fha.yaml`, holds the site's name and the banner across the top of the homepage. You edit it like any text file:
+Your archive's settings file, `fha.yaml`, holds the site's name and the banner across the top of the homepage. You can change a setting without opening the file. Ask the assistant, or type it yourself:
+
+```
+fha site set hero.focus "center 30%"
+fha site set calendar true
+fha site unset calendar
+fha site set --list
+```
+
+`fha site set` checks the name and the value before it writes anything. If you misspell a name it says which one you probably meant ("Did you mean `fan_degrees`?"), and it refuses a value the site would ignore, such as a fan of 90 degrees. It leaves every note and blank line in your file where it was, and it tells you what the setting was before, with the one command that puts it back. Add `--dry-run` to see the change without making it. `fha site unset` takes a setting out, and the site goes back to its own choice. `fha site set --list` shows every setting, its value now, and what it does. Neither command builds the site: run `fha site` afterwards to see the change. `fha lint` also tells you about a name in `fha.yaml` that the site does not read.
+
+You can still edit `fha.yaml` like any text file. This is what the settings look like there:
 
 ```yaml
 site:

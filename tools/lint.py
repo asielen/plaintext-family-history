@@ -191,6 +191,7 @@ from _lib import (
     is_related_keyword, related_keyword_target,
     read_household,                 # W192: a census source's ## Household block (SPEC §14)
     newspaper_name,                 # W193: a source's `newspaper:` (SPEC §14)
+    site_setting_unknown_keys,
     read_page_sections, PAGE_SECTIONS,  # W203: a person's `page_sections:` (SPEC §9)
     TEXT,                           # W157: the free-text marker for text_fields_cut_by_hash
     source_original_problem,        # W182: a source `original:` the tools cannot read
@@ -449,6 +450,7 @@ configure_utf8_stdout()
 #                                  that is now a page of its own
 #    _check_hand_edited_regions  - W201: a GENERATED region changed by hand since
 #                                  the tools last wrote it (the refresh rewrites it)
+#    _check_site_settings        - W206: a `site:` setting in fha.yaml the build does not read
 #    _check_place_kinds          - W202: a place kind: not on the list (built-in
 #                                  words plus fha.yaml place_kinds:)
 #    _check_site_photo_marks     - W194-W197: a photo marked for the family site with
@@ -5233,6 +5235,7 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
 
     # W202: a place kind that is not on the list of place kinds
     _check_place_kinds(registry, findings)
+    _check_site_settings(registry, findings)
 
     # W183, W184: documents loose or left behind where `fha reorganize`
     # would move them (SPEC §12.1)
@@ -6510,6 +6513,22 @@ def _check_home_links(registry, findings: list) -> None:
     moved = home_moved_section_links(_read_text_quietly(path))
     if moved:
         findings.append(Finding('W', 'W200', path, home_moved_section_message(moved)))
+
+
+# ── W206: a `site:` setting the site build does not read (SPEC §12.4) ───────
+
+def _check_site_settings(registry, findings: list) -> None:
+    """W206: a name under `site:` in fha.yaml (or under `site: hero:`) that the
+    site build never reads, with the nearest real name when there is one. A
+    misspelt setting does nothing, so the owner is told instead of left to
+    wonder why the site ignored it. Report only; `fha site set` refuses the
+    same names when it writes."""
+    site_cfg = registry.fha_config.get('site')
+    for name, near in site_setting_unknown_keys(site_cfg):
+        hint = (' Did you mean ' + ' or '.join(f'`{n}`' for n in near) + '?') if near else ''
+        findings.append(Finding('W', 'W206', registry.archive_root / 'fha.yaml',
+            f'fha.yaml `site:` has "{name}", which the site does not read, so it changes '
+            f'nothing.{hint} `fha site set --list` shows the settings it does read.'))
 
 
 # ── W202: a place kind that is not on the list (SPEC §15) ───────────────────

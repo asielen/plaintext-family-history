@@ -12564,6 +12564,127 @@ def place_kind_words(fha_config: dict | None) -> tuple[list[str], str | None]:
     return words, warning
 
 
+# ── The `site:` settings of fha.yaml (SPEC §12.4) ─────────────────────────────
+# The one list of the settings the site build reads, shared by `fha site set`
+# (site_settings.py checks what is typed against it) and lint W206 (a name in
+# fha.yaml that is not on it). tests/test_site_settings.py fails when
+# tools/site.py reads a setting this list lacks.
+
+@dataclasses.dataclass(frozen=True)
+class SiteSetting:
+    """One `site:` setting the build reads."""
+    name: str                 # 'calendar', or 'hero.focus' for a part of the banner
+    kind: str                 # bool | text | whole | choice | person | email | digits | focus
+                              # | picture | albums | workers | group
+    default: str              # what the site does when the setting is left out
+    help: str                 # one plain line
+    low: int = 1              # kind 'whole': the smallest value allowed
+    high: int | None = None   # kind 'whole': the largest value allowed
+    choices: tuple = ()       # kind 'choice': the words (or, for 'whole', the numbers) allowed
+
+
+_SITE_PORTRAIT_SIZES = ('small', 'medium', 'large')
+
+SITE_SETTINGS: tuple[SiteSetting, ...] = (
+    SiteSetting('archive_name', 'text', 'Family History Archive',
+            'The title across the top of every page.'),
+    SiteSetting('hero', 'group', 'no banner',
+            'The welcome at the top of the home page. Set its parts: hero.image, '
+            'hero.title, hero.tagline, hero.focus, hero.portrait_size.'),
+    SiteSetting('hero.image', 'picture', 'no banner photo',
+            'The photo across the top of the home page: a source number (s-...) or a photo file name.'),
+    SiteSetting('hero.title', 'text', 'the archive name',
+            'The big title on the home page.'),
+    SiteSetting('hero.tagline', 'text', 'none',
+            'One sentence under the title.'),
+    SiteSetting('hero.focus', 'focus', 'the middle of the photo',
+            'Which part of the banner photo stays in view, for example "center 30%" or "left top".'),
+    SiteSetting('hero.portrait_size', 'choice', 'medium',
+            'How wide the featured ancestor\'s picture stands: small, medium or large.',
+            choices=_SITE_PORTRAIT_SIZES),
+    SiteSetting('home_person', 'person', 'the root person',
+            'Whose family the Charts page opens on (a p- number).'),
+    SiteSetting('home_pedigree_generations', 'whole', '5',
+            'How many generations the printed family chart shows.', low=1, high=8),
+    SiteSetting('featured_person', 'person', 'the home person, or their nearest ancestor who has died',
+            'The ancestor featured on the home page (a p- number).'),
+    SiteSetting('featured_article_min_words', 'whole', '150',
+            'How long a newspaper transcription must be for the home page to feature it.', low=1),
+    SiteSetting('fan_degrees', 'whole', '180',
+            'How far the Charts page fan opens: 180, 270 or 360.', choices=(180, 270, 360)),
+    SiteSetting('fan_generations', 'whole', '5',
+            'How many generations the Charts page opens on (1 to 6).', low=1, high=6),
+    SiteSetting('questions_page', 'bool', 'off',
+            'A "Questions for the family" page.'),
+    SiteSetting('contact_email', 'email', 'none',
+            'The address the "Tell me what you know" links write to.'),
+    SiteSetting('ancestry_tree', 'digits', 'none',
+            'Your Ancestry tree number (the digits after /tree/ in its address).'),
+    SiteSetting('base_path', 'text', 'none',
+            'Only for a site kept in a folder of its web address, such as /family/.'),
+    SiteSetting('picture_workers', 'workers', 'auto',
+            'How many web pictures are made at once while building: auto, or a whole number.'),
+    SiteSetting('completeness_rings', 'bool', 'off',
+            'The "how well documented" ring (shown in the workbench, never on the shared site).'),
+    SiteSetting('calendar', 'bool', 'off',
+            '"This month in the family" on the home page.'),
+    SiteSetting('search', 'bool', 'on',
+            'A search box on every page.'),
+    SiteSetting('whats_new', 'bool', 'off',
+            'A "What\'s new" page for relatives who come back.'),
+    SiteSetting('surname_pages', 'bool', 'on',
+            'A page for each family name.'),
+    SiteSetting('statistics', 'bool', 'off',
+            'A "Family statistics" page.'),
+    SiteSetting('timeline_record_pictures', 'bool', 'off',
+            'A small picture of the record on the timeline line it supports.'),
+    SiteSetting('photos', 'choice', 'marked',
+            'Which photos the shared site shows beyond your records\' own: marked or all.',
+            choices=('marked', 'all')),
+    SiteSetting('albums', 'albums', 'none',
+            'The ALBUM: names the shared site shows as photo albums, separated by commas.'),
+)
+
+SITE_SETTING_BY_NAME: dict[str, SiteSetting] = {s.name: s for s in SITE_SETTINGS}
+SITE_HERO_PARTS: tuple[str, ...] = tuple(s.name.split('.', 1)[1] for s in SITE_SETTINGS
+                                    if s.name.startswith('hero.'))
+SITE_TOP_KEYS: frozenset[str] = frozenset(s.name for s in SITE_SETTINGS if '.' not in s.name)
+
+
+def site_setting_clean_name(raw: str) -> str:
+    return str(raw).strip().lower().replace('-', '_').replace(' ', '_')
+
+
+def site_setting_suggest(raw: str) -> list[str]:
+    """The known names closest to a misspelt one (a bare `focus` finds `hero.focus`)."""
+    word = site_setting_clean_name(raw)
+    names = [s.name for s in SITE_SETTINGS]
+    found = difflib.get_close_matches(word, names, n=3, cutoff=0.6)
+    for name in names:
+        if '.' in name and name.split('.', 1)[1] == word and name not in found:
+            found.append(name)
+    return found
+
+
+def site_setting_unknown_keys(site_cfg) -> list[tuple[str, list[str]]]:
+    """Names under `site:` (and under `hero:`) the build never reads, each with
+    the names it may have meant. Used by `fha lint` (W203)."""
+    found: list[tuple[str, list[str]]] = []
+    if not isinstance(site_cfg, dict):
+        return found
+    for key in site_cfg:
+        name = str(key)
+        if name not in SITE_TOP_KEYS:
+            found.append((name, site_setting_suggest(name)))
+    hero = site_cfg.get('hero')
+    if isinstance(hero, dict):
+        for key in hero:
+            if str(key) not in SITE_HERO_PARTS:
+                name = f'hero.{key}'
+                found.append((name, site_setting_suggest(name)))
+    return found
+
+
 def place_kind_heading(kind: str) -> str:
     """The Places index heading for one kind word."""
     return PLACE_KIND_HEADINGS.get(kind) or (kind[:1].upper() + kind[1:])

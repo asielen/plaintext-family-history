@@ -5,6 +5,7 @@ site.py - fha site: the static-HTML family explorer (TOOLING §12).
   fha site [--out PATH] [--standalone | --linked] [--dry-run] [--quiet] [--root PATH]
   fha site --status | --watch | --stop [--root PATH]
   fha site --background [the build flags] [--root PATH]
+  fha site set NAME VALUE | unset NAME | set --list [--dry-run] [--root PATH]   (site_settings.py)
 
 ARCHITECTURE OVERVIEW
 ----------------------
@@ -615,6 +616,7 @@ import site_order  # noqa: E402 - closest family first
 import site_pictures  # noqa: E402 - the Pictures step (`fha site pictures`)
 import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
+import site_settings  # noqa: E402 - `fha site set` and `fha site unset`
 import site_slots  # noqa: E402 - one page render, filled in for either site
 import site_shared  # noqa: E402 - shared pages written only when they change
 
@@ -33012,6 +33014,13 @@ def _cmd_site(args: argparse.Namespace) -> int:
     so they never wait for the long-run lock a build holds. `--background`
     starts the build detached and `--stop` ends a running one
     (`site_background`)."""
+    if getattr(args, 'step', None) in ('set', 'unset'):
+        return site_settings.cmd_settings(args, find_picture_for=_hero_finder)
+    if getattr(args, 'words', None) or getattr(args, 'list_settings', False):
+        print('Extra words after `fha site` only mean something with `set` or `unset`, as in '
+              '`fha site set hero.focus "center 30%"`. To build the site, run `fha site` '
+              'on its own.', file=sys.stderr)
+        return EXIT_FAILURE
     if getattr(args, 'step', None) == 'pictures' and getattr(args, 'dry_run', False):
         print('`fha site pictures` has no dry run: it only fills the private saved-picture '
               'folder and writes no pages. Leave out `--dry-run` to make the pictures.',
@@ -33097,6 +33106,12 @@ def run_pictures(archive_root: Path, *, progress=None) -> dict:
 
 
 @heavy_command('fha site pictures')
+def _hero_finder(archive_root: Path):
+    """How `fha site set hero.image` checks a photo file name: the way the build looks."""
+    fha_config = load_fha_yaml(archive_root)
+    return lambda ref: _find_hero_picture(archive_root, fha_config, ref)
+
+
 def _cmd_site_pictures(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
@@ -33352,8 +33367,13 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
 
 
 def _add_site_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument('step', nargs='?', choices=['pictures'], default=None,
-                   help='`pictures`: only save the web copy of every picture, write no pages.')
+    p.add_argument('step', nargs='?', choices=['pictures', 'set', 'unset'], default=None,
+                   help='`pictures`: only save the web copy of every picture, write no pages. '
+                        '`set` and `unset`: change a site setting in fha.yaml (build nothing).')
+    p.add_argument('words', nargs='*', metavar='SETTING VALUE',
+                   help='With `set`: the setting and its new value. With `unset`: the setting.')
+    p.add_argument('--list', action='store_true', dest='list_settings',
+                   help='With `set`: show every setting, its value now and what it does.')
     p.add_argument('--out', metavar='PATH', dest='out',
                    help='Output directory (default: generated/site/, or generated/site-linked/ with --linked).')
     mode = p.add_mutually_exclusive_group()
@@ -33406,6 +33426,10 @@ Build a browsable family website you can open in any browser.
   fha site --standalone   The same shareable snapshot, named explicitly
   fha site --linked       An unredacted local preview (for yourself, not to share)
   fha site pictures       Only make the web copy of every picture (a full build does this first)
+  fha site set NAME VALUE Change a site setting in fha.yaml (builds nothing), e.g.
+                          fha site set hero.focus "center 30%"; --dry-run shows it first
+  fha site unset NAME     Take a setting out of fha.yaml; the site goes back to its own choice
+  fha site set --list     Every setting, its value now and what it does
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
   fha site --fresh        Start over, rather than carry on from where a stopped build left off
