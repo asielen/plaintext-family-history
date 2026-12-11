@@ -760,6 +760,15 @@
         doneEl.textContent = 'Show ' + number(list.length) + ' ' +
           (list.length === 1 ? cfg.noun[0] : cfg.noun[1]);
       }
+      // The first page is on the screen: a script that waits to act on the
+      // rows shown (a person page's "What this record says") listens for
+      // this, or reads the mark if it came late.
+      if (!root.hasAttribute('data-drawn')) {
+        root.setAttribute('data-drawn', '');
+        if (root.dispatchEvent && typeof Event === 'function') {
+          root.dispatchEvent(new Event('fha-list-drawn', { bubbles: true }));
+        }
+      }
       if (cfg.after) cfg.after(state, list);
     }
 

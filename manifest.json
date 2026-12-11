@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.76",
-  "generated": "2026-12-10",
+  "generated": "2026-12-11",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -2279,7 +2279,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-index.js",
       "category": "operating",
-      "sha256": "0119b93fd1f4c54fc1eb8a7cbe670a5883b831f6049c5300829f62d80cad728f",
+      "sha256": "c8437db8c7ccb61b2052ade75b6a03c0af2dc5b22678834bdcc0b0b8f8fa72a5",
       "spec_version": "2.76",
       "src": "tools/templates/vendor/fha-index.js"
     },
@@ -2307,7 +2307,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-records.js",
       "category": "operating",
-      "sha256": "bc869576b379ced924a3020fd6f7a1a69d687e226b1828940f09d263ef7be20b",
+      "sha256": "b39a0f4013eb8efd7242a0782df5aa7c55911035c35dc8976d42f697d27f9eb8",
       "spec_version": "2.76",
       "src": "tools/templates/vendor/fha-records.js"
     },
@@ -2616,7 +2616,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "28fb16f374dd49b55dc9185bb34065b08e9e85ee22f950ad5c95a7568972105c",
+      "sha256": "c2f39031272dce5395205a1ce7d34289e9715f0672de1e71c638a58223504e47",
       "spec_version": "2.76",
       "src": "TOOLING.md"
     },
