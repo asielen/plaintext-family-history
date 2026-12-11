@@ -196,6 +196,14 @@ class SlotTable:
         finally:
             self.context.pop()
 
+    def _inside(self) -> str | None:
+        """The site whose words are being worked out right now, or None at
+        a page's own level. Inside one site's words, a slot, block, choice
+        or derived value is that site's alone: only its words are worked
+        out, so nothing the other site's rules do (a picture made for the
+        family site) runs as part of the preview's words."""
+        return self.context[-1] if self.context else None
+
     def slot(self, texts: Mapping[str, Callable[[], object]]):
         """A marker standing for `texts` (site -> a function giving that
         site's exact text). Every kept site's function is called, the own
@@ -212,6 +220,9 @@ class SlotTable:
         for site in self.sites:
             if site not in texts:
                 raise ValueError(f'a slot needs the {site} text')
+        here = self._inside()
+        if here is not None:
+            return texts[here]()
         own_raw = self.within(self.own, texts[self.own])
         own_value = '' if own_raw is None else own_raw
         got = {self.own: own_value}
@@ -249,6 +260,13 @@ class SlotTable:
         for site in self.sites:
             if site not in texts:
                 raise ValueError(f'a block needs the {site} text')
+        here = self._inside()
+        if here is not None:
+            value = texts[here]()
+            value = '' if value is None else value
+            if not _lands_as_is(value):
+                raise ValueError(f'the {here} text of a block must be HTML')
+            return value
         words = {}
         for site in self.sites:
             value = self.within(site, texts[site])
@@ -270,6 +288,9 @@ class SlotTable:
         for site in self.sites:
             if site not in answers:
                 raise ValueError(f'a choice needs the {site} answer')
+        here = self._inside()
+        if here is not None:
+            return answers[here]()
         own = self.within(self.own, answers[self.own])
         if any(self.within(site, answers[site]) != own for site in self.sites[1:]):
             self.count('choice')
@@ -290,6 +311,9 @@ class SlotTable:
         works out. With no slot in the arguments it is just `fn(*args)`."""
         if not any(isinstance(a, str) and self._prefix in a for a in args):
             return fn(*args)
+        here = self._inside()
+        if here is not None:
+            return fn(*(fill_value(a, lambda t: self.fill(t, here, name)) for a in args))
 
         def for_site(site: str) -> Callable[[], object]:
             return lambda: fn(*(fill_value(a, lambda t: self.fill(t, site, name)) for a in args))
@@ -304,6 +328,9 @@ class SlotTable:
         def answer(site: str):
             return self.within(site, lambda: fn(
                 *(fill_value(a, lambda t: self.fill(t, site)) for a in args)))
+        here = self._inside()
+        if here is not None:
+            return answer(here)
         own = answer(self.own)
         if len(self.sites) > 1 and any(isinstance(a, str) and self._prefix in a for a in args):
             for site in self.sites[1:]:

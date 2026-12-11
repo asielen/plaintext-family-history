@@ -230,9 +230,10 @@ class Watch:
         return ctx[-1] if ctx else None
 
     def other(self) -> bool:
-        """Are the preview's words being worked out right now?"""
-        ctx = self.context()
-        return ctx is not None and ctx != self.own
+        """Are the preview's words being worked out right now? Also when the
+        family site's words are worked out inside them: that is still the
+        preview's work, and nothing it does may reach the family site."""
+        return any(site != self.own for site in self.table.context)
 
     def counting(self) -> bool:
         return self.table.counting()

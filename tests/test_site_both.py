@@ -240,6 +240,81 @@ def _ior(a: set, b) -> set:
     return a
 
 
+class HeldBackScanTests(_BothCase):
+    """A record with two scans, one of which the family site keeps home (it
+    shows a living person): the preview's scans are worked out apart from
+    the family site's, and nothing worked out for them is written into the
+    family site's folder, not even a small copy nothing links to."""
+
+    photos = True
+    SCAN_DIR = 'documents/vital-record/calvin-hartley-marriage-1898_s-fb2345678c'
+    SCAN = 'calvin-hartley-marriage-1898_s-fb2345678c'
+
+    def prepare_archive(self) -> None:
+        folder = self.root / self.SCAN_DIR
+        shutil.copy2(folder / f'{self.SCAN}.jpg', folder / f'{self.SCAN}-back.jpg')
+        self.set_field(
+            'sources/vital-record/calvin-hartley-marriage-1898_s-fb2345678c.md',
+            '    original_filename: calvin-harriet-marriage-1898.jpg\n',
+            '    original_filename: calvin-harriet-marriage-1898.jpg\n'
+            f'  - file: {self.SCAN_DIR}/{self.SCAN}-back.jpg\n'
+            '    role: back\n')
+
+    def setUp(self) -> None:
+        super().setUp()
+        import sqlite3
+        rel = f'{self.SCAN_DIR}/{self.SCAN}-back.jpg'
+        st = (self.root / rel).stat()
+        conn = sqlite3.connect(str(self.root / '.cache' / 'photos.sqlite'))
+        conn.execute('INSERT INTO photos(path, mtime, size, caption, edtf, source_id, group_id, '
+                     'is_primary, variant_role) VALUES (?,?,?,?,?,?,?,?,?)',
+                     (rel, st.st_mtime, st.st_size, None, None, 's-fb2345678c',
+                      'STEM:back', 1, None))
+        conn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)',
+                     (rel, 'p-c3erm9dtf3'))
+        conn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
+                     (rel, 'p-c3erm9dtf3', 'keyword'))
+        conn.commit()
+        conn.close()
+
+    def test_a_scan_kept_home_leaves_nothing_in_the_family_site(self):
+        self.both()
+        self.assert_each_site_as_alone()
+
+
+class NestedWordsTests(unittest.TestCase):
+    """The family site's words of a slot worked out inside the preview's
+    words are the preview's work: nothing they do reaches the family site."""
+
+    def test_a_family_site_write_inside_the_previews_words_is_refused(self):
+        import site_slots
+        table = site_slots.SlotTable(site_slots.SHARED, (site_slots.LINKED,))
+        watch = site_both.Watch(table)
+        self.assertFalse(watch.other())
+
+        def write():
+            self.assertTrue(watch.other())
+            builder = site._SiteBuilder.__new__(site._SiteBuilder)
+            builder.__dict__.update({'_both': watch, 'slots': table})
+            with self.assertRaises(site_slots.CrossedSites):
+                builder._no_preview_writes(Path('media/thumbs/x.jpg'))
+        table.within(site_slots.LINKED, lambda: table.within(site_slots.SHARED, write))
+
+    def test_a_slot_inside_one_sites_words_is_worked_out_for_that_site_only(self):
+        import site_slots
+        table = site_slots.SlotTable(site_slots.SHARED, (site_slots.LINKED,))
+        ran: list[str] = []
+
+        def text(site):
+            def fn():
+                ran.append(site)
+                return site
+            return fn
+        inner = lambda: table.slot({s: text(s) for s in table.sites})  # noqa: E731
+        self.assertEqual(table.within(site_slots.LINKED, inner), site_slots.LINKED)
+        self.assertEqual(ran, [site_slots.LINKED])
+
+
 class BothWithPhotoCatalogTests(_BothCase):
     photos = True
 

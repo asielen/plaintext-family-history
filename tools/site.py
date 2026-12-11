@@ -22870,6 +22870,7 @@ class _SiteBuilder:
         def copy() -> Path | None:
             src = Path(__file__).resolve().parent.parent / 'design' / 'placeholders' / f'{stem}.svg'
             dest = self.assets_dir / 'placeholders' / src.name
+            self._no_preview_writes(dest)
             try:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dest)
@@ -31250,6 +31251,7 @@ class _SiteBuilder:
         def copy() -> Path | None:
             src = _SYMBOLS_DIR / f'{stem}.svg'
             dest = self.assets_dir / 'symbols' / src.name
+            self._no_preview_writes(dest)
             try:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dest)
