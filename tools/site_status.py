@@ -285,7 +285,7 @@ def load_estimate(archive_root: Path, mode: str) -> dict | None:
 
 def write_json_atomically(path: Path, data: dict) -> bool:
     """Write `data` whole or not at all; False when it cannot be written."""
-    tmp = path.with_name(path.name + '.tmp')
+    tmp = path.with_name(f'{path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(tmp, 'w', encoding='utf-8') as fh:
@@ -300,13 +300,29 @@ def write_json_atomically(path: Path, data: dict) -> bool:
         return False
 
 
+def read_status_checked(archive_root: Path) -> tuple[dict | None, str | None]:
+    """(status, problem): problem is None when read, 'missing' when there is
+    no status file, 'unreadable' when it is there but cannot be read."""
+    path = Path(archive_root) / STATUS_FILE
+    for attempt in range(6):
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+        except FileNotFoundError:
+            return None, 'missing'
+        except (OSError, ValueError):
+            # On Windows a read can land while the writer swaps the file in
+            # (access denied for a moment): look again before giving up.
+            time.sleep(0.02)
+            continue
+        if isinstance(data, dict) and data.get('version') == STATUS_VERSION:
+            return data, None
+        return None, 'unreadable'
+    return None, 'unreadable'
+
+
 def read_status(archive_root: Path) -> dict | None:
     """The status file's contents, or None when there is none or it is unreadable."""
-    try:
-        data = json.loads((Path(archive_root) / STATUS_FILE).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) and data.get('version') == STATUS_VERSION else None
+    return read_status_checked(archive_root)[0]
 
 
 def attention_sentence(kind: str, *, finish: float | None = None, command: str = 'fha site',
@@ -330,14 +346,20 @@ def attention_sentence(kind: str, *, finish: float | None = None, command: str =
     return ''
 
 
-def effective_status(status: dict, alive: bool | None = None) -> dict:
+STALE_AFTER = 120.0   # a running build rewrites its status every 2 seconds
+
+
+def effective_status(status: dict, alive: bool | None = None, now: float | None = None) -> dict:
     """The status as a reader should see it: a build still marked running
-    whose process is gone has stopped, whatever it last wrote."""
+    whose process is gone has stopped, whatever it last wrote. A status not
+    rewritten for two minutes counts as stopped too, since Windows hands a
+    dead build's process number to another program."""
     if status.get('state') != 'running':
         return status
     if alive is None:
         alive = pid_alive(status.get('pid'))
-    if alive:
+    now = time.time() if now is None else now
+    if alive and now - (status.get('updated') or 0) <= STALE_AFTER:
         return status
     out = dict(status)
     out['state'] = 'stopped'
@@ -534,6 +556,12 @@ def render_summary(status: dict, *, width: int = VIEW_WIDTH, color: bool = False
         slow = s.get('slowest')
         if slow and took and took >= 60:
             out.append(f'The longest part was {slow["group"]}, {fmt_took(slow["seconds"])}.')
+        warnings = s.get('warnings') or []
+        if warnings:
+            out.append('')
+            out.append(f'{_plural(len(warnings), "warning")} to look at before you share:')
+            for w in warnings:
+                out.extend(_wrap('- ' + w, width, indent='  '))
         notes = s.get('notes') or []
         if notes:
             out.append('')
@@ -542,7 +570,7 @@ def render_summary(status: dict, *, width: int = VIEW_WIDTH, color: bool = False
                 out.extend(_wrap('- ' + n, width, indent='  '))
             if len(notes) > 6:
                 out.append(f'  and {len(notes) - 6} more, in the log.')
-        else:
+        if not notes and not warnings:
             out.append('Nothing needs you.')
     else:
         text = (status.get('attention') or {}).get('text') or 'The build did not finish.'
@@ -565,7 +593,7 @@ def render_line(status: dict) -> str:
     and when done. The same words as the view."""
     cur = next((g for g in status.get('groups') or [] if g.get('state') == 'running'), None)
     percent, finish = status.get('percent'), status.get('finish')
-    head = cur['name'] if cur else 'Getting ready'
+    head = cur['name'] if cur else ('Done' if status.get('state') == 'finished' else 'Stopped')
     if cur and cur.get('expected'):
         head += f': {fmt_count(cur["done"])} of {fmt_count(cur["expected"])}'
     elif cur and cur.get('done'):
@@ -656,10 +684,14 @@ class Drawer:
         self.shown = len(lines)
         self._write(''.join(out))
 
-    def clear(self) -> None:
+    def clear(self, title: str | None = None) -> None:
+        """Wipe the view; `title` (when given) replaces the window title, so
+        it no longer shows the last percent."""
         if self.shown:
             self._write(f'\x1b[{self.shown}A\x1b[J')
             self.shown = 0
+        if title is not None:
+            self._write(f'\x1b]0;{title}\x07')
 
     def _write(self, text: str) -> None:
         try:
@@ -826,7 +858,7 @@ class StatusReporter:
         self.flush(force=True)
 
     def finish(self, state: str = 'finished', *, pages: int | None = None,
-               notes: list[str] | None = None) -> None:
+               notes: list[str] | None = None, warnings: list[str] | None = None) -> None:
         """The build ended: 'finished', 'stopped' (Ctrl+C) or 'failed'. Writes
         the last status and, on a terminal, replaces the view with the summary."""
         self._stop.set()
@@ -846,7 +878,8 @@ class StatusReporter:
                     'seconds': now - self.started, 'pages': pages,
                     'slowest': ({'group': slow['name'], 'seconds': slow['seconds']}
                                 if slow else None),
-                    'notes': list(notes or []), 'log': LOG_FILE.as_posix(),
+                    'notes': list(notes or []), 'warnings': list(warnings or []),
+                    'log': LOG_FILE.as_posix(),
                     'open': self._open_path(),
                 }
             else:
@@ -861,7 +894,7 @@ class StatusReporter:
                 kind, command=self.command, group=cur)}
         self._write(status)
         if self._drawer is not None:
-            self._drawer.clear()
+            self._drawer.clear('fha site: ' + ('done' if state == 'finished' else 'stopped'))
             lines = render_summary(status, width=terminal_width(), color=self._color,
                                    unicode=self._unicode)
             self._print('\n'.join(lines))
@@ -890,24 +923,26 @@ class StatusReporter:
         (every second) or print the minute's line, when it is time."""
         if not self._began:
             return
-        now = self.clock()
-        status = self.snapshot(now)
-        if force or now - self._last_write >= WRITE_EVERY:
-            self._last_write = now
-            self._write(status)
-        if self.state != 'running':
-            return
-        if self._drawer is not None:
-            pct = status.get('percent')
-            self._drawer.draw(
-                render_view(status, now=now, width=terminal_width(), color=self._color,
-                            unicode=self._unicode),
-                f'{status["title"]} {pct}%' if pct is not None else f'{status["title"]}, building')
-        elif self.view == 'lines' and now - self._last_line >= LINE_EVERY:
-            self._write_line(render_line(status))
+        with self._lock:   # one writer and one drawer at a time (the ticker and the build both call this)
+            now = self.clock()
+            status = self.snapshot(now)
+            if force or now - self._last_write >= WRITE_EVERY:
+                self._last_write = now
+                self._write(status)
+            if self.state != 'running':
+                return
+            if self._drawer is not None:
+                pct = status.get('percent')
+                self._drawer.draw(
+                    render_view(status, now=now, width=terminal_width(), color=self._color,
+                                unicode=self._unicode),
+                    f'{status["title"]} {pct}%' if pct is not None else f'{status["title"]}, building')
+            elif self.view == 'lines' and now - self._last_line >= LINE_EVERY:
+                self._write_line(render_line(status))
 
     def _write(self, status: dict) -> None:
-        write_json_atomically(self.root / STATUS_FILE, status)
+        with self._lock:
+            write_json_atomically(self.root / STATUS_FILE, status)
 
     def _write_line(self, text: str) -> None:
         self._last_line = self.clock()
@@ -980,8 +1015,8 @@ class StatusReporter:
             if name == 'Pictures' and not seen and not any(
                     self._stages[k]['expected'] for k in keys):
                 continue    # nothing to make in this build
-            if name not in _ALWAYS and expected == 0 and done == 0:
-                continue    # nothing to do in this build
+            if name not in _ALWAYS and expected == 0 and done == 0 and gi != cur_idx:
+                continue    # nothing to do in this build (the group being built always shows)
             secs = sum(self._stages[k]['seconds'] + (
                 now - self._stages[k]['began'] if self._stages[k]['began'] is not None else 0)
                 for k in keys)
@@ -1113,15 +1148,16 @@ def status_lines(status: dict, *, now: float, width: int = VIEW_WIDTH,
 
 
 _NONE_YET = 'No site build has run in this archive yet. Run `fha site` to make one.'
+_UNREADABLE = "Can't read the site build's status file right now. Try again in a moment."
 
 
 def cmd_status(archive_root: Path, out=None) -> int:
     """Print the current state of the site build once. Reads only the status
     file; it never starts or stops a build."""
     out = out or sys.stdout
-    status = read_status(archive_root)
+    status, problem = read_status_checked(archive_root)
     if status is None:
-        print(_NONE_YET, file=out)
+        print(_NONE_YET if problem == 'missing' else _UNREADABLE, file=out)
         return 0
     for line in status_lines(status, now=time.time(), unicode=can_draw_blocks(out)):
         print(line, file=out)
@@ -1138,14 +1174,22 @@ def cmd_watch(archive_root: Path, out=None) -> int:
         return cmd_status(archive_root, out)
     drawer = Drawer(out)
     uni, color, width = can_draw_blocks(out), wants_color(), terminal_width()
+    misses = 0
     try:
         while True:
-            status = read_status(archive_root)
+            status, problem = read_status_checked(archive_root)
             if status is None:
-                break
+                misses += 1       # a read can catch the file mid-replace: try again
+                if problem == 'missing' or misses > 5:
+                    drawer.clear('fha site')
+                    print(_NONE_YET if problem == 'missing' else _UNREADABLE, file=out)
+                    break
+                time.sleep(0.5)
+                continue
+            misses = 0
             eff = effective_status(status)
             if eff.get('state') != 'running':
-                drawer.clear()
+                drawer.clear('fha site: done' if eff.get('state') == 'finished' else 'fha site: stopped')
                 for line in render_summary(eff, width=width, color=color, unicode=uni):
                     print(line, file=out)
                 break
@@ -1154,6 +1198,6 @@ def cmd_watch(archive_root: Path, out=None) -> int:
                         f'{eff["title"]} {pct}%' if pct is not None else eff['title'])
             time.sleep(1.0)
     except KeyboardInterrupt:
-        drawer.clear()
+        drawer.clear('fha site')
         print('Stopped watching. The build carries on.', file=out)
     return 0

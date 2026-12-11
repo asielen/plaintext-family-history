@@ -31780,23 +31780,29 @@ def _cmd_site(args: argparse.Namespace) -> int:
     return _cmd_site_build(args)
 
 
-def _plain_note(text: str) -> str:
-    """A build message as one plain sentence for the end summary."""
-    first = ' '.join(str(text).split('\n')[0].split())
+def _plain_note(text: str, *, full: bool = False) -> str:
+    """A build message as one plain sentence for the end summary. A warning
+    is kept whole (it can carry what to do before sharing); a note is cut
+    short, with the rest in the log."""
+    first = ' '.join(str(text).split() if full else str(text).split('\n')[0].split())
     for prefix in ('WARNING:', 'NOTE:', 'ERROR:'):
         if first.startswith(prefix):
             first = first[len(prefix):].strip()
-    return first if len(first) <= 240 else first[:237].rstrip() + '...'
+    if full or len(first) <= 240:
+        return first
+    return first[:237].rstrip() + '...'
 
 
 def _write_build_log(archive_root: Path, command: str, messages: list[str],
-                     notes: list[str], captured: str = '') -> None:
+                     notes: list[str], captured: str = '', error: str = '') -> None:
     """Everything raw about the build (warnings, Pillow messages, the notes
     in full) into `.cache/site-builds/last-build.log`, so the status view
     can say it plainly and point here. A log that cannot be written costs
     the owner nothing."""
     path = archive_root / site_status.LOG_FILE
-    parts = [f'{command}, finished {datetime.datetime.now():%Y-%m-%d %H:%M}']
+    parts = [f'{command}, {"stopped" if error else "finished"} {datetime.datetime.now():%Y-%m-%d %H:%M}']
+    if error:
+        parts.append('Why it stopped:\n' + error.strip())
     if messages:
         parts.append('Warnings:\n' + '\n'.join(messages))
     if notes:
@@ -31854,19 +31860,29 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         if reporter is not None:
             reporter.finish('stopped')
+            _write_build_log(archive_root, command, [], [],
+                             captured.getvalue() if captured is not None else '',
+                             error='Stopped with Ctrl+C.')
         raise
     except BaseException:
         if reporter is not None:
             reporter.finish('failed')
+            import traceback
+            _write_build_log(archive_root, command, [], [],
+                             captured.getvalue() if captured is not None else '',
+                             error=traceback.format_exc())
         raise
     finally:
         if captured is not None:
             sys.stderr = stream
     ok = result['status'] == 'ok'
-    notes = [_plain_note(m) for m in list(result['messages']) + list(result.get('notes') or [])]
+    messages = list(result['messages'])
+    loud = [m for m in messages if str(m).startswith(('WARNING', 'ERROR'))]
+    notes = ([_plain_note(m) for m in messages if m not in loud]
+             + [_plain_note(m) for m in result.get('notes') or []])
     if reporter is not None:
         reporter.finish('finished' if ok else 'failed', pages=result['pages'] if ok else None,
-                        notes=notes)
+                        notes=notes, warnings=[_plain_note(m, full=True) for m in loud])
         if ok or result['status'] == 'reset-failed':
             _write_build_log(archive_root, command, list(result['messages']),
                              list(result.get('notes') or []),

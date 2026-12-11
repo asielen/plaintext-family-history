@@ -19,6 +19,7 @@ import json
 import re
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -358,10 +359,47 @@ class Reporter(unittest.TestCase):
         rep = self.reporter()
         rep.expect('sources', 0)
         rep.stage_started('sources')
+        # While it is the group being built it always shows.
+        self.assertIn('Source pages', [g['name'] for g in rep.snapshot()['groups']])
+        rep.stage_started('persons')
         names = [g['name'] for g in rep.snapshot()['groups']]
         self.assertNotIn('Source pages', names)
         self.assertIn('Getting ready', names)
         self.assertIn('Lists, charts, search', names)
+
+    def test_the_running_group_is_never_hidden_or_called_getting_ready(self):
+        # A quick build whose history had no photo pages, now on photos.
+        self.write_history()
+        rep = self.reporter()
+        rep.stage_started('galleries')
+        groups = rep.snapshot()['groups']
+        running = [g['name'] for g in groups if g['state'] == 'running']
+        self.assertEqual(running, ['Photo pages'])
+        self.assertTrue(ss.render_line(rep.snapshot()).startswith('Photo pages'))
+
+    def test_two_writers_never_leave_an_unreadable_status(self):
+        rep = self.reporter(ticker=False)
+        rep.stage_started('persons')
+        stop, bad = threading.Event(), []
+
+        def write():
+            while not stop.is_set():
+                rep.flush(force=True)
+
+        def read():
+            for _ in range(400):
+                data, problem = ss.read_status_checked(self.root)
+                if problem == 'unreadable':
+                    bad.append(problem)
+
+        writers = [threading.Thread(target=write) for _ in range(2)]
+        for t in writers:
+            t.start()
+        read()
+        stop.set()
+        for t in writers:
+            t.join()
+        self.assertEqual(bad, [])
 
     def test_pictures_group_appears_once_it_is_told_of_work(self):
         rep = self.reporter()
@@ -369,6 +407,46 @@ class Reporter(unittest.TestCase):
         rep.stage_started('ready')
         names = [g['name'] for g in rep.snapshot()['groups']]
         self.assertEqual(names[:2], ['Getting ready', 'Pictures'])
+
+
+class Stale(unittest.TestCase):
+    def test_a_status_not_rewritten_for_two_minutes_has_stopped_whoever_has_its_pid(self):
+        st = status(updated=NOW)
+        self.assertEqual(ss.effective_status(st, alive=True, now=NOW + 60)['state'], 'running')
+        gone = ss.effective_status(st, alive=True, now=NOW + 200)
+        self.assertEqual(gone['state'], 'stopped')
+        self.assertIn('Run `fha site` to build again', gone['attention']['text'])
+
+    def test_an_unreadable_status_is_not_called_no_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ss.STATUS_FILE).parent.mkdir(parents=True)
+            (root / ss.STATUS_FILE).write_text('{"version": 1, "sta', encoding='utf-8')
+            out = io.StringIO()
+            ss.cmd_status(root, out)
+            self.assertIn("Can't read", out.getvalue())
+            self.assertNotIn('No site build', out.getvalue())
+
+
+class TheEnd(unittest.TestCase):
+    def test_the_window_title_is_reset_when_the_view_goes(self):
+        out = io.StringIO()
+        d = ss.Drawer(out)
+        d.draw(['a', 'b'], 'Family site 58%')
+        d.clear('fha site: done')
+        self.assertTrue(out.getvalue().endswith('\x1b]0;fha site: done\x07'))
+
+    def test_every_warning_is_shown_whole_in_the_summary(self):
+        long = 'Look through the pictures on page ' + 'x ' * 150 + 'before you share.'
+        warnings = [long] + [f'Warning number {i}.' for i in range(8)]
+        st = status(state='finished', summary={
+            'seconds': 5, 'pages': 1, 'slowest': None, 'notes': ['A note.'],
+            'warnings': warnings, 'log': ss.LOG_FILE.as_posix(), 'open': ''})
+        text = ' '.join('\n'.join(ss.render_summary(st)).split())
+        self.assertIn('9 warnings to look at before you share:', text)
+        self.assertIn('before you share.', text)
+        self.assertIn('Warning number 7.', text)
+        self.assertNotIn('...', text)
 
 
 class NotATerminal(unittest.TestCase):
@@ -446,7 +524,7 @@ class StatusCommand(unittest.TestCase):
         self.assertIn('Open: generated/site/index.html', text)
 
     def test_running_with_its_process_alive(self):
-        self.put(status(last_progress=time.time()))
+        self.put(status(last_progress=time.time(), updated=time.time()))
         with mock.patch.object(ss, 'pid_alive', return_value=True):
             code, text = self.run_status()
         self.assertEqual(code, 0)
@@ -467,14 +545,14 @@ class StatusCommand(unittest.TestCase):
         lock.parent.mkdir(parents=True, exist_ok=True)
         lock.write_text(json.dumps({'command': 'fha site', 'pid': 1, 'started': '2026-12-10T19:27:00'}),
                         encoding='utf-8')
-        self.put(status())
+        self.put(status(updated=time.time()))
         with mock.patch.object(ss, 'pid_alive', return_value=True):
             code, text = self.run_status()
         self.assertEqual(code, 0)
         self.assertIn('Family site', text)
 
     def test_watch_off_a_terminal_prints_once(self):
-        self.put(status())
+        self.put(status(updated=time.time()))
         out = io.StringIO()
         with mock.patch.object(ss, 'pid_alive', return_value=True):
             self.assertEqual(ss.cmd_watch(self.root, out), 0)    # StringIO is not a terminal
@@ -509,6 +587,22 @@ class CommandLine(unittest.TestCase):
                          ['Getting ready', 'Source pages', 'Person pages'])
         self.assertEqual(ss.read_status(root)['state'], 'finished')
         self.assertTrue((root / ss.LOG_FILE).exists())
+
+    def test_a_crash_leaves_the_log_and_a_failed_status(self):
+        root = example._archive()
+        args = argparse.Namespace(root=str(root), out=str(root.parent / 'cli-crash'), linked=False,
+                                  dry_run=False, changed=False, status=False, watch=False, quiet=True)
+
+        def boom(*a, status=None, **k):
+            status.stage_started('persons')
+            raise RuntimeError('disk exploded')
+        with mock.patch.object(site, 'run_site', boom), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(RuntimeError):
+            site._cmd_site(args)
+        log = (root / ss.LOG_FILE).read_text(encoding='utf-8')
+        self.assertIn('disk exploded', log)
+        self.assertIn('Traceback', log)
+        self.assertEqual(ss.read_status(root)['state'], 'failed')
 
     def test_quiet_prints_what_a_build_always_printed(self):
         root, code, std, err = self.build('cli-quiet', quiet=True)
