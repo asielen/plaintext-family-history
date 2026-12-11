@@ -12668,7 +12668,7 @@ def site_setting_suggest(raw: str) -> list[str]:
 
 def site_setting_unknown_keys(site_cfg) -> list[tuple[str, list[str]]]:
     """Names under `site:` (and under `hero:`) the build never reads, each with
-    the names it may have meant. Used by `fha lint` (W203)."""
+    the names it may have meant. Used by `fha lint` (W206)."""
     found: list[tuple[str, list[str]]] = []
     if not isinstance(site_cfg, dict):
         return found

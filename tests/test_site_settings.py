@@ -244,6 +244,43 @@ class RefusalTests(_Base):
         self.assertIn('fha site unset hero.focus', self.refused('unset', 'a', 'b'))
 
 
+class HiddenKeyTests(_Base):
+    def refused_unchanged(self, original: str, *words: str) -> None:
+        self.write(original)
+        code, _out, err = run(self.root, *words)
+        self.assertEqual(code, 2, err)
+        self.assertEqual(self.text(), original)
+
+    def test_a_key_the_line_editor_cannot_see_is_refused_not_written_twice(self) -> None:
+        self.refused_unchanged('site:\n  "archive_name": A\n', 'set', 'archive_name', 'B')
+        self.refused_unchanged('site:\n  archive_name : A\n', 'set', 'archive_name', 'B')
+
+    def test_search_with_a_space_before_the_colon_is_refused_too(self) -> None:
+        self.refused_unchanged('site:\n  search : false\n', 'set', 'search', 'true')
+
+    def test_unsetting_the_photo_of_a_bare_banner_removes_the_banner_line(self) -> None:
+        self.write('site:\n  hero: s-ea61339378\n  search: false\n')
+        code, _out, err = run(self.root, 'unset', 'hero.image')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.text(), 'site:\n  search: false\n')
+
+
+class LockTests(unittest.TestCase):
+    def test_every_heavy_command_decorates_a_command_function(self) -> None:
+        import ast
+        tree = ast.parse((ROOT / 'tools' / 'site.py').read_text(encoding='utf-8'))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef):
+                for dec in node.decorator_list:
+                    if isinstance(dec, ast.Call) and getattr(dec.func, 'id', '') == 'heavy_command':
+                        self.assertTrue(node.name.startswith('_cmd_'),
+                                        f'heavy_command wraps {node.name}, not a command')
+
+    def test_the_picture_command_keeps_its_one_run_at_a_time_lock(self) -> None:
+        self.assertTrue(hasattr(site._cmd_site_pictures, '__wrapped__'))
+        self.assertFalse(hasattr(site._hero_finder, '__wrapped__'))
+
+
 class WarningTests(_Base):
     @classmethod
     def setUpClass(cls) -> None:
@@ -346,27 +383,39 @@ class SameListAsTheBuildTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.source = (ROOT / 'tools' / 'site.py').read_text(encoding='utf-8')
+        # Every tool that reads the site block, not only the build.
+        cls.sources = [p.read_text(encoding='utf-8') for p in sorted((ROOT / 'tools').glob('*.py'))
+                       if p.name != 'site_settings.py']
 
     def read_by_build(self) -> set[str]:
-        s = self.source
-        names = set(re.findall(r"site_cfg\.get\('(\w+)'\)", s))
-        names |= set(re.findall(r"_site_switch\(\s*site_cfg,\s*'(\w+)'", s))
-        names |= set(re.findall(r"whole\('(\w+)'", s))
-        names |= {f'hero.{k}' for k in re.findall(r"hero_cfg\.get\('(\w+)'\)", s)}
+        names: set[str] = set()
+        for s in self.sources:
+            names |= set(re.findall(r"site_cfg\.get\('(\w+)'\)", s))
+            names |= set(re.findall(r"site_cfg\[\s*'(\w+)'\s*\]", s))
+            names |= set(re.findall(r"_site_switch\(\s*site_cfg,\s*'(\w+)'", s))
+            names |= set(re.findall(r"whole\('(\w+)'", s))
+            names |= {f'hero.{k}' for k in re.findall(r"hero_cfg\.get\('(\w+)'\)", s)}
         return names
 
     def test_every_setting_the_build_reads_is_on_the_list(self) -> None:
         known = {x.name for x in SITE_SETTINGS}
         missing = self.read_by_build() - known
-        self.assertFalse(missing, f'site.py reads these `site:` settings that fha site set does not '
+        self.assertFalse(missing, f'a tool reads these `site:` settings that fha site set does not '
                                   f'know (add them to _lib.SITE_SETTINGS): {sorted(missing)}')
 
-    def test_every_setting_on_the_list_is_read_by_the_build(self) -> None:
-        read = self.read_by_build() | {'hero', 'timeline_record_pictures'}
+    def test_every_setting_on_the_list_is_read_by_a_tool(self) -> None:
+        read = self.read_by_build()
+        # Read through a table or a mapping rather than a literal `.get('x')`.
+        indirect = {'hero', 'hero.image', 'hero.title', 'hero.tagline', 'hero.focus',
+                    'hero.portrait_size'}
         for setting in SITE_SETTINGS:
             with self.subTest(setting=setting.name):
-                self.assertTrue(setting.name in read or f"'{setting.name}'" in self.source,
-                                f'{setting.name} is on the list but site.py never reads it')
+                if setting.name in indirect:
+                    key = setting.name.split('.')[-1]
+                    self.assertTrue(any(f"get('{key}')" in s for s in self.sources), setting.name)
+                else:
+                    self.assertIn(setting.name, read,
+                                  f'{setting.name} is on the list but no tool reads it')
 
     def test_the_limits_match_the_build(self) -> None:
         by = {x.name: x for x in SITE_SETTINGS}

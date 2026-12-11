@@ -7,7 +7,7 @@ written, keeps every comment and blank line in `fha.yaml`, and says in words
 what it changed and how to put it back.
 
 This module holds the one list of the settings the site build reads
-(`SETTINGS`), used here to check what is typed and by `fha lint` (W203) to flag
+(`SETTINGS`), used here to check what is typed and by `fha lint` (W206) to flag
 a misspelt name in the file. `tests/test_site_settings.py` fails when
 `tools/site.py` reads a `site:` setting this list lacks, so the two cannot drift.
 
@@ -344,7 +344,7 @@ def edit_lines(text: str, parts: tuple[str, ...], new_value, remove: bool = Fals
                     f'edit. Write its parts on lines of their own, then run it again.')
             # A bare photo name (`hero: photo.jpg`): keep it, as the banner's image.
             if remove and part == 'image':
-                lines[k:hero_end] = [f'{" " * ci}{top}:{trailing}']
+                del lines[k:hero_end]
                 return _finish(lines, nl)
             lines[k:hero_end] = [f'{" " * ci}{top}:{trailing}', f'{" " * (ci + 2)}image: {value}']
             hero_end = k + 2
@@ -425,6 +425,25 @@ def _sameish(a, b) -> bool:
     return norm(a) == norm(b)
 
 
+class _NoDuplicateKeys(yaml.SafeLoader):
+    """Reads YAML but refuses a key written twice in one mapping (YAML would
+    quietly keep the last), which is what a key the line editor could not see
+    (`"archive_name": A`, `search : false`) would become after an insert."""
+
+
+def _no_duplicates(loader, node, deep=False):
+    seen = set()
+    for key_node, _value in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in seen:
+            raise yaml.YAMLError(f'{key} is written twice')
+        seen.add(key)
+    return yaml.SafeLoader.construct_mapping(loader, node, deep=deep)
+
+
+_NoDuplicateKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_duplicates)
+
+
 def _quoted_command(verb: str, name: str, value=None) -> str:
     cmd = f'fha site {verb} {name}'
     if value is not None:
@@ -474,7 +493,7 @@ def change(archive_root: Path, name: str, raw_value: str | None, *, remove: bool
         new_text = edit_lines(text, parts, value)
     expected = _expected(data, parts, value, remove)
     try:
-        parsed = yaml.safe_load(new_text) or {}
+        parsed = yaml.load(new_text, Loader=_NoDuplicateKeys) or {}
     except yaml.YAMLError:
         parsed = None
     if parsed is None or not _sameish(parsed, expected):

@@ -33105,13 +33105,13 @@ def run_pictures(archive_root: Path, *, progress=None) -> dict:
         conn.close()
 
 
-@heavy_command('fha site pictures')
 def _hero_finder(archive_root: Path):
     """How `fha site set hero.image` checks a photo file name: the way the build looks."""
     fha_config = load_fha_yaml(archive_root)
     return lambda ref: _find_hero_picture(archive_root, fha_config, ref)
 
 
+@heavy_command('fha site pictures')
 def _cmd_site_pictures(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
