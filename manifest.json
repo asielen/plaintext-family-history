@@ -1257,7 +1257,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "698ef1549275866c6b9ec2b031c7c1d239b4197e7088bb1d7b48bc314827359b",
+      "sha256": "397ff7f62b298c9dc454d468f5de7f581a5a2fec237733e8c634e30aa350420e",
       "spec_version": "2.76",
       "src": "tools/README.md"
     },
@@ -1838,7 +1838,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "7ce1f133026e7a408c8b740132397efacf10a37df9d694d952d05cca6010fe07",
+      "sha256": "7d8811576f2d877045a40c4a9edbd1edea21fd8ec937b6f016c7a1860372b107",
       "spec_version": "2.76",
       "src": "tools/site.py"
     },
@@ -1848,6 +1848,13 @@
       "sha256": "dc70662405884d65664f47078a2a648578dac7960e67fe208c1058f8d54eb23f",
       "spec_version": "2.76",
       "src": "tools/site_changes.py"
+    },
+    {
+      "path": ".fha/tools/site_pictures.py",
+      "category": "operating",
+      "sha256": "afe8ecfc24666f07f631d7de6cf27999ea83ab98c767caa38ba263a0f0be01cc",
+      "spec_version": "2.76",
+      "src": "tools/site_pictures.py"
     },
     {
       "path": ".fha/tools/site_status.py",
@@ -2556,7 +2563,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "51d1d62f1e0b7b4757859692aee19897a654649aa5074d7d4aa1d7145f7e5a83",
+      "sha256": "5e1dabb22995d38f81cc317b763e5c4685b607b4347dcc082e9b37ada5ef2341",
       "spec_version": "2.76"
     },
     {
@@ -2623,7 +2630,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "d1cc3f66e1291f4400a7810202a7c13e15e627497d0d6e1112dadab352e95c06",
+      "sha256": "c56205e4697bd1a6e8949c2f8abe4d12b3fa76aaac17987cd90346a0d63cd482",
       "spec_version": "2.76",
       "src": "TOOLING.md"
     },
