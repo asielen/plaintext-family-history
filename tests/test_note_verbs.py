@@ -24,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
+import confirm
 import person
 import site_home
 import story
@@ -871,6 +872,137 @@ class PersonQuestionsTests(_PersonBase):
         self.assertIn('## Open Questions\n- Via fha?\n', self.text())
 
 
+# ── confirm discovery --list / --edit / --remove ─────────────────────────────
+
+LOG = (
+    '# Discoveries Log\n'
+    '- 2026-07-03: Proved the parents of Thomas Hartley. [[p-aaaaaaaaaa]]\n'
+    '- 2026-08-10: Found the 1850 census page for the Coles.\n'
+    '  An indented note under it.\n'
+    '- 2026-09-01: The marriage record names the witnesses. [[p-aaaaaaaaaa]] [S-2b3c4d5e6f]\n')
+
+
+class DiscoveryEditTests(_Base):
+    def setUp(self) -> None:
+        super().setUp()
+        self.log = self.root / 'notes' / 'discoveries.md'
+        self.log.write_bytes(LOG.encode('utf-8'))
+        (self.root / 'people' / f'hartley__thomas_{THOMAS}.md').write_bytes(
+            _person(THOMAS, 'Thomas Hartley').encode('utf-8'))
+
+    def text(self) -> str:
+        return self.log.read_bytes().decode('utf-8')
+
+    def said(self, result) -> str:
+        return '\n'.join(m.text for m in result.messages)
+
+    def test_list_numbers_the_entries(self) -> None:
+        result = confirm.run_list_discoveries(self.root)
+        lines = [m.text for m in result.messages]
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(lines[0].startswith('1. 2026-07-03: Proved'))
+        self.assertTrue(lines[2].startswith('3. 2026-09-01'))
+
+    def test_edit_changes_the_words_and_keeps_the_date_the_links_and_every_other_line(self) -> None:
+        result = confirm.run_edit_discovery(self.root, number=1, text='Proved both parents.')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertEqual(self.text(), LOG.replace(
+            'Proved the parents of Thomas Hartley. [[p-aaaaaaaaaa]]',
+            'Proved both parents. [[p-aaaaaaaaaa]]'))
+        undo = [m.text for m in result.messages if 'To undo:' in m.text][0]
+        self.assertIn('confirm discovery --edit 1 ' + shell_quote('Proved the parents of Thomas Hartley.'), undo)
+
+    def test_edit_then_the_undo_words_put_it_back(self) -> None:
+        confirm.run_edit_discovery(self.root, number=3, text='Changed.')
+        confirm.run_edit_discovery(self.root, number=3,
+                                   text='The marriage record names the witnesses.')
+        self.assertEqual(self.text(), LOG)
+
+    def test_edit_can_replace_the_links(self) -> None:
+        result = confirm.run_edit_discovery(self.root, number=2, text='Found it.',
+                                            refs=[THOMAS])
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertIn('- 2026-08-10: Found it. [p-aaaaaaaaaa]', self.text())
+        self.assertIn('  An indented note under it.', self.text())
+
+    def test_a_ref_that_names_nothing_is_refused(self) -> None:
+        before = self.log.read_bytes()
+        result = confirm.run_edit_discovery(self.root, number=2, text='x', refs=['p-zzzzzzzzzz'])
+        self.assertNotEqual(result.exit_code, EXIT_CLEAN)
+        self.assertEqual(self.log.read_bytes(), before)
+
+    def test_remove_takes_the_entry_and_its_indented_lines_and_nothing_else(self) -> None:
+        result = confirm.run_edit_discovery(self.root, number=2, remove=True)
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertEqual(self.text(), LOG.replace(
+            '- 2026-08-10: Found the 1850 census page for the Coles.\n'
+            '  An indented note under it.\n', ''))
+        self.assertIn('moved up by one', self.said(result))
+        self.assertIn('--date 2026-08-10', self.said(result))
+
+    def test_remove_undo_command_restores_the_entry_at_the_end(self) -> None:
+        confirm.run_edit_discovery(self.root, number=1, remove=True)
+        result = confirm.run_add_discovery(
+            self.root, text='Proved the parents of Thomas Hartley.', refs=[THOMAS],
+            date='2026-07-03')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertTrue(self.text().rstrip('\n').endswith('- 2026-07-03: Proved the parents of Thomas Hartley. [p-aaaaaaaaaa]'))
+
+    def test_dry_run_writes_nothing(self) -> None:
+        before = self.log.read_bytes()
+        for kwargs in ({'text': 'New.'}, {'remove': True}):
+            result = confirm.run_edit_discovery(self.root, number=1, dry_run=True, **kwargs)
+            self.assertEqual(result.data['status'], 'dry-run')
+            self.assertEqual(self.log.read_bytes(), before)
+
+    def test_a_number_that_is_not_there_is_a_warning(self) -> None:
+        before = self.log.read_bytes()
+        for n in (0, 4, -1):
+            result = confirm.run_edit_discovery(self.root, number=n, remove=True)
+            self.assertEqual(result.exit_code, EXIT_WARNINGS, n)
+        self.assertEqual(self.log.read_bytes(), before)
+
+    def test_edit_needs_exactly_one_of_words_or_remove(self) -> None:
+        before = self.log.read_bytes()
+        self.assertEqual(confirm.run_edit_discovery(self.root, number=1).exit_code, EXIT_FAILURE)
+        self.assertEqual(confirm.run_edit_discovery(self.root, number=1, text='x',
+                                                    remove=True).exit_code, EXIT_FAILURE)
+        self.assertEqual(confirm.run_edit_discovery(self.root, number=1, text='  ').exit_code,
+                         EXIT_FAILURE)
+        self.assertEqual(self.log.read_bytes(), before)
+
+    def test_a_crlf_log_keeps_its_endings(self) -> None:
+        self.log.write_bytes(LOG.replace('\n', '\r\n').encode('utf-8'))
+        confirm.run_edit_discovery(self.root, number=2, text='Reworded.')
+        confirm.run_edit_discovery(self.root, number=1, remove=True)
+        raw = self.log.read_bytes()
+        self.assertEqual(raw.count(b'\n'), raw.count(b'\r\n'))
+        self.assertIn(b'Reworded.', raw)
+
+    def test_a_missing_log_is_a_warning(self) -> None:
+        self.log.unlink()
+        self.assertEqual(confirm.run_edit_discovery(self.root, number=1, remove=True).exit_code,
+                         EXIT_WARNINGS)
+
+    def test_the_command_line(self) -> None:
+        import fha
+        root = ['--root', str(self.root)]
+        code, out, _ = _run(fha.main, ['confirm', 'discovery', '--list', *root])
+        self.assertEqual(code, EXIT_CLEAN)
+        self.assertIn('2. 2026-08-10', out)
+        code, out, _ = _run(fha.main, ['confirm', 'discovery', '--edit', '2', 'Better words.', *root])
+        self.assertEqual(code, EXIT_CLEAN, out)
+        self.assertIn('Better words.', self.text())
+        code, out, err = _run(fha.main, ['confirm', 'discovery', '--remove', '2', *root])
+        self.assertEqual(code, EXIT_CLEAN, out + err)
+        self.assertNotIn('Better words.', self.text())
+        code, _, err = _run(fha.main, ['confirm', 'discovery', '--edit', '1', '--remove', '2', *root])
+        self.assertEqual(code, EXIT_FAILURE)
+        code, out, _ = _run(fha.main, ['confirm', 'discovery', 'A plain new one.', *root])
+        self.assertEqual(code, EXIT_CLEAN, out)
+        self.assertTrue(self.text().rstrip('\n').endswith('A plain new one.'))
+
+
 # ── the skills use the verbs ─────────────────────────────────────────────────
 
 SKILLS = ROOT / '.claude' / 'skills'
@@ -905,6 +1037,17 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
         self.assertIn('--section questions --first', text)
         self.assertNotIn('writes these lines into the file directly', text)
         self.assertNotIn('Create the `## Open Questions` heading when the profile has none', text)
+
+    def test_today_edits_and_removes_discoveries_with_the_verb(self) -> None:
+        text = _skill('today')
+        self.assertIn('fha confirm discovery --edit N', text)
+        self.assertIn('--remove N', text)
+
+    def test_no_skill_tells_the_agent_to_hand_edit_the_discoveries_log(self) -> None:
+        for path in SKILLS.glob('*/SKILL.md'):
+            for line in path.read_text(encoding='utf-8').splitlines():
+                if 'discoveries.md' in line and 'ever' not in line:
+                    self.assertNotRegex(line, r'(?i)(edit|fix|remove|delete)[^.]{0,40}by hand', path.name)
 
     def test_no_skill_tells_the_agent_to_edit_home_md_by_hand(self) -> None:
         import re

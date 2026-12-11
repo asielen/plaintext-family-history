@@ -205,7 +205,8 @@ fha claim new --source s-id --type … --value …    mint a brand-new claim ont
                             --negated mints a SPEC §8.6 confirmed absence, "researched, did
                             not happen", writing negated: true + evidence: negative)
 fha confirm <verb> …         act on a detection candidate, report prompt, or confirmed
-                            decision (xref/cooccur/dismiss/undismiss/place/discovery/search/draft/merge/event)
+                            decision (xref/cooccur/dismiss/undismiss/place/discovery/search/draft/merge/event);
+                            `confirm discovery --list|--edit N "…"|--remove N` fixes a logged win
 fha event new --title … --kind … --subjects P-IDS|none   start an event record (a wedding,
                             a funeral, a reunion) from claims, sources and people; add|remove
                             change its members, edit|note|edit-note write its story. Whose

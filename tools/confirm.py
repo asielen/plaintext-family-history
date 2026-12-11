@@ -12,6 +12,7 @@ and confirmed decisions (AGENTS.md, TOOLING §14a / §14a2 / §14a3 / §15a).
                                           [--date D] [--place L] [--dry-run]
   fha confirm event     <C-id|YYYY-MM-DD> --dismiss|--undismiss [--dry-run]
   fha confirm discovery "<text>" [--refs S-…,P-…] [--dry-run]
+  fha confirm discovery --list | --edit N "<new words>" [--refs S-…] | --remove N [--dry-run]
   fha confirm draft     <P-id|S-id|E-id> [--dry-run]
   fha confirm merge     <p-merged> --into <p-survivor> --reason "<why>" [--dry-run]
 
@@ -257,6 +258,8 @@ from _lib import (
     rename_link_writer,
     rename_links_message,
     scan_ids_in_tree,
+    fha_launcher,
+    shell_quote,
     scan_person_record_ids,
     yaml_inline,
     safe_load_yaml,
@@ -1817,28 +1820,18 @@ def _event_dismissal(archive_root: Path, key: str, result: Result, *, undo: bool
     return result
 
 
-def run_add_discovery(
-    archive_root: Path, *, text: str, refs: list[str] | None = None, dry_run: bool = False,
-) -> Result:
-    """Append a dated entry (with `[S-]`/`[P-]` refs) to `notes/discoveries.md`.
-
-    `data` is {'status', 'entry'}. The entry is `- YYYY-MM-DD: <text> [refs]`,
-    appended to the durable log `fha report` §0 leads with. Refs are validated as
-    archive IDs and rendered as `[S-…]`/`[P-…]` tokens.
-    """
-    result = Result(data={'status': None, 'entry': None})
-
-    text = (text or '').strip()
-    if not text:
-        return _fail(result, 'failed', 'Pass the discovery text (what was found).')
-
+def _discovery_ref_tokens(
+    archive_root: Path, refs: list[str] | None, result: Result,
+) -> tuple[list[str], Result | None]:
+    """Check `refs` as archive IDs that name something, and return the
+    `[S-…]` tokens to write after an entry, or a failed `result`."""
     ref_tokens: list[str] = []
     norm_refs: list[str] = []
     for ref in (refs or []):
         if not is_valid_id(ref):
-            return _fail(result, 'invalid-id',
-                         f'{ref!r} is not a valid archive ID. Refs are s-/p-/c-/l-/h- ids, '
-                         'e.g. s-fa1234567b or p-de957bcda1.')
+            return [], _fail(result, 'invalid-id',
+                             f'{ref!r} is not a valid archive ID. Refs are s-/p-/c-/l-/h- ids, '
+                             'e.g. s-fa1234567b or p-de957bcda1.')
         norm_refs.append(normalize_id(ref))
         ref_tokens.append(f'[{fmt_id_display(normalize_id(ref))}]')
 
@@ -1850,13 +1843,44 @@ def run_add_discovery(
     known_ids = scan_ids_in_tree(archive_root) if norm_refs else set()
     missing_refs = [fmt_id_display(r) for r in norm_refs if r.lower() not in known_ids]
     if missing_refs:
-        return _notfound(result,
-                         'These refs name nothing in the archive: '
-                         + ', '.join(missing_refs)
-                         + '. Fix the IDs and retry (nothing written).')
+        return [], _notfound(result,
+                             'These refs name nothing in the archive: '
+                             + ', '.join(missing_refs)
+                             + '. Fix the IDs and retry (nothing written).')
+    return ref_tokens, None
+
+
+def run_add_discovery(
+    archive_root: Path, *, text: str, refs: list[str] | None = None, dry_run: bool = False,
+    date: str | None = None,
+) -> Result:
+    """Append a dated entry (with `[S-]`/`[P-]` refs) to `notes/discoveries.md`.
+
+    `data` is {'status', 'entry'}. The entry is `- YYYY-MM-DD: <text> [refs]`,
+    appended to the durable log `fha report` §0 leads with. Refs are validated as
+    archive IDs and rendered as `[S-…]`/`[P-…]` tokens. `date` (`YYYY-MM-DD`)
+    stands in for today: how a removed entry goes back exactly as it was.
+    """
+    result = Result(data={'status': None, 'entry': None})
+
+    text = (text or '').strip()
+    if not text:
+        return _fail(result, 'failed', 'Pass the discovery text (what was found).')
+    if date is not None:
+        try:
+            datetime.date.fromisoformat(str(date))
+            if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(date)):
+                raise ValueError(date)
+        except ValueError:
+            return _fail(result, 'failed',
+                         f'{date!r} is not a day. Write it like 2026-07-03. Nothing was written.')
+
+    ref_tokens, failed = _discovery_ref_tokens(archive_root, refs, result)
+    if failed is not None:
+        return failed
 
     suffix = (' ' + ' '.join(ref_tokens)) if ref_tokens else ''
-    entry = f'- {_today()}: {text}{suffix}'
+    entry = f'- {date or _today()}: {text}{suffix}'
     # A link in the text is written in the archive's link form (SPEC §18).
     entry = convert_written_links('', entry, link_writer(archive_root))
     result.data['entry'] = entry
@@ -1883,6 +1907,183 @@ def run_add_discovery(
     result.data['status'] = 'ok'
     result.note_changed(path)
     result.add('info', f'Appended discovery to {path.name}: {entry}', path=path)
+    return result
+
+
+# The entry lines of the log: a bullet at the left edge, with any indented lines
+# under it. `##` sections (the site reads those too) are not numbered here.
+_DISCOVERY_BULLET_RE = re.compile(r'^- ')
+_DISCOVERY_DATE_RE = re.compile(r'^- (\d{4}-\d{2}-\d{2}): ')
+# The links an entry ends with (`[[p-…]]` or `[P-…]`), kept when only the words change.
+_DISCOVERY_TRAIL_RE = re.compile(
+    r'(?:[ \t]+(?:\[\[[^\[\]]+\]\]|\[[A-Za-z]-[0-9A-Za-z]{10}\]))+[ \t]*$')
+
+
+def _discovery_entries(lines: list[str]) -> list[tuple[int, int]]:
+    """(first line, line after the last) of each numbered entry, in file order."""
+    starts = [i for i, ln in enumerate(lines) if _DISCOVERY_BULLET_RE.match(ln)]
+    spans = []
+    for k, i in enumerate(starts):
+        j = i + 1
+        while j < len(lines) and lines[j].strip() and lines[j][:1] in (' ', '\t'):
+            j += 1
+        spans.append((i, j))
+    return spans
+
+
+def _discovery_words(line: str) -> tuple[str, str, str]:
+    """(date, words, trailing links) of one entry's first line."""
+    body = line.rstrip('\r')[2:]
+    m = _DISCOVERY_DATE_RE.match(line.rstrip('\r'))
+    date = m.group(1) if m else ''
+    if m:
+        body = line.rstrip('\r')[m.end():]
+    t = _DISCOVERY_TRAIL_RE.search(body)
+    trail = t.group(0).strip() if t else ''
+    words = body[:t.start()] if t else body
+    return date, words.strip(), trail
+
+
+def _ids_in(links: str) -> list[str]:
+    return [m.lower() for m in re.findall(r'[A-Za-z]-[0-9a-z]{10}', links)]
+
+
+def run_list_discoveries(archive_root: Path) -> Result:
+    """Number the entries of `notes/discoveries.md`, in file order: the
+    numbers `--edit` and `--remove` take. `data`: {'status', 'entries'}."""
+    result = Result(data={'status': 'listed', 'entries': []})
+    path = archive_root / 'notes' / 'discoveries.md'
+    if not path.is_file():
+        result.add('info', 'There is no notes/discoveries.md yet: nothing logged.')
+        return result
+    try:
+        lines = read_text_exact(path).split('\n')
+    except (OSError, UnicodeDecodeError) as e:
+        return _fail(result, 'failed', f'cannot read {path}: {e}')
+    entries = _discovery_entries(lines)
+    for n, (i, _j) in enumerate(entries, 1):
+        result.data['entries'].append(lines[i].rstrip('\r'))
+        result.add('info', f'{n}. {lines[i].rstrip(chr(13))[2:]}')
+    if not entries:
+        result.add('info', 'The log has no entries yet.')
+    return result
+
+
+def run_edit_discovery(
+    archive_root: Path, *, number: int, text: str | None = None, refs: list[str] | None = None,
+    remove: bool = False, dry_run: bool = False,
+) -> Result:
+    """Change the words of one entry of `notes/discoveries.md`, or take it out.
+
+    `number` counts the entries in file order, as `--list` shows them. An edit
+    keeps the entry's date and its links unless `refs` replaces the links; a
+    removal takes the entry (and any indented lines under it) out and leaves
+    every other line as it was. Both print the command that puts the old entry
+    back. The write is atomic and read back: the log must hold the same
+    entries, minus the one removed or with the one changed.
+    `data`: {'status': 'ok'|'dry-run'|'not-found'|'failed', 'old', 'new'}."""
+    result = Result(data={'status': None, 'old': None, 'new': None})
+    if remove == (text is not None):
+        return _fail(result, 'failed',
+                     'Say what to do with the entry: new words to change it '
+                     '(`--edit N "new words"`) or `--remove N` to take it out, not both.')
+    if remove and refs:
+        return _fail(result, 'failed', '--refs goes with new words, not with --remove.')
+    if text is not None and not str(text).strip():
+        return _fail(result, 'failed', 'the new words are empty. To take an entry out, '
+                     'use --remove. Nothing was changed.')
+    path = archive_root / 'notes' / 'discoveries.md'
+    if not path.is_file():
+        return _notfound(result, 'There is no notes/discoveries.md yet, so there is no entry '
+                         'to change. Nothing was written.')
+    try:
+        old_text = read_text_exact(path)
+    except (OSError, UnicodeDecodeError) as e:
+        return _fail(result, 'failed', f'cannot read {path}: {e}')
+    nl_style = '\r\n' if '\r\n' in old_text else '\n'
+    lines = old_text.split('\n')
+    entries = _discovery_entries(lines)
+    if not (isinstance(number, int) and 1 <= number <= len(entries)):
+        return _notfound(
+            result, f'There is no entry {number}: the log has {len(entries)}. '
+            '`fha confirm discovery --list` numbers them. Nothing was written.',
+            next_step='fha confirm discovery --list')
+    first, after = entries[number - 1]
+    old_line = lines[first].rstrip('\r')
+    date, old_words, old_trail = _discovery_words(lines[first])
+    result.data['old'] = old_line
+    launcher = fha_launcher()
+    if remove:
+        new_lines = lines[:first] + lines[after:]
+        removed = '\n'.join(ln.rstrip('\r') for ln in lines[first:after])
+        extra = ('' if after - first == 1 else
+                 f' ({after - first - 1} indented line(s) under it went too)')
+        undo_bits = [launcher, 'confirm', 'discovery']
+        if date:
+            undo_bits += ['--date', date]
+        undo_bits += [shell_quote(old_words)]
+        ids = _ids_in(old_trail)
+        if ids:
+            undo_bits += ['--refs', shell_quote(','.join(ids))]
+        done = (f'Took entry {number} out of {path.name}: {old_line}{extra}. Entries after it '
+                f'moved up by one. To undo: {" ".join(undo_bits)} (it goes back at the end of '
+                'the log).')
+        if after - first > 1:
+            done += (' The indented lines under it are not brought back by that command; '
+                     f'they were: {removed!r}.')
+        result.data['new'] = None
+    else:
+        words = ' '.join(str(text).split())
+        if refs:
+            tokens, failed = _discovery_ref_tokens(archive_root, refs, result)
+            if failed is not None:
+                return failed
+            trail = ' '.join(tokens)
+        else:
+            trail = old_trail
+        new_first = '- ' + (f'{date}: ' if date else '') + words + (f' {trail}' if trail else '')
+        new_first = convert_written_links('', new_first, link_writer(archive_root))
+        if new_first == old_line:
+            result.data['status'] = 'already'
+            result.add('info', f'Entry {number} already reads that way: nothing to change.')
+            return result
+        cr = '\r' if lines[first].endswith('\r') else ''
+        new_lines = lines[:first] + [new_first + cr] + lines[first + 1:]
+        result.data['new'] = new_first
+        undo_bits = [launcher, 'confirm', 'discovery', '--edit', str(number), shell_quote(old_words)]
+        if refs and old_trail:
+            undo_bits += ['--refs', shell_quote(','.join(_ids_in(old_trail)))]
+        done = (f'Changed entry {number} of {path.name}: {old_line} -> {new_first}. '
+                f'To undo: {" ".join(undo_bits)}')
+        if refs and not old_trail:
+            done = done.replace(' To undo:', ' The old entry had no links. To undo:')
+    new_text = '\n'.join(new_lines)
+    # Read back: the entries must be the old ones, less the removed or with the changed one.
+    got = [ln.rstrip('\r') for ln in new_text.split('\n') if _DISCOVERY_BULLET_RE.match(ln)]
+    want = [ln.rstrip('\r') for k, ln in enumerate(lines) if _DISCOVERY_BULLET_RE.match(ln)
+            and not (remove and k == first)]
+    if not remove:
+        want[number - 1] = new_first
+    if got != want:
+        return _fail(result, 'failed', 'the log would not read back as planned, so nothing was '
+                     'written. Open notes/discoveries.md and change the entry by hand.')
+    if dry_run:
+        result.data['status'] = 'dry-run'
+        result.add('info', '[dry-run] ' + done.split(' To undo:')[0])
+        for dline in difflib.unified_diff(old_text.splitlines(), new_text.splitlines(),
+                                          fromfile=f'{path} (before)', tofile=f'{path} (after)',
+                                          lineterm=''):
+            result.add('info', dline)
+        result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
+        return result
+    try:
+        write_text_exact_atomic(path, reapply_newline(new_text, old_text))
+    except OSError as e:
+        return _fail(result, 'failed', f'cannot write {path}: {e}')
+    result.data['status'] = 'ok'
+    result.note_changed(path)
+    result.add('info', done, path=path)
+    result.add('info', 'The site picks this up the next time it is built (`fha site`).')
     return result
 
 
@@ -4491,8 +4692,32 @@ def _cmd_discovery(args: argparse.Namespace) -> int:
     refs = []
     if getattr(args, 'refs', None):
         refs = [r.strip() for r in args.refs.split(',') if r.strip()]
+    edit_n, remove_n = getattr(args, 'edit', None), getattr(args, 'remove', None)
+    if getattr(args, 'list_entries', False):
+        if args.text or edit_n is not None or remove_n is not None:
+            print('ERROR: --list only shows the entries; leave the rest out.', file=sys.stderr)
+            return EXIT_FAILURE
+        return _emit(run_list_discoveries(archive_root))
+    if edit_n is not None or remove_n is not None:
+        if edit_n is not None and remove_n is not None:
+            print('ERROR: change an entry (--edit N) or take one out (--remove N), not both.',
+                  file=sys.stderr)
+            return EXIT_FAILURE
+        if getattr(args, 'date', None):
+            print('ERROR: --date goes with a new entry, not with --edit or --remove: the '
+                  'entry keeps its own date.', file=sys.stderr)
+            return EXIT_FAILURE
+        return _emit_write('fha confirm discovery', args, archive_root, run_edit_discovery(
+            archive_root, number=edit_n if edit_n is not None else remove_n,
+            text=args.text,
+            refs=refs, remove=remove_n is not None,
+            dry_run=bool(getattr(args, 'dry_run', False))))
+    if not args.text:
+        print('ERROR: say what was discovered, for example `fha confirm discovery "Found '
+              'the 1850 census page"`, or use --list, --edit N or --remove N.', file=sys.stderr)
+        return EXIT_FAILURE
     return _emit_write('fha confirm discovery', args, archive_root, run_add_discovery(
-        archive_root, text=args.text, refs=refs,
+        archive_root, text=args.text, refs=refs, date=getattr(args, 'date', None),
         dry_run=bool(getattr(args, 'dry_run', False))))
 
 
@@ -4621,9 +4846,20 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
     root_arg(ev_p)
     ev_p.set_defaults(func=_cmd_event)
 
-    dv_p = subs.add_parser('discovery', help='Append a dated entry to notes/discoveries.md')
-    dv_p.add_argument('text', metavar='TEXT', help='What was discovered.')
+    dv_p = subs.add_parser(
+        'discovery', help='Append a dated entry to notes/discoveries.md, or list, change or '
+                          'remove one')
+    dv_p.add_argument('text', metavar='TEXT', nargs='?',
+                      help='What was discovered (with --edit: the new words).')
     dv_p.add_argument('--refs', metavar='IDS', help='Comma-separated S-/P-/C-/L-/H- refs.')
+    dv_p.add_argument('--list', action='store_true', dest='list_entries',
+                      help='Number the entries in the log, as --edit and --remove count them.')
+    dv_p.add_argument('--edit', metavar='N', type=int,
+                      help='Change the words of entry N (its date and links stay).')
+    dv_p.add_argument('--remove', metavar='N', type=int,
+                      help='Take entry N out of the log.')
+    dv_p.add_argument('--date', metavar='YYYY-MM-DD',
+                      help='A new entry dated this day instead of today (puts a removed entry back).')
     dv_p.add_argument('--dry-run', action='store_true', dest='dry_run',
                       help='Preview the change without writing.')
     root_arg(dv_p)

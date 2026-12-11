@@ -29,7 +29,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `capture.py` | fha capture: bring web records into the inbox (TOOLING §13b) |
 | `claim.py` | fha claim: human-directed claim review + minting (AGENTS.md, SPEC §8) |
 | `compare.py` | fha compare: every record about one fact of one person, side by side (TOOLING §7d). Flags: `--fact`, `--accepted-only`, `--include-rejected`, `--json`, `--root` all ✓ implemented; read-only, so no `--dry-run`. Exit codes 0 shown, 1 no such person or no records for that fact, 2 bad ID or a name that matches several people, 3 index missing |
-| `confirm.py` | fha confirm: human-directed write-back for detection candidates |
+| `confirm.py` | fha confirm: human-directed write-back for detection candidates; `confirm discovery` also lists, edits and removes a logged entry |
 | `convert_mining.py` | fha convert-mining: convert an older transcript-mining output into sources and claims |
 | `cooccur.py` | fha cooccur: connection candidate detection over the claim index |
 | `dates.py` | fha date: convert old-calendar, feast and Hebrew dates (TOOLING §4b) |

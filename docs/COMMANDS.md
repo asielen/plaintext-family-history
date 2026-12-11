@@ -1618,12 +1618,16 @@ Promote one of the report's event candidates to an event record, or set it aside
 
 ### `fha confirm discovery`
 
-Append a dated entry to notes/discoveries.md
+Append a dated entry to notes/discoveries.md, or list, change or remove one
 
 | Argument | What it does |
 |---|---|
-| `TEXT` | What was discovered. |
+| `[TEXT]` | What was discovered (with --edit: the new words). |
 | `--refs` `IDS` | Comma-separated S-/P-/C-/L-/H- refs. |
+| `--list` | Number the entries in the log, as --edit and --remove count them. |
+| `--edit` `N` | Change the words of entry N (its date and links stay). |
+| `--remove` `N` | Take entry N out of the log. |
+| `--date` `YYYY-MM-DD` | A new entry dated this day instead of today (puts a removed entry back). |
 | `--dry-run` | Preview the change without writing. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
