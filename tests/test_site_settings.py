@@ -311,9 +311,7 @@ class AlbumUndoTests(_Base):
         self.assertNotIn('fha site set albums', out)
         self.assertIn('by hand', out)
         self.assertIn('Christmas, 1980', out)
-        self.write('site:
-  albums: ["Christmas, 1980"]
-')
+        self.write('site:\n  albums: ["Christmas, 1980"]\n')
         _c, out, _e = run(self.root, 'unset', 'albums')
         self.assertNotIn('fha site set albums', out)
         self.assertIn('by hand', out)
