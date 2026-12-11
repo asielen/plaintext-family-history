@@ -99,6 +99,17 @@ class Refusals(unittest.TestCase):
     def test_stop(self):
         self.assertIn('--stop', self.check(stop=True))
 
+    def test_making_the_pictures_is_never_sent_to_the_background_or_stopped(self):
+        for flag in ('background', 'stop'):
+            with self.subTest(flag), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(bg, 'cmd_background') as start, \
+                    mock.patch.object(bg, 'cmd_stop') as stop:
+                code, out, err = run(args_for(tmp, step='pictures', **{flag: True}))
+            start.assert_not_called()
+            stop.assert_not_called()
+            self.assertEqual(code, _lib.EXIT_FAILURE)
+            self.assertIn('Ctrl+C', err)
+
     def test_stop_with_dry_run_touches_no_running_build(self):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(bg, 'cmd_stop') as stop:

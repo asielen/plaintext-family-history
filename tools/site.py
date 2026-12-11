@@ -31864,6 +31864,14 @@ def _cmd_site(args: argparse.Namespace) -> int:
     so they never wait for the long-run lock a build holds. `--background`
     starts the build detached and `--stop` ends a running one
     (`site_background`)."""
+    if getattr(args, 'step', None) == 'pictures' and (
+            getattr(args, 'background', False) or getattr(args, 'stop', False)):
+        # Making the pictures is quick to stop with Ctrl+C and writes no status
+        # file, so it neither runs in the background nor answers `--stop`.
+        print('`fha site pictures` runs in this window: stop it with Ctrl+C, and run it '
+              'again later to carry on. To build the whole site in the background, '
+              'use `fha site --background`.', file=sys.stderr)
+        return EXIT_FAILURE
     if getattr(args, 'background', False):
         return site_background.cmd_background(args)
     if getattr(args, 'stop', False):
