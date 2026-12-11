@@ -68,12 +68,16 @@
   --text-xl:   1.625rem;
   --text-2xl:  2.125rem;
   --text-3xl:  clamp(2.125rem, 4.6vw, 3rem);
+  --text-scale: 1;
   --leading-body:  1.55;
   --leading-prose: 1.75;
   --leading-tight: 1.15;
   --tracking-caps: 0.08em;
-  --space-1: 0.25rem;  --space-2: 0.5rem;  --space-3: 0.75rem;  --space-4: 1rem;
-  --space-5: 1.5rem;   --space-6: 2rem;    --space-7: 3.5rem;   --space-8: 4.5rem;
+  --space-scale: 1;
+  --space-1: calc(0.25rem * var(--space-scale));  --space-2: calc(0.5rem * var(--space-scale));
+  --space-3: calc(0.75rem * var(--space-scale));  --space-4: calc(1rem * var(--space-scale));
+  --space-5: calc(1.5rem * var(--space-scale));   --space-6: calc(2rem * var(--space-scale));
+  --space-7: calc(3.5rem * var(--space-scale));   --space-8: calc(4.5rem * var(--space-scale));
   --radius-sm: 2px;
   --radius-md: 6px;
   --border:    1px solid var(--rule);
@@ -86,6 +90,8 @@
   --sheet-pad-top: var(--space-6);
   --sheet-pad-x:   clamp(1rem, 5vw, 4rem);
   --page-pad:      var(--space-5);
+  --portrait-width: 9rem;
+  --card-min:       10rem;
 }
 @media (prefers-color-scheme: dark) {
   html:root {
@@ -132,7 +138,7 @@ html:root[data-fha-light] {
 }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { -webkit-text-size-adjust: 100%; background: var(--page); }
+html { -webkit-text-size-adjust: 100%; background: var(--page); font-size: calc(100% * var(--text-scale)); }
 body {
   margin: 0;
   font-family: var(--font-sans);
@@ -759,7 +765,7 @@ table.date-marks strong { font-variant-numeric: tabular-nums lining-nums; }
 .surname-facts li > span { display: flex; align-items: baseline; gap: var(--space-2); }
 .surname-facts .icon { width: 1.05em; height: 1.05em; color: var(--muted); flex: none; align-self: center; }
 .surname-head .drawn-map { margin: 0; }
-ul.pcards { --card-min: 10rem; list-style: none; padding: 0; margin: 0; max-width: none; display: grid;
+ul.pcards { list-style: none; padding: 0; margin: 0; max-width: none; display: grid;
             grid-template-columns: repeat(auto-fill, minmax(min(var(--card-min), 100%), 1fr)); gap: var(--space-3); }
 ul.pcards[data-size="s"], [data-view-tile="s"] ul.pcards { --card-min: 7rem; }
 ul.pcards[data-size="l"], [data-view-tile="l"] ul.pcards { --card-min: 15rem; }
@@ -1574,10 +1580,10 @@ a.fha-name:hover { color: var(--accent); }
 .fha-repeat-link:hover .fha-name, .fha-also-shown:hover { color: var(--accent); }
 .gen-num { font-family: var(--font-display); font-weight: 400; font-size: 2.4rem; line-height: 0.85;
            color: var(--accent); font-variant-numeric: oldstyle-nums; }
-.person-portrait { float: right; width: 9rem; height: auto; aspect-ratio: 9 / 11; object-fit: cover;
+.person-portrait { float: right; width: var(--portrait-width); height: auto; aspect-ratio: 9 / 11; object-fit: cover;
                    border-radius: var(--radius-md); background: var(--surface-sunken);
                    margin: 0 0 var(--space-4) var(--space-5); }
-@media (max-width: 32rem) { .person-portrait { width: 7rem; } .person-facts { clear: right; } }
+@media (max-width: 32rem) { .person-portrait { width: min(var(--portrait-width), 7rem); } .person-facts { clear: right; } }
 @media screen and (max-width: 22.5rem) {
   .person-portrait { float: none; display: block; margin: 0 0 var(--space-4); }
 }
