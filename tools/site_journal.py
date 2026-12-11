@@ -17,7 +17,8 @@ per line, each with a type `t`:
 
   head    the first line: the mode, the tools fingerprint, the size and time
           of `fha.yaml`, every input file's size and time, the photo
-          catalog's, the whole-site decisions (`_SiteBuilder.site_decisions`
+          catalog's with its content digest (`photos_digest`), the
+          whole-site decisions (`_SiteBuilder.site_decisions`
           'before', privacy included), what each record reaches
           (`site_changes.record_reach`), the Ancestry tree numbers read from
           the sources, and whether the build is staged;
@@ -26,7 +27,9 @@ per line, each with a type `t`:
           record: the files it wrote, the outside files it read with their
           size and time, the photo walks it looked at, and the record's
           privacy decision as a short hash). Written only after the unit's
-          files are;
+          files are. A photo page (`ph:<key>`) or gallery (`g:<id>`) is a
+          unit too, with its own inputs and the records it names
+          (`site_shared.SharedPages`), so a quick build can keep it;
   links   which shared pages and menu items the record pages written so far
           could link (`site_decisions('after')`, one category at a time, as
           soon as a page has used it), so a resumed build can tell whether a
@@ -36,7 +39,9 @@ per line, each with a type `t`:
   skipped a page that failed: its record (or page) and the reason;
   built   every unit is done: the 'after' decisions, every outside file
           read, the photo walks, the static files, what the build owns in
-          its folder (for the swap) and the pages it skipped;
+          its folder (for the swap), the pages it skipped, and `shared`:
+          what every photo page and gallery shares (`global`) and the
+          card of each record they name (`cards`);
   end     the folder is complete and in place (after the swap, or at the end
           of a build that wrote in place): the size and time of every file
           in it;
@@ -245,6 +250,7 @@ def _record(journal: Journal, *, outputs) -> dict:
         'tools': head.get('tools'),
         'inputs': head.get('inputs') or {},
         'photos': head.get('photos'),
+        'photos_digest': head.get('photos_digest'),
         'external': external,
         'decisions': {**(head.get('decisions') or {}), **(built.get('decisions') or {})},
         'reach': head.get('reach') or {},
@@ -252,6 +258,7 @@ def _record(journal: Journal, *, outputs) -> dict:
         'units': {key: line.get('rec') or {} for key, line in journal.units.items()},
         'ancestry': head.get('ancestry'),
         'photo_names': walks,
+        'shared': built.get('shared') or {},
         'outputs': outputs,
     }
 
