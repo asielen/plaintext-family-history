@@ -282,7 +282,8 @@ class Watch:
         names, self.unverified = self.unverified, set()
         done: set[str] = set()
         for name in sorted(names):
-            if self.attr_tags.get(name) != 'tainted':
+            # Worked out while a miss counted, or as the family site's words.
+            if self.attr_tags.get(name) not in ('tainted', 'own'):
                 continue
             method = TWIN_CHECKS[name]
             try:
@@ -870,7 +871,7 @@ class GuardAttr:
         w.attr_tags[name] = tag
         if tag is None:
             w.kept(None, name, value)
-        if tag == 'tainted' and name in TWIN_CHECKS:
+        if tag in ('tainted', 'own') and name in TWIN_CHECKS:
             w.unverified.add(name)
 
     def __delete__(self, obj) -> None:
@@ -952,7 +953,7 @@ def watch_new_values(builder) -> None:
             d[name]._tags = {k: tag for k in d[name]._s}
         setattr(sub, name, GuardAttr(name))
         watch.attr_tags[name] = tag
-        if tag == 'tainted' and name in TWIN_CHECKS:
+        if tag in ('tainted', 'own') and name in TWIN_CHECKS:
             watch.unverified.add(name)
 
 

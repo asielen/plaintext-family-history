@@ -28887,14 +28887,19 @@ class _SiteBuilder:
         if pid in self._row_focus_cache:
             out = self._row_focus_cache[pid]
         else:
-            out = ''
-            # The family site's own note, read as such (see above).
-            origin = dict.get(self._row_face_origin, pid)
-            if origin is not None and self._profile_photo_file(pid) is not None:
-                size = _picture_size(Path(origin))
-                if size and size[0] and size[1]:
-                    out = _crop_focus(size[0] / size[1], 1.0,
-                                      self._face_boxes_of_file(Path(origin)))
+            def measure() -> str:
+                # The family site's own note, read as such (see above).
+                origin = dict.get(self._row_face_origin, pid)
+                if origin is not None and self._profile_photo_file(pid) is not None:
+                    size = _picture_size(Path(origin))
+                    if size and size[0] and size[1]:
+                        return _crop_focus(size[0] / size[1], 1.0,
+                                           self._face_boxes_of_file(Path(origin)))
+                return ''
+            # Worked out as the family site's own: the preview's row keeps
+            # the middle whatever this finds, and a place found counts below.
+            out = (self.slots.within(self.slots.own, measure)
+                   if self._both_watching() and not self.slots.context else measure())
             self._row_focus_cache[pid] = out
         if out:
             self._held_back('a round picture moved to its face')
