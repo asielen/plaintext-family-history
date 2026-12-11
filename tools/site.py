@@ -659,6 +659,17 @@ _RECORDING_KEPT_LABEL = 'a recording, kept in the archive'
 _MISSING_PREFIX = 'MISSING:'
 
 
+_SQL_LOWER = {c: c + 32 for c in range(ord('A'), ord('Z') + 1)}
+
+
+def _sql_lower(text) -> str:
+    """`text` lowercased the way SQLite's `lower()` does it: ASCII letters
+    only. A lookup table built with this answers exactly what the
+    `WHERE lower(column) = lower(?)` it replaces answered, where Python's own
+    `lower()` would also fold accented letters."""
+    return str(text).translate(_SQL_LOWER)
+
+
 def _live_alias(path: str) -> str:
     """The alias a cached photo key names, with any 'MISSING:' prefix off."""
     return path[len(_MISSING_PREFIX):] if path.startswith(_MISSING_PREFIX) else path
@@ -9560,7 +9571,19 @@ class _SiteBuilder:
         self._published_lower: set[str] | None = None
         self._source_files_rows: list[str] = []
         self._source_files_spelled: set[str] | None = None
-        self._source_files_canon: set[str] | None = None
+        # Source files by lowercased file name, and what each one resolves to
+        # on disk once asked (`_source_file_keys`).
+        self._source_files_by_name: dict[str, list[str]] = {}
+        self._source_files_canon: dict[str, str | None] = {}
+        # Rows the index holds that several steps of one build read the same
+        # way, each read once per build (a quick build or the workbench makes
+        # a new builder, so none of this outlives the index it was read from).
+        self._survivors_cache: dict[str, str] | None = None
+        self._claim_source_cache: dict[str, str] | None = None
+        self._source_file_rows_cache: list | None = None
+        self._sources_by_lower_path: dict[str, list] | None = None
+        self._photo_rows_by_source: dict[str, list] | None = None
+        self._related_index: dict[str, list[str]] | None = None
         # While a hand-picked image (an embed, a `profile_photo:`, the
         # `site.hero` banner) is being resolved: what it is for, in words.
         # A `RELATED:` tie to a living person does not withhold one of those
@@ -10252,6 +10275,30 @@ class _SiteBuilder:
         except sqlite3.OperationalError:
             return []
 
+    def _index_survivors(self) -> dict[str, str]:
+        """`index_merge_survivors` for this build's index, read once: the
+        privacy gates ask it for thousands of people, and the answer cannot
+        change while one build runs."""
+        if self._survivors_cache is None:
+            self._survivors_cache = index_merge_survivors(self.conn)
+        return self._survivors_cache
+
+    def _claim_sources(self) -> dict[str, str]:
+        """{claim id: source id} for every claim that has a source, read once
+        per build (`prepare` asks three times)."""
+        if self._claim_source_cache is None:
+            self._claim_source_cache = dict(self.conn.execute(
+                'SELECT id, source_id FROM claims WHERE source_id IS NOT NULL').fetchall())
+        return self._claim_source_cache
+
+    def _source_file_rows(self) -> list:
+        """(source id, path) of every file a source lists, in the index's
+        order, read once per build."""
+        if self._source_file_rows_cache is None:
+            self._source_file_rows_cache = self.conn.execute(
+                'SELECT source_id, path FROM source_files WHERE path IS NOT NULL').fetchall()
+        return self._source_file_rows_cache
+
     def _source_extra_named_pids(self) -> dict[str, set[str]]:
         """{source id: person ids} for the people a record names outside
         `people:` and its claims' `persons:`: a claim's `roles:` alone, the
@@ -10266,8 +10313,7 @@ class _SiteBuilder:
                 out.setdefault(sid, set()).update({pid, self._merge_survivor(pid)}
                                                   if pid in self.person_meta else {pid})
 
-        claim_source = dict(self.conn.execute(
-            'SELECT id, source_id FROM claims WHERE source_id IS NOT NULL').fetchall())
+        claim_source = self._claim_sources()
         for cid, pid, _role in self._claim_role_people():
             if cid in claim_source:
                 add(claim_source[cid], pid)
@@ -10286,8 +10332,7 @@ class _SiteBuilder:
             except sqlite3.DatabaseError:
                 tags = {}
             if tags:
-                for sid, path in self.conn.execute(
-                        'SELECT source_id, path FROM source_files WHERE path IS NOT NULL'):
+                for sid, path in self._source_file_rows():
                     for ref in tags.get(str(path), ()):
                         add(sid, ref)
         return out
@@ -10295,8 +10340,7 @@ class _SiteBuilder:
     def _recording_source_ids(self) -> list[str]:
         """The sources holding an audio or video file, in id order."""
         return sorted({
-            row['source_id'] for row in self.conn.execute(
-                'SELECT source_id, path FROM source_files WHERE path IS NOT NULL')
+            row['source_id'] for row in self._source_file_rows()
             if row['source_id'] in self.source_meta
             and Path(row['path']).suffix.lower() in _RECORDING_SUFFIXES})
 
@@ -10425,9 +10469,8 @@ class _SiteBuilder:
         (SPEC §21). Its sort key starts the year, so its place among the
         year's records says nothing of the day. Its own words and scan are
         the record's, not the site's, and show as written."""
-        sids = {row['source_id'] for row in self.conn.execute(
-            'SELECT id, source_id FROM claims WHERE source_id IS NOT NULL')
-            if row['id'] in self._hidden_births}
+        sids = {sid for cid, sid in self._claim_sources().items()
+                if cid in self._hidden_births}
         for sid in sorted(sids & self.source_pages):
             row = self.source_meta[sid]
             if not row['date_edtf'] and not row['date_min']:
@@ -10682,7 +10725,7 @@ class _SiteBuilder:
         # index hands its claims to the survivor (SPEC §9), so the survivor
         # is withheld too, or those claims would publish under his name
         # (#304 review). Same map the index used (`index_merge_survivors`).
-        survivors = index_merge_survivors(self.conn)
+        survivors = self._index_survivors()
         self.restricted_persons = restricted_with_survivors(self.restricted_persons, survivors)
         # A restricted name variant on a tombstone (a deadname) is redacted
         # wherever it would show for the survivor too - its display only, never
@@ -20251,8 +20294,22 @@ class _SiteBuilder:
         if self.photos_conn is None or not wanted:
             return []
         by_key = self._catalog_rows_by_key()
-        return [r for key, m in sorted(self._photo_marks().items()) if m['related'] & wanted
-                for r in by_key.get(key, [])]
+        index = self._related_photo_keys()
+        keys = sorted({key for t in wanted for key in index.get(t, ())})
+        return [r for key in keys for r in by_key.get(key, [])]
+
+    def _related_photo_keys(self) -> dict[str, list[str]]:
+        """{person, event or place id: the photo groups marked `RELATED:` to
+        it}, worked out once per build from `_photo_marks`: a page asks for
+        its own id, so it should not look through every photo in the catalog
+        to find them."""
+        if self._related_index is None:
+            index: dict[str, list[str]] = {}
+            for key, m in self._photo_marks().items():
+                for target in m['related']:
+                    index.setdefault(target, []).append(key)
+            self._related_index = index
+        return self._related_index
 
     def _person_related_photos(self, pid: str, page_dir: Path, shown: list[dict],
                                limit: int | None = None) -> list[dict]:
@@ -20416,16 +20473,28 @@ class _SiteBuilder:
         wanted = sorted({str(s).lower() for s in self._place_photo_sources(scope, claim_rows) if s})
         rows = []
         if wanted:
-            marks = ','.join('?' * len(wanted))
-            try:
-                rows = self.photos_conn.execute(
-                    'SELECT DISTINCT group_id, path, caption, is_primary, source_id FROM photos '
-                    f'WHERE lower(source_id) IN ({marks}) AND path NOT LIKE ? ORDER BY path',
-                    (*wanted, f'{_MISSING_PREFIX}%'),
-                ).fetchall()
-            except sqlite3.DatabaseError:
-                rows = []
+            by_source = self._photo_rows_of_source()
+            rows = sorted((r for w in wanted for r in by_source.get(w, ())),
+                          key=lambda r: r['path'])
         return list(rows) + self._related_photo_rows([p for p in scope if p in self.place_pages])
+
+    def _photo_rows_of_source(self) -> dict[str, list]:
+        """The present catalog rows of photos that carry a `SOURCE:`, by that
+        source id as SQLite's `lower()` writes it (ASCII letters only, so a
+        lookup answers exactly what `WHERE lower(source_id) = ?` did), read
+        once per build."""
+        if self._photo_rows_by_source is None:
+            out: dict[str, list] = {}
+            try:
+                for r in self.photos_conn.execute(
+                        'SELECT group_id, path, caption, is_primary, source_id FROM photos '
+                        'WHERE source_id IS NOT NULL AND path NOT LIKE ? ORDER BY path',
+                        (f'{_MISSING_PREFIX}%',)):
+                    out.setdefault(_sql_lower(r['source_id']), []).append(r)
+            except sqlite3.DatabaseError:
+                out = {}
+            self._photo_rows_by_source = out
+        return self._photo_rows_by_source
 
     def _event_gallery_rows(self, eid: str) -> list:
         """The catalog rows of an event's photos: its member records'
@@ -20498,12 +20567,14 @@ class _SiteBuilder:
 
     def _group_is_filed(self, key: str) -> bool:
         """Is any version of this photo group a file some source record lists
-        (`source_files`), matched the way `_file_has_withheld_source` matches:
-        by the record's spelling, then by the file itself (links, `.` and
-        `..`, case where the disk ignores it)? Read once per group."""
+        (`source_files`): by the record's spelling, then by the file itself
+        (folder links, `.` and `..`, case where the disk ignores it), among
+        the listed files of the same name. A listed link that renames the
+        file is not matched, so that photo stays off the shared site. Read
+        once per group."""
         if key in self._filed_groups:
             return self._filed_groups[key]
-        spelled, canon = self._source_file_keys()
+        spelled, is_listed = self._source_file_keys()
         found = False
         try:
             paths = [r[0] for r in self.photos_conn.execute(
@@ -20519,7 +20590,7 @@ class _SiteBuilder:
                 c = self._canonical_file(resolve_path(alias, self.fha_config, self.archive_root))
             except Exception:  # noqa: BLE001 - an unresolvable row is no source file
                 c = None
-            if c is not None and c in canon():
+            if c is not None and is_listed(c):
                 found = True
                 break
         self._filed_groups[key] = found
@@ -20527,8 +20598,8 @@ class _SiteBuilder:
 
     def _source_file_keys(self):
         """Every file a source record lists: (lowercased normalised
-        spellings, a function giving their canonical on-disk paths, worked out
-        the first time it is asked)."""
+        spellings, a function saying whether a canonical on-disk path is one
+        of them, resolving only the listed files of that name)."""
         if self._source_files_spelled is None:
             try:
                 rows = [r[0] for r in self.conn.execute('SELECT path FROM source_files') if r[0]]
@@ -20536,20 +20607,29 @@ class _SiteBuilder:
                 rows = []
             self._source_files_rows = [posixpath.normpath(str(r).replace('\\', '/')) for r in rows]
             self._source_files_spelled = {r.lower() for r in self._source_files_rows}
+            for r in self._source_files_rows:
+                self._source_files_by_name.setdefault(posixpath.basename(r).lower(), []).append(r)
 
-        def canon() -> set[str]:
-            if self._source_files_canon is None:
-                out: set[str] = set()
-                for r in self._source_files_rows:
+        def is_listed(canonical: str | None) -> bool:
+            if not canonical:
+                return False
+            # Only the listed files that share the photo's file name are
+            # asked of the disk: resolving all of them cost minutes on a
+            # large archive (tens of thousands of files), for a question
+            # about one photo. A file a record lists through a link that
+            # renames it is not matched by this, which holds the photo back
+            # rather than showing it.
+            for r in self._source_files_by_name.get(os.path.basename(canonical).lower(), ()):
+                if r not in self._source_files_canon:
                     try:
-                        c = self._canonical_file(resolve_path(r, self.fha_config, self.archive_root))
+                        self._source_files_canon[r] = self._canonical_file(
+                            resolve_path(r, self.fha_config, self.archive_root))
                     except Exception:  # noqa: BLE001
-                        c = None
-                    if c is not None:
-                        out.add(c)
-                self._source_files_canon = out
-            return self._source_files_canon
-        return self._source_files_spelled, canon
+                        self._source_files_canon[r] = None
+                if self._source_files_canon[r] == canonical:
+                    return True
+            return False
+        return self._source_files_spelled, is_listed
 
     def _path_group_withheld(self, alias_path: str) -> bool:
         """`_group_withheld` for a file a source page lists, by its path: its
@@ -23049,10 +23129,14 @@ class _SiteBuilder:
     def _sources_listing(self, alias_path: str) -> list[str]:
         """The sources whose `files:` list this path, as the record spells it."""
         try:
-            return [r[0] for r in self.conn.execute(
-                'SELECT source_id FROM source_files WHERE lower(path) = lower(?)', (alias_path,))]
+            if self._sources_by_lower_path is None:
+                by_path: dict[str, list] = {}
+                for sid, path in self._source_file_rows():
+                    by_path.setdefault(_sql_lower(path), []).append(sid)
+                self._sources_by_lower_path = by_path
         except sqlite3.DatabaseError:
             return []
+        return list(self._sources_by_lower_path.get(_sql_lower(alias_path), ())) if alias_path is not None else []
 
     def _group_sources(self, key: str) -> list[str]:
         """Every source any version of this photo belongs to: its SOURCE:
@@ -25051,7 +25135,8 @@ class _SiteBuilder:
         # (a restricted record, a by-request child) must not be what earns
         # the card, or the card itself tells a relative it exists.
         adult = (any(self._has_public_child(rid) for rid in asked)
-                 or all(is_known_adult(self.conn, rid, today, count_children=False)
+                 or all(is_known_adult(self.conn, rid, today, count_children=False,
+                                      survivors=self._index_survivors())
                         for rid in asked))
         return 'private' if adult else 'omit'
 

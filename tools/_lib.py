@@ -9384,7 +9384,8 @@ ADULT_AGE_YEARS = 18
 
 
 def is_known_adult(conn: sqlite3.Connection, pid: str, today: datetime.date,
-                   *, count_children: bool = True) -> bool:
+                   *, count_children: bool = True,
+                   survivors: dict[str, str] | None = None) -> bool:
     """Whether a living relative may show on the shared site's family tree as
     a blank "Private" card, or must be left out because they may be a child
     (owner decision D20, 2026-11-22). Only the yes/no leaves this function:
@@ -9406,6 +9407,10 @@ def is_known_adult(conn: sqlite3.Connection, pid: str, today: datetime.date,
     `count_children=False` skips the child test, for a caller that must
     count only the child links it may publish (the shared site: a child the
     owner kept private must not be what earns a card).
+
+    `survivors` is `index_merge_survivors(conn)`, for a caller that asks about
+    thousands of people in one build and has read the map once; left out, it
+    is read from the index here.
 
     Anyone else is "not known to be an adult". The answer reads `today`
     (the build date), so a child who turns 18 changes it on the next
@@ -9448,7 +9453,9 @@ def is_known_adult(conn: sqlite3.Connection, pid: str, today: datetime.date,
     # duplicate, and it is a recorded birth of the same human (Codex, PR
     # #436). Claims and relationships already land on the survivor at index
     # time, so only this record-level field needs the widening.
-    for rid in [pid, *merged_into_survivor(index_merge_survivors(conn), pid)]:
+    if survivors is None:
+        survivors = index_merge_survivors(conn)
+    for rid in [pid, *merged_into_survivor(survivors, pid)]:
         row = conn.execute('SELECT birth FROM persons WHERE id = ?', (rid,)).fetchone()
         if row is not None and str(row[0] or '').strip():
             latest.append(latest_day(str(row[0])))
