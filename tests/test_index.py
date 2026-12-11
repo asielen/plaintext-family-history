@@ -1907,6 +1907,7 @@ class IndexSchemaVersionOldStampTests(unittest.TestCase):
 
 _LOOKUP_INDEXES = {
     'idx_claims_source_id': ('claims', 'source_id'),
+    'idx_claims_place_id': ('claims', 'place_id'),
     'idx_claim_persons_claim_id': ('claim_persons', 'claim_id'),
     'idx_claim_persons_person_id': ('claim_persons', 'person_id'),
     'idx_source_files_source_id': ('source_files', 'source_id'),
@@ -2116,6 +2117,9 @@ class LookupIndexQueryPlanTests(unittest.TestCase):
          "AND status = 'accepted' ORDER BY "
          "CASE WHEN date_min IS NULL OR date_min = '' THEN 1 ELSE 0 END, date_min ASC",
          'idx_claims_source_id'),
+        ('the claims at one place (a place page and its gallery)',
+         "SELECT c.id FROM claims c WHERE c.place_id IN (?) AND c.status = 'accepted'",
+         'idx_claims_place_id'),
         ('the people one claim names',
          'SELECT person_id FROM claim_persons WHERE claim_id = ? ORDER BY position',
          'idx_claim_persons_claim_id'),

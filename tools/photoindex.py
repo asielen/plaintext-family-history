@@ -371,6 +371,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS photo_fts USING fts5(
 CREATE INDEX IF NOT EXISTS idx_photos_group_id        ON photos(group_id);
 CREATE INDEX IF NOT EXISTS idx_photo_keywords_path    ON photo_keywords(path);
 CREATE INDEX IF NOT EXISTS idx_photo_people_path      ON photo_people(path);
+-- A person page asks which photos name this person: by person, not by path.
+CREATE INDEX IF NOT EXISTS idx_photo_people_person_ref ON photo_people(person_ref);
 CREATE INDEX IF NOT EXISTS idx_photo_face_regions_path ON photo_face_regions(path);
 CREATE INDEX IF NOT EXISTS idx_photos_fingerprint     ON photos(fingerprint);
 """

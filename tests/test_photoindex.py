@@ -1696,7 +1696,8 @@ class PhotoindexTests(unittest.TestCase):
                 conn.close()
             for expected in (
                 'idx_photos_group_id', 'idx_photo_keywords_path',
-                'idx_photo_people_path', 'idx_photo_face_regions_path',
+                'idx_photo_people_path', 'idx_photo_people_person_ref',
+                'idx_photo_face_regions_path',
             ):
                 self.assertIn(expected, names)
 
@@ -1704,7 +1705,8 @@ class PhotoindexTests(unittest.TestCase):
             conn = sqlite3.connect(cache / 'photos.sqlite')
             for name in (
                 'idx_photos_group_id', 'idx_photo_keywords_path',
-                'idx_photo_people_path', 'idx_photo_face_regions_path',
+                'idx_photo_people_path', 'idx_photo_people_person_ref',
+                'idx_photo_face_regions_path',
             ):
                 conn.execute(f'DROP INDEX {name}')
             conn.commit()

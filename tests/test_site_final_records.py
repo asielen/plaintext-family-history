@@ -621,6 +621,45 @@ class KeptRecordDatesAndPeopleTests(_Page):
         self.conn.execute("UPDATE claims SET value = 'Thomas kept the store' "
                           "WHERE id = 'c-eeeeeeeeee'")
 
+    def test_the_cut_dates_sit_in_an_indexed_copy_of_the_claims(self):
+        # A person page asks `relationships LEFT JOIN claims` about twenty
+        # times. Over a view of the claims SQLite rebuilt the whole table for
+        # each one (seconds a page on a big archive); a copy with the real
+        # table's indexes answers by lookup. The copy keeps the rows, their
+        # order and their rowids, and differs only in the cut dates.
+        import unittest.mock
+        seen = {}
+        real = site._SiteBuilder._year_only_facts
+
+        def spy(builder):
+            real(builder)
+            conn = builder.conn
+            seen['kind'] = conn.execute(
+                "SELECT type FROM temp.sqlite_master WHERE name = 'claims'").fetchone()
+            seen['copy'] = [tuple(r) for r in conn.execute(
+                'SELECT rowid, id, date_edtf FROM temp.claims ORDER BY rowid')]
+            seen['main'] = [tuple(r) for r in conn.execute(
+                'SELECT rowid, id, date_edtf FROM main.claims ORDER BY rowid')]
+            seen['plan'] = ' | '.join(r[3] for r in conn.execute(
+                'EXPLAIN QUERY PLAN SELECT r.other_id, c.subtype, c.source_id, c.status '
+                'FROM relationships r LEFT JOIN claims c ON r.claim_id = c.id '
+                'WHERE r.person_id = ? AND r.rel = ?', ('p-x', 'parent')))
+            seen['place'] = ' | '.join(r[3] for r in conn.execute(
+                'EXPLAIN QUERY PLAN SELECT id FROM claims WHERE place_id IN (?)', ('l-x',)))
+
+        self._certificate('1950-04-03')
+        with unittest.mock.patch.object(site._SiteBuilder, '_year_only_facts', spy):
+            self.build()
+        self.assertEqual(seen['kind'][0], 'table')
+        self.assertEqual([r[:2] for r in seen['copy']], [r[:2] for r in seen['main']])
+        cut = {cid: (was, now) for (_r, cid, was), (_r2, _c2, now)
+               in zip(seen['main'], seen['copy']) if was != now}
+        self.assertEqual(cut, {'c-eeeeeeeeee': ('1950-04-03', '1950')})
+        self.assertNotIn('MATERIALIZE', seen['plan'])
+        self.assertNotIn('AUTOMATIC', seen['plan'])
+        self.assertIn('USING INDEX', seen['plan'])
+        self.assertNotIn('SCAN', seen['place'])
+
     def test_a_birth_with_no_roles_still_cuts_the_dates(self):
         self._unroled_certificate()
         self.build()
