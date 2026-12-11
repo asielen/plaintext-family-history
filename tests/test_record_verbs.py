@@ -364,6 +364,37 @@ class PersonTagCommentLineTests(_Base):
         self.assertEqual(self.thomas.read_bytes(), before)
 
 
+class PersonTagColumnZeroCommentTests(_Base):
+    extra = 'tags:\n  - Railroad worker\n# note at column 0\n  - Mayor\n'
+
+    def test_removing_an_item_after_a_column_zero_comment_removes_it(self) -> None:
+        result = person.run_person_tags(self.root, THOMAS, remove=['Mayor'])
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        after = self.text(self.thomas)
+        self.assertEqual(parse_frontmatter_strict(after)['tags'], ['Railroad worker'])
+        self.assertIn('# note at column 0', after)
+
+    def test_adding_after_a_column_zero_comment_keeps_the_order(self) -> None:
+        result = person.run_person_tags(self.root, THOMAS, add=['Freemason'])
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        after = self.text(self.thomas)
+        self.assertEqual(parse_frontmatter_strict(after)['tags'],
+                         ['Railroad worker', 'Mayor', 'Freemason'])
+        self.assertIn('# note at column 0', after)
+
+    def test_a_write_that_would_not_read_back_as_planned_is_refused(self) -> None:
+        before = self.thomas.read_bytes()
+        real = person._tags_lines
+        person._tags_lines = lambda *a, **k: ['tags:', '  - Railroad worker']   # wrong on purpose
+        try:
+            result = person.run_person_tags(self.root, THOMAS, add=['Freemason'])
+        finally:
+            person._tags_lines = real
+        self.assertEqual(result.exit_code, EXIT_FAILURE)
+        self.assertIn('Nothing was written', self.said(result))
+        self.assertEqual(self.thomas.read_bytes(), before)
+
+
 class PersonTagPlainTextTests(_Base):
     extra = 'tags: Teacher, Farmer\n'
 

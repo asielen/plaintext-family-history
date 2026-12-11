@@ -9380,7 +9380,7 @@ def restricted_field_plan(
         if held:
             return 'already', f'already restricted ({raw if not plain_true else "true"}): nothing to change.'
         return 'edit', FieldEdit(['restricted: true'], 'not restricted', 'restricted',
-                                 undo_command)
+                                 undo_command, expected=True)
     if not held:
         return 'already', 'not restricted: nothing to change.'
     if not plain_true:
@@ -9391,20 +9391,23 @@ def restricted_field_plan(
     if str(meta.get('source_type') or '').strip().lower() == 'dna':
         return 'refused', ('a DNA source is always restricted (SPEC §19), so `--off` will '
                            'not lift it. Nothing was written.')
-    return 'edit', FieldEdit(['restricted: false'], shown, 'not restricted', undo_command)
+    return 'edit', FieldEdit(['restricted: false'], shown, 'not restricted', undo_command, expected=False)
 
 
 def restricted_site_note(*, off: bool, noun: str, dry_run: bool = False) -> list[str]:
     """The plain words a `restrict` verb prints: what the change means for
     what leaves the archive, and that the shared site must be rebuilt in full
-    (the build marks the shared folder NOT READY TO SHARE until it is). On a
+    (a quick `fha site` marks the shared folder NOT READY TO SHARE until it
+    is; this verb does not write that marker itself). On a
     preview the same words are in the "if you go ahead" form, so nothing reads
     as already done."""
-    later = ('Run `fha site --full` before you share the site. Until then the shared '
-             'folder is marked NOT READY TO SHARE.')
+    later = ('The shared site you built earlier still shows them. Run `fha site --full` '
+             'before you share it again. A quick `fha site` marks the folder NOT READY TO '
+             'SHARE until then.')
     if dry_run:
-        later = ('You would then run `fha site --full` before sharing the site; until you '
-                 'do, the shared folder is marked NOT READY TO SHARE.')
+        later = ('The shared site you built earlier would still show them. You would then run '
+                 '`fha site --full` before sharing it again; a quick `fha site` marks the '
+                 'folder NOT READY TO SHARE until then.')
         if off:
             return ['If you go ahead, this is a privacy change: this ' + noun + ' could reach '
                     'the shared site, packets and exports again, as far as the other privacy '
@@ -9422,9 +9425,12 @@ def restricted_site_note(*, off: bool, noun: str, dry_run: bool = False) -> list
         f'This is a privacy change: this {noun} is now kept out of the shared site, packets and '
         'exports (`--include-restricted` can still bring them into a packet you build '
         'yourself).',
-        'The site you built earlier still shows them until it is rebuilt. ' + later,
+        later,
         'Run `fha lint` to see anything typed by hand (a name in a story or a note) that '
         'still shows them.']
+
+
+_NO_EXPECTED_VALUE = object()
 
 
 @dataclasses.dataclass
@@ -9437,17 +9443,22 @@ class FieldEdit:
     old: str
     new: str
     undo: str | None = None
+    # The value the field must parse to once written (None when it is dropped).
+    # Left unset, only "the other fields are unchanged" is checked.
+    expected: object = dataclasses.field(default=_NO_EXPECTED_VALUE)
 
 
 def frontmatter_value_end(lines: list[str], index: int, end: int) -> int:
     """The line after the last line of the top-level key at `lines[index]`:
     its indented continuation lines and a block list's `- item` lines, never
-    the blank lines after them, a column-0 comment or the next key."""
+    the blank lines after them, a column-0 comment or the next key. Blank
+    and column-0 comment lines inside the list are skipped over, so an item
+    that follows one still belongs to the field."""
     last = index
     j = index + 1
     while j < end:
         line = lines[j]
-        if not line.strip():
+        if not line.strip() or line.startswith('#'):
             j += 1
             continue
         if line[:1] in (' ', '\t') or line.startswith('- ') or line.rstrip('\r') == '-':
@@ -9532,6 +9543,18 @@ def edit_frontmatter_field(
         return refuse(f'Refusing to change {label}: {problem}, so saving could corrupt the '
                       f'record. Nothing was written. Open {path} and make the change by '
                       'hand, then run `fha lint` to check it.')
+    if edit.expected is not _NO_EXPECTED_VALUE:
+        fm_after = FRONT_RE.match(new_text)
+        try:
+            meta_after = safe_load_yaml(fm_after.group(1)) if fm_after else None
+        except yaml.YAMLError:
+            meta_after = None
+        got = meta_after.get(key) if isinstance(meta_after, dict) else None
+        if got != edit.expected:
+            return refuse(f'Refusing to change {label}: the {key}: field would read '
+                          f'{got!r} instead of {edit.expected!r}, so saving could leave the '
+                          f'record wrong. Nothing was written. Open {path} and make the '
+                          'change by hand, then run `fha lint` to check it.')
     result.data['old'] = edit.old
     result.data['new'] = edit.new
     if dry_run:

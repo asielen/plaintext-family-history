@@ -3291,7 +3291,8 @@ def run_source_set_title(
         result.add('info', f'{label} already has this title - nothing to change.')
         return result
     undo = ' '.join([fha_launcher(), 'source', 'set-title', shown, shell_quote(old)]) if old else None
-    edit = FieldEdit([f'title: {yaml_inline(new_title)}'], old or '(none)', new_title, undo)
+    edit = FieldEdit([f'title: {yaml_inline(new_title)}'], old or '(none)', new_title, undo,
+                     expected=new_title)
     edit_frontmatter_field(path, text, before_meta, 'title', edit,
                            order=SOURCE_FRONTMATTER_KEY_ORDER, label=label, noun='title',
                            dry_run=dry_run, result=result)

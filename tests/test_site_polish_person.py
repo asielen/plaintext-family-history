@@ -404,7 +404,9 @@ class PortraitShapeTests(_Base):
 
     def test_the_frame_is_a_fixed_width_with_the_height_following(self):
         rule = re.search(r'\n\.person-portrait \{([^}]*)\}', CSS).group(1)
-        self.assertIn('width: 9rem', rule)
+        # A fixed width, 9rem unless the owner's `portrait-size` dial says otherwise.
+        self.assertIn('width: var(--portrait-width)', rule)
+        self.assertRegex(CSS, r'--portrait-width:\s*9rem;')
         self.assertIn('height: auto', rule)
         self.assertNotRegex(rule, r'height: \d')
 
