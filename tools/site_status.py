@@ -902,10 +902,14 @@ class StatusReporter:
                 kind, command=self.command, group=cur)}
         self._write(status)
         if self._drawer is not None:
-            self._drawer.clear('fha site: ' + ('done' if state == 'finished' else 'stopped'))
-            lines = render_summary(status, width=terminal_width(), color=self._color,
-                                   unicode=self._unicode)
-            self._print('\n'.join(lines))
+            # Wait out a draw stuck in a frozen console, so its old frame lands
+            # before the summary instead of on top of it. The summary would
+            # wait on the same frozen console anyway.
+            with self._draw_lock:
+                self._drawer.clear('fha site: ' + ('done' if state == 'finished' else 'stopped'))
+                lines = render_summary(status, width=terminal_width(), color=self._color,
+                                       unicode=self._unicode)
+                self._print('\n'.join(lines))
         elif self.view == 'lines' and state != 'finished':
             # A finished build is followed by the usual "Site built" line.
             self._write_line(render_line(status) + ': ' + status['attention']['text'])

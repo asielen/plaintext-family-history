@@ -458,6 +458,32 @@ class FrozenConsole(unittest.TestCase):
             self.assertLess(time.perf_counter() - began, 3.0)
             self.assertEqual(ss.read_status(root)['state'], 'finished')
 
+    def test_a_stuck_frame_never_lands_on_top_of_the_summary(self):
+        gate = threading.Event()
+        writes = []
+
+        class DrawFrozen(io.StringIO):
+            encoding = 'utf-8'
+
+            def write(self, text):
+                drawing = threading.current_thread().name == 'fha-site-draw'
+                if drawing:
+                    gate.wait(5)
+                writes.append(drawing)
+                return len(text)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(ss, 'DRAW_EVERY', 0.05), mock.patch.object(ss, 'JOIN_WAIT', 0.2):
+            rep = ss.StatusReporter(Path(tmp), mode='standalone', view='screen',
+                                    stream=DrawFrozen(), ticker=True)
+            rep.stage_started('persons')
+            time.sleep(0.3)                          # the draw thread is stuck in write
+            threading.Timer(0.6, gate.set).start()   # let go after finish gave up waiting
+            rep.finish('finished', pages=1)
+            time.sleep(1.0)                          # room for a late frame to land
+        self.assertIn(True, writes)
+        self.assertFalse(writes[-1], 'an old frame was written after the summary')
+
 
 class Stale(unittest.TestCase):
     def test_a_status_not_rewritten_for_two_minutes_has_stopped_whoever_has_its_pid(self):
