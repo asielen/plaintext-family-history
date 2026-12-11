@@ -172,6 +172,74 @@ class FastReadTests(_BothCase):
         self.assert_each_site_as_alone()
 
 
+class WatchedValueTests(unittest.TestCase):
+    """The watchers themselves: every way of reading a value the two sites
+    see differently counts, so no page that read it is handed over."""
+
+    def setUp(self) -> None:
+        import site_slots
+        self.table = site_slots.SlotTable(site_slots.SHARED, (site_slots.LINKED,))
+        self.watch = site_both.Watch(self.table)
+
+    def test_every_way_of_reading_a_differing_set_counts(self):
+        reads = {
+            'set()': lambda s: set(s), 'frozenset()': lambda s: frozenset(s),
+            'sorted': sorted, 's -= x': lambda s: _isub({'b'}, s),
+            's |= x': lambda s: _ior({'z'}, s), 'update': lambda s: {'z'}.update(s),
+            'union': lambda s: {'z'}.union(s), 'isdisjoint': lambda s: {'z'}.isdisjoint(s),
+            'issubset': lambda s: {'a'}.issubset(s), 'x | y': lambda s: s | {'z'},
+            # Asked one member at a time: counts when a member asked differs.
+            'y - x': lambda s: {'b', 'z'} - s, 'copy': lambda s: s.copy(),
+            '==': lambda s: s == {'a'}, 'len': len,
+        }
+        for name, read in reads.items():
+            with self.subTest(name):
+                dual = site_both.DualSet({'a', 'b'}, {'a'}, self.watch, 'test')
+                before = self.table.counted
+                read(dual)
+                self.assertGreater(self.table.counted, before)
+
+    def test_a_differing_set_answers_as_the_family_sites(self):
+        dual = site_both.DualSet({'a', 'b'}, {'a'}, self.watch, 'test')
+        self.assertEqual(set(dual), {'a', 'b'})
+        self.assertEqual(sorted(dual | {'c'}), ['a', 'b', 'c'])
+        self.assertEqual({'a', 'c'} - dual, {'c'})
+        self.assertIn('b', dual)
+
+    def test_a_memo_kept_empty_and_filled_in_after_a_miss_is_marked(self):
+        memo = site_both.TaintDict({}, self.watch, 'memo')
+        memo['k'] = out = []
+        self.table.count('a page read something private')
+        out.append('filled in from it')
+        self.watch.segment()
+        before = self.table.counted
+        memo.get('k')
+        self.assertGreater(self.table.counted, before)
+
+    def test_a_value_set_whole_and_filled_in_after_a_miss_is_marked(self):
+        class Builder:
+            _cache = site_both.GuardAttr('_cache')
+        b = Builder()
+        b.__dict__['_both'] = self.watch
+        b._cache = out = {}
+        self.table.count('a page read something private')
+        out['x'] = 1
+        self.watch.segment()
+        before = self.table.counted
+        b._cache
+        self.assertGreater(self.table.counted, before)
+
+
+def _isub(a: set, b) -> set:
+    a -= b
+    return a
+
+
+def _ior(a: set, b) -> set:
+    a |= b
+    return a
+
+
 class BothWithPhotoCatalogTests(_BothCase):
     photos = True
 

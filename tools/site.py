@@ -13418,12 +13418,8 @@ class _SiteBuilder:
             lo, hi = _year_of(c['date_min']), _year_of(c['date_max'] or c['date_min'])
             if lo is None or hi is None:
                 continue
-            for other, olo, ohi, persons in self._facts_at_place(lid):
-                if not listable(other):
-                    continue
-                d = max(olo - hi, lo - ohi, 0)
-                if d > 5 or not (small or mine & persons):
-                    continue
+            for other, d in self._twin_checked('_near_at_place', sid, lid, lo, hi, small,
+                                               frozenset(mine)):
                 if other not in near_gap or d < near_gap[other]:
                     near_gap[other] = d
                 nearby.setdefault(other, 'Same place and time')
@@ -13437,6 +13433,23 @@ class _SiteBuilder:
             self._related_pending[sid] = chosen
             self._related_chosen[sid] = [other for other, _why in chosen]
         return bool(chosen)
+
+    def _near_at_place(self, sid: str, lid: str, lo: int, hi: int, small: bool,
+                       mine: frozenset) -> tuple[tuple[str, int], ...]:
+        """The records with a fact at `lid` near one of `sid`'s own (from
+        year `lo` to `hi`, naming `mine`), as (record, years apart), for
+        "Same place and time" (`_note_related_sources`). Asked as one
+        question so that `fha site --both` compares only the answer with
+        the preview's, not every fact at the place."""
+        out = []
+        for other, olo, ohi, persons in self._facts_at_place_here(lid):
+            if other == sid or other not in self.source_pages:
+                continue
+            d = max(olo - hi, lo - ohi, 0)
+            if d > 5 or not (small or mine & persons):
+                continue
+            out.append((other, d))
+        return tuple(out)
 
     def _facts_at_place(self, lid: str) -> list[tuple[str, int, int, frozenset]]:
         """`_facts_at_place_here`, checked against the preview's

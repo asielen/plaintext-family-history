@@ -150,6 +150,19 @@ TWIN_CHECKS = {
 SITE_KEYED = frozenset({'_profile_photo_cache', '_derived_from'})
 
 
+# Memos kept per key, by the builder method whose answer for that key each
+# entry is (`memo[k] == method(k)`). An entry marked when it was worked out
+# (on a page that had a miss) is checked against the preview builder's
+# answer for the same key the first time a page reads it, and unmarked when
+# the two are equal: the entry is then the same for both sites after all.
+# The same idea as `TWIN_CHECKS`, one key at a time.
+MEMO_TWIN = {
+    '_obtained_cache': '_source_obtained',
+    '_picked_vitals_cache': '_person_picked_vitals',
+    '_key_facts_cache': '_person_picked_vitals',
+}
+
+
 def _same(a, b) -> bool:
     """Do two values read the same? Anything that cannot say is not."""
     if a is b:
@@ -182,6 +195,35 @@ class Watch:
         self.known: set[str] = set()
         self.twin = None
         self.unverified: set[str] = set()
+        # Values kept this stretch that can still be filled in after they
+        # are kept (`self._x = out`, then `out[...] = ...`), with the miss
+        # count when each was kept (`segment`).
+        self.kept_open: list[tuple[object, object, int]] = []
+
+    def kept(self, where, key, value) -> None:
+        """A value kept as the family site's (an attribute when `where` is
+        None, else a `TaintDict` entry, kept empty) that a page could still
+        fill in."""
+        if isinstance(value, (dict, list, set)):
+            self.kept_open.append((where, key, self.table.counted))
+
+    def close_kept(self) -> None:
+        """At the end of a stretch: a value kept during it, with a miss
+        counted after it was kept, may have been filled in from what
+        differs, so it is marked as if worked out then."""
+        open_, self.kept_open = self.kept_open, []
+        for where, key, at in open_:
+            if self.table.counted <= at:
+                continue
+            if where is None:
+                if self.attr_tags.get(key) is None:
+                    self.attr_tags[key] = 'tainted'
+                    if key in TWIN_CHECKS:
+                        self.unverified.add(key)
+            elif (dict.__contains__(where, key) and where._tags.get(key) is None
+                  and dict.__getitem__(where, key)):
+                # Kept empty and filled in since.
+                where._tags[key] = 'tainted'
 
     def context(self) -> str | None:
         ctx = self.table.context
@@ -205,6 +247,7 @@ class Watch:
     def segment(self) -> None:
         """A record page begins or ends: a value worked out from here on is
         judged by the misses counted from here on."""
+        self.close_kept()
         self.segment_mark = self.table.counted
 
     def tag_for_write(self, since: int | None, own_as_page: bool = False) -> str | None:
@@ -521,6 +564,7 @@ class TaintDict(dict):
         self._w = watch
         self._why = f'kept: {name}'
         self._site_keyed = name in SITE_KEYED
+        self._twin_method = MEMO_TWIN.get(name)
         self._tags: dict = {}
         self._pending: dict = {}
         self._over: dict = {}
@@ -535,8 +579,23 @@ class TaintDict(dict):
             return
         tags = self._over_tags if layer == 'over' else self._tags
         tag = tags.get(k)
+        if tag is not None and layer == 'base' and self._twin_method and w.counting() \
+                and self._twin_agrees(k):
+            self._tags[k] = tag = None
         if tag is not None:
             w.read_tag(tag, self._why)
+
+    def _twin_agrees(self, k) -> bool:
+        """Does the preview builder's answer for `k` (`MEMO_TWIN`) equal
+        the family site's entry?"""
+        twin = self._w.twin
+        if twin is None:
+            return False
+        try:
+            theirs = getattr(twin, self._twin_method)(k)
+        except Exception:  # noqa: BLE001 - not worked out is not the same
+            return False
+        return _same(dict.get(self, k, _MISSING), theirs)
 
     def _lookup(self, k):
         """(layer, value) for `k` as the current words see it."""
@@ -640,6 +699,9 @@ class TaintDict(dict):
             return
         dict.__setitem__(self, k, v)
         self._tags[k] = tag
+        if tag is None and isinstance(v, (dict, list, set)) and not v:
+            # Kept empty, to be filled in: `memo[k] = out`, then `out[...]`.
+            w.kept(self, k, v)
 
     def setdefault(self, k, default=None):
         layer, v = self._lookup(k)
@@ -806,6 +868,8 @@ class GuardAttr:
             return
         d[name] = value
         w.attr_tags[name] = tag
+        if tag is None:
+            w.kept(None, name, value)
         if tag == 'tainted' and name in TWIN_CHECKS:
             w.unverified.add(name)
 
