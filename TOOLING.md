@@ -1832,11 +1832,11 @@ Replaces: "The record is removed before the folder changes and written when the 
 
 **Quick builds** *(build pending)*. Three changes make a build after a few edits take seconds.
 
-- Each shared page is rebuilt only when something it shows changed, judged from the inputs the journal records for it: photo and gallery pages first, then the lists and data files.
+- Each shared page is rebuilt only when something it shows changed, judged from the inputs the journal records for it: photo and gallery pages first, then the lists and data files. A page that depends on the date (the wall calendar, which shows the build's own year) records the date it was built for as one of its inputs, so a quick build in a new year rebuilds it.
 - When a menu item or footer link comes or goes, every existing page's `<header class="site-header">` and `<footer class="site-footer">` blocks are rewritten in place for that page (its marked section kept), and the page is not rebuilt. The menu cases of the `links` log entry and of "Always a full build" go.
 - The quick build is the default. `fha site` with a usable journal for the folder rebuilds what changed, and builds in full otherwise. `fha site --full` asks for a full build, the step before sharing. `--changed` stays as another name for the default.
 
-A quick build writes in place. Into a shared folder it first puts the `NOT READY TO SHARE` file there and removes it only when the quick build finishes, so a quick build that stops leaves the shared folder marked not ready to share, and the next `fha site` finishes the job.
+A quick build writes in place. Into a shared folder it first puts the `NOT READY TO SHARE` file there and removes it when the quick build finishes, unless the pending-rebuild log still holds a `privacy` entry, in which case the file stays until `fha site --full` clears it, as today. A quick build that stops leaves the shared folder marked not ready to share, and the next `fha site` finishes the job.
 
 Replaces: "plus every shared page" in the `--changed` rule; "The default build empties its folder"; "and to run `fha site` without --changed" in the `links` entry; and every instruction to run `fha site` for a full build, which becomes `fha site --full`: the name and words of `NOT READY TO SHARE - run fha site.txt`, and W204's messages and "A full `fha site` clears it." (§3).
 
