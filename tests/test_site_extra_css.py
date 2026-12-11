@@ -158,6 +158,29 @@ class TestExtraCssQuickBuild(_CssCase):
         self.assertEqual((self.out / 'assets' / 'custom.css').read_text(encoding='utf-8'),
                          ':root { --accent: #654321 }\n')
 
+    def test_a_sheet_that_cannot_be_copied_stops_the_swap_and_names_the_file(self) -> None:
+        import site_journal
+        with unittest.mock.patch.object(site_journal, 'swap', lambda *a, **k: 'a file is open'):
+            _quiet(site.run_site, self.root, self.out)
+        (_COPY / 'custom.css').write_text(':root { --accent: #654321 }\n', encoding='utf-8')
+        old = (self.out / 'assets' / 'custom.css').read_bytes()
+
+        def refuses(*args, **kwargs):
+            raise PermissionError(13, 'Permission denied', str(_COPY / 'custom.css'))
+        with unittest.mock.patch.object(site_css, 'copy_css', refuses), \
+                unittest.mock.patch.object(site_journal, 'swap') as swap:
+            result = _quiet(site.run_site, self.root, self.out, changed=True)
+        swap.assert_not_called()
+        self.assertFalse(result['swapped'])
+        self.assertTrue(any('custom.css' in m and 'could not be copied' in m
+                            for m in result['messages']), result['messages'])
+        self.assertEqual((self.out / 'assets' / 'custom.css').read_bytes(), old)
+        # The finished build is still waiting: the next try puts it in place.
+        result = _quiet(site.run_site, self.root, self.out, changed=True)
+        self.assertTrue(result['swapped'], result['messages'])
+        self.assertEqual((self.out / 'assets' / 'custom.css').read_text(encoding='utf-8'),
+                         ':root { --accent: #654321 }\n')
+
     def test_a_waiting_build_is_not_put_in_place_after_a_sheet_comes_or_goes(self) -> None:
         import site_journal
         head = {'mode': 'standalone', 'tools': 't', 'config': None, 'css': []}

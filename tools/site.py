@@ -27418,7 +27418,10 @@ class _SiteBuilder:
         try:
             site_css.copy_css(self.assets_dir)
         except OSError as e:
-            self.messages.append(f'WARNING: could not copy the style sheets into the site ({e}).')
+            named = f' {Path(e.filename).name}' if getattr(e, 'filename', None) else 's'
+            self.messages.append(f'WARNING: could not copy the style sheet{named} into the site '
+                                 f'({e.strerror or e}). The site shows its old styles until '
+                                 'you run `fha site` again.')
 
     # - home pedigree (#115) -
 
@@ -32755,13 +32758,24 @@ def _finish_swap(archive_root: Path, out_dir: Path, staging: Path, journal, writ
     # place always has the ones in the design folder now, even when the build
     # finished before the last edit to them (a swap that failed and is tried
     # again after a colour change).
-    try:
-        site_css.copy_css(staging / 'assets')
-    except OSError:
-        pass
-    problem = site_journal.swap(out_dir, staging, built.get('owned') or [])
     messages: list[str] = []
     notes = [how] if how else []
+    try:
+        site_css.copy_css(staging / 'assets')
+    except OSError as exc:
+        # Never put a site in place with the old colours and call it done:
+        # the finished build stays waiting for the next try.
+        where = Path(exc.filename).name if exc.filename else 'a style sheet'
+        messages.append(
+            f'WARNING: the new site is built, but the style sheet {where} could not be copied '
+            f'into it ({exc.strerror or exc}), so it was not put in place. Close any program '
+            'that has that file open, then run `fha site` again: it will only put the '
+            'finished build in place.')
+        return {'status': 'ok', 'messages': messages, 'out_dir': out_dir,
+                'pages': built.get('pages') or 0, 'notes': notes, 'rebuilt': None,
+                'deferred': None, 'skipped': list(built.get('skipped') or []),
+                'swapped': False}
+    problem = site_journal.swap(out_dir, staging, built.get('owned') or [])
     if problem:
         messages.append(_swap_failed_message(problem, out_dir, archive_root))
     else:
