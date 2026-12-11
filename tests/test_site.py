@@ -3106,8 +3106,9 @@ class DerivativeCacheTests(_Base):
         self.assertFalse(stray.exists())
         self.assertEqual(self._cache_notes(), [real])
 
-    def _cli(self):
-        """Run `fha site` the way the owner does, returning (exit, stdout, stderr)."""
+    def _cli(self, *, full=False):
+        """Run `fha site` the way the owner does, returning (exit, stdout, stderr).
+        `full`: `fha site --full`, every page (plain `fha site` is the quick build)."""
         fha_yaml = self.archive_root / 'fha.yaml'
         if not fha_yaml.exists():
             fha_yaml.write_text('roots:\n  photos: photos\n', encoding='utf-8')
@@ -3117,7 +3118,7 @@ class DerivativeCacheTests(_Base):
         write_path_manifest(
             index_manifest_path(self.archive_root), record_path_manifest(self.archive_root))
         args = argparse.Namespace(root=str(self.archive_root), out=str(self.out_dir),
-                                  linked=False, dry_run=False)
+                                  linked=False, dry_run=False, full=full)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = site._cmd_site(args)
@@ -3141,7 +3142,7 @@ class DerivativeCacheTests(_Base):
         note = self._cache_notes()[0]   # the full-size copy; the small one stays good
         note.write_text('{', encoding='utf-8')
 
-        code, out, err = self._cli()
+        code, out, err = self._cli(full=True)   # a full build reads every picture again
         self.assertEqual(code, site.EXIT_CLEAN, err)
         self.assertIn('Site built', out)
         self.assertIn('could not be read back', err)
