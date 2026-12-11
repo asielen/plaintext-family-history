@@ -127,6 +127,22 @@ class BuildTimer:
             self.page_time(path, secs)
         self.passes += earlier.passes
 
+    def absorb_report(self, report: dict) -> None:
+        """Add the time a stopped build already spent (its `report`, kept in
+        the journal), so the build that carries it on saves the timings of
+        the whole build, not only of its own part."""
+        for key, phase in (report.get('phases') or {}).items():
+            if key not in PHASE_GROUP or not isinstance(phase, dict):
+                continue
+            self.seconds[key] = self.seconds.get(key, 0.0) + float(phase.get('seconds') or 0)
+            self.pages[key] = self.pages.get(key, 0) + int(phase.get('pages') or 0)
+        for outcome, n in (report.get('pictures') or {}).items():
+            if outcome in self.pictures:
+                self.pictures[outcome] += int(n or 0)
+        for page in report.get('slowest_pages') or []:
+            if isinstance(page, dict) and page.get('path'):
+                self.page_time(str(page['path']), float(page.get('seconds') or 0))
+
     def report(self, *, mode: str = '', full: bool = True) -> dict:
         slowest = heapq.nlargest(SLOWEST, self._page_secs.items(), key=lambda kv: (kv[1], kv[0]))
         return {
@@ -328,8 +344,17 @@ def read_status(archive_root: Path) -> dict | None:
     return read_status_checked(archive_root)[0]
 
 
+def next_step(command: str, build_kind: str = 'full build') -> str:
+    """What to run after a build stopped. A full build keeps a journal and
+    the next one carries on from it; a quick build wrote in place, so the
+    next build is a whole one."""
+    if str(build_kind or '').startswith('full build'):
+        return f'Run `{command}` to carry on from where it stopped.'
+    return f'Run `{command}` to build again.'
+
+
 def attention_sentence(kind: str, *, finish: float | None = None, command: str = 'fha site',
-                       group: str = '') -> str:
+                       group: str = '', build_kind: str = 'full build') -> str:
     """The plain sentence on the view's last line when something changes the
     wait. Always says when it will be done or what to do."""
     when = f' Done about {fmt_clock(finish)}.' if finish else ''
@@ -339,7 +364,7 @@ def attention_sentence(kind: str, *, finish: float | None = None, command: str =
     if kind == 'disk':
         return 'The disk is almost full. Free some space, or the build will stop.'
     if kind == 'stopped':
-        return f'The build stopped{where}. Run `{command}` to build again.'
+        return f'The build stopped{where}. {next_step(command, build_kind)}'
     if kind == 'failed':
         return (f'The build stopped{where} because of an error. The details are in '
                 f'{LOG_FILE.as_posix()}. Run `{command}` to build again.')
@@ -388,7 +413,8 @@ def effective_status(status: dict, alive: bool | None = None, now: float | None 
     out['state'] = 'stopped'
     cur = next((g['name'] for g in status.get('groups', []) if g.get('state') == 'running'), '')
     out['attention'] = {'kind': 'stopped', 'text': attention_sentence(
-        'stopped', command=status.get('command') or 'fha site', group=cur)}
+        'stopped', command=status.get('command') or 'fha site', group=cur,
+        build_kind=status.get('kind') or '')}
     return out
 
 
@@ -938,7 +964,7 @@ class StatusReporter:
             kind = 'failed' if state == 'failed' else 'stopped'
             cur = next((g['name'] for g in status['groups'] if g['state'] == 'running'), '')
             status['attention'] = {'kind': kind, 'text': attention_sentence(
-                kind, command=self.command, group=cur)}
+                kind, command=self.command, group=cur, build_kind=self.kind)}
         self._write(status)
         if self._drawer is not None:
             # Wait out a draw stuck in a frozen console, so its old frame lands

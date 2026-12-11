@@ -39,19 +39,29 @@ per line, each with a type `t`:
           its folder (for the swap) and the pages it skipped;
   end     the folder is complete and in place (after the swap, or at the end
           of a build that wrote in place): the size and time of every file
-          in it.
+          in it;
+  timings written as a build stops (Ctrl+C, `--stop`): the time each stage
+          took so far, so the build that carries on can save the timings of
+          the whole build (`site_status.BuildTimer.absorb_report`).
 
 A line cut short by a kill is ignored. A journal with an `end` line is the
-folder's build record for `fha site --changed` (`build_record`).
+folder's build record for `fha site --changed` (`build_record`). A carried
+unit whose files are gone from the staging folder is built again
+(`units_missing_files`).
 
-THE STAGING FOLDER AND THE SWAP (`swap`). The old folder is renamed aside,
-the staging folder takes its name, and the old one is deleted. Just before,
-every file in the old folder the build does not own (anything outside the
-build's reset targets, the ownership marker and the "not ready to share"
-file) is copied into the staging folder, so the owner's own files are still
-there afterwards. If the swap cannot happen (on Windows, a window holding a
-file open), the finished build stays in staging and the next `fha site`
-only swaps.
+THE STAGING FOLDER AND THE SWAP (`swap`). The old folder is renamed aside
+under a name only the tools use (`site.fha-old`), the staging folder takes
+its name, and the old one is deleted; one that cannot be deleted is deleted
+by the next build, which says so if it still cannot (`clear_leftovers`).
+Just before, every file in the old folder the build does not own (anything
+outside the build's reset targets, the ownership marker and the "not ready
+to share" file) is copied into the staging folder, so the owner's own files
+are still there afterwards; a link the owner put there is made again as a
+link, never copied through. An output folder that is itself a link is
+followed: the build is staged beside, and swapped into, the folder it
+points to (`real_folder`). If the swap cannot happen (on Windows, a window
+holding a file open), the finished build stays in staging and the next
+`fha site` only swaps.
 
 Nothing here decides privacy: the build remakes every privacy decision from
 the current records in `Getting ready` and starts over when any differs from
@@ -63,13 +73,16 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
 JOURNAL_VERSION = 1
 JOURNAL_DIR = Path('.cache') / 'site-builds'
 STAGING_SUFFIX = '.building'
-ASIDE_SUFFIX = '.old'
+# The old site's name while the new one takes its place: a name only these
+# tools use, so a `site.old` backup of the owner's is never mistaken for it.
+ASIDE_SUFFIX = '.fha-old'
 
 
 def folder_key(out_dir: Path) -> str:
@@ -94,8 +107,10 @@ def legacy_record_path(archive_root: Path, out_dir: Path) -> Path:
 
 def staging_dir(out_dir: Path) -> Path | None:
     """`generated/site.building/` for `generated/site/`; None for a folder
-    with no name of its own to put a sibling beside (a drive's root)."""
-    out_dir = Path(out_dir)
+    with no name of its own to put a sibling beside (a drive's root). For an
+    output folder that is a link, beside the folder it points to
+    (`real_folder`)."""
+    out_dir = real_folder(out_dir)
     if not out_dir.name or out_dir.parent == out_dir:
         return None
     return out_dir.with_name(out_dir.name + STAGING_SUFFIX)
@@ -130,6 +145,22 @@ class Journal:
     skipped: list[dict] = field(default_factory=list)
     built: dict | None = None
     end: dict | None = None
+    timings: dict | None = None     # the stopped runs' timing report, the last one
+
+
+def units_missing_files(journal: Journal, folder: Path) -> set[str]:
+    """The finished units whose files are not all in `folder` any more (a
+    page deleted by hand, or taken by antivirus): built again, not trusted."""
+    folder = Path(folder)
+    return {key for key, line in journal.units.items()
+            if any(not (folder / rel).is_file() for rel in (line.get('rec') or {}).get('files') or [])}
+
+
+def shared_files_missing(journal: Journal, folder: Path) -> bool:
+    """Is any file a finished shared page wrote gone from `folder`?"""
+    folder = Path(folder)
+    return any(not (folder / rel).is_file()
+               for line in journal.shared for rel in line.get('files') or [])
 
 
 def read_journal(path: Path) -> Journal | None:
@@ -174,6 +205,8 @@ def read_journal(path: Path) -> Journal | None:
             journal.built = line
         elif kind == 'end':
             journal.end = line
+        elif kind == 'timings' and isinstance(line.get('report'), dict):
+            journal.timings = line['report']
     return journal
 
 
@@ -337,10 +370,36 @@ def forget(archive_root: Path, out_dir: Path) -> None:
 
 # - the staging folder and the swap -
 
+def is_link(path: Path | str) -> bool:
+    """Is `path` a link to somewhere else: a symlink, or on Windows a
+    junction or any other reparse point (which `os.path.islink` misses)?"""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    attrs = getattr(st, 'st_file_attributes', 0)
+    return bool(attrs & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400))
+
+
+def real_folder(out_dir: Path) -> Path:
+    """The folder a site really lives in. An output folder that is a link
+    (a junction into a synced or shared folder) is followed: the build is
+    staged beside, and swapped into, the folder it points to, so the link
+    keeps pointing at the new site."""
+    out_dir = Path(out_dir)
+    if is_link(out_dir):
+        return Path(os.path.realpath(out_dir))
+    return out_dir
+
+
 def owner_files(folder: Path, owned: list[str]) -> list[str]:
     """The files in a site folder the build does not own: everything outside
     `owned` (site-relative paths of the build's reset targets, the marker and
-    the "not ready to share" file), as site-relative paths."""
+    the "not ready to share" file), as site-relative paths. A link the
+    owner put there (a junction to a photos folder) is listed itself and
+    never walked into."""
     owned_set = {o.strip('/') for o in owned}
     out: list[str] = []
     folder = Path(folder)
@@ -349,8 +408,15 @@ def owner_files(folder: Path, owned: list[str]) -> list[str]:
     for dirpath, dirs, files in os.walk(folder):
         rel_dir = os.path.relpath(dirpath, folder).replace('\\', '/')
         rel_dir = '' if rel_dir == '.' else rel_dir + '/'
-        dirs[:] = sorted(d for d in dirs if (rel_dir + d) not in owned_set
-                         and not os.path.islink(os.path.join(dirpath, d)))
+        walk = []
+        for d in sorted(dirs):
+            if (rel_dir + d) in owned_set:
+                continue
+            if is_link(os.path.join(dirpath, d)):
+                out.append(rel_dir + d)
+            else:
+                walk.append(d)
+        dirs[:] = walk
         for name in sorted(files):
             rel = rel_dir + name
             if rel not in owned_set:
@@ -361,49 +427,112 @@ def owner_files(folder: Path, owned: list[str]) -> list[str]:
 def copy_owner_files(old: Path, staging: Path, owned: list[str]) -> None:
     """Copy each of the owner's own files from the old folder into the
     staging folder (`owner_files`), keeping their times, so they are still
-    there after the swap. A file the staging folder already has is left."""
+    there after the swap. A copy already in the staging folder (from a swap
+    that could not finish) is kept only when its size and time still match:
+    a file edited since, or a copy cut short, is copied again. A link is
+    made again as a link."""
     for rel in owner_files(old, owned):
-        dest = Path(staging) / rel
-        if dest.exists():
+        src, dest = Path(old) / rel, Path(staging) / rel
+        if is_link(src):
+            if not (dest.exists() or is_link(dest)):
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                _copy_link(src, dest)
+            continue
+        if dest.is_file() and file_sig(dest) == file_sig(src):
             continue
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(Path(old) / rel, dest)
+        shutil.copy2(src, dest)
+
+
+def _copy_link(src: Path, dest: Path) -> None:
+    target = os.path.realpath(src)
+    if os.name == 'nt' and getattr(os.path, 'isjunction', lambda _p: False)(src):
+        import _winapi
+        _winapi.CreateJunction(target, str(dest))
+    else:
+        os.symlink(target, dest, target_is_directory=os.path.isdir(target))
 
 
 def remove_tree(folder: Path) -> None:
     """Delete a folder this build made (a staging folder, an old folder set
-    aside), never following a link inside it."""
+    aside), never following a link in it: a link is removed, not what it
+    points to."""
     folder = Path(folder)
-    if not folder.exists() and not folder.is_symlink():
+    if is_link(folder):
+        try:
+            os.unlink(folder)
+        except (IsADirectoryError, PermissionError):
+            os.rmdir(folder)          # a junction
         return
-    if folder.is_symlink() or not folder.is_dir():
+    if not folder.exists():
+        return
+    if not folder.is_dir():
         folder.unlink()
         return
     shutil.rmtree(folder)
 
 
+def aside_folders(out_dir: Path) -> list[Path]:
+    """The old sites the swap set aside beside `out_dir` and has not
+    deleted yet: `site.fha-old`, `site.fha-old-2`, ..., oldest name first.
+    Only these tool-made names are ever touched: a `site.old` backup of the
+    owner's is not one."""
+    out_dir = Path(out_dir)
+    base = out_dir.name + ASIDE_SUFFIX
+    found: list[tuple[int, Path]] = []
+    try:
+        entries = list(os.scandir(out_dir.parent))
+    except OSError:
+        return []
+    for entry in entries:
+        name = entry.name
+        if name == base:
+            n = 1
+        elif name.startswith(base + '-') and name[len(base) + 1:].isdigit():
+            n = int(name[len(base) + 1:])
+        else:
+            continue
+        if entry.is_dir(follow_symlinks=False):
+            found.append((n, Path(entry.path)))
+    return [path for _n, path in sorted(found)]
+
+
+def clear_leftovers(out_dir: Path) -> list[tuple[Path, str]]:
+    """Delete the old sites set aside beside `out_dir` that a swap could
+    not delete (a window held a file open). The ones that still cannot be
+    deleted, each with the reason, so the build can say so."""
+    left: list[tuple[Path, str]] = []
+    for path in aside_folders(real_folder(out_dir)):
+        try:
+            remove_tree(path)
+        except OSError as e:
+            left.append((path, _why(e)))
+    return left
+
+
 def swap(out_dir: Path, staging: Path, owned: list[str]) -> str | None:
     """Put the finished build in `staging` in place of `out_dir`: copy the
-    owner's own files over, rename the old folder aside, rename the staging
-    folder in, delete the old one. None when done, else the reason it could
-    not be done (the finished build is still in staging, the old folder as
-    it was)."""
-    out_dir, staging = Path(out_dir), Path(staging)
-    aside = out_dir.with_name(out_dir.name + ASIDE_SUFFIX)
-    old = out_dir
-    if aside.exists():
-        if out_dir.exists():
-            try:
-                remove_tree(aside)    # left by an earlier swap that could not delete it
-            except OSError:
-                aside = _free_name(aside)
-        else:
-            old = aside               # an earlier swap stopped half way
-    try:
-        copy_owner_files(old, staging, owned)
-    except OSError as e:
-        return f'your own files in {out_dir.name} could not be copied over ({_why(e)})'
-    if old == out_dir and out_dir.exists():
+    owner's own files over, rename the old folder aside (under a name only
+    the tools use, `aside_folders`), rename the staging folder in, delete
+    the old one. An output folder that is a link swaps the folder it points
+    to (`real_folder`). None when done, else the reason it could not be
+    done (the finished build is still in staging, the old folder as it
+    was). An old folder that cannot be deleted is left for
+    `clear_leftovers`."""
+    out_dir, staging = real_folder(out_dir), Path(staging)
+    if out_dir.exists():
+        old: Path | None = out_dir
+    else:
+        earlier = aside_folders(out_dir)
+        old = earlier[-1] if earlier else None   # an earlier swap stopped half way
+    if old is not None:
+        try:
+            copy_owner_files(old, staging, owned)
+        except OSError as e:
+            return f'your own files in {out_dir.name} could not be copied over ({_why(e)})'
+    aside = None
+    if out_dir.exists():
+        aside = _free_name(out_dir.with_name(out_dir.name + ASIDE_SUFFIX))
         try:
             os.replace(out_dir, aside)
         except OSError as e:
@@ -411,23 +540,27 @@ def swap(out_dir: Path, staging: Path, owned: list[str]) -> str | None:
     try:
         os.replace(staging, out_dir)
     except OSError as e:
-        try:
-            os.replace(aside, out_dir)
-        except OSError:
-            pass
+        if aside is not None:
+            try:
+                os.replace(aside, out_dir)
+            except OSError:
+                pass
         return _why(e)
-    try:
-        remove_tree(aside)
-    except OSError:
-        pass                          # the next swap tries again
+    if aside is not None:
+        try:
+            remove_tree(aside)
+        except OSError:
+            pass                      # `clear_leftovers` says so and tries again
     return None
 
 
 def _free_name(path: Path) -> Path:
+    if not (path.exists() or is_link(path)):
+        return path
     n = 2
     while True:
         cand = path.with_name(f'{path.name}-{n}')
-        if not cand.exists():
+        if not (cand.exists() or is_link(cand)):
             return cand
         n += 1
 

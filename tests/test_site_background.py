@@ -307,6 +307,7 @@ class RealChild(ScratchArchive):
             code, std, err = run(args_for(self.root, stop=True))
         self.assertEqual(code, 0, std + err)
         self.assertIn('stopped', (std + err).lower())
+        self.assertIn('to carry on from where it stopped', ' '.join((std + err).split()))
         status = ss.read_status(self.root)
         self.assertEqual(status['state'], 'stopped')
         self.assertIn('fha site', status['attention']['text'])
@@ -327,7 +328,7 @@ class RealChild(ScratchArchive):
         self.assertIn('stopped', std.lower())
         flat = ' '.join(std.split())
         self.assertIn('Run `fha site', flat)
-        self.assertIn('to build again', flat)
+        self.assertIn('to carry on from where it stopped', flat)
 
     def test_a_new_build_can_start_after_a_stop(self):
         with self.slow():

@@ -31742,9 +31742,9 @@ def _site_payload(
     if swap:
         return _swap_payload(archive_root, out_dir, staging, journal_file, mode=mode)
     if fresh and not dry_run:
-        if staging is not None:
-            site_journal.remove_tree(staging)
-        site_journal.forget(archive_root, out_dir)
+        refused = _clear_staging(archive_root, out_dir, staging)
+        if refused:
+            return refused
     unfinished = staging is not None and staging.is_dir()
 
     # What the archive's own folders hold, read before the index is opened:
@@ -31812,13 +31812,19 @@ def _site_payload(
                 how = site_journal.where_it_stopped(journal, {
                     's': len(builder.source_pages), 'p': len(builder.person_pages),
                     'l': len(builder.place_pages), 'e': len(builder.event_views)})
-                if journal.built is not None and not journal.skipped and _nothing_changed(
-                        builder, journal, inputs, decisions, archive_root):
-                    # Finished before, but not put in place: only the swap.
-                    if announce is not None:
-                        announce(how)
-                    return _finish_swap(archive_root, out_dir, staging, journal, writer,
-                                        mode=mode, how=how)
+                if journal.built is not None and not journal.skipped:
+                    if (not site_journal.units_missing_files(journal, staging)
+                            and not site_journal.shared_files_missing(journal, staging)
+                            and _nothing_changed(builder, journal, inputs, decisions,
+                                                 archive_root)):
+                        # Finished before, but not put in place: only the swap.
+                        if announce is not None:
+                            announce(how)
+                        return _finish_swap(archive_root, out_dir, staging, journal, writer,
+                                            mode=mode, how=how)
+                    how = ('The last build finished but was not put in place, and some of '
+                           'its pages are out of date. Building those again, then putting it '
+                           'in place.')
             if announce is not None:
                 announce(how)
         elif changed:
@@ -31838,7 +31844,9 @@ def _site_payload(
             status.set_kind('full build')
         if staged:
             if plan is None:
-                site_journal.remove_tree(staging)     # a fresh start
+                refused = _clear_staging(archive_root, out_dir, staging)     # a fresh start
+                if refused:
+                    return refused
             builder._set_out_dir(staging)
         try:
             site_journal.legacy_record_path(archive_root, out_dir).unlink()
@@ -31862,6 +31870,11 @@ def _site_payload(
                        if key not in plan.rebuild and key in _unit_keys(builder)]
             if journal.links:
                 carried.append({'t': 'links', 'parts': journal.links})
+            if journal.timings:
+                # The time the stopped runs spent: this build's timing file
+                # is then the whole build's (a later stop writes the sum).
+                builder.timings.absorb_report(journal.timings)
+                carried.append({'t': 'timings', 'report': journal.timings})
             start_journal(builder, carried)
         else:
             start_journal(builder, [])
@@ -31878,7 +31891,10 @@ def _site_payload(
                     builder.close()
                     status.restart_pass(full=True)
                     builder = new_builder(earlier)
-                    site_journal.remove_tree(staging)
+                    writer.close()
+                    refused = _clear_staging(archive_root, out_dir, staging)
+                    if refused:
+                        return refused
                     builder._set_out_dir(staging)
                     start_journal(builder, [])
                     pages = builder.run()
@@ -31910,6 +31926,14 @@ def _site_payload(
                     plan.deferred += [(rid, site_changes.PENDING_REBUILD_PRIVACY) for rid in went]
                     plan.deferred += [(rid, 'links') for rid in came]
                     menu_note = _menu_gained_note(manifest, after)
+        except KeyboardInterrupt:
+            # Ctrl+C or `--stop`: the time spent so far, for the build that
+            # carries this one on (a hard kill loses it, and that build's
+            # timings are then not saved as a full build's).
+            if staged:
+                builder.timings.end()
+                writer.write({'t': 'timings', 'report': builder.timings.report(mode=mode)})
+            raise
         except OSError as exc:
             # _reset_output raises in standalone mode if stale pages can't be removed.
             msg = (
@@ -31921,7 +31945,10 @@ def _site_payload(
                       'photo_names': builder.photo_name_walks, 'static': builder.static_files(),
                       'owned': builder.owned_paths(), 'skipped': builder.skipped,
                       'pages': pages})
-        builder.timings.write(archive_root, mode=mode, full=plan is None)
+        # A build that carried a stopped one on is a full build when it holds
+        # the stopped runs' time too (the journal's `timings` line).
+        builder.timings.write(archive_root, mode=mode,
+                              full=plan is None or (resume and bool(journal.timings)))
         swapped = True
         waiting_notes: list[str] = []
         if staged:
@@ -31936,6 +31963,7 @@ def _site_payload(
                     swapped = True
                     waiting_notes = site_changes.finish_build(archive_root, out_dir, mode=mode,
                                                               deferred=None)
+                    waiting_notes += _leftover_notes(out_dir, archive_root)
                     writer.write({'t': 'end', 'outputs': site_changes.scan_outputs(out_dir)})
         else:
             # The list of what a quick build left for the next full one, and
@@ -31959,6 +31987,25 @@ def _site_payload(
         writer.close()
         builder.close()
         conn.close()
+
+
+def _clear_staging(archive_root: Path, out_dir: Path, staging: Path | None) -> dict | None:
+    """Start over: forget the journal first, then delete the staging folder.
+    The journal goes first so a folder only half deleted (a file held open)
+    is never carried on from. None when done, else the payload that says
+    in plain words what could not be cleared."""
+    site_journal.forget(archive_root, out_dir)
+    if staging is None:
+        return None
+    try:
+        site_journal.remove_tree(staging)
+    except OSError as exc:
+        where = _display_path(staging, archive_root)
+        why = exc.strerror or str(exc)
+        return {'status': 'reset-failed', 'out_dir': out_dir, 'pages': 0, 'messages': [
+            f'ERROR: could not clear the unfinished build in {where} ({why}). Close any '
+            'program using a file there, then run `fha site` again: it starts the build over.']}
+    return None
 
 
 def _unit_keys(builder: _SiteBuilder) -> set[str]:
@@ -32008,6 +32055,9 @@ def _resume_plan(builder: _SiteBuilder, journal, inputs: dict, *, mode: str, too
             return 'a privacy decision changed since it stopped'
     found.rebuild |= {f's:{rid}' for rid, why in found.deferred
                       if why in ('related', 'kin') and rid in builder.source_pages}
+    # A page the journal lists but the staging folder no longer has (taken
+    # by antivirus, deleted by hand) is built again, never trusted.
+    found.rebuild |= site_journal.units_missing_files(journal, staging)
     found.deferred = []
     found.resume = True
     return found
@@ -32041,11 +32091,22 @@ def _finish_swap(archive_root: Path, out_dir: Path, staging: Path, journal, writ
         messages.append(_swap_failed_message(problem, out_dir, archive_root))
     else:
         notes += site_changes.finish_build(archive_root, out_dir, mode=mode, deferred=None)
+        notes += _leftover_notes(out_dir, archive_root)
         _append_end(writer, journal, out_dir)
     return {'status': 'ok', 'messages': messages, 'out_dir': out_dir,
             'pages': built.get('pages') or 0, 'notes': notes, 'rebuilt': None,
             'deferred': None, 'skipped': list(built.get('skipped') or []),
             'swapped': not problem}
+
+
+def _leftover_notes(out_dir: Path, archive_root: Path) -> list[str]:
+    """Delete the old copies of the site earlier swaps set aside and could
+    not delete (`site_journal.clear_leftovers`); one plain line for each
+    that still cannot be deleted."""
+    return [f'Could not delete {_display_path(path, archive_root)}, an old copy of the site '
+            f'set aside when the new one was put in place ({why}). The next build tries '
+            'again, or delete it yourself once nothing has it open.'
+            for path, why in site_journal.clear_leftovers(out_dir)]
 
 
 def _append_end(writer, journal, out_dir: Path) -> None:
@@ -32514,11 +32575,14 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
             captured = io.StringIO()
             sys.stderr = captured
 
+    announced: set[str] = set()
+
     def announce(text: str) -> None:
         # Where a stopped build is carried on from, said as it starts. On a
         # drawn view it waits for the end summary, among the notes.
         if not screen and not getattr(args, 'quiet', False):
             print(text, file=sys.stderr)
+            announced.add(text)   # said once: not again among the notes at the end
     try:
         result = run_site(
             archive_root, out_dir,
@@ -32633,7 +32697,8 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
         else:
             print(f'Site built: {result["pages"]} pages ({mode}) in {where}')
         for note in result.get('notes') or []:
-            print(note, file=sys.stderr)
+            if note not in announced:
+                print(note, file=sys.stderr)
     if not getattr(args, 'linked', False) and not _PIL_AVAILABLE:
         print('Note: Pillow is not installed, so images were omitted. Install it with '
               f'`{pip_command("pillow")}` for photos in the standalone site.', file=sys.stderr)

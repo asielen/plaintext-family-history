@@ -341,6 +341,186 @@ class SkippedPageTests(_Case):
         self.assertIn('could not be built this time', page)
 
 
+def make_junction(link: Path, target: Path) -> None:
+    """A Windows junction (a symlink elsewhere): the kind of link an owner
+    makes to put the site in a synced or shared folder."""
+    if os.name == 'nt':
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def is_link(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(os.path, 'isjunction') and os.path.isjunction(path))
+
+
+class TrustedOnlyWhatIsThereTests(_Case):
+    """A resumed build believes its journal only for pages still in the
+    staging folder."""
+
+    def test_a_page_gone_from_staging_is_built_again(self):
+        self.stop('places', 1)
+        page = self.staging / 'persons' / f'{THOMAS_ID}.html'
+        self.assertTrue(page.exists())
+        page.unlink()                 # antivirus, or a hand in the folder
+        result = self.build()
+        self.assertIn('Carrying on from there', self.notes(result))
+        self.assert_same()
+
+    def test_a_page_gone_from_a_finished_build_waiting_is_built_again(self):
+        with unittest.mock.patch.object(site_journal, 'swap', return_value='a file is open'):
+            self.build()
+        (self.staging / 'persons' / f'{THOMAS_ID}.html').unlink()
+        self.build()
+        self.assert_same()
+
+    def test_fresh_that_cannot_clear_the_staging_folder_says_so(self):
+        """A locked file stops `--fresh` half way through clearing the old
+        staging folder: it says so in plain words, and the next build makes
+        the whole site rather than trust what is left."""
+        self.stop('places', 1)
+        real = site_journal.remove_tree
+
+        def locked(folder):
+            if Path(folder) == self.staging:
+                real(Path(folder) / 'persons')
+                raise PermissionError(13, 'The process cannot access the file')
+            return real(folder)
+        with unittest.mock.patch.object(site_journal, 'remove_tree', locked):
+            result = _quiet(site.run_site, self.root, self.out, fresh=True)
+        self.assertEqual(result['status'], 'reset-failed')
+        said = ' '.join(result['messages'])
+        self.assertIn('could not clear', said)
+        self.assertIn('cannot access the file', said)
+        result = self.build()
+        self.assertNotIn('Carrying on', self.notes(result))
+        self.assert_same()
+
+
+class SwapSafetyTests(_Case):
+    """The swap touches only folders the tools made."""
+
+    def backup(self) -> Path:
+        backup = self.out.with_name(self.out.name + '.old')
+        backup.mkdir()
+        (backup / 'index.html').write_text('my backup', encoding='utf-8')
+        (backup / 'backup-note.txt').write_text('kept by hand', encoding='utf-8')
+        return backup
+
+    def test_an_owners_backup_beside_the_site_is_left_alone(self):
+        self.build()
+        backup = self.backup()
+        self.build()
+        self.assertEqual((backup / 'backup-note.txt').read_text(encoding='utf-8'), 'kept by hand')
+        self.assertEqual((backup / 'index.html').read_text(encoding='utf-8'), 'my backup')
+        self.assert_same()
+
+    def test_a_first_build_takes_nothing_from_a_backup(self):
+        backup = self.backup()
+        self.build()
+        self.assertFalse((self.out / 'backup-note.txt').exists())
+        self.assertTrue((backup / 'backup-note.txt').exists())
+        self.assert_same()
+
+    def test_old_copies_the_tools_left_are_cleared_next_time(self):
+        self.build()
+        left = self.out.with_name(self.out.name + site_journal.ASIDE_SUFFIX + '-2')
+        left.mkdir()
+        (left / 'index.html').write_text('an old site', encoding='utf-8')
+        self.build()
+        self.assertFalse(left.exists())
+
+    def test_an_old_copy_that_cannot_be_deleted_is_named(self):
+        self.build()
+        real = site_journal.remove_tree
+
+        def locked(folder):
+            if site_journal.ASIDE_SUFFIX in Path(folder).name:
+                raise PermissionError(13, 'The process cannot access the file')
+            return real(folder)
+        with unittest.mock.patch.object(site_journal, 'remove_tree', locked):
+            result = self.build()
+        self.assertTrue(result['swapped'])
+        left = self.out.with_name(self.out.name + site_journal.ASIDE_SUFFIX)
+        self.assertTrue(left.is_dir())
+        self.assertIn(left.name, self.notes(result))
+        self.build()
+        self.assertFalse(left.exists(), 'the next build deletes it')
+
+    def test_an_owner_file_changed_since_its_copy_is_copied_again(self):
+        old, staging = Path(self._tmp.name) / 'old', Path(self._tmp.name) / 'new'
+        old.mkdir()
+        staging.mkdir()
+        (staging / 'notes.txt').write_text('cut sh', encoding='utf-8')
+        os.utime(staging / 'notes.txt', ns=(10**18, 10**18))
+        (old / 'notes.txt').write_text('cut short by Ctrl+C', encoding='utf-8')
+        site_journal.copy_owner_files(old, staging, [])
+        self.assertEqual((staging / 'notes.txt').read_text(encoding='utf-8'), 'cut short by Ctrl+C')
+
+    def test_a_link_inside_the_site_stays_a_link(self):
+        """A junction the owner put in the site folder (to a photos folder,
+        say) is kept as a link: what it points to is never copied in."""
+        self.build()
+        photos = Path(self._tmp.name) / 'family-photos'
+        photos.mkdir()
+        (photos / 'big.jpg').write_bytes(b'x' * 1000)
+        make_junction(self.out / 'photos-link', photos)
+        self.build()
+        self.assertTrue(is_link(self.out / 'photos-link'))
+        self.assertEqual((photos / 'big.jpg').read_bytes(), b'x' * 1000)
+        self.assert_same({**_base()['ref'], **{
+            rel: data for rel, data in site_files(self.out).items()
+            if rel.startswith('photos-link/')}})
+
+    def test_an_output_folder_that_is_a_link(self):
+        """The site folder is a junction into a synced folder: the new site
+        lands in the folder it points to, so the shared copy is the new one
+        (here without the person just marked living)."""
+        real = Path(self._tmp.name) / 'synced' / 'site'
+        real.mkdir(parents=True)
+        make_junction(self.out, real)
+        self.build()
+        self.assertTrue((real / 'persons' / f'{THOMAS_ID}.html').exists())
+        self.edit(THOMAS, 'living: false', 'living: true')
+        self.build()
+        self.assertTrue(is_link(self.out), 'the link is still a link')
+        self.assertFalse((real / 'persons' / f'{THOMAS_ID}.html').exists())
+        self.assertEqual(site_differences(site_files(real),
+                                          full_build_files(site, self.root,
+                                                           Path(self._tmp.name) / 'check')), [])
+        self.assertEqual(sorted(p.name for p in real.parent.iterdir()), ['site'])
+
+
+class WordsAndTimingsTests(_Case):
+
+    def test_the_carry_on_sentence_is_said_once(self):
+        import argparse
+        self.stop('persons', 3)
+        args = argparse.Namespace(
+            root=str(self.root), out=str(self.out), linked=False, dry_run=False, changed=False,
+            quiet=False, status=False, watch=False, stop=False, background=False,
+            no_wait=False, fresh=False, swap=False, step=None)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            site._cmd_site(args)
+        self.assertEqual((out.getvalue() + err.getvalue()).count('Carrying on from there'), 1)
+
+    def test_a_carried_on_build_saves_the_full_build_timings(self):
+        timings = self.root / site_status.TIMINGS_FILE.with_name(
+            'last-full-timings-standalone.json')
+        _quiet(site.run_site, self.root, Path(self._tmp.name) / 'whole')
+        import json
+        whole = json.loads(timings.read_text(encoding='utf-8'))
+        timings.unlink()
+        self.stop('persons', 6)
+        self.build()
+        carried = json.loads(timings.read_text(encoding='utf-8'))
+        self.assertTrue(carried['full'])
+        self.assertEqual(carried['phases']['persons']['pages'],
+                         whole['phases']['persons']['pages'])
+
+
 class LinkedResumeTests(_Case):
 
     def test_a_stopped_preview_carries_on_the_same(self):

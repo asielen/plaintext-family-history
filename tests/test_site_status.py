@@ -349,8 +349,20 @@ class Reporter(unittest.TestCase):
         rep.finish('stopped')
         data = ss.read_status(self.root)
         self.assertEqual(data['state'], 'stopped')
-        self.assertIn('The build stopped during Person pages. Run `fha site` to build again.',
-                      data['attention']['text'])
+        # A stopped full build is carried on by the next one (its journal).
+        self.assertIn('The build stopped during Person pages. Run `fha site` to carry on from '
+                      'where it stopped.', data['attention']['text'])
+
+    def test_a_stopped_quick_build_says_build_again(self):
+        """A quick build writes in place and keeps no journal to carry on
+        from: the next build is a whole one."""
+        rep = self.reporter()
+        rep.set_kind('quick build')
+        rep.stage_started('persons')
+        rep.finish('stopped')
+        text = ss.read_status(self.root)['attention']['text']
+        self.assertIn('Run `fha site` to build again.', text)
+        self.assertNotIn('carry on', text)
 
     def test_a_group_with_no_records_in_a_quick_build_is_left_out(self):
         rep = self.reporter()
@@ -488,7 +500,8 @@ class Stale(unittest.TestCase):
         self.assertEqual(ss.effective_status(st, alive=True, now=NOW + 60)['state'], 'running')
         gone = ss.effective_status(st, alive=True, now=NOW + 200)
         self.assertEqual(gone['state'], 'stopped')
-        self.assertIn('Run `fha site` to build again', gone['attention']['text'])
+        self.assertIn('Run `fha site` to carry on from where it stopped',
+                      gone['attention']['text'])
 
     def test_an_unreadable_status_is_not_called_no_build(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -609,8 +622,8 @@ class StatusCommand(unittest.TestCase):
         with mock.patch.object(ss, 'pid_alive', return_value=False):
             code, text = self.run_status()
         self.assertEqual(code, 0)
-        self.assertIn('The build stopped during Person pages. Run `fha site` to build again.',
-                      ' '.join(text.split()))
+        self.assertIn('The build stopped during Person pages. Run `fha site` to carry on from '
+                      'where it stopped.', ' '.join(text.split()))
         self.assertNotIn('Nothing needs you', text)
 
     def test_status_does_not_take_the_long_run_lock(self):
