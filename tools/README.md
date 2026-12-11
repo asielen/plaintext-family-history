@@ -62,6 +62,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `site_status.py` | The names of a site build's phases, the timer that writes `.cache/site-builds/last-timings.json`, and the status file and one-screen view a build shows (`fha site --status`, `--watch`) (TOOLING §12) |
 | `site_background.py` | `fha site --background` (a detached, low-priority build) and `fha site --stop` (a clean stop through a request file the build checks between records) (TOOLING §12) |
 | `site_changes.py` | `fha site --changed`: which pages an edit reaches, the build record in `.cache/site-builds/`, and the pending-rebuild log a full build clears (TOOLING §12) |
+| `site_order.py` | The order a site build writes record pages in: the home person's closest family first, by family steps; the order changes no page (TOOLING §12) |
 | `site_journal.py` | The site build's journal, its staging folder and the swap: a stopped `fha site` carries on where it stopped, `--fresh` starts over, `--swap` puts a waiting build in place (TOOLING §12) |
 | `site_slots.py` | One page render filled in for either site: the marked slots where the shared site and the preview put different words, filled in when a page is written, and the check that no slot mark reaches a site (TOOLING §12) |
 | `source.py` | fha source: deterministic source-record write-backs, and merging two records of one piece of evidence (TOOLING §3d) |

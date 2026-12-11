@@ -7,8 +7,15 @@ A full `fha site` writes every page (into a staging folder it swaps in,
 edit (a claim reviewed, a biography touched) most of those pages come out
 byte for byte the same, so `--changed` rebuilds the record pages the edit
 reaches, plus the shared pages (home, indexes, search, charts, calendar,
-what's new, statistics, map, graves, family, surname and period pages,
-photos and galleries), which read everything and are always rebuilt. What
+what's new, statistics, map, graves, family, surname and period pages),
+which read everything and are always rebuilt, and the photo and gallery
+pages whose inputs or named records changed (`site_shared.SharedPages`;
+all of them on a catalog or privacy change, a `*` entry, or a menu item
+`site_menu` cannot patch). Every file is written only when its bytes
+differ, so an unchanged page keeps its time. The photo catalog counts as
+changed only when its content digest does (`photo_catalog_state`), and a
+changed person, place or photo record rebuilds the record pages whose
+photo strip names it (`_photo_groups_naming`). What
 it does not rebuild but may be out of date it notes in the folder's
 pending-rebuild log (`_lib.pending_rebuild_*`), which `fha lint` reads
 (W204) and a full build clears. tests/test_site_changed.py checks every
@@ -98,6 +105,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import sqlite3
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -390,6 +398,15 @@ class Plan:
     # whose finished pages are read back from the journal, written into the
     # staging folder.
     resume: bool = False
+    # The photo pages and galleries (`site_shared`): every one is written
+    # again when a privacy change or a change to every page waits, or a file
+    # changed that the build cannot place; `shared` is the last build's
+    # fingerprints, `menu` its menu, `outside_changed` the pages (record,
+    # photo or gallery) that read an outside file that changed, came or went.
+    all_shared: bool = True
+    shared: dict = field(default_factory=dict)
+    menu: dict | None = None
+    outside_changed: set[str] = field(default_factory=set)
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -397,12 +414,16 @@ class Plan:
 
 def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                        mode: str, tools: str, decisions: dict,
-                       out_dir: Path, archive_root: Path, resume: bool = False) -> Plan | str:
+                       out_dir: Path, archive_root: Path, resume: bool = False,
+                       photos_state: tuple | None = None) -> Plan | str:
     """The `--changed` plan, or the plain reason a full build is needed.
 
     `resume`: the plan of a build carrying on from a stopped one
     (`site_journal`), whose staging folder was still being written, so it
-    has no folder listing to check, and no pending-rebuild log of its own."""
+    has no folder listing to check, and no pending-rebuild log of its own.
+    `photos_state`: the photo catalog's size and time and contents now
+    (`photo_catalog_state`, the pair the build's journal keeps), worked out
+    here when not given."""
     if mode == 'workbench':
         return 'the workbench always builds every page'
     if manifest is None:
@@ -446,10 +467,15 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         if category.startswith('privacy:'):
             private |= changed_in(category)
     deferred += [(rid, PENDING_REBUILD_PRIVACY) for rid in sorted(private)]
-    if manifest.get('photos') != _photo_catalog_sig(archive_root):
+    if photos_state is None:
+        photos_state = photo_catalog_state(archive_root, manifest)
+    photos_sig, photos_digest = photos_state
+    if manifest.get('photos') != photos_sig:
         # Face tags and "share this photo" marks live in the photo catalog,
-        # and a strip on any page may show a photo: every page, noted.
-        deferred.append(('*', PENDING_REBUILD_PRIVACY))
+        # and a strip on any page may show a photo: every page, noted. A
+        # rescan that found nothing new changes the file's time only.
+        if photos_digest is None or manifest.get('photos_digest') != photos_digest:
+            deferred.append(('*', PENDING_REBUILD_PRIVACY))
 
     # Files outside the records a page read, copied or looked for: rebuild
     # exactly the pages that used one that changed, came or went.
@@ -462,6 +488,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
             if (changed_outside.intersection(rec.get('reads') or ())
                     or changed_walks.intersection(rec.get('walks') or ())):
                 extra.add(key)
+    outside_changed = set(extra)
 
     # Pages that appear or go, and records whose own facts changed: rebuilt,
     # with every page that shows them, so no page links to one that is gone
@@ -555,6 +582,20 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     rebuild = _expand(builder, people, sources, old_reach, new_reach,
                       places=places, events=events,
                       all_people=all_people, all_places=all_places, units=units)
+    # A photo strip's pop-up names the people in each photo it shows and
+    # the places it was taken (its `RELATED:` places and its record's), with
+    # links: a person or place renamed, or whose page came or went, and a
+    # changed photo record, reach every record page that showed such a
+    # photo last build.
+    named = (changed_in('row:person') | changed_in('page:person')
+             | changed_in('row:person_variant') | {r for r in renamed if r[:2].lower() == 'p-'}
+             | places | sources)
+    if named:
+        groups = _photo_groups_naming(builder, named)
+        for key, rec in units.items():
+            if key[:2] in ('s:', 'p:', 'l:', 'e:') and (
+                    groups is None or groups.intersection(rec.get('seen') or ())):
+                rebuild.add(key)
     # A source page ends with the records before and after it in date order:
     # a changed record's own neighbours, where it stood and where it stands
     # now, are rebuilt with it. The pages that might list it under "Related
@@ -620,8 +661,54 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     builder.photo_name_walks.update(manifest.get('photo_names') or {})
     if known is not None:
         builder.ancestry_by_source = known
+    # Every photo page and gallery is written again when a privacy change,
+    # or a change that reaches every page, waits (`site_shared`).
+    all_shared = any(entry == '*' or reason in (PENDING_REBUILD_PRIVACY, 'unknown')
+                     for entry, reason in deferred)
     return Plan(rebuild=rebuild, units=units, static_files=manifest.get('static') or [],
-                changed_files=changed, deferred=deferred)
+                changed_files=changed, deferred=deferred, all_shared=all_shared,
+                shared=manifest.get('shared') or {},
+                menu=(manifest.get('decisions') or {}).get('after:menu'),
+                outside_changed=outside_changed)
+
+
+def _photo_groups_naming(builder, ids: set[str]) -> set[str] | None:
+    """The photo groups whose pop-up shows any of `ids`: a person the
+    catalog ties to the photo (a keyword, face or name), the photo's own
+    record and the places that record names, or anything its `RELATED:`
+    mark names; merged ids followed. None when the catalog cannot be read,
+    which reaches every page that showed a photo."""
+    pids = {normalize_id(str(p)) for p in ids}
+    pids |= {builder._merge_survivor(p) for p in pids}
+    conn = builder.photos_conn
+    if conn is None:
+        return set()
+    places = sorted(p for p in pids if p.startswith('l-'))
+    records = {p for p in pids if p.startswith('s-')}
+    if places:
+        try:
+            records |= {normalize_id(str(r[0])) for r in builder.conn.execute(
+                'SELECT DISTINCT source_id FROM source_places WHERE place_id IN ('
+                + ','.join('?' * len(places)) + ')', places) if r[0]}
+        except sqlite3.DatabaseError:
+            return None
+    out: set[str] = set()
+    try:
+        for path, group, ref in conn.execute(
+                'SELECT ph.path, ph.group_id, pp.person_ref FROM photo_people pp '
+                'JOIN photos ph ON ph.path = pp.path'):
+            if ref and normalize_id(str(ref)) in pids:
+                out.add(group or path)
+        if records:
+            for path, group, sid in conn.execute('SELECT path, group_id, source_id FROM photos'):
+                if sid and normalize_id(str(sid)) in records:
+                    out.add(group or path)
+    except Exception:  # noqa: BLE001 - an unreadable catalog reaches every such page
+        return None
+    for key, mark in builder._photo_marks().items():
+        if pids.intersection(normalize_id(str(t)) for t in mark.get('related', ())):
+            out.add(key)
+    return out
 
 
 def _id_in_name(rel: str, kind: str) -> str | None:
@@ -798,6 +885,24 @@ def load_manifest(archive_root: Path, out_dir: Path) -> dict | None:
 def photo_catalog_sig(archive_root: Path) -> list[int] | None:
     """The photo catalog's size and time, kept in the journal's first line."""
     return _photo_catalog_sig(archive_root)
+
+
+def photo_catalog_state(archive_root: Path,
+                        manifest: dict | None = None) -> tuple[list[int] | None, str | None]:
+    """(the photo catalog's size and time, a hash of its contents), both kept
+    in the journal's first line; (None, None) with no catalog. The size and
+    time are read first, so a rescan that writes the catalog while the hash
+    is made leaves a pair the next build sees as changed, never a new time
+    beside an old hash. The hash is read from the last build's record
+    (`manifest`) when the size and time are as they were then."""
+    path = Path(archive_root) / '.cache' / 'photos.sqlite'
+    sig = _file_sig(str(path))
+    if sig is None:
+        return None, None
+    if manifest and manifest.get('photos') == sig and manifest.get('photos_digest'):
+        return sig, manifest['photos_digest']
+    import site_shared   # noqa: PLC0415 - site_shared needs nothing from here
+    return sig, site_shared.catalog_digest(path)
 
 
 # - what a quick build leaves for the next full one -

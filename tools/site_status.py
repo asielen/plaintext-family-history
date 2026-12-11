@@ -554,6 +554,9 @@ def render_view(status: dict, *, now: float, width: int = VIEW_WIDTH,
         if pics.get('failed'):
             bits.append(f'{fmt_count(pics["failed"])} could not be made')
         lines.append(' ' + _fit('Pictures: ' + ', '.join(bits), width - 1, st))
+    look = status.get('early_look')
+    if look and state == 'running':
+        lines.append(' ' + _fit(f'Open while it builds: {look}', width - 1, st))
     lines.append('')
 
     # Does it need the owner.
@@ -798,6 +801,7 @@ class StatusReporter:
         self._began = False
         self._pictures = {'made': 0, 'reused': 0, 'failed': 0}
         self._attention: str | None = None
+        self._early_look = ''
         self._summary: dict | None = None
         self._ticker = ticker
         self._thread: threading.Thread | None = None       # writes the status file
@@ -871,6 +875,17 @@ class StatusReporter:
         """'full build' or 'quick build' (a quick build that cannot be one says so)."""
         with self._lock:
             self.kind = kind
+
+    def early_look(self, index_file) -> None:
+        """A full preview build is writing into a folder that can be opened
+        before it finishes; `index_file` is its home page. Shown while the
+        build runs, as an archive-relative path."""
+        try:
+            rel = Path(index_file).resolve().relative_to(self.root.resolve())
+        except (ValueError, OSError):
+            rel = Path(index_file)
+        with self._lock:
+            self._early_look = rel.as_posix()
 
     def page_written(self) -> None:
         with self._lock:
@@ -1209,6 +1224,7 @@ class StatusReporter:
                 'last_progress': self._last_progress, 'pace': pace,
                 'pictures': dict(self._pictures), 'notes': self.get_notes(),
                 'attention': attention, 'summary': self._summary,
+                'early_look': self._early_look if running else '',
             }
 
     def _estimate_finish(self, now: float, frac: float) -> float | None:
