@@ -31198,10 +31198,13 @@ class _SiteBuilder:
 
     def _names_on_records(self, kind: str) -> dict[str, set[str]]:
         """The people each source ('s'), place ('l') or event ('e') names,
-        for ordering their pages by the closest one."""
+        for ordering their pages by the closest one. A source names the
+        people of its claims and of its own `people:` list, so a record not
+        yet worked through still comes early when it names close family."""
         query = {
             's': 'SELECT c.source_id, cp.person_id FROM claims c '
-                 'JOIN claim_persons cp ON cp.claim_id = c.id',
+                 'JOIN claim_persons cp ON cp.claim_id = c.id '
+                 'UNION SELECT source_id, person_id FROM source_people',
             'l': 'SELECT c.place_id, cp.person_id FROM claims c '
                  'JOIN claim_persons cp ON cp.claim_id = c.id WHERE c.place_id IS NOT NULL',
             'e': 'SELECT event_id, person_id FROM event_people',

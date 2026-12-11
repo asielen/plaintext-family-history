@@ -7,6 +7,7 @@ import atexit
 import contextlib
 import io
 import shutil
+import sqlite3
 import sys
 import tempfile
 import types
@@ -188,6 +189,22 @@ class WrittenClosestFirstTests(_Case):
         self.assertEqual(builder._photo_seen_on, {
             'g1': ['sources/z.html', 'persons/b.html', 'persons/a.html'],
             'g2': ['persons/a.html']})
+
+    def test_a_source_names_its_listed_people_as_well_as_its_claims(self):
+        """A record not yet worked through names the home person only in its
+        `people:` list: it still counts as naming him, so it comes early."""
+        conn = sqlite3.connect(':memory:')
+        conn.executescript(
+            'CREATE TABLE claims(id TEXT, source_id TEXT, place_id TEXT);'
+            'CREATE TABLE claim_persons(claim_id TEXT, person_id TEXT);'
+            'CREATE TABLE source_people(source_id TEXT, person_id TEXT);'
+            "INSERT INTO claims VALUES ('c-aaaaaaaaaa', 's-aaaaaaaaaa', NULL);"
+            "INSERT INTO claim_persons VALUES ('c-aaaaaaaaaa', 'p-bbbbbbbbbb');"
+            "INSERT INTO source_people VALUES ('s-cccccccccc', 'p-aaaaaaaaaa');")
+        builder = types.SimpleNamespace(conn=conn)
+        names = site._SiteBuilder._names_on_records(builder, 's')
+        self.assertEqual(names, {'s-aaaaaaaaaa': {'p-bbbbbbbbbb'},
+                                 's-cccccccccc': {'p-aaaaaaaaaa'}})
 
     def test_person_pages_go_by_steps_from_the_home_person(self):
         seen: list[tuple[str, float]] = []
