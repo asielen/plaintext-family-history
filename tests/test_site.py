@@ -9815,25 +9815,27 @@ class OutputGuardTests(_Base):
         # index.html - the next run refused it as "wasn't created by fha
         # site" with no way out. The marker is now stamped the moment
         # _reset_output succeeds (the tool owns the dir it just cleared), so
-        # the rerun simply rebuilds.
+        # the rerun simply rebuilds. A full build now writes into a staging
+        # folder beside the output, so the interrupted build leaves the
+        # output folder untouched and its staging folder marked.
         self._seed_person('p-aaaaaaaaaa', 'Jane')
         out = self.archive_root / 'exports'
+        staging = self.archive_root / 'exports.building'
         original = site._SiteBuilder.build_index_page
 
         def _boom(builder_self):
-            raise RuntimeError('simulated mid-build crash')
+            raise KeyboardInterrupt('simulated mid-build stop')
 
         site._SiteBuilder.build_index_page = _boom
         try:
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(KeyboardInterrupt):
                 self._run_to(out)
         finally:
             site._SiteBuilder.build_index_page = original
-        # The interrupted build left the poison shape: files present (vendor
-        # was copied), but no index.html - and, now, the ownership marker.
-        self.assertTrue((out / 'vendor' / 'fha-tree.js').exists())
-        self.assertFalse((out / 'index.html').exists())
-        self.assertTrue((out / '.fha-site').exists())
+        self.assertFalse(out.exists())
+        self.assertTrue((staging / 'vendor' / 'fha-tree.js').exists())
+        self.assertFalse((staging / 'index.html').exists())
+        self.assertTrue((staging / '.fha-site').exists())
         res = self._run_to(out)
         self.assertEqual(res['status'], 'ok')            # rebuilt, not refused
         self.assertTrue((out / 'index.html').exists())

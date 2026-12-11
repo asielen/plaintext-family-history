@@ -155,7 +155,7 @@ class StoppedAtEachStageTests(_Case):
         self.check('sources', 3)
 
     def test_stopped_among_person_pages(self):
-        self.stop('persons', 5)
+        self.stop('persons', 6)       # the stage's start, then five pages
         journal = site_journal.read_journal(site_journal.journal_path(self.root, self.out))
         self.assertEqual(sum(1 for k in journal.units if k.startswith('p:')), 5)
         result = self.build()
