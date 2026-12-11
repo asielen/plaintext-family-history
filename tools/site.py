@@ -3,7 +3,8 @@
 site.py - fha site: the static-HTML family explorer (TOOLING §12).
 
   fha site [--out PATH] [--standalone | --linked] [--dry-run] [--quiet] [--root PATH]
-  fha site --status | --watch [--root PATH]
+  fha site --status | --watch | --stop [--root PATH]
+  fha site --background [the build flags] [--root PATH]
 
 ARCHITECTURE OVERVIEW
 ----------------------
@@ -609,6 +610,7 @@ from _lib import (
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 import site_changes  # noqa: E402 - `fha site --changed`
 import site_pictures  # noqa: E402 - the Pictures step (`fha site pictures`)
+import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
 
 configure_utf8_stdout()
@@ -12478,7 +12480,8 @@ class _SiteBuilder:
             settled=_settled_and_unchanged, pool=self._new_picture_pool(),
             made_here_first=_PICTURES_BEFORE_POOL, warn=_warn_as_raised_at,
             helper_can_open=_helpers_can_open, count=self.timings.picture, tick=lambda done, total: self.timings.page_written(),
-            helpers_failed=lambda: self.status.attention('helpers'))
+            helpers_failed=lambda: self.status.attention('helpers'),
+            check_stop=self.status.check_stop)
         self._stepped_keys = self.pictures_result.keys
         self._failed_pictures |= self.pictures_result.failed_keys
 
@@ -19505,6 +19508,7 @@ class _SiteBuilder:
         `_family_pages`: the couple, their marriage, each one's parents, and
         their children as a table. It prints as a family group sheet."""
         for key, (husband, wife) in sorted(self._family_pages().items()):
+            self.status.check_stop()   # `fha site --stop`
             path = self.families_dir / f'{key}.html'
             page_dir = self.families_dir
             self._page_label = f'families/{key}.html'
@@ -21190,6 +21194,7 @@ class _SiteBuilder:
         """Every gallery page (`_galleries`) and the Photos index."""
         galleries = self._galleries()
         for gid in galleries:
+            self.status.check_stop()   # `fha site --stop`
             self.build_gallery_page(gid)
         if galleries:
             self.build_photos_index()
@@ -21453,6 +21458,7 @@ class _SiteBuilder:
     def build_photo_pages(self) -> None:
         """One page per photo the site shows (`_photo_page_groups`)."""
         for key in self._photo_page_groups():
+            self.status.check_stop()   # `fha site --stop`
             self.build_photo_page(key)
 
     def _photo_versions(self, key: str) -> list:
@@ -27520,6 +27526,7 @@ class _SiteBuilder:
         """Write `stories/{slug}.html` for every story page
         (`_story_views`), and `stories.html` listing them."""
         for slug in self._story_views():
+            self.status.check_stop()   # `fha site --stop`
             self.build_story_page(slug)
         if self._stories_page_built():
             self.build_stories_index()
@@ -30940,32 +30947,53 @@ class _SiteBuilder:
                 f'{"were" if n != 1 else "was"} left out. Mark the ones to share with '
                 '`fha photoindex publish`, or set `site: photos: all` in fha.yaml to '
                 'show every photo.')
+        self.status.check_stop()   # `fha site --stop`
         self.build_graves_page()
+        self.status.check_stop()   # `fha site --stop`
         self.build_map_page()
+        self.status.check_stop()   # `fha site --stop`
         self.build_charts_page()
+        self.status.check_stop()   # `fha site --stop`
         self.build_related_page()
+        self.status.check_stop()   # `fha site --stop`
         self.build_discoveries_page()
+        self.status.check_stop()   # `fha site --stop`
         self.build_dates_page()
+        self.status.check_stop()   # `fha site --stop`
         self.build_not_found_page()
         if self.show_whats_new:
+            self.status.check_stop()   # `fha site --stop`
             self.build_whats_new_page()
         if self.show_questions:
+            self.status.check_stop()   # `fha site --stop`
             self.build_questions_page()
+        self.status.check_stop()   # `fha site --stop`
         self.build_records_differ_page()
+        self.status.check_stop()   # `fha site --stop`
         self.build_surname_pages()
+        self.status.check_stop()   # `fha site --stop`
         self.build_tag_pages()
+        self.status.check_stop()   # `fha site --stop`
         self.build_index_page()
+        self.status.check_stop()   # `fha site --stop`
         self.build_birth_period_pages()
         if self._wall_calendar_on():
+            self.status.check_stop()   # `fha site --stop`
             self.build_wall_calendar_page()
         # The indexes come after every place page, whose lists they count.
+        self.status.check_stop()   # `fha site --stop`
         self.build_people_index()
+        self.status.check_stop()   # `fha site --stop`
         self.build_places_index()
+        self.status.check_stop()   # `fha site --stop`
         self.build_sources_index()
+        self.status.check_stop()   # `fha site --stop`
         self.build_events_moved_page()
         if self.show_search:
+            self.status.check_stop()   # `fha site --stop`
             self.build_search_page()
         if self.show_statistics:
+            self.status.check_stop()   # `fha site --stop`
             self.build_statistics_page()
         timings.begin('finish')
         if plan is None:
@@ -31081,6 +31109,7 @@ class _SiteBuilder:
         does not name the page, the page is not built: the last build's
         record of it is read back instead, so the shared pages see exactly
         what a full build would have given them."""
+        self.status.check_stop()   # `fha site --stop`: end between records, never inside one
         if plan is not None and key not in plan.rebuild:
             self._replay_unit(key, plan.previous_unit(key))
             return
@@ -31832,7 +31861,18 @@ def _display_path(p: Path, archive_root: Path) -> str:
 
 def _cmd_site(args: argparse.Namespace) -> int:
     """`fha site`. `--status` and `--watch` only read the build's status file,
-    so they never wait for the long-run lock a build holds."""
+    so they never wait for the long-run lock a build holds. `--background`
+    starts the build detached and `--stop` ends a running one
+    (`site_background`)."""
+    if getattr(args, 'background', False):
+        return site_background.cmd_background(args)
+    if getattr(args, 'stop', False):
+        if getattr(args, 'dry_run', False):
+            print('`--dry-run` changes nothing, so it cannot stop a build. '
+                  'Leave out `--dry-run` to stop it, or use `fha site --status` to look.',
+                  file=sys.stderr)
+            return EXIT_FAILURE
+        return site_background.cmd_stop(args)
     if getattr(args, 'status', False) or getattr(args, 'watch', False):
         archive_root = resolve_root_arg(args)
         if archive_root is None:
@@ -31994,6 +32034,16 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
             changed=getattr(args, 'changed', False),
             status=reporter,
         )
+    except site_status.BuildStopRequested:
+        # `fha site --stop`: a plain, finished stop, not a crash or a Ctrl+C.
+        if reporter is not None:
+            reporter.finish('stopped')
+            _write_build_log(archive_root, command, [], [],
+                             captured.getvalue() if captured is not None else '',
+                             error='Stopped on request with `fha site --stop`.')
+        print(f'The site build stopped on request. Run `{command}` to build the site again.',
+              file=stream)
+        return EXIT_FAILURE
     except KeyboardInterrupt:
         if reporter is not None:
             reporter.finish('stopped')
@@ -32110,6 +32160,12 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
     seeing.add_argument('--watch', action='store_true', dest='watch',
                         help='Watch a running build from this window. Closing it never stops '
                              'the build.')
+    seeing.add_argument('--stop', action='store_true', dest='stop',
+                        help='End a running site build after the record it is on. '
+                             'Run the same `fha site` command to build again.')
+    p.add_argument('--background', action='store_true', dest='background',
+                   help='Start the build in the background, at low priority, and give '
+                        'this window back. Watch it with --watch, stop it with --stop.')
     p.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
 
 
@@ -32124,6 +32180,8 @@ Build a browsable family website you can open in any browser.
   fha site pictures       Only make the web copy of every picture (a full build does this first)
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
+  fha site --background   Build with this window free; low priority, nothing to keep open
+  fha site --stop         End a running build after the record it is on
 
 The site opens from a plain file with no server: build it, then open it.
 Living people and restricted material are redacted by default."""
