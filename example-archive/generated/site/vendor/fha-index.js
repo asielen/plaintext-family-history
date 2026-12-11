@@ -1006,6 +1006,14 @@
     apply();
     var start = addressAnchor();
     if (start) reveal(start);
+    // The first view is on the screen, after the address's page, filter and
+    // footnote have all had their say: a script that waits to act on the rows
+    // shown (a person page's "What this record says") listens for this, or
+    // reads the mark if it came late.
+    root.setAttribute('data-drawn', '');
+    if (root.dispatchEvent && typeof Event === 'function') {
+      root.dispatchEvent(new Event('fha-list-drawn', { bubbles: true }));
+    }
     return { apply: apply, view: view, reveal: reveal };
   }
   api.lister = lister;

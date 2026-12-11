@@ -12,7 +12,12 @@
  * same; Escape or the panel's close button puts it away and focus back on
  * the row's button. On a wide screen the panel opens on the first record
  * that differs from the page (else the first with facts), so the space
- * beside the list is never empty.
+ * beside the list is never empty. It opens on a row of the page the list
+ * shows: when the shared list's script is on the page, this waits for the
+ * list to draw its first view, the page its address names included (a
+ * footnote's #fn-30 lands on page 2) (its `fha-list-drawn` event, or the
+ * `data-drawn` mark if that came first); with no list script, or if it
+ * fails to load, it opens at once on the rows as built.
  *
  * The filter bar, paging and footnote anchors are the shared list's
  * (vendor/fha-index.js), which keeps each row's element as it pages, so
@@ -215,16 +220,31 @@
     }
 
     // On a wide screen, open on the first record shown that differs from
-    // the page, else the first with facts: after the list has drawn its
-    // first page.
-    setTimeout(function () {
+    // the page, else the first with facts. "Shown" means after the list has
+    // drawn its first page: before that every row is in the list, and the
+    // row that differs may be on a page the reader is not looking at (the
+    // list would then redraw, and the panel would close on an empty space).
+    function openFirst() {
       if (chosen || !isWide()) return;
       var rows = Array.prototype.filter.call(list.children, function (li) {
         return li.classList.contains('has-says');
       });
       var first = rows.filter(function (li) { return li.querySelector('.rrow-differ'); })[0] || rows[0];
       if (first) choose(first, false);
-    }, 0);
+    }
+    var listRoot = list.closest && list.closest('.index-page[data-index]');
+    var listScript = document.querySelector('script[src*="fha-index.js"]');
+    if (!listRoot || !listScript || listRoot.hasAttribute('data-drawn')) {
+      // No shared list to wait for (a short list has no bar), or it has
+      // drawn already: the rows in the list are the rows shown.
+      setTimeout(openFirst, 0);
+    } else {
+      // The list's script is on the page but has not drawn yet: it will,
+      // once the page is read (or at once, if it is loaded late). If it
+      // fails to load, the rows as built are what the reader sees.
+      listRoot.addEventListener('fha-list-drawn', openFirst, { once: true });
+      listScript.addEventListener('error', openFirst, { once: true });
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
