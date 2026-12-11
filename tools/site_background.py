@@ -118,11 +118,14 @@ def launch(root: Path, argv: list[str], *, windows: bool | None = None):
                                     preexec_fn=_lower_priority, **kwargs)
     deadline = time.time() + WAIT_FOR_START
     while time.time() < deadline:
-        if proc.poll() is not None:
-            return proc, _read_output(output) or 'It ended without saying why.'
         status = ss.read_status(root)
         if status and status.get('pid') == proc.pid:
             break                      # it has taken hold and is reporting
+        code = proc.poll()
+        if code == 0:
+            break                      # it already finished: that is a start
+        if code is not None:
+            return proc, _read_output(output) or 'It ended without saying why.'
         time.sleep(0.2)
     return proc, None
 
@@ -189,17 +192,23 @@ def cmd_stop(args, out=None) -> int:
     request = Path(root) / STOP_FILE
     request.parent.mkdir(parents=True, exist_ok=True)
     request.write_text(json.dumps({'pid': pid, 'asked': time.time()}), encoding='utf-8')
-    print('Asking the build to stop. It finishes the page it is on first.', file=out, flush=True)
+    print('Asking the build to stop. It finishes the record it is on first.', file=out, flush=True)
     stopped = _wait_until(lambda: (ss.read_status(root) or {}).get('state') != 'running'
                           or not pid_is_running(pid), STOP_WAIT)
     if not stopped:
-        print('It has not stopped yet; the page it is on is taking a while. It will stop '
-              f'by itself when that page is done. Check with `{STATUS}`.', file=out)
+        print('It has not stopped yet; the record it is on is taking a while. It will stop '
+              f'by itself when that one is done. Check with `{STATUS}`.', file=out)
         return EXIT_FAILURE
     _wait_until(lambda: not pid_is_running(pid), EXIT_WAIT)
     ss.clear_stop_request(root)
-    print('The site build stopped. The pages already built are kept. '
-          'Run `fha site` to build the site again.', file=out)
+    final = (ss.read_status(root) or {}).get('state')
+    if final == 'finished':
+        print('The build had already finished.', file=out)
+    elif final == 'stopped':
+        print('The site build stopped. The pages already built are kept. '
+              f'Run `{status.get("command") or "fha site"}` to build the site again.', file=out)
+    else:
+        print(f'The build ended before it could stop. Check with `{STATUS}`.', file=out)
     return EXIT_CLEAN
 
 

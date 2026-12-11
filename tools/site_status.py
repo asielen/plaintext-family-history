@@ -355,11 +355,12 @@ class BuildStopRequested(KeyboardInterrupt):
     for this."""
 
 
-def read_stop_request(archive_root: Path) -> int | None:
-    """The process number a stop request names, or None when there is none."""
+def read_stop_request(archive_root: Path) -> tuple[int, float] | None:
+    """(process number, time asked) of a stop request, or None when there is
+    none. A request with no time is as good as none."""
     try:
         data = json.loads((Path(archive_root) / STOP_FILE).read_text(encoding='utf-8'))
-        return int(data.get('pid'))
+        return int(data.get('pid')), float(data.get('asked'))
     except (OSError, ValueError, TypeError, AttributeError):
         return None
 
@@ -837,7 +838,10 @@ class StatusReporter:
         if now - self._stop_checked < STOP_CHECK_EVERY:
             return
         self._stop_checked = now
-        if read_stop_request(self.root) == os.getpid():
+        asked = read_stop_request(self.root)
+        # A request left by an earlier build whose process number this one
+        # was handed is older than this build: it is not ours.
+        if asked and asked[0] == os.getpid() and asked[1] >= self.started:
             raise BuildStopRequested('stopped on request')
 
     def set_kind(self, kind: str) -> None:
@@ -903,7 +907,8 @@ class StatusReporter:
         the last status and, on a terminal, replaces the view with the summary."""
         self._closed = True    # no frame is drawn after this
         self._stop.set()
-        if read_stop_request(self.root) == os.getpid():
+        asked = read_stop_request(self.root)
+        if asked and asked[0] == os.getpid():
             clear_stop_request(self.root)   # answered: a later build must not read it
         for name in ('_thread', '_draw_thread'):
             thread = getattr(self, name)

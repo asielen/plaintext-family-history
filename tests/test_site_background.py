@@ -122,6 +122,14 @@ class Launch(unittest.TestCase):
         self.assertTrue(flags & 0x00004000, 'below normal priority')
         self.assertNotIn('start_new_session', kw)
 
+    def test_a_child_that_ends_cleanly_at_once_counts_as_started(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = mock.Mock(pid=4321)
+            proc.poll.return_value = 0
+            with mock.patch.object(subprocess, 'Popen', return_value=proc),                     mock.patch.object(bg, 'WAIT_FOR_START', 0.3),                     mock.patch.object(ss, 'read_status', return_value=None):
+                _proc, problem = bg.launch(Path(tmp), ['x'], windows=False)
+        self.assertIsNone(problem)
+
     def test_other_systems_get_a_new_session_and_nice(self):
         kw = self.launch(windows=False)
         self.assertTrue(kw['start_new_session'])
@@ -129,8 +137,8 @@ class Launch(unittest.TestCase):
         self.assertNotIn('creationflags', kw)
 
 
-class RealChild(unittest.TestCase):
-    """Real detached builds on a scratch copy of the example archive."""
+class ScratchArchive(unittest.TestCase):
+    """A scratch copy of the example archive, and ways to run builds on it."""
 
     @classmethod
     def setUpClass(cls):
@@ -197,6 +205,9 @@ class RealChild(unittest.TestCase):
                 return status
             time.sleep(0.3)
         self.fail(f'timed out waiting for {what}: {ss.read_status(self.root)}')
+
+class RealChild(ScratchArchive):
+    """Real detached builds on a scratch copy of the example archive."""
 
     def test_start_runs_a_build_to_the_end_without_this_process(self):
         code, std, err = self.start('bg-start')
@@ -300,7 +311,7 @@ class RequestFile(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / bg.STOP_FILE).parent.mkdir(parents=True)
-            (root / bg.STOP_FILE).write_text(json.dumps({'pid': os.getpid() + 1}), encoding='utf-8')
+            (root / bg.STOP_FILE).write_text(json.dumps({'pid': os.getpid() + 1, 'asked': time.time()}), encoding='utf-8')
             rep = ss.StatusReporter(root, view='none', ticker=False)
             rep.check_stop()      # not for this process: no stop
 
@@ -308,10 +319,91 @@ class RequestFile(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / bg.STOP_FILE).parent.mkdir(parents=True)
-            (root / bg.STOP_FILE).write_text(json.dumps({'pid': os.getpid()}), encoding='utf-8')
+            (root / bg.STOP_FILE).write_text(json.dumps({'pid': os.getpid(), 'asked': time.time() + 5}), encoding='utf-8')
             rep = ss.StatusReporter(root, view='none', ticker=False)
             with self.assertRaises(ss.BuildStopRequested):
                 rep.check_stop()
+
+    def test_an_old_request_naming_this_pid_does_not_stop_a_new_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / bg.STOP_FILE).parent.mkdir(parents=True)
+            (root / bg.STOP_FILE).write_text(
+                json.dumps({'pid': os.getpid(), 'asked': time.time() - 3600}), encoding='utf-8')
+            rep = ss.StatusReporter(root, view='none', ticker=False)
+            rep.check_stop()      # asked before this build began: not for it
+
+    def test_a_request_with_no_time_is_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / bg.STOP_FILE).parent.mkdir(parents=True)
+            (root / bg.STOP_FILE).write_text(json.dumps({'pid': os.getpid()}), encoding='utf-8')
+            ss.StatusReporter(root, view='none', ticker=False).check_stop()
+
+
+class StopAfterTheRecordPages(ScratchArchive):
+    """Most of a big build comes after the record pages; a stop must reach it."""
+
+    def stop_during(self, method):
+        out = Path(self.tmp.name) / ('late-' + method)
+        rep = ss.StatusReporter(self.root, mode='standalone', view='none', out_dir=out, ticker=False)
+        real = getattr(site._SiteBuilder, method)
+
+        def asks_then_runs(builder, *a, **k):
+            (self.root / bg.STOP_FILE).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / bg.STOP_FILE).write_text(
+                json.dumps({'pid': os.getpid(), 'asked': time.time()}), encoding='utf-8')
+            rep._stop_checked = float('-inf')
+            return real(builder, *a, **k)
+        with mock.patch.object(site._SiteBuilder, method, asks_then_runs),                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(ss.BuildStopRequested):
+                site.run_site(self.root, out, linked=False, status=rep)
+        rep.finish('stopped')
+        self.assertEqual(ss.read_status(self.root)['state'], 'stopped')
+        self.assertFalse((self.root / bg.STOP_FILE).exists())
+
+    def test_during_the_photo_pages(self):
+        self.stop_during('build_photo_pages')
+
+    def test_during_the_family_pages(self):
+        self.stop_during('build_family_pages')
+
+    def test_during_the_shared_pages(self):
+        self.stop_during('build_charts_page')
+
+    def test_between_the_last_pictures(self):
+        import collections
+        rep = ss.StatusReporter(self.root, view='none', ticker=False)
+        (self.root / bg.STOP_FILE).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / bg.STOP_FILE).write_text(
+            json.dumps({'pid': os.getpid(), 'asked': time.time()}), encoding='utf-8')
+        fake = mock.Mock(status=rep, _pending_pictures=collections.deque(['a', 'b']))
+        with self.assertRaises(ss.BuildStopRequested):
+            site._SiteBuilder._finish_pictures(fake)
+        fake._land_picture.assert_not_called()
+        rep.finish('stopped')
+
+
+class StopWording(ScratchArchive):
+    def test_a_stopped_linked_build_names_the_command_that_carries_on(self):
+        with self.slow():
+            self.start('bg-linked', linked=True)
+            self.wait_for(lambda s: s['state'] == 'running' and any(g['done'] for g in s['groups']),
+                          'pages to be written')
+            code, std, err = run(args_for(self.root, stop=True))
+        flat = ' '.join(std.split())
+        self.assertIn('Run `fha site --linked', flat)
+        self.assertNotIn('Run `fha site` ', flat)
+
+    def test_a_build_that_finished_on_its_own_says_so(self):
+        running = {'version': ss.STATUS_VERSION, 'state': 'running', 'pid': os.getpid(),
+                   'command': 'fha site', 'updated': time.time(), 'groups': []}
+        done = dict(running, state='finished')
+        with mock.patch.object(ss, 'read_status', side_effect=[running, done]),                 mock.patch.object(bg, '_wait_until', return_value=True),                 mock.patch.object(ss, 'pid_alive', return_value=True):
+            code, std, err = run(args_for(self.root, stop=True))
+        self.assertEqual(code, 0)
+        self.assertIn('already finished', std)
+        self.assertNotIn('build stopped', std)
 
 
 if __name__ == '__main__':
