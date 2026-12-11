@@ -224,6 +224,14 @@ fha site --full
 
 A quick update can leave some pages for the full build (a change to `fha.yaml` always does, since its settings can reach every page). While anything waits, the folder holds a file named `NOT READY TO SHARE - run fha site --full.txt`, and `fha site` ends by saying so. The full build removes that file.
 
+Your own private preview, the copy that shows everything, is built with `fha site --linked` into `generated/site-linked/`. To bring both up to date in one go, run:
+
+```
+fha site --both
+```
+
+It builds the safe-to-share site first, then your preview, and each folder comes out exactly as if you had built it on its own. Add `--full` before sharing, as above, or `--background` to keep using the window while it runs. When a page shows nothing private, it is worked out once and used for both sites; any page where the two sites could differ is worked out separately for your preview, so nothing private ever moves into the shareable copy. The build ends by saying how many pages it worked out once.
+
 ## Keeping a change you made to a page
 
 If you edited a generated page (some wording, a colour) and then remembered the change will be lost on the next build, you don't have to redo it. Ask the assistant:
