@@ -292,10 +292,9 @@ CODE MAP
       ._person_open_questions  - this person's open questions, rendered
       .render_token            - one [ID] token → HTML (link / redaction / mark)
       ._derive                 - a media/ web picture: the saved copy when the
-                                 original is unchanged, else made fresh (and saved)
-                                 - by a worker when there are workers (#239)
-      ._land_picture           - write a worker's picture into media/ and the cache,
-                                 in hand-over order; a failure asks for a serial rebuild
+                                 original is unchanged, else made fresh here (and saved)
+      ._pictures_step          - the Pictures stage of a full build: save every web
+                                 copy a page could ask for, with the helpers, first
       .build_source_page       - source page: scan viewer, key facts, citation,
                                  household, claims, transcription, notes, files
       ._source_household       - a census household's table and every answer,
@@ -385,8 +384,7 @@ CODE MAP
       .run                     - orchestrate: prepare, build all pages, write
 
   Core / CLI
-    _site_payload              - build (and, if a worker's picture failed, build
-                                 again one picture at a time), return the result dict
+    _site_payload              - build, return the result dict
     run_site                   - library entry point
     _unowned_output_reason     - refuse a non-empty --out fha site didn't create
     _cmd_site, register, _standalone_main
@@ -872,10 +870,10 @@ _PICTURE_WORKER_MEMORY = 1 << 30
 _AUTO_PICTURE_WORKERS_MAX = 8
 # A larger `site.picture_workers` is lowered to this: Windows refuses more.
 _PICTURE_WORKERS_LIMIT = 61
-# The first pictures a build has to make are made in the build's own process,
-# the way they always were. A rebuild after a few new scans then finishes
-# without starting any workers, and a scan that can never be made (and so is
-# made again on every build) stays off the pool's path (see `_derive`).
+# The first pictures the Pictures step has to make are made in the build's own
+# process. A rebuild after a few new scans then finishes without starting any
+# workers, and a scan that can never be made (and so is made again on every
+# build) stays off the pool's path (`site_pictures.fill`).
 _PICTURES_BEFORE_POOL = 8
 # The warnings a picture that cannot be made brings to each page that wanted it.
 _PICTURE_WARNING_STARTS = ('WARNING: could not build a web image for ',
@@ -3787,8 +3785,8 @@ def _picture_job(src: str, max_px: int, suffix: str) -> tuple[bytes | None, list
     make one web picture and hand back its bytes.
 
     The worker writes nothing - not into `media/`, not into the saved-picture
-    cache. The build's own process writes the picture where the page needs it
-    and saves it for reuse, so stopping a build (Ctrl+C) can never leave a
+    cache. The build's own process saves the picture in the picture cache, so
+    stopping a build (Ctrl+C) can never leave a
     half-written file behind in a worker, and every privacy decision stays
     where it was made, in the build itself.
 
@@ -4205,6 +4203,12 @@ def _module_for_file(filename: str):
     return None
 
 
+def _helpers_can_open(src: Path) -> bool:
+    """Can the helper processes read this kind of file? One Pillow cannot
+    read at all fails here in a moment, so it is not worth handing over."""
+    return Image is not None and src.suffix.lower() in Image.registered_extensions()
+
+
 def _hero_picture_ref(fha_config: dict) -> str | None:
     """The home banner's picture as `fha.yaml` writes it (`site: hero:`)."""
     site_cfg = fha_config.get('site') if isinstance(fha_config.get('site'), dict) else {}
@@ -4272,10 +4276,11 @@ class _PicturePool:
     """The worker processes that make a build's web pictures side by side (#239).
 
     Only the slow, pure step runs here: decode an original, shrink it, encode
-    it (`_picture_job`). Everything that decides what is published stays in the
-    build's own process and runs exactly as before - every privacy gate has
-    already passed when `_SiteBuilder._derive` hands a picture over, and the
-    build itself writes the result into `media/` and the saved-picture cache.
+    it (`_picture_job`). The Pictures step (`site_pictures.fill`) hands them
+    over and saves what comes back in the private picture cache. Nothing that
+    decides what is published runs here: a picture reaches `media/` only when
+    a page asks for it through `_SiteBuilder._derive`, in the build's own
+    process, after every privacy gate.
 
     The workers start on the first picture handed over, not before, and always
     as fresh processes ("spawn" on every system), so nothing the build holds in
@@ -4626,16 +4631,13 @@ class _DerivativeCache:
     # - pictures that could not be made -
     #
     # A scan Pillow cannot make (a corrupt or truncated file) is a miss on
-    # every build, because only made pictures are saved. On a build with
-    # workers, such a miss handed to a worker fails after its pages were
-    # written, and the build is redone one picture at a time - on every
-    # rebuild, once more than `_PICTURES_BEFORE_POOL` of them are published
-    # (PR #242 audit). So a failure leaves a small `<key>.failed` note, under
-    # the same key a saved picture would have, and the next build makes that
-    # scan in its own process: it fails there at once, with the same warning,
-    # and no second pass. The note only routes the work. `fetch` never reads
-    # it, so it can never make a failed picture look made; and a fixed or
-    # replaced scan has a new size or modified-time, so a new key with no note.
+    # every build, because only made pictures are saved. So a failure leaves
+    # a small `<key>.failed` note, under the same key a saved picture would
+    # have, and the next build's Pictures step makes that scan in its own
+    # process, not a helper's: it fails there at once, the same way. The note
+    # only routes the work. `fetch` never reads it, so it can never make a
+    # failed picture look made; and a fixed or replaced scan has a new size or
+    # modified-time, so a new key with no note.
 
     def failed_before(self, key: str, fields: dict) -> bool:
         """Did an earlier build fail to make exactly this picture?"""
@@ -9563,7 +9565,7 @@ class _SiteBuilder:
         # Pictures that could not be made this build (their saved-picture
         # names): a page asking again leaves the picture off at once.
         self._failed_pictures: set[str] = set()
-        self._pictures_stepped = False
+        self._stepped_keys: frozenset = frozenset()   # pictures the Pictures step handled
         self.pictures_result = None
         # The optional calendar panel (TOOLING §12, "Optional panels"): off
         # unless fha.yaml `site:` turns it on. `completeness_rings` once put
@@ -12430,7 +12432,7 @@ class _SiteBuilder:
                 dest.write_bytes(data)
             except OSError:
                 return self._make_counted(src, dest, max_px, crop)
-            if not self._pictures_stepped:   # the Pictures step counted it already
+            if key not in self._stepped_keys:   # the Pictures step counted those already
                 self.timings.picture('reused')
             self._derived_dests[dest] = key
             return True
@@ -12509,9 +12511,10 @@ class _SiteBuilder:
             self.derivative_cache, requests, make_bytes=_picture_bytes,
             settled=_settled_and_unchanged, pool=self._new_picture_pool(),
             made_here_first=_PICTURES_BEFORE_POOL, warn=_warn_as_raised_at,
-            count=self.timings.picture, tick=lambda done, total: self.timings.page_written(),
-            helpers_failed=lambda: self.status.attention('helpers'))
-        self._pictures_stepped = True
+            helper_can_open=_helpers_can_open, count=self.timings.picture, tick=lambda done, total: self.timings.page_written(),
+            helpers_failed=lambda: self.status.attention('helpers'),
+            check_stop=self.status.check_stop)
+        self._stepped_keys = self.pictures_result.keys
         self._failed_pictures |= self.pictures_result.failed_keys
 
     def _new_picture_pool(self) -> _PicturePool | None:
@@ -32237,7 +32240,10 @@ def _unsafe_output_reason(out_dir: Path, archive_root: Path, fha_config: dict) -
             '(it has an fha.yaml). Choose an empty or site-only folder, e.g. the default `generated/site`.'
         )
     # Building at or inside a record/asset tree would pollute the originals.
-    protected = ['sources', 'people', 'places', 'events', 'notes', 'inbox']
+    # The saved-picture cache holds a copy of every picture, withheld ones
+    # included; a site built into it would publish them all.
+    protected = ['sources', 'people', 'places', 'events', 'notes', 'inbox',
+                 Path('.cache') / 'site-derivatives']
     candidates = [archive_root / name for name in protected]
     for alias in ('documents', 'photos'):
         try:
@@ -32366,7 +32372,8 @@ def run_pictures(archive_root: Path, *, progress=None) -> dict:
         result = site_pictures.fill(
             cache, requests, make_bytes=_picture_bytes, settled=_settled_and_unchanged,
             pool=_PicturePool(workers) if workers > 1 else None,
-            made_here_first=_PICTURES_BEFORE_POOL, warn=_warn_as_raised_at, tick=progress)
+            made_here_first=_PICTURES_BEFORE_POOL, warn=_warn_as_raised_at,
+            helper_can_open=_helpers_can_open, tick=progress)
         messages += cache.notes()
         return {'status': 'ok', 'messages': messages, 'result': result}
     finally:

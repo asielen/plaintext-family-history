@@ -45,6 +45,7 @@ class Result(NamedTuple):
     failed: int
     skipped: int
     failed_keys: frozenset = frozenset()   # the saved-picture names of those that failed
+    keys: frozenset = frozenset()          # the saved-picture names of every one it handled
 
 
 def _photos_conn(archive_root: Path) -> sqlite3.Connection | None:
@@ -138,7 +139,9 @@ def fill(cache, requests: list[Request], *, make_bytes: Callable, settled: Calla
          pool=None, made_here_first: int = 8, warn: Callable | None = None,
          count: Callable[[str], None] | None = None,
          tick: Callable[[int, int], None] | None = None,
-         helpers_failed: Callable[[], None] | None = None) -> Result:
+         helpers_failed: Callable[[], None] | None = None,
+         helper_can_open: Callable[[Path], bool] | None = None,
+         check_stop: Callable[[], None] | None = None) -> Result:
     """Save the copies `cache` lacks. Makes only what is missing, so a pass
     that is stopped and run again carries on where it was.
 
@@ -147,7 +150,9 @@ def fill(cache, requests: list[Request], *, make_bytes: Callable, settled: Calla
     lately (a copy of a file still being saved is not kept); `pool` is the
     worker processes (`site._PicturePool`) or None; `warn` replays a warning
     a worker caught; `count('made' | 'reused' | 'failed')` and
-    `tick(done, total)` report progress. A pool is closed before returning,
+    `tick(done, total)` report progress; `helper_can_open(src)` says whether
+    the helpers can read that kind of file (else it is made here);
+    `check_stop()` may raise to end the pass between pictures. A pool is closed before returning,
     stopped hard when this ends early (Ctrl+C or an error).
 
     The first few misses are made here without starting any workers, so a
@@ -176,6 +181,11 @@ def fill(cache, requests: list[Request], *, make_bytes: Callable, settled: Calla
             if helpers_failed is not None:
                 helpers_failed()
             data, caught = make_bytes(job['src'], job['px'], job['suffix']), []
+        elif data is None:
+            # A helper can give up for a passing reason (no memory while
+            # others decode big scans). Only this process's own try says the
+            # picture cannot be made.
+            data = make_bytes(job['src'], job['px'], job['suffix'])
         if warn is not None:
             for message, category, filename, lineno in caught:
                 warn(message, category, filename, lineno)
@@ -204,6 +214,8 @@ def fill(cache, requests: list[Request], *, make_bytes: Callable, settled: Calla
         for done, req in enumerate(requests, start=1):
             if tick is not None:
                 tick(done, total)
+            if check_stop is not None:
+                check_stop()   # `fha site --stop`: end after the picture in hand
             if cache.write_error is not None:
                 break   # nothing can be saved: the page build makes its own, as before
             try:
@@ -238,7 +250,8 @@ def fill(cache, requests: list[Request], *, make_bytes: Callable, settled: Calla
             # A picture that failed before is tried here, not by a worker: it
             # fails at once, and a fixed one is a new file with no note.
             use_pool = (pool is not None and not pool.broken
-                        and not cache.failed_before(key, fields))
+                        and not cache.failed_before(key, fields)
+                        and (helper_can_open is None or helper_can_open(req.src)))
             if use_pool and made_here < made_here_first:
                 made_here += 1
                 use_pool = False
@@ -266,4 +279,4 @@ def fill(cache, requests: list[Request], *, make_bytes: Callable, settled: Calla
     finally:
         if pool is not None:
             pool.close(abort=not finished)
-    return Result(total, saved, made, failed, skipped, frozenset(failed_keys))
+    return Result(total, saved, made, failed, skipped, frozenset(failed_keys), frozenset(seen))

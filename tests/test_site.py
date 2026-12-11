@@ -3893,15 +3893,19 @@ class HomeBannerSizesTests(_Base):
 
 
 class _InProcessSpy:
-    """The pictures this process decoded: `_picture_bytes` calls, less the
-    ones the inline stand-in for the workers made through `_picture_job`."""
+    """Counts the pictures decoded in the build's own process: calls to
+    `_picture_bytes` made while no inline-worker job is running. It counts
+    what the inline stand-in actually runs, so it does not depend on which
+    module copy another test file left in `sys.modules`."""
 
-    def __init__(self, spy) -> None:
-        self._spy = spy
+    def __init__(self, real) -> None:
+        self._real = real
+        self.call_count = 0
 
-    @property
-    def call_count(self) -> int:
-        return self._spy.call_count - len(_InlineExecutor.submitted)
+    def __call__(self, *args, **kwargs):
+        if not _InlineExecutor.running:
+            self.call_count += 1
+        return self._real(*args, **kwargs)
 
 
 class _InlineExecutor:
@@ -3911,6 +3915,7 @@ class _InlineExecutor:
     workers; the tests that need real worker processes start real ones."""
 
     submitted: list[str] = []
+    running = 0   # jobs being run right now, so a spy can tell them from the build's own decodes
 
     def __init__(self, *args, **kwargs) -> None:
         pass
@@ -3919,10 +3924,13 @@ class _InlineExecutor:
         import concurrent.futures
         type(self).submitted.append(Path(args[0]).name)
         future = concurrent.futures.Future()
+        type(self).running += 1
         try:
             future.set_result(fn(*args))
         except BaseException as e:  # noqa: BLE001 - handed back like a real pool would
             future.set_exception(e)
+        finally:
+            type(self).running -= 1
         return future
 
     def shutdown(self, wait=True, cancel_futures=False) -> None:
@@ -4017,9 +4025,9 @@ class ParallelPictureTests(_Base):
             if inline:
                 stack.enter_context(unittest.mock.patch(
                     'concurrent.futures.ProcessPoolExecutor', _InlineExecutor))
-            spy = stack.enter_context(unittest.mock.patch.object(
-                site, '_picture_bytes', wraps=site._picture_bytes))
-            yield _InProcessSpy(spy)
+            spy = _InProcessSpy(site._picture_bytes)
+            stack.enter_context(unittest.mock.patch.object(site, '_picture_bytes', spy))
+            yield spy
 
     def _fresh_build(self, **workers_kw):
         """A first build: nothing saved yet. Returns (site files, messages,
@@ -4100,7 +4108,9 @@ class ParallelPictureTests(_Base):
         self.assertEqual(run.call_count, 1, 'a failed picture sent the build round again')
         self.assertEqual(sorted(_InlineExecutor.submitted),
                          ['broken.jpg', 'pic1.png', 'pic2.png', 'pic3.png'])
-        self.assertEqual(decoded, 0, 'the pages copied what the step made')
+        # Only the broken scan is made here: the step tries it once itself
+        # after its helper gave up; the pages copy the rest.
+        self.assertEqual(decoded, 1, 'the pages copied what the step made')
         self.assertEqual(len(list(self._cache_dir().glob('*.failed'))), 1)
         self.assertEqual(sorted(parallel), sorted(serial))
         self.assertEqual([rel for rel in serial if serial[rel] != parallel[rel]], [])
@@ -4264,8 +4274,7 @@ class ParallelPictureTests(_Base):
         # The handed-back picture was made here, and so was every one after
         # it, so each answer was known before its page: no second pass.
         self.assertEqual(run.call_count, 1)
-        # Four made here; the spy takes the one handed over off its count.
-        self.assertEqual(decoded, 3)
+        self.assertEqual(decoded, 4)
         self.assertEqual((files, messages, notes), serial[:3])
 
     # - saved pictures -
@@ -4699,6 +4708,115 @@ class PicturesFirstTests(_Base):
         self.assertIn('4 wanted', out.getvalue())
         self.assertIn('3 made now', out.getvalue())
         self.assertIn('1 could not be made', out.getvalue())
+
+    def test_a_picture_a_helper_gives_up_on_is_tried_again_here(self):
+        # A helper can fail for a passing reason (no memory while others decode
+        # big scans) and hand back nothing for a picture this process can
+        # make. That picture must come out as in a clean build: on its page,
+        # with no warning and no failure note.
+        self._two_sources()
+        self._set_workers(1)
+        clean = self._run(linked=False)
+        expected = self._site_files()
+        shutil.rmtree(self._cache_dir())
+        self._set_workers(2)
+
+        class _GivesUpOnOne(_InlineExecutor):
+            def submit(self, fn, *args):
+                future = super().submit(fn, *args)
+                if Path(args[0]).name == 'pic2.png':
+                    import concurrent.futures
+                    future = concurrent.futures.Future()
+                    future.set_result((None, []))
+                return future
+
+        with unittest.mock.patch('concurrent.futures.ProcessPoolExecutor', _GivesUpOnOne),                 unittest.mock.patch.object(site, '_PICTURES_BEFORE_POOL', 0):
+            res = self._run(linked=False)
+        self.assertEqual(res['messages'], clean['messages'])
+        self.assertEqual(list(self._cache_dir().glob('*.failed')), [])
+        self.assertEqual(self._site_files(), expected)
+
+    def test_a_site_cannot_be_built_into_the_saved_pictures(self):
+        # The saved-picture folder holds a copy of every picture, withheld
+        # ones included: a site built there would publish them all.
+        self._two_sources()
+        self._pictures()
+        for sub in ('', 'sub'):
+            out = self._cache_dir() / sub
+            self.conn.commit()
+            res = site.run_site(self.archive_root, out, linked=False)
+            self.assertEqual(res['status'], 'bad-output', res['messages'])
+        self.assertFalse(list(self._cache_dir().glob('index.html')))
+
+    def test_the_summary_counts_a_copied_picture_the_step_did_not_ask_for(self):
+        self._two_sources()
+        real = site_pictures.wanted
+        only_first = lambda *a, **kw: real(*a, **kw)[:1]   # noqa: E731
+        with unittest.mock.patch.object(site_pictures, 'wanted', only_first):
+            self._run(linked=False)
+            timings = self.archive_root / '.cache' / 'site-builds' / 'last-timings.json'
+            first = json.loads(timings.read_text(encoding='utf-8'))['pictures']
+            self._run(linked=False)
+            second = json.loads(timings.read_text(encoding='utf-8'))['pictures']
+        self.assertEqual(first, {'made': 2, 'reused': 0, 'failed': 0})
+        # One saved copy found by the step, one copied by its page.
+        self.assertEqual(second, {'made': 0, 'reused': 2, 'failed': 0})
+
+    def test_ctrl_c_in_the_pictures_step_stops_the_helpers_and_keeps_what_was_saved(self):
+        import concurrent.futures
+        import multiprocessing
+        for i in range(3):
+            self._image(f'photos/1880/big{i}.png', colour=(i * 40, 40, 60), size=(3000, 2000))
+            self._photo_source(f's-{i}{i}{i}{i}{i}aaaaa', f'photos/1880/big{i}.png')
+        self._set_workers(2)
+        real = concurrent.futures.Future.result
+        calls = []
+
+        def second_wait_is_interrupted(future, timeout=None):
+            calls.append(1)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            return real(future, timeout)
+
+        closes = []
+        real_close = site._PicturePool.close
+
+        def spy_close(pool, *, abort):
+            closes.append(abort)
+            return real_close(pool, abort=abort)
+
+        with self._workers(inline=False),                 unittest.mock.patch.object(concurrent.futures.Future, 'result',
+                                           second_wait_is_interrupted),                 unittest.mock.patch.object(site._PicturePool, 'close', spy_close):
+            with self.assertRaises(KeyboardInterrupt):
+                self._pictures()
+        self.assertEqual(closes, [True])
+        self.assertEqual(multiprocessing.active_children(), [])
+        self.assertFalse(list(self._cache_dir().glob('.tmp-*')))
+        notes = self._cache_notes()
+        self.assertEqual(len(notes), 1, 'the picture saved before the stop was lost')
+        cache = site._DerivativeCache(self.archive_root, {})
+        fields = json.loads(notes[0].read_text(encoding='utf-8'))['fields']
+        self.assertIsNotNone(cache.fetch(notes[0].stem, fields))
+        # Run again: only the rest is made.
+        again = self._pictures()
+        self.assertEqual((again['result'].made, again['result'].saved), (2, 1))
+
+    def test_a_stop_request_ends_the_step_between_pictures(self):
+        self._two_sources()
+        cache = site._DerivativeCache(self.archive_root, {})
+        requests = [site_pictures.Request(self.archive_root / 'photos' / '1880' / f'pic{i}.png',
+                                          1200) for i in (1, 2)]
+        asked = []
+
+        def stop_on_the_second():
+            asked.append(1)
+            if len(asked) == 2:
+                raise site.site_status.BuildStopRequested('stopped on request')
+
+        with self.assertRaises(site.site_status.BuildStopRequested):
+            site_pictures.fill(cache, requests, make_bytes=site._picture_bytes,
+                               settled=site._settled_and_unchanged, check_stop=stop_on_the_second)
+        self.assertEqual(len(self._cache_notes()), 1, 'the picture made before the stop was lost')
 
     def test_the_site_is_the_same_with_and_without_the_step(self):
         self._three_sources_and_a_broken_scan()
