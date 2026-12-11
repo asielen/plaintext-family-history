@@ -19,6 +19,7 @@ import contextlib
 import io
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -32,7 +33,8 @@ import person
 import photoindex
 import places
 import source
-from _lib import EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, parse_frontmatter_strict
+from keyword_fixture_files import EXIFTOOL, read_fields, write_fixture
+from _lib import OriginalBackup, EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, parse_frontmatter_strict
 
 THOMAS = 'p-aaaaaaaaaa'
 ROSE = 'p-bbbbbbbbbb'
@@ -333,6 +335,33 @@ class PersonTagBlockStyleTests(_Base):
     def test_removing_from_a_block_list_drops_just_that_line(self) -> None:
         person.run_person_tags(self.root, THOMAS, remove=['freemason'])
         self.assertIn('tags:\n  - Railroad worker   # first job\ncreated:', self.text(self.thomas))
+
+
+class PersonTagCommentLineTests(_Base):
+    extra = 'tags:\n  - Railroad worker\n  # kept for the Freemason page\n\n  - Freemason\n'
+
+    def test_comment_and_blank_lines_between_items_stay_when_adding(self) -> None:
+        result = person.run_person_tags(self.root, THOMAS, add=['Mayor'])
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        after = self.text(self.thomas)
+        self.assertIn('  - Railroad worker\n  # kept for the Freemason page\n\n  - Freemason\n'
+                      '  - Mayor\n', after)
+
+    def test_comment_lines_stay_when_removing(self) -> None:
+        person.run_person_tags(self.root, THOMAS, remove=['freemason'])
+        after = self.text(self.thomas)
+        self.assertIn('  # kept for the Freemason page', after)
+        self.assertEqual(parse_frontmatter_strict(after)['tags'], ['Railroad worker'])
+
+    def test_a_line_that_is_not_a_plain_tag_is_refused_by_name(self) -> None:
+        self.thomas.write_bytes(_person(
+            THOMAS, 'Thomas Hartley', 'tags:\n  - Railroad\n    worker\n').encode('utf-8'))
+        before = self.thomas.read_bytes()
+        result = person.run_person_tags(self.root, THOMAS, add=['Mayor'])
+        self.assertEqual(result.exit_code, EXIT_FAILURE)
+        self.assertIn('worker', self.said(result))
+        self.assertIn('by hand', self.said(result))
+        self.assertEqual(self.thomas.read_bytes(), before)
 
 
 class PersonTagPlainTextTests(_Base):
@@ -706,6 +735,23 @@ class UntagPersonTests(unittest.TestCase):
         self.assertIn('photoindex tag-person', text)
         self.assertIn('NOT READY TO SHARE', text)
 
+    def test_a_copy_showing_the_person_through_its_group_names_the_copy_with_the_keyword(self) -> None:
+        conn = sqlite3.connect(self.db)
+        conn.execute("UPDATE photos SET group_id='g-1' WHERE path IN (?, ?)",
+                     ('photos/family_reunion.jpg', 'photos/wedding_1902.jpg'))
+        conn.commit()
+        conn.close()
+        plan = photoindex.run_untag_person_plan(self.archive, self.CFG, self.PID,
+                                                ['photos/wedding_1902.jpg'])
+        self.assertEqual(plan['not_tagged'], ['photos/wedding_1902.jpg'])
+        self.assertEqual(plan['carriers'], {'photos/wedding_1902.jpg': ['photos/family_reunion.jpg']})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = photoindex._cmd_untag_person(self._args(photo='photos/wedding_1902.jpg'))
+        self.assertEqual(code, EXIT_CLEAN)
+        self.assertIn('untag that one', out.getvalue())
+        self.assertIn('photos/family_reunion.jpg', out.getvalue())
+
     def test_cli_a_photo_without_the_tag_says_so_and_does_not_ask(self) -> None:
         def no_prompt(prompt=''):
             raise AssertionError('nothing to untag, so nothing to ask')
@@ -715,6 +761,55 @@ class UntagPersonTests(unittest.TestCase):
             code = photoindex._cmd_untag_person(self._args(photo='photos/wedding_1902.jpg'))
         self.assertEqual(code, EXIT_CLEAN)
         self.assertIn('No tagged photos to untag', out.getvalue())
+
+
+@unittest.skipUnless(EXIFTOOL, 'exiftool is not installed')
+class UntagPersonRealExiftoolTests(unittest.TestCase):
+    PID = 'p-de957bcda1'
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.photo = write_fixture(self.tmp / 'a.jpg')
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _stamp(self, *args) -> None:
+        subprocess.run(['exiftool', '-overwrite_original', *args, str(self.photo)],
+                       check=True, capture_output=True)
+
+    def _remove(self):
+        return photoindex._run_exiftool_remove([(self.photo, [self.PID])],
+                                               backup=OriginalBackup(self.tmp, {}))
+
+    def test_flat_iptc_and_lightroom_hierarchical_values_all_go(self) -> None:
+        self._stamp(f'-IPTC:Keywords={self.PID}', '-IPTC:Keywords=Picnic',
+                    f'-XMP-dc:Subject={self.PID}', '-XMP-dc:Subject=Picnic',
+                    f'-XMP-lr:HierarchicalSubject=People|{self.PID}',
+                    '-XMP-lr:HierarchicalSubject=Events|Picnic')
+        self.assertEqual(self._remove(), {self.photo: None})
+        fields = read_fields(self.photo)
+        every = [v for values in fields.values() for v in values]
+        self.assertFalse([v for v in every if self.PID in v.lower()], fields)
+        self.assertIn('Picnic', every)
+        self.assertIn('Events|Picnic', every)
+
+    def test_a_hierarchical_only_keyword_is_found_and_removed(self) -> None:
+        self._stamp(f'-XMP-lr:HierarchicalSubject=People|{self.PID}')
+        self.assertEqual(self._remove(), {self.photo: None})
+        self.assertEqual(read_fields(self.photo).get('XMP-lr:HierarchicalSubject', []), [])
+
+    def test_a_value_left_after_the_write_is_a_plain_failure(self) -> None:
+        self._stamp(f'-XMP-dc:Subject={self.PID}')
+        real = photoindex.write_embedded_keywords
+        photoindex.write_embedded_keywords = lambda *a, **k: None   # pretend the write worked
+        try:
+            out = self._remove()
+        finally:
+            photoindex.write_embedded_keywords = real
+        self.assertIn('still carries', out[self.photo])
+        self.assertIn('photo program', out[self.photo])
 
 
 # ── the skills no longer tell the agent to hand-edit these lines ──────────────

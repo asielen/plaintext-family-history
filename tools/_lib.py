@@ -9394,25 +9394,37 @@ def restricted_field_plan(
     return 'edit', FieldEdit(['restricted: false'], shown, 'not restricted', undo_command)
 
 
-def restricted_site_note(*, off: bool, noun: str) -> list[str]:
-    """The plain words a `restrict` verb prints after it writes: what the
-    change means for what leaves the archive, and that the shared site must be
-    rebuilt in full (the build marks the shared folder NOT READY TO SHARE
-    until it is)."""
+def restricted_site_note(*, off: bool, noun: str, dry_run: bool = False) -> list[str]:
+    """The plain words a `restrict` verb prints: what the change means for
+    what leaves the archive, and that the shared site must be rebuilt in full
+    (the build marks the shared folder NOT READY TO SHARE until it is). On a
+    preview the same words are in the "if you go ahead" form, so nothing reads
+    as already done."""
+    later = ('Run `fha site --full` before you share the site. Until then the shared '
+             'folder is marked NOT READY TO SHARE.')
+    if dry_run:
+        later = ('You would then run `fha site --full` before sharing the site; until you '
+                 'do, the shared folder is marked NOT READY TO SHARE.')
+        if off:
+            return ['If you go ahead, this is a privacy change: this ' + noun + ' could reach '
+                    'the shared site, packets and exports again, as far as the other privacy '
+                    'rules allow (a living person stays private).', later]
+        return ['If you go ahead, this is a privacy change: this ' + noun + ' will be kept out '
+                'of the shared site, packets and exports (`--include-restricted` can still '
+                'bring them into a packet you build yourself).', later]
     if off:
         return [
             f'This is a privacy change: this {noun} is no longer kept out of what you share. '
             'Their page and facts can reach the shared site, packets and exports again, '
             'as far as the other privacy rules allow (a living person stays private).',
-            'Run `fha site --full` before you share the site. Until then the shared '
-            'folder is marked NOT READY TO SHARE.']
+            later]
     return [
         f'This is a privacy change: this {noun} is now kept out of the shared site, packets and '
         'exports (`--include-restricted` can still bring them into a packet you build '
         'yourself).',
-        'The site you built earlier still shows them until it is rebuilt. Run '
-        '`fha site --full` before you share it again. Until then the shared folder is '
-        'marked NOT READY TO SHARE.']
+        'The site you built earlier still shows them until it is rebuilt. ' + later,
+        'Run `fha lint` to see anything typed by hand (a name in a story or a note) that '
+        'still shows them.']
 
 
 @dataclasses.dataclass

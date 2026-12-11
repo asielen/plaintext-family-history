@@ -889,21 +889,33 @@ def _tags_lines(text: str, before_meta: dict, items: list[str]) -> list[str] | N
         if rest == '' or rest.startswith('#'):          # block style
             last = frontmatter_value_end(lines, key_lines[0], bounds[1])
             span = [ln.rstrip('\r') for ln in lines[key_lines[0] + 1:last]]
-            match = [re.match(r'^(\s*)-\s+(.*?)\s*$', ln) for ln in span if ln.strip()]
-            indent = '  '
-            kept: dict[str, str] = {}
-            if match and all(match):
-                indent = match[0].group(1)
-                for m in match:
-                    try:
-                        kept.setdefault(tag_slug(tag_text(yaml.safe_load(m.group(2))) or ''),
-                                        m.group(0))
-                    except yaml.YAMLError:
-                        kept = {}
-                        break
+            want = {tag_slug(t) for t in items}
             out = [head]
-            for item in items:
-                out.append(kept.get(tag_slug(item)) or f'{indent}- {yaml_inline(item)}')
+            seen: set[str] = set()
+            after_last_item = 1
+            indent = '  '
+            for ln in span:
+                m = re.match(r'^(\s*)-\s+(.*?)\s*$', ln)
+                if m:
+                    try:
+                        tag = tag_text(yaml.safe_load(m.group(2)))
+                    except yaml.YAMLError:
+                        tag = None
+                    if tag is None:
+                        raise ValueError(ln.strip())
+                    indent = m.group(1)
+                    slug = tag_slug(tag)
+                    if slug in want and slug not in seen:      # his own line, kept as written
+                        out.append(ln)
+                        seen.add(slug)
+                        after_last_item = len(out)
+                elif not ln.strip() or ln.lstrip().startswith('#'):
+                    out.append(ln)                              # a comment or blank line stays
+                else:
+                    raise ValueError(ln.strip())
+            fresh = [f'{indent}- {yaml_inline(item)}' for item in items
+                     if tag_slug(item) not in seen]
+            out[after_last_item:after_last_item] = fresh
             return out
     return [f'tags: {yaml_inline(list(items))}']
 
@@ -1042,7 +1054,14 @@ def run_person_tags(
         result.add('info', f'{label} tags are already: ' + _tags_words(items) + ' - nothing to change.')
         return result
 
-    new_lines = _tags_lines(text, before_meta, final)
+    try:
+        new_lines = _tags_lines(text, before_meta, final)
+    except ValueError as bad:
+        return _refuse_result(
+            result, 'refused',
+            f'{label}: the line "{bad}" in the `tags:` list is not a plain tag, so this verb '
+            f'will not rewrite the list around it. Open {path}, change it by hand, then try '
+            'again. Nothing was written.')
     undo_parts: list[str] = []
     for t in added:
         undo_parts += ['--remove', t]
@@ -1102,7 +1121,7 @@ def run_person_restrict(
                            order=PERSON_FRONTMATTER_KEY_ORDER, label=label,
                            noun='restricted', dry_run=dry_run, result=result)
     if result.data['status'] in ('ok', 'dry-run'):
-        for line in restricted_site_note(off=off, noun='person'):
+        for line in restricted_site_note(off=off, noun='person', dry_run=dry_run):
             result.add('info', line)
     if result.data['status'] == 'ok':
         result.add('info', 'Run `fha index` so searches and lists follow.',

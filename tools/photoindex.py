@@ -266,6 +266,8 @@ from _lib import (
     is_catalogued_photo_name,
     write_embedded_keywords,
     fha_launcher,
+    keyword_fields_from_row,
+    read_keyword_row,
     shell_quote,
     PUBLISH_KEYWORD, RELATED_KEYWORD_PREFIX, ALBUM_KEYWORD_PREFIX,
     is_publish_keyword, related_keyword_target, album_keyword_name, album_name_key,
@@ -4130,11 +4132,25 @@ def run_untag_person_plan(
                     (path, person_id.lower())).fetchall()
                 if rows:
                     keywords[path] = [row['keyword'] for row in rows]
+            not_tagged = [p for p in wanted if p not in keywords]
+            # A back or a copy shows the person through its group (TOOLING §9)
+            # while the keyword sits on another file: name that file.
+            carriers: dict[str, list[str]] = {}
+            for path in not_tagged:
+                row = conn.execute('SELECT group_id FROM photos WHERE path=?', (path,)).fetchone()
+                if row is not None and row['group_id']:
+                    found = [r[0] for r in conn.execute(
+                        'SELECT k.path FROM photos p JOIN photo_keywords k ON k.path=p.path '
+                        'WHERE p.group_id=? AND LOWER(k.keyword)=? ORDER BY k.path',
+                        (row['group_id'], person_id.lower()))]
+                    if found:
+                        carriers[path] = found
             return Result(data={
                 'status': status, 'person_id': person_id,
                 'candidates': [p for p in wanted if p in keywords],
                 'keywords': keywords,
-                'not_tagged': [p for p in wanted if p not in keywords],
+                'not_tagged': not_tagged,
+                'carriers': carriers,
             })
         except sqlite3.Error:
             return _failed('unreadable')
@@ -4142,19 +4158,54 @@ def run_untag_person_plan(
         conn.close()
 
 
+def _stored_keyword_values(path: Path, words: list[str]) -> tuple[list[str], dict[str, list[str]]]:
+    """The exact stored values in this file that name the person, and every
+    field's values: a flat `p-...` keyword, and a Lightroom hierarchical value
+    whose last part is the person (`People|p-...`). Matched without regard to
+    capitals. The three fields are read separately, as `fha source
+    clear-keyword` does, so a value that lives in only one of them is found."""
+    wanted = {w.lower() for w in words}
+    fields = keyword_fields_from_row(read_keyword_row(path, command='fha photoindex untag-person'))
+    exact: list[str] = []
+    for tag, values in fields.items():
+        for value in values:
+            leaf = value.rsplit('|', 1)[-1] if tag == 'XMP-lr:HierarchicalSubject' else value
+            if leaf.strip().lower() in wanted and value not in exact:
+                exact.append(value)
+    return exact, fields
+
+
 def _run_exiftool_remove(
     items: list[tuple[Path, list[str]]], *, backup: OriginalBackup,
 ) -> dict[Path, str | None]:
-    """Take each file's own keyword texts out of its embedded keywords, one
+    """Take the person's keyword out of each file in every keyword field, one
     exiftool run per file (so a failure on one never hides the others), each
     behind its pristine copy: the inverse of `_run_exiftool_write`, through
-    the same `_lib.write_embedded_keywords`. Returns `{path: None}` for a
-    write that worked and `{path: text}` for one that did not."""
-    return {
-        path: write_embedded_keywords(
-            path, remove=words, backup=backup, command='fha photoindex untag-person')
-        for path, words in items
-    }
+    the same `_lib.write_embedded_keywords`.
+
+    The stored values are read first, field by field, so Lightroom's
+    `People|p-...` hierarchical value goes too; left behind, the next scan
+    would read it as the same tag and put the person back. The file is read
+    again after the write, and a value still there is a failure in plain
+    words. Returns `{path: None}` for a write that worked and `{path: text}`
+    for one that did not."""
+    out: dict[Path, str | None] = {}
+    for path, words in items:
+        try:
+            exact, _before = _stored_keyword_values(path, words)
+            error = write_embedded_keywords(
+                path, remove=list(dict.fromkeys(list(words) + exact)), backup=backup,
+                command='fha photoindex untag-person')
+            if error is None:
+                left, _after = _stored_keyword_values(path, words)
+                if left:
+                    error = (f'{path.name} still carries {", ".join(left)} after the write, so '
+                             'a scan would tag the person again. Remove it in your photo '
+                             'program, then run `fha photoindex`.')
+        except RuntimeError as e:
+            error = str(e)
+        out[path] = error
+    return out
 
 
 def apply_untag_person(
@@ -6228,6 +6279,11 @@ def _cmd_untag_person(args: argparse.Namespace) -> int:
 
     if plan['not_tagged']:
         print(f"Not tagged with {plan['person_id']}: " + ', '.join(plan['not_tagged']))
+        for path, found in plan.get('carriers', {}).items():
+            print(f"  {path} shows {plan['person_id']} only through another copy of the same "
+                  f"photo. The keyword is on {', '.join(found)}; untag that one: "
+                  f"{fha_launcher()} photoindex untag-person {shell_quote(found[0])} "
+                  f"{plan['person_id']}")
 
     candidates = plan['candidates']
     if not candidates:
@@ -6280,6 +6336,8 @@ def _cmd_untag_person(args: argparse.Namespace) -> int:
               'ties them. Those are not changed by this command.')
     print(f"To undo: {fha_launcher()} photoindex tag-person {plan['person_id']} --paths "
           + ' '.join(shell_quote(p) for p in result['untagged']))
+    print("Lightroom's own catalog may write the keyword back on its next metadata save, "
+          'so take it off there too.')
     print('The shared site picks this up the next time it is built; a photo change '
           'leaves the shared folder marked NOT READY TO SHARE until `fha site --full`.')
     return EXIT_CLEAN

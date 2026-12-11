@@ -3339,7 +3339,7 @@ def run_source_restrict(
                            order=SOURCE_FRONTMATTER_KEY_ORDER, label=label,
                            noun='restricted', dry_run=dry_run, result=result)
     if result.data['status'] in ('ok', 'dry-run'):
-        for line in restricted_site_note(off=off, noun='source'):
+        for line in restricted_site_note(off=off, noun='source', dry_run=dry_run):
             result.add('info', line)
     if result.data['status'] == 'ok':
         result.add('info', 'Run `fha index` so searches and lists follow.',
