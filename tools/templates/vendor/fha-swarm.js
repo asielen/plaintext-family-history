@@ -131,6 +131,86 @@
     return [top, Math.min(H, Math.ceil(bottom)) - top];
   }
 
+  /* Room left either side of the rings for a name set beside a bubble. */
+  var SIDE = 70;
+
+  /* The drawing's frame, as [left, top, width, height]: `extent` cut at the
+     sides as well, keeping SIDE units either side for names. The rings fill
+     about 400 of the box's 900 units, so on a phone, where the chart takes
+     the column's width, cutting the empty sides more than doubles the size
+     of every bubble and name. */
+  function frame(people) {
+    var e = extent(people), ring = RINGS[RINGS.length - 1];
+    var left = CX - ring - 8, right = CX + ring + 8;
+    people.forEach(function (d) {
+      left = Math.min(left, d.x - d.r - 8);
+      right = Math.max(right, d.x + d.r + 8);
+    });
+    left = Math.max(0, Math.floor(left - SIDE));
+    right = Math.min(W, Math.ceil(right + SIDE));
+    return [left, e[0], right - left, e[1]];
+  }
+
+  /* The most bubbles that get a name in the drawing: the largest first. */
+  var MOST_NAMES = 10;
+
+  /* Which of the settled bubbles get a name, and where, by the rule the
+     map's place names follow: a name is drawn only where it fits whole,
+     across its bubble or just beside it (right, left, above or below),
+     inside the frame and touching no other bubble, no other name and not
+     the person in the middle; otherwise it is left to the tip, the screen
+     reader's words and the list without script. The largest bubbles are
+     tried first, up to MOST_NAMES; a long name that does not fit is tried
+     again as its first and last names. `font` is the type's height and
+     `widthOf(text)` its length, both in the drawing's units; `view` is the
+     frame [left, top, width, height]. Returns one entry for each bubble:
+     null, or {text, dx, dy, anchor}, the offset from the bubble's middle to
+     the text's baseline. */
+  function placeLabels(people, font, widthOf, view, most) {
+    var x0 = view[0], y0 = view[1], x1 = view[0] + view[2], y1 = view[1] + view[3];
+    var hub = { x: CX, y: CY, r: HUB };
+    var boxes = [], out = people.map(function () { return null; });
+    function hitsCircle(c, b) {
+      var nx = Math.max(b[0], Math.min(c.x, b[2])), ny = Math.max(b[1], Math.min(c.y, b[3]));
+      return Math.hypot(c.x - nx, c.y - ny) < c.r + 1;
+    }
+    function free(b, own) {
+      if (b[0] < x0 + 2 || b[2] > x1 - 2 || b[1] < y0 + 2 || b[3] > y1 - 2) return false;
+      if (boxes.some(function (o) { return b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]; })) return false;
+      if (hitsCircle(hub, b)) return false;
+      return !people.some(function (o) { return o !== own && hitsCircle(o, b); });
+    }
+    var up = font * 0.85, down = font * 0.3;
+    var order = people.map(function (d, i) { return i; })
+      .sort(function (a, b) { return people[b].r - people[a].r || a - b; })
+      .slice(0, most || MOST_NAMES);
+    order.forEach(function (i) {
+      var d = people[i], words = String(d.n || '').split(/\s+/).filter(Boolean);
+      var names = [words.join(' ')];
+      if (words.length > 2) names.push(words[0] + ' ' + words[words.length - 1]);
+      names.some(function (text) {
+        var tw = widthOf(text), gap = d.r + 3;
+        var spots = [];
+        if (fitsBubble(tw, d.r) && 2 * d.r - 6 >= font * 1.2) spots.push({ dx: 0, dy: font * 0.35, anchor: 'middle', inside: true });
+        spots.push({ dx: gap, dy: font * 0.35, anchor: 'start' },
+                   { dx: -gap, dy: font * 0.35, anchor: 'end' },
+                   { dx: 0, dy: -gap - down, anchor: 'middle' },
+                   { dx: 0, dy: gap + up, anchor: 'middle' });
+        return spots.some(function (s) {
+          var left = s.anchor === 'start' ? d.x + s.dx : s.anchor === 'end' ? d.x + s.dx - tw : d.x - tw / 2;
+          var b = [left, d.y + s.dy - up, left + tw, d.y + s.dy + down];
+          if (s.inside) {
+            if (boxes.some(function (o) { return b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]; })) return false;
+          } else if (!free(b, d)) return false;
+          boxes.push(b);
+          out[i] = { text: text, dx: s.dx, dy: s.dy, anchor: s.anchor };
+          return true;
+        });
+      });
+    });
+    return out;
+  }
+
   /* The person's name in the middle circle, as up to three lines that fit
      it: words are kept whole where they fit (about 14 letters a line) and a
      long double-barrelled name breaks after its hyphen. A name that needs
@@ -165,8 +245,9 @@
   var MIN_LABEL_PX = 12;
 
   /* The font size, in the drawing's own units, that comes out `px` CSS
-     pixels tall when the 900-wide drawing is shown `shown` pixels wide. */
-  function unitsFor(px, shown) { return px * W / Math.max(1, shown || W); }
+     pixels tall when a drawing `wide` units across (the whole 900 unless
+     given) is shown `shown` pixels wide. */
+  function unitsFor(px, shown, wide) { return px * (wide || W) / Math.max(1, shown || wide || W); }
 
   /* Whether a name `width` units long fits across a bubble of radius `r`,
      with a little room each side. */
@@ -225,9 +306,12 @@
     var still = global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches;
     var settled = layout(d3, data.nodes);
     var people = still ? settled : sized(data.nodes);
-    var box2 = extent(settled);
+    var view = frame(settled);
+    // Drawn no larger than one pixel a unit, so a wide column does not blow
+    // a small family up; narrower, it takes the column's width.
     var svg = d3.select(chart).append('svg')
-      .attr('viewBox', '0 ' + box2[0] + ' ' + W + ' ' + box2[1])
+      .attr('viewBox', view.join(' '))
+      .style('max-width', view[2] + 'px')
       .attr('role', 'group')
       .attr('aria-label', 'Who shares records with ' + data.name);
     var tip = document.createElement('div');
@@ -241,8 +325,8 @@
     hub.append('circle').attr('r', HUB);
     // Names are drawn at least 12px tall on the screen, whatever width the
     // chart is shown at; one that would then not fit is left off.
-    var shown = chart.getBoundingClientRect ? chart.getBoundingClientRect().width : W;
-    var least = unitsFor(MIN_LABEL_PX, shown);
+    var shown = Math.min(view[2], chart.getBoundingClientRect ? chart.getBoundingClientRect().width : view[2]);
+    var least = unitsFor(MIN_LABEL_PX, shown, view[2]);
     var room = HUB * 2 - 16;
     var hubSize = Math.max(13, least);
     // The whole name as it wraps, then a word a line, then the first and
@@ -275,14 +359,26 @@
       .attr('role', function (d) { return bubbleAttrs(d).role; })
       .attr('aria-label', ariaLabel);
     node.append('circle').attr('r', function (d) { return d.r; });
-    var labelSize = Math.max(11, least);
-    node.filter(function (d) { return 2 * d.r - 6 >= labelSize * 2; }).append('text').attr('dy', '0.35em')
-      .attr('font-size', labelSize)
-      .text(function (d) { return d.n.split(' ')[0]; })
-      .each(function (d) {
-        var wide = this.getComputedTextLength ? this.getComputedTextLength() : 0;
-        if (!fitsBubble(wide, d.r)) this.remove();
-      });
+    // The names, measured in the page's own type the way the map measures
+    // its place names, and placed on the settled layout, which the moving
+    // one comes to rest on.
+    var labelSize = least;
+    var probe = svg.append('g').attr('class', 'swarm-node').attr('aria-hidden', 'true')
+      .append('text').attr('font-size', labelSize);
+    var widthOf = function (text) {
+      probe.text(text);
+      return probe.node().getComputedTextLength ? probe.node().getComputedTextLength() : text.length * labelSize * 0.6;
+    };
+    var spots = placeLabels(settled, labelSize, widthOf, view);
+    probe.node().parentNode.remove();
+    var spotOf = {};
+    settled.forEach(function (d, i) { if (spots[i]) spotOf[i] = spots[i]; });
+    node.each(function (d, i) {
+      var s = spotOf[i];
+      if (!s) return;
+      d3.select(this).append('text').attr('font-size', labelSize)
+        .attr('x', s.dx).attr('y', s.dy).style('text-anchor', s.anchor).text(s.text);
+    });
 
     function show(ev, d) {
       var lines = tipLines(d);
@@ -329,7 +425,8 @@
   }
 
   var api = { GROUPS: GROUPS, FLOOR: FLOOR, RINGS: RINGS, W: W, H: H, HUB: HUB,
-              sized: sized, simulation: simulation, layout: layout, extent: extent, hubLines: hubLines,
+              sized: sized, simulation: simulation, layout: layout, extent: extent, frame: frame,
+              placeLabels: placeLabels, MOST_NAMES: MOST_NAMES, hubLines: hubLines,
               countsText: countsText, unitsFor: unitsFor, fitsBubble: fitsBubble,
               MIN_LABEL_PX: MIN_LABEL_PX,
               relText: relText, ariaLabel: ariaLabel, tipLines: tipLines,

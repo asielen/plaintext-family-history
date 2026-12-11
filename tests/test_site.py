@@ -5536,7 +5536,7 @@ class PlacePageTests(_Base):
         self.assertIn('Kansas Territory', html)                  # dated history
         # The claim's line in the person page's words, without the page's
         # own place (plan W2).
-        self.assertIn('Jane Doe</a> living here <sup', html)
+        self.assertIn('Jane Doe</a> living here <sup', html)
         self.assertIn('../persons/p-aaaaaaaaaa.html', html)      # associated person linked
         self.assertIn('"l-2222222222.html"', html)               # micro-place (within:) linked (same places/ dir)
 
@@ -15120,10 +15120,11 @@ class GravesTests(_Base):
 
 
 class PersonKinshipLineTests(_Base):
-    """Under each person's name: how they are related to the home person
-    ("Thomas Hartley's great-grandmother") and, for a direct-line ancestor,
-    their family-tree number. A shared page never rests either on a tie the
-    site may not show, and never names a person it hides (owner decision D16)."""
+    """Under a direct-line ancestor's name: their family-tree number, and
+    never how they are related to the home person (the relationship page
+    gives that when a reader asks). A shared page never rests the number on
+    a tie the site may not show, and never names a person it hides (owner
+    decision D16)."""
 
     H, F, GF, GGM = 'p-aaaaaaaaaa', 'p-bbbbbbbbbb', 'p-cccccccccc', 'p-dddddddddd'
 
@@ -15174,9 +15175,10 @@ class PersonKinshipLineTests(_Base):
         self._fha()
         self._run()
         kin = self._kin(self.GGM)
-        self.assertIn("great-grandmother", kin)
-        self.assertIn('<a href="p-aaaaaaaaaa.html">Hubert Hartley</a>', kin)
         self.assertIn('ancestor no. 9', kin)
+        self.assertNotIn('great-grandmother', kin)
+        self.assertNotIn('Hubert', kin)
+        self.assertNotIn('See how', self._page(self.GGM))
 
     def test_the_home_person_gets_no_line(self):
         self._seed_line()
@@ -15190,47 +15192,45 @@ class PersonKinshipLineTests(_Base):
         self._run()
         self.assertIn('ancestor no. 17', self._kin(self.GGM))
 
-    def test_home_person_sets_both_the_words_and_the_number(self):
-        # The sentence and the number must not disagree: "Frank Hartley's
-        # grandmother" is Frank's no. 5, not the root person's no. 9.
+    def test_home_person_sets_the_number(self):
+        # Counted from the home person: Frank's no. 5, not the root
+        # person's no. 9.
         self._seed_line()
         self._fha(home='P-bbbbbbbbbb')
         self._run()
         kin = self._kin(self.GGM)
-        self.assertIn("Frank Hartley</a>'s grandmother", kin)
+        self.assertNotIn('grandmother', kin)
         self.assertIn('ancestor no. 5', kin)
         self.assertIn('ancestor no. 2', self._kin(self.GF))
         self.assertIsNone(self._kin(self.F))
         self._run(linked=True)
         self.assertIn('ancestor no. 5', self._kin(self.GGM))
 
-    def test_workbench_names_the_anchor_when_root_person_is_missing(self):
-        # A mistyped root_person: the line is relative to the home person,
-        # so it must name them, not say "Your".
+    def test_workbench_counts_from_the_home_person_when_root_person_is_missing(self):
+        # A mistyped root_person: the number is counted from the home person.
         self._seed_line()
         (self.archive_root / 'fha.yaml').write_text(
             'roots: {}\nroot_person: P-zzzzzzzzzz\nsite:\n  home_person: P-bbbbbbbbbb\n',
             encoding='utf-8')
         self._run(linked=True, workbench=True)
         kin = self._kin(self.GGM)
-        self.assertNotIn('Your', kin)
-        self.assertIn('grandmother', kin)
-        self.assertIn('Frank Hartley', kin)
+        self.assertIn('ancestor no. 5', kin)
+        self.assertNotIn('grandmother', kin)
 
-    def test_workbench_says_your(self):
+    def test_workbench_gives_the_number_and_no_words(self):
         self._seed_line()
         self._fha()
         self._run(linked=True, workbench=True)
-        self.assertIn('Your great-grandmother', self._kin(self.GGM))
+        kin = self._kin(self.GGM)
+        self.assertIn('ancestor no. 9', kin)
+        self.assertNotIn('Your', kin)
 
     def test_living_hub_hands_off_and_is_never_named(self):
         self._seed_line(hub_living='true')
         self._fha()
         self._run()
-        self.assertIn("Frank Hartley</a>'s grandmother", self._kin(self.GGM))
-        self.assertIn("Frank Hartley</a>'s father", self._kin(self.GF))
-        # The number follows the person the sentence names, so it never
-        # counts generations from the hidden living hub.
+        # The number is counted from the nearest ancestor who has died, so
+        # it never counts generations from the hidden living hub.
         self.assertIn('ancestor no. 5', self._kin(self.GGM))
         self.assertIn('ancestor no. 2', self._kin(self.GF))
         self._assert_nowhere(b'Hubert')
@@ -15240,7 +15240,6 @@ class PersonKinshipLineTests(_Base):
         self._seed_line(father_living='true')
         self._fha(home='P-aaaaaaaaaa')
         self._run()
-        self.assertIn("great-grandmother", self._kin(self.GGM))
         self.assertIn('ancestor no. 9', self._kin(self.GGM))
         self._assert_nowhere(b'Frank')
 
@@ -15259,9 +15258,7 @@ class PersonKinshipLineTests(_Base):
         self._run()
         self.assertIsNone(self._kin(self.GGM))
         self._run(linked=True)
-        kin = self._kin(self.GGM)
-        self.assertIn('great-grandmother', kin)
-        self.assertIn('ancestor no. 9', kin)
+        self.assertIn('ancestor no. 9', self._kin(self.GGM))
 
     def test_dna_source_tie_is_not_used(self):
         self._seed_line(gf_ggm_source={'source_type': 'dna'})
@@ -15275,7 +15272,7 @@ class PersonKinshipLineTests(_Base):
         self._run()
         self.assertIsNone(self._kin(self.GGM))
         self._run(linked=True)
-        self.assertIn('great-grandmother', self._kin(self.GGM))
+        self.assertIn('ancestor no. 9', self._kin(self.GGM))
 
     def test_unrelated_person_has_no_line(self):
         self._seed_line()
@@ -15291,7 +15288,7 @@ class PersonKinshipLineTests(_Base):
         warned = [m for m in res['messages'] if 'family-tree numbers' in m]
         self.assertEqual(len(warned), 1)
         self.assertNotIn('ancestor no.', self._page(self.GGM))
-        self.assertIn('great-grandmother', self._kin(self.GGM))
+        self.assertIsNone(self._kin(self.GGM))
 
 
 class AhnentafelEdgeFilterTests(_Base):

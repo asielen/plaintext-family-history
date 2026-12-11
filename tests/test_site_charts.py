@@ -100,7 +100,7 @@ class ChartsPageTests(_ChartsBase):
         self._run(linked=False)
         page = self._read('charts.html')
         for word in ('>Fan<', '>Pedigree<', '>Descendants<', 'Start from', 'Generations',
-                     'Show unknown ancestors', 'Shade by branch', 'Preview the page',
+                     'Show unknown ancestors', 'Shade men and women', 'Preview the page',
                      'Print the chart', '>Save PDF<', 'Save SVG', 'data-chart-selection'):
             self.assertIn(word, page)
         self.assertIn('<script src="data/chart-data.js"></script>', page)
@@ -375,6 +375,31 @@ class ChartReviewFixTests(_ChartsBase):
 
 
 @unittest.skipUnless(HAS_NODE, 'node is not installed')
+class ChildOrderTests(_ChartsBase):
+    """A family's children read in one order on the person page and on every
+    chart, however close their births are."""
+
+    def test_close_births_come_in_the_person_pages_order(self):
+        # "About 1880" begins in 1879, so Anna ties Zeke on the earliest day
+        # and comes first by name; Ned's January birth comes before Mary's
+        # December one in the same year. Sorting on the bare year read Zeke,
+        # Anna, Mary, Ned.
+        self._seed_person('p-aaaaaaaaaa', 'Dad Hartley', surname='Hartley')
+        kids = {'p-bbbbbbbbbb': ('Anna Hartley', '1880~'), 'p-cccccccccc': ('Zeke Hartley', '1879'),
+                'p-dddddddddd': ('Mary Hartley', '1880-12-01'), 'p-eeeeeeeeee': ('Ned Hartley', '1880-01-05')}
+        for pid, (name, born) in kids.items():
+            self._seed_person(pid, name, surname='Hartley', sex='F' if name[0] in 'AM' else 'M')
+            self._born(pid, born)
+            self._parent(pid, 'p-aaaaaaaaaa')
+        self._run(linked=False)
+        data = self._data()
+        chart = _node("out(C.childrenIndex(data)['p-aaaaaaaaaa'].map(k => data.people[k[0]].n));", data)
+        self.assertEqual(chart, ['Anna Hartley', 'Zeke Hartley', 'Ned Hartley', 'Mary Hartley'])
+        page = self._read('persons/p-aaaaaaaaaa.html')
+        self.assertEqual(sorted(chart, key=page.index), chart)
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
 class ChartDrawingTests(_ChartsBase):
     """vendor/fha-charts.js run in node over a real build's data file."""
 
@@ -403,7 +428,15 @@ class ChartDrawingTests(_ChartsBase):
         self.assertEqual(drawn['fan_title'], 'Ancestors of Thomas Hartley, 4 generations')
         self.assertIn('Caleb Hartley', drawn['fan']['svg'])
         self.assertIn('Chastina Reed', drawn['pedigree']['svg'])
-        self.assertIn('Blue: father’s side. Lilac: mother’s side.', drawn['fan_legend'])
+        # Blue and lilac mean a man and a woman on every chart, never a side.
+        for t in ('fan', 'pedigree', 'descendants'):
+            self.assertIn('Blue: a man. Lilac: a woman.', drawn[t + '_legend'])
+            self.assertNotIn('side', drawn[t + '_legend'])
+            self.assertNotIn('chart-side-', drawn[t]['svg'])
+        # Thomas is a man, so his box is blue on the pedigree as everywhere.
+        self.assertRegex(drawn['pedigree']['svg'],
+                         r'class="chart-node chart-root chart-sex-m"[^>]*aria-label="Thomas Hartley')
+        self.assertRegex(drawn['fan']['svg'], r'chart-sex-f[^>]*aria-label="Chastina Reed')
         desc = drawn['desc_calvin']
         self.assertRegex(desc, r'chart-spouse chart-private[^>]*aria-label="Private"')
         self.assertIn('chart-private', desc)
@@ -482,7 +515,7 @@ class ChartDrawingTests(_ChartsBase):
             const d = C.draw(data, s);
             out(C.tileLines(data, s, d.marks, 'The Archive', new Date(2026, 11, 4), 1, 4));""", data)
         self.assertEqual(lines[0], 'Pedigree of Thomas Hartley, 4 generations')
-        self.assertIn('father\u2019s side', lines[1])
+        self.assertIn('Blue: a man. Lilac: a woman.', lines[1])
         self.assertEqual(lines[2], 'The Archive. Printed 4 December 2026. Page 2 of 4.')
 
     def test_print_tiles_cover_the_chart(self):

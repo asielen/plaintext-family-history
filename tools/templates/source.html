@@ -56,7 +56,8 @@
   </table>
   </div>
   {% if source.marks_used %}
-  <p class="note mark-legend">{% for k in source.marks_used %}{% set m = source.marks[k] %}<span class="legend-item"><span class="mark-{{ k }}">{{ m.sign }}</span> {{ m.words }}</span>{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
+  <p class="note mark-legend">{% for k in source.marks_used %}{% set m = source.marks[k] %}<span class="legend-item"><span class="mark-{{ k }}">{{ m.sign }}</span> {{ m.words }}</span>{% if not loop.last %} &middot; {% endif %}{% endfor %}
+    {%- if source.marks_blank %} &middot; <span class="legend-item">no mark: a fact the person's page does not check, such as a home, a job or a family tie</span>{% endif %}</p>
   {% endif %}
   {% elif workbench %}
   <div class="soft-box"><p>Nothing has been taken from this record yet.</p></div>
@@ -239,7 +240,7 @@
       {% for r in hh.rows %}
         <tr data-answers="{{ r.id }}">{% if hh.has_line %}<td>{{ r.line if r.line is not none else '' }}</td>{% endif %}
           <td class="household-name">{{ r.name_html }} <a class="household-open" href="#{{ r.id }}">answers</a>
-            {%- if r.kin %}<span class="note">{{ r.kin }}</span>{% elif r.not_in_tree %}<span class="note">Not in the tree yet</span>{% endif %}</td>
+            {%- if r.not_in_tree %}<span class="note">Not in the tree yet</span>{% endif %}</td>
           {%- for v in r.cells %}<td>{% if v is none %}<span class="not-typed" title="Not transcribed yet">&middot;</span>{% else %}{{ v }}{% endif %}</td>{% endfor %}</tr>
       {% endfor %}
       </tbody>

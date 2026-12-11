@@ -343,7 +343,8 @@ class RecordNumbersDoNotOverlapTests(unittest.TestCase):
         tokens = {'c-a': cite, 'c-b': two}
         out = site._inline_html('Born 1840 [[c-a]] [[c-b]] in Easton [[c-a]].',
                                 lambda t, d=None: tokens.get(t, ''))
-        self.assertIn(cite + '<sup class="fn-sep">,</sup>' + two + ' in Easton ' + cite, out)
+        # The number after "Easton" is held to it by a no-break space.
+        self.assertIn(cite + '<sup class="fn-sep">,</sup>' + two + ' in Easton ' + cite, out)
 
 
 class FilesListKeepsItsPlaceTests(unittest.TestCase):

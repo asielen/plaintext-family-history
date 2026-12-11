@@ -4,6 +4,11 @@
 {% from "_figures.html" import drawn_map %}
 {% import "_parts.html" as parts %}
 {% block title %}{{ event.title }} - {{ site_title }}{% endblock %}
+{% macro story_list(stories) -%}
+<ul class="story-list">
+    {% for s in stories %}<li><a href="{{ s.href }}">{{ s.title }}</a>{% if s.summary %} <span class="index-line">{{ s.summary }}</span>{% endif %}</li>{% endfor %}
+  </ul>
+{%- endmacro %}
 {% block content %}
 {#- One wedding, funeral or reunion (SPEC §15a), laid out like a person's
     page and built only from the shared reader's public view (SPEC §21a):
@@ -44,7 +49,7 @@
   {%- set menu = [] %}
   {%- if event.people %}{% set _ = menu.append(('who-was-there', 'Who was there')) %}{% endif %}
   {%- if event.story_html %}{% set _ = menu.append(('story', 'Story')) %}{% endif %}
-  {%- if event.stories %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
+  {%- if event.stories and not event.story_html %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
   {%- if event.photos %}{% set _ = menu.append(('photos', 'Photos')) %}{% endif %}
   {%- if event.claims %}{% set _ = menu.append(('what-the-records-say', 'What the records say')) %}{% endif %}
   {%- if event.sources %}{% set _ = menu.append(('records', 'Sources')) %}{% endif %}
@@ -58,22 +63,18 @@
       about eight people a table keeps a long guest list easy to scan. -#}
   {% if event.people | length > 8 %}
   {%- set first = event.people[:12] %}{% set rest = event.people[12:] %}
-  {#- The Relationship column only when a fair share of the guests are kin
-      of the home person; otherwise the few ties sit under their names and
-      no near-empty column takes the room. -#}
-  {%- set kin_col = (event.people | selectattr('kin') | list | length) * 4 >= event.people | length %}
   {%- macro ep_row(p) -%}
-  <tr><td>{{ p.html }}{% if p.kin and not kin_col %}<small class="ep-kin-line">{{ p.kin }}</small>{% endif %}</td><td>{{ p.part }}</td><td>{{ p.age }}</td>{% if kin_col %}<td>{{ p.kin }}</td>{% endif %}</tr>
+  <tr><td>{{ p.html }}</td><td>{{ p.part }}</td><td>{{ p.age }}</td></tr>
   {%- endmacro %}
   {%- macro ep_head() -%}
-  <colgroup><col class="ep-who"><col class="ep-part"><col class="ep-age">{% if kin_col %}<col class="ep-kin">{% endif %}</colgroup>
+  <colgroup><col class="ep-who"><col class="ep-part"><col class="ep-age"></colgroup>
   {%- endmacro %}
   {#- The same column widths in both tables, so the names beyond the
       twelfth line up under the first twelve, on screen and on paper. -#}
   <div class="table-scroll" tabindex="0" role="region" aria-label="Who was there">
-  <table class="claims event-people{% if not kin_col %} no-kin{% endif %}">
+  <table class="claims event-people">
     {{ ep_head() }}
-    <thead><tr><th>Person</th><th>Part</th><th>Age</th>{% if kin_col %}<th>Relationship</th>{% endif %}</tr></thead>
+    <thead><tr><th>Person</th><th>Part</th><th>Age</th></tr></thead>
     <tbody>
     {% for p in first %}
       {{ ep_row(p) }}
@@ -85,9 +86,9 @@
   <details class="event-people-rest">
     <summary>Show the other {{ rest | length }} {{ 'person' if rest | length == 1 else 'people' }}</summary>
     <div class="table-scroll" tabindex="0" role="region" aria-label="Who was there">
-    <table class="claims event-people{% if not kin_col %} no-kin{% endif %}">
+    <table class="claims event-people">
       {{ ep_head() }}
-      <thead class="visually-hidden"><tr><th>Person</th><th>Part</th><th>Age</th>{% if kin_col %}<th>Relationship</th>{% endif %}</tr></thead>
+      <thead class="visually-hidden"><tr><th>Person</th><th>Part</th><th>Age</th></tr></thead>
       <tbody>
       {% for p in rest %}
         {{ ep_row(p) }}
@@ -119,16 +120,18 @@
     </figure>
     {% endif %}
   </div>
-  </section>
-  {% endif %}
-
+  {#- The written stories that mention it follow the event's own story
+      under the one heading, rather than a "Stories" heading after "Story". -#}
   {% if event.stories %}
+  <p class="story-more">Also told in:</p>
+  {{ story_list(event.stories) }}
+  {% endif %}
+  </section>
+  {% elif event.stories %}
   {#- The owner's written stories that mention this event (SPEC §17e). -#}
   <section id="stories">
   <h2>Stories</h2>
-  <ul class="story-list">
-    {% for s in event.stories %}<li><a href="{{ s.href }}">{{ s.title }}</a>{% if s.summary %} <span class="index-line">{{ s.summary }}</span>{% endif %}</li>{% endfor %}
-  </ul>
+  {{ story_list(event.stories) }}
   </section>
   {% endif %}
 

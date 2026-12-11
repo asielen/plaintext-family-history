@@ -159,7 +159,34 @@ class AgeWordsTests(unittest.TestCase):
         self.assertEqual(site._event_age_words('1840~', '1871-06-10'), 'aged about 30')
 
 
+class FootnoteWrapTests(_Big):
+
+    def test_a_record_number_stays_with_the_word_before_it(self):
+        # At 390px "2, 5" wrapped onto a line of its own after "New York".
+        sup = lambda t, d=None: f'<sup class="fn-ref"><a href="#fn-1">1</a></sup>'
+        out = site._inline_html('born in New York [[s-0000000001]].', sup)
+        self.assertIn('New York <sup class="fn-ref">', out)
+        page = self.page(f'persons/{THOMAS}.html')
+        self.assertIn('New York <sup class="fn-ref">', page)
+        # Nowhere on the site: a place page's timeline joined its record
+        # numbers with a plain space too.
+        loose = [f.name for f in self.out.rglob('*.html')
+                 if re.search(r'\S[ \t\r\n]+<sup class="fn-ref">', f.read_text(encoding='utf-8'))]
+        self.assertEqual(loose, [])
+
+
 class EventPeopleTests(_Big):
+
+    def test_an_event_with_its_own_story_has_one_story_heading(self):
+        # The wedding read "Story" and then "Stories" straight after it.
+        page = self.page('events/e-5h4rq3mh5j.html')
+        self.assertEqual(page.count('<h2>Story</h2>'), 1)
+        self.assertNotIn('<h2>Stories</h2>', page)
+        self.assertNotIn('href="#stories"', page)
+        story = page[page.index('<section id="story">'):]
+        story = story[:story.index('</section>')]
+        self.assertIn('Also told in:', story)
+        self.assertIn('class="story-list"', story)
 
     def test_an_approximate_birth_is_aged_about_on_the_page(self):
         page = self.page(f'events/{OTHER_WEDDING}.html')

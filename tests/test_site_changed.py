@@ -325,16 +325,15 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_matches_full()
 
     def test_home_person_renamed(self) -> None:
-        """Every relationship line names the home person: the person pages
-        are rebuilt, and the rest are noted for the next full build."""
+        """The person pages are rebuilt, and nothing waits for a full build:
+        no page says how anyone is related to the home person by name."""
         self.edit(THOMAS, 'name: Thomas Edward Hartley', 'name: Thomas Edwin Hartley')
         result = self.changed_build()
         self.assert_targeted(result)
-        self.assertIn(('*', 'kin'), self.pending())
+        self.assertNotIn(('*', 'kin'), self.pending())
         self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
-        self.assert_matches_full_but_pending()
-        self.full_build()
         self.assert_matches_full()
+
     def test_relationship_added(self) -> None:
         text = (self.root / CENSUS_1880).read_text(encoding='utf-8')
         block = ('```yaml\n- value: Calvin George Hartley was the brother-in-law of Frank Odell\n'
@@ -732,10 +731,10 @@ rows:
         path.write_text(text, encoding='utf-8', newline='\n')
 
     def test_family_tie_rejected(self) -> None:
-        """Every person page is rebuilt; the source pages that print a
-        changed relationship (here the household table of a 1965 census,
-        `s-ce19200001`)
-        are noted for the next full build, which brings them up to date."""
+        """Every person page is rebuilt, and nothing waits for a full build:
+        no page outside the relationship page says how anyone is related to
+        the home person, so the 1965 census's household table
+        (`s-ce19200001`) has no wording to go stale."""
         self.edit('sources/other/hartley-family-notes_s-fa1234567b.md',
                   '    - "[[p-cd795c61e0|Margaret A. Cole]]"\n  status: accepted',
                   '    - "[[p-cd795c61e0|Margaret A. Cole]]"\n  status: rejected')
@@ -743,19 +742,9 @@ rows:
         self.assert_targeted(result)
         self.assertTrue({f'p:{p}' for p in ('p-de957bcda1', 'p-2b3c4d5e6f')}
                         <= set(result['rebuilt']))
-        self.assertTrue(any(reason == 'kin' for _e, reason in self.pending()))
-        self.assertTrue(any('Relationship wording' in n for n in result['notes']), result['notes'])
+        self.assertFalse(any(reason == 'kin' for _e, reason in self.pending()))
+        self.assertFalse(any('Relationship wording' in n for n in result['notes']), result['notes'])
         self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
-        self.assert_matches_full_but_pending()
-        want = full_build_files(site, self.root, self.out)
-        got = site_files(self.out)
-        # A census household table prints how each person is related to the
-        # home person, so the 1965 census (naming James, whose words changed,
-        # and none of the changed record's people) keeps the old wording
-        # until a full build.
-        self.assertNotEqual(got['sources/s-ce19200001.html'], want['sources/s-ce19200001.html'])
-        self.assertEqual([k for k in got if k.startswith('persons/') and got[k] != want[k]], [])
-        self.full_build()
         self.assert_matches_full()
 
 

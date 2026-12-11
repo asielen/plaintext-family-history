@@ -133,8 +133,9 @@ class HouseholdTableTests(_SourcePage):
         self.assertNotIn('Name', heads[1:])
         self.assertIn('Highest grade completed', heads)
         self.assertIn(f'persons/{THOMAS}.html">Thomas Edward Hartley</a>', table)
-        # How Roland is related to the home person sits under his name.
-        self.assertIn("Thomas Edward Hartley&#39;s son", table)
+        # How Roland is related to the home person is the relationship
+        # page's answer, not the table's.
+        self.assertNotIn("Thomas Edward Hartley&#39;s son", table)
         # Roland's last two answers were never typed in: a dot, and a note.
         self.assertEqual(table.count('title="Not transcribed yet"'), 2)
         self.assertIn('has not been typed in from the page yet', page)
@@ -894,6 +895,20 @@ class ClaimMarkTests(_SourcePage):
         self.assertIn('Thomas Edward Hartley', used_on)
         self.assertNotIn('Margaret', used_on)
         self.assertNotIn('Livesey', page)
+
+    def test_the_legend_says_what_an_unmarked_row_means(self):
+        # The 1850 census: a less exact birth (~) and a home with no mark.
+        # The owner checking evidence must not read the blank as "differs".
+        self.seed_births()
+        self.build()
+        legend = re.search(r'<p class="note mark-legend">(.*?)</p>',
+                           self.page(CENSUS), re.S).group(1)
+        self.assertIn("no mark: a fact the person's page does not check", legend)
+        self.assertIn('a job', legend)
+        # A record whose every row is marked does not explain a blank.
+        legend = re.search(r'<p class="note mark-legend">(.*?)</p>',
+                           self.page('s-eeeeeeeeee'), re.S).group(1)
+        self.assertNotIn('no mark', legend)
 
     def test_a_record_with_no_marked_claim_has_no_legend(self):
         self.config(f'root_person: {THOMAS}\n')

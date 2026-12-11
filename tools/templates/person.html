@@ -53,8 +53,8 @@
     {%- if person.tags | length > 6 %}<li class="tag-more"><details><summary>+{{ person.tags | length - 6 }} more<span class="visually-hidden"> tags</span></summary><ul class="tag-pills">{% for t in person.tags[6:] %}<li class="tag-pill"><a href="{{ t.href }}">{{ t.text }}</a></li>{% endfor %}</ul></details></li>{% endif %}</ul>
   {% endif %}
   {% if person.summary_line %}<p class="person-summary">{{ person.summary_line }}</p>{% endif %}
-  {% if person.kinship %}
-  <p class="kin-line">{% if person.kinship.lead_html %}{{ person.kinship.lead_html }}{% endif %}{% if person.kinship.ahnentafel %} <span class="ahnentafel-no" title="In the family numbering each father is twice his child's number and each mother is twice plus one.">ancestor no. {{ person.kinship.ahnentafel }}</span>{% endif %}{% if person.kinship.note %} <span class="note">({{ person.kinship.note }})</span>{% endif %}{% if person.kinship.see_how %} <a class="kin-see-how" href="{{ person.kinship.see_how }}">See how</a>{% endif %}</p>
+  {% if person.ancestor_number %}
+  <p class="kin-line"><span class="ahnentafel-no" title="In the family numbering each father is twice his child's number and each mother is twice plus one.">ancestor no. {{ person.ancestor_number }}</span></p>
   {% endif %}
   {% if person.quote %}
   <blockquote class="voice-quote">"{{ person.quote.text }}" {{ person.quote.source_html }}{% if person.quote.play %} <a class="play-from" href="{{ person.quote.play.href }}"{% if person.quote.play.audio_id %} data-audio="{{ person.quote.play.audio_id }}" data-t="{{ person.quote.play.seconds }}"{% endif %}>hear it</a>{% endif %}</blockquote>
@@ -433,7 +433,7 @@
       on a phone the words come first, then the chart. #}
   <div class="swarm-body">
   <div class="swarm-side">
-  <p class="swarm-lede">Each bubble is someone named in the same records or photographs as {{ person.given }}. The bigger the bubble, the more records they share. Click or tap a bubble to open that person's page.</p>
+  <p class="swarm-lede">Each bubble is someone named in the same records or photographs as {{ person.given }}. The bigger the bubble, the more records they share. Choose a bubble to open that person's page.</p>
   {#- Without script there are no bubbles: the list below says the same. #}
   <noscript><style>.swarm-lede { display: none; }</style><p class="swarm-lede-plain">The people named in the same records or photographs as {{ person.given }}, with how many they share.</p></noscript>
   <ul class="swarm-key" hidden aria-label="Key">{% for g in sr.groups %}<li><span class="swarm-dot swarm-{{ g.id }}" aria-hidden="true"></span>{{ g.label }}</li>{% endfor %}</ul>

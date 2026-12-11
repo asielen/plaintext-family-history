@@ -528,10 +528,19 @@ class WaysInTests(_Home):
         dry = self._run(dry_run=True)
         self.assertEqual(dry['pages'], res['pages'])
 
-    def test_are_you_family_names_the_person_the_pages_count_from(self):
+    def test_are_you_family_makes_no_promise_about_every_page(self):
+        # Only a blood relative of the home person carries a relationship
+        # line, so the home page never says every page has one, even here
+        # where every page but Thomas's own happens to.
+        self._seed_source('s-f000000001', 'Family Bible')
+        self._seed_claim('c-f000000001', 's-f000000001', 'relationship', 'father',
+                         persons=(THOMAS, CALEB), roles={THOMAS: 'child', CALEB: 'parent'})
+        self._seed_rel(THOMAS, 'parent', CALEB, claim_id='c-f000000001')
+        self._seed_rel(CALEB, 'child', THOMAS, claim_id='c-f000000001')
         self._run()
-        self.assertIn("Every person's page says how they are related to Thomas Hartley.",
-                      self.home())
+        home = self.home()
+        self.assertNotRegex(home, r"(?i)(every|each|most) (person's|people's) pages? says?")
+        self.assertNotIn('how they are related to Thomas Hartley', home)
 
     def test_page_count_matches_the_pages_written(self):
         res = self._run()

@@ -229,11 +229,11 @@ class PeopleIndexTests(_Indexes):
         self.seed_family()
         self.build()
         edith = self.person_entry('Edith Louise Hartley')
-        self.assertEqual(edith['line'], "Thomas Edward Hartley's daughter")
+        # Where she was born, never how she is related to the home person.
+        self.assertNotIn('daughter', edith.get('line', ''))
         self.assertEqual(edith['full'], 'Edith Louise (Hartley) Bradford')
         self.assertEqual(edith['born'], '1872')
-        # Thomas is the home person: no relationship, so his birthplace or nothing.
-        self.assertNotIn('daughter', self.person_entry('Thomas Edward Hartley').get('line', ''))
+        self.assertNotIn("Hartley's", self.data_text())
 
     def test_a_private_married_name_is_never_written_into_the_full_name(self):
         self.seed_family()
@@ -256,12 +256,12 @@ class PeopleIndexTests(_Indexes):
 
 
 class SurnamePageTests(_Indexes):
-    def test_rows_show_the_married_name_the_relationship_and_load_fifty_at_a_time(self):
+    def test_rows_show_the_married_name_no_relationship_and_load_fifty_at_a_time(self):
         self.seed_family()
         self.build()
         page = self.text('surnames/hartley.html')
         self.assertIn('Edith Louise (Hartley) Bradford</a>', page)
-        self.assertIn('Thomas Edward Hartley&#39;s daughter', page)
+        self.assertNotIn('Thomas Edward Hartley&#39;s daughter', page)
         # Birth order: Thomas (1840) before Edith (1872), each with the years
         # as exact as known.
         self.assertLess(page.index('Thomas Edward Hartley</a>'),
@@ -719,7 +719,8 @@ class BrowserHalfTests(_Indexes):
                   ' place: I.pickerOptions(n, n.places, "places", "fairv")}));')
         out = _node(script, self.payload())
         self.assertEqual([o['text'] for o in out['edith']], ['Edith Louise Hartley'])
-        self.assertEqual(out['edith'][0]['detail'], "1872 to 1950, Thomas Edward Hartley's daughter")
+        self.assertTrue(out['edith'][0]['detail'].startswith('1872 to 1950'), out['edith'][0])
+        self.assertNotIn('daughter', out['edith'][0]['detail'])
         self.assertEqual(out['edith'][0]['value'], EDITH)
         self.assertEqual(out['none'], [], 'a living person can never be picked')
         self.assertEqual(out['one'], [], 'one letter suggests nothing')

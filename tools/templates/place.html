@@ -23,7 +23,7 @@
     {%- if e.kind == 'context' %}{% set _ = cls.append('tl-context') %}{% elif e.kind == 'event' %}{% set _ = cls.append('tl-event') %}{% endif %}
     {%- if e.mark %}{% set _ = cls.append('tl-marked') %}{% endif %}
     <li{% if cls %} class="{{ cls | join(' ') }}"{% endif %}>{% if e.mark %}<img class="tl-mark" src="{{ e.mark }}" width="15" height="15" alt="" aria-hidden="true">{% endif %}<span class="tl-date">{{ e.date }}</span><span class="tl-what">
-      {%- if e.kind == 'context' %}<span class="tl-label">Place history</span> {% endif %}{{ e.html }}{% if e.source_html %} {{ e.source_html }}{% endif %}
+      {%- if e.kind == 'context' %}<span class="tl-label">Place history</span> {% endif %}{{ e.html }}{% if e.source_html %} {{ e.source_html }}{% endif %}
       {%- if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} (parked {{ e.parked }}){% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif -%}
     </span></li>
     {%- endfor %}

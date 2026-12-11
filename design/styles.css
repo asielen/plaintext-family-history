@@ -96,8 +96,8 @@
   --swarm-immediate: var(--accent);  --swarm-close: var(--ochre);
   --swarm-family:    var(--sage);    --swarm-other: var(--navy);
 
-  /* — Family tree boxes: pale blue for the father's side (and for men),
-       lilac for the mother's side (and for women). Trees only. — */
+  /* — Family tree boxes: pale blue for a man, lilac for a woman, on every
+       family chart. Trees only. — */
   --tree-blue:  #e3ecf6;
   --tree-lilac: #eee5f4;
 
@@ -361,7 +361,6 @@ main > :first-child, main > article > :first-child:not(.home-hero) { margin-top:
 .alt-names .alt-sep { color: var(--muted); font-style: normal; }
 .kin-line { margin: 0 0 var(--space-3); color: var(--ink-soft); }
 .kin-line .ahnentafel-no { font-size: var(--text-xs); color: var(--muted); white-space: nowrap; }
-.kin-line .note { color: var(--muted); font-size: var(--text-sm); }
 
 /* The owner's tags under a person's name (SPEC §9 `tags:`): italic words
    between middots, never pills, each a link to the page of everyone who
@@ -599,6 +598,8 @@ figure.embed a:hover::after, figure.embed a:focus-visible::after { opacity: 1; }
 ul.story-list { list-style: none; padding: 0; margin: 0; }
 ul.story-list li { padding: 0.4em 0; border-bottom: 1px solid var(--rule); }
 ul.story-list .index-line { display: block; }
+/* An event's other written stories, under its own story's heading. */
+.story-more { margin: var(--space-5) 0 var(--space-1); color: var(--ink-soft); }
 
 /* A figure: centred, up to 640px, caption beneath in italic. Photo embeds in
    prose (`![[S-id|Caption]]`) use it. A big scan is height-capped. */
@@ -1853,6 +1854,9 @@ article.source .source-reads h2 { margin-top: 0; }
 @media (min-width: 80rem) { .source-frame.has-record { column-gap: var(--space-8); } }
 /* The sections of the page are a step under the frame's title, at every width. */
 article.source h2 { font-size: var(--text-lg); margin-top: var(--space-6); }
+/* A proof argument's own parts (The question, The evidence ...) sit under
+   "The argument" as small headings, so the section's title reads first. */
+article.source .proof-argument .prose h3 { font-family: var(--font-sans); font-size: var(--text-base); margin: var(--space-5) 0 var(--space-2); }
 .source-facts h2:first-child { margin-top: 0; }
 .source-facts > * + h2 { margin-top: var(--space-6); }
 /* Every list on the page ends where the facts and the citation end. */
@@ -2367,7 +2371,10 @@ a.fha-name:hover { color: var(--accent); }
    any name that would come out under 12px; the tip and the list carry
    them all). */
 .swarm-lede-plain { max-width: var(--measure); margin-top: 0; color: var(--ink-soft); }
-.swarm-chart svg { display: block; width: 100%; height: auto; }
+/* fha-swarm.js cuts the drawing to its rings and caps it at one pixel a
+   unit (an inline max-width), so a phone's column holds it whole and a wide
+   one centres it. */
+.swarm-chart svg { display: block; width: 100%; height: auto; margin: 0 auto; }
 .swarm-ring { fill: none; stroke: var(--rule-strong); stroke-dasharray: 2 4; }
 .swarm-hub circle { fill: var(--ink); }
 /* The sizes of the names in the chart are fha-swarm.js's, worked out
@@ -2410,7 +2417,7 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 
 /* The Charts page (charts.html, vendor/fha-charts.js): one style for the
    fan, pedigree and descendants. Boxes are tree boxes on --surface; with
-   "Shade by branch" the father's side is pale blue and the mother's lilac.
+   "Shade men and women" a man is pale blue and a woman lilac, on every chart.
    A dashed box is a parent not recorded yet, "Private" a living relative,
    a faded box a line resting on weak proof. Controls are plain words. */
 .chart-tools { display: grid; gap: var(--space-2); margin: var(--space-3) 0; }
@@ -2432,7 +2439,26 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 .chart-selection { border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-4) 0 var(--space-2);
                    display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: baseline; }
 .chart-sheet { margin: var(--space-3) 0; }
-.chart-body { overflow-x: auto; }
+/* A chart wider than the screen scrolls sideways with the family tree's
+   soft shadow at the edge it runs past, so it never looks cut off. */
+.chart-body { overflow-x: auto;
+  background:
+    linear-gradient(to right, var(--paper) 40%, transparent) left / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--paper) 40%, transparent) right / 2.5rem 100% no-repeat local,
+    linear-gradient(to right, rgb(0 0 0 / 0.16), transparent) left / 1rem 100% no-repeat scroll,
+    linear-gradient(to left, rgb(0 0 0 / 0.16), transparent) right / 1rem 100% no-repeat scroll; }
+/* "Print settings": a phone folds the print controls behind it. */
+.chart-print-toggle { display: none; justify-self: start; }
+@media (max-width: 40rem) {
+  .chart-print-toggle { display: inline-flex; }
+  .chart-print-tools:not(.is-open) { display: none; }
+  /* The chart comes straight after the controls; the line about the
+     chosen person and the zoom buttons follow it. */
+  .chart-page { display: flex; flex-direction: column; }
+  .chart-page > * { min-width: 0; }
+  .chart-page > .chart-selection, .chart-page > .chart-zoom { order: 1; }
+  .chart-page > .chart-sheet ~ * { order: 2; }
+}
 /* On screen a chart keeps its own size and scrolls sideways when the
    screen is narrower, so names stay readable on a phone; the preview and
    the printer fit it to the paper. */
@@ -2446,15 +2472,13 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 .family-chart .chart-node rect, .family-chart .chart-node path { fill: var(--surface); stroke: var(--rule-strong); stroke-width: 1; }
 .family-chart .chart-node text { fill: var(--ink); }
 .family-chart .chart-years { fill: var(--muted); }
-.family-chart.chart-shaded .chart-side-1 rect, .family-chart.chart-shaded .chart-side-1 path { fill: var(--tree-blue); }
-.family-chart.chart-shaded .chart-side-2 rect, .family-chart.chart-shaded .chart-side-2 path { fill: var(--tree-lilac); }
 .family-chart .chart-root rect { stroke: var(--ink); stroke-width: 2; }
 .family-chart .chart-hub path, .family-chart .chart-hub circle { fill: var(--ink); stroke: var(--ink); }
 .family-chart .chart-hub text { fill: var(--paper); }
 .family-chart .chart-private rect, .family-chart .chart-private path { fill: var(--paper); }
 .family-chart .chart-private text { fill: var(--muted); font-variant: small-caps; letter-spacing: var(--tracking-caps); }
-.family-chart .chart-sex-m rect { fill: var(--tree-blue); }
-.family-chart .chart-sex-f rect { fill: var(--tree-lilac); }
+.family-chart .chart-sex-m rect, .family-chart .chart-sex-m:not(.chart-hub) path { fill: var(--tree-blue); }
+.family-chart .chart-sex-f rect, .family-chart .chart-sex-f:not(.chart-hub) path { fill: var(--tree-lilac); }
 .family-chart .chart-step rect { stroke-dasharray: 4 3; }
 .family-chart .chart-empty rect, .family-chart .chart-empty path { fill: none; stroke: var(--rule-strong); stroke-dasharray: 4 3; }
 .family-chart .chart-empty-text { fill: var(--muted); font-style: italic; }
@@ -2523,8 +2547,7 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 .family-chart.chart-relate a { cursor: pointer; }
 .family-chart.chart-relate a:focus-visible rect { stroke: var(--link); stroke-width: 2.5; }
 .family-chart.chart-relate a:hover rect { stroke: var(--link); }
-.kin-see-how { font-size: var(--text-sm); white-space: nowrap; }
-@media print { .relate-tools, .relate-link, .kin-see-how { display: none !important; }
+@media print { .relate-tools, .relate-link { display: none !important; }
   /* A tall tree keeps the title, the answer and the key under it on the one
      sheet: the drawing leaves them room (the print cap's --chart-head-h),
      and the how-to line, which is about choosing people, is left off. */
@@ -2537,6 +2560,9 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 .chart-print-head p { margin: 0; }
 .chart-print-title { font-weight: 700; }
 .chart-print-legend, .chart-print-from { color: var(--muted); }
+.chart-key { font-size: var(--text-sm); margin: var(--space-2) 0 0; }
+.chart-key[hidden] { display: none; }
+@media print { .chart-key { display: none !important; } }
 /* The print preview: the chart on an outline of the chosen paper. */
 .chart-sheet.chart-preview { border: 1px solid var(--rule-strong); padding: 3%; margin: var(--space-3) auto;
   display: flex; flex-direction: column; aspect-ratio: 11 / 8.5; max-width: 62rem; background: var(--paper); }
@@ -3595,14 +3621,8 @@ table.family-children th:nth-child(2) { width: 38%; }
 
 /* "Who was there" as a table: one set of widths for both halves. */
 table.event-people { table-layout: fixed; }
-table.event-people .ep-who { width: 32%; }
-table.event-people .ep-part { width: 17%; }
-table.event-people .ep-age { width: 17%; }
+table.event-people .ep-who { width: 50%; }
+table.event-people .ep-part { width: 25%; }
+table.event-people .ep-age { width: 25%; }
 .event-people-rest table.event-people { border-top: 0; }
-/* With no Relationship column the name takes the room it leaves; the odd
-   guest who is kin says so under their name. */
-table.event-people.no-kin .ep-who { width: 50%; }
-table.event-people.no-kin .ep-part { width: 25%; }
-table.event-people.no-kin .ep-age { width: 25%; }
-.ep-kin-line { display: block; color: var(--muted); font-size: var(--text-sm); }
 .record-top .drawn-map { max-width: 20rem; }
