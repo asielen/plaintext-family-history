@@ -1072,7 +1072,7 @@ def run_person_tags(
         result.add('info', f'{label} had `tags:` written as one line of text, which the '
                    'site reads as a single tag. It is now a list holding that one tag.')
     edit = FieldEdit(new_lines, _tags_words(items), _tags_words(final), undo,
-                     expected=list(final) or None)
+                     expected=list(final) or None, expect_as=tag_text)
     edit_frontmatter_field(path, text, before_meta, 'tags', edit,
                            order=PERSON_FRONTMATTER_KEY_ORDER, label=label, noun='tags',
                            dry_run=dry_run, result=result)

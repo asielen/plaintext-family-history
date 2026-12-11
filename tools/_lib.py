@@ -9404,6 +9404,8 @@ def restricted_site_note(*, off: bool, noun: str, dry_run: bool = False) -> list
     later = ('The shared site you built earlier still shows them. Run `fha site --full` '
              'before you share it again. A quick `fha site` marks the folder NOT READY TO '
              'SHARE until then.')
+    lifted = ('The shared site you built earlier still leaves them out. Run `fha site '
+              '--full` to bring them back in; nothing else changes until you do.')
     if dry_run:
         later = ('The shared site you built earlier would still show them. You would then run '
                  '`fha site --full` before sharing it again; a quick `fha site` marks the '
@@ -9411,7 +9413,7 @@ def restricted_site_note(*, off: bool, noun: str, dry_run: bool = False) -> list
         if off:
             return ['If you go ahead, this is a privacy change: this ' + noun + ' could reach '
                     'the shared site, packets and exports again, as far as the other privacy '
-                    'rules allow (a living person stays private).', later]
+                    'rules allow (a living person stays private).', lifted]
         return ['If you go ahead, this is a privacy change: this ' + noun + ' will be kept out '
                 'of the shared site, packets and exports (`--include-restricted` can still '
                 'bring them into a packet you build yourself).', later]
@@ -9420,7 +9422,7 @@ def restricted_site_note(*, off: bool, noun: str, dry_run: bool = False) -> list
             f'This is a privacy change: this {noun} is no longer kept out of what you share. '
             'Their page and facts can reach the shared site, packets and exports again, '
             'as far as the other privacy rules allow (a living person stays private).',
-            later]
+            lifted]
     return [
         f'This is a privacy change: this {noun} is now kept out of the shared site, packets and '
         'exports (`--include-restricted` can still bring them into a packet you build '
@@ -9446,6 +9448,9 @@ class FieldEdit:
     # The value the field must parse to once written (None when it is dropped).
     # Left unset, only "the other fields are unchanged" is checked.
     expected: object = dataclasses.field(default=_NO_EXPECTED_VALUE)
+    # How a parsed list item is read before comparing (tags: `tag_text`, so a
+    # hand-typed 1918 or a doubled space still equals the planned tag).
+    expect_as: object = None
 
 
 def frontmatter_value_end(lines: list[str], index: int, end: int) -> int:
@@ -9550,6 +9555,8 @@ def edit_frontmatter_field(
         except yaml.YAMLError:
             meta_after = None
         got = meta_after.get(key) if isinstance(meta_after, dict) else None
+        if edit.expect_as is not None and isinstance(got, list):
+            got = [edit.expect_as(x) for x in got]
         if got != edit.expected:
             return refuse(f'Refusing to change {label}: the {key}: field would read '
                           f'{got!r} instead of {edit.expected!r}, so saving could leave the '

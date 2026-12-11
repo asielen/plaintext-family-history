@@ -395,6 +395,23 @@ class PersonTagColumnZeroCommentTests(_Base):
         self.assertEqual(self.thomas.read_bytes(), before)
 
 
+class PersonTagHandTypedItemTests(_Base):
+
+    def _try(self, extra, line):
+        self.thomas.write_bytes(_person(THOMAS, 'Thomas Hartley', extra).encode('utf-8'))
+        result = person.run_person_tags(self.root, THOMAS, add=['Mayor'])
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        after = self.text(self.thomas)
+        self.assertIn(line, after)
+        self.assertIn('Mayor', parse_frontmatter_strict(after)['tags'])
+
+    def test_a_number_item_accepts_an_add_and_stays_as_typed(self) -> None:
+        self._try('tags:\n  - 1918\n  - Freemason\n', '  - 1918\n')
+
+    def test_a_doubled_space_item_accepts_an_add_and_stays_as_typed(self) -> None:
+        self._try('tags:\n  - "Civil  War"\n', '  - "Civil  War"\n')
+
+
 class PersonTagPlainTextTests(_Base):
     extra = 'tags: Teacher, Farmer\n'
 
@@ -469,6 +486,12 @@ class PersonRestrictTests(_Base):
 
 
 class SourceRestrictTests(_Base):
+
+    def test_lifting_does_not_say_the_old_site_shows_the_record(self) -> None:
+        source.run_source_restrict(self.root, SID)
+        text = self.said(source.run_source_restrict(self.root, SID, off=True))
+        self.assertNotIn('still shows', text)
+        self.assertIn('still leaves them out', text)
 
     def test_restrict_lands_after_people_and_changes_one_line(self) -> None:
         before = self.text(self.src)
