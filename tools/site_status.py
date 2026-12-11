@@ -58,7 +58,7 @@ class BuildTimer:
         self.passes = 1
         self._pages_now = 0
         self._current: tuple[str, float, int] | None = None
-        self._slow: list[tuple[float, str]] = []   # a min-heap of the slowest so far
+        self._page_secs: dict[str, float] = {}   # each page's slowest time
 
     def begin(self, key: str) -> None:
         """Start timing phase `key`, ending the one running. Time adds to any
@@ -81,12 +81,10 @@ class BuildTimer:
         self._pages_now += 1
 
     def page_time(self, path: str, seconds: float) -> None:
-        """Keep `path` (relative to the site folder) if it is among the slowest."""
-        item = (seconds, path)
-        if len(self._slow) < SLOWEST:
-            heapq.heappush(self._slow, item)
-        elif item > self._slow[0]:
-            heapq.heapreplace(self._slow, item)
+        """Note how long `path` (relative to the site folder) took; a page
+        timed twice (two passes) keeps its slower time."""
+        if seconds > self._page_secs.get(path, -1.0):
+            self._page_secs[path] = seconds
 
     def picture(self, outcome: str) -> None:
         """Count one picture as 'made', 'reused' (from the saved copy) or 'failed'."""
@@ -101,14 +99,12 @@ class BuildTimer:
             self.pages[key] = self.pages.get(key, 0) + earlier.pages.get(key, 0)
         for outcome, n in earlier.pictures.items():
             self.pictures[outcome] += n
-        for secs, path in earlier._slow:
+        for path, secs in earlier._page_secs.items():
             self.page_time(path, secs)
         self.passes += earlier.passes
 
     def report(self, *, mode: str = '', full: bool = True) -> dict:
-        slowest: dict[str, float] = {}
-        for secs, path in self._slow:
-            slowest[path] = max(secs, slowest.get(path, 0.0))
+        slowest = heapq.nlargest(SLOWEST, self._page_secs.items(), key=lambda kv: (kv[1], kv[0]))
         return {
             'mode': mode,
             'full': full,
@@ -118,7 +114,7 @@ class BuildTimer:
                        for k in PHASES if k in self.seconds},
             'pictures': dict(self.pictures),
             'slowest_pages': [{'path': p, 'seconds': round(s, 3)}
-                              for p, s in sorted(slowest.items(), key=lambda kv: -kv[1])],
+                              for p, s in slowest],
         }
 
     def write(self, archive_root: Path, *, mode: str = '', full: bool = True) -> None:

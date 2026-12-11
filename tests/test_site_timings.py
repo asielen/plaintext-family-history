@@ -104,6 +104,19 @@ class SecondPass(unittest.TestCase):
         self.assertEqual(paths, ['persons/a.html'])   # one row per page
         self.assertEqual(report['slowest_pages'][0]['seconds'], 10.0)
 
+    def test_two_passes_still_list_the_twenty_slowest_pages(self):
+        # Both passes time the same 30 pages: the list is still 20 pages
+        # long, one row each, at the slower of its two times.
+        first, second = site_status.BuildTimer(), site_status.BuildTimer()
+        for i in range(30):
+            first.page_time(f'persons/p{i}.html', 1.0 + i)
+            second.page_time(f'persons/p{i}.html', 0.5 + i)
+        second.absorb(first)
+        rows = second.report(mode='shared')['slowest_pages']
+        self.assertEqual(len(rows), site_status.SLOWEST)
+        self.assertEqual(rows[0], {'path': 'persons/p29.html', 'seconds': 30.0})
+        self.assertEqual(len({r['path'] for r in rows}), site_status.SLOWEST)
+
     def test_quick_build_leaves_the_last_full_file_alone(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
