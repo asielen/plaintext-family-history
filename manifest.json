@@ -1516,7 +1516,7 @@
     {
       "path": ".fha/tools/index.py",
       "category": "operating",
-      "sha256": "a0a2aa52ac242ef23ee8b5c3ce74291789b963939fae1b5bbe15c673f383e38a",
+      "sha256": "c80eb956ab2222332539b8ccdc5bb1975eb2cba3339e36285f4826b0aeed4539",
       "spec_version": "2.76",
       "src": "tools/index.py"
     },
@@ -1565,7 +1565,7 @@
     {
       "path": ".fha/tools/photoindex.py",
       "category": "operating",
-      "sha256": "c701b0f875c9af4e7daa0071360af098c478dae2f9ab089d4b050807aae1656b",
+      "sha256": "878ef2d1324e62e5b3c6d7e273a47040c3b61ee078b78af6caf21f5e5ec4e756",
       "spec_version": "2.76",
       "src": "tools/photoindex.py"
     },
@@ -1838,7 +1838,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "d08b276d8a9fa78893fbd752018739ac5724acf88e60ba7c744cbaeade4f65ad",
+      "sha256": "a813469adbd7cb6f4f87d2ea0600903a363bd728a4949e298cd5d72d28a1f7d1",
       "spec_version": "2.76",
       "src": "tools/site.py"
     },
