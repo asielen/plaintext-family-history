@@ -613,6 +613,7 @@ import site_journal  # noqa: E402 - the journal, the staging folder and resuming
 import site_pictures  # noqa: E402 - the Pictures step (`fha site pictures`)
 import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
+import site_shared  # noqa: E402 - shared pages written only when they change
 
 configure_utf8_stdout()
 
@@ -3774,7 +3775,7 @@ def _make_derivative(src: Path, dest: Path, max_px: int = _DERIVATIVE_MAX_PX,
         return False
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
+        site_shared.write_if_changed(dest, data)
     except OSError:
         return False
     return True
@@ -9708,6 +9709,11 @@ class _SiteBuilder:
         self._galleries_of: dict[str, list[str]] = {}    # photo group -> its galleries
         self._photo_titles: dict[str, str] = {}   # photo group -> its page's title, for tiles
         self._photo_web: dict[str, dict] = {}     # photo group -> its page's web pictures
+        # While a photo page or gallery is written, the records its files
+        # name (`_put_text`); which of those pages a quick build writes
+        # again (`site_shared.SharedPages`, made in `run`).
+        self._shared_refs: set[str] | None = None
+        self.shared_pages: site_shared.SharedPages | None = None
         # What each photo page shows, worked out once (`_photo_facts`): the
         # person pages' pop-up and the galleries read the same facts.
         self._photo_facts_cache: dict[str, dict | None] = {}
@@ -12448,7 +12454,7 @@ class _SiteBuilder:
         if data is not None:
             try:
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(data)
+                site_shared.write_if_changed(dest, data)
             except OSError:
                 return self._make_counted(src, dest, max_px, crop)
             if key not in self._stepped_keys:   # the Pictures step counted those already
@@ -13316,12 +13322,11 @@ class _SiteBuilder:
                                           | {_posix_rel(f, self.out_dir) for f in unit['files']})
                     rec['reads'] = sorted(set(rec['reads']) | unit['reads'])
                     rec['walks'] = sorted(set(rec['walks']) | unit['walks'])
-                path.write_text(text.replace(marker, tmpl.render(rows=rows).strip(), 1),
-                                encoding='utf-8')
+                self._put_text(path, text.replace(marker, tmpl.render(rows=rows).strip(), 1))
         finally:
             # A page left unwritten by a failure above is still written.
             for path, packed in held.items():
-                path.write_text(zlib.decompress(packed).decode('utf-8'), encoding='utf-8')
+                self._put_text(path, zlib.decompress(packed).decode('utf-8'))
 
     def _dated_sources(self) -> list[tuple]:
         """Every dated record the Sources index lists, in date order, as
@@ -27083,8 +27088,8 @@ class _SiteBuilder:
             return None
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
-            (self.data_dir / f'tree_{normalize_id(seed)}_{mode}.json').write_text(
-                json.dumps(tree, indent=2, ensure_ascii=False), encoding='utf-8')
+            self._put_text(self.data_dir / f'tree_{normalize_id(seed)}_{mode}.json',
+                           json.dumps(tree, indent=2, ensure_ascii=False))
         except OSError as e:
             self.messages.append(f'WARNING: could not write tree data for {fmt_id_display(seed)} ({e}).')
         return {'data_json': self._markup(_json_for_script(tree)), 'caption': caption,
@@ -29300,7 +29305,7 @@ class _SiteBuilder:
         self._note_output(path)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(_search_data_js(data, global_name), encoding='utf-8', newline='\n')
+            self._put_text(path, _search_data_js(data, global_name), newline='\n')
         except OSError as e:
             self.messages.append(
                 f'WARNING: could not write {path.name} ({e}), so {lost}. '
@@ -30754,6 +30759,17 @@ class _SiteBuilder:
         dest = self._memo(self._symbol_files, stem, copy)
         return _rel_href(dest, page_dir) if dest else None
 
+    def _put_text(self, path: Path, text: str, newline: str | None = None) -> None:
+        """Write one page or data file of the site, as `write_text` would
+        (UTF-8, `newline`), unless the file already holds those bytes: a
+        quick build leaves a page that came out the same with its old time,
+        so a copy or a sync of the folder sends only what changed
+        (`site_shared`). The records a photo page or gallery names are
+        noted for the next quick build (`_shared_refs`)."""
+        if self._shared_refs is not None:
+            self._shared_refs |= site_shared.refs_in(text)
+        site_shared.write_if_changed(path, site_shared.page_bytes(text, newline))
+
     def _write_page(self, path: Path, template: str, ctx: dict) -> None:
         """Render `template` with shared context and write it. Per-page failures
         are caught and reported so one bad page never aborts the whole build."""
@@ -30904,7 +30920,7 @@ class _SiteBuilder:
                 # page just written cost minutes on a big archive.
                 self._held_pages[path] = zlib.compress(text.encode('utf-8'), 1)
             else:
-                path.write_text(text, encoding='utf-8')
+                self._put_text(path, text)
         except Exception as e:  # noqa: BLE001 - one page's failure must not abort the build
             self.messages.append(f'WARNING: could not generate {path.name} ({e}); skipped.')
             self._page_failures.append((path, f'{type(e).__name__}: {e}'))
@@ -31625,13 +31641,12 @@ class _SiteBuilder:
         vendor/fha-tree.js) will still recognize the folder next time."""
         marker = self.out_dir / _SITE_MARKER_NAME
         try:
-            marker.write_text(
+            self._put_text(
+                marker,
                 'This folder was generated by `fha site`.\n'
                 'A rebuild clears and rewrites the site files in here - '
                 'keep your own files somewhere else.\n'
-                f'Last build: {_today()}\n',
-                encoding='utf-8',
-            )
+                f'Last build: {_today()}\n')
         except OSError as e:
             self.messages.append(
                 f'WARNING: could not write the {_SITE_MARKER_NAME} marker file ({e}); '

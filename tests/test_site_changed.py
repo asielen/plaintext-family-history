@@ -213,6 +213,26 @@ class _ArchiveCase(unittest.TestCase):
             needle = withheld.encode('utf-8')
             self.assertEqual([k for k, v in got.items() if k not in allowed and needle in v], [])
 
+    def file_times(self) -> dict[str, int]:
+        return {rel: os.stat(self.out / rel).st_mtime_ns for rel in site_files(self.out)}
+
+    def assert_rewrites_only_what_changes(self, edit, changed=()) -> dict:
+        """Run `edit`, then a quick build: no file whose bytes come out the
+        same was written again (its time is the same), each of `changed`
+        was, and the folder matches a full build."""
+        before, times = site_files(self.out), self.file_times()
+        edit()
+        result = self.changed_build()
+        self.assert_targeted(result)
+        after, times_after = site_files(self.out), self.file_times()
+        rewritten = sorted(rel for rel, data in before.items()
+                           if after.get(rel) == data and times_after[rel] != times[rel])
+        self.assertEqual(rewritten, [], 'files written again with the same bytes')
+        for rel in changed:
+            self.assertNotEqual(after[rel], before[rel], rel)
+        self.assert_matches_full()
+        return result
+
     def pending(self) -> list[tuple[str, str]]:
         """What the folder's pending-rebuild log holds."""
         return _lib.pending_rebuild_read(_lib.pending_rebuild_path(
@@ -322,6 +342,23 @@ class TestChangedBuildBattery(_ArchiveCase):
         result = self.changed_build()
         self.assert_targeted(result)
         self.assert_matches_full()
+
+    def test_a_quick_build_rewrites_only_the_files_that_change(self) -> None:
+        """After one edited biography, every file that comes out the same
+        (the lists, the search data, the other pages, the pictures) keeps
+        its time, so a copy or a sync of the folder sends only what changed;
+        his own page is written."""
+        self.assert_rewrites_only_what_changes(
+            lambda: self.edit(THOMAS, 'He spent most of his adult life',
+                              'He spent nearly all of his adult life'),
+            changed=['persons/p-de957bcda1.html'])
+
+    def test_a_renamed_stub_rewrites_only_the_files_that_name_him(self) -> None:
+        """A new name reaches the lists and the search data, which are
+        written; a list that does not name him keeps its time."""
+        self.assert_rewrites_only_what_changes(
+            lambda: self.edit(CALVIN, 'name: Calvin George Hartley', 'name: Calvin G. Hartley'),
+            changed=['people.html', 'persons/p-fa7541e871.html'])
 
     def test_source_notes_edited(self) -> None:
         self.edit(MARRIAGE_1898, 'Transcribed from a photocopy of the register page.',
