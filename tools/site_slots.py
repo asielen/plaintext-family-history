@@ -244,7 +244,8 @@ class SlotTable:
         words, so the page must only print it, never test it. Each text
         must land as it is (Markup, or a plain string escaping leaves
         alone): one that does not raises, since a block has no own words
-        to fall back on."""
+        to fall back on. A block's words may hold other slots: `fill`
+        fills those in for the same site."""
         for site in self.sites:
             if site not in texts:
                 raise ValueError(f'a block needs the {site} text')
@@ -344,7 +345,12 @@ class SlotTable:
                 raise MissingSlotText(f'{where} cannot be filled in for the {site} site')
             return texts[site]
 
-        if self._prefix in text:
+        # A block's words may hold slots of their own (a table's rows in the
+        # family site's half of a page): filled in turn, for the same site.
+        # Every marker stands for words made before it, so this ends.
+        for _depth in range(len(self._texts) + 1):
+            if self._prefix not in text:
+                break
             text = self._marker.sub(put, text)
         return check_filled(text, where)
 
