@@ -74,7 +74,12 @@ def child_flags(root: Path, args) -> list[str]:
     if getattr(args, 'out', None):
         flags += ['--out', str(args.out)]
     flags.append('--linked' if getattr(args, 'linked', False) else '--standalone')
-    if getattr(args, 'changed', False):
+    # The quick build is the default, so the child needs no flag for it
+    # (`--changed`, its older name, is passed on as given); `--full` must
+    # reach the child, or it would build only what changed.
+    if getattr(args, 'full', False):
+        flags.append('--full')
+    elif getattr(args, 'changed', False):
         flags.append('--changed')
     if getattr(args, 'fresh', False):
         flags.append('--fresh')

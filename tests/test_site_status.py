@@ -732,7 +732,7 @@ class CommandLine(unittest.TestCase):
             return {'status': 'ok', 'messages': [], 'out_dir': out, 'pages': 3,
                     'notes': notes + [site.site_changes.PRIVACY_WAITING]}
         code, err = self.on_a_terminal(busy)
-        self.assertIn('A privacy change is waiting', err)
+        self.assertIn('A change to what the shared site may show is waiting', err)
         self.assertIn('to look at before you share', err)
 
     def test_quiet_prints_what_a_build_always_printed(self):

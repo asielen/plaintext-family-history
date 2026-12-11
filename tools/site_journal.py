@@ -148,6 +148,10 @@ class Journal:
     stages: list[str] = field(default_factory=list)
     shared: list[dict] = field(default_factory=list)
     skipped: list[dict] = field(default_factory=list)
+    # Record pages a quick build of the shared site could not build, whose
+    # last good files it kept in the folder: {key: files}. Never a finished
+    # unit: the next build builds each again (`kept` lines).
+    kept: dict[str, list[str]] = field(default_factory=dict)
     built: dict | None = None
     end: dict | None = None
     timings: dict | None = None     # the stopped runs' timing report, the last one
@@ -209,6 +213,8 @@ def read_journal(path: Path) -> Journal | None:
             journal.shared.append(line)
         elif kind == 'skipped':
             journal.skipped.append(line)
+        elif kind == 'kept' and isinstance(line.get('key'), str):
+            journal.kept[line['key']] = [str(f) for f in line.get('files') or []]
         elif kind == 'built':
             journal.built = line
         elif kind == 'end':
@@ -256,6 +262,7 @@ def _record(journal: Journal, *, outputs) -> dict:
         'reach': head.get('reach') or {},
         'static': built.get('static') or [],
         'units': {key: line.get('rec') or {} for key, line in journal.units.items()},
+        'kept': dict(journal.kept),
         'ancestry': head.get('ancestry'),
         'photo_names': walks,
         'shared': built.get('shared') or {},

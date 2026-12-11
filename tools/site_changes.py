@@ -1,11 +1,12 @@
 """
-site_changes.py - `fha site --changed`: rebuild the pages a change reaches,
-and note the rest for the next full build.
+site_changes.py - the quick build, `fha site`'s default: rebuild the pages
+a change reaches, and note the rest for the next full build.
 
-A full `fha site` writes every page (into a staging folder it swaps in,
-`site_journal`). After a small
+A full build (`fha site --full`) writes every page (into a staging folder
+it swaps in, `site_journal`). After a small
 edit (a claim reviewed, a biography touched) most of those pages come out
-byte for byte the same, so `--changed` rebuilds the record pages the edit
+byte for byte the same, so a quick build (plain `fha site`, or its older
+name `--changed`) rebuilds the record pages the edit
 reaches, plus the shared pages (home, indexes, search, charts, calendar,
 what's new, statistics, map, graves, family, surname and period pages),
 which read everything and are always rebuilt, and the photo and gallery
@@ -87,17 +88,23 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
   - `privacy`: every record a privacy decision changed for, `*` for a
     changed photo catalog (face tags, share marks) or fha.yaml (what is
     shared). Pages that must go are deleted at once; the pages that named
-    them are rebuilt as seeds; anything left waits, and a shared folder
-    carries `NOT_READY_FILE` until the full build (`finish_build`);
+    them are rebuilt as seeds; anything left waits for the full build;
   - `links`: the records whose pages should link a family page (its couple)
     or gallery (its person, place or event) that came, `*` for any other
     shared page or menu item that came (not the items `site_menu` writes
     into every page: Photos, Stories & events, What's new, Questions and
     Where the records differ); a shared page that went while a
     privacy change waits is noted the same way under `privacy`;
-  - `unknown`: a changed file this module cannot place.
-A log that exists but cannot be read reads as a privacy change on every page
-(`_lib.pending_rebuild_read`), and the next `--changed` build is a full one.
+  - `unknown`: a changed file this module cannot place;
+  - `skipped`: a page a build written in place into a shared folder could
+    not build (`skipped_entries`); a record page keeps its last good
+    version and the next build tries it again.
+While the log holds anything, a shared folder carries `NOT_READY_FILE`
+until the full build (`finish_build`). A log that exists but cannot be read reads as a privacy change on every page
+(`_lib.pending_rebuild_read`), and the next quick build is a full one.
+A quick build into a shared folder puts `NOT_READY_FILE` there before it
+writes a page (`mark_quick_build_started`), so one that stops half way
+leaves the folder marked; the next build is then a full one.
 """
 
 from __future__ import annotations
@@ -135,12 +142,23 @@ _HOME_NOTE = 'notes/home.md'
 _NARRATIVES = 'notes/narratives/'
 _RESEARCH_LOG = 'notes/research-log.md'
 _PLACES_YAML = 'places/places.yaml'
-# The file a shared site folder carries while a privacy change waits for a
-# full build (see `finish_build`).
-NOT_READY_FILE = 'NOT READY TO SHARE - run fha site.txt'
+# The file a shared site folder carries while anything waits for a full
+# build, and while a quick build is writing into it (see `finish_build`).
+NOT_READY_FILE = 'NOT READY TO SHARE - run fha site --full.txt'
+# Its name before the quick build became the default: removed with it, and
+# never carried into a new folder as one of the owner's files.
+OLD_NOT_READY_FILES = ('NOT READY TO SHARE - run fha site.txt',)
 # The note a quick build leaves when a privacy change waits for a full build.
 # The end-of-build summary shows it among the warnings, never cut off.
-PRIVACY_WAITING = 'A privacy change is waiting: run `fha site` before sharing the site.'
+PRIVACY_WAITING = ('A change to what the shared site may show is waiting: run `fha site --full` '
+                   'before sharing the site.')
+# The note a quick build of the shared site leaves when some pages wait for a
+# full build for any other reason. Shown among the warnings too.
+FULL_BUILD_WAITING = ('Some pages are not up to date yet: run `fha site --full` before '
+                      'sharing the site.')
+# The pending-rebuild reason for a page a build written in place could not
+# build (`skipped_entries`).
+SKIPPED = 'skipped'
 # How far, in family steps, a person's change shows on relatives' pages.
 _KIN_REACH = 3
 
@@ -407,6 +425,10 @@ class Plan:
     shared: dict = field(default_factory=dict)
     menu: dict | None = None
     outside_changed: set[str] = field(default_factory=set)
+    # Record pages the last build could not build but kept the last good
+    # files of ({key: files}): not in `units`, so built again; their files
+    # are kept again if they fail again (`_remove_stale_files`).
+    kept: dict = field(default_factory=dict)
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -669,7 +691,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 changed_files=changed, deferred=deferred, all_shared=all_shared,
                 shared=manifest.get('shared') or {},
                 menu=(manifest.get('decisions') or {}).get('after:menu'),
-                outside_changed=outside_changed)
+                outside_changed=outside_changed, kept=manifest.get('kept') or {})
 
 
 def _photo_groups_naming(builder, ids: set[str]) -> set[str] | None:
@@ -922,55 +944,107 @@ def privacy_waiting(archive_root: Path, out_dir: Path, deferred=()) -> bool:
     return any(reason == PENDING_REBUILD_PRIVACY for _entry, reason in entries)
 
 
+def full_build_command(mode: str) -> str:
+    """The command that builds this kind of folder in full."""
+    return 'fha site --linked --full' if mode == 'linked' else 'fha site --full'
+
+
+def _remove_not_ready(out_dir: Path) -> None:
+    for name in (NOT_READY_FILE, *OLD_NOT_READY_FILES):
+        try:
+            (out_dir / name).unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _write_not_ready(out_dir: Path, why: str) -> None:
+    for name in OLD_NOT_READY_FILES:
+        try:
+            (out_dir / name).unlink()
+        except FileNotFoundError:
+            pass
+    (out_dir / NOT_READY_FILE).write_text(
+        'This copy of the family site is not ready to share.\n\n' + why + '\n\n'
+        'Run `fha site --full` before you copy, upload or send this folder.\n'
+        'That full build removes this file.\n',
+        encoding='utf-8', newline='\n')
+
+
+def mark_quick_build_started(out_dir: Path, mode: str) -> None:
+    """A quick build writes in place: before it writes a page into a shared
+    (standalone) folder, the folder says it is not ready to share, so a
+    quick build that stops half way never leaves a folder that looks
+    finished. `finish_build` takes the file away again when nothing waits."""
+    if mode != 'standalone' or not out_dir.is_dir():
+        return
+    _write_not_ready(out_dir, 'A quick update of these pages was started and has not finished,\n'
+                              'so some pages may be out of date.')
+
+
+def skipped_entries(skipped: list[dict]) -> list[tuple[str, str]]:
+    """The pending-rebuild entries for pages a build written in place could
+    not build (`_SiteBuilder.skipped`): the record for a record page, `*`
+    for a shared page (any page may link it)."""
+    out: list[tuple[str, str]] = []
+    for entry in skipped:
+        key = str(entry.get('key') or '')
+        kind, _sep, rid = key.partition(':')
+        out.append((rid if kind in ('s', 'p', 'l', 'e') and rid else '*', SKIPPED))
+    return out
+
+
 def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> list[str]:
     """Bring the folder's pending-rebuild log and its "not ready to share"
     file up to date after a build, and return the plain lines to print.
 
-    A full build (`deferred` None) clears both. A `--changed` build adds
-    what it left out to the log; while the log holds a privacy change, a
-    shared (standalone) folder carries `NOT_READY_FILE`, since publishing
-    the site means handing over that folder and the pages left as they were
-    may still show what the change withholds. The linked preview and the
-    workbench are never shared, so they never get the file."""
+    A full build (`deferred` None) clears both. A quick build adds what it
+    left out to the log; while the log holds anything, a shared
+    (standalone) folder carries `NOT_READY_FILE`, since publishing the site
+    means handing over that folder, which must be complete and current:
+    the pages left as they were may still show what a privacy change
+    withholds, or miss a link or a change. Nothing here starts the full
+    build; the file and the last line say to run it. The linked preview and
+    the workbench are never shared, so they never get the file."""
     target = log_target(out_dir)
-    marker = out_dir / NOT_READY_FILE
     if deferred is None:
         pending_rebuild_clear(archive_root, target)
-        try:
-            marker.unlink()
-        except FileNotFoundError:
-            pass
+        _remove_not_ready(out_dir)
         return []
     count = pending_rebuild_add(archive_root, target, deferred,
                                 header={'out': str(out_dir), 'mode': mode})
-    _header, entries = pending_rebuild_read(pending_rebuild_path(archive_root, target))
+    header, entries = pending_rebuild_read(pending_rebuild_path(archive_root, target))
     privacy = any(reason == PENDING_REBUILD_PRIVACY for _e, reason in entries)
+    waiting = bool(entries) or bool(header.get(PENDING_REBUILD_DAMAGED))
     if privacy and mode == 'standalone':
-        marker.write_text(
-            'This copy of the family site is not ready to share.\n\n'
-            'A privacy change (someone marked living or private, a record or a\n'
-            'claim restricted, a photo unmarked) is waiting for a full build,\n'
-            'and some pages here may still show what it keeps private.\n\n'
-            'Run `fha site` (without --changed) before you copy, upload or send\n'
-            'this folder. That full build removes this file.\n',
-            encoding='utf-8', newline='\n')
+        _write_not_ready(out_dir,
+                         'A privacy change (someone marked living or private, a record or a\n'
+                         'claim restricted, a photo unmarked) is waiting for a full build,\n'
+                         'and some pages here may still show what it keeps private.')
+    elif waiting and mode == 'standalone':
+        _write_not_ready(out_dir,
+                         'Quick updates left some pages for a full build: they may miss a\n'
+                         'recent change, or a link to a new page.')
     else:
-        try:
-            marker.unlink()
-        except FileNotFoundError:
-            pass
+        _remove_not_ready(out_dir)
+    full = full_build_command(mode)
     lines: list[str] = []
     if count:
         lines.append(f'{count} record(s) changed in ways this quick build left for the next '
-                     'full build; run `fha site` to bring every page up to date.')
+                     f'full build; run `{full}` to bring every page up to date.')
     if any(reason == 'related' for _e, reason in entries):
         lines.append('"Related sources" on some record pages may be out of date until the next '
-                     'full build (`fha site`).')
+                     f'full build (`{full}`).')
+    if any(reason == SKIPPED for _e, reason in deferred):
+        lines.append('Some pages could not be built this time (named in the warnings). The '
+                     f'next `fha site` tries them again; `{full}` is needed before sharing '
+                     'the site.')
     if any(reason == 'kin' for _e, reason in entries):
         lines.append('Relationship wording on some pages may be out of date until the next '
-                     'full build (`fha site`).')
+                     f'full build (`{full}`).')
     if privacy:
         lines.append(PRIVACY_WAITING)
+    elif waiting and mode == 'standalone':
+        lines.append(FULL_BUILD_WAITING)
     return lines
 
 

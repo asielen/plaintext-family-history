@@ -2684,7 +2684,9 @@ def _verb_publish(state, kw, dry_run):
 
 
 def _echo_publish(kw):
-    return 'fha site --standalone'
+    # Publish builds every page (`run_site`'s own default), which on the
+    # command line is `--full`: plain `fha site` is the quick build.
+    return 'fha site --full'
 
 
 def _verb_index(state, kw, dry_run):
@@ -3972,7 +3974,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     print(f'  serving at  {url}')
     print('  this machine only - no network, no auth')
     print('  linked view (unredacted - private; sharing still goes through '
-          '`fha site --standalone`)')
+          '`fha site --full`)')
     print(f'  Review: {"still counting" if review_count is None else review_count}'
           f'   Inbox: {inbox_count}')
     if pre.data.get('index_built'):

@@ -31658,7 +31658,8 @@ class _SiteBuilder:
         targets, the ownership marker and the "not ready to share" file.
         Everything else there is the owner's, and survives the swap."""
         return sorted({_posix_rel(t, self.out_dir) for t in self._reset_targets()}
-                      | {_SITE_MARKER_NAME, site_changes.NOT_READY_FILE})
+                      | {_SITE_MARKER_NAME, site_changes.NOT_READY_FILE,
+                         *site_changes.OLD_NOT_READY_FILES})
 
     def _replay_unit(self, key: str, rec: dict) -> None:
         """Put back what a page not rebuilt this time produced last time."""
@@ -31708,6 +31709,23 @@ class _SiteBuilder:
         for rec in self.unit_log.values():
             keep.update(rec['files'])
         keep.update(plan.static_files)
+        if not plan.resume and not self.linked:
+            # A record page a quick build of the shared site could not build
+            # keeps its last good version rather than leaving a hole: the
+            # build notes it for the full build, so the folder says it is
+            # not ready to share (`_site_payload`). A page that must go is
+            # never among these: it is not built at all. The files kept are
+            # noted in the journal (`kept`, never a finished unit), so a page
+            # that fails again on the next quick build keeps them again.
+            for skipped in self.skipped:
+                key = skipped['key']
+                files = ((plan.units.get(key) or {}).get('files')
+                         or plan.kept.get(key) or [])
+                if not files:
+                    continue
+                keep.update(files)
+                if self.journal is not None:
+                    self.journal.write({'t': 'kept', 'key': key, 'files': sorted(files)})
         emptied: set[Path] = set()
         for target in self._reset_targets():
             if target.is_file():
@@ -32006,10 +32024,13 @@ def _site_payload(
     written, the plain sentence saying where a stopped build is carried on
     from, or why it starts over.
 
-    `changed` (`fha site --changed`): rebuild only the record pages the
-    edits since the last build of `out_dir` reach, when that build's record
-    says it can be done safely (`site_changes`); otherwise build everything.
+    `changed` (the quick build: plain `fha site` on the command line, where
+    it is the default, and `--changed`, its older name; `--full` and
+    `--fresh` turn it off): rebuild only the record pages the edits since
+    the last build of `out_dir` reach, when that build's record says it can
+    be done safely (`site_changes`); otherwise build everything and say why.
     The folder ends up the same either way. A quick build writes in place.
+    Library callers (serve, tests) get a full build unless they ask.
 
     Returns {'status', 'messages', 'out_dir', 'pages'} where status is one of:
       'no-jinja'    - Jinja2 not installed (CLI prints an install hint)
@@ -32225,6 +32246,10 @@ def _site_payload(
             start_journal(builder, carried)
         else:
             start_journal(builder, [])
+        if plan is not None and not resume:
+            # A quick build writes in place: a shared folder says it is not
+            # ready to share until the build has finished (`finish_build`).
+            site_changes.mark_quick_build_started(out_dir, mode)
         try:
             pages = builder.run(plan)
             after = builder.site_decisions('after')
@@ -32338,9 +32363,15 @@ def _site_payload(
             # The list of what a quick build left for the next full one, and
             # the shared folder's "not ready to share" file, before the
             # folder's files are listed for the record.
+            deferred = None if plan is None else plan.deferred
+            if builder.skipped and mode == 'standalone':
+                # A shared folder built in place with pages that could not be
+                # built is never left looking ready: those pages wait for a
+                # full build like any other (`skipped`), and the next build
+                # tries them again, having no record of them.
+                deferred = list(deferred or []) + site_changes.skipped_entries(builder.skipped)
             waiting_notes = site_changes.finish_build(
-                archive_root, out_dir, mode=mode,
-                deferred=None if plan is None else plan.deferred)
+                archive_root, out_dir, mode=mode, deferred=deferred)
             writer.write({'t': 'end', 'outputs': site_changes.scan_outputs(out_dir)})
         if plan is not None and not resume:
             records = sum(1 for key in builder.unit_log if key[:2] in ('s:', 'p:', 'l:', 'e:'))
@@ -32576,7 +32607,7 @@ def _menu_gained_note(manifest: dict | None, after: dict, patched: frozenset | s
     names = ' and '.join(f'"{_MENU_LABELS.get(k, k)}"' for k in came)
     return (f'The menu now has {names}. Only the pages rebuilt this time show it; '
             'the others still show the old menu until the next full build. Run '
-            '`fha site` without --changed to put it on every page.')
+            '`fha site --full` to put it on every page.')
 
 
 def run_site(
@@ -32949,6 +32980,12 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
         out_dir = archive_root / out_dir
 
     linked = getattr(args, 'linked', False)
+    # The quick build is the default (TOOLING §12, "Quick builds"): it falls
+    # back to a full build, and says why, when the last build's record does
+    # not allow one. `--full` asks for a full build, `--fresh` starts one
+    # over, and `--changed` is the default's older name. A stopped build
+    # waiting in staging is carried on whichever is asked (`_site_payload`).
+    quick = not getattr(args, 'full', False) and not getattr(args, 'fresh', False)
     command = 'fha site' + (' --linked' if linked else '') + (
         f' --out {getattr(args, "out")}' if getattr(args, 'out', None) else '')
     reporter, screen, captured = None, False, None
@@ -32959,7 +32996,7 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
                   and shutil.get_terminal_size((80, 24)).lines >= site_status.VIEW_LINES + 1)
         reporter = site_status.StatusReporter(
             archive_root, mode=site_changes.build_mode(linked, False), command=command,
-            kind='quick build' if getattr(args, 'changed', False) else 'full build',
+            kind='quick build' if quick else 'full build',
             view='none' if quiet else ('screen' if screen else 'lines'),
             stream=stream, out_dir=out_dir)
         if screen:
@@ -32981,7 +33018,7 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
             archive_root, out_dir,
             linked=linked,
             dry_run=getattr(args, 'dry_run', False),
-            changed=getattr(args, 'changed', False) and not getattr(args, 'fresh', False),
+            changed=quick,
             status=reporter,
             fresh=getattr(args, 'fresh', False),
             swap=getattr(args, 'swap', False),
@@ -32994,10 +33031,12 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
             _write_build_log(archive_root, command, [], [],
                              captured.getvalue() if captured is not None else '',
                              error='Stopped on request with `fha site --stop`.')
-        # A full build carries on from its journal; a quick build wrote in
-        # place, so the next build is a full one.
-        then = ('build the site again' if getattr(args, 'changed', False)
-                else 'carry on from where it stopped')
+        # A full build carries on from its journal (its staging folder is
+        # there); a quick build wrote in place, so the next build is a full
+        # one. Which it was is known only now: a quick build can turn into a
+        # full one when the last build's record does not allow it.
+        then = ('carry on from where it stopped' if site_journal.staging_dir(out_dir).is_dir()
+                else 'build the site again')
         print(f'The site build stopped on request. Run `{command}` to {then}.', file=stream)
         return EXIT_FAILURE
     except KeyboardInterrupt:
@@ -33025,7 +33064,10 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
         print(captured.getvalue().rstrip(), file=sys.stderr)
     messages = list(result['messages'])
     loud = [m for m in messages if str(m).startswith(('WARNING', 'ERROR'))]
-    held = [m for m in result.get('notes') or [] if m == site_changes.PRIVACY_WAITING]
+    # What must happen before the site is shared is said among the warnings,
+    # never cut off or left out among the notes.
+    held = [m for m in result.get('notes') or []
+            if m in (site_changes.PRIVACY_WAITING, site_changes.FULL_BUILD_WAITING)]
     if ok and captured is not None:
         # The tools' own warnings written straight to the error output while
         # it was held back ("index may be stale - run `fha index`") belong in
@@ -33112,10 +33154,13 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
     p.add_argument('--dry-run', action='store_true', dest='dry_run',
                    help='Report how many pages would be built and what a rebuild would '
                         'first remove from the output folder, without writing anything.')
-    p.add_argument('--changed', action='store_true', dest='changed',
-                   help='Rebuild only the pages your edits since the last build reach '
-                        '(a full build when that cannot be done safely). The folder '
-                        'ends up the same as after a full build.')
+    how = p.add_mutually_exclusive_group()
+    how.add_argument('--full', action='store_true', dest='full',
+                     help='Build every page, not only what your edits reach. Run it before '
+                          'you share the site.')
+    how.add_argument('--changed', action='store_true', dest='changed',
+                     help='The same as plain `fha site`, which already rebuilds only what '
+                          'your edits reach; kept so older commands still work.')
     p.add_argument('--fresh', action='store_true', dest='fresh',
                    help='Start the build over from the beginning, rather than carry on '
                         'from where a stopped build left off.')
@@ -33144,10 +33189,11 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
 _CLI_DESCRIPTION = """\
 Build a browsable family website you can open in any browser.
 
-  fha site                Build the shareable snapshot (redacted, self-contained)
+  fha site                Update the shareable snapshot (redacted, self-contained): only
+                          what your edits reach, or every page when it must, saying why
+  fha site --full         Build every page: run it before you share the site
   fha site --standalone   The same shareable snapshot, named explicitly
   fha site --linked       An unredacted local preview (for yourself, not to share)
-  fha site --changed      Rebuild only what your edits since the last build reach
   fha site pictures       Only make the web copy of every picture (a full build does this first)
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
@@ -33157,6 +33203,8 @@ Build a browsable family website you can open in any browser.
   fha site --stop         End a running build after the record it is on
 
 A stopped build carries on from where it stopped the next time you run it.
+A quick update that leaves pages for a full build marks the shared folder
+NOT READY TO SHARE until `fha site --full` runs.
 The site opens from a plain file with no server: build it, then open it.
 Living people and restricted material are redacted by default."""
 

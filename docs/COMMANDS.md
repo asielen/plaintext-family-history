@@ -2368,10 +2368,11 @@ Generate the static HTML family explorer (standalone snapshot or linked preview)
 ```text
 Build a browsable family website you can open in any browser.
 
-  fha site                Build the shareable snapshot (redacted, self-contained)
+  fha site                Update the shareable snapshot (redacted, self-contained): only
+                          what your edits reach, or every page when it must, saying why
+  fha site --full         Build every page: run it before you share the site
   fha site --standalone   The same shareable snapshot, named explicitly
   fha site --linked       An unredacted local preview (for yourself, not to share)
-  fha site --changed      Rebuild only what your edits since the last build reach
   fha site pictures       Only make the web copy of every picture (a full build does this first)
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
@@ -2381,6 +2382,8 @@ Build a browsable family website you can open in any browser.
   fha site --stop         End a running build after the record it is on
 
 A stopped build carries on from where it stopped the next time you run it.
+A quick update that leaves pages for a full build marks the shared folder
+NOT READY TO SHARE until `fha site --full` runs.
 The site opens from a plain file with no server: build it, then open it.
 Living people and restricted material are redacted by default.
 ```
@@ -2392,7 +2395,8 @@ Living people and restricted material are redacted by default.
 | `--standalone` | Self-contained, redacted snapshot safe to share (default). |
 | `--linked` | Local developer preview: real paths, no copies, no redaction. |
 | `--dry-run` | Report how many pages would be built and what a rebuild would first remove from the output folder, without writing anything. |
-| `--changed` | Rebuild only the pages your edits since the last build reach (a full build when that cannot be done safely). The folder ends up the same as after a full build. |
+| `--full` | Build every page, not only what your edits reach. Run it before you share the site. |
+| `--changed` | The same as plain `fha site`, which already rebuilds only what your edits reach; kept so older commands still work. |
 | `--fresh` | Start the build over from the beginning, rather than carry on from where a stopped build left off. |
 | `--swap` | Put a finished build that is waiting (one with pages it could not build) in place as it is. Builds nothing. |
 | `--quiet` | Print no progress, only what a build always printed. |
