@@ -126,6 +126,15 @@ class BothEqualsAloneTests(_BothCase):
                          + sum(1 for _ in (self.shared_out / 'sources').glob('*.html'))
                          + sum(1 for _ in (self.shared_out / 'places').glob('*.html'))
                          + sum(1 for _ in (self.shared_out / 'events').glob('*.html')))
+        # Some record pages read the same on both sites and are handed over
+        # (a source whose files, scans and lines need no difference), and
+        # none of them links a picture only the family site makes.
+        self.assertGreater(counts['taken'], 0)
+        folders = {'s': 'sources', 'p': 'persons', 'l': 'places', 'e': 'events'}
+        for key in counts['taken_keys']:
+            kind, stem = key.split(':', 1)
+            page = self.linked_out / folders[kind] / f'{stem}.html'
+            self.assertNotIn('media/', page.read_text(encoding='utf-8'), key)
         self.assert_each_site_as_alone()
 
     def test_a_quick_build_of_both_after_an_edit_equals_each_built_alone(self):
@@ -133,6 +142,33 @@ class BothEqualsAloneTests(_BothCase):
         self.set_field(IDA_FILE, 'name: Ida Mae Castle', 'name: Ida Mae Castle\nnickname: Mae')
         _quiet(index_mod.update_index, self.root, {}, changed=True)
         self.both(changed=True)
+        self.assert_each_site_as_alone()
+
+
+class FastReadTests(_BothCase):
+    """A value the two sites decided differently, read whole the quick way
+    (`set(x)`), still keeps the page that read it from being handed over:
+    otherwise the preview would get the family site's answer."""
+
+    def test_a_set_read_whole_the_quick_way_keeps_the_page_from_the_hand_over(self):
+        out = self.both()
+        taken = {k for k in out['both']['taken_keys'] if k.startswith('s:')}
+        self.assertTrue(taken, 'no record page is handed over on the example archive')
+        real = site._SiteBuilder.build_source_page
+        read: list[str] = []
+
+        def build_source_page(builder, sid, *a, **kw):
+            pages = builder.__dict__.get('person_pages')
+            if isinstance(pages, site_both.DualSet):
+                # The family site and the preview list different people.
+                read.append(sid)
+                set(pages)
+            return real(builder, sid, *a, **kw)
+        with unittest.mock.patch.object(site._SiteBuilder, 'build_source_page',
+                                        build_source_page):
+            out = self.both(fresh=True)
+        self.assertTrue(read)
+        self.assertEqual([k for k in out['both']['taken_keys'] if k.startswith('s:')], [])
         self.assert_each_site_as_alone()
 
 
@@ -147,8 +183,8 @@ class BothWithPhotoCatalogTests(_BothCase):
 class HandOverTests(_BothCase):
     """The hand-over itself: writing what was handed over, and the build
     record that lets the next quick build carry on. On the example archive
-    no record page is yet the same on both sites (each holds a difference
-    the slots do not carry: the Files list, a scan's link), so here the
+    only a few record pages are the same on both sites yet (most person
+    pages still ask "is this the preview?" outside the slots), so here the
     preview's own copy of each page is put in what the family site's build
     hands over, and every page without "Related sources" is handed over."""
 

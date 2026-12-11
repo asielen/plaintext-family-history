@@ -79,6 +79,7 @@ import json
 import os
 import shutil
 import stat
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -373,7 +374,7 @@ def _dump(line: dict) -> str:
 
 
 def _jsonable(value):
-    if isinstance(value, (set, frozenset)):
+    if isinstance(value, AbstractSet):
         return sorted(value)
     if isinstance(value, Path):
         return str(value)

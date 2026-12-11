@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import contextlib
 import zlib
+from collections.abc import MutableSet
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -106,6 +107,10 @@ NOT_WATCHED = frozenset({
     # The family site's own picture work (`_derive`): only the family site's
     # words of a slot reach it.
     '_derived_dests', '_failed_pictures', '_stepped_keys', 'derivative_cache',
+    # Where a list row's round face sits: the preview never asks
+    # (`_row_face_focus` answers '' first), and a place the family site
+    # gives counts a miss each time it is read.
+    '_row_focus_cache',
     # This module's own watcher, and what it hands over (`Donations`).
     '_both', '_both_donations', '_both_unit', '_both_setup', '_both_take',
 })
@@ -247,7 +252,8 @@ class Watch:
             mine = builder.__dict__.get(name, _MISSING)
             if theirs is _MISSING:
                 continue
-            if _same(mine, theirs):
+            # A watched set is compared as it stands, which is no page's read.
+            if _same(mine._s if isinstance(mine, _WatchedSet) else mine, theirs):
                 self.attr_tags[name] = None
             elif type(mine) is dict and isinstance(theirs, dict):
                 # Equal for most keys: from now on each key read is
@@ -261,90 +267,134 @@ class Watch:
 
 # -- values decided before the first page, that differ between the sites ------
 
-class DualSet(set):
+class _WatchedSet(MutableSet):
+    """A set the builder keeps, watched. Not a Python `set`, on purpose:
+    Python reads a real set's members straight from memory wherever one set
+    meets another (`set(x)`, `s -= x`, `s.update(x)`, `s.union(x)`), and
+    such a read could not be counted. Every read of this one goes through
+    `__iter__` or `__contains__`, which count. A set worked out from one
+    (`x | y`, `x - y`, `x.copy()`) is a plain set."""
+
+    __slots__ = ()
+    __hash__ = None
+
+    @classmethod
+    def _from_iterable(cls, it):
+        return set(it)
+
+    def copy(self) -> set:
+        return set(self)
+
+    def union(self, *others) -> set:
+        out = set(self)
+        for o in others:
+            out.update(o)
+        return out
+
+    def intersection(self, *others) -> set:
+        out = set(self)
+        for o in others:
+            out.intersection_update(o)
+        return out
+
+    def difference(self, *others) -> set:
+        out = set(self)
+        for o in others:
+            out.difference_update(o)
+        return out
+
+    def symmetric_difference(self, other) -> set:
+        return set(self) ^ set(other)
+
+    def issubset(self, other) -> bool:
+        return self <= set(other)
+
+    def issuperset(self, other) -> bool:
+        return self >= set(other)
+
+    def update(self, *others) -> None:
+        for o in others:
+            for x in o:
+                self.add(x)
+
+    def difference_update(self, *others) -> None:
+        for o in others:
+            for x in list(o):
+                self.discard(x)
+
+    def intersection_update(self, *others) -> None:
+        keep = self.intersection(*others)
+        for x in list(self):
+            if x not in keep:
+                self.discard(x)
+
+    def symmetric_difference_update(self, other) -> None:
+        for x in set(other):
+            if x in self:
+                self.discard(x)
+            else:
+                self.add(x)
+
+    def __reduce__(self):
+        # Copied or pickled, it is the plain set it reads as.
+        return (set, (list(self),))
+
+
+class DualSet(_WatchedSet):
     """A set the family site's build decided (before its first page, or a
     whole-site value it worked out, `Watch.verify`) whose preview twin
-    differs. It is the family site's set, as a real set, so everything that
+    differs. It answers with the family site's set, so everything that
     reads it gets the family site's answer; membership counts a miss when
     the preview's answer differs, and reading the whole set counts one when
-    the two sets differ at all. Python's own fast paths (`set(x)`, JSON)
-    read it without counting, which can only make a preview page wrong,
-    never a family site page."""
+    the two sets differ at all."""
+
+    __slots__ = ('_s', '_l', '_w', '_why', '_differ')
 
     def __init__(self, shared, linked, watch: Watch, name: str) -> None:
-        super().__init__(shared)
+        self._s = set(shared)
         self._l, self._w, self._why = frozenset(linked), watch, f'differs: {name}'
         self._differ: bool | None = None
 
     def _whole(self) -> None:
         if self._w.counting():
             if self._differ is None:
-                self._differ = set.__ne__(self, self._l)
+                self._differ = self._s != self._l
             if self._differ:
                 self._w.count(self._why)
 
     def __contains__(self, x) -> bool:
-        a = set.__contains__(self, x)
+        a = x in self._s
         if self._w.counting() and a != (x in self._l):
             self._w.count(self._why)
         return a
 
     def __iter__(self):
         self._whole()
-        return set.__iter__(self)
+        return iter(self._s)
 
     def __len__(self) -> int:
         self._whole()
-        return set.__len__(self)
+        return len(self._s)
 
     def __bool__(self) -> bool:
         # Only whether it is empty is read: a miss only when that differs.
-        a = set.__len__(self) > 0
+        a = len(self._s) > 0
         if self._w.counting() and a != bool(self._l):
             self._w.count(self._why)
         return a
 
-    def __eq__(self, other):
-        self._whole()
-        return set.__eq__(self, other)
-
-    def __ne__(self, other):
-        self._whole()
-        return set.__ne__(self, other)
-
-    __hash__ = None
-
-    def _read(name):
-        def read(self, *args):
-            self._whole()
-            return getattr(set, name)(self, *args)
-        read.__name__ = name
-        return read
-
-    for _name in ('__and__', '__rand__', '__or__', '__ror__', '__sub__', '__rsub__',
-                  '__xor__', '__rxor__', '__le__', '__lt__', '__ge__', '__gt__', 'copy',
-                  'union', 'intersection', 'difference', 'symmetric_difference',
-                  'issubset', 'issuperset', 'isdisjoint', '__reduce__'):
-        locals()[_name] = _read(_name)
-    del _name, _read
-
     # Changing the set changes the family site's; the preview's stays as it
     # was decided, so a read after may differ (fail closed).
-    def _changed(name):
-        def change(self, *args):
-            self._differ = None
-            return getattr(set, name)(self, *args)
-        change.__name__ = name
-        return change
+    def add(self, x) -> None:
+        self._differ = None
+        self._s.add(x)
 
-    for _name in ('add', 'discard', 'remove', 'update', 'pop', 'clear',
-                  'difference_update', 'intersection_update', 'symmetric_difference_update',
-                  '__ior__', '__iand__', '__isub__', '__ixor__'):
-        locals()[_name] = _changed(_name)
-    del _name, _changed
+    def discard(self, x) -> None:
+        self._differ = None
+        self._s.discard(x)
 
     def __repr__(self) -> str:
-        return f'DualSet({set(set.__iter__(self))!r})'
+        return f'DualSet({self._s!r})'
 
 
 class DualDict(dict):
@@ -552,6 +602,30 @@ class TaintDict(dict):
         m = self._merged()
         return m.items() if m is not None else dict.items(self)
 
+    # Python's own ways of reading a whole dict that skip the above.
+    def copy(self) -> dict:
+        return dict(self.items())
+
+    def __or__(self, other):
+        if not isinstance(other, dict):
+            return NotImplemented
+        out = self.copy()
+        out.update(other)
+        return out
+
+    def __ror__(self, other):
+        if not isinstance(other, dict):
+            return NotImplemented
+        out = dict(other)
+        out.update(self.items())
+        return out
+
+    def __reversed__(self):
+        return reversed(list(self.keys()))
+
+    def __reduce__(self):
+        return (dict, (self.copy(),))
+
     # - writes -
 
     def __setitem__(self, k, v) -> None:
@@ -602,6 +676,14 @@ class TaintDict(dict):
         for k, v in dict(*a, **kw).items():
             self[k] = v
 
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def popitem(self):
+        k = next(reversed(self))
+        return k, self.pop(k)
+
     def clear(self) -> None:
         if self._w.other():
             self._over.clear()
@@ -612,11 +694,13 @@ class TaintDict(dict):
         dict.clear(self)
 
 
-class TaintSet(set):
+class TaintSet(_WatchedSet):
     """`TaintDict` for a set the builder keeps and adds to as it goes."""
 
+    __slots__ = ('_s', '_w', '_why', '_tags', '_pending', '_over', '_over_tags')
+
     def __init__(self, data, watch: Watch, name: str) -> None:
-        super().__init__(data)
+        self._s = set(data)
         self._w = watch
         self._why = f'kept: {name}'
         self._tags: dict = {}
@@ -629,58 +713,57 @@ class TaintSet(set):
         if w.other() and x in self._over:
             w.read_tag(self._over_tags.get(x), self._why)
             return True
-        if set.__contains__(self, x):
+        if x in self._s:
             w.read_tag(self._tags.get(x), self._why)
             return True
         self._pending[x] = w.mark()
         return False
 
     def _whole(self) -> None:
-        if any(t is not None for t in self._tags.values()):
+        if any(t is not None for t in self._tags.values()) or (
+                self._w.other() and any(t is not None for t in self._over_tags.values())):
             self._w.count(self._why)
 
-    def __iter__(self):
+    def _seen_whole(self) -> set:
         self._whole()
         if self._w.other() and self._over:
-            return iter(set(set.__iter__(self)) | self._over)
-        return set.__iter__(self)
+            return self._s | self._over
+        return self._s
+
+    def __iter__(self):
+        return iter(self._seen_whole())
 
     def __len__(self) -> int:
-        self._whole()
-        if self._w.other() and self._over:
-            return len(set(set.__iter__(self)) | self._over)
-        return set.__len__(self)
+        return len(self._seen_whole())
 
     def add(self, x) -> None:
         w = self._w
         tag = w.tag_for_write(self._pending.pop(x, None))
         if w.other():
-            if not set.__contains__(self, x):
+            if x not in self._s:
                 self._over.add(x)
                 self._over_tags[x] = tag
             return
-        if not set.__contains__(self, x):
+        if x not in self._s:
             self._tags[x] = tag
-        set.add(self, x)
-
-    def update(self, *others) -> None:
-        for o in others:
-            for x in o:
-                self.add(x)
+        self._s.add(x)
 
     def discard(self, x) -> None:
         if self._w.other():
             self._over.discard(x)
             return
         self._tags.pop(x, None)
-        set.discard(self, x)
+        self._s.discard(x)
 
     def remove(self, x) -> None:
         if self._w.other():
             self._over.remove(x)
             return
         self._tags.pop(x, None)
-        set.remove(self, x)
+        self._s.remove(x)
+
+    def __repr__(self) -> str:
+        return f'TaintSet({self._s!r})'
 
 
 class GuardAttr:
@@ -802,7 +885,7 @@ def watch_new_values(builder) -> None:
         if isinstance(d[name], TaintDict):
             d[name]._tags = {k: tag for k in d[name]}
         elif isinstance(d[name], TaintSet):
-            d[name]._tags = {k: tag for k in set.__iter__(d[name])}
+            d[name]._tags = {k: tag for k in d[name]._s}
         setattr(sub, name, GuardAttr(name))
         watch.attr_tags[name] = tag
         if tag == 'tainted' and name in TWIN_CHECKS:

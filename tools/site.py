@@ -25030,7 +25030,7 @@ class _SiteBuilder:
         if self.linked:
             return self._version_records(version, page_dir)
         hidden = {normalize_id(str(rec.get('source_id') or '')) for rec in version}
-        hidden -= set(self.source_pages)
+        hidden = {sid for sid in hidden if sid not in self.source_pages}
         shown = [rec for rec in version
                  if normalize_id(str(rec.get('source_id') or '')) not in hidden]
         parts = [self._version_records(shown, page_dir)] if shown else []
@@ -28909,7 +28909,7 @@ class _SiteBuilder:
         accepted claims the site may show count, and only people with a
         page on this build, so no number counts anyone left out."""
         seen: dict[str, set[str]] = {}
-        shown_people = set(self.person_pages)
+        shown_people = self.person_pages
         for r in self.conn.execute(
                 'SELECT c.id, c.source_id, c.status, c.place_id, cp.person_id FROM claims c '
                 'JOIN claim_persons cp ON cp.claim_id = c.id '
