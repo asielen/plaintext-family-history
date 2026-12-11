@@ -95,7 +95,10 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
     into every page: Photos, Stories & events, What's new, Questions and
     Where the records differ); a shared page that went while a
     privacy change waits is noted the same way under `privacy`;
-  - `unknown`: a changed file this module cannot place.
+  - `unknown`: a changed file this module cannot place;
+  - `skipped`: a page a build written in place into a shared folder could
+    not build (`skipped_entries`); a record page keeps its last good
+    version and the next build tries it again.
 While the log holds anything, a shared folder carries `NOT_READY_FILE`
 until the full build (`finish_build`). A log that exists but cannot be read reads as a privacy change on every page
 (`_lib.pending_rebuild_read`), and the next quick build is a full one.
@@ -147,11 +150,15 @@ NOT_READY_FILE = 'NOT READY TO SHARE - run fha site --full.txt'
 OLD_NOT_READY_FILES = ('NOT READY TO SHARE - run fha site.txt',)
 # The note a quick build leaves when a privacy change waits for a full build.
 # The end-of-build summary shows it among the warnings, never cut off.
-PRIVACY_WAITING = 'A privacy change is waiting: run `fha site --full` before sharing the site.'
+PRIVACY_WAITING = ('A change to what the shared site may show is waiting: run `fha site --full` '
+                   'before sharing the site.')
 # The note a quick build of the shared site leaves when some pages wait for a
 # full build for any other reason. Shown among the warnings too.
 FULL_BUILD_WAITING = ('Some pages are not up to date yet: run `fha site --full` before '
                       'sharing the site.')
+# The pending-rebuild reason for a page a build written in place could not
+# build (`skipped_entries`).
+SKIPPED = 'skipped'
 # How far, in family steps, a person's change shows on relatives' pages.
 _KIN_REACH = 3
 
@@ -970,6 +977,18 @@ def mark_quick_build_started(out_dir: Path, mode: str) -> None:
                               'so some pages may be out of date.')
 
 
+def skipped_entries(skipped: list[dict]) -> list[tuple[str, str]]:
+    """The pending-rebuild entries for pages a build written in place could
+    not build (`_SiteBuilder.skipped`): the record for a record page, `*`
+    for a shared page (any page may link it)."""
+    out: list[tuple[str, str]] = []
+    for entry in skipped:
+        key = str(entry.get('key') or '')
+        kind, _sep, rid = key.partition(':')
+        out.append((rid if kind in ('s', 'p', 'l', 'e') and rid else '*', SKIPPED))
+    return out
+
+
 def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> list[str]:
     """Bring the folder's pending-rebuild log and its "not ready to share"
     file up to date after a build, and return the plain lines to print.
@@ -1011,6 +1030,10 @@ def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> l
     if any(reason == 'related' for _e, reason in entries):
         lines.append('"Related sources" on some record pages may be out of date until the next '
                      f'full build (`{full}`).')
+    if any(reason == SKIPPED for _e, reason in deferred):
+        lines.append('Some pages could not be built this time (named in the warnings). The '
+                     f'next `fha site` tries them again; `{full}` is needed before sharing '
+                     'the site.')
     if any(reason == 'kin' for _e, reason in entries):
         lines.append('Relationship wording on some pages may be out of date until the next '
                      f'full build (`{full}`).')

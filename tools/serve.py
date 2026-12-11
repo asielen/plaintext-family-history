@@ -3974,7 +3974,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     print(f'  serving at  {url}')
     print('  this machine only - no network, no auth')
     print('  linked view (unredacted - private; sharing still goes through '
-          '`fha site --standalone`)')
+          '`fha site --full`)')
     print(f'  Review: {"still counting" if review_count is None else review_count}'
           f'   Inbox: {inbox_count}')
     if pre.data.get('index_built'):

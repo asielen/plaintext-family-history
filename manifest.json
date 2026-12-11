@@ -1523,7 +1523,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "034a030ddacd5aa76e416fb82099492a8480d1c80970594afbb6d36812ba789c",
+      "sha256": "c6045ba4b5f3896d5f42f395914db7c2aa6a775ba00d9d76eb38178470a753a4",
       "spec_version": "2.76",
       "src": "tools/lint.py"
     },
@@ -1824,7 +1824,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "e6de07316cd924e19245f65b4a54c4309c5da40c717c28ded0775b209c5d04b1",
+      "sha256": "4a154ff9607b38bafe6d77c088ebe57494c195c1edf1fe6aa1fab0f2699fa45e",
       "spec_version": "2.76",
       "src": "tools/serve.py"
     },
@@ -1838,7 +1838,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "2f0e4da8d3bdfbc05a5a3118865cb69c8cf121841fd79f88c256b0d113814621",
+      "sha256": "6f7f2e97c30773faf4f4d9d3862ae704a8df13208eb5248319ba834edd30d8e7",
       "spec_version": "2.76",
       "src": "tools/site.py"
     },
@@ -1852,7 +1852,7 @@
     {
       "path": ".fha/tools/site_changes.py",
       "category": "operating",
-      "sha256": "aba3e31104295d79a9095da8871c90de50ebbb9722984f87a2741d4086de6e6b",
+      "sha256": "000a41040015d7ed1f62866b9d4034e9a6afeb49ad6a95d23fc68f0ae0a899c5",
       "spec_version": "2.76",
       "src": "tools/site_changes.py"
     },
@@ -2020,7 +2020,7 @@
     {
       "path": ".fha/tools/templates/base.html",
       "category": "operating",
-      "sha256": "a587a60760e2f12de0670010f74272274c1756c5873a3746ee78b39b1fb64d65",
+      "sha256": "a65ef1f1867c55e6bd1fc58afa8486fb859fadfd8760e4055d0fa1180ce36c3d",
       "spec_version": "2.76",
       "src": "tools/templates/base.html"
     },
@@ -2672,7 +2672,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "10fddbdfeeab4c6970575aae0fca38559a1f34bac558cb7974a6f3d67e500ed5",
+      "sha256": "f4711a2e84bd5b34fe9cd687cc186e19dd4f5cb4396cf8455b1e4953b2728bf7",
       "spec_version": "2.76",
       "src": "TOOLING.md"
     },

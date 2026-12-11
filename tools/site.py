@@ -31709,6 +31709,14 @@ class _SiteBuilder:
         for rec in self.unit_log.values():
             keep.update(rec['files'])
         keep.update(plan.static_files)
+        if not plan.resume and not self.linked:
+            # A record page a quick build of the shared site could not build
+            # keeps its last good version rather than leaving a hole: the
+            # build notes it for the full build, so the folder says it is
+            # not ready to share (`_site_payload`). A page that must go is
+            # never among these: it is not built at all.
+            for skipped in self.skipped:
+                keep.update((plan.units.get(skipped['key']) or {}).get('files') or ())
         emptied: set[Path] = set()
         for target in self._reset_targets():
             if target.is_file():
@@ -32346,9 +32354,15 @@ def _site_payload(
             # The list of what a quick build left for the next full one, and
             # the shared folder's "not ready to share" file, before the
             # folder's files are listed for the record.
+            deferred = None if plan is None else plan.deferred
+            if builder.skipped and mode == 'standalone':
+                # A shared folder built in place with pages that could not be
+                # built is never left looking ready: those pages wait for a
+                # full build like any other (`skipped`), and the next build
+                # tries them again, having no record of them.
+                deferred = list(deferred or []) + site_changes.skipped_entries(builder.skipped)
             waiting_notes = site_changes.finish_build(
-                archive_root, out_dir, mode=mode,
-                deferred=None if plan is None else plan.deferred)
+                archive_root, out_dir, mode=mode, deferred=deferred)
             writer.write({'t': 'end', 'outputs': site_changes.scan_outputs(out_dir)})
         if plan is not None and not resume:
             records = sum(1 for key in builder.unit_log if key[:2] in ('s:', 'p:', 'l:', 'e:'))

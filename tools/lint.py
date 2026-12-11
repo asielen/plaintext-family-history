@@ -10070,8 +10070,8 @@ def pending_site_rebuilds(archive_root: Path) -> tuple[list[Finding], list[str]]
                 'the site.')))
         elif any(reason == PENDING_REBUILD_PRIVACY for _e, reason in entries):
             findings.append(Finding('W', 'W204', path, (
-                f'A privacy change is waiting: run `fha site --full` before sharing the site in '
-                f'{out}. Quick builds left {what} for a full build, and some pages there may '
+                'A change to what the shared site may show is waiting: run `fha site --full` '
+                f'before sharing the site in {out}. Quick builds left {what} for a full build, and some pages there may '
                 'still show what the change keeps private.')))
         elif everything or n >= PENDING_REBUILD_URGENT_AT:
             findings.append(Finding('W', 'W204', path, (

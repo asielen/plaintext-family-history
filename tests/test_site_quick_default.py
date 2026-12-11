@@ -294,6 +294,39 @@ class NotReadyTests(_Case):
         self.assertIsNone(result['rebuilt'], 'a stopped quick build leaves no record')
         self.assertFalse(self.marker.exists())
 
+    def test_a_page_a_quick_build_could_not_build_keeps_the_folder_not_ready(self):
+        # Fails closed: never a shared folder with a page missing that looks
+        # ready. The last good page stays rather than a hole, and the next
+        # `fha site` tries it again.
+        self.build()
+        page = self.out / 'persons' / 'p-de957bcda1.html'
+        self.assertTrue(page.is_file())
+        self.edit_thomas()
+        real = site._SiteBuilder.build_person_page
+
+        def fails(builder, pid):
+            if pid == 'p-de957bcda1':
+                raise RuntimeError('cannot read his record')
+            return real(builder, pid)
+        with unittest.mock.patch.object(site._SiteBuilder, 'build_person_page', fails):
+            _code, said, result = self.cli()
+        self.assertIsNotNone(result['rebuilt'], said)
+        self.assertEqual([s['key'] for s in result['skipped']], ['p:p-de957bcda1'])
+        self.assertTrue(page.is_file(), 'the last good page is kept, not deleted')
+        self.assertIn(('p-de957bcda1', site_changes.SKIPPED), self.pending())
+        self.assertTrue(self.marker.is_file())
+        self.assertIn('run `fha site --full` before sharing', said)
+        self.assertIn('tries them again', said)
+        # The next plain `fha site` builds the page; the folder waits for the
+        # full build all the same.
+        _code, said, result = self.cli()
+        self.assertIn('p:p-de957bcda1', result['rebuilt'])
+        self.assertIn('Railroad clerk', page.read_text(encoding='utf-8'))
+        self.assertTrue(self.marker.is_file())
+        self.cli('--full')
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.pending(), [])
+
     def test_a_quick_build_with_nothing_waiting_leaves_no_marker(self):
         self.build()
         self.edit_thomas()
