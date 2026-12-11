@@ -1838,7 +1838,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "52c23b3bf1abec98b4d67faa5a665f781375ee2aeca187e86b25c57be62573ea",
+      "sha256": "f43c5d521e5e2ac120a1b8edb2e65f47b9a92368ab14d38daf5c9c5fc23116a9",
       "spec_version": "2.76",
       "src": "tools/site.py"
     },
@@ -1880,7 +1880,7 @@
     {
       "path": ".fha/tools/site_slots.py",
       "category": "operating",
-      "sha256": "5e48fa806a57dad52182b08814f2527627b3b1a5f27ff1104154c9270fd89956",
+      "sha256": "88be3f1bb6eab7e1b3bfbb19d45b2c62c9458408812a53926d67539bf0139a72",
       "spec_version": "2.76",
       "src": "tools/site_slots.py"
     },

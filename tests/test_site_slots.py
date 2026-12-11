@@ -110,6 +110,11 @@ class SlotTableTests(unittest.TestCase):
         self.assertEqual(both.fill(got, SHARED), 'about 1840')
         with self.assertRaises(site_slots.MissingSlotText):
             both.fill(got, LINKED)
+        # Words worked out from it cannot be filled in either, empty or not.
+        self.assertEqual(both.derive('blank', lambda t: Markup(''), got), '')
+        self.assertEqual(both.take_misses(), 1)
+        with self.assertRaises(site_slots.MissingSlotText):
+            both.fill(both.derive('same', lambda t: t, got), LINKED)
 
     def test_a_block_may_be_empty_on_one_site(self):
         table = site_slots.SlotTable(SHARED, (LINKED,))

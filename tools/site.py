@@ -9522,6 +9522,9 @@ class _SiteBuilder:
     warnings (exit 1), not failure.
     """
 
+    # Set by `run` (`_slot`); a builder never run gives its own words.
+    slots = None
+
     def __init__(
         self,
         conn: sqlite3.Connection,
@@ -22547,11 +22550,18 @@ class _SiteBuilder:
             return self._markup(f'From a <a href="{href}">group photo</a>.')
         return self._markup('From a group photo.')
 
+    def _portrait_file(self, pid: str, linked: bool) -> Path | None:
+        """`_profile_photo_file` for the site `linked` names, asked the
+        plain way for this build's own site."""
+        if linked == self._own_site_is_linked():
+            return self._profile_photo_file(pid)
+        return self._profile_photo_file(pid, linked)
+
     def _profile_photo_href(self, pid: str, page_dir: Path) -> str | None:
         """The link to a person's portrait (`_profile_photo_file`) from
         `page_dir`, each site's own, or None."""
         def href(linked: bool) -> str | None:
-            f = self._profile_photo_file(pid, linked)
+            f = self._portrait_file(pid, linked)
             return self._asset_href(f, page_dir) if f else None
         return self._slot(shared=lambda: href(False), linked=lambda: href(True))
 
@@ -22610,7 +22620,7 @@ class _SiteBuilder:
         recorded, as their page does. ('', True) when the tools' drawings
         are missing."""
         def pick(linked: bool) -> tuple[Path, bool] | None:
-            big = self._profile_photo_file(pid, linked)
+            big = self._portrait_file(pid, linked)
             if big is None:
                 return None
             # The family site's portrait was made from an original, which
@@ -30968,6 +30978,13 @@ class _SiteBuilder:
         # The preview's small pictures are the saved copies (`_preview_copy`).
         if self.preview_cache is None and not self.workbench and _PIL_AVAILABLE:
             self.preview_cache = _DerivativeCache(self.archive_root, self.fha_config)
+
+    def _own_site_is_linked(self) -> bool:
+        """Is this build's own site the preview? Read without counting a
+        choice (`_keep_both_sites`)."""
+        if self.slots is not None:
+            return self.slots.own == site_slots.LINKED
+        return bool(self.linked)
 
     def _slot(self, *, shared, linked):
         """Where the two sites put different words in one place on a page:

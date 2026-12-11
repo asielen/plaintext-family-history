@@ -169,7 +169,7 @@ class SlotTable:
             try:
                 value = texts[site]()
             except MissingSlotText:      # words worked out from a miss
-                return self._miss(own_value) if str(own_value) else own_raw
+                return self._miss(own_value) if str(own_value) else self._miss(own_raw)
             got[site] = '' if value is None else value
         words = {site: str(v) for site, v in got.items()}
         if not words[self.own]:
@@ -308,7 +308,7 @@ class SlotTable:
         site, so that page is never filled in for one; empty words cannot
         (a page tests them), and only the count tells."""
         self.misses += 1
-        if not str(own_value):
+        if own_value is None or not str(own_value):
             return own_value
         stop = self._new({self.own: ''})
         if _is_markup(own_value):
