@@ -278,6 +278,18 @@ def _empty_value(value: str) -> bool:
     return value in ('', '~', 'null', 'Null', 'NULL', '{}')
 
 
+def _keep_comments(lines: list[str], k: int, end: int, name: str) -> None:
+    """Refuse to replace or remove a setting that spans lines when a comment
+    sits inside it: the comment would be lost, and the YAML check cannot see
+    a comment go."""
+    for j in range(k + 1, end):
+        if lines[j].strip().startswith('#'):
+            raise SettingError(
+                f'{name} has a comment of yours inside it (line {j + 1} of fha.yaml: '
+                f'"{lines[j].strip()}"), and changing it here would lose that comment. '
+                'Make this change by hand in fha.yaml, or move the comment out first.')
+
+
 def edit_lines(text: str, parts: tuple[str, ...], new_value, remove: bool = False) -> str:
     """`text` (the whole of fha.yaml) with `site:` `parts` set to `new_value`, or
     taken out when `remove`. Only the lines named change."""
@@ -321,6 +333,7 @@ def edit_lines(text: str, parts: tuple[str, ...], new_value, remove: bool = Fals
                 put(end, ci, top, new_value)
         else:
             old_end = _end_of(lines, k, end)
+            _keep_comments(lines, k, old_end, top)
             if remove:
                 del lines[k:old_end]
             else:
@@ -357,6 +370,7 @@ def edit_lines(text: str, parts: tuple[str, ...], new_value, remove: bool = Fals
                 put(hero_end, hi, part, new_value)
         else:
             old_end = _end_of(lines, pk, hero_end)
+            _keep_comments(lines, pk, old_end, f'{top}.{part}')
             if remove:
                 del lines[pk:old_end]
             else:
@@ -444,6 +458,16 @@ def _no_duplicates(loader, node, deep=False):
 _NoDuplicateKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_duplicates)
 
 
+def _hero_parts(old) -> list[tuple[str, object]]:
+    """What a whole banner held, as parts that `fha site set hero.PART` can put back."""
+    if isinstance(old, str):
+        return [('image', old)]
+    if isinstance(old, dict):
+        return [(k, old[k]) for k in ('image', 'title', 'tagline', 'focus', 'portrait_size')
+                if old.get(k) is not None]
+    return []
+
+
 def _quoted_command(verb: str, name: str, value=None) -> str:
     cmd = f'fha site {verb} {name}'
     if value is not None:
@@ -488,7 +512,7 @@ def change(archive_root: Path, name: str, raw_value: str | None, *, remove: bool
             return [f'{shown} was not set in fha.yaml, so nothing changed.']
         new_text = edit_lines(text, parts, None, remove=True)
     else:
-        if old is not None and old == value:
+        if old is not None and old == value and type(old) is type(value):
             return [f'{shown} is already {show(value)} in fha.yaml, so nothing changed.']
         new_text = edit_lines(text, parts, value)
     expected = _expected(data, parts, value, remove)
@@ -505,7 +529,11 @@ def change(archive_root: Path, name: str, raw_value: str | None, *, remove: bool
         out.append(f'{"Would remove" if dry_run else "Removed"} {shown} from fha.yaml. '
                    f'It was: {show(old)}')
         out.append(f'Without it the site uses: {setting.default}.')
-        out.append(f'To put it back: {_quoted_command("set", shown, old)}')
+        if setting.kind == 'group':
+            for sub, sub_value in _hero_parts(old):
+                out.append(f'To put it back: {_quoted_command("set", f"{shown}.{sub}", sub_value)}')
+        else:
+            out.append(f'To put it back: {_quoted_command("set", shown, old)}')
     elif old is None:
         out.append(f'{"Would set" if dry_run else "Set"} {shown} to {show(value)} in fha.yaml. '
                    f'It was not set before (the site used: {setting.default}).')

@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 import lint  # noqa: E402
 import site_settings as ss  # noqa: E402
-from _lib import SITE_SETTINGS, load_fha_yaml  # noqa: E402
+from _lib import SITE_SETTINGS, load_fha_yaml, shell_quote  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location('fha_site_settings_tests', ROOT / 'tools' / 'site.py')
 site = importlib.util.module_from_spec(_spec)
@@ -108,7 +108,8 @@ class SettingTests(_Base):
         self.assertEqual(code, 0)
         self.assertIn('  archive_name: The Bradford Family   # shown on every page\n', self.text())
         self.assertIn('from The Hartley Family Archive to The Bradford Family', out)
-        self.assertIn('To undo: fha site set archive_name "The Hartley Family Archive"', out)
+        self.assertIn('To undo: fha site set archive_name '
+                      + shell_quote('The Hartley Family Archive'), out)
 
     def test_a_dotted_key_writes_inside_the_banner(self) -> None:
         run(self.root, 'set', 'hero.focus', 'center 30%')
@@ -242,6 +243,55 @@ class RefusalTests(_Base):
         self.assertIn('fha site set hero.focus', self.refused('set', 'calendar'))
         self.assertIn('fha site unset hero.focus', self.refused('unset'))
         self.assertIn('fha site unset hero.focus', self.refused('unset', 'a', 'b'))
+
+
+class ReviewFixTests(_Base):
+    def test_a_comment_inside_a_list_is_never_dropped_in_silence(self) -> None:
+        original = 'site:\n  albums:\n    # the family ones\n    - Old Fairview\n'
+        self.write(original)
+        for words in (('set', 'albums', 'Reunions'), ('unset', 'albums')):
+            code, _out, err = run(self.root, *words)
+            self.assertEqual(code, 2)
+            self.assertIn('line 3', err)
+            self.assertEqual(self.text(), original)
+
+    def test_a_comment_beside_a_one_line_value_still_stays(self) -> None:
+        self.write('site:\n  albums: [A]   # mine\n')
+        run(self.root, 'set', 'albums', 'B, C')
+        self.assertEqual(self.text(), 'site:\n  albums: [B, C]   # mine\n')
+
+    def test_unsetting_the_whole_banner_prints_a_runnable_undo_for_each_part(self) -> None:
+        code, out, _err = run(self.root, 'unset', 'hero')
+        self.assertEqual(code, 0)
+        self.assertNotIn('hero', self.site_cfg())
+        undo = [ln.split('To put it back: fha site ', 1)[1] for ln in out.splitlines()
+                if ln.startswith('To put it back: ')]
+        self.assertEqual(len(undo), 2, out)
+        import shlex
+        import unittest.mock
+        with unittest.mock.patch.object(ss, 'find_source_record_path', return_value=self.root):
+            self._replay(undo, shlex)
+        self.assertEqual(self.site_cfg()['hero'], {'image': 's-ea61339378',
+                                                    'title': 'The Hartley and Bradford families'})
+
+    def _replay(self, undo, shlex) -> None:
+        for ln in undo:
+            words = shlex.split(ln, posix=sys.platform != 'win32')
+            if sys.platform == 'win32':
+                words = [w.strip('"') for w in words]
+            self.assertEqual(words[0], 'set')
+            self.assertEqual(run(self.root, *words)[0], 0, ln)
+
+    def test_the_undo_of_a_bare_banner_is_the_image_part(self) -> None:
+        self.write('site:\n  hero: s-ea61339378\n')
+        _code, out, _err = run(self.root, 'unset', 'hero')
+        self.assertIn('fha site set hero.image s-ea61339378', out)
+
+    def test_one_is_not_the_same_setting_as_true(self) -> None:
+        self.write('site:\n  calendar: 1\n')
+        code, _out, _err = run(self.root, 'set', 'calendar', 'true')
+        self.assertEqual(code, 0)
+        self.assertEqual(self.text(), 'site:\n  calendar: true\n')
 
 
 class HiddenKeyTests(_Base):
