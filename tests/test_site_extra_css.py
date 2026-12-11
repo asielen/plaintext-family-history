@@ -182,6 +182,31 @@ class TestExtraCssQuickBuild(_CssCase):
         self.assertEqual((self.out / 'assets' / 'custom.css').read_text(encoding='utf-8'),
                          ':root { --accent: #654321 }\n')
 
+    def test_an_unreadable_css_folder_keeps_the_sheets_and_links_and_says_so(self) -> None:
+        self.add_css('extra.css', 'p { color: green }\n')
+        self.changed_build()
+        folder = str(_COPY / 'css')
+        real = os.scandir
+
+        def locked(path='.'):
+            if str(path) == folder:
+                raise PermissionError(13, 'Permission denied', folder)
+            return real(path)
+        before = self.pages()
+        with unittest.mock.patch.object(site_css.os, 'scandir', locked):
+            result = _quiet(site.run_site, self.root, self.out, changed=True)
+        self.assertNotEqual(result['status'], 'ok')
+        self.assertTrue(any(folder in m and 'could not be read' in m
+                            for m in result['messages']), result['messages'])
+        self.assertTrue((self.out / 'assets' / 'css' / 'extra.css').is_file())
+        self.assertEqual(self.pages(), before)
+        self.assertTrue(all(b'assets/css/extra.css">' in v for v in self.pages().values()
+                            if b'<!-- fha:css' in v))
+        # Readable again: the next build is an ordinary quick build.
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assert_matches_full()
+
     def test_a_waiting_build_is_not_put_in_place_after_a_sheet_comes_or_goes(self) -> None:
         import site_journal
         head = {'mode': 'standalone', 'tools': 't', 'config': None, 'css': []}

@@ -1392,6 +1392,15 @@ def _counts(state: ServeState) -> tuple[int, int]:
     return _cached_review_count(state), _cached_inbox_count(state)
 
 
+def _extra_css_or_none() -> list[str]:
+    """The extra style sheets for serve's own pages; none while the folder
+    cannot be read (the pages still show, the site build says why)."""
+    try:
+        return site_css.css_names()
+    except site_css.CssFolderError:
+        return []
+
+
 def _workbench_context(state: ServeState, *, review_count: int | None = None,
                        inbox_count: int | None = None) -> dict:
     """The bar/CSRF/counts baked into every rendered page.
@@ -1415,7 +1424,7 @@ def _workbench_context(state: ServeState, *, review_count: int | None = None,
         'site_title': state.site_title,
         'footer_note': '',
         'root_prefix': '.',
-        'extra_css': site_css.css_names(),
+        'extra_css': _extra_css_or_none(),
     }
 
 

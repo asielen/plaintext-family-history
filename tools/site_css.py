@@ -35,6 +35,16 @@ CUSTOM_STUB = '/* Local overrides - linked after styles.css. See docs/DESIGN.md.
 _MARK = re.compile(r'<!-- fha:css root="([\w./-]*)" -->(.*?)<!-- /fha:css -->', re.DOTALL)
 
 
+class CssFolderError(OSError):
+    """The folder of extra style sheets is there but cannot be read."""
+
+    def plain(self) -> str:
+        """The words for the owner."""
+        return (f'the folder of extra style sheets ({self.filename}) could not be read '
+                f'({self.strerror}). Close any program that has it open, or fix its '
+                'permissions, then run `fha site` again. The site was left as it was.')
+
+
 def sort_key(name: str) -> tuple[str, str]:
     """The one order the sheets are linked in: by name ignoring capitals, then
     as written. Everything that lists or compares sheet names uses it."""
@@ -49,8 +59,12 @@ def css_names(design: Path | None = None) -> list[str]:
     folder = (design or DESIGN_DIR) / CSS_FOLDER
     try:
         entries = list(os.scandir(folder))
-    except OSError:
-        return []
+    except (FileNotFoundError, NotADirectoryError):
+        return []       # no `css` folder: no extra sheets
+    except OSError as exc:
+        # A folder that is there but cannot be read is not "no sheets": the
+        # site's own copies must stay as they are.
+        raise CssFolderError(exc.errno, exc.strerror or str(exc), str(folder)) from exc
     names = [e.name for e in entries
              if e.name.lower().endswith('.css') and e.is_file(follow_symlinks=False)]
     return sorted(names, key=sort_key)

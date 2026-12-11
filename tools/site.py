@@ -27464,6 +27464,8 @@ class _SiteBuilder:
         the site without a full build."""
         try:
             site_css.copy_css(self.assets_dir)
+        except site_css.CssFolderError as e:
+            self.messages.append(f'WARNING: {e.plain()} The site keeps its old style sheets.')
         except OSError as e:
             named = f' {Path(e.filename).name}' if getattr(e, 'filename', None) else 's'
             self.messages.append(f'WARNING: could not copy the style sheet{named} into the site '
@@ -32822,6 +32824,13 @@ def _site_payload(
                 # so it lives beside 'messages', not in it).
                 'reset_preview': builder.reset_preview(),
             }
+        try:
+            site_css.css_names()
+        except site_css.CssFolderError as exc:
+            # Before anything is written: the site stays exactly as it was,
+            # sheets and links included.
+            return {'status': 'reset-failed', 'out_dir': out_dir, 'pages': 0,
+                    'messages': [f'ERROR: {exc.plain()}']}
         tools = site_changes.site_tools_fingerprint()
         config_sig = site_journal.file_sig(archive_root / 'fha.yaml')
         decisions = builder.site_decisions('before')
@@ -33243,12 +33252,16 @@ def _finish_swap(archive_root: Path, out_dir: Path, staging: Path, journal, writ
     except OSError as exc:
         # Never put a site in place with the old colours and call it done:
         # the finished build stays waiting for the next try.
-        where = Path(exc.filename).name if exc.filename else 'a style sheet'
-        messages.append(
-            f'WARNING: the new site is built, but the style sheet {where} could not be copied '
-            f'into it ({exc.strerror or exc}), so it was not put in place. Close any program '
-            'that has that file open, then run `fha site` again: it will only put the '
-            'finished build in place.')
+        if isinstance(exc, site_css.CssFolderError):
+            messages.append(f'WARNING: the new site is built, but {exc.plain()} It was not '
+                            'put in place; the finished build is still waiting.')
+        else:
+            where = Path(exc.filename).name if exc.filename else 'a style sheet'
+            messages.append(
+                f'WARNING: the new site is built, but the style sheet {where} could not be '
+                f'copied into it ({exc.strerror or exc}), so it was not put in place. Close '
+                'any program that has that file open, then run `fha site` again: it will '
+                'only put the finished build in place.')
         return {'status': 'ok', 'messages': messages, 'out_dir': out_dir,
                 'pages': built.get('pages') or 0, 'notes': notes, 'rebuilt': None,
                 'deferred': None, 'skipped': list(built.get('skipped') or []),
@@ -33305,7 +33318,12 @@ def _swap_payload(archive_root: Path, out_dir: Path, staging: Path | None,
         return {'status': 'no-swap', 'out_dir': out_dir, 'pages': 0, 'messages': [
             'The tools have been updated since the waiting build was made, so it is not '
             'put in place as it is. Run `fha site` to build the site with the new tools.']}
-    if (head.get('css') or []) != site_css.css_names():
+    try:
+        sheets = site_css.css_names()
+    except site_css.CssFolderError as exc:
+        return {'status': 'no-swap', 'out_dir': out_dir, 'pages': 0,
+                'messages': [f'The waiting build was not put in place: {exc.plain()}']}
+    if (head.get('css') or []) != sheets:
         return {'status': 'no-swap', 'out_dir': out_dir, 'pages': 0, 'messages': [
             'A style sheet was added or taken away since the waiting build was made, so it is '
             'not put in place as it is. Run `fha site` to build the site again.']}
