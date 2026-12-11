@@ -311,17 +311,13 @@ class Reporter(unittest.TestCase):
         self.now += 0.7
         self.assertEqual(rep.snapshot()['now'], 'Bob Hartley')
 
-    def test_helpers_stopped_and_second_pass_ask_for_attention(self):
+    def test_helpers_stopped_asks_for_attention(self):
         rep = self.reporter()
         rep.stage_started('persons')
         rep.attention('helpers')
         att = rep.snapshot()['attention']
         self.assertEqual(att['kind'], 'helpers')
         self.assertIn('helpers stopped', att['text'])
-        rep.restart_pass('second-pass')
-        data = rep.snapshot()
-        self.assertEqual(data['attention']['kind'], 'second-pass')
-        self.assertIn('second pass', data['kind'])
 
     def test_low_disk_asks_for_attention(self):
         rep = self.reporter()
@@ -661,7 +657,7 @@ class CommandLine(unittest.TestCase):
         self.assertTrue(std.startswith('Site built: '), std)
         lines = [ln for ln in err.splitlines() if ln.split(' (')[0].split(':')[0] in ss.GROUPS]
         self.assertEqual([ln.split(' (')[0].split(':')[0] for ln in lines][:3],
-                         ['Getting ready', 'Source pages', 'Person pages'])
+                         ['Getting ready', 'Pictures', 'Source pages'])
         self.assertEqual(ss.read_status(root)['state'], 'finished')
         self.assertTrue((root / ss.LOG_FILE).exists())
 

@@ -2372,6 +2372,7 @@ Build a browsable family website you can open in any browser.
   fha site --standalone   The same shareable snapshot, named explicitly
   fha site --linked       An unredacted local preview (for yourself, not to share)
   fha site --changed      Rebuild only what your edits since the last build reach
+  fha site pictures       Only make the web copy of every picture (a full build does this first)
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
   fha site --background   Build with this window free; low priority, nothing to keep open
@@ -2383,6 +2384,7 @@ Living people and restricted material are redacted by default.
 
 | Argument | What it does |
 |---|---|
+| `[{pictures}]` | `pictures`: only save the web copy of every picture, write no pages. |
 | `--out` `PATH` | Output directory (default: generated/site/, or generated/site-linked/ with --linked). |
 | `--standalone` | Self-contained, redacted snapshot safe to share (default). |
 | `--linked` | Local developer preview: real paths, no copies, no redaction. |
