@@ -99,6 +99,20 @@ class Refusals(unittest.TestCase):
     def test_stop(self):
         self.assertIn('--stop', self.check(stop=True))
 
+    def test_swap(self):
+        # Putting a waiting build in place builds nothing; in the background
+        # it would have run a whole build instead.
+        self.assertIn('--swap', self.check(swap=True))
+
+    def test_fresh_is_passed_on_to_the_background_build(self):
+        # Dropped, `--background --fresh` would carry on a stopped build.
+        flags = bg.child_flags(Path('arch'), args_for('arch', fresh=True, linked=True,
+                                                      changed=True))
+        self.assertIn('--fresh', flags)
+        self.assertIn('--linked', flags)
+        self.assertIn('--changed', flags)
+        self.assertNotIn('--fresh', bg.child_flags(Path('arch'), args_for('arch')))
+
     def test_making_the_pictures_is_never_sent_to_the_background_or_stopped(self):
         for flag in ('background', 'stop'):
             with self.subTest(flag), tempfile.TemporaryDirectory() as tmp, \
@@ -307,6 +321,7 @@ class RealChild(ScratchArchive):
             code, std, err = run(args_for(self.root, stop=True))
         self.assertEqual(code, 0, std + err)
         self.assertIn('stopped', (std + err).lower())
+        self.assertIn('to carry on from where it stopped', ' '.join((std + err).split()))
         status = ss.read_status(self.root)
         self.assertEqual(status['state'], 'stopped')
         self.assertIn('fha site', status['attention']['text'])
@@ -327,7 +342,7 @@ class RealChild(ScratchArchive):
         self.assertIn('stopped', std.lower())
         flat = ' '.join(std.split())
         self.assertIn('Run `fha site', flat)
-        self.assertIn('to build again', flat)
+        self.assertIn('to carry on from where it stopped', flat)
 
     def test_a_new_build_can_start_after_a_stop(self):
         with self.slow():

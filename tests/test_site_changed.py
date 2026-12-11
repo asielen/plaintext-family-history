@@ -536,10 +536,11 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_matches_full()
 
     def test_interrupted_build_leaves_no_record(self) -> None:
-        """A build that stops half way must leave the next `--changed` build
-        nothing to trust: the record is removed before the folder changes."""
+        """A quick build that stops half way (it writes in place) must leave
+        the next `--changed` build nothing to trust: its journal never gets
+        the line that says the folder is complete."""
         import site_changes
-        self.assertTrue(site_changes.manifest_path(self.root, self.out).exists())
+        self.assertIsNotNone(site_changes.load_manifest(self.root, self.out))
         original = site._SiteBuilder.build_index_page
 
         def boom(builder):
@@ -550,7 +551,7 @@ class TestChangedBuildBattery(_ArchiveCase):
                 _quiet(site.run_site, self.root, self.out, changed=True)
         finally:
             site._SiteBuilder.build_index_page = original
-        self.assertFalse(site_changes.manifest_path(self.root, self.out).exists())
+        self.assertIsNone(site_changes.load_manifest(self.root, self.out))
         result = self.changed_build()
         self.assert_full(result)
         self.assert_matches_full()

@@ -76,6 +76,8 @@ def child_flags(root: Path, args) -> list[str]:
     flags.append('--linked' if getattr(args, 'linked', False) else '--standalone')
     if getattr(args, 'changed', False):
         flags.append('--changed')
+    if getattr(args, 'fresh', False):
+        flags.append('--fresh')
     return flags
 
 
@@ -192,7 +194,8 @@ def cmd_stop(args, out=None) -> int:
     if ss.effective_status(status).get('state') != 'running':
         ss.clear_stop_request(root)
         print('That build had already stopped (its window or computer was closed). '
-              'Run `fha site` to build again.', file=out)
+              + ss.next_step(status.get('command') or 'fha site', status.get('kind') or ''),
+              file=out)
         return EXIT_CLEAN
     pid = status.get('pid')
     request = Path(root) / STOP_FILE
@@ -212,7 +215,8 @@ def cmd_stop(args, out=None) -> int:
         print('The build had already finished.', file=out)
     elif final == 'stopped':
         print('The site build stopped. The pages already built are kept. '
-              f'Run `{status.get("command") or "fha site"}` to build the site again.', file=out)
+              + ss.next_step(status.get('command') or 'fha site', status.get('kind') or ''),
+              file=out)
     else:
         print(f'The build ended before it could stop. Check with `{STATUS}`.', file=out)
     return EXIT_CLEAN

@@ -328,8 +328,9 @@ class PersonRowTests(_Built):
         real = site._SiteBuilder.build_sources_index
 
         def spy(builder):
-            # Asked while the build is open: a row may read the index.
-            seen['rows'] = [builder._person_row(p, self.out)
+            # Asked while the build is open: a row may read the index. The
+            # builder writes in its staging folder, so links are made from there.
+            seen['rows'] = [builder._person_row(p, builder.out_dir)
                             for p in (EDITH, idx.GRANDSON, 'p-zzzzzzzzzz')]
             return real(builder)
         with unittest.mock.patch.object(site._SiteBuilder, 'build_sources_index', spy):
