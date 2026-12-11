@@ -11,6 +11,7 @@ person.py - fha person: deterministic person-field write-backs (TOOLING §3c).
   fha person set-sex <P-id> M|F|intersex|unknown [--dry-run] [--root PATH]
   fha person set-external-id <P-id> SITE ID [--replace] [--dry-run] [--root PATH]
   fha person tag <p-id> (--add TAG... | --remove TAG... | --list) [--dry-run] [--root PATH]
+  fha person aka <p-id> (--add NAME [--private] | --remove NAME | --list) [--field FIELD] [--dry-run] [--root PATH]
   fha person restrict <p-id> [--off] [--dry-run] [--root PATH]
   fha person relate <p-id> (--parent|--child|--sibling|--spouse) <p-id2>
                      [--subtype WORD] [--reciprocal] [--dry-run]
@@ -192,6 +193,7 @@ CODE MAP
   run_set_sex                 - same shape for sex:, ends with the brackets nudge
   run_set_external_id         - one key in external_ids: (WikiTree id etc.); refuses an id another person holds
   run_person_tags             - add/remove/list `tags:`; reuses the archive's spelling, flags a close one
+  run_person_aka              - other names (`also_known_as:` and the rest), `aliases:` kept in step
   run_person_restrict         - `restricted: true` / `--off`; says plainly it is a privacy change
   -- shared prelude for every verb below set-living --
   _refuse_result / _not_found_result - the two non-happy Result shapes every
@@ -268,6 +270,10 @@ import yaml
 from _lib import (
     FieldEdit,
     PERSON_FRONTMATTER_KEY_ORDER,
+    drop_person_aliases,
+    person_alias_mirror,
+    same_name_key,
+    yaml_alias_entry,
     archive_tag_spellings,
     edit_frontmatter_field,
     fha_launcher,
@@ -1080,6 +1086,359 @@ def run_person_tags(
         result.add('info', 'The site picks the tags up the next time it is built (`fha site`).')
         result.add('info', 'Run `fha index` so searches and lists follow.',
                    next_step='fha index')
+    return result
+
+
+# ── aka (other names, with the aliases: mirror) ──────────────────────────────
+
+AKA_FIELDS = ('also_known_as', 'name_variants', 'married_name', 'name_at_birth')
+_AKA_SINGLE = ('married_name', 'name_at_birth')   # SPEC §9 writes these as one name
+_AKA_WORDS = {
+    'also_known_as': 'a nickname or other spelling',
+    'name_variants': 'a display variant of the name',
+    'married_name': 'a married or later name',
+    'name_at_birth': 'the name at birth',
+}
+
+
+def _aka_entries(raw: object) -> tuple[list[tuple[str, object]], str | None]:
+    """The names one other-name field holds, as [(name, restricted marker)]
+    (marker None for a plain name), or a problem in words when an entry is not
+    a name this verb can rewrite around."""
+    items = raw if isinstance(raw, list) else ([] if raw is None else [raw])
+    out: list[tuple[str, object]] = []
+    for item in items:
+        if item is None or (isinstance(item, str) and not item.strip()):
+            continue
+        if isinstance(item, dict):
+            extra = set(item) - {'value', 'restricted'}
+            value = item.get('value')
+            if extra or not isinstance(value, str) or not value.strip():
+                return [], f'an entry reading {item!r}, which is not a name'
+            marker = item.get('restricted')
+            out.append((value.strip(), None if marker in (None, False, '', 'false') else marker))
+        elif isinstance(item, str):
+            out.append((item.strip(), None))
+        else:
+            return [], f'an entry reading {item!r}, which is not a name'
+    return out, None
+
+
+def _aka_words(entries: list[tuple[str, object]]) -> str:
+    if not entries:
+        return '(none)'
+    return ', '.join(f'{v} (private)' if m is not None else v for v, m in entries)
+
+
+def _aka_render(value: str, marker: object, *, flow: bool) -> str:
+    """One name as it is written in the record: bare text, or the
+    `{value:, restricted: true}` form for a private one."""
+    text = yaml_alias_entry(value) if flow else yaml_inline(value)
+    if marker is None:
+        return text
+    return f'{{value: {text}, restricted: {yaml_inline(marker)}}}'
+
+
+def _aka_pair(item: object) -> tuple[str, bool]:
+    """A parsed entry as (name, private?), for the read-back."""
+    if isinstance(item, dict):
+        marker = item.get('restricted')
+        return (str(item.get('value', '')).strip(),
+                marker not in (None, False, '', 'false'))
+    return str(item).strip(), False
+
+
+def _aka_lines(text: str, field: str, final: list[tuple[str, object]],
+               raw: object) -> list[str] | None:
+    """The new lines of `field` for the names in `final`: None when none is
+    left (the key goes). One name in a single-name field stays one line; a
+    list written as `- item` lines keeps the owner's own lines and comments;
+    anything else is one bracketed line."""
+    if not final:
+        return None
+    if field in _AKA_SINGLE and not isinstance(raw, list):
+        return [f'{field}: {_aka_render(final[0][0], final[0][1], flow=False)}']
+    lines = text.split('\n')
+    bounds = frontmatter_fence_span(lines)
+    key_lines = (_key_line_indexes(lines, bounds[0] + 1, bounds[1], field)
+                 if bounds is not None else [])
+    if key_lines and lines[key_lines[0]].rstrip('\r').split(':', 1)[1].strip() == '':
+        head = lines[key_lines[0]].rstrip('\r')
+        last = frontmatter_value_end(lines, key_lines[0], bounds[1])
+        span = [ln.rstrip('\r') for ln in lines[key_lines[0] + 1:last]]
+        want = {same_name_key(v): (v, m) for v, m in final}
+        out = [head]
+        seen: set[str] = set()
+        after_last_item = 1
+        indent = '  '
+        for ln in span:
+            m = re.match(r'^(\s*)-\s+(.*?)\s*$', ln)
+            if m:
+                try:
+                    parsed, problem = _aka_entries([yaml.safe_load(m.group(2))])
+                except yaml.YAMLError:
+                    raise ValueError(ln.strip())
+                if problem or len(parsed) != 1:
+                    raise ValueError(ln.strip())
+                indent = m.group(1)
+                key = same_name_key(parsed[0][0])
+                if (key in want and key not in seen
+                        and (parsed[0][1] is None) == (want[key][1] is None)):
+                    out.append(ln)                           # his own line, kept as written
+                    seen.add(key)
+                    after_last_item = len(out)
+            elif not ln.strip() or ln.lstrip().startswith('#'):
+                out.append(ln)                                 # a comment or blank line stays
+            else:
+                raise ValueError(ln.strip())
+        fresh = [f'{indent}- {_aka_render(v, m, flow=True)}' for v, m in final
+                 if same_name_key(v) not in seen]
+        out[after_last_item:after_last_item] = fresh
+        return out
+    return [f'{field}: [' + ', '.join(_aka_render(v, m, flow=True) for v, m in final) + ']']
+
+
+def _aka_clash(archive_root: Path, pid: str, name: str) -> list[str]:
+    """Other people the index already knows by `name` (best effort: no index,
+    no answer). The alias-clash check lint makes, offered before the write."""
+    db = Path(archive_root) / '.cache' / 'index.sqlite'
+    if not db.is_file():
+        return []
+    key = same_name_key(name)
+    try:
+        conn = sqlite3.connect(f'file:{db.as_posix()}?mode=ro', uri=True)
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT a.canonical_id, p.name FROM aliases a "
+                "JOIN persons p ON p.id = a.canonical_id "
+                "WHERE lower(a.alias) = ? AND a.canonical_id != ? "
+                "AND COALESCE(p.status, 'active') != 'merged'",
+                (key, normalize_id(pid))).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+    return [f'{fmt_id_display(r[0])} ({r[1]})' if r[1] else fmt_id_display(r[0]) for r in rows]
+
+
+def run_person_aka(
+    archive_root: Path, person_id: str, *, add: list[str] | None = None,
+    remove: list[str] | None = None, field: str = 'also_known_as', private: bool = False,
+    list_only: bool = False, dry_run: bool = False,
+) -> Result:
+    """Add or remove one other name of a person, or list them all; return a
+    Result.
+
+    The names live in four fields (SPEC §9): `also_known_as` (nicknames and
+    other spellings, the default), `name_variants`, `married_name` and
+    `name_at_birth`. Every public one is mirrored into `aliases:` so a
+    `[[Peggy]]` link finds her; a private one is written as `{value:,
+    restricted: true}` and never copied into `aliases:` (SPEC §19). Both land in
+    one atomic write, read back before it replaces the file. A name taken off
+    is taken out of `aliases:` too, unless another field still carries it.
+    A private name is never made public by this verb: remove it and add it
+    again for that.
+
+    `data`: {'status': 'ok'|'already'|'dry-run'|'listed'|'not-found'|'merged'|
+    'refused', 'person_id', 'path', 'field', 'old', 'new'}."""
+    result = Result(data={'status': None, 'person_id': None, 'path': None,
+                          'field': field, 'old': None, 'new': None})
+    add = list(add or [])
+    remove = list(remove or [])
+    if field not in AKA_FIELDS:
+        return _refuse_result(result, 'refused',
+                              f'{field!r} is not one of the name fields: '
+                              + ', '.join(AKA_FIELDS) + '. Nothing was changed.')
+    if list_only and (add or remove or private):
+        return _refuse_result(result, 'refused',
+                              '--list only shows names; leave --add, --remove and --private '
+                              'off, or drop --list. Nothing was changed.')
+    if private and not add:
+        return _refuse_result(result, 'refused',
+                              '--private goes with --add: it marks the name you add as one '
+                              'to keep off the shared site.')
+    if not (list_only or add or remove):
+        return _refuse_result(result, 'refused',
+                              'say what to do: --add "Name", --remove "Name" or --list.')
+    located = _locate_person(archive_root, person_id, result)
+    if located is None:
+        return result
+    path, text, before_meta, pid = located
+    shown = fmt_id_display(pid)
+    name = str(before_meta.get('name') or '').strip()
+    label = f'{shown} ({name})' if name else shown
+    result.data.update(person_id=shown, path=str(path))
+
+    if list_only:
+        result.data['status'] = 'listed'
+        result.add('info', f'{label} is named: {name or "(no name)"}')
+        for fld in AKA_FIELDS:
+            entries, problem = _aka_entries(before_meta.get(fld))
+            if problem:
+                result.add('warning', f'{fld}: {problem}.')
+            elif entries:
+                result.add('info', f'  {fld}: {_aka_words(entries)}')
+        aliases = before_meta.get('aliases')
+        if isinstance(aliases, list):
+            result.add('info', '  aliases (links that find this person): '
+                       + ', '.join(str(a) for a in aliases))
+        return result
+
+    raw = before_meta.get(field)
+    entries, problem = _aka_entries(raw)
+    if problem:
+        return _refuse_result(
+            result, 'refused',
+            f'{label}: `{field}:` has {problem}, so this verb will not rewrite it. Open '
+            f'{path}, fix it by hand, then try again. Nothing was written.')
+    result.data['old'] = list(entries)
+    final = list(entries)
+    notes: list[tuple[str, str]] = []
+    gone_keys: set[str] = set()      # names that must leave aliases: with this edit
+    added: list[tuple[str, object]] = []
+    removed: list[tuple[str, object]] = []
+
+    for raw_name in remove:
+        want = same_name_key(raw_name)
+        hit = next((e for e in final if same_name_key(e[0]) == want), None)
+        if hit is None:
+            elsewhere = [f for f in AKA_FIELDS if f != field and any(
+                same_name_key(v) == want for v, _m in _aka_entries(before_meta.get(f))[0])]
+            more = (f' It is under `{elsewhere[0]}`: add `--field {elsewhere[0]}`.'
+                    if elsewhere else '')
+            notes.append(('warning', f'{label} has no "{raw_name}" under `{field}:`, so there '
+                                     f'is nothing to take off.{more}'))
+            continue
+        final.remove(hit)
+        removed.append(hit)
+        gone_keys.add(want)
+
+    for raw_name in add:
+        value = ' '.join(str(raw_name).split())
+        if not value or same_name_key(value) == 'unknown':
+            return _refuse_result(result, 'refused',
+                                  f'{raw_name!r} is not a name: give the name as it is written.')
+        key = same_name_key(value)
+        if key == same_name_key(name):
+            notes.append(('info', f'"{value}" is already the name of {label}, so it is not '
+                                  'added as another one.'))
+            continue
+        marker = True if private else None
+        have = next((e for e in final if same_name_key(e[0]) == key), None)
+        if have is not None:
+            if have[1] is not None and marker is None:
+                return _refuse_result(
+                    result, 'refused',
+                    f'{label} already has "{have[0]}" under `{field}:` as a private name, and '
+                    'this verb never makes a private name public. If that is what you mean, '
+                    f'run `--remove "{have[0]}"` first and then `--add "{value}"`. Nothing was '
+                    'written.')
+            if have[1] is not None or marker is None:
+                notes.append(('info', f'{label} already has "{have[0]}" under `{field}:`, so '
+                                      f'"{value}" is not added again.'))
+                continue
+            final[final.index(have)] = (have[0], marker)         # plain -> private
+            removed.append(have)
+            added.append((have[0], marker))
+            gone_keys.add(key)
+            continue
+        final.append((value, marker))
+        added.append((value, marker))
+        if marker is None:
+            clash = _aka_clash(archive_root, pid, value)
+            if clash:
+                notes.append(('warning', f'"{value}" is already a name for {", ".join(clash)}, '
+                                         f'so a plain [[{value}]] link will be ambiguous (lint '
+                                         f'reports it; pin it as [[{shown}|{value}]]).'))
+
+    if field in _AKA_SINGLE and len(final) > 1:
+        return _refuse_result(
+            result, 'refused',
+            f'`{field}:` holds one name ({_aka_words(entries)}), so "{final[-1][0]}" cannot '
+            'join it. Take the first off with `--remove` and add this one, or use '
+            '`--field also_known_as` for an extra name. Nothing was written.')
+    result.data['new'] = list(final)
+    for level, line in notes:
+        result.add(level, line)
+    if final == entries:
+        result.data['status'] = 'already'
+        result.add('info', f'{label} `{field}:` is already: {_aka_words(entries)} - '
+                           'nothing to change.')
+        return result
+
+    try:
+        new_lines = _aka_lines(text, field, final, raw)
+    except ValueError as bad:
+        return _refuse_result(
+            result, 'refused',
+            f'{label}: the line "{bad}" in `{field}:` is not a plain name, so this verb will '
+            f'not rewrite the list around it. Open {path}, change it by hand, then try again. '
+            'Nothing was written.')
+
+    def same(a: str, others: list[tuple[str, object]]) -> bool:
+        return any(same_name_key(a) == same_name_key(o[0]) for o in others)
+
+    upgrades = [v for v, _m in added if same(v, removed)]
+    if upgrades:
+        undo = ('the name is private now; to make it plain again, remove it and add it back: '
+                + _launcher_cmd('person', 'aka', shown, '--field', field, '--remove', upgrades[0])
+                + ' then '
+                + _launcher_cmd('person', 'aka', shown, '--field', field, '--add', upgrades[0]))
+    else:
+        undo_parts: list[str] = []
+        for v, _m in added:
+            undo_parts += ['--remove', v]
+        for v, m in removed:
+            undo_parts += ['--add', v] + (['--private'] if m is not None else [])
+        undo = _launcher_cmd('person', 'aka', shown, '--field', field, *undo_parts)
+
+    aliases_seen: list = []
+
+    def follow(new_text: str) -> str:
+        """`aliases:` follows the names: a name taken off goes out unless
+        another field still carries it, and every public name is in."""
+        fm_now = FRONT_RE.match(new_text)
+        try:
+            meta_now = safe_load_yaml(fm_now.group(1)) if fm_now else None
+        except yaml.YAMLError:
+            return new_text
+        if not isinstance(meta_now, dict):
+            return new_text
+        keep = {same_name_key(v) for v in person_alias_mirror(meta_now)}
+        out = drop_person_aliases(new_text, gone_keys - keep)
+        out, _added, _removed = sync_person_aliases(out)
+        fm_out = FRONT_RE.match(out)
+        try:
+            meta_out = safe_load_yaml(fm_out.group(1)) if fm_out else None
+        except yaml.YAMLError:
+            meta_out = None
+        new_al = meta_out.get('aliases') if isinstance(meta_out, dict) else None
+        aliases_seen[:] = [list(new_al)] if isinstance(new_al, list) else []
+        return out
+
+    if not final:
+        expected: object = None
+    elif field in _AKA_SINGLE and not isinstance(raw, list):
+        expected = ({'value': final[0][0], 'restricted': final[0][1]}
+                    if final[0][1] is not None else final[0][0])
+    else:
+        expected = [(v, m is not None) for v, m in final]
+    edit = FieldEdit(new_lines, _aka_words(entries), _aka_words(final), undo,
+                     expected=expected,
+                     expect_as=_aka_pair if isinstance(expected, list) else None)
+    edit_frontmatter_field(path, text, before_meta, field, edit,
+                           order=PERSON_FRONTMATTER_KEY_ORDER, label=label,
+                           noun=f'name ({_AKA_WORDS[field]})', dry_run=dry_run,
+                           result=result, after_text=follow, also_changed=('aliases',))
+    if result.data['status'] in ('ok', 'dry-run'):
+        if aliases_seen:
+            result.add('info', 'aliases: ' + ', '.join(str(a) for a in aliases_seen[0]))
+        if any(m is not None for _v, m in added):
+            result.add('info', 'A private name is written as {value:, restricted: true}, '
+                               'kept out of aliases:, and left off every shared page and export.')
+        if result.data['status'] == 'ok':
+            result.add('info', 'Run `fha index` so searches and `[[ ]]` links follow.',
+                       next_step='fha index')
     return result
 
 
@@ -4421,6 +4780,18 @@ def _cmd_tag(args: argparse.Namespace) -> int:
         dry_run=bool(getattr(args, 'dry_run', False))))
 
 
+def _cmd_aka(args: argparse.Namespace) -> int:
+    archive_root = resolve_root_arg(args, command='fha person aka')
+    if archive_root is None:
+        return EXIT_FAILURE
+    return _emit_write('fha person aka', args, archive_root, run_person_aka(
+        archive_root, person_id=args.person_id, add=getattr(args, 'add', None),
+        remove=getattr(args, 'remove', None), field=getattr(args, 'field', 'also_known_as'),
+        private=bool(getattr(args, 'private', False)),
+        list_only=bool(getattr(args, 'list_only', False)),
+        dry_run=bool(getattr(args, 'dry_run', False))))
+
+
 def _cmd_restrict(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person restrict')
     if archive_root is None:
@@ -4543,6 +4914,7 @@ Update a person's record directly, one field or section at a time.
   fha person set-living <p-id> true|false|unknown
   fha person set-external-id <p-id> SITE ID [--replace]
   fha person tag <p-id> --add TAG | --remove TAG | --list
+  fha person aka <p-id> --add NAME [--private] | --remove NAME | --list [--field FIELD]
   fha person restrict <p-id> [--off]
   fha person relate <p-id> --parent|--child|--sibling|--spouse <p-id2>
   fha person estimate <p-id> --birth DATE --death DATE
@@ -4555,7 +4927,8 @@ a direct-line stub to curated (tier flip, couple-folder filing, research
 file). rename corrects a name: filename, research companion, stale generated
 companions, and (when unambiguous) the couple folder's own text all follow.
 set-living marks a person as living, passed away, or unknown (drives
-export privacy). tag adds or removes the labels under a name, and
+export privacy). tag adds or removes the labels under a name, aka adds or
+removes a nickname or other name (and keeps aliases: in step), and
 restrict keeps a person out of what you share (a privacy change). relate jots an unsourced family-tie belief. estimate writes
 a provisional, unsourced birth/death date. edit and note add or replace
 prose in the curated profile's Biography, Stories, and Research Notes
@@ -4739,6 +5112,37 @@ def _add_tag_arguments(sub: argparse._SubParsersAction) -> None:
     tg.add_argument('--dry-run', action='store_true', dest='dry_run',
                     help='Preview the one-line change without writing.')
     tg.set_defaults(func=_cmd_tag)
+
+
+def _add_aka_arguments(sub: argparse._SubParsersAction) -> None:
+    """Register the aka verb on a group subparser (shared by both mains)."""
+    ak = sub.add_parser(
+        'aka',
+        help="Add or remove a nickname or other name of a person, or list them.",
+        description='Add or remove one of the other names of a person (a nickname, a married '
+                    'name, the name at birth, a spelling variant) and keep the aliases: '
+                    'line in step, so a [[Peggy]] link finds her. --private writes the '
+                    'name as private: it is left out of aliases: and off every shared '
+                    'page and export. This verb never makes a private name public. '
+                    '--list shows every name the person carries.',
+    )
+    ak.add_argument('person_id', metavar='p-id', help='The person to update (e.g. p-2b3c4d5e6f).')
+    ak.add_argument('--add', metavar='NAME', action='append',
+                    help='A name to add; repeat the flag for more.')
+    ak.add_argument('--remove', metavar='NAME', action='append',
+                    help='A name to take off; repeat the flag for more.')
+    ak.add_argument('--field', default='also_known_as', choices=list(AKA_FIELDS),
+                    help='Which kind of name: also_known_as (the default: a nickname or other '
+                         'spelling), name_variants, married_name or name_at_birth.')
+    ak.add_argument('--private', action='store_true',
+                    help='With --add: keep this name off the shared site and exports.')
+    ak.add_argument('--list', action='store_true', dest='list_only',
+                    help="Show every other name this person carries.")
+    ak.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
+                    help='Archive root (auto-detected if omitted).')
+    ak.add_argument('--dry-run', action='store_true', dest='dry_run',
+                    help='Preview the change without writing.')
+    ak.set_defaults(func=_cmd_aka)
 
 
 def _add_restrict_arguments(sub: argparse._SubParsersAction) -> None:
@@ -5111,6 +5515,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     _add_set_external_id_arguments(sub)
     _add_tag_arguments(sub)
     _add_restrict_arguments(sub)
+    _add_aka_arguments(sub)
     _add_relate_arguments(sub)
     _add_estimate_arguments(sub)
     _add_edit_arguments(sub)
@@ -5137,6 +5542,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     _add_set_external_id_arguments(sub)
     _add_tag_arguments(sub)
     _add_restrict_arguments(sub)
+    _add_aka_arguments(sub)
     _add_relate_arguments(sub)
     _add_estimate_arguments(sub)
     _add_edit_arguments(sub)

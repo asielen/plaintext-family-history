@@ -9477,6 +9477,7 @@ def frontmatter_value_end(lines: list[str], index: int, end: int) -> int:
 def edit_frontmatter_field(
     path: Path, text: str, before_meta: dict, key: str, edit: FieldEdit, *,
     order: Iterable[str], label: str, noun: str, dry_run: bool, result: Result,
+    after_text: Callable[[str], str] | None = None, also_changed: Iterable[str] = (),
 ) -> Result:
     """Write one top-level header key of a record, or preview it; mutate and
     return `result` (`data['status']`: 'ok', 'dry-run' or 'refused').
@@ -9493,7 +9494,13 @@ def edit_frontmatter_field(
     vanish or change (`frontmatter_edit_problem`). A header the editor cannot
     own with certainty (the key twice, the key inside another field's value,
     the key written some way other than its own line) is a plain refusal with
-    nothing written. The write is atomic: the old bytes stay if it dies."""
+    nothing written. The write is atomic: the old bytes stay if it dies.
+
+    `after_text`, when given, is run on the rewritten file before the
+    read-back and may change other header keys that must follow the edit (a
+    person's `aliases:` mirror follows their other names); `also_changed`
+    names those keys so the read-back lets them differ and still holds every
+    other field to its old value. Both land in the one atomic write."""
     def refuse(message: str) -> Result:
         return result_fail(result, 'refused', message)
 
@@ -9543,7 +9550,10 @@ def edit_frontmatter_field(
         at = max(anchors) if anchors else end
         new_lines[at:at] = fresh
     new_text = '\n'.join(new_lines)
-    problem = frontmatter_edit_problem(new_text, before_meta=before_meta, changed_keys={key})
+    if after_text is not None:
+        new_text = after_text(new_text)
+    problem = frontmatter_edit_problem(new_text, before_meta=before_meta,
+                                       changed_keys={key, *also_changed})
     if problem is not None:
         return refuse(f'Refusing to change {label}: {problem}, so saving could corrupt the '
                       f'record. Nothing was written. Open {path} and make the change by '
@@ -18971,6 +18981,22 @@ def _remove_aliases_from_frontmatter(fm_text: str, drop: set[str]) -> tuple[str,
     if removed and not _aliases_edit_reads_back(fm_text, new_text, removed=removed):
         return fm_text, []
     return new_text, removed
+
+
+def drop_person_aliases(text: str, names: Iterable[str]) -> str:
+    """`text` with each of `names` (compared as `same_name_key` does) taken out
+    of the record's `aliases:`; `text` itself when none is there or the list is
+    written in a shape this cannot read safely. For a name the owner just took
+    off a person on purpose (`fha person aka --remove`): the mirror only ever
+    adds names, so a removal has to say so."""
+    keys = {same_name_key(n) for n in names}
+    fm = FRONT_RE.match(text)
+    if not fm or not keys:
+        return text
+    inner, removed = _remove_aliases_from_frontmatter(fm.group(1), keys)
+    if not removed:
+        return text
+    return text[:fm.start(1)] + inner + text[fm.end(1):]
 
 
 def sync_person_aliases(text: str) -> tuple[str, list[str], list[str]]:

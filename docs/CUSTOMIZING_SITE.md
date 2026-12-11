@@ -160,6 +160,7 @@ Either one is left off when there is nothing to put in it. `fha lint` tells you 
 Four more lines at the top of a record have a command, so you never have to type them:
 
 - `fha person tag p-2b3c4d5e6f --add "Civil War veteran"` adds a label under a person's name. Each label links to a page of everyone who has it, so the command uses the spelling your archive already has, and warns you when a new one is close to an old one. `--list` shows the labels in use.
+- `fha person aka p-2b3c4d5e6f --add "Ned"` adds a nickname or other spelling to a person (add `--field married_name` or `--field name_at_birth` for those), and keeps the line that lets a `[[Ned]]` link find them in step. Add `--private` for a name you do not want on the shared site: it is written as private and left off every shared page. `--remove "Ned"` takes one off, `--list` shows them all, and each change prints the command that undoes it.
 - `fha places set l-7c1a9f4e22 --kind cemetery` says what a place is, which shows on its page and in the Places list. The words are on the list in the guide; add your own with `place_kinds:` in `fha.yaml`.
 - `fha source set-title s-2b3c4d5e6f "1880 census, Fairview"` changes a record's title.
 - `fha person restrict p-2b3c4d5e6f` and `fha source restrict s-2b3c4d5e6f` keep one person or record out of the shared site. This is a privacy change: run `fha site --full` before you share the site again, because the site you built earlier still shows them. A quick `fha site` marks the folder NOT READY TO SHARE until then. Add `--off` to take it back.

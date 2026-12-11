@@ -1679,6 +1679,7 @@ Update a person's record directly, one field or section at a time.
   fha person set-living <p-id> true|false|unknown
   fha person set-external-id <p-id> SITE ID [--replace]
   fha person tag <p-id> --add TAG | --remove TAG | --list
+  fha person aka <p-id> --add NAME [--private] | --remove NAME | --list [--field FIELD]
   fha person restrict <p-id> [--off]
   fha person relate <p-id> --parent|--child|--sibling|--spouse <p-id2>
   fha person estimate <p-id> --birth DATE --death DATE
@@ -1691,7 +1692,8 @@ a direct-line stub to curated (tier flip, couple-folder filing, research
 file). rename corrects a name: filename, research companion, stale generated
 companions, and (when unambiguous) the couple folder's own text all follow.
 set-living marks a person as living, passed away, or unknown (drives
-export privacy). tag adds or removes the labels under a name, and
+export privacy). tag adds or removes the labels under a name, aka adds or
+removes a nickname or other name (and keeps aliases: in step), and
 restrict keeps a person out of what you share (a privacy change). relate jots an unsourced family-tie belief. estimate writes
 a provisional, unsourced birth/death date. edit and note add or replace
 prose in the curated profile's Biography, Stories, and Research Notes
@@ -1933,6 +1935,25 @@ Write restricted: true on a person, which keeps them out of the shared site, pac
 | `--off` | Take the restriction off (the person may be shared again). |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the one-line change without writing. |
+
+### `fha person aka`
+
+Add or remove a nickname or other name of a person, or list them.
+
+```text
+Add or remove one of the other names of a person (a nickname, a married name, the name at birth, a spelling variant) and keep the aliases: line in step, so a [[Peggy]] link finds her. --private writes the name as private: it is left out of aliases: and off every shared page and export. This verb never makes a private name public. --list shows every name the person carries.
+```
+
+| Argument | What it does |
+|---|---|
+| `p-id` | The person to update (e.g. p-2b3c4d5e6f). |
+| `--add` `NAME` | A name to add; repeat the flag for more. |
+| `--remove` `NAME` | A name to take off; repeat the flag for more. |
+| `--field` `{also_known_as,name_variants,married_name,name_at_birth}` | Which kind of name: also_known_as (the default: a nickname or other spelling), name_variants, married_name or name_at_birth. |
+| `--private` | With --add: keep this name off the shared site and exports. |
+| `--list` | Show every other name this person carries. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
 
 ### `fha person relate`
 

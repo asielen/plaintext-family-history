@@ -231,6 +231,8 @@ fha person set-sex <p-id> M|F|intersex|unknown    correct the one fact Ahnentafe
                             (brackets reads the placement out of the index)
 fha person tag <p-id> --add|--remove TAG | --list   a person's own labels (tags:); reuses the
                             archive's spelling, flags a near miss; never edit `tags:` by hand
+fha person aka <p-id> --add NAME [--private] | --remove NAME | --list   other names (nickname,
+                            married name...) with aliases: kept in step; never edit them by hand
 fha person restrict <p-id> [--off]                 keep a person out of the shared site (a privacy
                             change: only on the owner's explicit yes; then `fha site --full`)
 fha person edit|note <p-id> --section … --text …  bounded prose write to Biography/Stories/
