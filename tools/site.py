@@ -610,6 +610,7 @@ from _lib import (
     unreadable_dir_recorder,
     walk_files,)
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
+from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
 import site_changes  # noqa: E402 - `fha site --changed`
 import site_css  # noqa: E402 - the owner's extra style sheets
 import site_journal  # noqa: E402 - the journal, the staging folder and resuming
@@ -620,6 +621,7 @@ import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
 import site_settings  # noqa: E402 - `fha site set` and `fha site unset`
 import site_slots  # noqa: E402 - one page render, filled in for either site
+import site_both  # noqa: E402 - `fha site --both`: both sites in one run
 import site_shared  # noqa: E402 - shared pages written only when they change
 
 configure_utf8_stdout()
@@ -9972,6 +9974,11 @@ class _SiteBuilder:
         # baptism (`_hidden_birth_claims`): their record's date shows as a
         # year, and no fact on it gives that day (SPEC §21).
         self._hidden_births: set[str] = set()
+        # Who a shared build withholds, as the `fha_person_redacted` filter
+        # reads it, and the claims whose dates `_year_only_facts` cut: kept
+        # for `fha site --both`, which watches both (`_watch_both_sites`).
+        self._redacted_ids: set[str] = set()
+        self._cut_claim_ids: set[str] = set()
         # Who else each record names, outside `people:` and its claims'
         # `persons:` (`_source_extra_named_pids`).
         self._source_extra_named: dict[str, set[str]] = {}
@@ -10317,6 +10324,8 @@ class _SiteBuilder:
             self._warn_carried_living()
         self.conn.create_function('fha_person_redacted', 1,
                                   lambda pid: pid in redacted_ids, deterministic=True)
+        # Kept for `fha site --both`, which watches what that filter holds back.
+        self._redacted_ids = redacted_ids
 
         # Build the set of source ids that name a withheld person - checked via both the
         # explicit source_people table (frontmatter `people:`) and via claim_persons
@@ -10621,6 +10630,9 @@ class _SiteBuilder:
                         f"{str(r['date_max'])[:4]}-12-31" if r['date_max'] else r['date_max']))
         if not cut:
             return
+        # Kept for `fha site --both`: a page reading one of these claims
+        # shows a date the preview shows whole.
+        self._cut_claim_ids = {c[0] for c in cut}
         columns = [c[1] for c in self.conn.execute('PRAGMA main.table_info(claims)')]
         # A copy of the table, not a view over it: SQLite cannot fold a view
         # that joins into the right side of a LEFT JOIN, so every page's
@@ -10761,7 +10773,7 @@ class _SiteBuilder:
         too. The linked preview shows every place as it is."""
         seen: set[str] = set()
         while lid and lid in self.place_meta and lid not in seen:
-            if self.linked or lid not in self.place_restrictions:
+            if not self._withholds(lambda: lid in self.place_restrictions):
                 return lid
             seen.add(lid)
             lid = self.place_meta[lid]['within']
@@ -10773,9 +10785,15 @@ class _SiteBuilder:
         nearest public place above it, by id alone so the words written for
         the private one go too, and as no place when there is none
         (`_lib.SharedPlaceNames`). The linked preview names every place."""
-        if self.linked or self.shared_place_names is None:
+        # The family site's own rule, read as it is: what it holds back is
+        # counted below (`fha site --both`).
+        names = self.__dict__.get('shared_place_names')
+        if self._for_preview() or names is None:
             return place_text, place_id
-        return self.shared_place_names.shown(place_text, place_id)
+        shown = names.shown(place_text, place_id)
+        if tuple(shown) != (place_text, place_id):
+            self._held_back('restricted place')
+        return shown
 
     def _load_events(self) -> None:
         """Ask the shared reader, once, which events this build may show and
@@ -11094,7 +11112,7 @@ class _SiteBuilder:
         """Whether this source's recordings may play on this build: always in
         the owner's linked preview and workbench, and on the shared site
         only under SPEC §19 (`_load_recordings`)."""
-        return self.linked or bool(self.recordings.get(sid, {}).get('public'))
+        return not self._withholds(lambda: not self.recordings.get(sid, {}).get('public'))
 
     def _ffmpeg_path(self) -> str | None:
         """ffmpeg, looked up once per build; None when it is not installed."""
@@ -11131,8 +11149,8 @@ class _SiteBuilder:
         # A video kept under the photos root can carry a person tag in the
         # photo catalog; one naming a living person stays home too.
         if not self._recording_is_public(sid) or (
-                not self.linked and (self._is_living_tagged_photo(f['path'])
-                                     or self._path_group_withheld(f['path']))):
+                self._withholds(lambda: (self._is_living_tagged_photo(f['path'])
+                                     or self._path_group_withheld(f['path'])))):
             return {'label': _RECORDING_KEPT_LABEL, 'note': None,
                     'link_href': None, 'thumb_href': None}
         entry = self._file_entry(f['path'], f['role'], f['copy'], f['date_edtf'], page_dir)
@@ -12019,11 +12037,11 @@ class _SiteBuilder:
                 # name that clashes onto a living/restricted person or is a
                 # restricted variant (deadname). Those are dropped from
                 # alias_map, so they land here unresolved (SPEC §21).
-                if not self.linked and (
+                if self._withholds(lambda: (
                         not self._alias_table_ok
                         or self._name_is_sensitive(strip_link_wrapper(token).lower())
                         or (in_display
-                            and self._name_is_sensitive(in_display.strip().lower()))):
+                            and self._name_is_sensitive(in_display.strip().lower())))):
                     return f'<span class="redacted">{_LIVING_LABEL}</span>'
                 return _escape(in_display or token)
 
@@ -12032,7 +12050,7 @@ class _SiteBuilder:
 
         if kind == 'P' and pid in self.person_meta:
             row = self.person_meta[pid]
-            if not self.linked and self._person_is_redacted(row):
+            if self._withholds(lambda: self._person_is_redacted(row)):
                 return f'<span class="redacted">{_LIVING_LABEL}</span>'
             # An old merged id shows the person it was merged into: their
             # name, their page, their restricted names (#237).
@@ -12044,8 +12062,8 @@ class _SiteBuilder:
             # is shown instead (SPEC §18).
             restricted = (self.restricted_names.get(pid, set())
                           | self.restricted_names.get(shown_id, set()))
-            if (not self.linked and in_display
-                    and same_name_key(in_display) in restricted):
+            if (self._withholds(lambda: in_display
+                    and same_name_key(in_display) in restricted)):
                 in_display = None
             name = _escape(in_display or shown['name'] or display)
             if shown_id in self.person_pages:
@@ -12211,7 +12229,7 @@ class _SiteBuilder:
         row = self.source_meta.get(sid)
         if row is None:
             return ''
-        restricted = not self.linked and sid not in self.source_pages
+        restricted = self._withholds(lambda: sid not in self.source_pages)
         withheld_key, withheld_label = self._withheld_entry(sid)
         if self._footnotes is not None:
             key = withheld_key if restricted else sid
@@ -12770,10 +12788,10 @@ class _SiteBuilder:
                 render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
                 embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
                 notes_html = self._markup(_prose_to_html(
-                    notes_text, render, embed, drop_private=not self.linked, keep_event=self._event_public))
+                    notes_text, render, embed, drop_private=self._drop_private(notes_text), keep_event=self._event_public))
                 notes_entries = [
                     {'html': self._markup(_prose_to_html(
-                        e, render, embed, drop_private=not self.linked, keep_event=self._event_public)), 'raw': e}
+                        e, render, embed, drop_private=self._drop_private(e), keep_event=self._event_public)), 'raw': e}
                     for e in split_log_entries(notes_text)]
 
         # A standalone snapshot publishes only settled facts - accepted claims
@@ -12783,8 +12801,8 @@ class _SiteBuilder:
         # withheld from public output along with unreviewed AI drafts and `rejected`/`superseded` (known not current) - owner
         # decision 2026-07-22. `--linked` (developer preview / workbench)
         # shows every status with its badge.
-        status_filter = '' if self.linked else "AND status = 'accepted'"
-        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        status_filter = self._status_sql("status = 'accepted'")
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         claims = []
         anchors: list[str | None] = []    # each claim's anchor, for its play-from link
         shown_rows: list[sqlite3.Row] = []   # the index rows of the claims the page shows
@@ -12798,7 +12816,7 @@ class _SiteBuilder:
         ):
             # A restricted claim (read from the record file) is withheld from
             # public output even when its source page is published (SPEC §8.4).
-            if not self.linked and normalize_id(str(c['id'])) in self.restricted_claims:
+            if self._withholds(lambda: normalize_id(str(c['id'])) in self.restricted_claims):
                 continue
             person_rows = self.conn.execute(
                 'SELECT person_id FROM claim_persons WHERE claim_id = ? ORDER BY position', (c['id'],)
@@ -12826,7 +12844,7 @@ class _SiteBuilder:
             # 4) - a source page is a reader-facing page like any other -
             # with any link in it rendered, not printed as brackets (#668).
             value = self._markup(self._value_html(c['value'], page_dir))
-            if not self.linked and self._claim_unworded(c['id']):
+            if self._withholds(lambda: self._claim_unworded(c['id'])):
                 value = self._markup(self._unworded_claim_html(c['id'], c['type'], page_dir))
             # The mark against each page the claim is about: the worst is
             # this page's, and each person's own is what their Records
@@ -12945,7 +12963,7 @@ class _SiteBuilder:
         # buttons); a recording there is a link, its player is at the top.
         players = [f for f in files if f.get('audio_href')]
         shown_texts = {t['path'] for t in (transcript, translation) if t and t.get('path')}
-        if self.linked or self.workbench:
+        if not self._withholds(lambda: not self.workbench):
             listed = list(files)
         else:
             listed = [f for f in files if not f.get('audio_href')
@@ -13060,7 +13078,7 @@ class _SiteBuilder:
         Person" and a withheld record is cited as withheld."""
         if not body:
             return []
-        kept, problem = withhold_private_and_drafts(body, drop_private=not self.linked)
+        kept, problem = withhold_private_and_drafts(body, drop_private=self._drop_private(body))
         if problem is not None:
             self.messages.append(
                 f'WARNING: a draft marker in {path} is damaged ({problem}) - fix the marker or '
@@ -13078,7 +13096,7 @@ class _SiteBuilder:
             if not text or text in ('*(none yet)*', '(none yet)'):
                 continue
             text = _proof_citations_in_brackets(text)
-            html_text = _prose_to_html(text, render, embed, drop_private=not self.linked,
+            html_text = _prose_to_html(text, render, embed, drop_private=self._drop_private(text),
                                        keep_event=self._event_public, numbered=True)
             if html_text:
                 out.append({'heading': self._markup(_inline_html(heading, render)),
@@ -13246,7 +13264,7 @@ class _SiteBuilder:
                 if pid in ghost_names:
                     add(('ghost', pid), rs)
                 return
-            if not self.linked and self._person_is_redacted(meta):
+            if self._withholds(lambda: self._person_is_redacted(meta)):
                 return
             add(('person', self._shown_row(meta)['id']), rs)
 
@@ -13268,7 +13286,7 @@ class _SiteBuilder:
             add_person(normalize_id(str(r['person_id'] or '')), ())
         # A name that is nobody in the tree counts as living (SPEC §19): a
         # record kept for the dead while it names the living never lists it.
-        unresolved_ok = self.linked or sid not in self._kept_home
+        unresolved_ok = not self._withholds(lambda: sid in self._kept_home)
         for pid, name, kind in listed:
             if kind == 'known':
                 add_person(pid, ())
@@ -13392,7 +13410,7 @@ class _SiteBuilder:
         between two records that the pages do not say. Worked out once for
         the whole build."""
         if self._facts_by_place is None:
-            living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+            living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
             people: dict[str, set[str]] = {}
             for r in self.conn.execute('SELECT claim_id, person_id FROM claim_persons'):
                 people.setdefault(r['claim_id'], set()).add(r['person_id'])
@@ -13401,7 +13419,7 @@ class _SiteBuilder:
                     'SELECT c.id, c.source_id, c.place_id, c.date_min, c.date_max FROM claims c '
                     "WHERE c.place_id IS NOT NULL AND c.status = 'accepted' "
                     f'AND c.source_id IS NOT NULL AND c.date_min IS NOT NULL {living_filter}'):
-                if not self.linked and normalize_id(str(r['id'])) in self.restricted_claims:
+                if self._withholds(lambda: normalize_id(str(r['id'])) in self.restricted_claims):
                     continue
                 lo, hi = _year_of(r['date_min']), _year_of(r['date_max'] or r['date_min'])
                 if lo is None or hi is None:
@@ -13585,7 +13603,7 @@ class _SiteBuilder:
                 (r['person_id'], r['role']) for r in self.conn.execute(
                     'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
                     'ORDER BY position', (c['id'],)))
-            if not self.linked and self._claim_unworded(c['id']):
+            if self._withholds(lambda: self._claim_unworded(c['id'])):
                 words = _escape(' '.join(x for x in (c['type'], c['date_edtf'] or '') if x))
             else:
                 words = _escape(self._value_words(c['value']))
@@ -13598,7 +13616,7 @@ class _SiteBuilder:
             pid = resolve_typed_ref(r['person'], self.alias_map, want='P') if r['person'] else None
             pid = normalize_id(pid) if pid else None
             meta = self.person_meta.get(pid) if pid else None
-            if not self.linked and (meta is None or self._person_is_redacted(meta)):
+            if self._withholds(lambda: (meta is None or self._person_is_redacted(meta))):
                 withheld = True
                 continue
             if meta is not None:
@@ -13809,7 +13827,7 @@ class _SiteBuilder:
                 text = path.read_text(encoding='utf-8')
             except (OSError, UnicodeDecodeError, ValueError):
                 continue   # missing on disk or unreadable: the Files list says so
-            kept, problem = withhold_private_and_drafts(text, drop_private=not self.linked)
+            kept, problem = withhold_private_and_drafts(text, drop_private=self._drop_private(text))
             if problem is not None:
                 self.messages.append(
                     f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove the '
@@ -13933,8 +13951,8 @@ class _SiteBuilder:
         withheld for someone's sake. The source page's scans and Files list
         and the record's small picture in every list ask this one question,
         so a list never shows a scan the record's own page hides."""
-        return not self.linked and (self._is_living_tagged_photo(path)
-                                    or self._path_group_withheld(path))
+        return self._withholds(lambda: (self._is_living_tagged_photo(path)
+                                    or self._path_group_withheld(path)))
 
     def _record_thumb(self, sid: str, page_dir: Path) -> str | None:
         """The small picture of a record's scan for its row in a list (the
@@ -14299,7 +14317,7 @@ class _SiteBuilder:
                     place = ''      # "..., Fairview" already says where
             if not re.sub(r'<[^>]+>', '', value_html).strip():
                 value = self._markup(_escape(_cap(str(c['type'] or 'Record').replace('-', ' '))))
-            if not self.linked and self._claim_unworded(c['id']):
+            if self._withholds(lambda: self._claim_unworded(c['id'])):
                 value = self._markup(self._unworded_claim_html(c['id'], c['type'], page_dir))
                 place = self._place_html(c['place_text'], c['place_id'], page_dir)
             claims.append({
@@ -14346,7 +14364,7 @@ class _SiteBuilder:
         else:
             photos = []
             for _sid, path in view.photos:
-                if not self.linked and self._path_group_withheld(path):
+                if self._withholds(lambda: self._path_group_withheld(path)):
                     continue
                 entry = self._photo_entry({'path': path, 'caption': ''}, page_dir)
                 if entry:
@@ -14775,7 +14793,7 @@ class _SiteBuilder:
         path = self.source_meta[sid]['path'] if sid in self.source_meta else None
         if not path:
             return {}
-        if not self.linked and self._source_hard_restricted(sid):
+        if self._withholds(lambda: self._source_hard_restricted(sid)):
             return {}
         try:
             text = (self.archive_root / path).read_text(encoding='utf-8', errors='replace')
@@ -14801,7 +14819,7 @@ class _SiteBuilder:
         papers = set(self._public_newspapers())
         if not papers:
             return []
-        status_filter = '' if self.linked else "AND c.status = 'accepted'"
+        status_filter = self._status_sql("c.status = 'accepted'")
         about = {normalize_id(str(r[0])) for r in self.conn.execute(
             'SELECT DISTINCT c.source_id FROM claim_persons cp JOIN claims c '
             f'ON cp.claim_id = c.id WHERE cp.person_id = ? {status_filter} '
@@ -14857,7 +14875,7 @@ class _SiteBuilder:
         living godparent) gives only its organization, or no detail. Two
         records with the same kind and detail are one row, its years from
         the first to the last."""
-        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.subtype, c.value, c.value_org, c.date_edtf, "
             "c.date_min, c.date_max, c.source_id FROM claim_persons cp JOIN claims c "
@@ -14870,8 +14888,8 @@ class _SiteBuilder:
         groups: dict[tuple, dict] = {}
         for r in rows:
             cid = normalize_id(str(r['id']))
-            if not self.linked and (cid in self.restricted_claims
-                                    or self._source_hard_restricted(r['source_id'])):
+            if self._withholds(lambda: (cid in self.restricted_claims
+                                    or self._source_hard_restricted(r['source_id']))):
                 continue
             pairs = claim_role_pairs(
                 (x['person_id'], x['role']) for x in self.conn.execute(
@@ -14945,7 +14963,7 @@ class _SiteBuilder:
         date, or at a place with no position, are not drawn.
 
         Returns {'json' (Markup), 'stops': [{'n', 'html', 'years'}]}."""
-        hidden_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        hidden_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.place_id, c.source_id, c.date_edtf, c.date_min, "
             "c.date_max, s.source_type FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
@@ -14961,8 +14979,8 @@ class _SiteBuilder:
             # the next town's paper or a one-year job away is not a move.
             if c['id'] not in self._person_stay_claims(pid):
                 continue
-            if not self.linked and (self._source_hard_restricted(c['source_id'])
-                                    or normalize_id(str(c['id'])) in self.restricted_claims):
+            if self._withholds(lambda: (self._source_hard_restricted(c['source_id'])
+                                    or normalize_id(str(c['id'])) in self.restricted_claims)):
                 continue
             pairs = claim_role_pairs(
                 (r['person_id'], r['role']) for r in self.conn.execute(
@@ -14993,7 +15011,7 @@ class _SiteBuilder:
                            'years': (str(stop['year_from']) if stop['year_from'] == stop['year_to']
                                      else f'{stop["year_from"]} to {stop["year_to"]}')})
         payload = {'version': 1, 'places': places, 'stops': stops}
-        return {'json': self._markup(_json_for_script(payload)), 'stops': listed}
+        return {'json': self._site_json(payload), 'stops': listed}
 
     def _person_recordings(self, pid: str, page_dir: Path) -> list[dict]:
         """So the family can hear Grandpa on his own page: a player for each
@@ -15132,7 +15150,7 @@ class _SiteBuilder:
                 (claim_id,)):
             pid = row['person_id']
             meta = self.person_meta.get(pid)
-            if not self.linked and meta is not None and self._person_is_redacted(meta):
+            if self._withholds(lambda: meta is not None and self._person_is_redacted(meta)):
                 continue
             out.append(pid)
         return out
@@ -15225,10 +15243,10 @@ class _SiteBuilder:
             # A shared build counts only claims a page may show, with the
             # filters the Key facts rows use, so the date never tells a reader
             # a hidden record exists or when it was handled.
-            if not self.linked and (
+            if self._withholds(lambda: (
                     normalize_id(str(r['id'])) in self.restricted_claims
                     or self._source_hard_restricted(r['source_id'])
-                    or self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD):
+                    or self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD)):
                 continue
             value = str(r['reviewed']).strip()
             if re.fullmatch(r'\d{4}-\d{2}-\d{2}.*', value):
@@ -15274,7 +15292,7 @@ class _SiteBuilder:
                 f'save it again choosing UTF-8, then run `fha site` again.')
             return [], [], None
         meta = rec['meta']
-        restricted = set() if self.linked else self.restricted_names.get(pid, set())
+        restricted = set() if self._for_preview() else self.restricted_names.get(pid, set())
         seen = {display_name.strip().lower()}
         alts: list[str] = []
 
@@ -15292,7 +15310,8 @@ class _SiteBuilder:
             k = v.lower()
             if not v or k in seen:
                 return
-            if same_name_key(v) in restricted or (item_restricted and not self.linked):
+            if self._withholds(lambda: same_name_key(v) in restricted or item_restricted,
+                               'restricted name'):
                 return          # a restricted variant (deadname) never leaves a standalone build
             seen.add(k)
             alts.append(f'{label} {v}'.strip())
@@ -15629,7 +15648,7 @@ class _SiteBuilder:
         and on the shared site never a restricted claim or one whose only
         support is a hard-restricted source. `_person_picked_vitals` picks
         from the accepted ones; the facts' notes (#705) read them all."""
-        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         marks = ','.join('?' * len(statuses))
         rows = self.conn.execute(
             "SELECT c.id, type, value, date_edtf, date_min, date_max, place_id, place_text, "
@@ -15647,14 +15666,15 @@ class _SiteBuilder:
         # established exclusively by a restricted/DNA/publication_ok=false source must
         # not appear as a public datum with the citation silently redacted. A
         # restricted CLAIM is withheld too, regardless of its source.
-        if not self.linked:
+        if not self._for_preview():
             # Show the vital even when its source is withheld (the citation is
             # redacted); withhold only a restricted claim or a hard-restricted
             # source (DNA / by-request / publication_ok:false). A vital about a
             # withheld person is already excluded by `living_filter` above.
             rows = [r for r in rows
-                    if normalize_id(str(r['id'])) not in self.restricted_claims
-                    and not self._source_hard_restricted(r['source_id'])]
+                    if not self._withholds(lambda: (
+                        normalize_id(str(r['id'])) in self.restricted_claims
+                        or self._source_hard_restricted(r['source_id'])), 'vital withheld')]
         return rows
 
     def _person_summary(self, pid: str, page_dir: Path) -> list[dict]:
@@ -15855,7 +15875,7 @@ class _SiteBuilder:
         spouse = None
         if len(spouses) == 1:
             meta = self.person_meta.get(spouses[0])
-            if meta is not None and (self.linked or not self._person_is_redacted(meta)):
+            if meta is not None and (not self._withholds(lambda: self._person_is_redacted(meta))):
                 spouse = self._markup(self._person_link(spouses[0], page_dir))
         event = None
         cid = normalize_id(str(r['id']))
@@ -15894,7 +15914,7 @@ class _SiteBuilder:
                     "ORDER BY r.other_id", (k,))
                     if normalize_id(str(x['other_id'])) != pid]
                 others = [o for o in others if o in self.person_meta and (
-                    self.linked or not self._person_is_redacted(self.person_meta[o]))]
+                    not self._withholds(lambda: self._person_is_redacted(self.person_meta[o])))]
                 groups.setdefault(others[0] if len(others) == 1 else '', []).append(k)
             if len(groups) > 1:
                 # In the order of the Married rows; a group with no
@@ -15940,7 +15960,7 @@ class _SiteBuilder:
         disagree."""
         if r['date_edtf']:
             return self._date_html(r['date_edtf'])
-        return ('' if not self.linked and self._claim_unworded(r['id'])
+        return ('' if self._withholds(lambda: self._claim_unworded(r['id']))
                 else self._value_words(r['value']))
 
     def _date_html(self, edtf: str | None):
@@ -16034,14 +16054,14 @@ class _SiteBuilder:
         cache = self.__dict__.setdefault('_claim_row_cache', {})
         if cid in cache:
             return cache[cid]
-        status_filter = '' if self.linked else "AND c.status = 'accepted'"
-        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        status_filter = self._status_sql("c.status = 'accepted'")
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         row = self.conn.execute(
             f'SELECT c.source_id FROM claims c WHERE c.id = ? {status_filter} {living_filter}',
             (cid,)).fetchone()
         sid = normalize_id(str(row['source_id'])) if row and row['source_id'] else None
         if sid is not None and (sid not in self.source_pages
-                                or (not self.linked and cid in self.restricted_claims)):
+                                or (self._withholds(lambda: cid in self.restricted_claims))):
             sid = None
         cache[cid] = sid
         return sid
@@ -16153,7 +16173,7 @@ class _SiteBuilder:
         set_aside: dict[str, list] = {}
         for r in self._person_vital_rows(pid, ('disputed', 'superseded')):
             sid = normalize_id(str(r['source_id'] or ''))
-            if self.linked or sid in self.source_pages:
+            if not self._withholds(lambda: sid not in self.source_pages):
                 set_aside.setdefault(r['type'], []).append(self._certainty_record(r))
         notes = []
         for row in vital_rows:
@@ -16285,7 +16305,7 @@ class _SiteBuilder:
                 "WHERE cp.person_id = ? AND c.status = 'accepted' AND c.type = ? "
                 "AND s.source_type = 'proof-argument' ORDER BY c.id", (pid, ctype)):
             sid = normalize_id(str(r['source_id']))
-            if not (self.linked or sid in self.source_pages):
+            if self._withholds(lambda: sid not in self.source_pages):
                 continue
             linked = self.conn.execute(
                 "SELECT 1 FROM claim_links WHERE rel = 'contradicts' AND "
@@ -16315,7 +16335,7 @@ class _SiteBuilder:
         (`_NO_REDACTED_PERSON_SQL`), and never one whose record has no page
         a reader can open. A never-reviewed `suggested` claim is not set
         aside and never shows. Returns [{'sid', 'record_html', 'versions'}]."""
-        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.value, c.date_edtf, c.date_min, c.source_id, "
             "c.reviewed, c.confidence, c.subtype FROM claims c "
@@ -16329,8 +16349,8 @@ class _SiteBuilder:
         groups: dict[str, dict] = {}
         for r in rows:
             sid = normalize_id(str(r['source_id'] or ''))
-            if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
-                                    or sid not in self.source_pages):
+            if self._withholds(lambda: (normalize_id(str(r['id'])) in self.restricted_claims
+                                    or sid not in self.source_pages)):
                 continue
             pairs = claim_role_pairs(
                 (p['person_id'], p['role']) for p in self.conn.execute(
@@ -16344,7 +16364,7 @@ class _SiteBuilder:
                 title = self._fact_note_title({'source_id': sid})
                 groups[sid] = {'sid': sid, 'versions': [], 'record_html': self._markup(
                     f'<a href="{href}">{title}</a>' if href else title)}
-            words = ('' if not self.linked and self._claim_unworded(r['id'])
+            words = ('' if self._withholds(lambda: self._claim_unworded(r['id']))
                      else self._value_words(r['value'])) or (r['date_edtf'] or '')
             item = f'&ldquo;{_escape(words)}&rdquo;' if words else _escape(
                 _claim_supports_word(r['type'], r['subtype']))
@@ -16362,7 +16382,7 @@ class _SiteBuilder:
     def _fact_note_title(self, rec: dict) -> str:
         """The record's name as a note shows it, escaped."""
         sid = normalize_id(str(rec.get('source_id') or ''))
-        if not self.linked and sid not in self.source_pages:
+        if self._withholds(lambda: sid not in self.source_pages):
             return ('a restricted record' if self._withheld_entry(sid)[0] == _RESTRICTED_FN
                     else 'a record withheld from this publication')
         row = self.source_meta.get(sid)
@@ -16373,7 +16393,7 @@ class _SiteBuilder:
         on its record's page. A record the shared site withholds is the one
         shared "Restricted" entry in Sources."""
         sid = normalize_id(str(rec.get('source_id') or ''))
-        if not self.linked and sid not in self.source_pages:
+        if self._withholds(lambda: sid not in self.source_pages):
             key, label = self._withheld_entry(sid)
             n = self._footnote_number(key)
             return f'<a href="#fn-{n}">{label}</a>'
@@ -16503,7 +16523,7 @@ class _SiteBuilder:
             meta = self.person_meta[pid]
             if meta['merged_into'] or (meta['living'] or '') in ('true', 'unknown'):
                 continue
-            if not self.linked and self._person_is_redacted(meta):
+            if self._withholds(lambda: self._person_is_redacted(meta)):
                 continue
             picked = self._person_picked_vitals(pid)
             burial = picked.get('burial')
@@ -16697,7 +16717,7 @@ class _SiteBuilder:
         if self._map_done:
             return self._map_cache
         self._map_done = True
-        hidden_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        hidden_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT c.id, c.type, c.place_id, c.source_id, c.date_edtf, c.date_min, "
             "c.date_max FROM claims c "
@@ -16711,8 +16731,8 @@ class _SiteBuilder:
         for c in rows:
             if c['place_id'] not in self.place_meta:
                 continue
-            if not self.linked and (self._source_hard_restricted(c['source_id'])
-                                    or normalize_id(str(c['id'])) in self.restricted_claims):
+            if self._withholds(lambda: (self._source_hard_restricted(c['source_id'])
+                                    or normalize_id(str(c['id'])) in self.restricted_claims)):
                 continue
             pairs = claim_role_pairs(
                 (r['person_id'], r['role']) for r in self.conn.execute(
@@ -16721,7 +16741,7 @@ class _SiteBuilder:
             placed: list[str] = []
             for pid in claim_subjects(c['type'], pairs):
                 meta = self.person_meta.get(pid)
-                if meta is None or (not self.linked and self._person_is_redacted(meta)):
+                if meta is None or (self._withholds(lambda: self._person_is_redacted(meta))):
                     continue
                 placed.append(self._shown_row(meta)['id'])
             if not placed:
@@ -16971,7 +16991,7 @@ class _SiteBuilder:
             # the item marked while she is on it.
             'root_prefix': '.', 'nav_current': 'places',
             'has_graves': bool(self._graves()),
-            'map': {'data_json': self._markup(_json_for_script(payload)),
+            'map': {'data_json': self._site_json(payload),
                     'groups': ordered,
                     'unmapped': [place_row({**u, 'label': ''}) for u in data['unmapped']],
                     'has_journeys': bool(data['journeys']), 'journey_note': note,
@@ -17090,7 +17110,8 @@ class _SiteBuilder:
         # one sat AFTER `apply_private_fence` had already run on `body`,
         # which is exactly the ordering hazard this capture exists to avoid.
         research_as_written = (_extract_section(body, 'Research Notes') or '').strip()
-        dp = not self.linked
+        # Only the workbench's edit rows read it (`_log_entries_with_raw`).
+        dp = not self._for_preview()
         # Private fences and unaccepted drafts are withheld in ONE pass over
         # the WHOLE body (`withhold_private_and_drafts`): both sets of ranges
         # come from the text as written and are cut once, so a fence can
@@ -17103,7 +17124,7 @@ class _SiteBuilder:
         # prose sections, as a damaged one in any of them always did.
         problem: str | None = None
         if body:
-            body, problem = withhold_private_and_drafts(body, drop_private=dp)
+            body, problem = withhold_private_and_drafts(body, drop_private=self._drop_private(body))
         stories = _extract_section(body, 'Stories') if (body and problem is None) else None
         # A section that holds NOTHING but its own scaffold placeholder text
         # was never actually filled in by a human - render it exactly like an
@@ -17152,9 +17173,9 @@ class _SiteBuilder:
             return '', '', '', '', [], [], [], []
         # Private fences were already applied to the whole body above, so
         # _prose_to_html need not re-apply them here.
-        biography_html = _prose_to_html(bio, render, embed, drop_private=dp, keep_event=self._event_public) if bio else ''
-        stories_html = _prose_to_html(stories, render, embed, drop_private=dp, keep_event=self._event_public) if stories else ''
-        research_html = _prose_to_html(research, render, embed, drop_private=dp, keep_event=self._event_public) if research else ''
+        biography_html = _prose_to_html(bio, render, embed, drop_private=self._drop_private(bio), keep_event=self._event_public) if bio else ''
+        stories_html = _prose_to_html(stories, render, embed, drop_private=self._drop_private(stories), keep_event=self._event_public) if stories else ''
+        research_html = _prose_to_html(research, render, embed, drop_private=self._drop_private(research), keep_event=self._event_public) if research else ''
         # Workbench-only: the same Stories/Research text again, split into
         # its append-log entries so each can carry its own edit button
         # (owner request, review 2026-07-16). The DISPLAY list still comes
@@ -17203,7 +17224,7 @@ class _SiteBuilder:
             if problem is None and key and key not in lookup:
                 lookup[key] = w
         return [
-            {'html': _prose_to_html(e, render, embed, drop_private=dp, keep_event=self._event_public),
+            {'html': _prose_to_html(e, render, embed, drop_private=self._drop_private(e), keep_event=self._event_public),
              'raw': lookup.get(e.strip(), e)}
             for e in split_log_entries(display_section or '')]
 
@@ -17236,11 +17257,10 @@ class _SiteBuilder:
         """
         render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
         embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
-        dp = not self.linked
         out: list[dict] = []
         for info in self.person_questions.get(pid, []):
             body = _question_block_body(info['block'])
-            html = _prose_to_html(body, render, embed, drop_private=dp, keep_event=self._event_public) if body.strip() else ''
+            html = _prose_to_html(body, render, embed, drop_private=self._drop_private(body), keep_event=self._event_public) if body.strip() else ''
             if html:
                 out.append({'heading': info['heading'], 'file': info['file'], 'html': html})
         return out
@@ -17310,14 +17330,13 @@ class _SiteBuilder:
             (see below) and before `_timeline_value_html` escapes it for
             display.
         """
-        status_filter = (_ACCEPTED_OR_PARKED_SQL if self.linked
-                         else "c.status = 'accepted'")
-        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        status_filter = self._status_sql("c.status = 'accepted'", _ACCEPTED_OR_PARKED_SQL)
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.date_edtf, c.date_min, c.date_max, c.type, c.subtype, c.value, c.place_id, c.place_text, c.source_id, "
             "c.status, c.confidence, c.reviewed, c.anchor "
             "FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
-            f"WHERE cp.person_id = ? AND {status_filter} {living_filter} "
+            f"WHERE cp.person_id = ? {status_filter} {living_filter} "
             f"ORDER BY {claim_date_order_sql('c')}",
             (pid,),
         ).fetchall()
@@ -17493,7 +17512,7 @@ class _SiteBuilder:
         # "moved to [[l-…|Fairview]]" already names, and links, its own
         # place: the line does not add "at Fairview" after it.
         named_by_link = mention is None and self._value_links_place(held, place_id)
-        if not self.linked and self._claim_unworded(r['id']):
+        if self._withholds(lambda: self._claim_unworded(r['id'])):
             # A baptism naming a living godparent: the line says whose
             # event it was, never the record's wording, which names him.
             value_html = self._markup(self._unworded_claim_html(r['id'], r['type'], page_dir))
@@ -17517,7 +17536,7 @@ class _SiteBuilder:
         # The line in a few words, composed from the record (plan A):
         # "Born in New York", "Daughter Ethel Hartley, with Margaret
         # Cole". A record the rules do not cover keeps its own words.
-        composed = (None if (not self.linked and self._claim_unworded(r['id']))
+        composed = (None if (self._withholds(lambda: self._claim_unworded(r['id'])))
                     else self._composed_line(pid, r, place_text, place_id, page_dir,
                                              value_text, own_birth))
         type_word = _timeline_type_word(r['type'], bool(mark))
@@ -17933,7 +17952,7 @@ class _SiteBuilder:
         puts the person there (the earliest residence or census, else any
         record), so the page never draws an empty box. None when no record
         the page may show is found."""
-        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.date_edtf, c.date_min, c.place_id, c.place_text, "
             "c.source_id, c.confidence FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
@@ -17942,8 +17961,8 @@ class _SiteBuilder:
             f"{living_filter} ORDER BY c.date_min, c.id", (pid,)).fetchall()
         found = []
         for r in rows:
-            if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
-                                    or self._source_hard_restricted(r['source_id'])):
+            if self._withholds(lambda: (normalize_id(str(r['id'])) in self.restricted_claims
+                                    or self._source_hard_restricted(r['source_id']))):
                 continue
             years = self._claim_years(r['date_edtf'], r['date_min'])
             if (years is None or not home['lo'] <= years[0] <= home['hi']
@@ -18087,7 +18106,7 @@ class _SiteBuilder:
         memo_key = (pid, fold_addresses, homes)
         if memo_key in self._place_spans_cache:
             return self._place_spans_cache[memo_key]
-        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.date_edtf, c.date_min, c.place_id, c.place_text, "
             "c.source_id, s.source_type FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
@@ -18101,8 +18120,8 @@ class _SiteBuilder:
                    if m['within']}
         marks = []
         for r in rows:
-            if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
-                                    or self._source_hard_restricted(r['source_id'])):
+            if self._withholds(lambda: (normalize_id(str(r['id'])) in self.restricted_claims
+                                    or self._source_hard_restricted(r['source_id']))):
                 continue
             if homes and not _is_home_record(r['type'], r['source_type']):
                 continue
@@ -18422,7 +18441,7 @@ class _SiteBuilder:
         if role == 'event' and kind in ('wedding', 'marriage'):
             spouses = [s for s in view.subjects if s != pid]
             shown = all(s in self.person_meta and (
-                self.linked or not self._person_is_redacted(self.person_meta[s]))
+                not self._withholds(lambda: self._person_is_redacted(self.person_meta[s])))
                 for s in spouses)
             if spouses and shown:
                 names = _and_list([_escape(str(self.person_meta[s]['name'] or '')) for s in spouses])
@@ -18503,7 +18522,7 @@ class _SiteBuilder:
         restricted one) or through `people:`: a dead mother is not tied to a
         record whose only word about her is that she is a living child's
         mother."""
-        status_filter = '' if self.linked else "AND c.status = 'accepted'"
+        status_filter = self._status_sql("c.status = 'accepted'")
         rows = self.conn.execute(
             f'SELECT DISTINCT c.source_id, c.id FROM claim_persons cp '
             f'JOIN claims c ON cp.claim_id = c.id WHERE cp.person_id = ? {status_filter}',
@@ -18519,7 +18538,7 @@ class _SiteBuilder:
             sid = normalize_id(str(r)) if r else None
             if not sid or sid not in self.source_meta:
                 continue
-            if not self.linked and sid not in self.source_pages:
+            if self._withholds(lambda: sid not in self.source_pages):
                 continue
             self._footnote_number(sid)          # ensure every person-source is numbered
         return self._footnote_list(page_dir)
@@ -18823,7 +18842,7 @@ class _SiteBuilder:
         read the same way."""
         if status is None:
             return True
-        if not self.linked and status != 'accepted':
+        if self._withholds(lambda: status != 'accepted'):
             return False
         if normalize_id(str(claim_id)) in self.restricted_claims:
             return False
@@ -19031,7 +19050,7 @@ class _SiteBuilder:
         `_gate_last_unknown`, so it belongs straight after the gate call for
         the image just published, with no other gate call in between.
         """
-        if not self.linked and self.photos_status != 'fresh':
+        if self._withholds(lambda: self.photos_status != 'fresh'):
             self._warn_living_photo_check_unavailable(
                 unknown_to_catalog=self._gate_last_unknown)
 
@@ -19098,7 +19117,7 @@ class _SiteBuilder:
             meta = self.person_meta.get(other)
             if meta is None:
                 return False
-            return self.linked or not self._person_is_redacted(meta)
+            return not self._withholds(lambda: self._person_is_redacted(meta))
 
         tied: dict[str, list] = {}
         social = tuple(rel for rel, _label in _FAMILY_GROUPS)
@@ -19109,7 +19128,7 @@ class _SiteBuilder:
             other = normalize_id(str(r['other_id']))
             if other == pid or not may_name(other):
                 continue
-            if not self.linked and not self._has_public_tie(pid, r['rel'], other):
+            if self._withholds(lambda: not self._has_public_tie(pid, r['rel'], other)):
                 continue
             tied.setdefault(other, []).append(r)
         rows = []
@@ -19180,8 +19199,8 @@ class _SiteBuilder:
         sib_ties = []
         for par in parent_ids:
             pm = self.person_meta.get(par)
-            if not self.linked and ((pm and self._person_is_redacted(pm))
-                                    or not self._has_public_tie(pid, 'parent', par)):
+            if self._withholds(lambda: ((pm and self._person_is_redacted(pm))
+                                    or not self._has_public_tie(pid, 'parent', par))):
                 continue
             # The tie that makes a sibling is the shared parent's tie to them.
             sib_ties.extend((k, par, 'child') for k in edge(par, 'child'))
@@ -19591,8 +19610,8 @@ class _SiteBuilder:
                 "c.source_id AS source_id, c.status AS status FROM relationships r "
                 "LEFT JOIN claims c ON r.claim_id = c.id "
                 "WHERE r.person_id = ? AND r.rel = 'parent' ORDER BY r.other_id", (kid,)):
-            if not self.linked and r['status'] is not None and not self._claim_row_is_publishable(
-                    r['claim_id'], r['source_id'], r['status']):
+            if self._withholds(lambda: r['status'] is not None and not self._claim_row_is_publishable(
+                    r['claim_id'], r['source_id'], r['status'])):
                 continue
             nature = (None if is_genetic_parent_subtype(r['subtype'])
                       else str(r['subtype']).strip().lower())
@@ -19830,7 +19849,7 @@ class _SiteBuilder:
         return {'views': views, 'default': default,
                 'stepfam': bool(hourglass) and any(
                     c.get('stepfam') for c in [*hourglass['line'], *hourglass['extra']]),
-                'data_json': _json_for_script(payload),
+                'data_json': self._site_json(payload),
                 # Until the drawing arrives (and with no script, and on paper
                 # before it arrives) the section shows the family as a plain
                 # list in the room the drawing will take, its key already
@@ -20119,8 +20138,8 @@ class _SiteBuilder:
             "c.status AS status FROM relationships r LEFT JOIN claims c "
             "ON r.claim_id = c.id WHERE r.person_id = ? AND r.rel = 'child' "
             "AND r.other_id = ?", (parent, kid))
-            if self.linked or r['status'] is None or self._claim_row_is_publishable(
-                r['claim_id'], r['source_id'], r['status'])]
+            if not self._withholds(lambda: not (r['status'] is None or self._claim_row_is_publishable(
+                r['claim_id'], r['source_id'], r['status'])))]
         return bool(subtypes) and all(
             (s or '').strip().lower() == 'step' for s in subtypes)
 
@@ -20552,11 +20571,15 @@ class _SiteBuilder:
         it, and the strip `caps`, so every tile keeps that line's room."""
         g = self._galleries().get(gid)
         in_gallery = set(g['keys']) if g else set()
-        tiles, seen = [], set()
-        for p in photos:
-            if p['href'] not in seen:
-                seen.add(p['href'])
-                tiles.append(p)
+        # Each picture once, by its link. A link may be a slot, so which
+        # tiles are kept is worked out from each site's own links, and a
+        # page where the two sites would keep different tiles cannot be
+        # filled in for the other one (`_decided`).
+        def firsts(*hrefs) -> tuple:
+            seen: set = set()
+            return tuple(i for i, h in enumerate(hrefs) if not (h in seen or seen.add(h)))
+        kept = self._decided(firsts, *(p['href'] for p in photos))
+        tiles = [photos[i] for i in kept]
         gallery = self._gallery_link(gid, page_dir)
         count = len(in_gallery)
         more = 0
@@ -20581,7 +20604,10 @@ class _SiteBuilder:
                 # drawn stand-in as its tile, never a picture that was not made.
                 popup = {k: v for k, v in popup.items() if k != 'v'}
                 popup['w'] = self._symbol_href('page-photo', page_dir) or ''
-            tile['popup_json'] = json.dumps(popup, ensure_ascii=False) if popup else ''
+            # Escaped here as the page would escape it, so each site's words
+            # are put in before (`_site_json`).
+            tile['popup_json'] = (self._site_json(popup, lambda v: jinja2.utils.markupsafe.escape(
+                json.dumps(v, ensure_ascii=False))) if popup else '')
             if captions:
                 tile['cap'] = p.get('caption') or ''
             out.append(tile)
@@ -20937,7 +20963,7 @@ class _SiteBuilder:
         # so the closing "left out" count names only photos that marking
         # would really put on the site - never one showing a living person.
         unmarked = ({r['group_id'] or r['path'] for r in rows if not self._group_may_ship(r)}
-                    if not self.linked else set())
+                    if not self._for_preview() else set())
         # Standalone: exclude photos from withheld sources.
         # photos.source_id is stored lowercase by normalize_id; compare case-insensitively.
         # The catalog's source_id comes from the file's SOURCE: keyword, which
@@ -20945,12 +20971,13 @@ class _SiteBuilder:
         # source_files is asked too (#236 audit).
         # The whole physical photo: a restored copy or a crop of a sealed
         # source's photo is that photo too, listed or not (`_group_withheld`).
-        if not self.linked:
-            rows = [r for r in rows if not self._group_withheld(r['group_id'] or r['path'])
-                    and not self._photo_row_has_withheld_source(r['path'])]
+        if not self._for_preview():
+            rows = [r for r in rows if not self._withholds(lambda: (
+                self._group_withheld(r['group_id'] or r['path'])
+                or self._photo_row_has_withheld_source(r['path'])), 'photo withheld')]
         # Standalone: exclude groups that are also tagged to a living person,
         # or marked related to one.
-        if not self.linked:
+        if not self._for_preview():
             safe: set[str] = set()
             unsafe: set[str] = set()
             for r in rows:
@@ -20980,8 +21007,12 @@ class _SiteBuilder:
                     for ref in co_refs if ref['person_ref'] in self.person_meta
                 )
                 (unsafe if has_living else safe).add(gkey)
+            if unsafe:
+                self._held_back('photo withheld')
             rows = [r for r in rows if (r['group_id'] or r['path']) not in unsafe]
         if unmarked:
+            # Photos nobody marked for the family site: the preview shows them.
+            self._held_back('photo not marked')
             if count_unmarked:
                 self._unmarked_left_out.update(
                     k for k in (r['group_id'] or r['path'] for r in rows) if k in unmarked)
@@ -21868,7 +21899,7 @@ class _SiteBuilder:
         people = []
         for pid in refs:
             meta = self.person_meta.get(pid)
-            if meta is None or (not self.linked and self._person_is_redacted(meta)):
+            if meta is None or (self._withholds(lambda: self._person_is_redacted(meta))):
                 continue
             name = self._shown_row(meta)['name'] or fmt_id_display(pid)
             people.append({'face': pid, 'name': name,
@@ -22415,11 +22446,11 @@ class _SiteBuilder:
         def words(value: str) -> object:
             # A folder on the owner's disk is no source or creator a reader
             # can use, and names his folders: the shared site leaves it off.
-            return '' if not self.linked and _is_disk_path(value) else text(value)
+            return '' if self._withholds(lambda: _is_disk_path(value)) else text(value)
 
         # A source left off as a folder is not "Unknown": the file does say
         # something, so the row is left out for that version.
-        foldered = {i for i, m in metas.items() if not self.linked and _is_disk_path(m['source'])}
+        foldered = {i for i, m in metas.items() if self._withholds(lambda: _is_disk_path(m['source']))}
         secondary.append(self._insp_row('Source', {i: words(m['source']) for i, m in metas.items()},
                                         versions, 'Unknown', hide=foldered))
         secondary.append(self._insp_row('Copyright', {i: text(m['copyright']) for i, m in metas.items()},
@@ -22436,7 +22467,7 @@ class _SiteBuilder:
                 bits.append(format_size(v['bytes']))
             per[v['index']] = text(' · '.join(bits))
         secondary.append(self._insp_row('Dimensions', per, versions, None))
-        if self.linked or facts['sid']:
+        if not self._withholds(lambda: not facts['sid']):
             # A file name often says who is in the picture: a shared build
             # names the files only of a photo that is a record, whose page
             # lists them already.
@@ -22536,7 +22567,11 @@ class _SiteBuilder:
         def choose():
             chosen = self._resolve_profile_photo(pid, linked)
             return chosen if chosen is not None else self._resolve_face_photo(pid, linked)
-        linked = bool(self.linked) if linked is None else linked
+        if linked is None:
+            # This build's site: where the two sites pick differently, a
+            # choice (`_choice`), so the page is not the same on both.
+            return self._choice(shared=lambda: self._profile_photo_file(pid, False),
+                                linked=lambda: self._profile_photo_file(pid, True))
         return self._memo(self._profile_photo_cache, (pid, linked), choose)
 
     def _face_names(self) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
@@ -22666,8 +22701,10 @@ class _SiteBuilder:
 
     def _portrait_file(self, pid: str, linked: bool) -> Path | None:
         """`_profile_photo_file` for the site `linked` names, asked the
-        plain way for this build's own site."""
-        if linked == self._own_site_is_linked():
+        plain way for this build's own site. While `fha site --both` watches
+        the family site's build the site is always said, so a portrait is
+        not counted as a choice made by site."""
+        if linked == self._own_site_is_linked() and not self._both_watching():
             return self._profile_photo_file(pid)
         return self._profile_photo_file(pid, linked)
 
@@ -22695,7 +22732,7 @@ class _SiteBuilder:
         missing from the tools (the page then keeps its "No photo yet" box)."""
         meta = self.person_meta.get(pid)
         sex = meta['sex'] if meta is not None else None
-        if meta is None or (not self.linked and self._person_is_redacted(meta)):
+        if meta is None or (self._withholds(lambda: self._person_is_redacted(meta))):
             sex = None
         return self._drawn_picture_href(placeholder_picture(pid, sex), page_dir)
 
@@ -22909,8 +22946,8 @@ class _SiteBuilder:
         if not re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
             return None
         sid = normalize_id(ref.strip())
-        if (not self.linked and sid not in self.source_pages
-                and not self._hand_pick_allows(ref.strip(), self._source_reason([sid]))):
+        if (self._withholds(lambda: sid not in self.source_pages
+                and not self._hand_pick_allows(ref.strip(), self._source_reason([sid])))):
             return None
         try:
             rows = self.conn.execute(
@@ -22938,7 +22975,7 @@ class _SiteBuilder:
                     continue
             except OSError:
                 continue
-            if not self.linked and self._is_living_tagged_photo(p):
+            if self._withholds(lambda: self._is_living_tagged_photo(p)):
                 continue
             return Path(cand)
         return None
@@ -23004,7 +23041,7 @@ class _SiteBuilder:
             # A catalog match that the privacy gate rejects must NOT fall through to
             # the on-disk fallback: that would re-publish the very file the gate meant
             # to withhold (a co-tagged living/restricted person, a withheld source).
-            if not self.linked and not self._photo_is_public(cat):
+            if self._withholds(lambda: not self._photo_is_public(cat)):
                 return None
             try:
                 r = resolve_path(cat, self.fha_config, self.archive_root)
@@ -23601,7 +23638,8 @@ class _SiteBuilder:
         img = (f'<img class="embed-img" src="{html.escape(href, quote=True)}" '
                f'alt="{cap_attr}"{size} loading="lazy">')
         if link_href:
-            packed = html.escape(json.dumps(popup, ensure_ascii=False, separators=(',', ':')), quote=True)
+            packed = self._site_json(popup, lambda v: html.escape(
+                json.dumps(v, ensure_ascii=False, separators=(',', ':')), quote=True))
             opens = f' data-popup="{packed}"' if popup else ''
             img = f'<a href="{html.escape(link_href, quote=True)}"{opens}>{img}</a>'
         return f'<figure class="embed">{img}{figcap}</figure>'
@@ -23677,7 +23715,7 @@ class _SiteBuilder:
         for order, c in enumerate(claim_rows):
             if c['status'] != 'accepted':
                 continue
-            if not self.linked and self._claim_unworded(c['id']):
+            if self._withholds(lambda: self._claim_unworded(c['id'])):
                 continue
             pairs = claim_role_pairs(
                 (r['person_id'], r['role']) for r in self.conn.execute(
@@ -23695,7 +23733,7 @@ class _SiteBuilder:
                 if (lo, hi) not in spans:
                     spans.append((lo, hi))
                 if (sid and sid in self.source_meta and sid not in entry['sources']
-                        and (self.linked or sid in self.source_pages)):
+                        and (not self._withholds(lambda: sid not in self.source_pages))):
                     entry['sources'].append(sid)
 
         def first_year(spans) -> int | None:
@@ -23814,7 +23852,7 @@ class _SiteBuilder:
         for up in reversed(chain):
             # A place within a restricted one is restricted too, so a shared
             # build never reaches here with one; the check keeps it so.
-            if not self.linked and self._public_place(up) != up:
+            if self._withholds(lambda: self._public_place(up) != up):
                 continue
             href = (_rel_href(self.places_dir / _page_filename(up), page_dir)
                     if up in self.place_pages else None)
@@ -23841,7 +23879,7 @@ class _SiteBuilder:
         parts = [x.strip() for x in str(self.place_meta[top]['hierarchy'] or '').split(',')
                  if x.strip()]
         names = [str(self.place_meta[u]['name'] or '') for u in chain
-                 if self.linked or self._public_place(u) == u]
+                 if not self._withholds(lambda: self._public_place(u) != u)]
         above = list(reversed(self._shared_hierarchy_parts(list(reversed(parts[1:])))))
         return [n for n in names if n] + above
 
@@ -23913,11 +23951,10 @@ class _SiteBuilder:
         one hop, and the depth cap guards a registry cycle. A shared build
         keeps accepted claims only, drops a claim about a living person, a
         restricted claim and one on a hard-restricted source."""
-        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         # Same audience split as the person timeline (owner decision 2026-07-22):
         # public = accepted only; linked/workbench keeps reviewed-but-open, marked.
-        place_status_filter = (_ACCEPTED_OR_PARKED_SQL if self.linked
-                               else "c.status = 'accepted'")
+        place_status_filter = self._status_sql("c.status = 'accepted'", _ACCEPTED_OR_PARKED_SQL)
         scope = [r[0] for r in self.conn.execute(
             'WITH RECURSIVE scope(id, depth) AS (SELECT ?, 0 UNION '
             'SELECT p.id, scope.depth + 1 FROM places p JOIN scope ON p.within = scope.id '
@@ -23928,7 +23965,7 @@ class _SiteBuilder:
             "c.place_text, c.source_id, c.status, c.confidence, c.reviewed, c.value_org "
             "FROM claims c "
             f"WHERE c.place_id IN ({marks}) AND COALESCE(c.negated, 0) = 0 "
-            f"AND {place_status_filter} {living_filter} "
+            f"{place_status_filter} {living_filter} "
             f"ORDER BY {claim_date_order_sql('c')}",
             scope,
         ).fetchall()
@@ -24015,7 +24052,7 @@ class _SiteBuilder:
         at = str(self._row_place_html(c['place_id'], lid, page_dir) or '')
         shown_place = self._public_place(c['place_id']) if c['place_id'] else None
         prep = self._place_prep(shown_place) if at else 'in'
-        unworded = not self.linked and self._claim_unworded(c['id'])
+        unworded = self._withholds(lambda: self._claim_unworded(c['id']))
         # `_value_html` scrubs the words itself after setting the value's
         # links aside, so a link keeps its id and renders.
         raw = _drop_type_lead(c['value'] or '', c['type'])
@@ -24346,7 +24383,7 @@ class _SiteBuilder:
         page_sources = {normalize_id(str(c['source_id'])) for c in claim_rows if c['source_id']}
         event_sources = {s for eid in event_ids for s in self.event_views[eid].sources}
         listed = [sid for sid in named_here | page_sources | event_sources
-                  if sid in self.source_meta and (self.linked or sid in self.source_pages)]
+                  if sid in self.source_meta and (not self._withholds(lambda: sid not in self.source_pages))]
         listed.sort(key=lambda sid: (self.source_meta[sid]['date_min'] or '9999',
                                      fold_accents(self.source_meta[sid]['title'] or '').lower(), sid))
         for sid in listed:
@@ -24487,7 +24524,7 @@ class _SiteBuilder:
             org = ' '.join(str(c['value_org'] or '').split())
             if not org or c['status'] != 'accepted':
                 continue
-            if not self.linked and self._claim_unworded(c['id']):
+            if self._withholds(lambda: self._claim_unworded(c['id'])):
                 continue
             seen.setdefault(fold_accents(org).casefold(), org)
         return list(seen.values())
@@ -24903,14 +24940,14 @@ class _SiteBuilder:
         cards = (self._discovery_cards(entries, page_dir)
                  if body and in_entries + lines_in(intro) == lines_in(body) else [])
         intro_html = (_prose_to_html(self._discovery_words(intro), render, embed,
-                                     drop_private=not self.linked, keep_event=self._event_public)
+                                     drop_private=self._drop_private(self._discovery_words(intro)), keep_event=self._event_public)
                       if cards and intro else '')
         years: list[dict] = []
         for card in cards:
             if not years or years[-1]['year'] != card['year']:
                 years.append({'year': card['year'], 'cards': []})
             years[-1]['cards'].append(card)
-        content_html = ('' if cards else _prose_to_html(body, render, embed, drop_private=not self.linked,
+        content_html = ('' if cards else _prose_to_html(body, render, embed, drop_private=self._drop_private(body),
                                                          keep_event=self._event_public) if body else '')
         self._write_page(self.out_dir / 'discoveries.html', 'discoveries.html', {
             'content_html': self._markup(content_html) if content_html else None,
@@ -24969,7 +25006,7 @@ class _SiteBuilder:
         shared build only): the day in words, the trailing links set apart.
         Applied where a page shows them, so the What's new page still reads
         each entry's stored day to put it in its month."""
-        if self.linked or not text:
+        if not self._withholds(lambda: bool(text)):
             return text
         return '\n'.join(_discovery_line_words(ln) for ln in text.split('\n'))
 
@@ -25042,7 +25079,7 @@ class _SiteBuilder:
                 # Through the same renderer as the links line, so a withheld
                 # person reads the same in both.
                 'headline': self._markup(_inline_html(headline.strip(), render).strip()),
-                'body': (self._markup(_prose_to_html(body, render, embed, drop_private=not self.linked,
+                'body': (self._markup(_prose_to_html(body, render, embed, drop_private=self._drop_private(body),
                                                      keep_event=self._event_public))
                          if body else None),
                 'links': (self._markup(' · '.join(
@@ -25112,7 +25149,7 @@ class _SiteBuilder:
         # it fences keeps only its closer). The two used to run drafts-first,
         # which cut a draft back to its heading - fence opener included - and
         # published the fenced text after the draft (round-1 review of #305).
-        text, problem = withhold_private_and_drafts(text, drop_private=not self.linked)
+        text, problem = withhold_private_and_drafts(text, drop_private=self._drop_private(text))
         if problem is not None:
             self.messages.append(
                 'WARNING: a draft marker in notes/discoveries.md is damaged '
@@ -25206,7 +25243,7 @@ class _SiteBuilder:
                 return _VITAL_LABELS[ctype].lower()
             return ctype.replace('_', ' ').replace('-', ' ') or 'fact'
 
-        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         facts: dict[str, dict[str, list]] = {}    # month -> pid -> [(reviewed, cid, word)]
         first_seen: dict[str, str] = {}           # pid -> earliest reviewed
         source_first: dict[str, str] = {}         # sid -> earliest reviewed
@@ -25258,7 +25295,7 @@ class _SiteBuilder:
                 # The month comes from the stored day; the reader sees it in
                 # words, as on the Discoveries page and the home page.
                 discoveries.setdefault(month, []).append(self._markup(
-                    _prose_to_html(self._discovery_words(chunk), render, embed, drop_private=not self.linked, keep_event=self._event_public)))
+                    _prose_to_html(self._discovery_words(chunk), render, embed, drop_private=self._drop_private(self._discovery_words(chunk)), keep_event=self._event_public)))
 
         def by_name(pid: str):
             return (fold_accents(self.person_meta[pid]['name'] or '').lower(), pid)
@@ -25364,9 +25401,9 @@ class _SiteBuilder:
             # merely withheld - the node carries no citation to redact, and only
             # living people are redacted outright. Drop only a restricted claim or a
             # hard-restricted source (DNA / by-request / publication_ok:false).
-            if not self.linked and normalize_id(str(r['id'])) in self.restricted_claims:
+            if self._withholds(lambda: normalize_id(str(r['id'])) in self.restricted_claims):
                 continue
-            if not self.linked and self._source_hard_restricted(r['source_id']):
+            if self._withholds(lambda: self._source_hard_restricted(r['source_id'])):
                 continue
             # A birth record shared with a living twin is his birthday too, so
             # the node leaves it off as her summary box does (`_claim_verdicts`).
@@ -25397,8 +25434,15 @@ class _SiteBuilder:
         (`_build_tree_data`) all ask it (chart plan 13-2); person pages,
         timelines and search keep their own rules. The answer depends on the build date (`_today`):
         a child who turns 18 appears on the next rebuild."""
-        if self.linked:
+        if self._for_preview():
             return 'shown'
+        kind = self._shared_tree_card_kind(pid)
+        if kind != 'shown':
+            self._held_back('tree card')
+        return kind
+
+    def _shared_tree_card_kind(self, pid: str) -> str:
+        """`_tree_card_kind` by the family site's rules."""
         meta = self.person_meta.get(pid)
         if meta is None:
             return 'omit'
@@ -25592,7 +25636,7 @@ class _SiteBuilder:
         def shown(pid) -> str | None:
             if pid not in shown_id:
                 meta = self.person_meta.get(pid)
-                if meta is None or (not self.linked and self._person_is_redacted(meta)):
+                if meta is None or (self._withholds(lambda: self._person_is_redacted(meta))):
                     shown_id[pid] = None
                 else:
                     shown_id[pid] = self._shown_row(meta)['id']
@@ -25602,9 +25646,9 @@ class _SiteBuilder:
             sid = normalize_id(str(raw)) if raw else None
             if not sid or sid not in self.source_meta:
                 return None
-            return sid if (self.linked or sid in self.source_pages) else None
+            return sid if (not self._withholds(lambda: sid not in self.source_pages)) else None
 
-        status = '' if self.linked else "AND c.status = 'accepted'"
+        status = self._status_sql("c.status = 'accepted'")
         for r in self.conn.execute(
                 'SELECT c.id, c.source_id, c.status, cp.person_id FROM claims c '
                 'JOIN claim_persons cp ON cp.claim_id = c.id '
@@ -25612,9 +25656,9 @@ class _SiteBuilder:
             sid = source_ok(r['source_id'])
             if sid is None:
                 continue
-            if not self.linked and (
+            if self._withholds(lambda: (
                     not self._claim_row_is_publishable(r['id'], r['source_id'], r['status'])
-                    or self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD):
+                    or self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD)):
                 continue
             pid = shown(r['person_id'])
             if pid:
@@ -25795,7 +25839,7 @@ class _SiteBuilder:
             'nodes': [dict(n, counts=_swarm_counts_text(n['s'], n['p'])) for n in nodes],
             'more': len(rows) - len(nodes),
             'groups': [{'id': g, 'label': label} for g, label in _SWARM_GROUPS if g in present],
-            'json': _json_for_script({'name': name, 'nodes': nodes}),
+            'json': self._site_json({'name': name, 'nodes': nodes}),
         }
 
     def _apex_ancestor(self, root_pid: str) -> str | None:
@@ -25865,7 +25909,7 @@ class _SiteBuilder:
                     other = r['other_id']
                     if other in seen:
                         continue
-                    if not self.linked and not self._has_public_tie(cur, 'parent', other):
+                    if self._withholds(lambda: not self._has_public_tie(cur, 'parent', other)):
                         continue
                     # A restricted or by-request ancestor is left out of the
                     # home tree, and the search does not climb past them
@@ -25896,7 +25940,7 @@ class _SiteBuilder:
         if meta is None:
             return {'p_id': display, 'name': display, 'sex': None,
                     'vitals': {'birth': None, 'death': None}, 'url': None}
-        if not self.linked and self._person_is_redacted(meta):
+        if self._withholds(lambda: self._person_is_redacted(meta)):
             return {'p_id': display, 'name': _LIVING_LABEL, 'sex': None,
                     'vitals': {'birth': None, 'death': None}, 'url': None}
         # A tie recorded with an old merged id shows the survivor (#237).
@@ -26063,7 +26107,7 @@ class _SiteBuilder:
         shown_id: dict[str, str] = {}
         placeholders = 0
         for pid in order:
-            if pid != seed and not self.linked and card_kind(pid) == 'private':
+            if pid != seed and self._withholds(lambda: card_kind(pid) == 'private'):
                 placeholders += 1
                 shown_id[pid] = f'private-{placeholders}'
             else:
@@ -26197,7 +26241,7 @@ class _SiteBuilder:
         meta = self.person_meta.get(pid)
         if meta is None:
             return {'name': fmt_id_display(pid), 'url': None, 'redacted': False, 'dates': no_dates}
-        if not self.linked and self._person_is_redacted(meta):
+        if self._withholds(lambda: self._person_is_redacted(meta)):
             return {'name': '', 'url': None, 'redacted': True, 'dates': no_dates}
         # A tie recorded with an old merged id shows the survivor (#237).
         meta = self._shown_row(meta)
@@ -26251,7 +26295,7 @@ class _SiteBuilder:
         row = self.conn.execute(
             "SELECT 1 FROM relationships WHERE person_id = ? AND rel = 'spouse' "
             "AND other_id = ? LIMIT 1", (pid1, pid2)).fetchone()
-        if row is not None and (self.linked or self._has_public_tie(pid1, 'spouse', pid2)):
+        if row is not None and not self._withholds(lambda: not self._has_public_tie(pid1, 'spouse', pid2)):
             return 'confirmed'
         if not self.workbench:
             return None
@@ -26380,12 +26424,12 @@ class _SiteBuilder:
                 # public adoption or census naming the pair. --linked shows
                 # every edge, same as everywhere else on this page.
                 ometa = self.person_meta.get(other)
-                if not self.linked and private_cards:
+                if self._withholds(lambda: private_cards):
                     if self._tree_card_kind(other) == 'omit':
                         continue
-                elif not self.linked and (ometa is None or self._person_is_redacted(ometa)):
+                elif self._withholds(lambda: (ometa is None or self._person_is_redacted(ometa))):
                     continue
-                if not self.linked and not self._tie_row_shown(pid, other, r):
+                if self._withholds(lambda: not self._tie_row_shown(pid, other, r)):
                     continue
                 subtype = (r['subtype'] or '').strip().lower() or None
                 entry = parent_rows.setdefault(
@@ -26579,9 +26623,9 @@ class _SiteBuilder:
                 other = r['other_id']
                 if other == pid:
                     continue
-                if not self.linked and not self._has_public_tie(pid, rel, other):
+                if self._withholds(lambda: not self._has_public_tie(pid, rel, other)):
                     continue
-                if not self.linked and private_cards:
+                if self._withholds(lambda: private_cards):
                     if self._tree_card_kind(other) == 'omit':
                         continue
                 elif not self.linked:
@@ -26655,7 +26699,7 @@ class _SiteBuilder:
                     "WHERE person_id = ? AND rel = 'parent' "
                     "ORDER BY other_id", (ch['id'],))
                 if r['other_id'] != pid and (
-                    self.linked or self._has_public_tie(ch['id'], 'parent', r['other_id']))
+                    not self._withholds(lambda: not self._has_public_tie(ch['id'], 'parent', r['other_id'])))
             ]
         result = {'spouses': spouses, 'children': children}
         if include_siblings:
@@ -26853,7 +26897,7 @@ class _SiteBuilder:
                 b = canon.get(other)
                 if b is None or b == a or kind(b) == 'omit':
                     continue
-                if not self.linked and not self._tie_row_shown(pid, other, r):
+                if self._withholds(lambda: not self._tie_row_shown(pid, other, r)):
                     continue
                 sub = _tree_row_subtype(r)
                 tie = parents.setdefault(a, {}).get(b)
@@ -26870,7 +26914,7 @@ class _SiteBuilder:
                 b = canon.get(other)
                 if b is None or b == a or kind(b) == 'omit':
                     continue
-                if not self.linked and not self._tie_row_shown(pid, other, r):
+                if self._withholds(lambda: not self._tie_row_shown(pid, other, r)):
                     continue
                 key = frozenset((a, b))
                 start = str(r['date_start'] or '')
@@ -26956,7 +27000,7 @@ class _SiteBuilder:
                 # fostering, a step tie) stays home: the tie is left out, not
                 # blanked, or the chart would seat an adoptive parent as a
                 # birth parent.
-                if private and not self.linked and not is_genetic_parent_subtype(sub):
+                if private and self._withholds(lambda: not is_genetic_parent_subtype(sub)):
                     continue
                 mark = 'h' if tie['h'] else ('w' if tie['conf'] == 'low' and not private else '')
                 entry = [keys[par], '' if is_genetic_parent_subtype(sub) else sub, mark]
@@ -26979,7 +27023,7 @@ class _SiteBuilder:
                 continue
             # Two Private cards are never shown married: that would join two
             # families through a living couple no chart draws anyway.
-            if not self.linked and kind(a) == 'private' and kind(b) == 'private':
+            if self._withholds(lambda: kind(a) == 'private' and kind(b) == 'private'):
                 continue
             private = kind(a) == 'private' or kind(b) == 'private'
             m = marriages[key]
@@ -27254,7 +27298,7 @@ class _SiteBuilder:
             meta = self.person_meta.get(pid)
             if (pid not in self.person_pages or meta is None
                     or self._shown_row(meta)['id'] != pid
-                    or (not self.linked and self._person_is_redacted(meta))):
+                    or (self._withholds(lambda: self._person_is_redacted(meta)))):
                 continue
             words = self._kin_words(pid)
             if not words:
@@ -27342,11 +27386,14 @@ class _SiteBuilder:
             return None
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
-            self._put_text(self.data_dir / f'tree_{normalize_id(seed)}_{mode}.json',
-                           self._filled(json.dumps(tree, indent=2, ensure_ascii=False), 'tree data'))
+            # Each site's words are put in before the data is written as
+            # JSON, so a slot's words are escaped as JSON escapes them.
+            self._put_both(self.data_dir / f'tree_{normalize_id(seed)}_{mode}.json',
+                           lambda site: json.dumps(self._site_value(tree, site, 'tree data'),
+                                                   indent=2, ensure_ascii=False))
         except OSError as e:
             self.messages.append(f'WARNING: could not write tree data for {fmt_id_display(seed)} ({e}).')
-        return {'data_json': self._markup(_json_for_script(tree)), 'caption': caption,
+        return {'data_json': self._site_json(tree, _json_for_script), 'caption': caption,
                 'initial_depth': initial_depth,
                 'has_weak': any(n.get('line_confidence') == 'low' for n in tree['nodes']),
                 'weak_key': _WEAK_LINE_KEY,
@@ -27558,7 +27605,7 @@ class _SiteBuilder:
 
         hub_meta = self.person_meta.get(hub)
         hub_private = self._tree_card_kind(hub) == 'private'
-        if not self.linked and hub_meta and self._person_is_redacted(hub_meta):
+        if self._withholds(lambda: hub_meta and self._person_is_redacted(hub_meta)):
             hub_name = _LIVING_LABEL
         elif hub_meta and self._shown_row(hub_meta)['name']:
             hub_name = self._shown_row(hub_meta)['name']
@@ -27703,12 +27750,12 @@ class _SiteBuilder:
             kind = id_type_of(rid) if rid else None
             if kind == 'P' and rid in self.person_meta:
                 meta = self.person_meta[rid]
-                if not self.linked and self._person_is_redacted(meta):
+                if self._withholds(lambda: self._person_is_redacted(meta)):
                     return _LIVING_LABEL
                 shown = self._shown_row(meta)
                 restricted = (self.restricted_names.get(rid, set())
                               | self.restricted_names.get(shown['id'], set()))
-                if display and not self.linked and same_name_key(display) in restricted:
+                if display and self._withholds(lambda: same_name_key(display) in restricted):
                     display = ''
                 return display or shown['name'] or ''
             if kind == 'L':
@@ -27725,12 +27772,12 @@ class _SiteBuilder:
                 view = self.event_views.get(rid)
                 return (display or view.title) if view else (display or '')
             if kind == 'S':
-                if rid in self.source_meta and (self.linked or rid in self.source_pages):
+                if rid in self.source_meta and (not self._withholds(lambda: rid not in self.source_pages)):
                     return display or self.source_meta[rid]['title'] or ''
                 return ''
-            if kind is None and not self.linked and (
+            if kind is None and self._withholds(lambda: (
                     not self._alias_table_ok or self._name_is_sensitive(target.lower())
-                    or (display and self._name_is_sensitive(display.lower()))):
+                    or (display and self._name_is_sensitive(display.lower())))):
                 return _LIVING_LABEL
             return display or ('' if kind else target)
 
@@ -27767,7 +27814,7 @@ class _SiteBuilder:
                     return
             if kind == 'P':
                 meta = self.person_meta.get(rid)
-                if meta is None or (not self.linked and self._person_is_redacted(meta)):
+                if meta is None or (self._withholds(lambda: self._person_is_redacted(meta))):
                     return
                 key, rid = 'people', self._shown_row(meta)['id']
             elif kind == 'L':
@@ -27874,7 +27921,7 @@ class _SiteBuilder:
                 figures[0] -= 1
             return out
 
-        body = _prose_to_html(view['body'], render, embed, drop_private=not self.linked,
+        body = _prose_to_html(view['body'], render, embed, drop_private=self._drop_private(view['body']),
                               keep_event=self._event_public)
         for sid in view['sources']:      # every record it lists, cited or not
             self._footnote_number(sid)
@@ -28332,7 +28379,7 @@ class _SiteBuilder:
             if meta is None:
                 problem = ('is not in the index. Check the code, or run `fha index` if the '
                            'person was just added')
-            elif not self.linked and self._person_is_redacted(meta):
+            elif self._withholds(lambda: self._person_is_redacted(meta)):
                 problem = ('is living, of unknown living status or kept private, so the '
                            'shareable site cannot feature them')
             elif self._shown_row(meta)['id'] not in self.person_pages:
@@ -28712,7 +28759,7 @@ class _SiteBuilder:
             if meta is None:
                 continue
             pid = self._shown_row(meta)['id']
-            if pid not in shown_people or (not self.linked and self._person_is_redacted(meta)):
+            if pid not in shown_people or (self._withholds(lambda: self._person_is_redacted(meta))):
                 continue
             if not self._claim_row_is_publishable(r['id'], r['source_id'], r['status']):
                 continue
@@ -28886,13 +28933,13 @@ class _SiteBuilder:
                     # withholds the whole intro rather than leak partial draft.
                     # The private fence goes in the same pass.
                     body, problem = withhold_private_and_drafts(
-                        body, drop_private=not self.linked)
+                        body, drop_private=self._drop_private(body))
                     if problem is not None:
                         self.messages.append(
                             'WARNING: a draft marker in notes/home.md is damaged '
                             f'({problem}) - the homepage intro is withheld until it is fixed.')
                     elif body.strip():
-                        intro = self._markup(_prose_to_html(body, render, embed, drop_private=not self.linked, keep_event=self._event_public))
+                        intro = self._markup(_prose_to_html(body, render, embed, drop_private=self._drop_private(body), keep_event=self._event_public))
                         if self.workbench:
                             intro_raw = body_as_written
             except Exception as e:  # noqa: BLE001 - a bad home.md just falls back to the default
@@ -29026,7 +29073,7 @@ class _SiteBuilder:
             # name; else the h1 is the name and the masthead leaves it out.
             'masthead_name': bool(hero_title),
             'featured_article': featured_articles[0] if featured_articles else None,
-            'featured_articles': (self._markup(_json_for_script(featured_articles))
+            'featured_articles': (self._site_json(featured_articles)
                                   if len(featured_articles) > 1 else None),
             'featured_min_words': self.featured_min_words,
             'family_lines': family_lines,
@@ -29330,7 +29377,7 @@ class _SiteBuilder:
         for field, value, marker in person_other_name_entries(meta):
             marked = str('' if marker is None else marker).strip().lower() not in (
                 '', 'false', 'none', '0')
-            if not self.linked and (marked or same_name_key(value) in private):
+            if self._withholds(lambda: (marked or same_name_key(value) in private)):
                 continue
             names.append((field, value))
         self._other_names_cache[pid] = names
@@ -29534,7 +29581,7 @@ class _SiteBuilder:
         place pages ask which names it holds, so they link only those."""
         if self._organizations_cache is not None:
             return self._organizations_cache
-        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT c.id, c.value_org, c.source_id FROM claims c "
             "WHERE c.value_org IS NOT NULL AND TRIM(c.value_org) != '' "
@@ -29545,9 +29592,9 @@ class _SiteBuilder:
             sid = normalize_id(str(r['source_id'])) if r['source_id'] else None
             if not sid or sid not in self.source_pages:
                 continue
-            if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
+            if self._withholds(lambda: (normalize_id(str(r['id'])) in self.restricted_claims
                                     or self._source_hard_restricted(sid)
-                                    or self._claim_unworded(r['id'])):
+                                    or self._claim_unworded(r['id']))):
                 continue
             name = ' '.join(str(r['value_org']).split())
             entry = found.setdefault(fold_accents(name).casefold(), {
@@ -29572,7 +29619,10 @@ class _SiteBuilder:
         self._note_output(path)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            self._put_text(path, self._filled(_search_data_js(data, global_name), name), newline='\n')
+            # The words go in before the data is written out, so they are
+            # escaped as its own text is (a slot filled in after would not be).
+            self._put_text(path, self._filled(
+                _search_data_js(self._site_value(data, where=name), global_name), name), newline='\n')
         except OSError as e:
             self.messages.append(
                 f'WARNING: could not write {path.name} ({e}), so {lost}. '
@@ -29694,16 +29744,16 @@ class _SiteBuilder:
             if shown in person_at:
                 linked_people.setdefault(sid, set()).add(person_at[shown])
 
-        status = '' if self.linked else "AND status = 'accepted'"
+        status = self._status_sql("status = 'accepted'")
         for r in self.conn.execute(
                 f'SELECT id, source_id, status FROM claims WHERE source_id IS NOT NULL {status} '
                 'ORDER BY id').fetchall():
             sid = normalize_id(str(r['source_id']))
             if sid not in source_at:
                 continue
-            if not self.linked and (
+            if self._withholds(lambda: (
                     not self._claim_row_is_publishable(r['id'], r['source_id'], r['status'])
-                    or self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD):
+                    or self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD)):
                 continue
             for pid in self._shown_claim_people(r['id']):
                 add(sid, pid)
@@ -30230,7 +30280,7 @@ class _SiteBuilder:
         couple of years, including when the earliest marriage shown is dated
         too loosely to say (a `184X` wedding and an 1860 remarriage give no
         age, not the age at the second wedding)."""
-        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         dates: list[tuple[str, str]] = []
         for r in self.conn.execute(
             "SELECT c.id, c.type, c.date_edtf, c.source_id FROM claims c "
@@ -30239,9 +30289,9 @@ class _SiteBuilder:
             f"AND COALESCE(c.negated, 0) = 0 {living_filter} ORDER BY c.id", (pid,)):
             if not self._claim_is_own_vital(pid, r['id'], 'marriage'):
                 continue
-            if not self.linked and normalize_id(str(r['id'])) in self.restricted_claims:
+            if self._withholds(lambda: normalize_id(str(r['id'])) in self.restricted_claims):
                 continue
-            if not self.linked and self._source_hard_restricted(r['source_id']):
+            if self._withholds(lambda: self._source_hard_restricted(r['source_id'])):
                 continue
             if self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD:
                 continue
@@ -30293,8 +30343,8 @@ class _SiteBuilder:
                 continue
             if not is_genetic_parent_subtype((r['subtype'] or '').strip().lower() or None):
                 continue
-            if not self.linked and not self._claim_row_is_publishable(
-                    r['claim_id'], r['source_id'], r['status']):
+            if self._withholds(lambda: not self._claim_row_is_publishable(
+                    r['claim_id'], r['source_id'], r['status'])):
                 continue
             found.add(other)
         return found
@@ -30774,7 +30824,7 @@ class _SiteBuilder:
         try:
             body = (read_record(path, on_decode_error=_raise_friendly_decode_error)
                     .get('body') or '').strip()
-            body, problem = withhold_private_and_drafts(body, drop_private=not self.linked)
+            body, problem = withhold_private_and_drafts(body, drop_private=self._drop_private(body))
             if problem is not None:
                 self.messages.append(
                     f'WARNING: a draft marker in notes/surnames/{slug}.md is damaged ({problem}); '
@@ -30782,7 +30832,7 @@ class _SiteBuilder:
                 return None
             if body.strip():
                 return self._markup(_prose_to_html(body, render, embed,
-                                                   drop_private=not self.linked, keep_event=self._event_public))
+                                                   drop_private=self._drop_private(body), keep_event=self._event_public))
         except Exception as e:  # noqa: BLE001 - a bad note must not stop the page
             self.messages.append(
                 f'WARNING: notes/surnames/{slug}.md could not be read ({e}); its page has no notes.')
@@ -31034,9 +31084,35 @@ class _SiteBuilder:
         so a copy or a sync of the folder sends only what changed
         (`site_shared`). The records a photo page or gallery names are
         noted for the next quick build (`_shared_refs`)."""
+        self._no_preview_writes(path)
         if self._shared_refs is not None:
             self._shared_refs |= site_shared.refs_in(text)
         site_shared.write_if_changed(path, site_shared.page_bytes(text, newline))
+
+    def _put_both(self, path: Path, words, newline: str | None = None, where: str = 'page') -> None:
+        """Write a page or data file whose words differ by site: `words(site)`
+        gives them for a site (its slots filled in for it). This build's own
+        site is written; in `fha site --both` the preview's copy is kept for
+        the record page being built (`_both_keep`)."""
+        self._put_text(path, words(self.slots.own if self.slots is not None else None), newline)
+        self._both_keep(path, words, newline)
+
+    def _both_keep(self, path: Path, words, newline: str | None = None) -> None:
+        """Keep the preview's copy of a file the record page being built just
+        wrote (`fha site --both`). Words that cannot be filled in for the
+        preview make the page "different"."""
+        unit = self._both_unit if self._both_watching() else None
+        if unit is None:
+            return
+        try:
+            text = words(site_slots.LINKED)
+        except site_slots.MissingSlotText:
+            unit['why'] = unit['why'] or 'preview words missing'
+            return
+        if site_both.shared_only_media_in(text):
+            # The preview's copy links a picture only the family site makes.
+            unit['why'] = unit['why'] or 'links a family site picture'
+        unit['texts'][_posix_rel(path, self.out_dir)] = (site_both.pack(text), newline)
 
     def _write_page(self, path: Path, template: str, ctx: dict) -> None:
         """Render `template` with shared context and write it. Per-page failures
@@ -31107,9 +31183,152 @@ class _SiteBuilder:
             raise ValueError('a build that keeps both sites renders for the shared site')
         self.slots = site_slots.SlotTable(site_slots.SHARED, (site_slots.LINKED,))
         self.linked = self.slots.flag(False)
+        # The preview's warnings, made while its words of a slot are worked
+        # out, are put aside: the preview's own build gives its own.
+        self.slots.enter = functools.partial(site_both.other_site, self)
         # The preview's small pictures are the saved copies (`_preview_copy`).
         if self.preview_cache is None and not self.workbench and _PIL_AVAILABLE:
             self.preview_cache = _DerivativeCache(self.archive_root, self.fha_config)
+
+    def _watch_both_sites(self, twin: '_SiteBuilder', donations: 'site_both.Donations') -> None:
+        """`fha site --both` (#746, 4c): keep both sites' words
+        (`_keep_both_sites`) and watch every read that can differ between
+        the sites (`site_both.watch_builder`), against `twin`, a preview
+        builder prepared on the same records. Each record page that read
+        nothing differing is handed to the preview's build (`donations`).
+        Called after `prepare`, before `run`."""
+        self._keep_both_sites()
+        # The SQL filters the claim and person queries read: a row they hold
+        # back counts as a miss for the page reading it. Re-registered on
+        # this builder's own connection, answering exactly as before.
+        redacted = set(self._redacted_ids)
+        verdicts = dict(self._claim_verdicts)
+        cut = set(self._cut_claim_ids)
+        table = self.slots
+
+        def person_redacted(pid):
+            held = pid in redacted
+            if held and table.counting():
+                table.count('index filter: person withheld')
+            return held
+
+        def claim_withheld(cid):
+            held = verdicts.get(cid) == CLAIM_WITHHELD
+            if (held or cid in cut) and table.counting():
+                table.count('index filter: claim withheld' if held else 'claim date cut')
+            return held
+        self.conn.create_function('fha_person_redacted', 1, person_redacted, deterministic=True)
+        self.conn.create_function('fha_claim_withheld', 1, claim_withheld, deterministic=True)
+        self._watch_cut_dates(cut)
+
+        def held(flag):
+            if flag and table.counting():
+                table.count('index filter: review status')
+            return 0
+        self.conn.create_function('fha_held', 1, held, deterministic=True)
+        self._both_donations = donations
+        self._both_unit: dict | None = None
+        self._both_setup = site_both.watch_builder(self, twin)
+
+    def _watch_cut_dates(self, cut: set[str]) -> None:
+        """`fha site --both`: every read of a date the family site gives as a
+        year only (`_year_only_facts`) counts a miss for the page reading it,
+        since the preview gives that date whole. The copy of the claims table
+        is made again with those three dates worked out as they are read
+        (SQLite's generated columns), through a filter that counts. The
+        values read are the same as before, byte for byte; two columns are
+        added at the end, which no page reads."""
+        if not cut:
+            return
+        table = self.slots
+
+        def cut_date(value):
+            if table.counting():
+                table.count('claim date cut')
+            return value
+        self.conn.create_function('fha_cut_date', 1, cut_date, deterministic=True)
+        info = list(self.conn.execute('PRAGMA temp.table_info(claims)'))
+        dated = ('date_edtf', 'date_min', 'date_max')
+        plain = [r[1] for r in info if r[1] not in dated]
+        parts = []
+        for r in info:
+            name, kind = r[1], r[2] or ''
+            if name in dated:
+                parts.append(f'{name} {kind} GENERATED ALWAYS AS (CASE WHEN fha_cut '
+                             f'THEN fha_cut_date(fha_raw_{name}) ELSE fha_raw_{name} END) VIRTUAL')
+            else:
+                parts.append(f'{name} {kind}'.strip())
+        parts += ['fha_cut INTEGER'] + [f'fha_raw_{name}' for name in dated]
+        self.conn.execute('ALTER TABLE temp.claims RENAME TO fha_claims_before_watch')
+        self.conn.execute(f'CREATE TEMP TABLE claims ({", ".join(parts)})')
+        self.conn.execute(
+            f'INSERT INTO temp.claims(rowid, {", ".join(plain)}, fha_cut, '
+            f'{", ".join("fha_raw_" + n for n in dated)}) '
+            f'SELECT rowid, {", ".join(plain)}, id IN (SELECT id FROM temp.fha_year_only_claims), '
+            f'{", ".join(dated)} FROM temp.fha_claims_before_watch ORDER BY rowid')
+        self.conn.execute('DROP TABLE temp.fha_claims_before_watch')
+        self.conn.execute('CREATE UNIQUE INDEX temp.idx_year_only_claims_id ON claims(id)')
+        self.conn.execute('CREATE INDEX temp.idx_year_only_claims_source_id ON claims(source_id)')
+        self.conn.execute('CREATE INDEX temp.idx_year_only_claims_place_id ON claims(place_id)')
+
+    def _both_watching(self) -> bool:
+        """Is this a family-site build in `fha site --both`, watching what
+        its pages read (`_watch_both_sites`)?"""
+        return '_both' in self.__dict__
+
+    def _for_preview(self) -> bool:
+        """Is the site being worked out right now the owner's preview?
+        Read without counting a miss (`fha site --both`), so only where
+        whatever the answer changes is counted by what follows: a check
+        that counts when it holds something back (`_withholds`,
+        `_held_back`), or an index filter whose SQL function counts
+        (`_watch_both_sites`). Anywhere else, read `self.linked`."""
+        if self.slots is not None:
+            ctx = self.slots.context
+            return (ctx[-1] if ctx else self.slots.own) == site_slots.LINKED
+        return bool(self.linked)
+
+    def _withholds(self, check, why: str = 'withheld') -> bool:
+        """`not self.linked and check()`: does the family site hold this
+        back? The preview holds back nothing, and never asks. In `fha site
+        --both`, a yes counts a miss for the page (`_held_back`): the
+        preview would show it."""
+        if self._for_preview():
+            return False
+        held = bool(check())
+        if held:
+            self._held_back(why)
+        return held
+
+    def _drop_private(self, text) -> bool:
+        """`drop_private` for prose on this site: the family site cuts
+        `<!-- private -->` fences, the preview keeps their words. In `fha
+        site --both`, prose holding any HTML comment (a fence, or a draft
+        marker) counts a miss on the family site (`_held_back`)."""
+        if self._for_preview():
+            return False
+        if text and '<!--' in str(text) and _PRIVATE_MARK_RE.search(str(text)):
+            self._held_back('private fence')
+        return True
+
+    def _status_sql(self, shared: str, preview: str = '') -> str:
+        """A review-status filter that differs by site: `shared` (an SQL
+        condition, the family site's) or `preview` (the preview's, '' for
+        none), each as `AND (...)`, or '' for none. In `fha site --both` the
+        family site's filter also counts a miss for each row it holds back
+        that the preview shows (`fha_held`), and gives the same rows."""
+        if self._for_preview():
+            return f'AND ({preview})' if preview else ''
+        if self._both_watching():
+            shows = f'({preview}) IS 1' if preview else '1'
+            return f'AND (({shared}) OR fha_held(({shared}) IS NOT 1 AND {shows}))'
+        return f'AND ({shared})'
+
+    def _held_back(self, why: str = 'withheld') -> None:
+        """The family site just held something back that the preview shows:
+        in `fha site --both` the page is not the same on both sites."""
+        if self.slots is not None and self.slots.counting():
+            self.slots.count(why)
 
     def _own_site_is_linked(self) -> bool:
         """Is this build's own site the preview? Read without counting a
@@ -31190,6 +31409,32 @@ class _SiteBuilder:
         if self.slots is None:
             return site_slots.check_filled(text, where)
         return self.slots.fill(text, site, where)
+
+    def _site_value(self, value, site: str | None = None, where: str = 'page data'):
+        """`value` (page data: text, or dicts and lists of it) with every
+        slot in it filled in for `site` (this build's own by default)."""
+        if self.slots is None:
+            return value
+        return site_slots.fill_value(value, lambda t: self._filled(t, where, site))
+
+    def _site_json(self, value, dump=None):
+        """`dump(value)` (`_json_for_script` by default) as a page prints it,
+        each site's words put in before the data is written, so they are
+        escaped as the data's own text is: a slot is never filled in after,
+        where its words (HTML, quotes) would break the data. With slots in
+        `value`, one block holding each site's copy (`_block`)."""
+        dump = dump or _json_for_script
+        if self.slots is None or site_slots.find_marker(repr(value)) is None:
+            return self._markup(dump(value))
+
+        def words(site: str):
+            return lambda: self._markup(dump(self._site_value(value, site)))
+        try:
+            return self._markup(self.slots.block({s: words(s) for s in self.slots.sites}))
+        except site_slots.MissingSlotText:
+            # Words that cannot be filled in for the other site: this site's
+            # copy alone, and the page is not the same on both (a miss).
+            return self.slots._miss(words(self.slots.own)(), 'page data words missing')
 
     def _record_words(self, rec: dict, key: str) -> dict:
         """A build record (`_build_unit`) with this build's own words in
@@ -31297,7 +31542,10 @@ class _SiteBuilder:
                 full['linked'] = self.slots.flag(full['linked'])
             self._note_output(path)
             path.parent.mkdir(parents=True, exist_ok=True)
-            text = self._page_text(tmpl.render(**full), path)
+            rendered = tmpl.render(**full)
+            text = self._page_text(rendered, path)
+            # `fha site --both`: the preview's copy of a record page.
+            self._both_keep(path, lambda site: self._page_text(rendered, path, site))
             if template == 'source.html' and normalize_id(path.stem) in self._related_pending:
                 # Its "Related sources" need other pages' fact counts, known
                 # only when every source page is built: hold the page (packed
@@ -31649,10 +31897,21 @@ class _SiteBuilder:
         """Remember that this build wrote `path`, against the record page
         being built (`_unit`) or the shared pages, so the next `--changed`
         build knows which files belong to which page."""
+        self._no_preview_writes(path)
         if self._unit is not None:
             self._unit['files'].add(path)
         else:
             self.shared_files.add(path)
+
+    def _no_preview_writes(self, path: Path) -> None:
+        """In `fha site --both`, nothing worked out for the preview's words
+        of a slot may write into the family site's folder: that page is not
+        written (it fails, and the family site is held back until it can be
+        built), and nothing is put in the folder for it."""
+        if self._both_watching() and self.__dict__['_both'].other():
+            raise site_slots.CrossedSites(
+                f'{Path(path).name}: a file was about to be written into the family '
+                "site while the preview's words were worked out")
 
     def _note_external(self, path: Path) -> None:
         """Remember the size and time of a file outside the records that
@@ -31722,6 +31981,20 @@ class _SiteBuilder:
                 # build carrying on already has the line of a page it reads back.
                 self._journal_unit(key, rec)
             return
+        take = self.__dict__.get('_both_take')
+        if take is not None:
+            # `fha site --both`: the family site's build found this page the
+            # same on both sites and handed over the preview's copy.
+            given = take.pages.pop(key, None)
+            if given is not None:
+                self._take_page(key, given)
+                return
+        both = self._both_watching()
+        if both:
+            self.__dict__['_both'].verify(self)
+            self.__dict__['_both'].segment()
+            both_start = self.slots.counted
+            self._both_unit = {'texts': {}, 'why': None}
         failures_before = len(self._page_failures)
         failed: Exception | None = None
         seen_on, self._photo_seen_on = self._photo_seen_on, {}
@@ -31775,16 +32048,129 @@ class _SiteBuilder:
                 rec['tally'] = [sorted(pids), sorted(sids)]
                 if rid in self._place_glance:
                     rec['glance'] = self._place_glance[rid]
+            raw = rec
             # The record outlives this build and its markers would not.
             rec = self._record_words(rec, key)
             self.unit_log[key] = rec
             self._merge_unit(rec, replayed=False, key=key)
         problem = (f'{type(failed).__name__}: {failed}' if failed is not None else
                    next((why for _path, why in self._page_failures[failures_before:]), None))
+        if both:
+            self._give_page(key, raw, problem, both_start)
         if problem is not None:
             self._skip_unit(key, problem)
             return
         self._journal_unit(key, rec)
+        self._journal_links()
+
+    # - `fha site --both`: a page the same on both sites, handed over -
+
+    def _give_page(self, key: str, raw: dict, problem: str | None, start: int) -> None:
+        """After the family site's build of record page `key` (`fha site
+        --both`): when nothing it read differs between the sites (no miss
+        counted since `start`) and every file it wrote has the preview's
+        copy, hand the preview's build that copy (`site_both.Donation`).
+        Otherwise the preview's build works the page out itself."""
+        watch = self.__dict__['_both']
+        unit, self._both_unit = self._both_unit, None
+        site_both.watch_new_values(self)
+        donations = self._both_donations
+        why = self._why_not_same(key, raw, problem, start, unit)
+        linked_rec = None
+        if why is None:
+            try:
+                linked_rec = site_slots.fill_value(
+                    raw, lambda t: self._filled(t, key, site_slots.LINKED))
+            except (site_slots.MissingSlotText, site_slots.LeftoverSlot):
+                why = 'preview words missing'
+        copies: dict[str, bytes] = {}
+        files: list[str] = []
+        if why is None:
+            for rel in linked_rec['files']:
+                if rel in unit['texts']:
+                    files.append(rel)
+                elif rel.startswith(site_both.COPIED_FOLDERS):
+                    try:
+                        copies[rel] = (self.out_dir / rel).read_bytes()
+                    except OSError:
+                        why = 'file not kept'
+                        break
+                    files.append(rel)
+                elif not rel.startswith(site_both.FAMILY_SITE_ONLY):
+                    why = 'file not kept'
+                    break
+        watch.verify(self)
+        watch.segment()
+        donations.note(why)
+        if why is not None:
+            return
+        linked_rec['files'] = files
+        rid = key.split(':', 1)[1]
+        related = self._related_pending.get(rid) if key.startswith('s:') else None
+        held_path = self.sources_dir / _page_filename(rid) if related else None
+        donations.pages[key] = site_both.Donation(
+            key=key, texts=unit['texts'], copies=copies, rec=linked_rec,
+            reads={p: self.external_reads.get(p) for p in linked_rec['reads']},
+            walks={r: self.photo_name_walks.get(r) for r in linked_rec['walks']},
+            related=[list(x) for x in related] if related else None,
+            held=(_posix_rel(held_path, self.out_dir)
+                  if held_path is not None and held_path in self._held_pages else None))
+
+    def _why_not_same(self, key: str, raw: dict, problem: str | None, start: int,
+                      unit: dict) -> str | None:
+        """Why record page `key` cannot be handed to the preview as it is,
+        or None when it can (`_give_page`). Fail closed: anything the page
+        left that may differ by site keeps it "different"."""
+        if problem is not None:
+            return 'page failed'
+        if self.slots.counted > start:
+            return 'read something that differs'
+        if unit['why']:
+            return unit['why']
+        if raw['messages']:
+            return 'warnings'
+        if raw['face_notes'] or raw['face_placed'] or raw['unmarked'] or raw['recordings']:
+            return 'photo notes'
+        return None
+
+    def _take_page(self, key: str, given: 'site_both.Donation') -> None:
+        """The preview's build of record page `key` in `fha site --both`:
+        write the copy the family site's build handed over, and take its
+        record as if the page had been built here (`_replay_unit`)."""
+        self.status.unit_started(self._status_name(key))
+        try:
+            for rel, (packed, newline) in given.texts.items():
+                path = self.out_dir / rel
+                if rel == given.held:
+                    # Its "Related sources" are drawn by this build, once
+                    # every source page is done (`_fill_related_sources`).
+                    self._held_pages[path] = packed
+                    continue
+                path.parent.mkdir(parents=True, exist_ok=True)
+                self._put_text(path, site_both.unpack(packed), newline)
+            for rel, data in given.copies.items():
+                path = self.out_dir / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    if path.read_bytes() == data:
+                        continue
+                except OSError:
+                    pass
+                path.write_bytes(data)
+        finally:
+            self.status.unit_done()
+        for path, sig in given.reads.items():
+            self.external_reads.setdefault(path, sig)
+        for ref, found in given.walks.items():
+            self.photo_name_walks.setdefault(ref, found)
+        rid = key.split(':', 1)[1]
+        if given.related:
+            self._related_pending[rid] = [tuple(x) for x in given.related]
+            self._related_chosen[rid] = [x[0] for x in given.related]
+        self._replay_unit(key, given.rec)
+        self.__dict__['_both_take'].taken += 1
+        self.__dict__['_both_take'].taken_keys.append(key)
+        self._journal_unit(key, given.rec)
         self._journal_links()
 
     # - the journal, stopping, and pages that fail (`site_journal`) -
@@ -32255,8 +32641,13 @@ def _site_payload(
     fresh: bool = False,
     swap: bool = False,
     announce=None,
+    both: 'site_both.BothRun | None' = None,
 ) -> dict:
     """Build the site and return a result dict.
+
+    `both` is this site's part in `fha site --both` (`run_both`): the
+    family site's build hands the preview's build each record page that is
+    the same on both sites.
 
     A full build writes into a staging folder beside `out_dir`
     (`site_journal.staging_dir`) and swaps it in when every page is done,
@@ -32354,6 +32745,17 @@ def _site_payload(
     # a file edited after this point is newer than the build's record of it,
     # so the next `--changed` build sees it (`site_changes`).
     inputs = None if dry_run else site_changes.scan_inputs(archive_root)
+    if both is not None:
+        # `fha site --both`: the preview's build takes the family site's pages
+        # only if it begins from exactly what that build began from.
+        began = {'inputs': inputs, 'photos': site_changes.photo_catalog_sig(archive_root),
+                 'config': site_journal.file_sig(archive_root / 'fha.yaml'),
+                 'index': site_journal.file_sig(archive_root / '.cache' / 'index.sqlite'),
+                 'tools': site_changes.site_tools_fingerprint()}
+        if both.gives:
+            both.donations.started = began
+        else:
+            both.donations.check(began)
     index_stale = (changed or unfinished) and linked and site_changes.index_is_stale(archive_root)
 
     # Standalone builds refuse a stale index to avoid publishing redacted persons whose
@@ -32364,6 +32766,30 @@ def _site_payload(
         return {'status': 'no-index', 'messages': [], 'out_dir': out_dir, 'pages': 0}
 
     status = site_status.NO_STATUS if status is None else status
+    twins: list = []
+
+    def both_ready(made: _SiteBuilder) -> None:
+        """`fha site --both`, once `made` is prepared: the family site's
+        builder watches what its pages read against a preview builder
+        prepared on the same records (`_watch_both_sites`); the preview's
+        takes what was handed over."""
+        if both is None:
+            return
+        if not both.gives:
+            made.__dict__['_both_take'] = both.donations
+            return
+        both.donations.start_over()
+        twin_conn = open_index_db(archive_root, _REQUIRED_TABLES, strict=False)
+        if twin_conn is None:
+            both.donations.refused = 'the index could not be opened twice'
+            return
+        # The twin writes no page; whatever its look at a whole-site value
+        # copies goes into a folder of its own, deleted at the end.
+        spare = Path(tempfile.mkdtemp(prefix='fha-site-twin-'))
+        twin = _SiteBuilder(twin_conn, archive_root, fha_config, spare / 'site', linked=True)
+        twins.append((twin, twin_conn, spare))
+        twin.prepare()
+        made._watch_both_sites(twin, both.donations)
 
     def new_builder(earlier: _SiteBuilder | None = None, **extra) -> _SiteBuilder:
         made = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
@@ -32374,6 +32800,7 @@ def _site_payload(
             made.timings.absorb(earlier.timings)
         made.timings.begin('ready')
         made.prepare()
+        both_ready(made)
         made.timings.end()
         return made
 
@@ -32384,6 +32811,7 @@ def _site_payload(
     try:
         builder.timings.begin('ready')
         builder.prepare()
+        both_ready(builder)
         builder.timings.end()
         if dry_run:
             return {
@@ -32656,6 +33084,56 @@ def _site_payload(
         writer.close()
         builder.close()
         conn.close()
+        for twin, twin_conn, spare in twins:
+            twin.close()
+            twin_conn.close()
+            shutil.rmtree(spare, ignore_errors=True)
+
+
+def run_both(archive_root: Path, shared_out: Path, linked_out: Path, *, changed: bool = False,
+             fresh: bool = False, status=None, announce=None) -> dict:
+    """`fha site --both`: build the family site, then the private preview,
+    in one run (#746, 4c). Each site keeps its own journal and staging
+    folder, and each is built exactly as it would be alone (`changed` and
+    `fresh` apply to both). Every record page the family site's build found
+    the same on both sites is handed to the preview's build, which writes it
+    instead of working it out again (`site_both`).
+
+    Returns {'status', 'shared', 'linked', 'both'}: each site's own
+    `_site_payload` dict (None when the preview was not built), and the
+    counts of pages handed over. `status` is the family site's, or the
+    preview's when the family site built and the preview did not."""
+    donations = site_both.Donations()
+    if is_working_copy(archive_root):
+        text = ('fha site is not available in working-copy mode - the photo and document '
+                'files are on the main machine. Build the site there.')
+        return {'status': 'working-copy', 'linked': None, 'both': donations.counts(),
+                'shared': {'status': 'working-copy', 'messages': [text], 'out_dir': shared_out,
+                           'pages': 0}}
+    gives = True
+    try:
+        side_by_side = shared_out.resolve().parent == linked_out.resolve().parent
+    except OSError:
+        side_by_side = False
+    if not side_by_side:
+        # A page's links out of the site (to the original photos) are made
+        # from where its folder sits: two folders apart could differ.
+        donations.refused = 'the two folders are not side by side'
+        gives = False
+    shared = _site_payload(archive_root, shared_out, changed=changed, status=status,
+                           fresh=fresh, announce=announce,
+                           both=site_both.BothRun(True, donations, linked_out) if gives else None)
+    out = {'status': shared['status'], 'shared': shared, 'linked': None,
+           'both': donations.counts()}
+    if shared['status'] != 'ok':
+        return out
+    if status is not None and hasattr(status, 'next_site'):
+        status.next_site('linked', linked_out)
+    linked = _site_payload(archive_root, linked_out, linked=True, changed=changed, status=status,
+                           fresh=fresh, announce=announce,
+                           both=site_both.BothRun(False, donations, shared_out) if gives else None)
+    out.update(status=linked['status'], linked=linked, both=donations.counts())
+    return out
 
 
 def _clear_staging(archive_root: Path, out_dir: Path, staging: Path | None) -> dict | None:
@@ -33116,6 +33594,10 @@ def _cmd_site(args: argparse.Namespace) -> int:
               'so it does not run in the background. Leave out `--background`.',
               file=sys.stderr)
         return EXIT_FAILURE
+    refused = _both_refusal(args)
+    if refused:
+        print(refused, file=sys.stderr)
+        return EXIT_FAILURE
     if getattr(args, 'background', False):
         return site_background.cmd_background(args)
     if getattr(args, 'stop', False):
@@ -33135,6 +33617,67 @@ def _cmd_site(args: argparse.Namespace) -> int:
     if getattr(args, 'step', None) == 'pictures':
         return _cmd_site_pictures(args)
     return _cmd_site_build(args)
+
+
+def _both_result(archive_root: Path, raw: dict) -> dict:
+    """`run_both`'s answer in the shape `fha site` reports one build in:
+    both sites' warnings and notes (each once), their pages added up, and
+    `parts`, each built site with its name, for the "Site built" lines."""
+    built = [(raw['shared'], 'standalone snapshot'), (raw['linked'], 'linked preview')]
+    built = [(part, name) for part, name in built if part is not None]
+    ok = [(part, name) for part, name in built if part['status'] == 'ok']
+    last = built[-1][0]
+    notes = [n for part, _name in built for n in part.get('notes') or []]
+    if raw['linked'] is not None:
+        notes.append(_both_note(raw['both']))
+    return {
+        'status': raw['status'],
+        'messages': list(dict.fromkeys(m for part, _name in built
+                                       for m in part.get('messages') or [])),
+        'notes': list(dict.fromkeys(notes)),
+        'out_dir': last['out_dir'],
+        'pages': sum(part.get('pages') or 0 for part, _name in ok),
+        'swapped': all(part.get('swapped') is not False for part, _name in ok),
+        'parts': ok,
+        'both': raw['both'],
+    }
+
+
+def _both_note(counts: dict) -> str:
+    """The plain line saying how much `--both` saved."""
+    if counts.get('refused'):
+        return (f'Both sites: the preview worked out every page itself, since '
+                f'{counts["refused"]}.')
+    same, taken = counts.get('same') or 0, counts.get('taken') or 0
+    built = (counts.get('different') or 0)
+    return (f'Both sites: {taken} record page{"s were" if taken != 1 else " was"} the same on both '
+            f'sites and were worked out once; {built} differ, and the preview worked those '
+            'out itself.' if same or built else
+            'Both sites: no record page needed building on the family site this time.')
+
+
+def _both_refusal(args: argparse.Namespace) -> str | None:
+    """Why `--both` cannot go with the other things asked for, in a plain
+    sentence, or None."""
+    if not getattr(args, 'both', False):
+        return None
+    if getattr(args, 'step', None) == 'pictures':
+        return ('`fha site pictures` makes the pictures for both sites already. '
+                'Leave out `--both`.')
+    if getattr(args, 'linked', False):
+        return ('`--both` already builds the private preview as well as the shareable site. '
+                'Leave out `--linked`.')
+    if getattr(args, 'out', None):
+        return ('`--both` builds into the usual folders, generated/site and '
+                'generated/site-linked. Leave out `--out`, or build each site on its own '
+                'with `--out`.')
+    if getattr(args, 'swap', False):
+        return ('`--swap` puts one waiting build in place. Run `fha site --swap` for the '
+                'shareable site, or `fha site --linked --swap` for the preview.')
+    if getattr(args, 'dry_run', False):
+        return ('`--dry-run` looks at one site at a time. Run `fha site --dry-run`, or '
+                '`fha site --linked --dry-run` for the preview.')
+    return None
 
 
 def run_pictures(archive_root: Path, *, progress=None) -> dict:
@@ -33288,13 +33831,16 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
         out_dir = archive_root / out_dir
 
     linked = getattr(args, 'linked', False)
+    # `--both`: the shareable site, then the preview, each in its usual
+    # folder (`run_both`); `_both_refusal` already turned away the rest.
+    both = getattr(args, 'both', False)
     # The quick build is the default (TOOLING §12, "Quick builds"): it falls
     # back to a full build, and says why, when the last build's record does
     # not allow one. `--full` asks for a full build, `--fresh` starts one
     # over, and `--changed` is the default's older name. A stopped build
     # waiting in staging is carried on whichever is asked (`_site_payload`).
     quick = not getattr(args, 'full', False) and not getattr(args, 'fresh', False)
-    command = 'fha site' + (' --linked' if linked else '') + (
+    command = 'fha site' + (' --both' if both else '') + (' --linked' if linked else '') + (
         f' --out {getattr(args, "out")}' if getattr(args, 'out', None) else '')
     reporter, screen, captured = None, False, None
     if not getattr(args, 'dry_run', False):
@@ -33306,7 +33852,7 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
             archive_root, mode=site_changes.build_mode(linked, False), command=command,
             kind='quick build' if quick else 'full build',
             view='none' if quiet else ('screen' if screen else 'lines'),
-            stream=stream, out_dir=out_dir)
+            stream=stream, out_dir=out_dir, both=both)
         if screen:
             # Python's own warnings (Pillow's, say) would tear the view: they
             # go to a buffer that ends up in the log instead.
@@ -33322,16 +33868,22 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
             print(text, file=sys.stderr)
             announced.add(text)   # said once: not again among the notes at the end
     try:
-        result = run_site(
-            archive_root, out_dir,
-            linked=linked,
-            dry_run=getattr(args, 'dry_run', False),
-            changed=quick,
-            status=reporter,
-            fresh=getattr(args, 'fresh', False),
-            swap=getattr(args, 'swap', False),
-            announce=announce,
-        )
+        if both:
+            result = _both_result(archive_root, run_both(
+                archive_root, out_dir, archive_root / 'generated' / 'site-linked',
+                changed=quick, status=reporter, fresh=getattr(args, 'fresh', False),
+                announce=announce))
+        else:
+            result = run_site(
+                archive_root, out_dir,
+                linked=linked,
+                dry_run=getattr(args, 'dry_run', False),
+                changed=quick,
+                status=reporter,
+                fresh=getattr(args, 'fresh', False),
+                swap=getattr(args, 'swap', False),
+                announce=announce,
+            )
     except site_status.BuildStopRequested:
         # `fha site --stop`: a plain, finished stop, not a crash or a Ctrl+C.
         if reporter is not None:
@@ -33432,13 +33984,15 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
         return EXIT_WARNINGS if result['messages'] else EXIT_CLEAN
 
     if not screen:
-        if result.get('swapped') is False:
-            # Held in the staging folder: the warning above says why and what next.
-            waiting = _display_path(site_journal.staging_dir(result['out_dir']), archive_root)
-            print(f'Site built: {result["pages"]} pages ({mode}) in {waiting}, '
-                  f'not yet put in place of {where}')
-        else:
-            print(f'Site built: {result["pages"]} pages ({mode}) in {where}')
+        for part, part_mode in ((result.get('parts') or [(result, mode)])):
+            part_where = _display_path(part['out_dir'], archive_root)
+            if part.get('swapped') is False:
+                # Held in the staging folder: the warning above says why and what next.
+                waiting = _display_path(site_journal.staging_dir(part['out_dir']), archive_root)
+                print(f'Site built: {part["pages"]} pages ({part_mode}) in {waiting}, '
+                      f'not yet put in place of {part_where}')
+            else:
+                print(f'Site built: {part["pages"]} pages ({part_mode}) in {part_where}')
         for note in result.get('notes') or []:
             if note not in announced:
                 print(note, file=sys.stderr)
@@ -33464,6 +34018,10 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
     mode.add_argument('--linked', dest='linked', action='store_true',
                       help='Local developer preview: real paths, no copies, no redaction.')
     p.set_defaults(linked=False)
+    p.add_argument('--both', action='store_true', dest='both',
+                   help='Build the shareable site and your private preview in one go, into '
+                        'their usual folders. Pages that are the same on both are worked '
+                        'out once.')
     p.add_argument('--dry-run', action='store_true', dest='dry_run',
                    help='Report how many pages would be built and what a rebuild would '
                         'first remove from the output folder, without writing anything.')
@@ -33507,6 +34065,7 @@ Build a browsable family website you can open in any browser.
   fha site --full         Build every page: run it before you share the site
   fha site --standalone   The same shareable snapshot, named explicitly
   fha site --linked       An unredacted local preview (for yourself, not to share)
+  fha site --both         Both of those in one go: the shareable site, then the preview
   fha site pictures       Only make the web copy of every picture (a full build does this first)
   fha site set NAME VALUE Change a site setting in fha.yaml (builds nothing), e.g.
                           fha site set hero.focus "center 30%"; --dry-run shows it first

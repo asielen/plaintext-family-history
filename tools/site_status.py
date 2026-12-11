@@ -765,6 +765,16 @@ class _Quiet:
 NO_STATUS = _Quiet()
 
 
+def _site_title(mode: str, both: bool = False) -> str:
+    """The view's title: which site is building, and with `--both`, which
+    part of the build it is."""
+    shared = mode in ('shared', 'standalone')
+    if both:
+        return ('Both sites, part 1 of 2: the family site' if shared
+                else 'Both sites, part 2 of 2: the private preview')
+    return 'Family site' if shared else 'Family site, private preview'
+
+
 class StatusReporter:
     """Receives stage starts, page counts and the record being built, keeps
     `status.json` up to date and, on a terminal, redraws the view.
@@ -780,7 +790,8 @@ class StatusReporter:
 
     def __init__(self, archive_root: Path, *, mode: str = 'shared', command: str = 'fha site',
                  kind: str = 'full build', view: str = 'lines', stream=None,
-                 out_dir: Path | None = None, ticker: bool = True, clock=time.time) -> None:
+                 out_dir: Path | None = None, ticker: bool = True, clock=time.time,
+                 both: bool = False) -> None:
         self.root = Path(archive_root)
         self.mode = mode
         self.command = command
@@ -790,8 +801,10 @@ class StatusReporter:
         self.out_dir = out_dir
         self.clock = clock
         self.estimate = load_estimate(self.root, mode)
-        self.title = ('Family site' if mode in ('shared', 'standalone')
-                      else 'Family site, private preview')
+        # `fha site --both` builds the family site, then the preview: one
+        # build in two parts, each named in the title (`next_site`).
+        self.both = both
+        self.title = _site_title(mode, both)
         self.started = clock()
         self.state = 'running'
         self.passes = 1
@@ -937,6 +950,26 @@ class StatusReporter:
                 self.kind = 'full build'
             if kind:
                 self._attention = kind
+        self.flush(force=True, draw=False)
+
+    def next_site(self, mode: str, out_dir: Path | None = None) -> None:
+        """`fha site --both`: the family site is built and the private
+        preview comes next, as the second part of the same build. The stages
+        count again and the finish time is the preview's own; the clock runs
+        on from the start of the whole build."""
+        with self._lock:
+            self._close_stage(self.clock())
+            self._reset_stages()
+            self.mode = mode
+            self.estimate = load_estimate(self.root, mode)
+            self.title = _site_title(mode, self.both)
+            if out_dir is not None:
+                self.out_dir = out_dir
+            self._early_look = ''
+            self._attention = None
+            self._samples.clear()
+            self._pace_samples.clear()
+            self._finish = None
         self.flush(force=True, draw=False)
 
     def finish(self, state: str = 'finished', *, pages: int | None = None,

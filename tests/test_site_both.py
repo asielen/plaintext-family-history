@@ -1,0 +1,319 @@
+"""
+test_site_both.py - `fha site --both`: the family site and the private
+preview in one run (#746, item 4c).
+
+What the owner gains: one command builds both folders. Each comes out
+exactly as it would built on its own, byte for byte, so nothing private can
+reach the family site through the preview, and the preview is never missing
+anything. A record page the family site's build finds the same on both sites
+is handed to the preview's build instead of being worked out again
+(`tools/site_both.py`); any page that reads something private is not.
+
+The rules these tests hold:
+- each site from `--both` equals that site built alone, in a full build and
+  in a quick build after an edit, with and without a photo catalog;
+- a person who becomes living, or private, takes every page that reaches
+  them out of the hand-over, and the family site still equals its own build;
+- a page handed over is written exactly as the preview builds it (the
+  hand-over itself: files, held "Related sources", the build record);
+- `--both` refuses what it cannot do, in a plain sentence.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import copy
+import io
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
+
+import index as index_mod  # noqa: E402
+import site_background  # noqa: E402
+import site_both  # noqa: E402
+import site_shared  # noqa: E402
+import site_status  # noqa: E402
+from fha import _load_site_module  # noqa: E402
+from site_equivalence import full_build_files, site_differences, site_files  # noqa: E402
+from test_site_changed import write_photo_catalog  # noqa: E402
+
+site = _load_site_module()
+
+# A person who has died, named on several pages of the example archive.
+IDA = 'p-agg57k0gwy'
+IDA_FILE = 'people/connections/castle__ida_mae_p-agg57k0gwy.md'
+HAROLD = 'p-rmmj9y23wm'
+HAROLD_FILE = 'people/connections/lindqvist__harold_p-rmmj9y23wm.md'
+
+
+def _quiet(fn, *args, **kwargs):
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return fn(*args, **kwargs)
+
+
+def _as_written(data: bytes, newline: str | None) -> str:
+    """A page's text as the build holds it before writing it with
+    `newline`."""
+    text = data.decode('utf-8')
+    if newline == '':
+        return text
+    text = text.replace(newline or os.linesep, '\n')
+    assert site_shared.page_bytes(text, newline) == data
+    return text
+
+
+class _BothCase(unittest.TestCase):
+    """A fresh, indexed copy of the example archive; `--both` builds into
+    its usual two folders."""
+
+    photos = False
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / 'archive'
+        shutil.copytree(ROOT / 'example-archive', self.root,
+                        ignore=shutil.ignore_patterns('generated', '.cache'))
+        self.prepare_archive()
+        _quiet(index_mod.build_index, self.root, {})
+        if self.photos:
+            write_photo_catalog(self.root)
+        self.shared_out = self.root / 'generated' / 'site'
+        self.linked_out = self.root / 'generated' / 'site-linked'
+
+    def prepare_archive(self) -> None:
+        """Changes to the archive before its index."""
+
+    def set_field(self, rel: str, old: str, new: str) -> None:
+        path = self.root / rel
+        text = path.read_text(encoding='utf-8')
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, 1), encoding='utf-8', newline='\n')
+
+    def both(self, **kw) -> dict:
+        out = _quiet(site.run_both, self.root, self.shared_out, self.linked_out, **kw)
+        self.assertEqual(out['status'], 'ok', [out['shared'] and out['shared']['messages'],
+                                              out['linked'] and out['linked']['messages']])
+        return out
+
+    def assert_each_site_as_alone(self) -> None:
+        """Each folder equals its site built alone, beside it (the same
+        depth, so links to the archive's files read the same)."""
+        for out, linked in ((self.shared_out, False), (self.linked_out, True)):
+            got = site_files(out)
+            want = full_build_files(site, self.root, out, linked=linked)
+            self.assertEqual(site_differences(got, want), [],
+                             f'{"preview" if linked else "family site"} differs from its own build')
+
+
+class BothEqualsAloneTests(_BothCase):
+
+    def test_a_full_build_of_both_sites_equals_each_built_alone(self):
+        out = self.both()
+        counts = out['both']
+        self.assertIsNone(counts['refused'])
+        self.assertEqual(counts['same'] + counts['different'],
+                         sum(1 for _ in (self.shared_out / 'persons').glob('*.html'))
+                         + sum(1 for _ in (self.shared_out / 'sources').glob('*.html'))
+                         + sum(1 for _ in (self.shared_out / 'places').glob('*.html'))
+                         + sum(1 for _ in (self.shared_out / 'events').glob('*.html')))
+        self.assert_each_site_as_alone()
+
+    def test_a_quick_build_of_both_after_an_edit_equals_each_built_alone(self):
+        self.both()
+        self.set_field(IDA_FILE, 'name: Ida Mae Castle', 'name: Ida Mae Castle\nnickname: Mae')
+        _quiet(index_mod.update_index, self.root, {}, changed=True)
+        self.both(changed=True)
+        self.assert_each_site_as_alone()
+
+
+class BothWithPhotoCatalogTests(_BothCase):
+    photos = True
+
+    def test_with_a_photo_catalog_both_sites_equal_each_built_alone(self):
+        self.both()
+        self.assert_each_site_as_alone()
+
+
+class HandOverTests(_BothCase):
+    """The hand-over itself: writing what was handed over, and the build
+    record that lets the next quick build carry on. On the example archive
+    no record page is yet the same on both sites (each holds a difference
+    the slots do not carry: the Files list, a scan's link), so here the
+    preview's own copy of each page is put in what the family site's build
+    hands over, and every page without "Related sources" is handed over."""
+
+    def test_pages_handed_over_are_written_and_recorded_as_the_preview_builds_them(self):
+        # The preview's own build, made beside the family site it links to.
+        self.both()
+        alone = self.root / 'generated' / 'site-linked-alone'
+        recs: dict = {}
+        real_journal = site._SiteBuilder._journal_unit
+
+        def journal_unit(builder, key, rec):
+            recs[key] = copy.deepcopy(rec)
+            return real_journal(builder, key, rec)
+        with unittest.mock.patch.object(site._SiteBuilder, '_journal_unit', journal_unit):
+            _quiet(site.run_site, self.root, alone, linked=True)
+        want = site_files(alone)
+        shutil.rmtree(alone)
+        real_give = site._SiteBuilder._give_page
+
+        def give_page(builder, key, raw, problem, start):
+            unit, rec = builder._both_unit, recs.get(key)
+            pages = [r for r in (rec or {}).get('files', ())
+                     if not r.startswith(site_both.COPIED_FOLDERS)]
+            if (problem is not None or rec is None or not unit or set(pages) != set(unit['texts'])
+                    or any(b'<!--fha-related-->' in want.get(r, b'<!--fha-related-->')
+                           for r in pages)):
+                return real_give(builder, key, raw, problem, start)
+            with unittest.mock.patch.object(site._SiteBuilder, '_why_not_same',
+                                            lambda *a: None):
+                real_give(builder, key, raw, problem, start)
+            given = builder._both_donations.pages.get(key)
+            if given is not None:
+                given.rec = copy.deepcopy(rec)
+                given.texts = {r: (site_both.pack(_as_written(want[r], n)), n)
+                               for r, (_t, n) in given.texts.items()}
+        with unittest.mock.patch.object(site._SiteBuilder, '_give_page', give_page):
+            out = self.both(fresh=True)
+        self.assertGreater(out['both']['taken'], 0)
+        self.assertEqual(out['both']['taken'], len(out['both']['taken_keys']))
+        self.assert_each_site_as_alone()
+        # The record of the handed-over pages lets a quick build carry on.
+        self.both(changed=True)
+        self.assert_each_site_as_alone()
+
+    def test_nothing_is_handed_over_when_the_folders_are_not_side_by_side(self):
+        out = _quiet(site.run_both, self.root, self.shared_out,
+                     self.root / 'elsewhere' / 'deeper' / 'site-linked')
+        self.assertEqual(out['status'], 'ok')
+        self.assertEqual(out['both']['taken'], 0)
+        self.assertIn('side by side', out['both']['refused'])
+
+    def test_nothing_is_handed_over_when_the_records_change_between_the_builds(self):
+        real = site._site_payload
+
+        def payload(root, out_dir, **kw):
+            if kw.get('linked'):
+                self.set_field(HAROLD_FILE, 'name: Harold', 'name: Harold')
+                (self.root / HAROLD_FILE).touch()
+                path = self.root / HAROLD_FILE
+                st = path.stat()
+                import os
+                os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+            return real(root, out_dir, **kw)
+        with unittest.mock.patch.object(site, '_site_payload', payload):
+            out = _quiet(site.run_both, self.root, self.shared_out, self.linked_out)
+        self.assertEqual(out['both']['taken'], 0)
+        self.assertIn('changed', out['both']['refused'])
+
+
+class FlipTests(_BothCase):
+    """A person who becomes living, or private: every page that reaches
+    them is "different" (never handed over), and the family site still
+    equals its own build."""
+
+    def _pages_reaching(self, pid: str) -> set[str]:
+        keys = set()
+        for kind, folder in (('p', 'persons'), ('s', 'sources'), ('l', 'places'), ('e', 'events')):
+            for page in (self.linked_out / folder).glob('*.html'):
+                if pid in page.read_text(encoding='utf-8'):
+                    keys.add(f'{kind}:{page.stem}')
+        return keys
+
+
+class FlipToLivingTests(FlipTests):
+
+    def prepare_archive(self) -> None:
+        self.set_field(IDA_FILE, 'living: false', 'living: true')
+
+    def test_every_page_reaching_a_living_person_is_different(self):
+        out = self.both()
+        reaching = self._pages_reaching(IDA)
+        self.assertTrue(reaching)
+        self.assertFalse(reaching & set(out['both']['taken_keys']))
+        self.assertNotIn(IDA, ''.join(p.read_text(encoding='utf-8')
+                                      for p in (self.shared_out / 'persons').glob('*.html')))
+        self.assert_each_site_as_alone()
+
+
+class FlipToPrivateTests(FlipTests):
+
+    def prepare_archive(self) -> None:
+        self.set_field(HAROLD_FILE, 'living: false', 'living: false\nrestricted: true')
+
+    def test_every_page_reaching_a_private_person_is_different(self):
+        out = self.both()
+        reaching = self._pages_reaching(HAROLD)
+        self.assertTrue(reaching)
+        self.assertFalse(reaching & set(out['both']['taken_keys']))
+        self.assert_each_site_as_alone()
+
+
+class CommandTests(unittest.TestCase):
+    """What `fha site --both` refuses, and how it runs in the background and
+    shows in the status view."""
+
+    def args(self, **kw) -> argparse.Namespace:
+        base = dict(both=True, linked=False, out=None, swap=False, dry_run=False, step=None,
+                    full=False, changed=False, fresh=False)
+        base.update(kw)
+        return argparse.Namespace(**base)
+
+    def test_both_refuses_what_it_cannot_do_in_plain_words(self):
+        for kw, word in (({'linked': True}, '--linked'), ({'out': 'x'}, '--out'),
+                         ({'swap': True}, '--swap'), ({'dry_run': True}, '--dry-run'),
+                         ({'step': 'pictures'}, 'pictures')):
+            with self.subTest(kw=kw):
+                said = site._both_refusal(self.args(**kw))
+                self.assertIsNotNone(said)
+                self.assertIn(word, said)
+                self.assertNotIn('—', said)
+        self.assertIsNone(site._both_refusal(self.args()))
+        self.assertIsNone(site._both_refusal(self.args(both=False, linked=True)))
+
+    def test_the_cli_refuses_before_building(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = site._cmd_site(self.args(linked=True, background=False, stop=False,
+                                            status=False, watch=False))
+        self.assertEqual(code, site.EXIT_FAILURE)
+        self.assertIn('--both', err.getvalue())
+
+    def test_the_background_build_keeps_both(self):
+        flags = site_background.child_flags(Path('.'), self.args(full=True))
+        self.assertIn('--both', flags)
+        self.assertNotIn('--linked', flags)
+        self.assertNotIn('--standalone', flags)
+        self.assertIn('--full', flags)
+
+    def test_the_status_view_shows_the_two_sites_as_parts_of_one_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reporter = site_status.StatusReporter(Path(tmp), mode='standalone', view='none',
+                                                  ticker=False, both=True)
+            self.assertIn('part 1 of 2', reporter.title)
+            self.assertIn('family site', reporter.title)
+            reporter.next_site('linked')
+            self.assertIn('part 2 of 2', reporter.title)
+            self.assertIn('preview', reporter.title)
+            self.assertEqual(reporter.mode, 'linked')
+
+    def test_the_end_note_says_how_many_pages_were_worked_out_once(self):
+        note = site._both_note({'same': 3, 'different': 5, 'taken': 3, 'refused': None})
+        self.assertIn('3 record pages', note)
+        self.assertIn('5 differ', note)
+        self.assertIn('side by side', site._both_note({'refused': 'the two folders are not side by side'}))
+
+
+if __name__ == '__main__':
+    unittest.main()

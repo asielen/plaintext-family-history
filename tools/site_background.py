@@ -73,7 +73,10 @@ def child_flags(root: Path, args) -> list[str]:
     flags = ['--root', str(root), '--no-wait']
     if getattr(args, 'out', None):
         flags += ['--out', str(args.out)]
-    flags.append('--linked' if getattr(args, 'linked', False) else '--standalone')
+    if getattr(args, 'both', False):
+        flags.append('--both')        # both sites, one after the other
+    else:
+        flags.append('--linked' if getattr(args, 'linked', False) else '--standalone')
     # The quick build is the default, so the child needs no flag for it
     # (`--changed`, its older name, is passed on as given); `--full` must
     # reach the child, or it would build only what changed.

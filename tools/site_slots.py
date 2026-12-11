@@ -5,8 +5,9 @@ What the owner gains: the family site and his own preview are two copies
 of mostly the same pages. Where they differ on a page that shows nothing
 private (the footer's note, a date in words or as he typed it), the page
 can be worked out once and each copy made from it by filling in a few
-marked places. That is the groundwork for building both sites in one run
-(`fha site --both`, issue #746 item 4c); on its own it changes no page.
+marked places. That is how `fha site --both` (issue #746 item 4c,
+`site_both`) builds both sites in one run; in a build of one site it
+changes no page.
 
 How: where a page would say one thing on the shared site and another in
 the preview, the builder asks this table for a slot (`SlotTable.slot`)
@@ -48,6 +49,11 @@ Rules that keep each copy right:
   its own site's words and a miss is counted (`misses`). The own words
   then also carry a slot with no text for the other sites, so filling
   that page for another site fails instead of being wrong.
+- Every miss is also added to `counted`, which is never reset. In
+  `fha site --both` a page whose build moved `counted` read something
+  that differs between the sites, so the preview builds that page itself.
+  Reads made while one site's own words are worked out (`within`) are
+  that site's alone and do not count.
 """
 
 from __future__ import annotations
@@ -73,6 +79,11 @@ class LeftoverSlot(RuntimeError):
 
 class MissingSlotText(RuntimeError):
     """A page is filled for a site whose text one of its slots never got."""
+
+
+class CrossedSites(RuntimeError):
+    """Working out another site's words tried to write into the build's own
+    site (`fha site --both`): the page is not written."""
 
 
 def _is_markup(value) -> bool:
@@ -145,6 +156,45 @@ class SlotTable:
         # Places a slot could not be made (see the module's rules), since
         # the last `take_misses`.
         self.misses = 0
+        # Every miss this table ever counted, never reset: a page reads it
+        # before and after to learn whether anything it did counted one
+        # (`fha site --both`, `site_both`).
+        self.counted = 0
+        # Which site's own words are being worked out right now, innermost
+        # last (`within`): words worked out for one site are that site's
+        # alone, so nothing read while they are worked out for the build's
+        # own site counts as a miss.
+        self.context: list[str] = []
+        # Called as `enter(site)` for a context manager around each site's
+        # words (the builder puts the preview's warnings aside there).
+        self.enter: Callable | None = None
+        # When a list, why each miss was counted (for tests and measuring).
+        self.why: list[str] | None = None
+
+    def count(self, why: str = '') -> None:
+        """Count one miss: the page cannot be filled in for the other
+        sites."""
+        self.misses += 1
+        self.counted += 1
+        if self.why is not None:
+            self.why.append(why)
+
+    def counting(self) -> bool:
+        """Does a read that differs between the sites count as a miss right
+        now? Not in a build that keeps one site, and not while the own
+        site's words are worked out (they are that site's alone)."""
+        return len(self.sites) > 1 and not (self.context and self.context[-1] == self.own)
+
+    def within(self, site: str, fn: Callable[[], object]):
+        """`fn()` worked out as `site`'s own words (`context`)."""
+        self.context.append(site)
+        try:
+            if self.enter is not None:
+                with self.enter(site):
+                    return fn()
+            return fn()
+        finally:
+            self.context.pop()
 
     def slot(self, texts: Mapping[str, Callable[[], object]]):
         """A marker standing for `texts` (site -> a function giving that
@@ -162,24 +212,24 @@ class SlotTable:
         for site in self.sites:
             if site not in texts:
                 raise ValueError(f'a slot needs the {site} text')
-        own_raw = texts[self.own]()
+        own_raw = self.within(self.own, texts[self.own])
         own_value = '' if own_raw is None else own_raw
         got = {self.own: own_value}
         for site in self.sites[1:]:
             try:
-                value = texts[site]()
+                value = self.within(site, texts[site])
             except MissingSlotText:      # words worked out from a miss
                 return self._miss(own_value) if str(own_value) else self._miss(own_raw)
             got[site] = '' if value is None else value
         words = {site: str(v) for site, v in got.items()}
         if not words[self.own]:
             if any(words.values()):
-                self._miss(own_value)
+                self._miss(own_value, 'slot: words on one site only')
             return own_raw
         if len(words) > 1 and len(set(words.values())) == 1:
             return own_raw
         if not all(_lands_as_is(v) for v in got.values()) or not all(words.values()):
-            return self._miss(own_value) if len(words) > 1 else own_raw
+            return self._miss(own_value, 'slot: words cannot be a slot') if len(words) > 1 else own_raw
         found = tuple(sorted(words.items()))
         marker = self._by_words.get(found)
         if marker is None:
@@ -200,7 +250,7 @@ class SlotTable:
                 raise ValueError(f'a block needs the {site} text')
         words = {}
         for site in self.sites:
-            value = texts[site]()
+            value = self.within(site, texts[site])
             value = '' if value is None else value
             if not _lands_as_is(value):
                 raise ValueError(f'the {site} text of a block must be HTML')
@@ -219,9 +269,9 @@ class SlotTable:
         for site in self.sites:
             if site not in answers:
                 raise ValueError(f'a choice needs the {site} answer')
-        own = answers[self.own]()
-        if any(answers[site]() != own for site in self.sites[1:]):
-            self.misses += 1
+        own = self.within(self.own, answers[self.own])
+        if any(self.within(site, answers[site]) != own for site in self.sites[1:]):
+            self.count('choice')
         return own
 
     def flag(self, value: bool) -> 'SiteFlag':
@@ -251,7 +301,8 @@ class SlotTable:
         build keeps other sites and their words give another answer, that
         page cannot be filled in for them: a miss."""
         def answer(site: str):
-            return fn(*(fill_value(a, lambda t: self.fill(t, site)) for a in args))
+            return self.within(site, lambda: fn(
+                *(fill_value(a, lambda t: self.fill(t, site)) for a in args)))
         own = answer(self.own)
         if len(self.sites) > 1 and any(isinstance(a, str) and self._prefix in a for a in args):
             for site in self.sites[1:]:
@@ -260,7 +311,7 @@ class SlotTable:
                 except MissingSlotText:
                     differs = True
                 if differs:
-                    self.misses += 1
+                    self.count('decided')
                     break
         return own
 
@@ -302,12 +353,12 @@ class SlotTable:
         self._texts.append(words)
         return f'{self._prefix}{len(self._texts) - 1}z'
 
-    def _miss(self, own_value):
+    def _miss(self, own_value, why: str = 'slot'):
         """The own words where a slot could not be made, counted. Words
         that are not empty also carry a slot with no text for any other
         site, so that page is never filled in for one; empty words cannot
         (a page tests them), and only the count tells."""
-        self.misses += 1
+        self.count(why)
         if own_value is None or not str(own_value):
             return own_value
         stop = self._new({self.own: ''})
@@ -332,8 +383,8 @@ class SiteFlag:
         self._value = value._value if isinstance(value, SiteFlag) else bool(value)
 
     def __bool__(self) -> bool:
-        if len(self._table.sites) > 1:
-            self._table.misses += 1
+        if self._table.counting():
+            self._table.count('linked flag')
         return self._value
 
     def __repr__(self) -> str:
