@@ -71,5 +71,52 @@ class TimingFile(unittest.TestCase):
             self.assertTrue((self.out / row['path']).exists(), row['path'])
 
 
+    def test_full_build_says_so_and_has_its_own_file(self):
+        self.assertTrue(self.data['full'])
+        self.assertEqual(self.data['passes'], 1)
+        mode = self.data['mode']
+        self.assertTrue(mode)
+        full = self.path.with_name(f'last-full-timings-{mode}.json')
+        self.assertEqual(json.loads(full.read_text(encoding='utf-8')), self.data)
+
+
+class SecondPass(unittest.TestCase):
+    """A build run twice (the build-twice fallback, or a quick build that
+    turned into a full one) reports both passes, not just the last."""
+
+    def timer(self, secs, made, reused):
+        t = site_status.BuildTimer()
+        t.begin('persons')
+        t.end()
+        t.seconds['persons'] = secs
+        t.pictures['made'], t.pictures['reused'] = made, reused
+        t.page_time('persons/a.html', secs)
+        return t
+
+    def test_absorb_adds_seconds_pictures_and_counts_passes(self):
+        first, second = self.timer(10.0, 5, 0), self.timer(3.0, 0, 5)
+        second.absorb(first)
+        report = second.report(mode='shared')
+        self.assertAlmostEqual(report['phases']['persons']['seconds'], 13.0, places=1)
+        self.assertEqual(report['pictures'], {'made': 5, 'reused': 5, 'failed': 0})
+        self.assertEqual(report['passes'], 2)
+        paths = [row['path'] for row in report['slowest_pages']]
+        self.assertEqual(paths, ['persons/a.html'])   # one row per page
+        self.assertEqual(report['slowest_pages'][0]['seconds'], 10.0)
+
+    def test_quick_build_leaves_the_last_full_file_alone(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.timer(1.0, 0, 0).write(root, mode='shared', full=True)
+            self.timer(2.0, 0, 0).write(root, mode='shared', full=False)
+            last = json.loads((root / site_status.TIMINGS_FILE).read_text(encoding='utf-8'))
+            full = json.loads((root / '.cache' / 'site-builds'
+                               / 'last-full-timings-shared.json').read_text(encoding='utf-8'))
+            self.assertFalse(last['full'])
+            self.assertTrue(full['full'])
+            self.assertEqual(full['phases']['persons']['seconds'], 1.0)
+
+
 if __name__ == '__main__':
     unittest.main()

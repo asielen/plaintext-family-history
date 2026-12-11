@@ -55,6 +55,7 @@ class BuildTimer:
         self.seconds: dict[str, float] = {}
         self.pages: dict[str, int] = {}
         self.pictures = {'made': 0, 'reused': 0, 'failed': 0}
+        self.passes = 1
         self._pages_now = 0
         self._current: tuple[str, float, int] | None = None
         self._slow: list[tuple[float, str]] = []   # a min-heap of the slowest so far
@@ -91,29 +92,54 @@ class BuildTimer:
         """Count one picture as 'made', 'reused' (from the saved copy) or 'failed'."""
         self.pictures[outcome] += 1
 
-    def report(self, *, mode: str = '') -> dict:
+    def absorb(self, earlier: 'BuildTimer') -> None:
+        """Add an earlier pass of the same build (a second pass redoes the
+        whole site), so the file shows all the time the build took."""
+        earlier.end()
+        for key, secs in earlier.seconds.items():
+            self.seconds[key] = self.seconds.get(key, 0.0) + secs
+            self.pages[key] = self.pages.get(key, 0) + earlier.pages.get(key, 0)
+        for outcome, n in earlier.pictures.items():
+            self.pictures[outcome] += n
+        for secs, path in earlier._slow:
+            self.page_time(path, secs)
+        self.passes += earlier.passes
+
+    def report(self, *, mode: str = '', full: bool = True) -> dict:
+        slowest: dict[str, float] = {}
+        for secs, path in self._slow:
+            slowest[path] = max(secs, slowest.get(path, 0.0))
         return {
             'mode': mode,
+            'full': full,
+            'passes': self.passes,
             'phases': {k: {'group': PHASE_GROUP[k], 'seconds': round(self.seconds[k], 3),
                            'pages': self.pages.get(k, 0)}
                        for k in PHASES if k in self.seconds},
             'pictures': dict(self.pictures),
             'slowest_pages': [{'path': p, 'seconds': round(s, 3)}
-                              for s, p in sorted(self._slow, reverse=True)],
+                              for p, s in sorted(slowest.items(), key=lambda kv: -kv[1])],
         }
 
-    def write(self, archive_root: Path, *, mode: str = '') -> None:
-        """Save the report beside the build record. Written whole or not at
-        all; a report that cannot be written costs the owner nothing."""
-        path = archive_root / TIMINGS_FILE
-        tmp = path.with_suffix('.tmp')
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with open(tmp, 'w', encoding='utf-8') as fh:
-                json.dump(self.report(mode=mode), fh, indent=1)
-            os.replace(tmp, path)
-        except OSError:
+    def write(self, archive_root: Path, *, mode: str = '', full: bool = True) -> None:
+        """Save the report beside the build record: `last-timings.json` for
+        any build, and `last-full-timings-<mode>.json` too for a full one, so
+        a time estimate rests on a full build of the same kind. Each file is
+        written whole or not at all; a report that cannot be written costs
+        the owner nothing."""
+        report = self.report(mode=mode, full=full)
+        paths = [archive_root / TIMINGS_FILE]
+        if full:
+            paths.append(archive_root / TIMINGS_FILE.with_name(f'last-full-timings-{mode}.json'))
+        for path in paths:
+            tmp = path.with_suffix('.tmp')
             try:
-                tmp.unlink()
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with open(tmp, 'w', encoding='utf-8') as fh:
+                    json.dump(report, fh, indent=1)
+                os.replace(tmp, path)
             except OSError:
-                pass
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass

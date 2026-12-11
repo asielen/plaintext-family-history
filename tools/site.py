@@ -31388,9 +31388,12 @@ def _site_payload(
     if conn is None:
         return {'status': 'no-index', 'messages': [], 'out_dir': out_dir, 'pages': 0}
 
-    def new_builder(**extra) -> _SiteBuilder:
+    def new_builder(earlier: _SiteBuilder | None = None, **extra) -> _SiteBuilder:
         made = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
                             workbench=workbench, workbench_context=workbench_context, **extra)
+        if earlier is not None:
+            # A second pass: the timing file adds up both, not just the last.
+            made.timings.absorb(earlier.timings)
         made.timings.begin('ready')
         made.prepare()
         made.timings.end()
@@ -31443,7 +31446,7 @@ def _site_payload(
                 # saved, so it is copied, not decoded again.
                 first = builder
                 first.close()
-                builder = new_builder(derivative_cache=first.derivative_cache,
+                builder = new_builder(first, derivative_cache=first.derivative_cache,
                                       picture_pool=False)
                 pages = builder.run(plan)
             after = builder.site_decisions('after')
@@ -31454,8 +31457,9 @@ def _site_payload(
                     # A family, surname or period page, a gallery or a menu
                     # item went: a page not rebuilt may still link to it.
                     # Build everything.
+                    earlier = builder
                     builder.close()
-                    builder = new_builder()
+                    builder = new_builder(earlier)
                     pages = builder.run()
                     after = builder.site_decisions('after')
                     plan = None
@@ -31484,7 +31488,7 @@ def _site_payload(
             site_changes.save_manifest(builder, archive_root, out_dir, inputs=inputs,
                                        mode=mode, tools=tools, decisions={**decisions, **after})
         if not builder.needs_serial_rebuild:
-            builder.timings.write(archive_root, mode=mode)
+            builder.timings.write(archive_root, mode=mode, full=plan is None)
         if plan is not None:
             how = (f'Rebuilt {len(plan.rebuild)} of {len(builder.unit_log)} record pages '
                    'and the shared pages; the rest were already up to date.')
