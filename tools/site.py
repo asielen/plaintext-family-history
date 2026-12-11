@@ -1795,6 +1795,12 @@ def _says_where(value: str, date: str, place: str) -> str:
         b for b in (date, place) if b and words(b).split(',')[0].strip() not in said))
 
 
+def _up_one_folder(href: str) -> str:
+    """A link written for a page one folder down, as the site's top level
+    page writes it (`../photos/a.html` becomes `photos/a.html`)."""
+    return href[3:] if href.startswith('../') else href
+
+
 def _html_text(text: str):
     """Plain words as the HTML a template would write for them (Jinja's
     own escaping), marked as HTML: a slot's text is the exact text that
@@ -16526,6 +16532,10 @@ class _SiteBuilder:
                                 if burial['source_id'] else ''),
                 'sort': (burial['date_min'] or '9999', fold_accents(name).lower(), pid),
             }
+            # "died and buried 1917" when the two dates read the same: read
+            # from each site's words, since a date may be a slot.
+            row['dates_match'] = bool(row['death_date'] and row['burial_date'] and self._decided(
+                lambda a, b: str(a) == str(b), row['death_date'], row['burial_date']))
             if place['registered']:
                 group = groups.setdefault(place['key'], {**place, 'rows': []})
                 # The plot as the record wrote it ("Fairview Cemetery,
@@ -21720,7 +21730,7 @@ class _SiteBuilder:
             if rid in self._photo_web:
                 rec['web'] = _encode_page_value(self._photo_web[rid])
         # Kept for the next build, which has new markers: this build's words.
-        rec = site_slots.fill_value(rec, functools.partial(self._filled, where=key))
+        rec = self._record_words(rec, key)
         self.unit_log[key] = rec
         self._journal_unit(key, rec)
         shared.note(key, rec['refs'])
@@ -24356,9 +24366,9 @@ class _SiteBuilder:
         # The Places list's row for this place: the years the chart draws
         # and the first photo the strip shows (its link taken up one folder,
         # since the list sits at the site's top).
-        first_photo = photos[0]['href'] if photos else ''
-        if first_photo.startswith('../'):
-            first_photo = first_photo[3:]
+        # Worked out per site: the link may be a slot (`_photo_thumb`).
+        first_photo = self._derived('list link', _up_one_folder,
+                                    photos[0]['href'] if photos else '')
         lo, hi = (who['first_year'], who['last_year']) if who else (None, None)
         self._place_glance[lid] = {
             # The first year and the last: the page's chart draws the gaps.
@@ -31162,6 +31172,15 @@ class _SiteBuilder:
             return site_slots.check_filled(text, where)
         return self.slots.fill(text, site, where)
 
+    def _record_words(self, rec: dict, key: str) -> dict:
+        """A build record (`_build_unit`) with this build's own words in
+        any slot it holds, since the next build's markers are new. Most
+        hold none: one look at the whole record spares filling every value
+        in it, which on a big archive took seconds."""
+        if site_slots.find_marker(repr(rec)) is None:
+            return rec
+        return site_slots.fill_value(rec, functools.partial(self._filled, where=key))
+
     def _page_text(self, text: str, path: Path, site: str | None = None) -> str:
         """The rendered page `path` as it is written for `site` (this
         build's own by default): its slots filled in, then the printed dates
@@ -31721,10 +31740,8 @@ class _SiteBuilder:
                 rec['tally'] = [sorted(pids), sorted(sids)]
                 if rid in self._place_glance:
                     rec['glance'] = self._place_glance[rid]
-            if self.slots is not None:
-                # The record outlives this build and its markers would not:
-                # it keeps this build's own words (`site_slots.fill_value`).
-                rec = site_slots.fill_value(rec, functools.partial(self._filled, where=key))
+            # The record outlives this build and its markers would not.
+            rec = self._record_words(rec, key)
             self.unit_log[key] = rec
             self._merge_unit(rec, replayed=False, key=key)
         problem = (f'{type(failed).__name__}: {failed}' if failed is not None else

@@ -1838,7 +1838,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "b41d9fec0b2e1d2a3b9b2581fa124a2a3f00be12dbde38fc90594a0c3896ba08",
+      "sha256": "7ab3b9d748aaf8f7f7df3fe6ebaac458016a6becb423f53d13d4b97866f22a4f",
       "spec_version": "2.76",
       "src": "tools/site.py"
     },
@@ -2104,7 +2104,7 @@
     {
       "path": ".fha/tools/templates/graves.html",
       "category": "operating",
-      "sha256": "46083b457a7776b79527c3c8aa61fb3fa8dfacef51e1985331cbafd1a271d9a2",
+      "sha256": "d48b8e3e08c213fa225559213f2f68f0209a4d6f85124c33d599f17f351cdaa3",
       "spec_version": "2.76",
       "src": "tools/templates/graves.html"
     },

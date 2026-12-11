@@ -289,5 +289,50 @@ class LeftoverMarkerTests(unittest.TestCase):
             shutil.rmtree(root.parent / 'slots-stray.staging', ignore_errors=True)
 
 
+class PhotoCatalogTests(unittest.TestCase):
+    """With photos catalogued, as the owner's archive has: each site built
+    with slots is the same, byte for byte, as that site built with every
+    choice made on the spot (no slot table, the way a site was built before
+    slots). A page that works on a link or a date a slot holds must do so
+    for each site's own words, or the Places list shows a broken picture."""
+
+    @classmethod
+    def setUpClass(cls):
+        from test_site_changed import write_photo_catalog
+        cls.base = example._archive().parent / 'slots-photos'
+        shutil.rmtree(cls.base, ignore_errors=True)
+        cls.root = cls.base / 'archive'
+        shutil.copytree(example._archive(), cls.root,
+                        ignore=shutil.ignore_patterns('generated'))
+        write_photo_catalog(cls.root)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.base, ignore_errors=True)
+
+    def build(self, name: str, linked: bool, slots: bool) -> dict[str, bytes]:
+        out = self.base / name
+        quiet = (contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()))
+        with quiet[0], quiet[1], contextlib.ExitStack() as stack:
+            if not slots:
+                stack.enter_context(unittest.mock.patch.object(
+                    site.site_slots, 'SlotTable', lambda *a, **k: None))
+            result = site.run_site(self.root, out, linked=linked)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        return {p.relative_to(out).as_posix(): p.read_bytes()
+                for p in out.rglob('*') if p.is_file()}
+
+    def test_each_site_with_photos_is_the_same_as_without_slots(self):
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                kind = 'linked' if linked else 'shared'
+                want = self.build(f'{kind}-plain', linked, slots=False)
+                got = self.build(f'{kind}-slots', linked, slots=True)
+                self.assertTrue(any(rel.startswith('photos/') for rel in want))
+                self.assertEqual(sorted(got), sorted(want))
+                differ = [rel for rel in want if got[rel] != want[rel]]
+                self.assertEqual(differ, [])
+
+
 if __name__ == '__main__':
     unittest.main()
