@@ -274,6 +274,8 @@ def fill(cache, requests: list[Request], *, make_bytes: Callable, settled: Calla
                 made += 1
                 count('made')
         while pending:
+            if check_stop is not None:
+                check_stop()   # a stop between the helpers' last pictures too
             land()
         finished = True
     finally:
