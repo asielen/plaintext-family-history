@@ -317,6 +317,19 @@ class NotReadyTests(_Case):
         self.assertTrue(self.marker.is_file())
         self.assertIn('run `fha site --full` before sharing', said)
         self.assertIn('tries them again', said)
+        # Failing again on the next quick build: still tried, still kept.
+        old = page.read_bytes()
+        with unittest.mock.patch.object(site._SiteBuilder, 'build_person_page', fails):
+            _code, said, result = self.cli()
+        self.assertIsNotNone(result['rebuilt'], said)
+        self.assertIn('p:p-de957bcda1', result['rebuilt'], 'never trusted as up to date')
+        self.assertEqual([s['key'] for s in result['skipped']], ['p:p-de957bcda1'])
+        self.assertTrue(page.is_file(), 'the last good page is kept on a second failure too')
+        self.assertEqual(page.read_bytes(), old)
+        self.assertTrue(self.marker.is_file())
+        journal = site_journal.read_journal(site_journal.journal_path(self.root, self.out))
+        self.assertIn('persons/p-de957bcda1.html', journal.kept['p:p-de957bcda1'])
+        self.assertNotIn('p:p-de957bcda1', journal.units, 'kept, never a finished unit')
         # The next plain `fha site` builds the page; the folder waits for the
         # full build all the same.
         _code, said, result = self.cli()

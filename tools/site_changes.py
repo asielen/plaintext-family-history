@@ -425,6 +425,10 @@ class Plan:
     shared: dict = field(default_factory=dict)
     menu: dict | None = None
     outside_changed: set[str] = field(default_factory=set)
+    # Record pages the last build could not build but kept the last good
+    # files of ({key: files}): not in `units`, so built again; their files
+    # are kept again if they fail again (`_remove_stale_files`).
+    kept: dict = field(default_factory=dict)
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -687,7 +691,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 changed_files=changed, deferred=deferred, all_shared=all_shared,
                 shared=manifest.get('shared') or {},
                 menu=(manifest.get('decisions') or {}).get('after:menu'),
-                outside_changed=outside_changed)
+                outside_changed=outside_changed, kept=manifest.get('kept') or {})
 
 
 def _photo_groups_naming(builder, ids: set[str]) -> set[str] | None:

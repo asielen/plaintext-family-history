@@ -31714,9 +31714,18 @@ class _SiteBuilder:
             # keeps its last good version rather than leaving a hole: the
             # build notes it for the full build, so the folder says it is
             # not ready to share (`_site_payload`). A page that must go is
-            # never among these: it is not built at all.
+            # never among these: it is not built at all. The files kept are
+            # noted in the journal (`kept`, never a finished unit), so a page
+            # that fails again on the next quick build keeps them again.
             for skipped in self.skipped:
-                keep.update((plan.units.get(skipped['key']) or {}).get('files') or ())
+                key = skipped['key']
+                files = ((plan.units.get(key) or {}).get('files')
+                         or plan.kept.get(key) or [])
+                if not files:
+                    continue
+                keep.update(files)
+                if self.journal is not None:
+                    self.journal.write({'t': 'kept', 'key': key, 'files': sorted(files)})
         emptied: set[Path] = set()
         for target in self._reset_targets():
             if target.is_file():
