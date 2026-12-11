@@ -2,7 +2,8 @@
 """
 site.py - fha site: the static-HTML family explorer (TOOLING §12).
 
-  fha site [--out PATH] [--standalone | --linked] [--dry-run] [--root PATH]
+  fha site [--out PATH] [--standalone | --linked] [--dry-run] [--quiet] [--root PATH]
+  fha site --status | --watch [--root PATH]
 
 ARCHITECTURE OVERVIEW
 ----------------------
@@ -9685,6 +9686,9 @@ class _SiteBuilder:
         # Seconds per phase and the slowest pages, saved after the build
         # (`site_status`); it reads and changes nothing the pages show.
         self.timings = site_status.BuildTimer()
+        # What the owner watching the build sees (`site_status.StatusReporter`,
+        # joined by `_site_payload`); nothing when the build runs unwatched.
+        self.status = site_status.NO_STATUS
         # Set once every picture handed to the workers has landed. Until then,
         # stopping the workers means the build was interrupted (`_close_pictures`).
         self._pictures_finished = False
@@ -12306,9 +12310,27 @@ class _SiteBuilder:
                       crop: tuple[float, float, float, float] | None = None) -> bool:
         """`_make_derivative`, counting the picture as made or failed for the
         timing file (`site_status`)."""
+        self._say_if_huge(src)
         ok = _make_derivative(src, dest, max_px, crop)
+        self.status.detail('')
         self.timings.picture('made' if ok else 'failed')
         return ok
+
+    def _say_if_huge(self, src: Path) -> None:
+        """Tell the status view when the picture about to be made is very
+        large, so a long wait on it can say why (`site_status`). Reads only
+        the file's header, and only when someone is watching."""
+        if self.status is site_status.NO_STATUS or Image is None:
+            return
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                with Image.open(src) as im:
+                    megapixels = im.size[0] * im.size[1] / 1e6
+        except Exception:  # noqa: BLE001 - the picture's own failure is reported by its maker
+            return
+        if megapixels >= 40:
+            self.status.detail(f'a very large scan, {megapixels:.0f} megapixels')
 
     def _save_for_reuse(self, src: Path, st: os.stat_result, key: str, fields: dict,
                         dest: Path, data: bytes | None = None) -> None:
@@ -12405,6 +12427,7 @@ class _SiteBuilder:
         if broken:
             if self._picture_pool is not None:
                 self._picture_pool.broken = True
+            self.status.attention('helpers')
             if not self._make_counted(job.src, job.dest, job.max_px):
                 self._note_failure(job.src, job.st, job.key, job.fields)
                 self.needs_serial_rebuild = True
@@ -30792,6 +30815,11 @@ class _SiteBuilder:
         if self.show_questions:
             self._shared_questions()
         self._records_differ()
+        status = self.status
+        status.expect('sources', self._units_planned('s', self.source_pages, plan))
+        status.expect('persons', self._units_planned('p', self.person_pages, plan))
+        status.expect('places', self._units_planned('l', self.place_pages, plan))
+        status.expect('events', self._units_planned('e', self.event_views, plan))
         timings.begin('sources')
         for sid in sorted(self.source_pages):
             self._build_unit(f's:{sid}', self.build_source_page, sid, plan)
@@ -30889,6 +30917,30 @@ class _SiteBuilder:
         timings.end()
         return self._page_count()
 
+    def _units_planned(self, prefix: str, ids, plan) -> int:
+        """How many record pages of one kind this build will write (all of
+        them, or the ones a `--changed` plan names), for the status view."""
+        if plan is None:
+            return len(ids)
+        return sum(1 for rid in ids if f'{prefix}:{rid}' in plan.rebuild)
+
+    def _status_name(self, key: str) -> str:
+        """The record a unit (`'p:...'`) is about, by name or title, for the
+        status view's "Now" line. Empty when it cannot be said."""
+        kind, rid = key.split(':', 1)
+        try:
+            if kind == 'p':
+                name = self.person_meta[rid]['name']
+            elif kind == 's':
+                name = self.source_meta[rid]['title']
+            elif kind == 'l':
+                name = self.place_meta[rid]['name']
+            else:
+                name = getattr(self.event_views.get(rid), 'title', '')
+        except Exception:  # noqa: BLE001 - a name is a courtesy, never a reason to stop
+            return ''
+        return ' '.join(str(name or '').split())
+
     # - rebuilding only what changed (`fha site --changed`, site_changes.py) -
 
     def _note_output(self, path: Path) -> None:
@@ -30965,9 +31017,11 @@ class _SiteBuilder:
         messages_before = len(self.messages)
         self._unit = {'files': set(), 'reads': set(), 'walks': set()}
         started = time.perf_counter()
+        self.status.unit_started(self._status_name(key))
         try:
             build(arg)
         finally:
+            self.status.unit_done()
             unit, self._unit = self._unit, None
             pages = sorted(_posix_rel(f, self.out_dir) for f in unit['files']
                            if f.suffix == '.html')
@@ -31318,6 +31372,7 @@ def _site_payload(
     workbench: bool = False,
     workbench_context: dict | None = None,
     changed: bool = False,
+    status=None,
 ) -> dict:
     """Build the site and return a result dict.
 
@@ -31388,9 +31443,12 @@ def _site_payload(
     if conn is None:
         return {'status': 'no-index', 'messages': [], 'out_dir': out_dir, 'pages': 0}
 
+    status = site_status.NO_STATUS if status is None else status
+
     def new_builder(earlier: _SiteBuilder | None = None, **extra) -> _SiteBuilder:
         made = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
                             workbench=workbench, workbench_context=workbench_context, **extra)
+        status.attach(made)
         if earlier is not None:
             # A second pass: the timing file adds up both, not just the last.
             made.timings.absorb(earlier.timings)
@@ -31401,6 +31459,7 @@ def _site_payload(
 
     builder = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
                            workbench=workbench, workbench_context=workbench_context)
+    status.attach(builder)
     try:
         builder.timings.begin('ready')
         builder.prepare()
@@ -31432,6 +31491,8 @@ def _site_payload(
                 how = f'Built every page: {found}.'
             else:
                 plan = found
+        if plan is None:
+            status.set_kind('full build')
         # No record of a build while the folder is being changed: one that
         # stops half way leaves none, and the next `--changed` build is full.
         site_changes.forget_build(archive_root, out_dir)
@@ -31446,6 +31507,7 @@ def _site_payload(
                 # saved, so it is copied, not decoded again.
                 first = builder
                 first.close()
+                status.restart_pass('second-pass')
                 builder = new_builder(first, derivative_cache=first.derivative_cache,
                                       picture_pool=False)
                 pages = builder.run(plan)
@@ -31459,6 +31521,7 @@ def _site_payload(
                     # Build everything.
                     earlier = builder
                     builder.close()
+                    status.restart_pass(full=True)
                     builder = new_builder(earlier)
                     pages = builder.run()
                     after = builder.site_decisions('after')
@@ -31538,6 +31601,7 @@ def run_site(
     workbench: bool = False,
     workbench_context: dict | None = None,
     changed: bool = False,
+    status=None,
 ) -> Result:
     """Library entry point. Build the site and return a Result.
 
@@ -31583,7 +31647,7 @@ def run_site(
         )
     payload = _site_payload(archive_root, out_dir, linked=linked, dry_run=dry_run,
                             workbench=workbench, workbench_context=workbench_context,
-                            changed=changed)
+                            changed=changed, status=status)
     status = payload['status']
     changed = [str(payload['out_dir'])] if status == 'ok' else []
     # Mirror _cmd_site's per-status exit codes so headless callers returning
@@ -31703,8 +31767,51 @@ def _display_path(p: Path, archive_root: Path) -> str:
         return str(p)
 
 
-@heavy_command('fha site')
 def _cmd_site(args: argparse.Namespace) -> int:
+    """`fha site`. `--status` and `--watch` only read the build's status file,
+    so they never wait for the long-run lock a build holds."""
+    if getattr(args, 'status', False) or getattr(args, 'watch', False):
+        archive_root = resolve_root_arg(args)
+        if archive_root is None:
+            return EXIT_FAILURE
+        if getattr(args, 'watch', False):
+            return site_status.cmd_watch(archive_root)
+        return site_status.cmd_status(archive_root)
+    return _cmd_site_build(args)
+
+
+def _plain_note(text: str) -> str:
+    """A build message as one plain sentence for the end summary."""
+    first = ' '.join(str(text).split('\n')[0].split())
+    for prefix in ('WARNING:', 'NOTE:', 'ERROR:'):
+        if first.startswith(prefix):
+            first = first[len(prefix):].strip()
+    return first if len(first) <= 240 else first[:237].rstrip() + '...'
+
+
+def _write_build_log(archive_root: Path, command: str, messages: list[str],
+                     notes: list[str], captured: str = '') -> None:
+    """Everything raw about the build (warnings, Pillow messages, the notes
+    in full) into `.cache/site-builds/last-build.log`, so the status view
+    can say it plainly and point here. A log that cannot be written costs
+    the owner nothing."""
+    path = archive_root / site_status.LOG_FILE
+    parts = [f'{command}, finished {datetime.datetime.now():%Y-%m-%d %H:%M}']
+    if messages:
+        parts.append('Warnings:\n' + '\n'.join(messages))
+    if notes:
+        parts.append('Notes:\n' + '\n'.join(notes))
+    if captured.strip():
+        parts.append('Other messages while building:\n' + captured.strip())
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('\n\n'.join(parts) + '\n', encoding='utf-8')
+    except OSError:
+        pass
+
+
+@heavy_command('fha site')
+def _cmd_site_build(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
@@ -31717,15 +31824,58 @@ def _cmd_site(args: argparse.Namespace) -> int:
     if not out_dir.is_absolute():
         out_dir = archive_root / out_dir
 
-    result = run_site(
-        archive_root, out_dir,
-        linked=getattr(args, 'linked', False),
-        dry_run=getattr(args, 'dry_run', False),
-        changed=getattr(args, 'changed', False),
-    )
-
-    for m in result['messages']:
-        print(m, file=sys.stderr)
+    linked = getattr(args, 'linked', False)
+    command = 'fha site' + (' --linked' if linked else '') + (
+        f' --out {getattr(args, "out")}' if getattr(args, 'out', None) else '')
+    reporter, screen, captured = None, False, None
+    if not getattr(args, 'dry_run', False):
+        quiet = getattr(args, 'quiet', False)
+        stream = sys.stderr
+        screen = (not quiet and site_status.is_terminal(stream)
+                  and shutil.get_terminal_size((80, 24)).lines >= site_status.VIEW_LINES + 1)
+        reporter = site_status.StatusReporter(
+            archive_root, mode=site_changes.build_mode(linked, False), command=command,
+            kind='quick build' if getattr(args, 'changed', False) else 'full build',
+            view='none' if quiet else ('screen' if screen else 'lines'),
+            stream=stream, out_dir=out_dir)
+        if screen:
+            # Python's own warnings (Pillow's, say) would tear the view: they
+            # go to a buffer that ends up in the log instead.
+            captured = io.StringIO()
+            sys.stderr = captured
+    try:
+        result = run_site(
+            archive_root, out_dir,
+            linked=linked,
+            dry_run=getattr(args, 'dry_run', False),
+            changed=getattr(args, 'changed', False),
+            status=reporter,
+        )
+    except KeyboardInterrupt:
+        if reporter is not None:
+            reporter.finish('stopped')
+        raise
+    except BaseException:
+        if reporter is not None:
+            reporter.finish('failed')
+        raise
+    finally:
+        if captured is not None:
+            sys.stderr = stream
+    ok = result['status'] == 'ok'
+    notes = [_plain_note(m) for m in list(result['messages']) + list(result.get('notes') or [])]
+    if reporter is not None:
+        reporter.finish('finished' if ok else 'failed', pages=result['pages'] if ok else None,
+                        notes=notes)
+        if ok or result['status'] == 'reset-failed':
+            _write_build_log(archive_root, command, list(result['messages']),
+                             list(result.get('notes') or []),
+                             captured.getvalue() if captured is not None else '')
+    if not (ok and screen):
+        # On a terminal the end summary already carries these; the full text
+        # is in the log.
+        for m in result['messages']:
+            print(m, file=sys.stderr)
 
     status = result['status']
     if status == 'no-jinja':
@@ -31757,9 +31907,10 @@ def _cmd_site(args: argparse.Namespace) -> int:
             print('Nothing from a previous build to remove there.')
         return EXIT_WARNINGS if result['messages'] else EXIT_CLEAN
 
-    print(f'Site built: {result["pages"]} pages ({mode}) in {where}')
-    for note in result.get('notes') or []:
-        print(note, file=sys.stderr)
+    if not screen:
+        print(f'Site built: {result["pages"]} pages ({mode}) in {where}')
+        for note in result.get('notes') or []:
+            print(note, file=sys.stderr)
     if not getattr(args, 'linked', False) and not _PIL_AVAILABLE:
         print('Note: Pillow is not installed, so images were omitted. Install it with '
               f'`{pip_command("pillow")}` for photos in the standalone site.', file=sys.stderr)
@@ -31782,6 +31933,15 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
                    help='Rebuild only the pages your edits since the last build reach '
                         '(a full build when that cannot be done safely). The folder '
                         'ends up the same as after a full build.')
+    p.add_argument('--quiet', action='store_true', dest='quiet',
+                   help='Print no progress, only what a build always printed.')
+    seeing = p.add_mutually_exclusive_group()
+    seeing.add_argument('--status', action='store_true', dest='status',
+                        help='Say once how the site build is going, or how the last one ended. '
+                             'Builds nothing.')
+    seeing.add_argument('--watch', action='store_true', dest='watch',
+                        help='Watch a running build from this window. Closing it never stops '
+                             'the build.')
     p.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
 
 
@@ -31793,6 +31953,8 @@ Build a browsable family website you can open in any browser.
   fha site --standalone   The same shareable snapshot, named explicitly
   fha site --linked       An unredacted local preview (for yourself, not to share)
   fha site --changed      Rebuild only what your edits since the last build reach
+  fha site --status       Say how the build is going (or how the last one ended)
+  fha site --watch        Watch a running build; closing the window leaves it running
 
 The site opens from a plain file with no server: build it, then open it.
 Living people and restricted material are redacted by default."""
