@@ -2373,7 +2373,12 @@ Build a browsable family website you can open in any browser.
   fha site --full         Build every page: run it before you share the site
   fha site --standalone   The same shareable snapshot, named explicitly
   fha site --linked       An unredacted local preview (for yourself, not to share)
+  fha site --both         Both of those in one go: the shareable site, then the preview
   fha site pictures       Only make the web copy of every picture (a full build does this first)
+  fha site set NAME VALUE Change a site setting in fha.yaml (builds nothing), e.g.
+                          fha site set hero.focus "center 30%"; --dry-run shows it first
+  fha site unset NAME     Take a setting out of fha.yaml; the site goes back to its own choice
+  fha site set --list     Every setting, its value now and what it does
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
   fha site --fresh        Start over, rather than carry on from where a stopped build left off
@@ -2390,10 +2395,13 @@ Living people and restricted material are redacted by default.
 
 | Argument | What it does |
 |---|---|
-| `[{pictures}]` | `pictures`: only save the web copy of every picture, write no pages. |
+| `[{pictures,set,unset}]` | `pictures`: only save the web copy of every picture, write no pages. `set` and `unset`: change a site setting in fha.yaml (build nothing). |
+| `[SETTING VALUE ...]` | With `set`: the setting and its new value. With `unset`: the setting. |
+| `--list` | With `set`: show every setting, its value now and what it does. |
 | `--out` `PATH` | Output directory (default: generated/site/, or generated/site-linked/ with --linked). |
 | `--standalone` | Self-contained, redacted snapshot safe to share (default). |
 | `--linked` | Local developer preview: real paths, no copies, no redaction. |
+| `--both` | Build the shareable site and your private preview in one go, into their usual folders. Pages that are the same on both are worked out once. |
 | `--dry-run` | Report how many pages would be built and what a rebuild would first remove from the output folder, without writing anything. |
 | `--full` | Build every page, not only what your edits reach. Run it before you share the site. |
 | `--changed` | The same as plain `fha site`, which already rebuilds only what your edits reach; kept so older commands still work. |

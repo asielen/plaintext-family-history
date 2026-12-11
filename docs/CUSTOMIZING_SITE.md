@@ -24,7 +24,18 @@ The assistant can draft or polish it with you. It's the first thing a visitor re
 
 ### 2. The name and the homepage banner: `fha.yaml`
 
-Your archive's settings file, `fha.yaml`, holds the site's name and the banner across the top of the homepage. You edit it like any text file:
+Your archive's settings file, `fha.yaml`, holds the site's name and the banner across the top of the homepage. You can change a setting without opening the file. Ask the assistant, or type it yourself:
+
+```
+fha site set hero.focus "center 30%"
+fha site set calendar true
+fha site unset calendar
+fha site set --list
+```
+
+`fha site set` checks the name and the value before it writes anything. If you misspell a name it says which one you probably meant ("Did you mean `fan_degrees`?"), and it refuses a value the site would ignore, such as a fan of 90 degrees. It leaves every note and blank line in your file where it was, and it tells you what the setting was before, with the one command that puts it back. Add `--dry-run` to see the change without making it. `fha site unset` takes a setting out, and the site goes back to its own choice. `fha site set --list` shows every setting, its value now, and what it does. Neither command builds the site: run `fha site` afterwards to see the change. `fha lint` also tells you about a name in `fha.yaml` that the site does not read.
+
+You can still edit `fha.yaml` like any text file. This is what the settings look like there:
 
 ```yaml
 site:
@@ -74,7 +85,7 @@ site:
 - **`base_path`** (optional) is only for a site that lives in a folder of its web address, such as `https://you.github.io/family/`. Give that folder (`/family/`). A mistyped address on your site then shows the site's own "Page not found" page with the menu and search, and its links go to the right folder with no further help. Leave it out for a site at the top of its address, or if you open the site from a folder on your computer. Without it, the "Page not found" page still finds its folder when the host lets it ask (it looks for the site's stylesheet), so the setting is the answer for a visitor with scripts off.
 - **`whats_new`** (off unless set to `true`) adds a "What's new" page, linked from the homepage, that lists what was added, month by month, using the date each fact was accepted, so relatives who come back can see what is new. It lists new facts by person, people who got a page, new records and your dated discoveries, newest month first, up to the last twelve months. With it on, the homepage's "Recently added" list also says the month each item was added; with it off, that list names the items without the month. It lists only what the shareable site already shows: nothing about a living person, a private record or a fact you marked private, and no count of what was left out.
 - **`surname_pages`** (on unless set to `false`) gives each family name its own page, reached from the People page: the people who carried it in order of birth, a married woman as "Edith Louise (Hartley) Bradford" and each with where they were born, from the first year to the last, the places they are most often found, and the records that mention them. A Polish or Czech feminine form (Kowalska, Nováková) shares the page of the masculine form when that form is on the site too. A name only living or private people carry gets no page, and no page says how many people are left out. Turned off, the homepage has no "Start with a family line" either, since each line opens its name's page.
-- **`photos`** and **`albums`** decide which photos the shareable site shows, beyond your records' own photos. See "Which photos the family site shows" below.
+- **`photos`** and **`albums`** decide which photos the shareable site shows, beyond your records' own photos. See "Which photos the family site shows" below. `fha site set albums "Reunions, The Farm"` takes album names separated by commas, so an album whose own name has a comma in it has to be written in `fha.yaml` by hand.
 - **`statistics`** (off unless set to `true`) adds a "Family statistics" page, linked from the homepage. It says how long the family lived and how old they were when they married, by century of birth, how many children families had, the commonest first names and surnames, and, for the direct line from the person the family tree chart centres on, how many ancestors are known in each generation (when that person is you and you're living, the line starts with your parents). It uses the middle figure (the median), not an average, so one very long life doesn't skew it, and it counts only dates known to within a couple of years. A figure from fewer than three people says "Too few to say." Living relatives and anyone you marked private are never counted, even in the private preview.
 - **`timeline_record_pictures`** (off unless set to `true`) puts a small picture of a record's scan right after the words of the line on a person's timeline that the record supports, so a relative can see the census page or the certificate behind a date at a glance. A record with no scan the site may show gets its small drawn tag there instead, the same tag its row in Records shows. Each record shows once, on the first line it supports. It is a trial: try it and leave it on if you like it. The person page's Records list shows the same small pictures whatever you set.
 

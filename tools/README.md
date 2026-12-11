@@ -57,8 +57,10 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `report.py` | fha report: the session report (research feed) |
 | `scaffold.py` | fha install / fha update-tools: vendor the operating layer into an archive; also writes manifest.json |
 | `serve.py` | fha serve: the local browser workbench (TOOLING_INTERFACE §1b) |
-| `site.py` | fha site: the static-HTML family explorer (TOOLING §12) |
+| `site.py` | fha site: the static-HTML family explorer (TOOLING §12). `--both` (the shareable site and the private preview in one run, each exactly as built alone; refuses `--linked`, `--out`, `--swap`, `--dry-run` and `fha site pictures`) ✓ implemented |
+| `site_both.py` | `fha site --both`: counting every read that could differ between the two sites while the family site's build works out a record page, and handing a page found the same to the preview's build (TOOLING §12) |
 | `site_pictures.py` | The Pictures step: which web copies a page could ask for, and saving the ones the picture cache lacks (`fha site pictures`; TOOLING §12) |
+| `site_settings.py` | `fha site set`, `fha site unset` and `fha site set --list`: change a `site:` setting in `fha.yaml` after checking its name and value, keeping the file's comments (TOOLING §12). The list of settings is `_lib.SITE_SETTINGS` |
 | `site_status.py` | The names of a site build's phases, the timer that writes `.cache/site-builds/last-timings.json`, and the status file and one-screen view a build shows (`fha site --status`, `--watch`) (TOOLING §12) |
 | `site_background.py` | `fha site --background` (a detached, low-priority build) and `fha site --stop` (a clean stop through a request file the build checks between records) (TOOLING §12) |
 | `site_changes.py` | The quick build, plain `fha site` (`--full` builds every page): which pages an edit reaches, the build record in `.cache/site-builds/`, and the pending-rebuild log a full build clears (TOOLING §12) |
