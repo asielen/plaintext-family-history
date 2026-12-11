@@ -283,6 +283,17 @@ class SwapTests(_Case):
         self.assertTrue(result['swapped'])
         self.assert_same()
 
+    def test_a_waiting_build_missing_a_vendor_file_is_built_again(self):
+        with unittest.mock.patch.object(site_journal, 'swap', return_value='a file is open'):
+            self.build()
+        vendor = sorted((self.staging / 'vendor').glob('*.js'))
+        self.assertTrue(vendor, 'the example site copies vendor scripts')
+        vendor[0].unlink()
+        result = self.build()
+        self.assertNotIn('Putting it in place now', self.notes(result))
+        self.assertTrue(result['swapped'])
+        self.assert_same()
+
     def test_not_ready_file_stays_until_the_full_build_is_in_place(self):
         self.build()
         marker = self.out / site_changes.NOT_READY_FILE
@@ -332,6 +343,16 @@ class SkippedPageTests(_Case):
     def test_swap_with_nothing_waiting_says_so(self):
         result = _quiet(site.run_site, self.root, self.out, swap=True)
         self.assertEqual(result['status'], 'no-swap')
+
+    def test_swap_refuses_a_build_made_by_older_tools(self):
+        with self.failing():
+            self.build()
+        with unittest.mock.patch.object(site_changes, 'site_tools_fingerprint',
+                                        return_value='newer tools'):
+            result = _quiet(site.run_site, self.root, self.out, swap=True)
+        self.assertEqual(result['status'], 'no-swap')
+        self.assertIn('tools have been updated', ' '.join(result['messages']))
+        self.assertTrue(self.staging.is_dir(), 'the waiting build is left for `fha site`')
 
     def test_the_preview_is_swapped_with_a_plain_page_in_place(self):
         with self.failing():

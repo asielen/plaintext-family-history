@@ -157,10 +157,13 @@ def units_missing_files(journal: Journal, folder: Path) -> set[str]:
 
 
 def shared_files_missing(journal: Journal, folder: Path) -> bool:
-    """Is any file a finished shared page wrote gone from `folder`?"""
+    """Is any file a finished shared page wrote, or any static file the
+    finished build copied (vendor scripts, styles), gone from `folder`?"""
     folder = Path(folder)
-    return any(not (folder / rel).is_file()
-               for line in journal.shared for rel in line.get('files') or [])
+    static = (journal.built or {}).get('static') or []
+    return (any(not (folder / rel).is_file()
+                for line in journal.shared for rel in line.get('files') or [])
+            or any(not (folder / rel).is_file() for rel in static))
 
 
 def read_journal(path: Path) -> Journal | None:

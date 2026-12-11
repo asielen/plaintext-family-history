@@ -32132,6 +32132,12 @@ def _swap_payload(archive_root: Path, out_dir: Path, staging: Path | None,
             or journal.head.get('mode') != mode):
         return nothing
     head = journal.head
+    if head.get('tools') != site_changes.site_tools_fingerprint():
+        # New tools can change what a page may show (a privacy fix): a build
+        # made by the old ones is never put in place as it is.
+        return {'status': 'no-swap', 'out_dir': out_dir, 'pages': 0, 'messages': [
+            'The tools have been updated since the waiting build was made, so it is not '
+            'put in place as it is. Run `fha site` to build the site with the new tools.']}
     if (head.get('inputs') != site_changes.scan_inputs(archive_root)
             or head.get('photos') != site_changes.photo_catalog_sig(archive_root)
             or head.get('config') != site_journal.file_sig(archive_root / 'fha.yaml')):
