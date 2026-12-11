@@ -46,9 +46,9 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `metrics.py` | fha metrics: person completeness checks and archive totals (TOOLING §7a) |
 | `normalize_links.py` | fha normalize-links: settle citations to their canonical form |
 | `packet.py` | fha packet: build a person data-export packet |
-| `person.py` | fha person: deterministic person-field write-backs (TOOLING §3c). `set-external-id`: `--replace`, `--dry-run`, `--root` all ✓ implemented |
-| `photoindex.py` | fha photoindex: photo metadata catalog. `publish` (mark photos for the family site, SPEC §20 rule 9): `--album`, `--related`, `--remove`, `--recursive`, `--dry-run`, `--root` all ✓ implemented; exit codes 0 written, previewed, declined or refused in working-copy mode, 3 a target or code refused, a write failed, or the catalog is missing or out of date |
-| `places.py` | fha places: place registry hygiene, recurrence detection, linking claims to registered places and registering a backlog in one reviewed batch, geocoding from GeoNames (one reviewed batch) and human-directed edits |
+| `person.py` | fha person: deterministic person-field write-backs (TOOLING §3c). `set-external-id`: `--replace`, `--dry-run`, `--root` all ✓ implemented. `tag` (a person's own labels in `tags:`): `--add`, `--remove`, `--list`, `--dry-run`, `--root` all ✓ implemented. `restrict` (`restricted: true`, a privacy change): `--off`, `--dry-run`, `--root` all ✓ implemented |
+| `photoindex.py` | fha photoindex: photo metadata catalog. `publish` (mark photos for the family site, SPEC §20 rule 9): `--album`, `--related`, `--remove`, `--recursive`, `--dry-run`, `--root` all ✓ implemented; exit codes 0 written, previewed, declined or refused in working-copy mode, 3 a target or code refused, a write failed, or the catalog is missing or out of date. `untag-person` (take a wrong p-id keyword off a photo, the inverse of `tag-person`, same preview, `[y/N]` and safety copy): `--dry-run`, `--root` ✓ implemented |
+| `places.py` | fha places: place registry hygiene, recurrence detection, linking claims to registered places and registering a backlog in one reviewed batch, geocoding from GeoNames (one reviewed batch) and human-directed edits. `set`: `--coords`, `--kind`, `--aka`, `--history`, `--dry-run`, `--root` all ✓ implemented |
 | `process.py` | fha process: Stage A of the intake pipeline |
 | `reconcile.py` | fha reconcile: heal record inventory paths after files move (TOOLING §9) |
 | `repositories.py` | fha repositories: which archives and record sites hold a place's records in a year (TOOLING §7c). Flags: `--place`, `--country`, `--year`, `--record`, `--topic`, `--access`, `--limit`, `--json`, `--root` all ✓ implemented; read-only, so no `--dry-run`. Exit codes 0 listed, 1 nothing matched, 2 bad arguments, 3 list or index missing |
@@ -68,7 +68,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `site_order.py` | The order a site build writes record pages in: the home person's closest family first, by family steps; the order changes no page (TOOLING §12) |
 | `site_journal.py` | The site build's journal, its staging folder and the swap: a stopped `fha site` carries on where it stopped, `--fresh` starts over, `--swap` puts a waiting build in place (TOOLING §12) |
 | `site_slots.py` | One page render filled in for either site: the marked slots where the shared site and the preview put different words, filled in when a page is written, and the check that no slot mark reaches a site (TOOLING §12) |
-| `source.py` | fha source: deterministic source-record write-backs, and merging two records of one piece of evidence (TOOLING §3d) |
+| `source.py` | fha source: deterministic source-record write-backs, and merging two records of one piece of evidence (TOOLING §3d). `set-title` and `restrict` (a privacy change; `--off`): `--dry-run`, `--root` ✓ implemented |
 | `stubs.py` | fha stubs: mint person stubs for unresolved P-id references |
 | `views.py` | fha views: generate view files from the index |
 | `wikitree.py` | fha wikitree: render a curated profile to the WikiTree dialect |

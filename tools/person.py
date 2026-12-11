@@ -10,6 +10,8 @@ person.py - fha person: deterministic person-field write-backs (TOOLING §3c).
   fha person set-living <p-id> true|false|unknown [--dry-run] [--root PATH]
   fha person set-sex <P-id> M|F|intersex|unknown [--dry-run] [--root PATH]
   fha person set-external-id <P-id> SITE ID [--replace] [--dry-run] [--root PATH]
+  fha person tag <p-id> (--add TAG... | --remove TAG... | --list) [--dry-run] [--root PATH]
+  fha person restrict <p-id> [--off] [--dry-run] [--root PATH]
   fha person relate <p-id> (--parent|--child|--sibling|--spouse) <p-id2>
                      [--subtype WORD] [--reciprocal] [--dry-run]
   fha person estimate <p-id> [--birth DATE|-] [--death DATE|-] [--dry-run]
@@ -189,6 +191,8 @@ CODE MAP
   run_set_living              - _lib.set_person_living: validate, locate, edit
   run_set_sex                 - same shape for sex:, ends with the brackets nudge
   run_set_external_id         - one key in external_ids: (WikiTree id etc.); refuses an id another person holds
+  run_person_tags             - add/remove/list `tags:`; reuses the archive's spelling, flags a close one
+  run_person_restrict         - `restricted: true` / `--off`; says plainly it is a privacy change
   -- shared prelude for every verb below set-living --
   _refuse_result / _not_found_result - the two non-happy Result shapes every
                                  verb returns, factored so they cannot drift
@@ -262,6 +266,17 @@ sys.path.insert(0, str(Path(__file__).parent))
 import yaml
 
 from _lib import (
+    FieldEdit,
+    PERSON_FRONTMATTER_KEY_ORDER,
+    archive_tag_spellings,
+    edit_frontmatter_field,
+    fha_launcher,
+    is_research_status_tag,
+    restricted_field_plan,
+    restricted_site_note,
+    shell_quote,
+    tag_slug,
+    tag_text,
     index_after_write,
     relationship_nature_word,
     same_external_id,     # an Ancestry bare number and tree/number are one profile
@@ -301,6 +316,7 @@ from _lib import (
     frontmatter_key_line_indexes,
     frontmatter_edit_problem,
     frontmatter_fence_span,
+    frontmatter_value_end,
     humanize_edtf,
     id_type_of,
     is_generated_file,
@@ -811,6 +827,306 @@ def run_set_sex(
                'Brackets reads the index, so while the index is out of date it '
                'still shows the old placement and --realign will not run at all.',
                next_step='fha views brackets')
+    return result
+
+
+# ── tag / restrict (one header line each) ────────────────────────────────────
+
+_NEAR_TAG_CUTOFF = 0.85   # how alike two tag page names must be to be called close
+
+
+def _launcher_cmd(*parts: str) -> str:
+    """A command line the owner can paste: the launcher, then each part
+    quoted when it needs it."""
+    return ' '.join([fha_launcher()] + [shell_quote(p) for p in parts])
+
+
+def _tag_items_of(raw: object) -> tuple[list[str], str | None, bool]:
+    """A person's `tags:` value as a list of tag texts: (items, problem,
+    was_one_line). A plain string is the one tag the site reads it as; an item
+    that is not text (a mapping from an unquoted colon, a yes or no) is a
+    problem the verb will not rewrite around."""
+    if raw is None:
+        return [], None, False
+    if isinstance(raw, str):
+        text = tag_text(raw)
+        return ([text] if text else []), None, True
+    if not isinstance(raw, list):
+        return [], (f'`tags:` reads as {type(raw).__name__}, not a list of tags'), False
+    items: list[str] = []
+    for item in raw:
+        if item is None or (isinstance(item, str) and not item.strip()):
+            continue
+        text = tag_text(item)
+        if text is None:
+            return [], f'one tag reads as {item!r}, not text (an unquoted colon does this)', False
+        items.append(text)
+    return items, None, False
+
+
+def _tags_words(items: list[str]) -> str:
+    """The tags in one line of words: comma-separated, or semicolon-separated
+    when a tag holds a comma itself."""
+    if not items:
+        return '(none)'
+    return ('; ' if any(',' in t for t in items) else ', ').join(items)
+
+
+def _tags_lines(text: str, before_meta: dict, items: list[str]) -> list[str] | None:
+    """The new `tags:` lines for `items`, in the style the record already
+    uses: a bracketed list stays one line, a block list gets `- item` lines
+    (his own item lines kept as written), a missing key starts as a bracketed
+    list. None when no tag is left (the key goes)."""
+    if not items:
+        return None
+    lines = text.split('\n')
+    bounds = frontmatter_fence_span(lines)
+    key_lines = (_key_line_indexes(lines, bounds[0] + 1, bounds[1], 'tags')
+                 if bounds is not None else [])
+    if key_lines:
+        head = lines[key_lines[0]].rstrip('\r')
+        rest = head.split(':', 1)[1].strip()
+        if rest == '' or rest.startswith('#'):          # block style
+            last = frontmatter_value_end(lines, key_lines[0], bounds[1])
+            span = [ln.rstrip('\r') for ln in lines[key_lines[0] + 1:last]]
+            want = {tag_slug(t) for t in items}
+            out = [head]
+            seen: set[str] = set()
+            after_last_item = 1
+            indent = '  '
+            for ln in span:
+                m = re.match(r'^(\s*)-\s+(.*?)\s*$', ln)
+                if m:
+                    try:
+                        tag = tag_text(yaml.safe_load(m.group(2)))
+                    except yaml.YAMLError:
+                        tag = None
+                    if tag is None:
+                        raise ValueError(ln.strip())
+                    indent = m.group(1)
+                    slug = tag_slug(tag)
+                    if slug in want and slug not in seen:      # his own line, kept as written
+                        out.append(ln)
+                        seen.add(slug)
+                        after_last_item = len(out)
+                elif not ln.strip() or ln.lstrip().startswith('#'):
+                    out.append(ln)                              # a comment or blank line stays
+                else:
+                    raise ValueError(ln.strip())
+            fresh = [f'{indent}- {yaml_inline(item)}' for item in items
+                     if tag_slug(item) not in seen]
+            out[after_last_item:after_last_item] = fresh
+            return out
+    return [f'tags: {yaml_inline(list(items))}']
+
+
+def run_person_tags(
+    archive_root: Path, person_id: str, *, add: list[str] | None = None,
+    remove: list[str] | None = None, list_only: bool = False, dry_run: bool = False,
+) -> Result:
+    """Add or remove a person's own labels in `tags:` (SPEC §9), or list them;
+    return a Result.
+
+    A tag is the owner's label, never a fact: the site shows it under the
+    name and gives everyone who carries it one page. That page is only as
+    good as the spelling behind it, so an added tag takes the spelling the
+    archive already uses when it differs only in capitals, hyphens or spacing
+    ("civil-war-veteran" joins "Civil War veteran"), and a new tag that is
+    merely CLOSE to one in use is written but flagged, with the command that
+    swaps it. A research-status word ("brick-wall", "todo") is refused: those
+    belong under ## Research Notes. The list is written the way the record
+    already writes it, quoted where YAML needs it, and everything else in the
+    header and the whole body stay as they were.
+
+    `data`: {'status': 'ok'|'already'|'dry-run'|'listed'|'not-found'|'merged'|
+    'refused', 'person_id', 'path', 'old': [...], 'new': [...], 'added':
+    [...], 'removed': [...], 'in_use': [(tag, people), ...] (list mode)}."""
+    result = Result(data={'status': None, 'person_id': None, 'path': None,
+                          'old': [], 'new': [], 'added': [], 'removed': [], 'in_use': []})
+    add = [a for a in (add or [])]
+    remove = [r for r in (remove or [])]
+    if list_only and (add or remove):
+        return _refuse_result(result, 'refused',
+                              '--list only shows tags; leave --add and --remove off, or '
+                              'drop --list. Nothing was changed.')
+    if not (list_only or add or remove):
+        return _refuse_result(result, 'refused',
+                              'say what to do: --add "Tag", --remove "Tag" or --list.')
+    located = _locate_person(archive_root, person_id, result)
+    if located is None:
+        return result
+    path, text, before_meta, pid = located
+    shown = fmt_id_display(pid)
+    name = str(before_meta.get('name') or '').strip()
+    label = f'{shown} ({name})' if name else shown
+    result.data.update(person_id=shown, path=str(path))
+
+    items, problem, one_line = _tag_items_of(before_meta.get('tags'))
+    if problem:
+        return _refuse_result(
+            result, 'refused',
+            f'{label}: {problem}, so this verb will not rewrite the line. Open {path}, '
+            'put each tag in quotes if it holds a colon, comma or #, then try again. '
+            'Nothing was written.')
+    result.data['old'] = list(items)
+    in_use = archive_tag_spellings(archive_root)
+
+    def display_of(slug: str) -> tuple[str, int]:
+        spellings = in_use[slug]
+        best = sorted(spellings, key=lambda w: (-spellings[w], w))[0]
+        return best, sum(spellings.values())
+
+    if list_only:
+        result.data['status'] = 'listed'
+        result.add('info', f'{label} tags: ' + _tags_words(items))
+        used = sorted(((display_of(slug)) for slug in in_use), key=lambda t: (-t[1], t[0]))
+        result.data['in_use'] = used
+        if used:
+            result.add('info', 'Tags the archive already uses (people carrying each): '
+                       + ', '.join(f'{t} ({n})' for t, n in used))
+        else:
+            result.add('info', 'No tag is in use anywhere in the archive yet.')
+        return result
+
+    # What to take off: matched by the name the site gives the tag's page.
+    have = {tag_slug(t): t for t in items}
+    final = list(items)
+    notes: list[tuple[str, str]] = []   # said only once the whole request is sound
+    removed: list[str] = []
+    for raw_tag in remove:
+        want = tag_text(raw_tag)
+        hit = have.get(tag_slug(want or ''))
+        if hit is None or hit not in final:
+            notes.append(('warning', f'{label} does not carry the tag "{raw_tag}", so there '
+                                     'is nothing to remove for it.'))
+            continue
+        final.remove(hit)
+        removed.append(hit)
+    added: list[str] = []
+    for raw_tag in add:
+        tag = tag_text(raw_tag)
+        if tag is None or not tag_slug(tag):
+            return _refuse_result(
+                result, 'refused',
+                f'{raw_tag!r} is not a tag: give a word or phrase with letters or '
+                'digits in it. Nothing was written.')
+        if is_research_status_tag(tag):
+            return _refuse_result(
+                result, 'refused',
+                f'"{tag}" reads as a research status, not a label for the person. The site '
+                'leaves those off, so a relative would never see it. Put it under '
+                '## Research Notes (`fha person note`) instead. Nothing was written.')
+        slug = tag_slug(tag)
+        if slug in {tag_slug(t) for t in final}:
+            notes.append(('info', f'{label} already carries "{have.get(slug, tag)}", so '
+                                  f'"{tag}" is not added again.'))
+            continue
+        if slug in in_use:
+            spelled, count = display_of(slug)
+            if spelled != tag:
+                who = (f'{count} person already carries it' if count == 1
+                       else f'{count} people already carry it')
+                notes.append(('info', f'Using "{spelled}", the spelling the archive already '
+                                      f'has ({who}), instead of "{tag}": they share one '
+                                      'page on the site.'))
+            tag = spelled
+        else:
+            near = difflib.get_close_matches(
+                slug, list(in_use), n=1, cutoff=_NEAR_TAG_CUTOFF)
+            if near:
+                spelled, count = display_of(near[0])
+                swap = (['--remove', tag] if near[0] in {tag_slug(t) for t in final}
+                        else ['--remove', tag, '--add', spelled])
+                notes.append(('warning',
+                              f'"{tag}" is new to the archive, and close to "{spelled}" '
+                              f'({count} {"person" if count == 1 else "people"}). The site '
+                              'gives each spelling its own page. If you meant the existing '
+                              'one, swap it: '
+                              + _launcher_cmd('person', 'tag', shown, *swap)))
+        final.append(tag)
+        added.append(tag)
+    for level, line in notes:
+        result.add(level, line)
+    result.data.update(new=list(final), added=added, removed=removed)
+
+    if final == items:
+        result.data['status'] = 'already'
+        result.add('info', f'{label} tags are already: ' + _tags_words(items) + ' - nothing to change.')
+        return result
+
+    try:
+        new_lines = _tags_lines(text, before_meta, final)
+    except ValueError as bad:
+        return _refuse_result(
+            result, 'refused',
+            f'{label}: the line "{bad}" in the `tags:` list is not a plain tag, so this verb '
+            f'will not rewrite the list around it. Open {path}, change it by hand, then try '
+            'again. Nothing was written.')
+    undo_parts: list[str] = []
+    for t in added:
+        undo_parts += ['--remove', t]
+    for t in removed:
+        undo_parts += ['--add', t]
+    undo = _launcher_cmd('person', 'tag', shown, *undo_parts)
+    if one_line:
+        result.add('info', f'{label} had `tags:` written as one line of text, which the '
+                   'site reads as a single tag. It is now a list holding that one tag.')
+    edit = FieldEdit(new_lines, _tags_words(items), _tags_words(final), undo,
+                     expected=list(final) or None, expect_as=tag_text)
+    edit_frontmatter_field(path, text, before_meta, 'tags', edit,
+                           order=PERSON_FRONTMATTER_KEY_ORDER, label=label, noun='tags',
+                           dry_run=dry_run, result=result)
+    if result.data['status'] == 'ok':
+        result.add('info', 'The site picks the tags up the next time it is built (`fha site`).')
+        result.add('info', 'Run `fha index` so searches and lists follow.',
+                   next_step='fha index')
+    return result
+
+
+def run_person_restrict(
+    archive_root: Path, person_id: str, *, off: bool = False, dry_run: bool = False,
+) -> Result:
+    """Keep one person out of everything shared (`restricted: true`, SPEC
+    §9 and §19), or take that off (`--off`); return a Result.
+
+    This is a privacy change and says so: the shared site, packets and
+    exports leave them out, and the site built earlier must be rebuilt with
+    `fha site --full` before it is shared again. Only the owner's own
+    decision: a "hide this page" request is not a reason to run it unasked.
+    `--off` lifts a plain `restricted: true` only; a typed marker such as
+    `by-request` was set on purpose and comes off by a hand edit.
+
+    `data`: {'status': 'ok'|'already'|'dry-run'|'not-found'|'merged'|
+    'refused', 'person_id', 'path', 'old', 'new'}."""
+    result = Result(data={'status': None, 'person_id': None, 'path': None,
+                          'old': None, 'new': None})
+    located = _locate_person(archive_root, person_id, result)
+    if located is None:
+        return result
+    path, text, before_meta, pid = located
+    shown = fmt_id_display(pid)
+    name = str(before_meta.get('name') or '').strip()
+    label = f'{shown} ({name})' if name else shown
+    result.data.update(person_id=shown, path=str(path))
+    verb = _launcher_cmd('person', 'restrict', shown)
+    kind, plan = restricted_field_plan(
+        before_meta, off=off, noun='person', redo_command=verb,
+        undo_command=verb if off else f'{verb} --off')
+    if kind == 'refused':
+        return _refuse_result(result, 'refused', f'{label}: {plan}')
+    if kind == 'already':
+        result.data['status'] = 'already'
+        result.add('info', f'{label} is {plan}')
+        return result
+    edit_frontmatter_field(path, text, before_meta, 'restricted', plan,
+                           order=PERSON_FRONTMATTER_KEY_ORDER, label=label,
+                           noun='restricted', dry_run=dry_run, result=result)
+    if result.data['status'] in ('ok', 'dry-run'):
+        for line in restricted_site_note(off=off, noun='person', dry_run=dry_run):
+            result.add('info', line)
+    if result.data['status'] == 'ok':
+        result.add('info', 'Run `fha index` so searches and lists follow.',
+                   next_step='fha index')
     return result
 
 
@@ -4094,6 +4410,26 @@ def _cmd_set_sex(args: argparse.Namespace) -> int:
         dry_run=bool(getattr(args, 'dry_run', False))))
 
 
+def _cmd_tag(args: argparse.Namespace) -> int:
+    archive_root = resolve_root_arg(args, command='fha person tag')
+    if archive_root is None:
+        return EXIT_FAILURE
+    return _emit_write('fha person tag', args, archive_root, run_person_tags(
+        archive_root, person_id=args.person_id, add=getattr(args, 'add', None),
+        remove=getattr(args, 'remove', None),
+        list_only=bool(getattr(args, 'list_only', False)),
+        dry_run=bool(getattr(args, 'dry_run', False))))
+
+
+def _cmd_restrict(args: argparse.Namespace) -> int:
+    archive_root = resolve_root_arg(args, command='fha person restrict')
+    if archive_root is None:
+        return EXIT_FAILURE
+    return _emit_write('fha person restrict', args, archive_root, run_person_restrict(
+        archive_root, person_id=args.person_id, off=bool(getattr(args, 'off', False)),
+        dry_run=bool(getattr(args, 'dry_run', False))))
+
+
 def _cmd_set_external_id(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person set-external-id')
     if archive_root is None:
@@ -4206,6 +4542,8 @@ Update a person's record directly, one field or section at a time.
   fha person rename <p-id> "New Name" [--keep-variant]
   fha person set-living <p-id> true|false|unknown
   fha person set-external-id <p-id> SITE ID [--replace]
+  fha person tag <p-id> --add TAG | --remove TAG | --list
+  fha person restrict <p-id> [--off]
   fha person relate <p-id> --parent|--child|--sibling|--spouse <p-id2>
   fha person estimate <p-id> --birth DATE --death DATE
   fha person edit <p-id> --section biography|stories|research --text TEXT
@@ -4217,7 +4555,8 @@ a direct-line stub to curated (tier flip, couple-folder filing, research
 file). rename corrects a name: filename, research companion, stale generated
 companions, and (when unambiguous) the couple folder's own text all follow.
 set-living marks a person as living, passed away, or unknown (drives
-export privacy). relate jots an unsourced family-tie belief. estimate writes
+export privacy). tag adds or removes the labels under a name, and
+restrict keeps a person out of what you share (a privacy change). relate jots an unsourced family-tie belief. estimate writes
 a provisional, unsourced birth/death date. edit and note add or replace
 prose in the curated profile's Biography, Stories, and Research Notes
 sections."""
@@ -4375,6 +4714,52 @@ def _add_set_sex_arguments(sub: argparse._SubParsersAction) -> None:
     sp.add_argument('--dry-run', action='store_true', dest='dry_run',
                     help='Preview the one-line change without writing.')
     sp.set_defaults(func=_cmd_set_sex)
+
+
+def _add_tag_arguments(sub: argparse._SubParsersAction) -> None:
+    """Register the tag verb on a group subparser (shared by both mains)."""
+    tg = sub.add_parser(
+        'tag',
+        help="Add or remove a person's own labels (tags:), or list them.",
+        description='Add or remove the labels under a person\'s name on the site (a trade, '
+                    'a war, a lodge). A tag you add takes the spelling the archive '
+                    'already uses; one that is only close to an existing tag is written '
+                    'and flagged. Tags are your labels, never facts, and never a research '
+                    'status. --list shows this person\'s tags and the ones already in use.',
+    )
+    tg.add_argument('person_id', metavar='p-id', help='The person to update (e.g. p-2b3c4d5e6f).')
+    tg.add_argument('--add', metavar='TAG', action='append',
+                    help='A tag to add; repeat the flag for more.')
+    tg.add_argument('--remove', metavar='TAG', action='append',
+                    help='A tag to take off; repeat the flag for more.')
+    tg.add_argument('--list', action='store_true', dest='list_only',
+                    help="Show this person's tags and the tags the archive already uses.")
+    tg.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
+                    help='Archive root (auto-detected if omitted).')
+    tg.add_argument('--dry-run', action='store_true', dest='dry_run',
+                    help='Preview the one-line change without writing.')
+    tg.set_defaults(func=_cmd_tag)
+
+
+def _add_restrict_arguments(sub: argparse._SubParsersAction) -> None:
+    """Register the restrict verb on a group subparser (shared by both mains)."""
+    rs = sub.add_parser(
+        'restrict',
+        help='Keep a person out of the shared site, packets and exports (a privacy change).',
+        description='Write restricted: true on a person, which keeps them out of the shared '
+                    'site, packets and exports. This is a privacy change: the site you built earlier '
+                    'still shows them, so run `fha site --full` before you share it again (a '
+                    'quick `fha site` marks the folder NOT READY TO SHARE until then). --off takes a plain restricted: true back off; a '
+                    'typed marker such as by-request is never lifted by this command.',
+    )
+    rs.add_argument('person_id', metavar='p-id', help='The person to update (e.g. p-2b3c4d5e6f).')
+    rs.add_argument('--off', action='store_true',
+                    help='Take the restriction off (the person may be shared again).')
+    rs.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
+                    help='Archive root (auto-detected if omitted).')
+    rs.add_argument('--dry-run', action='store_true', dest='dry_run',
+                    help='Preview the one-line change without writing.')
+    rs.set_defaults(func=_cmd_restrict)
 
 
 def _add_set_external_id_arguments(sub: argparse._SubParsersAction) -> None:
@@ -4711,7 +5096,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     p = subs.add_parser(
         'person',
         help='Change a person record: new, promote, rename, set-living, '
-             'set-profile-photo, set-sex, set-external-id, relate, estimate, edit, note',
+             'set-profile-photo, set-sex, set-external-id, tag, restrict, relate, estimate, edit, note',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -4724,6 +5109,8 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     _add_set_profile_photo_arguments(sub)
     _add_set_sex_arguments(sub)
     _add_set_external_id_arguments(sub)
+    _add_tag_arguments(sub)
+    _add_restrict_arguments(sub)
     _add_relate_arguments(sub)
     _add_estimate_arguments(sub)
     _add_edit_arguments(sub)
@@ -4748,6 +5135,8 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     _add_set_profile_photo_arguments(sub)
     _add_set_sex_arguments(sub)
     _add_set_external_id_arguments(sub)
+    _add_tag_arguments(sub)
+    _add_restrict_arguments(sub)
     _add_relate_arguments(sub)
     _add_estimate_arguments(sub)
     _add_edit_arguments(sub)

@@ -227,6 +227,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 import yaml
 
 from _lib import (
+    FieldEdit,
+    edit_frontmatter_field,
+    fha_launcher,
+    restricted_field_plan,
+    restricted_site_note,
+    shell_quote,
     index_after_write,
     _find_claims_block,
     attachment_base,
@@ -3207,6 +3213,141 @@ def _add_set_primary_arguments(sub: argparse._SubParsersAction) -> None:
     sp.set_defaults(func=_cmd_source_set_primary)
 
 
+# ── set-title / restrict (one header line each) ──────────────────────────────
+
+def _locate_source_for_edit(
+    archive_root: Path, source_id: str, result: Result,
+) -> tuple[Path, str, dict, str] | None:
+    """Check an S-id, find its record by scanning `sources/` (never the index),
+    read it exactly and parse its header strictly. On success returns
+    `(path, text, before_meta, normalized_sid)`; on failure `result` already
+    holds the refusal and this returns None."""
+    if not (is_valid_id(source_id) and id_type_of(source_id) == 'S'):
+        result_fail(result, 'refused',
+                    f'{source_id!r} is not a valid source ID. s-ids look like '
+                    's-2b3c4d5e6f: an s, a dash and 10 characters from '
+                    'the archive alphabet.')
+        return None
+    sid = normalize_id(source_id)
+    shown = fmt_id_display(sid)
+    result.data['source_id'] = shown
+    path = find_source_record_path(archive_root, sid)
+    if path is None:
+        result_fail(result, 'not-found',
+                    f'No source record found for {shown} under '
+                    f'{archive_root / "sources"} - check the id with `fha find {shown}`.',
+                    exit_code=EXIT_WARNINGS, level='warning', next_step='fha find ' + shown)
+        return None
+    result.data['path'] = str(path)
+    try:
+        text = read_text_exact(path)
+    except OSError as e:
+        result_fail(result, 'refused', f'cannot read {path}: {e}',
+                    next_step='Check the file is not open in another program and try again.')
+        return None
+    before_meta = parse_frontmatter_strict(text)
+    if before_meta is None:
+        result_fail(result, 'refused',
+                    f'The details at the top of {path.name} could not be read, so they '
+                    'cannot be changed safely. Run `fha lint` to see what is wrong there, '
+                    'fix it, then try again. Nothing was written.', next_step='fha lint')
+        return None
+    return path, text, before_meta, sid
+
+
+def run_source_set_title(
+    archive_root: Path, source_id: str, *, title: str, dry_run: bool = False,
+) -> Result:
+    """Change a source record's `title:` (SPEC §14); return a Result.
+
+    The title is the owner's name for the record and shows on its page and on
+    every list that names it. Until this verb, it was set once at intake
+    (`fha process --title`) and changed by a hand edit, where an unquoted
+    colon or ` #` quietly breaks the header. The line is written quoted where
+    YAML needs it; every other field and the whole body stay as they were.
+    The file name keeps the slug it was filed under: identity is the S-id, so
+    nothing that links to the record moves.
+
+    `data`: {'status': 'ok'|'already'|'dry-run'|'not-found'|'refused',
+    'source_id', 'path', 'old', 'new'}."""
+    result = Result(data={'status': None, 'source_id': None, 'path': None,
+                          'old': None, 'new': None})
+    new_title = ' '.join(str(title or '').split())
+    if not new_title:
+        return result_fail(result, 'refused',
+                           'a title cannot be empty: give the words the record should be '
+                           'called. Nothing was changed.')
+    located = _locate_source_for_edit(archive_root, source_id, result)
+    if located is None:
+        return result
+    path, text, before_meta, sid = located
+    shown = fmt_id_display(sid)
+    old_raw = before_meta.get('title')
+    old = ' '.join(str(old_raw).split()) if old_raw not in (None, '') and not isinstance(
+        old_raw, (dict, list)) else ''
+    label = f'{shown} ({old})' if old else shown
+    if old == new_title and 'title' in before_meta:
+        result.data.update(status='already', old=old, new=new_title)
+        result.add('info', f'{label} already has this title - nothing to change.')
+        return result
+    undo = ' '.join([fha_launcher(), 'source', 'set-title', shown, shell_quote(old)]) if old else None
+    edit = FieldEdit([f'title: {yaml_inline(new_title)}'], old or '(none)', new_title, undo,
+                     expected=new_title)
+    edit_frontmatter_field(path, text, before_meta, 'title', edit,
+                           order=SOURCE_FRONTMATTER_KEY_ORDER, label=label, noun='title',
+                           dry_run=dry_run, result=result)
+    if result.data['status'] == 'ok':
+        result.add('info', 'The file name keeps its old words; the S-id is what everything '
+                   'links to, so nothing else needs to move.')
+        result.add('info', 'Run `fha index` so lists and search show the new title.',
+                   next_step='fha index')
+    return result
+
+
+def run_source_restrict(
+    archive_root: Path, source_id: str, *, off: bool = False, dry_run: bool = False,
+) -> Result:
+    """Keep one source out of everything shared (`restricted: true`, SPEC §14
+    and §19), or take that off (`--off`); return a Result.
+
+    A privacy change, said plainly: the shared site, packets and exports
+    leave the record out, and the site built earlier must be rebuilt with
+    `fha site --full` before it is shared again. `--off` lifts a plain
+    `restricted: true` only; `dna` and `by-request` were set on purpose and
+    come off by a hand edit, and a DNA source is always restricted.
+
+    `data`: {'status': 'ok'|'already'|'dry-run'|'not-found'|'refused',
+    'source_id', 'path', 'old', 'new'}."""
+    result = Result(data={'status': None, 'source_id': None, 'path': None,
+                          'old': None, 'new': None})
+    located = _locate_source_for_edit(archive_root, source_id, result)
+    if located is None:
+        return result
+    path, text, before_meta, sid = located
+    shown = fmt_id_display(sid)
+    label = _source_label(text, sid)
+    verb = ' '.join([fha_launcher(), 'source', 'restrict', shown])
+    kind, plan = restricted_field_plan(
+        before_meta, off=off, noun='source', redo_command=verb,
+        undo_command=verb if off else f'{verb} --off')
+    if kind == 'refused':
+        return result_fail(result, 'refused', f'{label}: {plan}')
+    if kind == 'already':
+        result.data['status'] = 'already'
+        result.add('info', f'{label} is {plan}')
+        return result
+    edit_frontmatter_field(path, text, before_meta, 'restricted', plan,
+                           order=SOURCE_FRONTMATTER_KEY_ORDER, label=label,
+                           noun='restricted', dry_run=dry_run, result=result)
+    if result.data['status'] in ('ok', 'dry-run'):
+        for line in restricted_site_note(off=off, noun='source', dry_run=dry_run):
+            result.add('info', line)
+    if result.data['status'] == 'ok':
+        result.add('info', 'Run `fha index` so searches and lists follow.',
+                   next_step='fha index')
+    return result
+
+
 _PROOF_SECTIONS = ('The question', 'The evidence', 'The reasoning', 'Conclusion')
 
 # The first thing he reads in a new proof. The ordinary source block says
@@ -3444,6 +3585,81 @@ def _add_merge_arguments(sub: argparse._SubParsersAction) -> None:
     m.add_argument('--dry-run', action='store_true', dest='dry_run',
                    help='Preview the merge without writing.')
     m.set_defaults(func=_cmd_source_merge)
+
+
+def _cmd_source_set_title(args: argparse.Namespace) -> int:
+    archive_root = resolve_root_arg(args, command='fha source set-title')
+    if archive_root is None:
+        return EXIT_FAILURE
+    return _emit_write('fha source set-title', args, archive_root, run_source_set_title(
+        archive_root, source_id=args.source_id, title=args.title,
+        dry_run=bool(getattr(args, 'dry_run', False))))
+
+
+def _cmd_source_restrict(args: argparse.Namespace) -> int:
+    archive_root = resolve_root_arg(args, command='fha source restrict')
+    if archive_root is None:
+        return EXIT_FAILURE
+    return _emit_write('fha source restrict', args, archive_root, run_source_restrict(
+        archive_root, source_id=args.source_id, off=bool(getattr(args, 'off', False)),
+        dry_run=bool(getattr(args, 'dry_run', False))))
+
+
+_SET_TITLE_DESCRIPTION = """Change the title of a source record.
+
+  fha source set-title s-2b3c4d5e6f "1880 census, Fairview, Kansas" --dry-run
+  fha source set-title s-2b3c4d5e6f "1880 census, Fairview, Kansas"
+
+Changes only the title: line; the file name, the other details and everything
+in the body stay as they are. The title is quoted when it needs to be (a colon
+or a # in it is safe). The old title is printed so you can put it back."""
+
+_RESTRICT_DESCRIPTION = """Keep a source out of the shared site, packets and exports.
+
+  fha source restrict s-2b3c4d5e6f --dry-run
+  fha source restrict s-2b3c4d5e6f
+  fha source restrict s-2b3c4d5e6f --off
+
+This is a privacy change. It writes restricted: true, so the record is left
+out of what you share. The site built earlier
+still shows it, so run `fha site --full` before you share it again (a quick
+`fha site` marks the folder NOT READY TO SHARE until then). --off takes a plain restricted: true back off; a typed marker
+(dna, by-request) is never lifted by this command."""
+
+
+def _add_set_title_arguments(sub: argparse._SubParsersAction) -> None:
+    """Register the set-title verb on a group subparser (shared by both mains)."""
+    st = sub.add_parser(
+        'set-title',
+        help="Change a source record's title.",
+        description=_SET_TITLE_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    st.add_argument('source_id', metavar='s-id', help='The source to retitle (e.g. s-2b3c4d5e6f).')
+    st.add_argument('title', metavar='TITLE', help='The new title, in your own words.')
+    st.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
+                    help='Archive root (auto-detected if omitted).')
+    st.add_argument('--dry-run', action='store_true', dest='dry_run',
+                    help='Preview the one-line change without writing.')
+    st.set_defaults(func=_cmd_source_set_title)
+
+
+def _add_restrict_arguments(sub: argparse._SubParsersAction) -> None:
+    """Register the restrict verb on a group subparser (shared by both mains)."""
+    rs = sub.add_parser(
+        'restrict',
+        help='Keep a source out of the shared site, packets and exports (a privacy change).',
+        description=_RESTRICT_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    rs.add_argument('source_id', metavar='s-id', help='The source to restrict (e.g. s-2b3c4d5e6f).')
+    rs.add_argument('--off', action='store_true',
+                    help='Take the restriction off (the source may be shared again).')
+    rs.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
+                    help='Archive root (auto-detected if omitted).')
+    rs.add_argument('--dry-run', action='store_true', dest='dry_run',
+                    help='Preview the one-line change without writing.')
+    rs.set_defaults(func=_cmd_source_restrict)
 
 
 def _make_group_help(parser: argparse.ArgumentParser):
@@ -4557,6 +4773,8 @@ two records of one piece of evidence into one.
   fha source extract s-2b3c4d5e6f [--pages 1-60] [--copy LABEL]
   fha source clear-keyword s-2b3c4d5e6f --keyword "..." [--replace-with "..."]
   fha source set-primary s-2b3c4d5e6f --file "front-scan.tif"
+  fha source set-title s-2b3c4d5e6f "New title"
+  fha source restrict s-2b3c4d5e6f [--off]
   fha source merge s-2b3c4d5e6f s-7q2x9c4m1k
 
 new starts a written proof argument as a source record with no file; note
@@ -4567,7 +4785,9 @@ text layer into a derived [Page N]-labeled companion file (needs the pypdf
 helper package); clear-keyword removes (or corrects) one embedded keyword on
 a documents-root file, the tool-mediated fix for a stray tag `fha lint
 --with-exif` (W131) finds; set-primary chooses which photo is a source's main
-image (its front, not its back), the fix `fha doctor` names; merge folds the
+image (its front, not its back), the fix `fha doctor` names; set-title
+renames the record's title; restrict keeps a source out of what you share (a
+privacy change); merge folds the
 second source into the first (files, claims, notes) and removes its record."""
 
 _NOTE_DESCRIPTION = """\
@@ -4640,7 +4860,8 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
         'source',
         help='Change a source record: note (append), edit-note (rewrite one), '
              'extract (PDF text layer), clear-keyword (fix a stray keyword), '
-             'set-primary (choose the main image), merge (two records into one)',
+             'set-primary (choose the main image), set-title (rename it), restrict '
+             '(keep it out of what you share), merge (two records into one)',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -4652,6 +4873,8 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     _add_extract_arguments(sub)
     _add_clear_keyword_arguments(sub)
     _add_set_primary_arguments(sub)
+    _add_set_title_arguments(sub)
+    _add_restrict_arguments(sub)
     _add_merge_arguments(sub)
     p.set_defaults(func=_make_group_help(p))
     return p
@@ -4671,6 +4894,8 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     _add_extract_arguments(sub)
     _add_clear_keyword_arguments(sub)
     _add_set_primary_arguments(sub)
+    _add_set_title_arguments(sub)
+    _add_restrict_arguments(sub)
     _add_merge_arguments(sub)
     parser.set_defaults(func=_make_group_help(parser))
     args = parser.parse_args(argv)

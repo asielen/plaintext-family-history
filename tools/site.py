@@ -425,6 +425,9 @@ from urllib.parse import quote as _urlquote
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    RESEARCH_STATUS_TAGS,      # noqa: F401 - the words `fha person tag` refuses; tests read it here
+    is_research_status_tag,
+    tag_slug,
     vital_subjects,
     PLACE_SPAN_MAX_GAP,
     TRANSCRIPT_TEXT_SUFFIXES,  # the typed-text kinds a record's words are read from
@@ -7057,23 +7060,10 @@ def lived_at_words(value: str | None) -> tuple[str, str] | None:
 
 
 # The research-status words an old template put in tags: ("brick-wall",
-# "todo"), which a relative would read as a fact about the person (SPEC
-# §9). The family site holds back exactly these, written in any case with
-# hyphens, spaces or underscores, and no other tag: "civil-war-veteran"
-# publishes. docs/DESIGN.md names this list.
-RESEARCH_STATUS_TAGS = frozenset((
-    'brick-wall', 'brickwall', 'priority', 'high-priority', 'low-priority', 'todo', 'to-do',
-    'needs-review', 'needs-research', 'needs-work', 'needs-source', 'needs-sources',
-    'research', 'in-progress', 'wip', 'follow-up', 'followup', 'unverified', 'unsourced',
-    'incomplete', 'check'))
-
-
-def _is_status_tag(tag: str) -> bool:
-    """True for a tag on the fixed list of research-status words
-    (`RESEARCH_STATUS_TAGS`), in any case, its words joined by hyphens,
-    spaces or underscores ("Brick Wall" is "brick-wall")."""
-    key = '-'.join(re.split(r'[\s_\-]+', str(tag).strip().lower())).strip('-')
-    return key in RESEARCH_STATUS_TAGS
+# "todo") live in _lib (`RESEARCH_STATUS_TAGS`) beside `fha person tag`, which
+# refuses them; the family site holds back exactly those. docs/DESIGN.md names
+# the list.
+_is_status_tag = is_research_status_tag
 
 
 def _same_town_words(written: str, registered: str) -> bool:
@@ -7089,11 +7079,7 @@ def _same_town_words(written: str, registered: str) -> bool:
                         w) is not None
 
 
-def _tag_slug(tag: str) -> str:
-    """A tag's page name: "Civil War veteran" is `civil-war-veteran`.
-    Letters of any alphabet are kept, so "Weteran wojny" keeps its
-    letters; '' for a tag of punctuation alone."""
-    return re.sub(r'[^\w]+', '-', str(tag).strip().lower()).strip('-_')
+_tag_slug = tag_slug   # a tag's page name (_lib: `fha person tag` reads it too)
 
 
 def timeline_periods(entries: list[dict], spans: list[dict], home_line=None) -> list[dict]:

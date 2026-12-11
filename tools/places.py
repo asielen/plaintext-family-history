@@ -8,7 +8,7 @@ human-directed registry edits (TOOLING §10, SPEC §15).
                         [--register [--dry-run]]
   fha places link [--apply] [--root PATH]
   fha places geocode [--place L-id] [--all] [--offline] [--root PATH]
-  fha places set l-id [--coords "LAT, LON"] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
+  fha places set l-id [--coords "LAT, LON"] [--kind WORD] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
   fha places note l-id --text TEXT [--dry-run]
   fha places page l-id [--dry-run]
 
@@ -217,6 +217,9 @@ from _lib import (
     safe_load_yaml,
     shell_quote,
     fha_launcher,
+    place_kind_key,
+    place_kind_text,
+    place_kind_words,
 )
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
@@ -3165,9 +3168,16 @@ def _finish_place_write(result: Result, path: Path, old_text: str, new_text: str
 def run_place_set(
     archive_root: Path, place_id: str, *,
     coords: str | None = None, aka: list[str] | None = None,
-    history: list[str] | None = None, dry_run: bool = False,
+    history: list[str] | None = None, kind: str | None = None,
+    dry_run: bool = False,
 ) -> Result:
-    """Set a registry place's coords / alt_names / history; return a Result.
+    """Set a registry place's coords / alt_names / history / kind; return a Result.
+
+    `kind` is one word from SPEC §15's list or the owner's own `place_kinds:`
+    in fha.yaml (the same list lint W202 reads); any other word is refused
+    with that list. It is written lowercase on the line after `name:`, and a
+    lone `-` takes the line off. The old kind is printed with the command
+    that puts it back.
 
     Each given field is a FULL replacement of that key (the workbench form
     shows the current value and the human rewrites it); an omitted field is
@@ -3178,9 +3188,34 @@ def run_place_set(
     result, text, err = _place_write_result(archive_root, place_id)
     if err is not None:
         return result
-    if coords is None and aka is None and history is None:
+    if coords is None and aka is None and history is None and kind is None:
         return result_fail(result, 'refused',
-                           'nothing to change - give --coords, --aka, and/or --history.')
+                           'nothing to change - give --coords, --aka, --history and/or --kind.')
+
+    kind_value: str | None = None      # the word to write; '' takes the line off
+    if kind is not None:
+        typed = str(kind).strip()
+        if typed == '-':
+            kind_value = ''
+        else:
+            key = place_kind_key(typed)
+            if key is None or ' ' in key:
+                return result_fail(result, 'refused',
+                                   f'{typed!r} is not a kind: a kind is one word, such as '
+                                   'cemetery, church or farm. Nothing was changed.')
+            try:
+                config = load_fha_yaml(archive_root, strict=True)
+            except FhaConfigError as exc:
+                return result_fail(result, 'refused', f'{exc} Nothing was changed.')
+            words, _warning = place_kind_words(config)
+            if key not in words:
+                return result_fail(
+                    result, 'refused',
+                    f'"{typed}" is not on the list of place kinds. The words are: '
+                    + ', '.join(words) + '. To add a word of your own, put it in fha.yaml '
+                    f'as a line like `place_kinds: [{key}]` (it adds to this list, never '
+                    'replaces it), then run this again. Nothing was changed.')
+            kind_value = key
 
     latlon: tuple[float, float] | None = None
     coords_from = ''
@@ -3247,6 +3282,29 @@ def run_place_set(
             changed_fields.append(f'names-over-time -> {len(history_entries)} entr'
                                   + ('y' if len(history_entries) == 1 else 'ies'))
 
+    old_kind: str | None = None
+    if kind_value is not None:
+        try:
+            entry = safe_load_yaml('\n'.join(block))
+            entry = entry[0] if isinstance(entry, list) and entry else {}
+            old_kind = place_kind_text(entry.get('kind')) if isinstance(entry, dict) else None
+        except yaml.YAMLError:
+            old_kind = None
+        if kind_value == '':
+            span = _key_span(block, 'kind', indent)
+            if span is not None:
+                block[span[0]:span[1]] = []
+                changed_fields.append('kind -> (none)')
+        elif place_kind_key(old_kind) != kind_value or _key_span(block, 'kind', indent) is None:
+            value_lines = [f'{indent}kind: {kind_value}']
+            span = _key_span(block, 'kind', indent)
+            name_span = _key_span(block, 'name', indent)
+            if span is None and name_span is not None:
+                block[name_span[1]:name_span[1]] = value_lines   # SPEC §15: right after name:
+            else:
+                _set_block_key(block, 'kind', indent, value_lines)
+            changed_fields.append(f'kind -> {kind_value}')
+
     new_text = '\n'.join(lines[:start] + block + lines[end:])
     if text.endswith('\n'):
         new_text += '\n'
@@ -3256,8 +3314,14 @@ def run_place_set(
         return result
     summary = (f'Update {result.data["place_id"]} in places/places.yaml: '
                + '; '.join(changed_fields) + '.')
-    return _finish_place_write(result, Path(result.data['path']), text, new_text,
-                               summary, dry_run)
+    result = _finish_place_write(result, Path(result.data['path']), text, new_text,
+                                 summary, dry_run)
+    if kind_value is not None and result.data.get('status') == 'ok':
+        result.data['old_kind'] = old_kind
+        back = (shell_quote(old_kind) if old_kind else '-')
+        result.add('info', f'To undo the kind: {fha_launcher()} places set '
+                   f'{result.data["place_id"]} --kind {back}')
+    return result
 
 
 def run_place_edit_note(
@@ -3692,7 +3756,7 @@ def _cmd_places_set(args: argparse.Namespace) -> int:
     return _emit_place_result(index_after_write(run_place_set(
         archive_root, args.place_id,
         coords=getattr(args, 'coords', None), aka=aka,
-        history=history,
+        history=history, kind=getattr(args, 'kind', None),
         dry_run=dry_run), archive_root, command='fha places set', dry_run=dry_run))
 
 
@@ -3733,7 +3797,7 @@ Keep your places tidy, fill in their coordinates, and record what you learn.
   fha places candidates --register   Register all of them at once (one list, one yes)
   fha places link [--apply]          Link claims to the registered places their text names
   fha places geocode (--place l-id | --all)  Fill in coordinates from GeoNames (one table, one yes)
-  fha places set l-id [--coords "LAT, LON"] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
+  fha places set l-id [--coords "LAT, LON"] [--kind WORD] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
   fha places note l-id --text "..."  Append a dated research note to the place
   fha places edit-note l-id --old-text "..." --text "..."  Rewrite one existing note
                                      (--old-text is the note's whole paragraph)
@@ -3807,7 +3871,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     geocode_p.set_defaults(func=_cmd_places_geocode)
 
     set_p = deferred.add_parser(
-        'set', help="Set a place's coordinates, alt-names, or names-over-time (full replace per field)")
+        'set', help="Set a place's coordinates, kind, alt-names, or names-over-time (full replace per field)")
     set_p.add_argument('place_id', metavar='l-id', help='The place to update.')
     set_p.add_argument('--coords', metavar='"LAT, LON"',
                        help='New coordinates, latitude first, e.g. "39.8000, -95.6000"; '
@@ -3821,6 +3885,10 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     set_p.add_argument('--history', metavar='"PERIOD | HIERARCHY"', action='append',
                        help='One names-over-time entry; repeat the flag for more (replaces '
                             'the old list; a lone `--history -` clears it).')
+    set_p.add_argument('--kind', metavar='WORD',
+                       help='What the place is now: one word such as cemetery, church or farm '
+                            '(the words of SPEC §15 plus any `place_kinds:` in fha.yaml); a '
+                            'lone `--kind -` takes the kind off.')
     set_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
                        help='Archive root (auto-detected if omitted).')
     set_p.add_argument('--dry-run', action='store_true', dest='dry_run',
@@ -3917,6 +3985,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     set_p.add_argument('--coords', metavar='"LAT, LON"')
     set_p.add_argument('--aka', metavar='NAME', action='append')
     set_p.add_argument('--history', metavar='"PERIOD | HIERARCHY"', action='append')
+    set_p.add_argument('--kind', metavar='WORD')
     set_p.add_argument('--root', metavar='PATH')
     set_p.add_argument('--dry-run', action='store_true', dest='dry_run')
     set_p.set_defaults(func=_cmd_places_set)

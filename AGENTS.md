@@ -229,6 +229,10 @@ fha person estimate <p-id> --birth|--death …      provisional, unsourced vital
 fha person set-sex <p-id> M|F|intersex|unknown    correct the one fact Ahnentafel placement
                             reads; ends with the `fha views brackets` nudge
                             (brackets reads the placement out of the index)
+fha person tag <p-id> --add|--remove TAG | --list   a person's own labels (tags:); reuses the
+                            archive's spelling, flags a near miss; never edit `tags:` by hand
+fha person restrict <p-id> [--off]                 keep a person out of the shared site (a privacy
+                            change: only on the owner's explicit yes; then `fha site --full`)
 fha person edit|note <p-id> --section … --text …  bounded prose write to Biography/Stories/
                             Research Notes (edit replaces/appends; note is append-only)
 fha person edit-note <p-id> --section … --old-text … --text …   rewrite ONE existing
@@ -248,6 +252,9 @@ fha source clear-keyword <s-id> --keyword … [--replace-with …]   clear or co
 fha source set-primary <s-id> --file NAME          make the named photo the source's main
                             image (the fix `fha doctor` names when a record calls a
                             photo's back its main image; record-only, nothing renamed)
+fha source set-title <s-id> "TITLE"                 change a source record's title
+fha source restrict <s-id> [--off]                 keep a source out of the shared site (a privacy
+                            change, as for a person)
 fha source merge <keeper> <retiree> [--dry-run]    fold a second record of one piece of
                             evidence into the first: files re-keyed (documents renamed,
                             photos keyword only), claims moved with their ids, notes and
@@ -262,7 +269,7 @@ fha places link [--apply]    link claims written before their place was register
                             whose other parts are in its hierarchy (dry run; --apply writes)
 fha places candidates --register [--dry-run]   register every recurring place text at
                             once, GeoNames coordinates where saved; one list, one [y/N]
-fha places set <l-id> --coords|--aka|--history …   human-directed place registry edit
+fha places set <l-id> --coords|--kind|--aka|--history …   human-directed place registry edit
                             (each field a full replace; dry-run diff first)
 fha places note <l-id> --text …                    append a dated research note to a place
 fha places edit-note <l-id> --old-text … --text …  rewrite ONE existing place note

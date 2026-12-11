@@ -858,6 +858,7 @@ Make your photo library searchable without opening Lightroom.
   fha photoindex gallery --person <p-id>  A clickable HTML page of the same photos
   fha photoindex triage --top 20       Un-filed photos to process next
   fha photoindex tag-person <p-id>     Tag a face across every copy
+  fha photoindex untag-person PHOTO <p-id>  Take a wrong tag back off one photo
   fha photoindex publish <photos or folder>   Mark photos for the family site
   fha photoindex set-summary <path> --text "..."   Update a photo's AI summary
 
@@ -941,6 +942,17 @@ Write a bare p-id keyword onto matched or explicit photos
 | `--from-face-tag` `TAG` | Tag every photo whose cached face region carries this name |
 | `--paths` `PATH [PATH ...]` | Tag these specific catalog paths |
 | `--dry-run` | Preview the candidate list without writing or prompting |
+
+### `fha photoindex untag-person`
+
+Take a wrong p-id keyword back off a photo (the inverse of tag-person)
+
+| Argument | What it does |
+|---|---|
+| `--root` `PATH` | Archive root (overrides auto-detection) |
+| `PHOTO` | The photo, as fha photoindex find prints it (or its file path) |
+| `p-id` | Person whose tag to remove |
+| `--dry-run` | Preview the photo list without writing or prompting |
 
 ### `fha photoindex publish`
 
@@ -1068,7 +1080,7 @@ Keep your places tidy, fill in their coordinates, and record what you learn.
   fha places candidates --register   Register all of them at once (one list, one yes)
   fha places link [--apply]          Link claims to the registered places their text names
   fha places geocode (--place l-id | --all)  Fill in coordinates from GeoNames (one table, one yes)
-  fha places set l-id [--coords "LAT, LON"] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
+  fha places set l-id [--coords "LAT, LON"] [--kind WORD] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
   fha places note l-id --text "..."  Append a dated research note to the place
   fha places edit-note l-id --old-text "..." --text "..."  Rewrite one existing note
                                      (--old-text is the note's whole paragraph)
@@ -1135,7 +1147,7 @@ Match places without coordinates against GeoNames, the free world gazetteer: tow
 
 ### `fha places set`
 
-Set a place's coordinates, alt-names, or names-over-time (full replace per field)
+Set a place's coordinates, kind, alt-names, or names-over-time (full replace per field)
 
 | Argument | What it does |
 |---|---|
@@ -1143,6 +1155,7 @@ Set a place's coordinates, alt-names, or names-over-time (full replace per field
 | `--coords` `"LAT, LON"` | New coordinates, latitude first, e.g. "39.8000, -95.6000"; degrees, minutes and seconds work too, as a gravestone gives them, e.g. "39°33'47"N, 95°07'18"W". |
 | `--aka` `NAME` | One also-known-as name, taken verbatim, commas and all ("Washington, D.C." is one name); repeat the flag for more. The given set replaces the old list; a lone `--aka -` clears it. |
 | `--history` `"PERIOD | HIERARCHY"` | One names-over-time entry; repeat the flag for more (replaces the old list; a lone `--history -` clears it). |
+| `--kind` `WORD` | What the place is now: one word such as cemetery, church or farm (the words of SPEC §15 plus any `place_kinds:` in fha.yaml); a lone `--kind -` takes the kind off. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
 
@@ -1655,7 +1668,7 @@ Enact a human-confirmed identity merge: tombstone + rename + fold + relink (SPEC
 
 ## `fha person`
 
-Change a person record: new, promote, rename, set-living, set-profile-photo, set-sex, set-external-id, relate, estimate, edit, note
+Change a person record: new, promote, rename, set-living, set-profile-photo, set-sex, set-external-id, tag, restrict, relate, estimate, edit, note
 
 ```text
 Update a person's record directly, one field or section at a time.
@@ -1665,6 +1678,8 @@ Update a person's record directly, one field or section at a time.
   fha person rename <p-id> "New Name" [--keep-variant]
   fha person set-living <p-id> true|false|unknown
   fha person set-external-id <p-id> SITE ID [--replace]
+  fha person tag <p-id> --add TAG | --remove TAG | --list
+  fha person restrict <p-id> [--off]
   fha person relate <p-id> --parent|--child|--sibling|--spouse <p-id2>
   fha person estimate <p-id> --birth DATE --death DATE
   fha person edit <p-id> --section biography|stories|research --text TEXT
@@ -1676,7 +1691,8 @@ a direct-line stub to curated (tier flip, couple-folder filing, research
 file). rename corrects a name: filename, research companion, stale generated
 companions, and (when unambiguous) the couple folder's own text all follow.
 set-living marks a person as living, passed away, or unknown (drives
-export privacy). relate jots an unsourced family-tie belief. estimate writes
+export privacy). tag adds or removes the labels under a name, and
+restrict keeps a person out of what you share (a privacy change). relate jots an unsourced family-tie belief. estimate writes
 a provisional, unsourced birth/death date. edit and note add or replace
 prose in the curated profile's Biography, Stories, and Research Notes
 sections.
@@ -1886,6 +1902,38 @@ Writes or replaces one key in external_ids: and nothing else. A key the person a
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
 
+### `fha person tag`
+
+Add or remove a person's own labels (tags:), or list them.
+
+```text
+Add or remove the labels under a person's name on the site (a trade, a war, a lodge). A tag you add takes the spelling the archive already uses; one that is only close to an existing tag is written and flagged. Tags are your labels, never facts, and never a research status. --list shows this person's tags and the ones already in use.
+```
+
+| Argument | What it does |
+|---|---|
+| `p-id` | The person to update (e.g. p-2b3c4d5e6f). |
+| `--add` `TAG` | A tag to add; repeat the flag for more. |
+| `--remove` `TAG` | A tag to take off; repeat the flag for more. |
+| `--list` | Show this person's tags and the tags the archive already uses. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the one-line change without writing. |
+
+### `fha person restrict`
+
+Keep a person out of the shared site, packets and exports (a privacy change).
+
+```text
+Write restricted: true on a person, which keeps them out of the shared site, packets and exports. This is a privacy change: the site you built earlier still shows them, so run `fha site --full` before you share it again (a quick `fha site` marks the folder NOT READY TO SHARE until then). --off takes a plain restricted: true back off; a typed marker such as by-request is never lifted by this command.
+```
+
+| Argument | What it does |
+|---|---|
+| `p-id` | The person to update (e.g. p-2b3c4d5e6f). |
+| `--off` | Take the restriction off (the person may be shared again). |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the one-line change without writing. |
+
 ### `fha person relate`
 
 Jot an unsourced family-tie belief (parent/child/sibling/spouse).
@@ -2036,7 +2084,7 @@ entry stays a hand edit to the record file.
 
 ## `fha source`
 
-Change a source record: note (append), edit-note (rewrite one), extract (PDF text layer), clear-keyword (fix a stray keyword), set-primary (choose the main image), merge (two records into one)
+Change a source record: note (append), edit-note (rewrite one), extract (PDF text layer), clear-keyword (fix a stray keyword), set-primary (choose the main image), set-title (rename it), restrict (keep it out of what you share), merge (two records into one)
 
 ```text
 Update a source record directly, one field or section at a time, or merge
@@ -2048,6 +2096,8 @@ two records of one piece of evidence into one.
   fha source extract s-2b3c4d5e6f [--pages 1-60] [--copy LABEL]
   fha source clear-keyword s-2b3c4d5e6f --keyword "..." [--replace-with "..."]
   fha source set-primary s-2b3c4d5e6f --file "front-scan.tif"
+  fha source set-title s-2b3c4d5e6f "New title"
+  fha source restrict s-2b3c4d5e6f [--off]
   fha source merge s-2b3c4d5e6f s-7q2x9c4m1k
 
 new starts a written proof argument as a source record with no file; note
@@ -2058,7 +2108,9 @@ text layer into a derived [Page N]-labeled companion file (needs the pypdf
 helper package); clear-keyword removes (or corrects) one embedded keyword on
 a documents-root file, the tool-mediated fix for a stray tag `fha lint
 --with-exif` (W131) finds; set-primary chooses which photo is a source's main
-image (its front, not its back), the fix `fha doctor` names; merge folds the
+image (its front, not its back), the fix `fha doctor` names; set-title
+renames the record's title; restrict keeps a source out of what you share (a
+privacy change); merge folds the
 second source into the first (files, claims, notes) and removes its record.
 ```
 
@@ -2210,6 +2262,53 @@ first with --dry-run.
 | `--file` `NAME` | The photo to make the main image: its filename, or its full files: path when two photos share a name. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
+
+### `fha source set-title`
+
+Change a source record's title.
+
+```text
+Change the title of a source record.
+
+  fha source set-title s-2b3c4d5e6f "1880 census, Fairview, Kansas" --dry-run
+  fha source set-title s-2b3c4d5e6f "1880 census, Fairview, Kansas"
+
+Changes only the title: line; the file name, the other details and everything
+in the body stay as they are. The title is quoted when it needs to be (a colon
+or a # in it is safe). The old title is printed so you can put it back.
+```
+
+| Argument | What it does |
+|---|---|
+| `s-id` | The source to retitle (e.g. s-2b3c4d5e6f). |
+| `TITLE` | The new title, in your own words. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the one-line change without writing. |
+
+### `fha source restrict`
+
+Keep a source out of the shared site, packets and exports (a privacy change).
+
+```text
+Keep a source out of the shared site, packets and exports.
+
+  fha source restrict s-2b3c4d5e6f --dry-run
+  fha source restrict s-2b3c4d5e6f
+  fha source restrict s-2b3c4d5e6f --off
+
+This is a privacy change. It writes restricted: true, so the record is left
+out of what you share. The site built earlier
+still shows it, so run `fha site --full` before you share it again (a quick
+`fha site` marks the folder NOT READY TO SHARE until then). --off takes a plain restricted: true back off; a typed marker
+(dna, by-request) is never lifted by this command.
+```
+
+| Argument | What it does |
+|---|---|
+| `s-id` | The source to restrict (e.g. s-2b3c4d5e6f). |
+| `--off` | Take the restriction off (the source may be shared again). |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the one-line change without writing. |
 
 ### `fha source merge`
 
