@@ -32751,6 +32751,14 @@ def _finish_swap(archive_root: Path, out_dir: Path, staging: Path, journal, writ
                  mode: str, how: str) -> dict:
     """Put a finished build waiting in staging in place; the payload."""
     built = journal.built
+    # The owner's style sheets are not part of the tools: the site that goes in
+    # place always has the ones in the design folder now, even when the build
+    # finished before the last edit to them (a swap that failed and is tried
+    # again after a colour change).
+    try:
+        site_css.copy_css(staging / 'assets')
+    except OSError:
+        pass
     problem = site_journal.swap(out_dir, staging, built.get('owned') or [])
     messages: list[str] = []
     notes = [how] if how else []

@@ -147,6 +147,17 @@ class TestExtraCssQuickBuild(_CssCase):
                         result['notes'])
         self.assert_matches_full()
 
+    def test_a_finished_build_whose_swap_failed_gets_the_style_sheets_of_the_retry(self) -> None:
+        import site_journal
+        with unittest.mock.patch.object(site_journal, 'swap', lambda *a, **k: 'a file is open'):
+            result = _quiet(site.run_site, self.root, self.out)
+        self.assertFalse(result.get('swapped', True), result['messages'])
+        (_COPY / 'custom.css').write_text(':root { --accent: #654321 }\n', encoding='utf-8')
+        result = _quiet(site.run_site, self.root, self.out, changed=True)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        self.assertEqual((self.out / 'assets' / 'custom.css').read_text(encoding='utf-8'),
+                         ':root { --accent: #654321 }\n')
+
     def test_a_waiting_build_is_not_put_in_place_after_a_sheet_comes_or_goes(self) -> None:
         import site_journal
         head = {'mode': 'standalone', 'tools': 't', 'config': None, 'css': []}
