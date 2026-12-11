@@ -120,6 +120,12 @@ def launch(root: Path, argv: list[str], *, windows: bool | None = None):
     while time.time() < deadline:
         status = ss.read_status(root)
         if status and status.get('pid') == proc.pid:
+            if status.get('state') == 'failed':
+                try:
+                    proc.wait(timeout=WAIT_FOR_START)   # let it finish saying why
+                except subprocess.TimeoutExpired:
+                    pass
+                return proc, _read_output(output) or 'It stopped without saying why.'
             break                      # it has taken hold and is reporting
         code = proc.poll()
         if code == 0:

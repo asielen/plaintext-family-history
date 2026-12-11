@@ -31900,6 +31900,11 @@ def _cmd_site(args: argparse.Namespace) -> int:
     if getattr(args, 'background', False):
         return site_background.cmd_background(args)
     if getattr(args, 'stop', False):
+        if getattr(args, 'dry_run', False):
+            print('`--dry-run` changes nothing, so it cannot stop a build. '
+                  'Leave out `--dry-run` to stop it, or use `fha site --status` to look.',
+                  file=sys.stderr)
+            return EXIT_FAILURE
         return site_background.cmd_stop(args)
     if getattr(args, 'status', False) or getattr(args, 'watch', False):
         archive_root = resolve_root_arg(args)

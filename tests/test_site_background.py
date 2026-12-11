@@ -99,6 +99,15 @@ class Refusals(unittest.TestCase):
     def test_stop(self):
         self.assertIn('--stop', self.check(stop=True))
 
+    def test_stop_with_dry_run_touches_no_running_build(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(bg, 'cmd_stop') as stop:
+            code, out, err = run(args_for(tmp, stop=True, dry_run=True))
+            self.assertFalse((Path(tmp) / bg.STOP_FILE).exists())
+        stop.assert_not_called()
+        self.assertEqual(code, _lib.EXIT_FAILURE)
+        self.assertIn('--dry-run', err)
+
 
 class Launch(unittest.TestCase):
     """How the child is started, without starting one."""
@@ -129,6 +138,24 @@ class Launch(unittest.TestCase):
             with mock.patch.object(subprocess, 'Popen', return_value=proc),                     mock.patch.object(bg, 'WAIT_FOR_START', 0.3),                     mock.patch.object(ss, 'read_status', return_value=None):
                 _proc, problem = bg.launch(Path(tmp), ['x'], windows=False)
         self.assertIsNone(problem)
+
+    def test_a_child_that_already_failed_is_not_reported_as_started(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / bg.OUTPUT_FILE
+            proc = mock.Mock(pid=4321)
+            proc.poll.return_value = 3
+
+            def popen(*a, **k):
+                out.parent.mkdir(parents=True, exist_ok=True)
+                return proc
+            with mock.patch.object(subprocess, 'Popen', side_effect=popen), \
+                    mock.patch.object(bg, 'WAIT_FOR_START', 0.3), \
+                    mock.patch.object(ss, 'read_status',
+                                      return_value={'pid': 4321, 'state': 'failed'}), \
+                    mock.patch.object(bg, '_read_output',
+                                      return_value='Close the programs using those files.'):
+                _proc, problem = bg.launch(Path(tmp), ['x'], windows=False)
+        self.assertEqual(problem, 'Close the programs using those files.')
 
     def test_other_systems_get_a_new_session_and_nice(self):
         kw = self.launch(windows=False)
