@@ -1,0 +1,906 @@
+"""
+site_both.py - one run that builds the family site and the owner's preview
+(`fha site --both`, issue #746 item 4c).
+
+What the owner gains: one command builds both folders, and every record page
+that shows nothing the family site leaves out is worked out once. The family
+site is built first, exactly as it is built alone; each of its record pages
+that is "the same" on both sites hands the preview a filled-in copy, and the
+preview's build, run right after, writes that copy instead of working the
+page out again. Every other page the preview works out itself.
+
+The rule that keeps both sites right is fail closed: a page is "the same"
+only when everything it read that can differ between the two sites was
+watched and none of it did differ. Anything not watched, or not sure, makes
+the page "different", and the preview works it out on its own. Slower is
+fine; a wrong page is not.
+
+What is watched while the family site builds (a "miss" is a read that differs
+between the two sites, and one miss makes the page "different"):
+
+- `self.linked`: every question a page asks "is this the preview?" outside
+  the slots (`site_slots.SiteFlag`).
+- Slots that could not be made, choices the two sites make differently, and
+  words read back out of slots (`site_slots`).
+- Everything the build decided before the first page (who is withheld, which
+  pages exist, which claims are held back, restricted places, the cut dates
+  of a hidden birth's record, and every other value) is compared with the
+  same decisions made for the preview by a second builder (`Twin`). Each
+  value that differs is replaced, for the family site's builder, by a
+  watcher (`DualSet`, `DualDict`, `CountedAttr`) that gives the family
+  site's answer and counts a miss whenever the preview's answer for that
+  read would be different.
+- The SQL filters the index reads with (`fha_person_redacted`,
+  `fha_claim_withheld`): a row they hold back counts a miss.
+- Values the build works out as it goes and keeps (memos and lists made on
+  first use) are watched too (`TaintDict`, `TaintSet`, `GuardAttr`): a
+  value worked out while a miss was counted is marked, and every later page
+  that reads it counts a miss of its own.
+- The preview's words of a slot are worked out by the family site's builder,
+  but whatever they keep (a memo, a cached lookup) goes into a layer of its
+  own that only the preview's words read, so nothing worked out for the
+  preview can reach a family site page. Warnings made while working out the
+  preview's words are put aside, and a file written into the family site
+  while working them out stops that page.
+
+A page that is "the same" is handed to the preview as a `Donation`: the files
+it wrote, filled in with the preview's words, and its record for the build
+journal. The preview's build takes it only if nothing it reads changed since
+the family site's build began (the records, the index, the photo catalog,
+`fha.yaml`).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import zlib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import site_slots
+
+_MISSING = object()
+
+# Instance values of a builder that are not what a page shows, or that are
+# handled on their own, and so are neither compared with the preview's nor
+# watched. Each with why.
+NOT_WATCHED = frozenset({
+    # Handled on their own: the slot table, the "is this the preview?" flag,
+    # the warnings (put aside while the preview's words are worked out).
+    'slots', 'linked', 'messages',
+    # The index and the photo catalog: each builder opens its own; what
+    # they hold is the same for both.
+    'conn', 'photos_conn', 'photos_gate_conn',
+    # Where the pages go: every link between pages is relative, and links
+    # that leave the site are made from `opened_from`, which `run_both`
+    # checks sit side by side.
+    'out_dir', 'opened_from', 'persons_dir', 'sources_dir', 'places_dir', 'surnames_dir',
+    'tags_dir', 'events_dir', 'families_dir', 'photos_dir', 'galleries_dir', 'born_dir',
+    'stories_dir', 'media_dir', 'data_dir', 'vendor_dir', 'assets_dir',
+    # The templates: one set for both, loaded by each builder.
+    'env',
+    # The preview's saved small pictures: the same folder for both builders,
+    # read only by the preview's words.
+    'preview_cache',
+    # Whether to start picture helpers: not on any page.
+    '_pool_wanted',
+    # Watching, reporting and the build journal: not on any page.
+    'status', 'timings', 'journal', 'journal_decisions', 'unit_log', '_leavings',
+    '_memo_effects', 'external_reads', 'photo_name_walks', 'shared_files', 'skipped',
+    '_page_failures', '_journal_held', '_journal_links_done', '_related_filled',
+    '_menu_worked_out', '_placeholders', '_placeholder_text', 'early_look',
+    'cache_notes', 'place_notes', 'question_notes', '_switch_warnings',
+    '_picture_setting_warning', '_living_photo_warnings_sent', '_hand_pick',
+    '_hand_pick_warned', '_hand_pick_reasons', '_page_label', '_moved_sealed_warned',
+    '_by_request_no_profile_warned', 'question_refs', 'pictures_result',
+    'photos_digest', 'photos_sig', 'ancestry_by_source', 'shared_pages', '_shared_refs',
+    # The record page being built, and what it leaves for the pages after
+    # it: swapped out and back by `_build_unit`, and handed over in the
+    # page's record (`Donation`), which is checked on its own.
+    '_unit', '_photo_seen_on', '_face_name_notes', '_face_name_placed',
+    '_unmarked_left_out', '_recordings_without_ffmpeg',
+    # The family site's own picture work (`_derive`): only the family site's
+    # words of a slot reach it.
+    '_derived_dests', '_failed_pictures', '_stepped_keys', 'derivative_cache',
+    # This module's own watcher, and what it hands over (`Donations`).
+    '_both', '_both_donations', '_both_unit', '_both_setup', '_both_take',
+})
+
+
+# Values a page works out once for the whole site (a list of galleries, the
+# family pages), by the builder method that works each out. Worked out while
+# a miss was counted, such a value would make every later page that reads it
+# "different"; instead the preview builder (`Twin`) works out the same value
+# by its own rules, and when the two are equal the value is the same for both
+# sites after all (`Watch.verify`). Anything not listed stays marked.
+TWIN_CHECKS = {
+    '_stories_cache': '_story_views',
+    '_gallery_cache': '_galleries',
+    '_chart_cache': '_chart_people',
+    '_family_cache': '_family_pages',
+    '_records_differ_cache': '_records_differ',
+    '_map_cache': '_map_data',
+    '_map_done': '_map_data',
+    '_photo_pages': '_photo_page_groups',
+    '_source_dated': '_dated_sources',
+    '_newspapers_cache': '_public_newspapers',
+    '_kinship': '_kinship_context',
+    '_rows_by_key': '_catalog_rows_by_key',
+    '_family_steps_cache': '_family_steps',
+}
+
+
+def _same(a, b) -> bool:
+    """Do two values read the same? Anything that cannot say is not."""
+    if a is b:
+        return True
+    try:
+        return bool(a == b)
+    except Exception:  # noqa: BLE001 - not comparable is not the same
+        return False
+
+
+# -- the watcher --------------------------------------------------------------
+
+class Watch:
+    """What one family-site build in `--both` watches. `table` is its slot
+    table, which keeps both sites' words and counts the misses."""
+
+    def __init__(self, table: site_slots.SlotTable) -> None:
+        self.table = table
+        self.own = table.own
+        # Values the preview's words keep (`GuardAttr`), apart from the
+        # family site's own, by name.
+        self.attr_overlay: dict[str, object] = {}
+        self.attr_tags: dict[str, str] = {}
+        self.attr_pending: dict[str, int] = {}
+        # The miss count when the stretch of work going on now began: a
+        # record page, or the work between two of them (`segment`).
+        self.segment_mark: int = table.counted
+        # The names watched, and the preview builder whose values a marked
+        # whole-site value is checked against (`verify`).
+        self.known: set[str] = set()
+        self.twin = None
+        self.unverified: set[str] = set()
+
+    def context(self) -> str | None:
+        ctx = self.table.context
+        return ctx[-1] if ctx else None
+
+    def other(self) -> bool:
+        """Are the preview's words being worked out right now?"""
+        ctx = self.context()
+        return ctx is not None and ctx != self.own
+
+    def counting(self) -> bool:
+        return self.table.counting()
+
+    def count(self, why: str) -> None:
+        if self.table.counting():
+            self.table.count(why)
+
+    def mark(self) -> int:
+        return self.table.counted
+
+    def segment(self) -> None:
+        """A record page begins or ends: a value worked out from here on is
+        judged by the misses counted from here on."""
+        self.segment_mark = self.table.counted
+
+    def tag_for_write(self, since: int | None) -> str | None:
+        """How a value just worked out is marked: 'own' when worked out for
+        the family site's words alone, 'tainted' when a miss was counted
+        while it was worked out, else None (the same for both sites).
+        Worked out means since `since`, when it was looked for and not
+        found (a memo: what it is worked out from is read after that), or
+        else since the page, or the work between pages, began."""
+        ctx = self.context()
+        if ctx == self.own:
+            return 'own'
+        start = self.segment_mark if since is None else since
+        return 'tainted' if self.table.counted > start else None
+
+    def read_tag(self, tag: str | None, why: str) -> None:
+        """A read of a value marked `tag`."""
+        if tag is not None:
+            self.count(why)
+
+    def verify(self, builder) -> None:
+        """Whole-site values marked since the last look (`TWIN_CHECKS`):
+        each worked out by the preview builder too, and unmarked when the two
+        are equal. Run between pages, once a page has finished with them."""
+        if not self.unverified or self.twin is None:
+            return
+        names, self.unverified = self.unverified, set()
+        done: set[str] = set()
+        for name in sorted(names):
+            if self.attr_tags.get(name) != 'tainted':
+                continue
+            method = TWIN_CHECKS[name]
+            try:
+                if method not in done:
+                    done.add(method)
+                    getattr(self.twin, method)()
+                theirs = self.twin.__dict__.get(name, _MISSING)
+            except Exception:  # noqa: BLE001 - not worked out is not the same
+                continue
+            mine = builder.__dict__.get(name, _MISSING)
+            if theirs is _MISSING:
+                continue
+            if _same(mine, theirs):
+                self.attr_tags[name] = None
+            elif type(mine) is dict and isinstance(theirs, dict):
+                # Equal for most keys: from now on each key read is
+                # compared on its own (`DualDict`).
+                builder.__dict__[name] = DualDict(mine, theirs, self, name)
+                self.attr_tags[name] = None
+            elif type(mine) in (set, frozenset) and isinstance(theirs, (set, frozenset)):
+                builder.__dict__[name] = DualSet(mine, theirs, self, name)
+                self.attr_tags[name] = None
+
+
+# -- values decided before the first page, that differ between the sites ------
+
+class DualSet(set):
+    """A set the family site's build decided (before its first page, or a
+    whole-site value it worked out, `Watch.verify`) whose preview twin
+    differs. It is the family site's set, as a real set, so everything that
+    reads it gets the family site's answer; membership counts a miss when
+    the preview's answer differs, and reading the whole set counts one when
+    the two sets differ at all. Python's own fast paths (`set(x)`, JSON)
+    read it without counting, which can only make a preview page wrong,
+    never a family site page."""
+
+    def __init__(self, shared, linked, watch: Watch, name: str) -> None:
+        super().__init__(shared)
+        self._l, self._w, self._why = frozenset(linked), watch, f'differs: {name}'
+        self._differ: bool | None = None
+
+    def _whole(self) -> None:
+        if self._w.counting():
+            if self._differ is None:
+                self._differ = set.__ne__(self, self._l)
+            if self._differ:
+                self._w.count(self._why)
+
+    def __contains__(self, x) -> bool:
+        a = set.__contains__(self, x)
+        if self._w.counting() and a != (x in self._l):
+            self._w.count(self._why)
+        return a
+
+    def __iter__(self):
+        self._whole()
+        return set.__iter__(self)
+
+    def __len__(self) -> int:
+        self._whole()
+        return set.__len__(self)
+
+    def __bool__(self) -> bool:
+        # Only whether it is empty is read: a miss only when that differs.
+        a = set.__len__(self) > 0
+        if self._w.counting() and a != bool(self._l):
+            self._w.count(self._why)
+        return a
+
+    def __eq__(self, other):
+        self._whole()
+        return set.__eq__(self, other)
+
+    def __ne__(self, other):
+        self._whole()
+        return set.__ne__(self, other)
+
+    __hash__ = None
+
+    def _read(name):
+        def read(self, *args):
+            self._whole()
+            return getattr(set, name)(self, *args)
+        read.__name__ = name
+        return read
+
+    for _name in ('__and__', '__rand__', '__or__', '__ror__', '__sub__', '__rsub__',
+                  '__xor__', '__rxor__', '__le__', '__lt__', '__ge__', '__gt__', 'copy',
+                  'union', 'intersection', 'difference', 'symmetric_difference',
+                  'issubset', 'issuperset', 'isdisjoint', '__reduce__'):
+        locals()[_name] = _read(_name)
+    del _name, _read
+
+    # Changing the set changes the family site's; the preview's stays as it
+    # was decided, so a read after may differ (fail closed).
+    def _changed(name):
+        def change(self, *args):
+            self._differ = None
+            return getattr(set, name)(self, *args)
+        change.__name__ = name
+        return change
+
+    for _name in ('add', 'discard', 'remove', 'update', 'pop', 'clear',
+                  'difference_update', 'intersection_update', 'symmetric_difference_update',
+                  '__ior__', '__iand__', '__isub__', '__ixor__'):
+        locals()[_name] = _changed(_name)
+    del _name, _changed
+
+    def __repr__(self) -> str:
+        return f'DualSet({set(set.__iter__(self))!r})'
+
+
+class DualDict(dict):
+    """`DualSet` for a mapping: a key's value answers for the family site
+    and counts a miss when the preview's value for that key differs."""
+
+    def __init__(self, shared, linked, watch: Watch, name: str) -> None:
+        super().__init__(shared)
+        self._l, self._w, self._why = dict(linked), watch, f'differs: {name}'
+        self._differ: bool | None = None
+
+    def _key(self, k) -> None:
+        if self._w.counting() and not _same(dict.get(self, k, _MISSING),
+                                            self._l.get(k, _MISSING)):
+            self._w.count(self._why)
+
+    def _whole(self) -> None:
+        if self._w.counting():
+            if self._differ is None:
+                self._differ = not _same(dict(dict.items(self)), self._l)
+            if self._differ:
+                self._w.count(self._why)
+
+    def __getitem__(self, k):
+        self._key(k)
+        return dict.__getitem__(self, k)
+
+    def get(self, k, default=None):
+        self._key(k)
+        return dict.get(self, k, default)
+
+    def __contains__(self, k) -> bool:
+        self._key(k)
+        return dict.__contains__(self, k)
+
+    def __eq__(self, other):
+        self._whole()
+        return dict.__eq__(self, other)
+
+    def __ne__(self, other):
+        self._whole()
+        return dict.__ne__(self, other)
+
+    __hash__ = None
+
+    def _read(name):
+        def read(self, *args):
+            self._whole()
+            return getattr(dict, name)(self, *args)
+        read.__name__ = name
+        return read
+
+    def __bool__(self) -> bool:
+        # Only whether it is empty is read: a miss only when that differs.
+        a = dict.__len__(self) > 0
+        if self._w.counting() and a != bool(self._l):
+            self._w.count(self._why)
+        return a
+
+    for _name in ('__iter__', '__len__', 'keys', 'values', 'items', 'copy',
+                  '__or__', '__ror__', '__reversed__', '__reduce__'):
+        if hasattr(dict, _name):
+            locals()[_name] = _read(_name)
+    del _name, _read
+
+    def _changed(name):
+        def change(self, *args, **kw):
+            self._differ = None
+            return getattr(dict, name)(self, *args, **kw)
+        change.__name__ = name
+        return change
+
+    for _name in ('__setitem__', '__delitem__', 'update', 'clear', 'popitem', '__ior__'):
+        locals()[_name] = _changed(_name)
+    del _name, _changed
+
+    def setdefault(self, k, default=None):
+        self._key(k)
+        self._differ = None
+        return dict.setdefault(self, k, default)
+
+    def pop(self, k, *default):
+        self._key(k)
+        self._differ = None
+        return dict.pop(self, k, *default)
+
+    def __repr__(self) -> str:
+        return f'DualDict({dict(dict.items(self))!r})'
+
+
+class CountedAttr:
+    """A value decided before the first page that differs between the
+    sites and is not a set or a mapping: every read counts a miss."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.why = f'differs: {name}'
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        obj.__dict__['_both'].count(self.why)
+        try:
+            return obj.__dict__[self.name]
+        except KeyError:
+            raise AttributeError(self.name) from None
+
+    def __set__(self, obj, value) -> None:
+        obj.__dict__[self.name] = value
+
+
+# -- values worked out as the build goes --------------------------------------
+
+class TaintDict(dict):
+    """A memo or a list worked out on first use (a dict the builder keeps).
+    It answers as the dict it replaces. A value worked out while a miss was
+    counted (or for the family site's words alone) is marked, and reading
+    it counts a miss. A value kept while the preview's words are worked out
+    goes into a layer of its own, read only by the preview's words, so the
+    family site's builder reads exactly what it reads when built alone."""
+
+    def __init__(self, data, watch: Watch, name: str) -> None:
+        super().__init__(data)
+        self._w = watch
+        self._why = f'kept: {name}'
+        self._tags: dict = {}
+        self._pending: dict = {}
+        self._over: dict = {}
+        self._over_tags: dict = {}
+
+    # - reads -
+
+    def _seen(self, k, found: bool, layer: str) -> None:
+        w = self._w
+        if not found:
+            self._pending[k] = w.mark()
+            return
+        tags = self._over_tags if layer == 'over' else self._tags
+        tag = tags.get(k)
+        if tag is not None:
+            w.read_tag(tag, self._why)
+
+    def _lookup(self, k):
+        """(layer, value) for `k` as the current words see it."""
+        if self._w.other():
+            v = self._over.get(k, _MISSING)
+            if v is not _MISSING:
+                return 'over', v
+        v = dict.get(self, k, _MISSING)
+        return ('base', v) if v is not _MISSING else (None, _MISSING)
+
+    def __getitem__(self, k):
+        layer, v = self._lookup(k)
+        self._seen(k, layer is not None, layer)
+        if layer is None:
+            raise KeyError(k)
+        return v
+
+    def get(self, k, default=None):
+        layer, v = self._lookup(k)
+        self._seen(k, layer is not None, layer)
+        return default if layer is None else v
+
+    def __contains__(self, k) -> bool:
+        layer, _v = self._lookup(k)
+        self._seen(k, layer is not None, layer)
+        return layer is not None
+
+    def _whole(self) -> None:
+        """A read of the whole mapping: a miss when any value in it is
+        marked."""
+        w = self._w
+        if any(t is not None for t in self._tags.values()) or (
+                w.other() and any(t is not None for t in self._over_tags.values())):
+            w.count(self._why)
+
+    def _merged(self):
+        if self._w.other() and self._over:
+            return {**dict(self), **self._over}
+        return None
+
+    def __iter__(self):
+        self._whole()
+        m = self._merged()
+        return iter(m) if m is not None else dict.__iter__(self)
+
+    def __len__(self) -> int:
+        self._whole()
+        m = self._merged()
+        return len(m) if m is not None else dict.__len__(self)
+
+    def keys(self):
+        self._whole()
+        m = self._merged()
+        return m.keys() if m is not None else dict.keys(self)
+
+    def values(self):
+        self._whole()
+        m = self._merged()
+        return m.values() if m is not None else dict.values(self)
+
+    def items(self):
+        self._whole()
+        m = self._merged()
+        return m.items() if m is not None else dict.items(self)
+
+    # - writes -
+
+    def __setitem__(self, k, v) -> None:
+        w = self._w
+        since = self._pending.pop(k, None)
+        tag = w.tag_for_write(since)
+        if w.other():
+            self._over[k] = v
+            self._over_tags[k] = tag
+            return
+        dict.__setitem__(self, k, v)
+        self._tags[k] = tag
+
+    def setdefault(self, k, default=None):
+        layer, v = self._lookup(k)
+        if layer is not None:
+            self._seen(k, True, layer)
+            return v
+        self[k] = default
+        return default
+
+    def pop(self, k, *default):
+        if self._w.other():
+            if k in self._over:
+                self._seen(k, True, 'over')
+                self._over_tags.pop(k, None)
+                return self._over.pop(k)
+            # The family site's layer is never changed for the preview.
+            found = dict.__contains__(self, k)
+            self._seen(k, found, 'base')
+            return dict.get(self, k, *default) if default else dict.__getitem__(self, k)
+        layer, _v = self._lookup(k)
+        self._seen(k, layer is not None, layer)
+        self._tags.pop(k, None)
+        return dict.pop(self, k, *default)
+
+    def __delitem__(self, k) -> None:
+        if self._w.other():
+            self._over.pop(k, None)
+            self._over_tags.pop(k, None)
+            return
+        self._tags.pop(k, None)
+        dict.__delitem__(self, k)
+
+    def update(self, *a, **kw) -> None:
+        for k, v in dict(*a, **kw).items():
+            self[k] = v
+
+    def clear(self) -> None:
+        if self._w.other():
+            self._over.clear()
+            self._over_tags.clear()
+            return
+        self._tags.clear()
+        self._pending.clear()
+        dict.clear(self)
+
+
+class TaintSet(set):
+    """`TaintDict` for a set the builder keeps and adds to as it goes."""
+
+    def __init__(self, data, watch: Watch, name: str) -> None:
+        super().__init__(data)
+        self._w = watch
+        self._why = f'kept: {name}'
+        self._tags: dict = {}
+        self._pending: dict = {}
+        self._over: set = set()
+        self._over_tags: dict = {}
+
+    def __contains__(self, x) -> bool:
+        w = self._w
+        if w.other() and x in self._over:
+            w.read_tag(self._over_tags.get(x), self._why)
+            return True
+        if set.__contains__(self, x):
+            w.read_tag(self._tags.get(x), self._why)
+            return True
+        self._pending[x] = w.mark()
+        return False
+
+    def _whole(self) -> None:
+        if any(t is not None for t in self._tags.values()):
+            self._w.count(self._why)
+
+    def __iter__(self):
+        self._whole()
+        if self._w.other() and self._over:
+            return iter(set(set.__iter__(self)) | self._over)
+        return set.__iter__(self)
+
+    def __len__(self) -> int:
+        self._whole()
+        if self._w.other() and self._over:
+            return len(set(set.__iter__(self)) | self._over)
+        return set.__len__(self)
+
+    def add(self, x) -> None:
+        w = self._w
+        tag = w.tag_for_write(self._pending.pop(x, None))
+        if w.other():
+            if not set.__contains__(self, x):
+                self._over.add(x)
+                self._over_tags[x] = tag
+            return
+        if not set.__contains__(self, x):
+            self._tags[x] = tag
+        set.add(self, x)
+
+    def update(self, *others) -> None:
+        for o in others:
+            for x in o:
+                self.add(x)
+
+    def discard(self, x) -> None:
+        if self._w.other():
+            self._over.discard(x)
+            return
+        self._tags.pop(x, None)
+        set.discard(self, x)
+
+    def remove(self, x) -> None:
+        if self._w.other():
+            self._over.remove(x)
+            return
+        self._tags.pop(x, None)
+        set.remove(self, x)
+
+
+class GuardAttr:
+    """A builder value worked out on first use and set as a whole
+    (`self._x = ...`): marked like a `TaintDict` key, and kept apart when set
+    while the preview's words are worked out."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.why = f'kept: {name}'
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        d = obj.__dict__
+        w: Watch = d['_both']
+        name = self.name
+        if w.other() and name in w.attr_overlay:
+            tag = w.attr_tags.get('over:' + name)
+            w.read_tag(tag, self.why)
+            return w.attr_overlay[name]
+        try:
+            value = d[name]
+        except KeyError:
+            w.attr_pending[name] = w.mark()
+            raise AttributeError(name) from None
+        if value is None or value is False:
+            w.attr_pending[name] = w.mark()
+        w.read_tag(w.attr_tags.get(name), self.why)
+        return value
+
+    def __set__(self, obj, value) -> None:
+        d = obj.__dict__
+        w: Watch = d['_both']
+        name = self.name
+        tag = w.tag_for_write(w.attr_pending.pop(name, None))
+        if w.other():
+            w.attr_overlay[name] = value
+            w.attr_tags['over:' + name] = tag
+            return
+        d[name] = value
+        w.attr_tags[name] = tag
+        if tag == 'tainted' and name in TWIN_CHECKS:
+            w.unverified.add(name)
+
+    def __delete__(self, obj) -> None:
+        obj.__dict__.pop(self.name, None)
+
+
+def _wrap(value, watch: Watch, name: str):
+    """A value the builder keeps, as its watched kind."""
+    if type(value) is dict:
+        return TaintDict(value, watch, name)
+    if type(value) is set:
+        return TaintSet(value, watch, name)
+    return value
+
+
+# -- setting a family-site builder up to watch --------------------------------
+
+@dataclass
+class Setup:
+    """What `watch_builder` found: the values that differ between the two
+    sites' decisions (for the report and the tests)."""
+    differing: list[str] = field(default_factory=list)
+
+
+def watch_builder(builder, twin) -> Setup:
+    """Watch `builder` (a family-site build keeping both sites' words, set
+    up by `_keep_both_sites`) against `twin`, a preview builder prepared on
+    the same records. Called once, after both have prepared, before the
+    first page."""
+    table = builder.slots
+    watch = Watch(table)
+    cls = type(builder)
+    sub = type(f'{cls.__name__}Both', (cls,), {})
+    builder.__class__ = sub
+    d = builder.__dict__
+    d['_both'] = watch
+    watch.twin = twin
+    found = Setup()
+    theirs = twin.__dict__
+    watch.known = set(d)
+    for name in sorted(d):
+        if name in NOT_WATCHED or name.startswith('__'):
+            continue
+        mine = d[name]
+        other = theirs.get(name, _MISSING)
+        if other is _MISSING or not _same(mine, other):
+            found.differing.append(name)
+            if type(mine) in (set, frozenset) and isinstance(other, (set, frozenset)):
+                d[name] = DualSet(mine, other, watch, name)
+            elif type(mine) is dict and isinstance(other, dict):
+                d[name] = DualDict(mine, other, watch, name)
+            else:
+                setattr(sub, name, CountedAttr(name))
+            continue
+        d[name] = _wrap(mine, watch, name)
+        setattr(sub, name, GuardAttr(name))
+    return found
+
+
+def watch_new_values(builder) -> None:
+    """Values a page added to the builder that `watch_builder` never saw
+    (`self.__dict__.setdefault(...)`): watched from now on, and marked when
+    a miss was counted on the page that made them."""
+    d = builder.__dict__
+    watch: Watch = d['_both']
+    sub = type(builder)
+    for name in list(d):
+        if name in watch.known or name in NOT_WATCHED or name.startswith('__'):
+            continue
+        watch.known.add(name)
+        tag = watch.tag_for_write(None)
+        value = d[name]
+        if isinstance(value, (TaintDict, TaintSet)):
+            continue
+        d[name] = _wrap(value, watch, name)
+        if isinstance(d[name], TaintDict):
+            d[name]._tags = {k: tag for k in d[name]}
+        elif isinstance(d[name], TaintSet):
+            d[name]._tags = {k: tag for k in set.__iter__(d[name])}
+        setattr(sub, name, GuardAttr(name))
+        watch.attr_tags[name] = tag
+        if tag == 'tainted' and name in TWIN_CHECKS:
+            watch.unverified.add(name)
+
+
+@contextlib.contextmanager
+def other_site(builder, site: str):
+    """Around the preview's words of a slot (`SlotTable.enter`): their
+    warnings are put aside (the preview's own build gives its own)."""
+    if site == builder.slots.own:
+        yield
+        return
+    d = builder.__dict__
+    kept = d['messages']
+    d['messages'] = []
+    try:
+        yield
+    finally:
+        d['messages'] = kept
+
+
+# -- what a page that is the same hands the preview ---------------------------
+
+@dataclass
+class Donation:
+    """A record page the family site's build found "the same": the preview's
+    copy of each file the page wrote, and the page's record, filled in with
+    the preview's words."""
+    key: str
+    texts: dict[str, tuple[bytes, str | None]]       # site-relative path -> (packed text, newline)
+    copies: dict[str, bytes]                        # site-relative path -> the file's bytes
+    rec: dict
+    reads: dict[str, object]                        # outside file -> (time, size) as read
+    walks: dict[str, object]
+    related: list | None = None                      # `_related_pending` entry, if any
+    held: str | None = None                          # site-relative path of a held page
+
+
+def pack(text: str) -> bytes:
+    return zlib.compress(text.encode('utf-8'), 1)
+
+
+def unpack(data: bytes) -> str:
+    return zlib.decompress(data).decode('utf-8')
+
+
+class Donations:
+    """The pages a family-site build hands the preview's build, with what
+    the family site's build began from (`started`), which the preview's
+    must match to take any of them."""
+
+    def __init__(self) -> None:
+        self.pages: dict[str, Donation] = {}
+        self.started: dict | None = None
+        self.same = 0
+        self.different = 0
+        self.why: dict[str, int] = {}
+        self.taken = 0
+        # Which pages the preview's build took (for the tests and the report).
+        self.taken_keys: list[str] = []
+        self.refused: str | None = None
+
+    def counts(self) -> dict:
+        return {'same': self.same, 'different': self.different, 'taken': self.taken,
+                'refused': self.refused, 'why': dict(sorted(self.why.items())),
+                'taken_keys': sorted(self.taken_keys)}
+
+    def start_over(self) -> None:
+        """The family site's build starts its pages again (a quick build that
+        turns into a full one): what the first pass handed over is dropped."""
+        self.pages.clear()
+        self.same = self.different = 0
+        self.why.clear()
+
+    def note(self, why: str | None) -> None:
+        """Count one record page: the same on both sites, or why not."""
+        if why is None:
+            self.same += 1
+        else:
+            self.different += 1
+            self.why[why] = self.why.get(why, 0) + 1
+
+    def check(self, started: dict) -> None:
+        """The preview's build began from `started`: unless it is what the
+        family site's build began from, nothing is handed over."""
+        if self.started is None or self.started != started:
+            self.refused = 'the records changed between the two builds'
+            self.pages.clear()
+
+
+@dataclass
+class BothRun:
+    """One site's part in `fha site --both`: the family site's build
+    `gives` its pages that are the same; the preview's build takes them.
+    `other_out` is the other site's folder."""
+    gives: bool
+    donations: Donations
+    other_out: Path
+
+
+# Which file of a page is which: the folders a record page's files go in.
+PAGE_FOLDERS = ('persons/', 'sources/', 'places/', 'events/', 'data/')
+COPIED_FOLDERS = ('assets/symbols/', 'assets/placeholders/')
+FAMILY_SITE_ONLY = ('media/',)
+
+
+def page_files_ok(files: list[str], texts: dict, copies: dict) -> str | None:
+    """Why a page's files cannot be handed over as they are, or None: every
+    file it wrote must be a page or data file whose words were kept for the
+    preview, a tools' drawing copied as it is, or a family site picture."""
+    for rel in files:
+        if rel in texts or rel in copies:
+            continue
+        if rel.startswith(FAMILY_SITE_ONLY):
+            continue
+        return f'file not kept: {rel.split("/", 1)[0]}'
+    return None
+
+
+def shared_only_media_in(text: str) -> bool:
+    """Does the preview's copy of a page link a family site picture?"""
+    return 'media/' in text
+
