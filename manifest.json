@@ -1825,7 +1825,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "7a18b8bbaba48102436e7eb068b190cbe304121ba7922c8dcef3b5a8c6deb4b8",
+      "sha256": "0319f03a712fc925b3d438ce8c334e03bdd17808f8fdf2837248f1548093e557",
       "spec_version": "2.78",
       "src": "tools/site.py"
     },
@@ -1839,7 +1839,7 @@
     {
       "path": ".fha/tools/site_both.py",
       "category": "operating",
-      "sha256": "656d59ee207c981bd979eb9a646a8c012ec1b3eca5a26ccb133b4856d7b911d1",
+      "sha256": "05ed4aaf26847ba2adfaa65effbab1a74099961ad7793d8eadbcd5560a71adef",
       "spec_version": "2.78",
       "src": "tools/site_both.py"
     },
@@ -1916,7 +1916,7 @@
     {
       "path": ".fha/tools/site_slots.py",
       "category": "operating",
-      "sha256": "6403a2022b9779b45f479bff62195092ca1c8bef32dbe2387312a667caef2319",
+      "sha256": "e0846c33e2342226414f8e1f5383af8644369086caf7f89c6165121fa95d4ada",
       "spec_version": "2.78",
       "src": "tools/site_slots.py"
     },
@@ -2273,7 +2273,7 @@
     {
       "path": ".fha/tools/templates/source.html",
       "category": "operating",
-      "sha256": "ff26fa97770bfa354e773dbf54396414ad8d4a0be44963311710ce7a7d7a0916",
+      "sha256": "8c2a432dd0dd70c5e166d269d4f97bdd3eb5c9da8f67cdc55a5dfc241aca43e9",
       "spec_version": "2.78",
       "src": "tools/templates/source.html"
     },

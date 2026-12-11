@@ -99,6 +99,10 @@ NOT_WATCHED = frozenset({
     # page's record (`Donation`), which is checked on its own.
     '_unit', '_photo_seen_on', '_face_name_notes', '_face_name_placed',
     '_unmarked_left_out', '_recordings_without_ffmpeg',
+    # A page's own footnote numbering: set as a page begins and cleared as it
+    # ends, so nothing in it outlives the page. A page that failed can leave
+    # it set; the page after one is never handed over (`_build_unit`).
+    '_footnotes', '_footnote_seq', '_fn_on_page',
     # The family site's own picture work (`_derive`): only the family site's
     # words of a slot reach it.
     '_derived_dests', '_failed_pictures', '_stepped_keys', 'derivative_cache',
@@ -128,6 +132,17 @@ TWIN_CHECKS = {
     '_rows_by_key': '_catalog_rows_by_key',
     '_family_steps_cache': '_family_steps',
 }
+
+
+# Memos whose key names the site (a portrait, `(pid, linked)`) or that only
+# the family site's own picture work fills (`_derived_from`, keyed by its own
+# web copies): what the family site's words keep in them is not marked as
+# that site's alone (`Watch.tag_for_write`, `own_as_page`), since the key
+# already says whose it is. Every reader of the family site's entry at a page's own
+# level compares it with the preview's (`_profile_photo_file`), or reads from
+# it only what the preview reads from the original itself (a portrait's
+# shape, from `_derived_from`).
+SITE_KEYED = frozenset({'_profile_photo_cache', '_derived_from'})
 
 
 def _same(a, b) -> bool:
@@ -187,17 +202,22 @@ class Watch:
         judged by the misses counted from here on."""
         self.segment_mark = self.table.counted
 
-    def tag_for_write(self, since: int | None) -> str | None:
+    def tag_for_write(self, since: int | None, own_as_page: bool = False) -> str | None:
         """How a value just worked out is marked: 'own' when worked out for
         the family site's words alone, 'tainted' when a miss was counted
         while it was worked out, else None (the same for both sites).
         Worked out means since `since`, when it was looked for and not
         found (a memo: what it is worked out from is read after that), or
-        else since the page, or the work between pages, began."""
+        else since the page, or the work between pages, began.
+        `own_as_page`: for a memo whose key names the site (`SITE_KEYED`),
+        the family site's words are judged as the page's own are."""
         ctx = self.context()
-        if ctx == self.own:
+        if ctx == self.own and not own_as_page:
             return 'own'
-        start = self.segment_mark if since is None else since
+        # A value looked for on an earlier page and worked out on this one is
+        # worked out from what this page read: misses of the pages between
+        # do not mark it.
+        start = self.segment_mark if since is None else max(since, self.segment_mark)
         return 'tainted' if self.table.counted > start else None
 
     def read_tag(self, tag: str | None, why: str) -> None:
@@ -450,6 +470,7 @@ class TaintDict(dict):
         super().__init__(data)
         self._w = watch
         self._why = f'kept: {name}'
+        self._site_keyed = name in SITE_KEYED
         self._tags: dict = {}
         self._pending: dict = {}
         self._over: dict = {}
@@ -537,6 +558,8 @@ class TaintDict(dict):
         w = self._w
         since = self._pending.pop(k, None)
         tag = w.tag_for_write(since)
+        if tag == 'own' and self._site_keyed:
+            tag = w.tag_for_write(since, own_as_page=True)
         if w.other():
             self._over[k] = v
             self._over_tags[k] = tag

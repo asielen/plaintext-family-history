@@ -13439,6 +13439,11 @@ class _SiteBuilder:
         return bool(chosen)
 
     def _facts_at_place(self, lid: str) -> list[tuple[str, int, int, frozenset]]:
+        """`_facts_at_place_here`, checked against the preview's
+        (`_twin_checked`)."""
+        return self._twin_checked('_facts_at_place_here', lid)
+
+    def _facts_at_place_here(self, lid: str) -> list[tuple[str, int, int, frozenset]]:
         """The accepted, dated facts at this registered place, as
         (record, first year, last year, people they name), as each record's
         own page shows its places: a shared build leaves out a restricted
@@ -13532,7 +13537,12 @@ class _SiteBuilder:
     def source_step_ids(self, sid: str) -> tuple[str | None, str | None]:
         """The ids of the records just before and after this one in date
         order (None at either end, and for a record with no date or one the
-        Sources index does not list)."""
+        Sources index does not list). Checked against the preview's
+        (`_twin_checked`)."""
+        return self._twin_checked('_source_step_ids_here', sid)
+
+    def _source_step_ids_here(self, sid: str) -> tuple[str | None, str | None]:
+        """`source_step_ids` on this builder's own lists."""
         row = self.source_meta.get(sid)
         if row is None or not row['date_min']:
             return None, None
@@ -13549,6 +13559,14 @@ class _SiteBuilder:
         when no photo with a page of its own is this record. Read from the
         photo catalog, as the photo pages themselves are chosen
         (`_photo_page_groups`)."""
+        key = self._twin_checked('_photo_of_source_key', sid)
+        if key is None:
+            return None
+        return _rel_href(self.photos_dir / photo_page_name(key), page_dir)
+
+    def _photo_of_source_key(self, sid: str) -> str | None:
+        """The photo group whose page is the record `sid`, or None
+        (`_source_photo_href`)."""
         if self.__dict__.get('_photo_of_source') is None:
             found: dict[str, str] = {}
             pages = self._photo_page_groups()
@@ -13559,10 +13577,7 @@ class _SiteBuilder:
                     if r['source_id']:
                         found.setdefault(normalize_id(str(r['source_id'])), key)
             self._photo_of_source = found
-        key = self._photo_of_source.get(normalize_id(sid))
-        if key is None:
-            return None
-        return _rel_href(self.photos_dir / photo_page_name(key), page_dir)
+        return self._photo_of_source.get(normalize_id(sid))
 
     def _source_step(self, sid: str, row, page_dir: Path) -> dict | None:
         """The records just before and after this one in date order, for the
@@ -20932,6 +20947,11 @@ class _SiteBuilder:
         return alias_path
 
     def _group_withheld(self, key: str) -> bool:
+        """`_group_withheld_here`, checked against the preview's answer
+        (`_twin_checked`)."""
+        return self._twin_checked('_group_withheld_here', key)
+
+    def _group_withheld_here(self, key: str) -> bool:
         """Does any version of this physical photo belong to a source the
         shared site withholds: a `SOURCE:` keyword naming one, or a file one
         lists in `files:`? Then every version is held back - a restored copy
@@ -22637,10 +22657,34 @@ class _SiteBuilder:
             chosen = self._resolve_profile_photo(pid, linked)
             return chosen if chosen is not None else self._resolve_face_photo(pid, linked)
         if linked is None:
-            # This build's site: where the two sites pick differently, a
-            # choice (`_choice`), so the page is not the same on both.
-            return self._choice(shared=lambda: self._profile_photo_file(pid, False),
-                                linked=lambda: self._profile_photo_file(pid, True))
+            # This build's site. The family site's file is its web copy of
+            # the preview's original: a page reads from it only whether
+            # there is one and the original's shape, so the two sites pick
+            # alike when they pick the same original the same way (a face
+            # cut from a group photo is the family site's alone). Where they
+            # pick differently, a choice (`_choice`): the page is not the
+            # same on both.
+            # The own pick is worked out as the page's own (what it reads
+            # counts, and its memo is marked by that); only the preview's
+            # is worked out as the preview's words.
+            def picked(f):
+                if f is None:
+                    return None
+                src = self._derived_from.get(os.path.normcase(os.path.abspath(f)))
+                return (os.path.normcase(os.path.abspath(src or f)), Path(f).parent.name == 'faces')
+            own = self._profile_photo_file(pid, self._for_preview())
+            table = self.slots
+            if (table is not None and len(table.sites) > 1 and not table.context
+                    and table.own == site_slots.SHARED):
+                try:
+                    theirs = table.within(site_slots.LINKED,
+                                          lambda: picked(self._profile_photo_file(pid, True)))
+                    differs = theirs != picked(own)
+                except Exception:  # noqa: BLE001 - not worked out is not the same
+                    differs = True
+                if differs:
+                    table.count('choice: portrait')
+            return own
         return self._memo(self._profile_photo_cache, (pid, linked), choose)
 
     def _face_names(self) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
@@ -23070,7 +23114,7 @@ class _SiteBuilder:
         self._hand_pick_reasons = []
         try:
             found = self._find_image_source(ref)
-            if found is None or (self.linked if linked is None else linked):
+            if found is None or (self._for_preview() if linked is None else linked):
                 return found
             # The file's own attachment, and - whatever state the catalog is
             # in - its physical photo's other versions: a restored copy of a
@@ -23081,6 +23125,9 @@ class _SiteBuilder:
                     and not self._hand_pick_allows(
                         alias, self._source_reason(self._sources_listing(alias)
                                                    + self._group_sources(group)))):
+                if linked is None:
+                    # The preview shows it (`fha site --both`).
+                    self._held_back('a picture kept home')
                 return None
             self._warn_hand_picked(found)
             self._warn_if_moved_sealed(found)
@@ -23128,8 +23175,17 @@ class _SiteBuilder:
         disk = self._resolve_asset_path(ref)
         if disk is None:
             return None
-        if self.linked:
+        if self._for_preview():
             return disk
+        shown = self._shared_disk_hit(disk)
+        if shown is None:
+            # The preview shows the file (`fha site --both`).
+            self._held_back('a picture kept home')
+        return shown
+
+    def _shared_disk_hit(self, disk: Path) -> Path | None:
+        """`_find_image_source` for a file found on disk by its path, on
+        the family site: the file, or None when it is kept home."""
         # Standalone + a fresh catalog: a disk hit that has no catalog entry
         # (or one that fails the privacy gate) is fail-closed.
         if self.photos_conn is not None:
@@ -23152,6 +23208,11 @@ class _SiteBuilder:
         return disk
 
     def _file_has_withheld_source(self, disk: Path) -> bool:
+        """`_file_has_withheld_source_here`, checked against the preview's
+        answer (`_twin_checked`)."""
+        return self._twin_checked('_file_has_withheld_source_here', disk)
+
+    def _file_has_withheld_source_here(self, disk: Path) -> bool:
         """True when the file at `disk` is attached to any source this
         standalone snapshot does not publish.
 
@@ -23618,7 +23679,9 @@ class _SiteBuilder:
         resolved = self._resolve_image_source(ref, use=use)
         if resolved is None:
             return None
-        if self.linked:
+        # Each site works its picture out apart (`_render_embed`), so the
+        # site is asked without counting.
+        if self._for_preview():
             return {'src': self._asset_href(resolved, page_dir), 'width': None,
                     'height': None, 'phone': None}
         if not _PIL_AVAILABLE:
@@ -23666,6 +23729,20 @@ class _SiteBuilder:
     def _render_embed(self, target: str, caption: str, page_dir: Path, *,
                       number: int | None = None, link_href: str | None = None,
                       popup: dict | None = None) -> str:
+        """`_render_embed_here`, the figure as this build's site draws it.
+        In `fha site --both` the preview's figure (the original, where the
+        family site has its web copy) is worked out by the preview's rules,
+        and the two are one slot (`_merged`); a picture one site shows and
+        the other does not makes the page "different"."""
+        def draw():
+            return self._markup(self._render_embed_here(
+                target, caption, page_dir, number=number, link_href=link_href, popup=popup))
+        own = draw()
+        return str(self._merged(own, self._preview_part(draw), 'a picture in the writing'))
+
+    def _render_embed_here(self, target: str, caption: str, page_dir: Path, *,
+                           number: int | None = None, link_href: str | None = None,
+                           popup: dict | None = None) -> str:
         """A `![[S-id|Caption]]` prose embed → a responsive <figure>. The image is
         capped in height by CSS so a large scan never blows up the page. An
         unresolvable or withheld reference renders nothing (never a raw id).
@@ -27805,10 +27882,14 @@ class _SiteBuilder:
         as the display is replaced by the person's shown name (SPEC §18)."""
         if not text:
             return text
-        if not self.linked:
+        if not self._for_preview():
             if self._prose_anonymizer is None:
                 self._prose_anonymizer = prose_person_anonymizer(self.event_privacy_rules())
-            text = self._prose_anonymizer(text)
+            shown = self._prose_anonymizer(text)
+            if shown != text:
+                # The family site hid a person the preview names.
+                self._held_back('a person hidden in a line')
+            text = shown
 
         def words(m: re.Match) -> str:
             if m.group(1):
@@ -28027,7 +28108,7 @@ class _SiteBuilder:
             'story': {'title': view['title'], 'summary': view['summary'],
                       'author': view['author'], 'years': years,
                       'minutes': _story_minutes(view['body']),
-                      'has_popup': 'data-popup="' in str(body),
+                      'has_popup': self._decided(lambda t: 'data-popup="' in t, str(body)),
                       'previous': before, 'next': after,
                       'body': self._markup(body), 'sources': sources, 'record_rows': record_rows,
                       'source_count': len(sources), **mentions}})
@@ -28784,15 +28865,26 @@ class _SiteBuilder:
         face marked, or the picture is already square or a face cut out of
         a photo). Measured from the original, as the cards are
         (`_portrait_card_focus`)."""
+        # Only the family site measures one: the preview's portraits are
+        # never noted in `_row_face_origin` (`_resolve_profile_photo`), so
+        # its rows keep the middle. In `fha site --both` a place the family
+        # site gives counts a miss: the preview's row differs.
+        if self._for_preview():
+            return ''
         if pid in self._row_focus_cache:
-            return self._row_focus_cache[pid]
-        out = ''
-        origin = self._row_face_origin.get(pid)
-        if origin is not None and self._profile_photo_file(pid) is not None:
-            size = _picture_size(Path(origin))
-            if size and size[0] and size[1]:
-                out = _crop_focus(size[0] / size[1], 1.0, self._face_boxes_of_file(Path(origin)))
-        self._row_focus_cache[pid] = out
+            out = self._row_focus_cache[pid]
+        else:
+            out = ''
+            # The family site's own note, read as such (see above).
+            origin = dict.get(self._row_face_origin, pid)
+            if origin is not None and self._profile_photo_file(pid) is not None:
+                size = _picture_size(Path(origin))
+                if size and size[0] and size[1]:
+                    out = _crop_focus(size[0] / size[1], 1.0,
+                                      self._face_boxes_of_file(Path(origin)))
+            self._row_focus_cache[pid] = out
+        if out:
+            self._held_back('a round picture moved to its face')
         return out
 
     def _home_place_map(self, ranked: list[dict]) -> dict:
@@ -29020,8 +29112,12 @@ class _SiteBuilder:
         # ancestor (it sits under the search box, in the same row)? A few
         # lines or none leave the welcome column short, and the page holds
         # the ancestor's picture lower so no hole opens under the search box.
-        intro_long = ('<figure' in str(intro)
-                      or len(re.sub(r'<[^>]+>', ' ', str(intro)).split()) >= _HOME_INTRO_LONG_WORDS)
+        # Read with the words filled in: a picture in the writing is held in
+        # a slot when the two sites draw it differently.
+        intro_long = self._decided(
+            lambda t: ('<figure' in t
+                       or len(re.sub(r'<[^>]+>', ' ', t).split()) >= _HOME_INTRO_LONG_WORDS),
+            str(intro))
 
         # The banner and the words over it. `fha.yaml site: hero:` is either a
         # scalar photo ref (an S-id or path) or a mapping documented in
@@ -29442,7 +29538,9 @@ class _SiteBuilder:
                 rec = None
             if rec is not None and not rec.get('undecodable') and not rec['parse_errors']:
                 meta = rec['meta'] or {}
-        private = set() if self.linked else (
+        # Each name the family site drops counts (`_withholds`), so the site
+        # is asked here without counting.
+        private = set() if self._for_preview() else (
             self.restricted_names.get(pid, set()) | person_restricted_names(meta))
         names: list[tuple[str, str]] = []
         for field, value, marker in person_other_name_entries(meta):
@@ -31492,6 +31590,29 @@ class _SiteBuilder:
             table.count('preview part failed')
             return None
 
+    def _twin_checked(self, name: str, *args):
+        """`getattr(self, name)(*args)`, an answer worked out from what the
+        build reads once for the whole site (which records have pages, which
+        photos are kept home). In `fha site --both` the family site's answer
+        is worked out as its own (`site_slots.SlotTable.within`: what it
+        reads there does not count), and the preview's builder (`Twin`,
+        prepared on the same records) gives its own: an answer that differs
+        is a miss, so a page counts only where the two sites' lists differ
+        for what it asks, not wherever a list differs at all."""
+        fn = getattr(self, name)
+        if not self._both_watching() or self.slots.context:
+            return fn(*args)
+        table = self.slots
+        own = table.within(table.own, lambda: fn(*args))
+        try:
+            theirs = getattr(self.__dict__['_both'].twin, name)(*args)
+        except Exception:  # noqa: BLE001 - not worked out is not the same
+            table.count(f'not worked out for the preview: {name}')
+            return own
+        if not site_both._same(own, theirs):
+            table.count(f'differs: {name}')
+        return own
+
     def _merged(self, own, other, why: str = 'parts differ'):
         """`own` (this build's site's value of a page part: words, or dicts
         and lists of them) with `other` (the preview's, `_preview_part`)
@@ -32125,6 +32246,11 @@ class _SiteBuilder:
             self.__dict__['_both'].segment()
             both_start = self.slots.counted
             self._both_unit = {'texts': {}, 'why': None}
+            d = self.__dict__
+            if d.get('_footnotes') is not None or d.get('_fn_on_page'):
+                # A page before this one failed with its footnotes still
+                # set (`site_both.NOT_WATCHED`): not the same on both.
+                self._both_unit['why'] = 'a page before it failed'
         failures_before = len(self._page_failures)
         failed: Exception | None = None
         seen_on, self._photo_seen_on = self._photo_seen_on, {}
