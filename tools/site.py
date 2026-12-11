@@ -31888,13 +31888,19 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
         if captured is not None:
             sys.stderr = stream
     ok = result['status'] == 'ok'
+    if not ok and captured is not None and captured.getvalue().strip():
+        # A build that never got going (no index, say) explained why on the
+        # error output while it was held back: show that explanation now.
+        print(captured.getvalue().rstrip(), file=sys.stderr)
     messages = list(result['messages'])
     loud = [m for m in messages if str(m).startswith(('WARNING', 'ERROR'))]
+    held = [m for m in result.get('notes') or [] if m == site_changes.PRIVACY_WAITING]
     notes = ([_plain_note(m) for m in messages if m not in loud]
-             + [_plain_note(m) for m in result.get('notes') or []])
+             + [_plain_note(m) for m in result.get('notes') or [] if m not in held])
     if reporter is not None:
         reporter.finish('finished' if ok else 'failed', pages=result['pages'] if ok else None,
-                        notes=notes, warnings=[_plain_note(m, full=True) for m in loud])
+                        notes=notes,
+                        warnings=[_plain_note(m, full=True) for m in loud + held])
         if ok or result['status'] == 'reset-failed':
             _write_build_log(archive_root, command, list(result['messages']),
                              list(result.get('notes') or []),

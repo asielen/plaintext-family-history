@@ -16,6 +16,7 @@ import filecmp
 import importlib.util
 import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -679,6 +680,39 @@ class CommandLine(unittest.TestCase):
         self.assertIn('disk exploded', log)
         self.assertIn('Traceback', log)
         self.assertEqual(ss.read_status(root)['state'], 'failed')
+
+    def on_a_terminal(self, fake_run):
+        root = example._archive()
+        args = argparse.Namespace(root=str(root), out=str(root.parent / 'cli-term'), linked=False,
+                                  dry_run=False, changed=False, status=False, watch=False,
+                                  quiet=False)
+        err = io.StringIO()
+        with mock.patch.object(site, 'run_site', fake_run), \
+                mock.patch.object(ss, 'is_terminal', lambda stream: True), \
+                mock.patch.object(site.shutil, 'get_terminal_size',
+                                  lambda *a, **k: os.terminal_size((80, 40))), \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = site._cmd_site(args)
+        return code, err.getvalue()
+
+    def test_a_build_that_cannot_start_still_says_how_to_fix_it(self):
+        def no_index(root, out, *, status=None, **k):
+            print('The index is out of date. Run `fha index`, then `fha site` again.',
+                  file=sys.stderr)
+            return {'status': 'no-index', 'messages': [], 'out_dir': out, 'pages': 0}
+        code, err = self.on_a_terminal(no_index)
+        self.assertNotEqual(code, 0)
+        self.assertIn('Run `fha index`', err)
+
+    def test_a_waiting_privacy_change_is_never_cut_off_the_summary(self):
+        def busy(root, out, *, status=None, **k):
+            status.stage_started('persons')
+            notes = [f'Family question {i} was kept off the site.' for i in range(6)]
+            return {'status': 'ok', 'messages': [], 'out_dir': out, 'pages': 3,
+                    'notes': notes + [site.site_changes.PRIVACY_WAITING]}
+        code, err = self.on_a_terminal(busy)
+        self.assertIn('A privacy change is waiting', err)
+        self.assertIn('to look at before you share', err)
 
     def test_quiet_prints_what_a_build_always_printed(self):
         root, code, std, err = self.build('cli-quiet', quiet=True)
