@@ -165,6 +165,63 @@ class TestSetResetList(_Base):
         self.assertEqual(self.read(), OWNERS)
 
 
+class TestAudit(_Base):
+    def test_a_byte_order_mark_stays_first(self) -> None:
+        bom = b'\xef\xbb\xbf'
+        self.css.write_bytes(bom + OWNERS.encode())
+        code, _o, err = run('text-size', 'larger')
+        self.assertEqual(code, 0, err)
+        raw = self.css.read_bytes()
+        self.assertTrue(raw.startswith(bom + sl.START.encode()))
+        self.assertEqual(raw.count(bom), 1)
+        self.assertTrue(raw.endswith(OWNERS.encode()))
+        run(reset=True)
+        self.assertEqual(self.css.read_bytes(), bom + OWNERS.encode())
+
+    def test_undo_of_a_new_dark_value_restores_the_file(self) -> None:
+        self.write(OWNERS)
+        run('page', 'ivory')
+        before = self.css.read_bytes()
+        _c, out, _e = run('page', 'linen', dark='#202020')
+        line = next(ln for ln in out.splitlines() if ln.startswith('To undo'))
+        cmds = re.findall(r'`?(fha site look [^`]*?)(?: and then |$|`)', line.split(':', 1)[1].strip())
+        self.assertEqual(len(cmds), 2, line)
+        import shlex
+        for cmd in cmds:
+            w = shlex.split(cmd)[3:]
+            if w[0] == '--reset':
+                run(*w[1:], reset=True)
+            else:
+                run(*w)
+        self.assertEqual(self.css.read_bytes(), before)
+
+    def test_a_file_not_saved_as_utf8_is_named_and_refused(self) -> None:
+        self.css.write_bytes(b'h2 { content: "caf\xe9"; }\n')
+        for kw in ({}, {'list_': True}):
+            with self.subTest(kw=kw):
+                words = () if kw else ('text-size', 'larger')
+                code, _o, err = run(*words, **kw)
+                self.assertNotEqual(code, 0)
+                self.assertIn('not saved as UTF-8', err)
+
+    def test_every_success_names_the_file_written(self) -> None:
+        _c, out, _e = run('text-size', 'larger')
+        self.assertIn(f'File: {self.css}', out)
+
+    def test_an_archive_with_its_own_design_folder_is_refused(self) -> None:
+        root = Path(self._tmp.name) / 'arch'
+        (root / '.fha' / 'design').mkdir(parents=True)
+        (root / 'fha.yaml').write_text('root_person: p-0a1b2c3d4e\n', encoding='utf-8')
+        args = argparse.Namespace(step='look', words=['page', 'ivory'], root=str(root),
+                                  list_settings=False, dry_run=False, dark=None, reset=False)
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = sl.cmd_look(args)
+        self.assertNotEqual(code, 0)
+        self.assertIn("archive's own tools", err.getvalue())
+        self.assertFalse(self.css.exists())
+
+
 class TestDark(_Base):
     def test_dark_value_goes_in_the_dark_rule_the_design_uses(self) -> None:
         run('accent', '#3e4a3a', dark='#9fc29a')

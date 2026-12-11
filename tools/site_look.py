@@ -446,11 +446,20 @@ def _quoted(verb: str, name: str = '', value: str | None = None, dark: str | Non
     return cmd
 
 
-def _load() -> tuple[Path, str, bool]:
+def _load() -> tuple[Path, str, str]:
+    """(path, text, bom): the file's text without a leading byte order mark,
+    and the mark itself ('' when there is none), which stays first in the file."""
     path = custom_css_path()
-    if path.is_file():
-        return path, read_text_exact(path), True
-    return path, '', False
+    if not path.is_file():
+        return path, '', ''
+    try:
+        text = read_text_exact(path)
+    except UnicodeDecodeError as e:
+        raise LookError('custom.css is not saved as UTF-8: open it and save it as UTF-8, then '
+                        'try again. Nothing was changed.') from e
+    if text.startswith('﻿'):
+        return path, text[1:], '﻿'
+    return path, text, ''
 
 
 def change(name: str, raw_value: str, raw_dark: str | None = None, *, dry_run: bool = False) -> list[str]:
@@ -465,7 +474,7 @@ def change(name: str, raw_value: str, raw_dark: str | None = None, *, dry_run: b
                             'screens. Leave `--dark` out.')
         dark_value, more = check_value(dial, raw_dark)
         cautions += more
-    path, text, existed = _load()
+    path, text, bom = _load()
     found = find_block(text)
     light, dark = read_block(text[found[0]:found[1]]) if found else ({}, {})
     old_l, old_d = light.get(dial.name), dark.get(dial.name)
@@ -493,6 +502,10 @@ def change(name: str, raw_value: str, raw_dark: str | None = None, *, dry_run: b
                    f'To set a dark one too, add `--dark VALUE`.')
     if old_l is None:
         out.append('To undo: ' + _quoted('reset', dial.name))
+    elif dark_value is not None and old_d is None:
+        # Setting a dial again cannot take a dark value away, so undo in two steps.
+        out.append('To undo, run these two: ' + _quoted('reset', dial.name) + ' and then '
+                   + _quoted('set', dial.name, old_l))
     else:
         out.append('To undo: ' + _quoted('set', dial.name, old_l, old_d))
     out.extend(cautions)
@@ -501,7 +514,7 @@ def change(name: str, raw_value: str, raw_dark: str | None = None, *, dry_run: b
         out.append('(dry run: custom.css was not changed.)')
         return out
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_text_exact_atomic(path, new_text)
+    write_text_exact_atomic(path, bom + new_text)
     out.append('This never starts a build. Run `fha site` to show it: a look change is a quick '
                'build.')
     return out
@@ -510,7 +523,7 @@ def change(name: str, raw_value: str, raw_dark: str | None = None, *, dry_run: b
 def reset(name: str | None, *, dry_run: bool = False) -> list[str]:
     """Take one dial, or all of them, back to the design's own."""
     dial = check_name(name) if name else None
-    path, text, existed = _load()
+    path, text, bom = _load()
     found = find_block(text)
     light, dark = read_block(text[found[0]:found[1]]) if found else ({}, {})
     if dial is None:
@@ -544,7 +557,7 @@ def reset(name: str | None, *, dry_run: bool = False) -> list[str]:
     if dry_run:
         out.append('(dry run: custom.css was not changed.)')
         return out
-    write_text_exact_atomic(path, new_text)
+    write_text_exact_atomic(path, bom + new_text)
     out.append('This never starts a build. Run `fha site` to show it: a look change is a quick '
                'build.')
     return out
@@ -552,7 +565,7 @@ def reset(name: str | None, *, dry_run: bool = False) -> list[str]:
 
 def list_dials() -> list[str]:
     """Every dial, what it is now and what the site uses when it is left alone."""
-    path, text, _existed = _load()
+    path, text, _bom = _load()
     found = find_block(text)
     light, dark = read_block(text[found[0]:found[1]]) if found else ({}, {})
     lines = ['The look of the site (change one with `fha site look NAME VALUE`, put one back '
@@ -588,8 +601,17 @@ def cmd_look(args) -> int:
     dry = bool(getattr(args, 'dry_run', False))
     # The archive must exist; the file written is the design's own `custom.css`,
     # the one the build copies.
-    if resolve_root_arg(args, command='fha site look') is None:
+    root = resolve_root_arg(args, command='fha site look')
+    if root is None:
         return EXIT_FAILURE
+    own = Path(root) / '.fha' / 'design'
+    if own.is_dir() and own.resolve() != Path(site_css.DESIGN_DIR).resolve():
+        print(f'ERROR: this archive keeps its own design folder ({own}), but these tools would '
+              f'change a different one ({site_css.DESIGN_DIR}). Run the command with the '
+              "archive's own tools instead (the fha launcher in the archive's folder), so the "
+              'file the site reads is the one that changes. Nothing was changed.',
+              file=sys.stderr)
+        return EXIT_ERRORS
     try:
         if getattr(args, 'list_settings', False):
             if words or getattr(args, 'reset', False):
@@ -615,4 +637,6 @@ def cmd_look(args) -> int:
         return EXIT_FAILURE
     for line in lines:
         print(line)
+    if not getattr(args, 'list_settings', False):
+        print(f'File: {custom_css_path()}')
     return EXIT_CLEAN
