@@ -4,9 +4,9 @@
 
 ## Edit the source files, not the web pages
 
-The site is **built from your archive every time you run `fha site`.** The tool reads your records and a few settings files and writes a fresh set of web pages, the same way each time, from scratch. That's why you can rebuild it safely after any change, and why you never edit the web pages themselves.
+The site is **built from your archive every time you run `fha site`.** The tool reads your records and a few settings files and writes the web pages, the same way each time. Plain `fha site` rewrites only the pages your changes reach; `fha site --full` writes every page from scratch. Either way the same files give the same site. That's why you can rebuild it safely after any change, and why you never edit the web pages themselves.
 
-> If you open one of the generated `.html` files and change it by hand, your change disappears the next time you build. The tool rebuilds every page from your files and never looks at what was there before.
+> If you open one of the generated `.html` files and change it by hand, your change disappears when the page is next built. The tool makes every page from your files and never reads what was there before; a folder with a hand-edited page gets every page built again.
 
 To customize the site, change the **source**: the few plain files below that the tool reads. Change one, run `fha site`, and the new pages include your change every time.
 
@@ -214,9 +214,15 @@ fha index
 fha site
 ```
 
-`fha index` updates the archive index so the build sees your edits to `notes/home.md`, `fha.yaml` and any records; `fha site` then writes a fresh site (by default into `generated/site/`). Open its `index.html` in a browser to see your change. You can build as often as you like; the same files always produce the same site.
+`fha index` updates the archive index so the build sees your edits to `notes/home.md`, `fha.yaml` and any records; `fha site` then brings the site up to date (by default in `generated/site/`), rewriting only the pages your changes reach, or every page when it has to, and it says why. Open its `index.html` in a browser to see your change. You can build as often as you like; the same files always produce the same site.
 
-The site `fha site` builds is the **safe-to-share** version by default: living people and anything you've marked private are left out. Share that folder, not your archive.
+The site `fha site` builds is the **safe-to-share** version by default: living people and anything you've marked private are left out. Share that folder, not your archive. Before you share it, run the full build:
+
+```
+fha site --full
+```
+
+A quick update can leave some pages for the full build (a change to `fha.yaml` always does, since its settings can reach every page). While anything waits, the folder holds a file named `NOT READY TO SHARE - run fha site --full.txt`, and `fha site` ends by saying so. The full build removes that file.
 
 ## Keeping a change you made to a page
 

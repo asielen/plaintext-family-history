@@ -267,7 +267,14 @@ class _ArchiveCase(unittest.TestCase):
 
     def assert_matches_full(self, msg: str = '') -> dict[str, bytes]:
         want = full_build_files(site, self.root, self.out, linked=self.linked)
-        lines = site_differences(site_files(self.out), want)
+        got = site_files(self.out)
+        if site_changes.NOT_READY_FILE in got:
+            # A shared folder a quick build left anything in (a `links` or
+            # `related` entry, say) says it is not ready to share until the
+            # full build; every page still matches one.
+            self.assertTrue(self.pending(), 'not ready to share, with nothing waiting')
+            del got[site_changes.NOT_READY_FILE]
+        lines = site_differences(got, want)
         if lines:
             self.fail((msg + ': ' if msg else '') + '; '.join(lines))
         return want
@@ -1226,7 +1233,7 @@ class TestPendingRebuildLog(unittest.TestCase):
         self.assertEqual([f.code for f in findings], ['W204'])
         self.assertNotIn(' now', findings[0].message)
         findings, notes = self._lint(kin(200))
-        self.assertIn('run `fha site` now', findings[0].message)
+        self.assertIn('run `fha site --full` now', findings[0].message)
         findings, notes = self._lint([('p-1', 'privacy')])
         self.assertEqual([f.code for f in findings], ['W204'])
         self.assertIn('before sharing', findings[0].message)

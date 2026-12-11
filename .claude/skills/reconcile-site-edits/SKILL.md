@@ -35,10 +35,10 @@ Ask the human which generated file(s) he changed, or locate the edited site fold
 
 ### 2. Rebuild a pristine baseline to diff against
 
-`fha site` is a pure function of the source, so a fresh build **into a scratch folder** reproduces exactly what the generator last produced from the current sources, without touching the human's edited copy:
+`fha site` is a pure function of the source, so a full build **into a scratch folder** reproduces exactly what the generator last produced from the current sources, without touching the human's edited copy:
 
 ```
-fha site --out .cache/site-baseline --standalone
+fha site --out .cache/site-baseline --standalone --full
 ```
 
 The difference between his edited HTML and this pristine HTML **is** his intent. Diff the edited file against its baseline twin; the delta is what to reconcile. (If the sources changed since he edited, the diff may also show real data updates. Separate those from his hand-edit before folding anything.)
@@ -77,9 +77,9 @@ Apply each confirmed change to source. Leave anything he does not confirm unwrit
 With the intent in source, rebuild the real site the normal way:
 
 ```
-fha index                                              # freshness covers home.md / records / fha.yaml
-fha site --out generated/site --standalone --dry-run   # preview the rebuild (generated/site is the default)
-fha site --out generated/site --standalone
+fha index                                                     # freshness covers home.md / records / fha.yaml
+fha site --out generated/site --standalone --full --dry-run   # preview the rebuild (generated/site is the default)
+fha site --out generated/site --standalone --full
 ```
 
 Open the regenerated page and confirm the human's change is present *because it comes from source*, which shows it will survive every future build. Then remove the scratch baseline (`.cache/site-baseline`). Tell the human, in plain words, which source file holds his edit, so next time he can edit that file directly instead of the HTML.
