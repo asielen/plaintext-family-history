@@ -96,7 +96,7 @@ DIALS: tuple[Dial, ...] = (
          low=6, high=16,
          words=(('small', '7rem'), ('normal', '9rem'), ('large', '11rem'), ('largest', '13rem'))),
     Dial('tile-size', 'length', ('--card-min',), '10rem', '',
-         'the narrowest a picture tile may be on lists of people and photos',
+         'the narrowest a picture tile may be on lists of people and records (photo galleries keep their own Small, Medium and Large)',
          low=6, high=24,
          words=(('small', '8rem'), ('normal', '10rem'), ('large', '12rem'), ('largest', '15rem'))),
 )

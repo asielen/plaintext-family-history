@@ -151,7 +151,7 @@ Four tokens exist for the dials alone, each with the value the site always had, 
 - `--text-scale` multiplies the root font size (`html { font-size: calc(100% * var(--text-scale)) }`). Everything sized in `rem` grows with it, the spacing steps included.
 - `--space-scale` multiplies every `--space-N` step, which are written `calc(Nrem * var(--space-scale))`.
 - `--portrait-width` is the width of the portrait on a person page. On a phone the portrait never goes past `7rem`.
-- `--card-min` is the narrowest a picture tile may be, on lists of people and photos. It is the middle size: the S and L buttons keep their own `7rem` and `15rem`, and the gallery cards keep `13rem`.
+- `--card-min` is the narrowest a picture tile may be, on lists of people and records. It is the middle size: the S and L buttons keep their own `7rem` and `15rem`, and the gallery cards keep `13rem`. A photo gallery's wall of pictures sizes its columns from its own Small, Medium and Large choice, so this dial does not change it.
 
 A dial change is a quick build: `custom.css` is not part of the tools, so `fha site` copies it and rebuilds no page.
 
