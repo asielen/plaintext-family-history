@@ -416,16 +416,19 @@ class StopAfterTheRecordPages(ScratchArchive):
     def test_during_the_shared_pages(self):
         self.stop_during('build_charts_page')
 
-    def test_between_the_last_pictures(self):
-        import collections
+    def test_between_the_pictures(self):
+        import site_pictures
         rep = ss.StatusReporter(self.root, view='none', ticker=False)
         (self.root / bg.STOP_FILE).parent.mkdir(parents=True, exist_ok=True)
         (self.root / bg.STOP_FILE).write_text(
             json.dumps({'pid': os.getpid(), 'asked': time.time()}), encoding='utf-8')
-        fake = mock.Mock(status=rep, _pending_pictures=collections.deque(['a', 'b']))
+        cache = mock.Mock()
+        make = mock.Mock()
         with self.assertRaises(ss.BuildStopRequested):
-            site._SiteBuilder._finish_pictures(fake)
-        fake._land_picture.assert_not_called()
+            site_pictures.fill(cache, [site_pictures.Request(Path('a.jpg'), 1200)],
+                               make_bytes=make, settled=lambda *a: True,
+                               check_stop=rep.check_stop)
+        make.assert_not_called()
         rep.finish('stopped')
 
 

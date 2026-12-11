@@ -4801,6 +4801,23 @@ class PicturesFirstTests(_Base):
         again = self._pictures()
         self.assertEqual((again['result'].made, again['result'].saved), (2, 1))
 
+    def test_a_stop_request_ends_the_step_between_pictures(self):
+        self._two_sources()
+        cache = site._DerivativeCache(self.archive_root, {})
+        requests = [site_pictures.Request(self.archive_root / 'photos' / '1880' / f'pic{i}.png',
+                                          1200) for i in (1, 2)]
+        asked = []
+
+        def stop_on_the_second():
+            asked.append(1)
+            if len(asked) == 2:
+                raise site.site_status.BuildStopRequested('stopped on request')
+
+        with self.assertRaises(site.site_status.BuildStopRequested):
+            site_pictures.fill(cache, requests, make_bytes=site._picture_bytes,
+                               settled=site._settled_and_unchanged, check_stop=stop_on_the_second)
+        self.assertEqual(len(self._cache_notes()), 1, 'the picture made before the stop was lost')
+
     def test_the_site_is_the_same_with_and_without_the_step(self):
         self._three_sources_and_a_broken_scan()
         with_step = self._run(linked=False)
