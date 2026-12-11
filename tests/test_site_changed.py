@@ -1140,6 +1140,15 @@ class TestChangedBuildMenu(_ArchiveCase):
                     '  id: c-1b9d4e7a30\n  type: birth\n  persons:\n'
                     '    - "[[p-de957bcda1|Thomas Edward Hartley]]"\n  date: 1840~\n')
 
+    @staticmethod
+    def _remove_link(link: Path) -> None:
+        """Take away the test's folder link, never what it leads to: a
+        symlink (Linux, macOS) is unlinked, a Windows junction removed."""
+        if link.is_symlink():
+            link.unlink()
+        elif link.exists():
+            link.rmdir()
+
     def make_it_differ(self) -> None:
         self.edit(CENSUS_1880, self.CENSUS_BIRTH, self.CENSUS_BIRTH.replace('1840~', '1830'))
 
@@ -1191,7 +1200,7 @@ class TestChangedBuildMenu(_ArchiveCase):
         copy = outside / 'old-people.html'
         copy.write_bytes((self.out / 'people.html').read_bytes())
         make_junction(self.out / 'old', outside)
-        self.addCleanup(lambda: (self.out / 'old').rmdir() if (self.out / 'old').exists() else None)
+        self.addCleanup(self._remove_link, self.out / 'old')
         mine = self.out / 'my-reunion.html'
         mine.write_text('<p>Reunion 2026</p>', encoding='utf-8')
         kept = copy.read_bytes()
