@@ -543,6 +543,8 @@ class SwapSafetyTests(_Case):
                 if not target.startswith(os.path.normpath(str(self.out)) + os.sep):
                     leaving.append((page, href, target))
         self.assertTrue(leaving, 'the preview links some originals in the archive')
+        self.assertTrue(any('site-derivatives' in h for _, h, _ in leaving),
+                        'and some small copies saved by the shared build (`_preview_copy`)')
         broken = [f'{p.name}: {h}' for p, h, t in leaving if not os.path.exists(t)]
         self.assertEqual(broken, [])
 
