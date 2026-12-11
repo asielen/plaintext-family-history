@@ -85,26 +85,41 @@ def patch_text(text: str, chrome, menu: dict) -> str | None:
     return _FOOT.sub(foot, _NAV.sub(nav, text, count=1), count=1)
 
 
-def _html_files(out_dir: Path):
+def _html_files(out_dir: Path, owned: list[str]):
+    """The pages of `out_dir` the build owns (`owned`: site-relative paths of
+    its folders and files), never walking into a link: a junction the owner
+    put in the folder leads to files that are not this site's."""
+    import site_journal
+    owned = [o.strip('/') for o in owned]
     for dirpath, dirs, files in os.walk(out_dir):
-        dirs.sort()
+        dirs[:] = sorted(d for d in dirs if not site_journal.is_link(Path(dirpath) / d))
         for name in sorted(files):
-            if name.endswith('.html'):
-                yield Path(dirpath) / name
+            if not name.endswith('.html'):
+                continue
+            path = Path(dirpath) / name
+            rel = path.relative_to(out_dir).as_posix()
+            if (any(rel == o or rel.startswith(o + '/') for o in owned)
+                    and not site_journal.is_link(path)):
+                yield path
 
 
-def patch_site(out_dir: Path, env, menu: dict) -> tuple[int, list[str]]:
+def patch_site(out_dir: Path, env, menu: dict, owned: list[str],
+               leave: tuple = ()) -> tuple[int, list[str]]:
     """Write `menu` into every page of the site folder `out_dir`. Returns
-    (pages changed, pages without markers). When any page has no markers
+    (pages changed, pages without markers). Only pages the build owns
+    (`owned`) are looked at; a page whose text is one of `leave` (the plain
+    "not built this time" page) has no menu to patch. When any page has no markers
     nothing is written: the caller builds every page instead."""
     chrome = env.get_template('_chrome.html').module
     todo: list[Path] = []
     unmarked: list[str] = []
-    for path in _html_files(out_dir):
+    for path in _html_files(out_dir, owned):
         try:
             text = path.read_bytes().decode('utf-8')
         except (OSError, UnicodeDecodeError):
             unmarked.append(path.relative_to(out_dir).as_posix())
+            continue
+        if text.replace(os.linesep, '\n') in leave:
             continue
         new = patch_text(text, chrome, menu)
         if new is None:

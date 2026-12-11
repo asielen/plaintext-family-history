@@ -1181,6 +1181,33 @@ class TestChangedBuildMenu(_ArchiveCase):
         self.assertFalse(any(b'records-differ.html' in d for r, d in site_files(self.out).items()
                              if r.endswith('.html')))
 
+    def test_the_owners_own_pages_and_linked_folders_are_left_alone(self) -> None:
+        # An owner's page with no markers, a copy of a site page inside a
+        # linked folder that leads outside the site, and one marked page the
+        # owner keeps: none is patched, and none sends the build to a full one.
+        from test_site_resume import make_junction
+        outside = Path(self._tmp.name) / 'outside'
+        outside.mkdir()
+        copy = outside / 'old-people.html'
+        copy.write_bytes((self.out / 'people.html').read_bytes())
+        make_junction(self.out / 'old', outside)
+        self.addCleanup(lambda: (self.out / 'old').rmdir() if (self.out / 'old').exists() else None)
+        mine = self.out / 'my-reunion.html'
+        mine.write_text('<p>Reunion 2026</p>', encoding='utf-8')
+        kept = copy.read_bytes()
+        self.make_it_differ()
+        _quiet(index_mod.update_index, self.root, {}, changed=True)
+        menu = {'photos': '1', 'records_differ': '1'}
+        env = __import__('jinja2').Environment(
+            loader=__import__('jinja2').FileSystemLoader(str(ROOT / 'tools' / 'templates')),
+            autoescape=__import__('jinja2').select_autoescape(['html']))
+        builder_owned = ['index.html', 'people.html', 'old', 'persons']
+        patched, unmarked = site_menu.patch_site(self.out, env, menu, builder_owned)
+        self.assertEqual(unmarked, [])
+        self.assertGreater(patched, 0)
+        self.assertEqual(copy.read_bytes(), kept)
+        self.assertEqual(mine.read_text(encoding='utf-8'), '<p>Reunion 2026</p>')
+
     def test_a_page_without_markers_is_never_patched_blind(self) -> None:
         # A page made by older tools has no markers: nothing is written, and
         # the build makes every page instead.
@@ -1193,12 +1220,12 @@ class TestChangedBuildMenu(_ArchiveCase):
         old = pages['people.html'].decode('utf-8')
         (self.out / 'people.html').write_bytes(
             re.sub(r'<!-- /?fha:(menu|footer)[^>]*-->', '', old).encode('utf-8'))
-        patched, unmarked = site_menu.patch_site(self.out, env, menu)
+        patched, unmarked = site_menu.patch_site(self.out, env, menu, ['index.html', 'people.html'])
         self.assertEqual((patched, unmarked), (0, ['people.html']))
         self.assertEqual((self.out / 'index.html').read_bytes(), pages['index.html'])
         # With its markers back the same call patches the pages.
         (self.out / 'people.html').write_bytes(pages['people.html'])
-        patched, unmarked = site_menu.patch_site(self.out, env, menu)
+        patched, unmarked = site_menu.patch_site(self.out, env, menu, ['index.html', 'people.html'])
         self.assertEqual(unmarked, [])
         self.assertGreater(patched, 0)
         self.assertIn(b'records-differ.html', (self.out / 'people.html').read_bytes())

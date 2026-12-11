@@ -32008,7 +32008,8 @@ def _site_payload(
                     # this build did not rebuild (site_menu). A page with no
                     # markers is never patched blind: build every page.
                     patched, unmarked = site_menu.patch_site(
-                        out_dir, builder.env, after.get('after:menu') or {})
+                        out_dir, builder.env, after.get('after:menu') or {},
+                        builder.owned_paths(), (_SKIPPED_PAGE,))
                     if unmarked:
                         every_page = True
                     elif patched:
@@ -32027,8 +32028,8 @@ def _site_payload(
                     after = builder.site_decisions('after')
                     plan = None
                     how = ('Built every page: a page many pages link to went.' if went
-                           else 'Built every page: some pages were made before the menu could be '
-                                'changed in place.')
+                           else 'Built every page: some pages were not made by these tools or '
+                                'were edited by hand, so the menu could not be changed in place.')
                 else:
                     # Pages left as they were may miss a link to a new shared
                     # page, or (with a privacy change waiting, which already
