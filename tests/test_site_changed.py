@@ -1381,8 +1381,32 @@ class TestChangedBuildMenu(_ArchiveCase):
         self.assertIn(b'records-differ.html', (self.out / 'people.html').read_bytes())
 
 
+class TestChangedBuildMenuWithPhotos(TestChangedBuildMenu):
+    """With photos: a photo page or gallery a quick build kept gets the new
+    menu patched in too (a patched menu item no longer rebuilds them all)."""
+
+    photos = True
+
+    def test_kept_photo_pages_and_galleries_get_the_new_menu(self) -> None:
+        self.make_it_differ()
+        result = self.changed_build()
+        self.assertEqual(self.pending(), [])
+        shown = {rel: data for rel, data in site_files(self.out).items()
+                 if rel.startswith(('photos/', 'galleries/')) and rel.endswith('.html')}
+        self.assertTrue(shown, 'the example archive has photo pages here')
+        self.assertTrue(all(b'records-differ.html' in d for d in shown.values()),
+                        [r for r, d in shown.items() if b'records-differ.html' not in d])
+        self.assert_matches_full()
+        self.assertTrue(any('The menu changed, and the new menu was put on ' in n
+                            for n in result['notes']), result['notes'])
+
+
+class TestChangedBuildMenuWithPhotosLinked(TestChangedBuildMenuWithPhotos):
+    linked = True
+
+
 CALEB = 'people/stubs/hartley__caleb_comstock_p-075114a0f8.md'
-CENSUS_1850 = 'sources/census/1850-census-easton-hartley-household_s-7k2m9q4w1e.md'
+CENSUS_1850 ='sources/census/1850-census-easton-hartley-household_s-7k2m9q4w1e.md'
 
 
 class TestChangedBuildPhotoPages(_ArchiveCase):
