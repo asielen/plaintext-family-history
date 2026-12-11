@@ -35,6 +35,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `dates.py` | fha date: convert old-calendar, feast and Hebrew dates (TOOLING §4b) |
 | `doctor.py` | fha doctor: archive health check |
 | `event.py` | fha event: start an event record, add and remove its claims, sources and people, and write its story (TOOLING §3e) |
+| `story.py` | fha story: start a narrative under `notes/narratives/`, change its words and its settings, share it (TOOLING §3f) |
 | `fha.py` | the `fha` dispatcher |
 | `find.py` | fha find: the universal locator |
 | `gedcom.py` | fha gedcom: derive a GEDCOM 5.5.1 exchange file (TOOLING §13a) |

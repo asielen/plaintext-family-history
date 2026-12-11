@@ -49,6 +49,7 @@ current folder.
 - [`fha person`](#fha-person)
 - [`fha source`](#fha-source)
 - [`fha event`](#fha-event)
+- [`fha story`](#fha-story)
 - [`fha site`](#fha-site)
 - [`fha serve`](#fha-serve)
 - [`fha install`](#fha-install)
@@ -2478,6 +2479,109 @@ Rewrite one paragraph of an event's Story or Notes.
 | `--section` `{notes,story}` | Which part to change: story or notes. |
 | `--old-text` `TEXT` | The paragraph's current text, word for word. |
 | `--text` `TEXT` | The corrected paragraph. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+## `fha story`
+
+Write a family story: new, edit, note, edit-note, set
+
+```text
+Write down a family story, and say when it goes on the family site.
+
+  fha story new --title "How the Hartleys came to Fairview" --date 1868/1871
+  fha story edit NAME --text "..." | --file PATH [--append]
+  fha story note NAME --text "..."
+  fha story edit-note NAME --old-text "..." --text "..."
+  fha story set NAME --title "..." | --summary "..." | --author "..." | --date 1868 |
+                     --share true | --restricted true | --unset summary
+
+NAME is the story's file name without .md. A new story is not shared until you
+say so with `set --share true`. Every verb previews with --dry-run, and a write
+prints the command that undoes it. Words under an AI draft mark are never
+rewritten by these commands.
+```
+
+| Argument | What it does |
+|---|---|
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+
+### `fha story new`
+
+Start a story in notes/narratives/.
+
+```text
+Start a story. It is not shared until `set --share true`.
+```
+
+| Argument | What it does |
+|---|---|
+| `--title` `TITLE` | The story's name. |
+| `--name` `SLUG` | File name without .md (default: from the title). |
+| `--summary` `TEXT` | One sentence about the story. |
+| `--author` `TEXT` | Who wrote it: a name, or a [[p-...]] link. |
+| `--date` `EDTF` | The years it covers, e.g. 1868/1871. |
+| `--person` `P-ID` | Someone the story is about (repeat, or comma list); written to people:. |
+| `--text` `TEXT` | The first words of the story. |
+| `--file` `PATH` | A file holding the first words. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+### `fha story edit`
+
+Replace or add to a story's words.
+
+| Argument | What it does |
+|---|---|
+| `NAME` | The story (file name without .md). |
+| `--text` `TEXT` | The words to write. |
+| `--file` `PATH` | A file holding the words. |
+| `--append` | Add at the end instead of replacing. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+### `fha story note`
+
+Add one paragraph at the end of a story.
+
+| Argument | What it does |
+|---|---|
+| `NAME` |  |
+| `--text` `TEXT` | The paragraph to add. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+### `fha story edit-note`
+
+Rewrite one paragraph of a story.
+
+| Argument | What it does |
+|---|---|
+| `NAME` |  |
+| `--old-text` `TEXT` | The paragraph's current words, exactly. |
+| `--text` `TEXT` | The corrected paragraph. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+### `fha story set`
+
+Change one setting at the top of a story.
+
+```text
+Change one setting at a time: title, summary, author, date, created, share, restricted, or --unset one.
+```
+
+| Argument | What it does |
+|---|---|
+| `NAME` |  |
+| `--title` `TEXT` |  |
+| `--summary` `TEXT` | One sentence. |
+| `--author` `TEXT` |  |
+| `--date` `EDTF` | The years it covers, e.g. 1868/1871. |
+| `--created` `YYYY-MM-DD` | The day it was written down. |
+| `--share` `true|false` | true gives it a page on the shared site; says who it links first. |
+| `--restricted` `true|false` | true keeps it out of every public output (a privacy change). |
+| `--unset` `SETTING` | Take one setting out (summary, author, date, created or share). |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
 

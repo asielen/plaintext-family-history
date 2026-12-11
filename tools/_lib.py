@@ -20596,6 +20596,14 @@ def _cut_out(text: str, draft_cuts: list[tuple[int, int]],
     return _AI_ACCEPTED_MARK_RE.sub('', ''.join(out))
 
 
+def unaccepted_draft_spans(text: str) -> list[tuple[int, int]]:
+    """The `[start, end)` ranges of `text` that are unaccepted AI draft prose:
+    each runs from the boundary above a draft marker (an earlier AI marker or a
+    `#`/`##` heading) to the end of the marker. For an editor that must not
+    write inside one."""
+    return _draft_cuts(text) if 'AI-DRAFT' in text else []
+
+
 def strip_unaccepted_drafts(text: str) -> tuple[str, str | None]:
     """Remove unaccepted AI draft prose - and every AI provenance marker -
     from prose that is about to be published. Returns `(text, problem)`.

@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 import person
 import site_home
+import story
 from _lib import parse_frontmatter_strict, shell_quote, EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS
 
 THOMAS = 'p-aaaaaaaaaa'
@@ -390,6 +391,362 @@ class PersonAkaFormTests(_PersonBase):
         self.assertIn('also_known_as: Ned', out)
 
 
+# ── story ────────────────────────────────────────────────────────────────────
+
+STORY_SLUG = 'how-the-hartleys-came'
+STORY = (
+    '---\n'
+    'title: How the Hartleys came to Fairview   # the name\n'
+    'summary: Thomas leaves New York for a railroad town.\n'
+    'date: 1868/1871\n'
+    'people:\n'
+    '  - "[[p-aaaaaaaaaa|Thomas Hartley]]"\n'
+    'created: 2026-12-03\n'
+    '---\n'
+    '\n'
+    '# How the Hartleys came to Fairview\n'
+    '\n'
+    'First paragraph, cited [[s-2b3c4d5e6f]].\n'
+    '\n'
+    'Second paragraph, about the farm.\n'
+    '\n'
+    '## Later\n'
+    '\n'
+    'Third paragraph.\n')
+
+DRAFT_STORY = STORY + (
+    '\n'
+    'An unreviewed paragraph the drafter wrote.\n'
+    '<!-- AI-DRAFT: written from [[s-2b3c4d5e6f]] -->\n')
+
+
+class _StoryBase(_Base):
+    content = STORY
+    nl = '\n'
+
+    def setUp(self) -> None:
+        super().setUp()
+        folder = self.root / 'notes' / 'narratives'
+        folder.mkdir(parents=True)
+        self.path = folder / f'{STORY_SLUG}.md'
+        self.path.write_bytes(self.content.replace('\n', self.nl).encode('utf-8'))
+
+    def raw(self) -> bytes:
+        return self.path.read_bytes()
+
+    def text(self) -> str:
+        return self.raw().decode('utf-8').replace('\r\n', '\n')
+
+    def said(self, result) -> str:
+        return '\n'.join(m.text for m in result.messages)
+
+
+class StoryNewTests(_Base):
+    def setUp(self) -> None:
+        super().setUp()
+        self.folder = self.root / 'notes' / 'narratives'
+
+    def test_new_writes_a_header_a_title_and_the_first_words_and_is_not_shared(self) -> None:
+        result = story.run_story_new(self.root, title='The Move West: 1868', summary='Why they left.',
+                                     author='Alex Bradford', date='1868/1871',
+                                     text='They left in spring.')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self._said(result))
+        path = self.folder / 'the-move-west-1868.md'
+        text = path.read_text(encoding='utf-8')
+        meta = parse_frontmatter_strict(text)
+        self.assertEqual(meta['title'], 'The Move West: 1868')
+        self.assertEqual(meta['date'], '1868/1871')
+        self.assertNotIn('share', meta)
+        self.assertTrue(text.endswith('# The Move West: 1868\n\nThey left in spring.\n'))
+        from _lib import read_narrative
+        self.assertEqual(read_narrative(path)['problems'], [])
+        self.assertIn('--share', self._said(result))
+
+    def test_new_links_people_and_refuses_a_bad_code(self) -> None:
+        result = story.run_story_new(self.root, title='Kin', people=['p-aaaaaaaaaa,p-bbbbbbbbbb'])
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self._said(result))
+        meta = parse_frontmatter_strict((self.folder / 'kin.md').read_text(encoding='utf-8'))
+        self.assertEqual(meta['people'], ['[[p-aaaaaaaaaa]]', '[[p-bbbbbbbbbb]]'])
+        self.assertEqual(story.run_story_new(self.root, title='Bad', people=['nobody']).exit_code,
+                         EXIT_FAILURE)
+
+    def test_new_refuses_a_name_already_taken_and_a_bad_date(self) -> None:
+        story.run_story_new(self.root, title='The Move West')
+        before = (self.folder / 'the-move-west.md').read_bytes()
+        again = story.run_story_new(self.root, title='The Move West', text='x')
+        self.assertEqual(again.exit_code, EXIT_FAILURE)
+        self.assertEqual((self.folder / 'the-move-west.md').read_bytes(), before)
+        bad = story.run_story_new(self.root, title='Other', date='someday')
+        self.assertEqual(bad.exit_code, EXIT_FAILURE)
+        self.assertFalse((self.folder / 'other.md').exists())
+        odd = story.run_story_new(self.root, title='Other', name='../escape')
+        self.assertEqual(odd.exit_code, EXIT_FAILURE)
+
+    def test_new_dry_run_writes_nothing(self) -> None:
+        result = story.run_story_new(self.root, title='The Move West', dry_run=True)
+        self.assertEqual(result.data['status'], 'dry-run')
+        self.assertFalse(self.folder.exists())
+
+    def _said(self, result) -> str:
+        return '\n'.join(m.text for m in result.messages)
+
+
+class StoryBodyTests(_StoryBase):
+    def test_note_adds_one_paragraph_and_nothing_else_moves(self) -> None:
+        before = self.text()
+        result = story.run_story_note(self.root, STORY_SLUG, 'They bought the farm in 1871.')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertEqual(self.text(), before + '\nThey bought the farm in 1871.\n')
+
+    def test_note_refuses_an_unclosed_private_fence(self) -> None:
+        self.path.write_text(STORY + '\n<!-- private -->Half a secret.\n', encoding='utf-8',
+                             newline='')
+        before = self.raw()
+        result = story.run_story_note(self.root, STORY_SLUG, 'More.')
+        self.assertEqual(result.exit_code, EXIT_FAILURE)
+        self.assertEqual(self.raw(), before)
+
+    def test_note_refuses_while_a_mark_is_damaged(self) -> None:
+        self.path.write_text(STORY + '\nProse.\n<!-- AI-DRAFT never closed\n', encoding='utf-8',
+                             newline='')
+        before = self.raw()
+        result = story.run_story_note(self.root, STORY_SLUG, 'More.')
+        self.assertEqual(result.exit_code, EXIT_FAILURE)
+        self.assertIn('damaged', self.said(result))
+        self.assertEqual(self.raw(), before)
+
+    def test_note_after_a_draft_lands_outside_it(self) -> None:
+        self.path.write_bytes(DRAFT_STORY.encode('utf-8'))
+        result = story.run_story_note(self.root, STORY_SLUG, 'His own words.')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        cleaned, problem = __import__('_lib').strip_unaccepted_drafts(self.text())
+        self.assertIsNone(problem)
+        self.assertIn('His own words.', cleaned)
+        self.assertNotIn('unreviewed paragraph', cleaned)
+
+    def test_edit_note_rewrites_one_paragraph_only(self) -> None:
+        before = self.text()
+        result = story.run_story_edit_note(self.root, STORY_SLUG,
+                                           'Second paragraph, about the farm.',
+                                           'Second paragraph, about the farm and the mill.')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertEqual(self.text(), before.replace('about the farm.', 'about the farm and the mill.'))
+
+    def test_edit_note_works_below_a_subheading(self) -> None:
+        before = self.text()
+        story.run_story_edit_note(self.root, STORY_SLUG, 'Third paragraph.', 'Third, fixed.')
+        self.assertEqual(self.text(), before.replace('Third paragraph.', 'Third, fixed.'))
+
+    def test_edit_note_refuses_a_paragraph_inside_a_draft(self) -> None:
+        self.path.write_bytes(DRAFT_STORY.encode('utf-8'))
+        before = self.raw()
+        result = story.run_story_edit_note(
+            self.root, STORY_SLUG,
+            'An unreviewed paragraph the drafter wrote.\n'
+            '<!-- AI-DRAFT: written from [[s-2b3c4d5e6f]] -->', 'Slipped in.')
+        self.assertEqual(result.exit_code, EXIT_FAILURE)
+        self.assertIn('AI draft', self.said(result))
+        self.assertEqual(self.raw(), before)
+
+    def test_edit_note_names_a_paragraph_it_cannot_find(self) -> None:
+        before = self.raw()
+        result = story.run_story_edit_note(self.root, STORY_SLUG, 'Not in the story.', 'x')
+        self.assertEqual(result.exit_code, EXIT_FAILURE)
+        self.assertEqual(self.raw(), before)
+
+    def test_edit_replaces_the_words_and_keeps_the_title_line_and_the_header(self) -> None:
+        before = self.text()
+        result = story.run_story_edit(self.root, STORY_SLUG, text='All new words.\n\nTwo paragraphs.')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        after = self.text()
+        self.assertEqual(before.split('---\n', 2)[1], after.split('---\n', 2)[1])
+        self.assertTrue(after.endswith('# How the Hartleys came to Fairview\n\n'
+                                       'All new words.\n\nTwo paragraphs.\n'))
+
+    def test_edit_append_adds_at_the_end(self) -> None:
+        before = self.text()
+        story.run_story_edit(self.root, STORY_SLUG, text='Ending.', append=True)
+        self.assertEqual(self.text(), before + '\nEnding.\n')
+
+    def test_edit_refuses_to_replace_a_story_that_holds_ai_marks(self) -> None:
+        self.path.write_bytes(DRAFT_STORY.encode('utf-8'))
+        before = self.raw()
+        result = story.run_story_edit(self.root, STORY_SLUG, text='Wipe it.')
+        self.assertEqual(result.exit_code, EXIT_FAILURE)
+        self.assertIn('AI marks', self.said(result))
+        self.assertEqual(self.raw(), before)
+
+    def test_edit_warns_when_the_new_words_drop_a_private_fence(self) -> None:
+        self.path.write_text(STORY + '\n<!-- private -->Secret.<!-- /private -->\n',
+                             encoding='utf-8', newline='')
+        result = story.run_story_edit(self.root, STORY_SLUG, text='Fresh.')
+        self.assertEqual(result.exit_code, EXIT_WARNINGS)
+        self.assertIn('private', self.said(result))
+
+    def test_dry_run_changes_nothing_and_shows_the_diff(self) -> None:
+        before = self.raw()
+        result = story.run_story_note(self.root, STORY_SLUG, 'New.', dry_run=True)
+        self.assertEqual(result.data['status'], 'dry-run')
+        self.assertEqual(self.raw(), before)
+        self.assertIn('+New.', self.said(result))
+
+    def test_an_unknown_story_is_a_warning_that_lists_the_stories(self) -> None:
+        result = story.run_story_note(self.root, 'nope', 'x')
+        self.assertEqual(result.exit_code, EXIT_WARNINGS)
+        self.assertIn(STORY_SLUG, self.said(result))
+        self.assertEqual(story.run_story_note(self.root, '../x', 'x').exit_code, EXIT_FAILURE)
+
+
+class StoryBodyCrlfTests(_StoryBase):
+    nl = '\r\n'
+
+    def test_a_crlf_story_keeps_its_line_endings(self) -> None:
+        story.run_story_note(self.root, STORY_SLUG, 'New paragraph.')
+        raw = self.raw()
+        self.assertEqual(raw.count(b'\n'), raw.count(b'\r\n'))
+        self.assertTrue(raw.endswith(b'New paragraph.\r\n'))
+        story.run_story_edit_note(self.root, STORY_SLUG, 'Third paragraph.', 'Third, fixed.')
+        raw = self.raw()
+        self.assertEqual(raw.count(b'\n'), raw.count(b'\r\n'))
+        self.assertIn(b'Third, fixed.', raw)
+
+
+class StorySetTests(_StoryBase):
+    def meta(self) -> dict:
+        return parse_frontmatter_strict(self.text())
+
+    def changed(self, before: str):
+        b, a = before.split('\n'), self.text().split('\n')
+        return [(x, y) for x, y in zip(b, a) if x != y], len(b) - len(a)
+
+    def test_share_true_writes_one_line_and_says_who_it_links(self) -> None:
+        before = self.text()
+        result = story.run_story_set(self.root, STORY_SLUG, setting='share', value='true')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertIs(self.meta()['share'], True)
+        self.assertEqual(self.text().replace('share: true\n', ''), before)
+        said = self.said(result)
+        self.assertIn('It links 1 people', said)
+        self.assertIn('[Living Person]', said)
+        self.assertIn(f'story set {STORY_SLUG} --share false', said)
+
+    def test_share_false_and_undo_round_trip(self) -> None:
+        before = self.raw()
+        story.run_story_set(self.root, STORY_SLUG, setting='share', value='true')
+        story.run_story_set(self.root, STORY_SLUG, setting='share', value='false')
+        self.assertIs(self.meta()['share'], False)
+        story.run_story_set(self.root, STORY_SLUG, setting='share', value=None)
+        self.assertEqual(self.raw(), before)
+
+    def test_share_already_set_says_so(self) -> None:
+        story.run_story_set(self.root, STORY_SLUG, setting='share', value='true')
+        before = self.raw()
+        result = story.run_story_set(self.root, STORY_SLUG, setting='share', value='true')
+        self.assertEqual(result.data['status'], 'already')
+        self.assertEqual(self.raw(), before)
+
+    def test_share_needs_true_or_false(self) -> None:
+        before = self.raw()
+        result = story.run_story_set(self.root, STORY_SLUG, setting='share', value='maybe')
+        self.assertEqual(result.exit_code, EXIT_FAILURE)
+        self.assertEqual(self.raw(), before)
+
+    def test_title_with_a_colon_is_quoted_and_the_comment_stays(self) -> None:
+        before = self.text()
+        result = story.run_story_set(self.root, STORY_SLUG, setting='title',
+                                     value='Fairview: the first year')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertEqual(self.meta()['title'], 'Fairview: the first year')
+        changes, delta = self.changed(before)
+        self.assertEqual(len(changes), 1)
+        self.assertIn('# the name', changes[0][1])
+        self.assertEqual(delta, 0)
+        self.assertIn('To undo:', self.said(result))
+
+    def test_summary_set_and_unset(self) -> None:
+        before = self.raw()
+        story.run_story_set(self.root, STORY_SLUG, setting='summary', value='A new line.')
+        self.assertEqual(self.meta()['summary'], 'A new line.')
+        story.run_story_set(self.root, STORY_SLUG, setting='summary', value=None)
+        self.assertNotIn('summary', self.meta())
+        self.assertNotEqual(self.raw(), before)
+        again = story.run_story_set(self.root, STORY_SLUG, setting='summary', value=None)
+        self.assertEqual(again.data['status'], 'already')
+
+    def test_a_new_key_lands_in_spec_order(self) -> None:
+        story.run_story_set(self.root, STORY_SLUG, setting='author', value='Alex Bradford')
+        lines = self.text().split('\n')
+        self.assertLess(lines.index('summary: Thomas leaves New York for a railroad town.'),
+                        lines.index('author: Alex Bradford'))
+        self.assertLess(lines.index('author: Alex Bradford'), lines.index('date: 1868/1871'))
+
+    def test_date_is_checked_and_created_is_a_day(self) -> None:
+        before = self.raw()
+        for setting, value in (('date', 'someday'), ('created', 'yesterday'),
+                               ('created', '2026-13-45')):
+            result = story.run_story_set(self.root, STORY_SLUG, setting=setting, value=value)
+            self.assertEqual(result.exit_code, EXIT_FAILURE, (setting, value))
+        self.assertEqual(self.raw(), before)
+        ok = story.run_story_set(self.root, STORY_SLUG, setting='created', value='2026-12-04')
+        self.assertEqual(ok.exit_code, EXIT_CLEAN, self.said(ok))
+        self.assertIn('created: 2026-12-04', self.text())
+        story.run_story_set(self.root, STORY_SLUG, setting='date', value='1868')
+        self.assertEqual(self.meta()['date'], '1868')
+
+    def test_title_cannot_be_taken_off_or_emptied(self) -> None:
+        before = self.raw()
+        self.assertEqual(story.run_story_set(self.root, STORY_SLUG, setting='title',
+                                             value=None).exit_code, EXIT_FAILURE)
+        self.assertEqual(story.run_story_set(self.root, STORY_SLUG, setting='title',
+                                             value='  ').exit_code, EXIT_FAILURE)
+        self.assertEqual(self.raw(), before)
+
+    def test_restricted_is_a_privacy_change_and_says_so(self) -> None:
+        result = story.run_story_set(self.root, STORY_SLUG, setting='restricted', value='true')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertIs(self.meta()['restricted'], True)
+        self.assertIn('privacy change', self.said(result))
+        self.assertIn('fha site --full', self.said(result))
+        off = story.run_story_set(self.root, STORY_SLUG, setting='restricted', value='false')
+        self.assertEqual(off.exit_code, EXIT_CLEAN, self.said(off))
+        self.assertIs(self.meta()['restricted'], False)
+
+    def test_dry_run_changes_nothing(self) -> None:
+        before = self.raw()
+        result = story.run_story_set(self.root, STORY_SLUG, setting='share', value='true',
+                                     dry_run=True)
+        self.assertEqual(result.data['status'], 'dry-run')
+        self.assertEqual(self.raw(), before)
+        self.assertIn('+share: true', self.said(result))
+
+    def test_the_body_is_untouched_by_a_setting(self) -> None:
+        before = self.text()
+        story.run_story_set(self.root, STORY_SLUG, setting='author', value='Alex Bradford')
+        self.assertEqual(before.split('\n---\n', 1)[1], self.text().split('\n---\n', 1)[1])
+
+    def test_unknown_setting_is_refused(self) -> None:
+        result = story.run_story_set(self.root, STORY_SLUG, setting='people', value='x')
+        self.assertEqual(result.exit_code, EXIT_FAILURE)
+
+    def test_the_command_line_takes_one_setting_at_a_time(self) -> None:
+        import fha
+        argv = ['story', 'set', STORY_SLUG, '--share', 'true', '--title', 'X',
+                '--root', str(self.root)]
+        before = self.raw()
+        code, _, err = _run(fha.main, argv)
+        self.assertEqual(code, EXIT_FAILURE)
+        self.assertIn('one setting at a time', err)
+        self.assertEqual(self.raw(), before)
+        code, out, _ = _run(fha.main, ['story', 'set', STORY_SLUG, '--share', 'true',
+                                       '--root', str(self.root)])
+        self.assertEqual(code, EXIT_CLEAN)
+        self.assertIs(self.meta()['share'], True)
+        code, out, _ = _run(fha.main, ['story', 'note', STORY_SLUG, '--text', 'Via fha.',
+                                       '--root', str(self.root)])
+        self.assertEqual(code, EXIT_CLEAN)
+        self.assertTrue(self.text().endswith('Via fha.\n'))
+
+
 # ── the skills use the verbs ─────────────────────────────────────────────────
 
 SKILLS = ROOT / '.claude' / 'skills'
@@ -404,6 +761,19 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
         text = _skill('reconcile-site-edits')
         self.assertIn('fha site home --file', text)
         self.assertIn('fha site home --show', text)
+
+    def test_records_to_get_creates_its_story_and_shares_it_with_the_verbs(self) -> None:
+        text = _skill('records-to-get')
+        self.assertIn('fha story new --name records-we-are-looking-for', text)
+        self.assertIn('fha story set records-we-are-looking-for --share true', text)
+        self.assertNotIn('Add `share: true`, since he asked', text)
+
+    def test_no_skill_tells_the_agent_to_hand_edit_a_story_header(self) -> None:
+        import re
+        for path in SKILLS.glob('*/SKILL.md'):
+            text = path.read_text(encoding='utf-8')
+            self.assertNotRegex(text, r'(?i)(add|set|write) `?share: true`?[ ,]', path.name)
+            self.assertNotRegex(text, r'(?i)edit the `(share|summary|author)`', path.name)
 
     def test_no_skill_tells_the_agent_to_edit_home_md_by_hand(self) -> None:
         import re
