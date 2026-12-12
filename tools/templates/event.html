@@ -23,7 +23,7 @@
 
   {% if event.facts or event.series or event.map %}
   <div class="record-top{% if event.series or event.map %} record-top-rail{% endif %}">
-    {% if event.facts %}<div class="record-facts">{{ key_facts(event.facts, symbol, 'event') }}</div>{% endif %}
+    {% if event.facts %}<div class="record-facts">{{ key_facts(event.facts, 'event', symbol) }}</div>{% endif %}
     {% if event.series or event.map %}
     <div class="record-rail">
       {#- Where it was, drawn when the site was built: one pin, linked to the

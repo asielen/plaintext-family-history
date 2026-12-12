@@ -677,7 +677,7 @@ class Fixture15WithheldLeavesNoTraceTests(_BuiltSite):
         # surface: one row per shown event, and no row, kind or decade
         # filter left behind by a withheld one.
         page = self.page('stories.html')
-        section = re.search(r'<section id="events" class="section section-events stories-part">.*?</section>',
+        section = re.search(r'<section id="events" class="section section-events stories-part"[^>]*>.*?</section>',
                             page, re.S).group(0)
         listed = re.findall(r'href="events/(e-[0-9a-z]{10})\.html"', section)
         self.assertEqual(sorted(listed), sorted(self.builder.event_views))

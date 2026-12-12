@@ -106,10 +106,10 @@
     </figure>
     {%- endif %}
     {%- if place.elsewhere %}
-    {{ section_open('elsewhere', 'elsewhere', {'aria-labelledby': 'elsewhere-head'}) }}
+    {{ section_open('elsewhere', 'elsewhere', {'aria-labelledby': 'elsewhere-head'}, tag='aside') }}
       <h2 class="section-heading elsewhere-head" id="elsewhere-head">Elsewhere</h2>
       <ul>{% for e in place.elsewhere %}<li><a href="{{ e.href }}">{{ icon(e.icon) }}{{ e.label }}</a></li>{% endfor %}</ul>
-    </section>
+    </aside>
     {%- endif %}
     </div>
     {% endif %}

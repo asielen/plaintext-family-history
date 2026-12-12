@@ -262,7 +262,7 @@
   {% if source.household %}{% set hh = source.household %}
   {#- A census household, every answer on the form (SPEC 14, `## Household`).
       Columns come from the record, so each census year shows its own. -#}
-  {{ section_open('household') }}
+  {{ section_open('household', 'household') }}
     <h2 class="section-heading">Household</h2>
     <p class="note">One row per person and one column per question the census asked.{% if hh.census %} {{ hh.census }}.{% endif %} Each name opens that person's answers below.</p>
     {% if hh.unchecked %}<p class="note">These answers are an AI reading that has not been checked against the page yet, so the shared site leaves them out.</p>{% endif %}

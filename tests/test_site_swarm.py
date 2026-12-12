@@ -293,7 +293,7 @@ class SwarmPageTests(_SwarmBase):
         self._run(linked=False)
         page = self._read(f'persons/{T}.html')
         family = page.index('<section id="family"')
-        heading = page.index('<h3 class="section-heading">Who shares records with Thomas Hartley</h3>')
+        heading = page.index('>Who shares records with Thomas Hartley</h3>')
         self.assertLess(family, heading)
         self.assertLess(page.index('class="ptree-body"'), heading)
         self.assertLess(heading, page.index('</section>', family))
@@ -326,7 +326,7 @@ class SwarmPageTests(_SwarmBase):
         self._seed_source('s-1111111111', '1880 census', people=(T, 'p-cccccccccc'))
         self._run(linked=False)
         page = self._read(f'persons/{T}.html')
-        self.assertIn('<h2 class="section-heading">Who shares records with Thomas Hartley</h2>', page)
+        self.assertIn('>Who shares records with Thomas Hartley</h2>', page)
 
 
 @unittest.skipUnless(HAS_NODE, 'node is not installed')

@@ -144,7 +144,7 @@ class ChartScriptsWaitForTheWordsTests(unittest.TestCase):
             self.assertEqual(near, '.family-tree, .swarm, .person-map')
         # The sections it waits for are on the page, and the lists a reader
         # without script gets are still there.
-        self.assertIn('<section id="shared-records" class="section section-shared-records swarm" data-swarm>', html)
+        self.assertIn('<section id="shared-records" class="section section-shared-records swarm"', html)
         self.assertIn('<section id="life-map" class="section section-life-map person-map"', html)
         self.assertIn('<ol class="person-map-stops">', html)
 

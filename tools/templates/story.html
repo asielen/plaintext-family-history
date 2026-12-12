@@ -17,7 +17,7 @@
   <div class="story-layout">
     {{ section_open('story-text', 'prose story-body', {'data-popup-group': true, 'data-popup-title': 'Pictures in this story'}) }}{{ story.body }}</section>
     {% if story.people or story.places or story.events or story.sources %}
-    {{ section_open('in-this-story', 'story-panel') }}
+    {{ section_open('in-this-story', 'story-panel', tag='aside') }}
       <h2 class="section-heading">In this story</h2>
       {%- if story.people %}
       <h3 class="rail-head"><span>{{ icon('person') }}People</span></h3>
@@ -38,7 +38,7 @@
       <h3 class="rail-head"><span>{{ icon('source') }}Sources</span></h3>
       <ul class="story-rail"><li><a href="#story-sources">{{ story.source_count }} {{ 'record' if story.source_count == 1 else 'records' }}</a></li></ul>
       {%- endif %}
-    </section>
+    </aside>
     {% endif %}
   </div>
 

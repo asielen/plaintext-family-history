@@ -118,7 +118,7 @@ class StoryPageTests(_Stories):
         self.assertIn('[Living Person]', page)
         self.assertIn('[Restricted Person]', page)
         self.assertIn('Typed Name', page)    # a name typed as plain text is published as written
-        panel = re.search(r'<section id="in-this-story".*?</section>', page, re.S).group(0)
+        panel = re.search(r'<aside id="in-this-story".*?</aside>', page, re.S).group(0)
         self.assertIn('Thomas Hartley', panel)
         self.assertNotIn('Living', panel)    # no placeholder in the mentions list
 

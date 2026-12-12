@@ -286,7 +286,7 @@ class TranscriptionTests(_SourcePage):
                   text='Dear sister,\nThe wheat is in.\n<!-- private -->Aunt owes us money.<!-- /private -->\n')
         self.build()
         page = self.page('s-eeeeeeeeee')
-        self.assertIn('<h2 class="section-heading">What it reads</h2>', page)
+        self.assertIn('>What it reads</h2>', page)
         self.assertIn('Dear sister,\nThe wheat is in.', page)
         self.assertNotIn('owes us money', page)
 
@@ -442,7 +442,7 @@ class ReadAlongsideTests(_SourcePage):
         # on a wide screen the facts sit under both columns, full width.
         self.assertLess(frame.index('class="source-record"'), frame.index('id="says"'))
         self.assertLess(frame.index('id="says"'), frame.index('class="section section-transcription source-reads"'))
-        self.assertIn('<h2 class="section-heading">What it reads</h2>', frame)
+        self.assertIn('>What it reads</h2>', frame)
         self.assertIn('class="transcript"', frame)
         self.assertNotIn('class="source-top', page)
 
@@ -456,7 +456,7 @@ class ReadAlongsideTests(_SourcePage):
         page = self.page('s-eeeeeeeeee')
         self.assertIn('source-frame has-record has-reads reads-left facts-below"', page)
         self.assertNotIn('class="source-record"', page)
-        self.assertIn('<h2 class="section-heading">What it reads</h2>', page)
+        self.assertIn('>What it reads</h2>', page)
         # What the record says comes before its words in the page.
         self.assertLess(page.index('id="says"'), page.index('id="transcription"'))
         self.assertNotIn('data-viewer', page)
@@ -566,7 +566,7 @@ class ReadAlongsideTests(_SourcePage):
         self.assertIn('<h3 id="translation" data-text-head>Translation</h3>', top)
         self.assertEqual(page.count('id="translation"'), 1)
         # One fixed heading; the switch under it does the choosing.
-        self.assertIn('<h2 class="section-heading">What it reads</h2>', top)
+        self.assertIn('>What it reads</h2>', top)
         self.assertIn('role="group" aria-label="Which text to show"', top)
         self.assertIn('data-show-text="transcript" aria-pressed="true"', top)
 

@@ -243,7 +243,7 @@ class FamilyTreeTests(_TreeBase):
         self._seed_person('p-aaaaaaaaaa', 'Lone Person', surname='Lone')
         self._run(linked=False)
         page = self._page('p-aaaaaaaaaa')
-        self.assertNotIn('class="section section-family family-tree"', page)
+        self.assertNotIn('family-tree', page)
         self.assertNotIn('fha-charts.js', page)
 
     def _calvin_two_wives(self, louisa_first):

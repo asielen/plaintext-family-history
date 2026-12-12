@@ -375,9 +375,9 @@ class PlaceHeaderTests(_Shared):
 
     def test_the_map_has_an_elsewhere_box_and_key_facts_no_map_row(self):
         page = self.page(f'places/{FAIRVIEW}.html')
-        rail = re.search(r'<div class="place-rail">.*?</section>\s*</div>', page, re.S)
+        rail = re.search(r'<div class="place-rail">.*?</aside>\s*</div>', page, re.S)
         self.assertIsNotNone(rail)
-        box = re.search(r'<section id="elsewhere"[^>]*>(.*?)</section>', rail.group(0), re.S).group(1)
+        box = re.search(r'<aside id="elsewhere"[^>]*>(.*?)</aside>', rail.group(0), re.S).group(1)
         self.assertIn('openstreetmap.org/?mlat=39.8', box)
         self.assertIn('openstreetmap.org/directions', box)
         self.assertIn(f'href="../map.html#place={FAIRVIEW}"', box)

@@ -18,6 +18,7 @@ The rules these tests hold:
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 import unittest
@@ -42,6 +43,8 @@ class _Page(HTMLParser):
         self.ids: list[str] = []
         self.links: list[str] = []
         self.sections: list[dict] = []
+        self.classes: set[str] = set()
+        self._open: list[dict] = []        # the sections and asides now open
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -51,8 +54,21 @@ class _Page(HTMLParser):
             self.ids.append(a['id'])
         if tag == 'a' and a.get('href'):
             self.links.append(a['href'])
-        if tag == 'section':
-            self.sections.append(a)
+        self.classes.update(a.get('class', '').split())
+        if tag in ('section', 'aside'):
+            named = tag == 'section' or 'section' in a.get('class', '').split()
+            a = dict(a, _tag=tag, _heading=None, _named=named)
+            self._open.append(a)
+            if named:
+                self.sections.append(a)
+        elif re.fullmatch(r'h[1-6]', tag) and 'section-heading' in a.get('class', '').split():
+            owner = next((o for o in reversed(self._open) if o['_named']), None)
+            if owner is not None and owner['_heading'] is None:
+                owner['_heading'] = a.get('id')
+
+    def handle_endtag(self, tag):
+        if tag in ('section', 'aside') and self._open:
+            self._open.pop()
 
 
 def parse(path: Path) -> _Page:
@@ -130,6 +146,47 @@ class SectionNameTests(_Both):
                 self.assertIn(name, names, f'{rel}: "{name}" is not a {kind} section')
                 self.assertTrue(sid == name or sid.startswith(name + '-'), f'{rel}: {sid} vs {name}')
         self.assertGreater(counted, 200)
+
+    def test_a_section_with_a_heading_is_labelled_by_it(self):
+        """A screen reader's list of regions names each part by its heading."""
+        labelled = 0
+        for out, path in self.pages():
+            page = parse(path)
+            for sec in page.sections:
+                heading = sec['_heading']
+                if heading is None and 'aria-labelledby' not in sec:
+                    continue
+                labelled += 1
+                self.assertEqual(sec.get('aria-labelledby'), heading,
+                                 f'{path.name}: #{sec["id"]} is not labelled by its heading')
+                self.assertIn(heading, page.ids, f'{path.name}: #{sec["id"]}')
+        self.assertGreater(labelled, 300)
+
+    def test_a_story_panel_and_a_places_elsewhere_box_are_asides(self):
+        story = next((self.shared_out / 'stories').glob('*.html'))
+        self.assertRegex(story.read_text(encoding='utf-8'), r'<aside id="in-this-story" class="section ')
+        place = next(p for p in (self.shared_out / 'places').glob('*.html')
+                     if 'id="elsewhere"' in p.read_text(encoding='utf-8'))
+        self.assertRegex(place.read_text(encoding='utf-8'), r'<aside id="elsewhere" class="section ')
+
+    def test_the_two_partners_of_a_family_page_have_neutral_names(self):
+        for path in (self.shared_out / 'families').glob('*.html'):
+            ids = [s['id'] for s in parse(path).sections]
+            self.assertEqual([i for i in ids if i.startswith('partner')], ['partner-1', 'partner-2'], path.name)
+
+    def test_every_class_the_pages_had_before_the_names_is_still_there(self):
+        """Only additions: a rule written for the old markup keeps matching.
+        The tokens are from the example archive's pages before this change
+        (tests/fixtures/site_classes_before_section_names.json), by folder."""
+        before = json.loads((ROOT / 'tests' / 'fixtures'
+                             / 'site_classes_before_section_names.json').read_text(encoding='utf-8'))
+        now: dict[str, set[str]] = {}
+        for out, path in self.pages():
+            rel = path.relative_to(out).as_posix()
+            now.setdefault(rel.split('/')[0] if '/' in rel else rel, set()).update(parse(path).classes)
+        for group, tokens in before.items():
+            self.assertIn(group, now)
+            self.assertEqual(sorted(set(tokens) - now[group]), [], f'{group}: class names that went missing')
 
     def test_section_ids_are_unique_on_a_page(self):
         for out, path in self.pages():

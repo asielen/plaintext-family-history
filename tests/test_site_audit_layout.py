@@ -156,7 +156,7 @@ class PageMarkupTests(unittest.TestCase):
         # headings skips no level. (This reads the template.)
         tpl = (ROOT / 'tools' / 'templates' / 'photo.html').read_text(encoding='utf-8')
         self.assertNotIn('<h4', tpl)
-        before, appears = tpl.split('<h2 class="section-heading">Where this photo appears</h2>', 1)
+        before, appears = tpl.split('>Where this photo appears</h2>', 1)
         self.assertNotIn('<h3', before)
         self.assertIn('<h3 class="appears-h">', appears)
 

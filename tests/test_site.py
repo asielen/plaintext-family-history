@@ -1726,7 +1726,7 @@ class FamilyStripTests(_Base):
         self.assertNotIn('Living Child', standalone)
         # Nobody survives redaction, so the family block is absent (not
         # shown empty), as the pedigree chart's all-redacted case is.
-        self.assertNotIn('class="section section-family-in-brief family-sentences"', standalone)
+        self.assertNotIn('family-sentences', standalone)
 
         self._run(linked=True)
         linked = self._read('persons/p-aaaaaaaaaa.html')
@@ -5569,7 +5569,7 @@ class FileOpeningLinkTargetTests(_Base):
         # The viewer's Full size button and the owner's Files list (which
         # keeps every file in the linked preview) both open it in a new tab.
         full = re.search(r'<a [^>]*data-viewer-full[^>]*>', html).group(0)
-        files = html[html.index('<h2 class="section-heading">Files</h2>'):]
+        files = html[html.index('>Files</h2>'):]
         listed = re.search(r'<a href="[^"]*pic\.jpg"[^>]*>', files).group(0)
         for link in (full, listed):
             self.assertIn('pic.jpg', link)
@@ -5586,7 +5586,7 @@ class FileOpeningLinkTargetTests(_Base):
             ('s-1111111111', 'documents/letters/note_s-1111111111.txt', 'notes'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        files_block = html[html.index('<h2 class="section-heading">Files</h2>'):html.index('</ul>', html.index('<h2 class="section-heading">Files</h2>'))]
+        files_block = html[html.index('>Files</h2>'):html.index('</ul>', html.index('>Files</h2>'))]
         self.assertIn('note_s-1111111111.txt', files_block)
         self.assertIn('target="_blank"', files_block)
         self.assertIn('rel="noopener"', files_block)
@@ -5833,7 +5833,7 @@ class PlacePageTests(_Base):
                                'Buried in the cemetery', '1880', ('p-aaaaaaaaaa',))
         self._run(linked=True)
         html = self._read('places/l-1111111111.html')
-        self.assertIn('<h2 class="section-heading">Timeline</h2>', html)
+        self.assertIn('>Timeline</h2>', html)
         self.assertIn('Buried in the cemetery', html)
         self.assertIn('at <a href="l-2222222222.html">', html)
 
@@ -5900,7 +5900,7 @@ class PlacePageTests(_Base):
         self._seed_dated_claim('c-3333333333', 's-1111111111', 'l-1111111111', 'EventC undated', '')
         self._run(linked=True)
         html = self._read('places/l-1111111111.html')
-        body = html.split('<h2 class="section-heading">Timeline</h2>', 1)[1]
+        body = html.split('>Timeline</h2>', 1)[1]
         # The year stands in the date column, not in the line (plan W2).
         a, name, b, c = (body.index(x) for x in
                          ('EventA', 'Called Fairview, Kansas Territory', 'EventB', 'EventC undated'))
@@ -6186,7 +6186,7 @@ class DiscoveriesTests(_Base):
             '# Discoveries Log\n\n## 2026-06-01\nFirst win.\n\n## 2026-06-02\nSecond win.\n')
         self._run(linked=True)
         home = self._read('index.html')
-        self.assertIn('<h2 class="section-heading">Discoveries</h2>', home)
+        self.assertIn('>Discoveries</h2>', home)
         self.assertIn('Second win.', home)
         self.assertIn('<a href="discoveries.html">All discoveries</a>', home)  # the full page
 

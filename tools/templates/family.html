@@ -34,7 +34,7 @@
 
   <div class="fgs" role="group" aria-label="The couple and their parents">
   {%- for p in (f.husband, f.wife) %}
-    {{ section_open('husband' if loop.first else 'wife', 'fgs-side', {'aria-label': p.role}) }}
+    {{ section_open('partner', 'fgs-side', {'aria-label': p.role}, n=loop.index) }}
       {#- Above each of them, their own parents; the arrow opens the parents'
           own family sheet when there is one. -#}
       <div class="fgs-parents">

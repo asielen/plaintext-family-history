@@ -25,6 +25,7 @@ reach a page without being named here and in TOOLING.
 from __future__ import annotations
 
 import html
+import re
 from pathlib import Path
 
 try:  # Jinja2 3 renamed `contextfunction`; the old name still works on 2.x
@@ -71,8 +72,7 @@ SECTIONS: dict[str, dict[str, str]] = {
         'records': 'The records the page cites',
     },
     'family': {
-        'husband': 'One of the couple, with their parents',
-        'wife': 'The other of the couple, with their parents',
+        'partner': 'One of the couple, with their parents (numbered, 1 and 2)',
         'children': 'The children',
     },
     'source': {
@@ -196,13 +196,15 @@ def body_id(template: str, path: Path) -> str | None:
 
 
 def section_markup(page: str | None, name: str, legacy: str = '',
-                   attrs: dict | None = None, n=None) -> str:
+                   attrs: dict | None = None, n=None, tag: str = 'section') -> str:
     """The opening tag of the section `name` on a `page`-type page.
 
     `legacy` is any class the section had before it was named, kept so a
     `custom.css` rule written against it keeps matching. `attrs` are extra
     attributes (a value of True is a bare attribute, None leaves it out). `n`
-    numbers a section that repeats on a page: the id becomes "name-n"."""
+    numbers a section that repeats on a page: the id becomes "name-n". `tag` is
+    `aside` for the two parts that are asides (the story's panel, a place's
+    Elsewhere box); it is closed with `</aside>`."""
     if page not in SECTIONS or name not in SECTIONS[page]:
         raise UnregisteredSection(f'section "{name}" is not named for {page} pages '
                                   f'(tools/site_sections.py, TOOLING 12 "Section names")')
@@ -213,15 +215,43 @@ def section_markup(page: str | None, name: str, legacy: str = '',
         if value is None or value is False:
             continue
         extra += f' {key}' if value is True else f' {key}="{html.escape(str(value), quote=True)}"'
-    return f'<section id="{html.escape(sid, quote=True)}" class="{classes}"{extra}>'
+    return f'<{tag} id="{html.escape(sid, quote=True)}" class="{classes}"{extra}>'
 
 
 @pass_context
 def section_open(context, name: str, legacy: str = '', attrs: dict | None = None,
-                 n=None, page: str | None = None) -> Markup:
+                 n=None, page: str | None = None, tag: str = 'section') -> Markup:
     """`section_markup` for a template: the page type is the page being
     written unless a shared part passes `page`."""
-    return Markup(section_markup(page or context.get('page_type'), name, legacy, attrs, n))
+    return Markup(section_markup(page or context.get('page_type'), name, legacy, attrs, n, tag))
+
+
+# A named section's opening tag, then (past a wrapper line such as a
+# `sect-head` div) its first heading. A reader who jumps between a screen
+# reader's regions finds each one by that heading.
+_LABEL_RE = re.compile(
+    r'(?P<open><(?P<tag>section|aside) id="(?P<sid>[^"]+)" class="section [^"]*"(?P<attrs>[^>]*)>)'
+    r'(?P<gap>\s*(?:<div class="[^"]*(?:sect-head|photos-latest-head|grave-place-head)[^"]*">\s*)?)'
+    r'<(?P<h>h[1-6])(?P<hattrs> class="section-heading[^"]*"[^>]*)>')
+_ID_RE = re.compile(r'\sid="([^"]+)"')
+
+
+def label_sections(page: str) -> str:
+    """`page` with each named section labelled by its heading
+    (`aria-labelledby` on the section, an id on the heading), so a screen
+    reader lists it as a region with the heading's words. A heading that
+    already has an id keeps it, and a section already labelled is left as it is."""
+    def label(m):
+        if 'aria-labelledby=' in m.group('attrs'):
+            return m.group(0)
+        hattrs = m.group('hattrs')
+        found = _ID_RE.search(hattrs)
+        head = found.group(1) if found else f'{m.group("sid")}-head'
+        if not found:
+            hattrs += f' id="{head}"'
+        opening = m.group('open')[:-1] + f' aria-labelledby="{head}">'
+        return f'{opening}{m.group("gap")}<{m.group("h")}{hattrs}>'
+    return _LABEL_RE.sub(label, page)
 
 
 def install(env) -> None:

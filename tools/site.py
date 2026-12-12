@@ -13603,7 +13603,7 @@ class _SiteBuilder:
                                           | {_posix_rel(f, self.out_dir) for f in unit['files']})
                     rec['reads'] = sorted(set(rec['reads']) | unit['reads'])
                     rec['walks'] = sorted(set(rec['walks']) | unit['walks'])
-                rows_html = self._filled(tmpl.render(rows=rows).strip(), path.name)
+                rows_html = self._filled(site_sections.label_sections(tmpl.render(rows=rows)).strip(), path.name)
                 self._put_text(path, text.replace(marker, rows_html, 1))
         finally:
             # A page left unwritten by a failure above is still written.
@@ -32104,7 +32104,7 @@ class _SiteBuilder:
                 full['linked'] = self.slots.flag(full['linked'])
             self._note_output(path)
             path.parent.mkdir(parents=True, exist_ok=True)
-            rendered = tmpl.render(**full)
+            rendered = site_sections.label_sections(tmpl.render(**full))
             text = self._page_text(rendered, path)
             # `fha site --both`: the preview's copy of a record page.
             self._both_keep(path, lambda site: self._page_text(rendered, path, site))

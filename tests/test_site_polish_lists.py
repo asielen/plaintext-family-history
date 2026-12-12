@@ -188,7 +188,7 @@ class HomeFamilyLinesTests(home_tests._Home):
         self.seed(extra_names=7)
         self._run()
         page = self.home()
-        section = re.search(r'<section id="family-lines" class="section section-family-lines home-section">.*?</section>',
+        section = re.search(r'<section id="family-lines" class="section section-family-lines home-section"[^>]*>.*?</section>',
                             page, re.S).group(0)
         self.assertRegex(section, r'<a href="people\.html">All 8 family names</a>')
         self.assertLess(section.index('</ul>'), section.index('All 8 family names'))
