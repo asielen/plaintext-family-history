@@ -13603,7 +13603,8 @@ class _SiteBuilder:
                                           | {_posix_rel(f, self.out_dir) for f in unit['files']})
                     rec['reads'] = sorted(set(rec['reads']) | unit['reads'])
                     rec['walks'] = sorted(set(rec['walks']) | unit['walks'])
-                rows_html = self._filled(site_sections.label_sections(tmpl.render(rows=rows)).strip(), path.name)
+                rows_html = site_sections.label_sections(
+                    self._filled(tmpl.render(rows=rows).strip(), path.name))
                 self._put_text(path, text.replace(marker, rows_html, 1))
         finally:
             # A page left unwritten by a failure above is still written.
@@ -32008,7 +32009,9 @@ class _SiteBuilder:
         build's own by default): its slots filled in, then the printed dates
         legend left off when nothing on it needs one, which reads the filled
         words."""
-        return _drop_unneeded_dates_legend(self._filled(text, path.name, site))
+        # Labelled once filled: a section a slot holds is labelled too.
+        return site_sections.label_sections(
+            _drop_unneeded_dates_legend(self._filled(text, path.name, site)))
 
     def _write_page_now(self, path: Path, template: str, ctx: dict) -> None:
         try:
@@ -32104,7 +32107,7 @@ class _SiteBuilder:
                 full['linked'] = self.slots.flag(full['linked'])
             self._note_output(path)
             path.parent.mkdir(parents=True, exist_ok=True)
-            rendered = site_sections.label_sections(tmpl.render(**full))
+            rendered = tmpl.render(**full)
             text = self._page_text(rendered, path)
             # `fha site --both`: the preview's copy of a record page.
             self._both_keep(path, lambda site: self._page_text(rendered, path, site))
