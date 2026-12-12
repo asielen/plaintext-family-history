@@ -113,6 +113,7 @@ NOT_WATCHED = frozenset({
     '_row_focus_cache',
     # This module's own watcher, and what it hands over (`Donations`).
     '_both', '_both_donations', '_both_unit', '_both_setup', '_both_take',
+    '_both_records_same',
 })
 
 
@@ -136,6 +137,8 @@ TWIN_CHECKS = {
     '_kinship': '_kinship_context',
     '_rows_by_key': '_catalog_rows_by_key',
     '_family_steps_cache': '_family_steps',
+    '_place_parents': '_place_parent_ids',
+    '_surname_cache': '_surname_groups',
 }
 
 
@@ -449,12 +452,37 @@ class DualDict(dict):
     def __init__(self, shared, linked, watch: Watch, name: str) -> None:
         super().__init__(shared)
         self._l, self._w, self._why = dict(linked), watch, f'differs: {name}'
+        self._name = name
         self._differ: bool | None = None
+        # A value that is itself a mapping on both sites, by key: the value
+        # as it is when the two are equal, else a `DualDict` of the two, so
+        # only what a page reads inside it is compared (a person's entry in
+        # the Charts page's data, not the whole family).
+        self._inner: dict = {}
 
     def _key(self, k) -> None:
         if self._w.counting() and not _same(dict.get(self, k, _MISSING),
                                             self._l.get(k, _MISSING)):
             self._w.count(self._why)
+
+    def _value(self, k, default=_MISSING):
+        """The family site's value for `k` (a read of one key)."""
+        mine = dict.get(self, k, _MISSING)
+        if type(mine) is dict:
+            theirs = self._l.get(k, _MISSING)
+            if type(theirs) is dict or isinstance(theirs, DualDict):
+                inner = self._inner.get(k, _MISSING)
+                if inner is _MISSING:
+                    inner = (mine if _same(mine, theirs) else
+                             DualDict(mine, theirs, self._w, f'{self._name}[]'))
+                    self._inner[k] = inner
+                return inner
+        self._key(k)
+        if mine is _MISSING:
+            if default is _MISSING:
+                raise KeyError(k)
+            return default
+        return mine
 
     def _whole(self) -> None:
         if self._w.counting():
@@ -464,16 +492,18 @@ class DualDict(dict):
                 self._w.count(self._why)
 
     def __getitem__(self, k):
-        self._key(k)
-        return dict.__getitem__(self, k)
+        return self._value(k)
 
     def get(self, k, default=None):
-        self._key(k)
-        return dict.get(self, k, default)
+        return self._value(k, default)
 
     def __contains__(self, k) -> bool:
-        self._key(k)
-        return dict.__contains__(self, k)
+        # Only whether the key is there is read: a miss only when that
+        # differs (its value is compared when it is read).
+        a = dict.__contains__(self, k)
+        if self._w.counting() and a != (k in self._l):
+            self._w.count(self._why)
+        return a
 
     def __eq__(self, other):
         self._whole()
@@ -508,6 +538,7 @@ class DualDict(dict):
     def _changed(name):
         def change(self, *args, **kw):
             self._differ = None
+            self._inner.clear()
             return getattr(dict, name)(self, *args, **kw)
         change.__name__ = name
         return change
@@ -519,11 +550,13 @@ class DualDict(dict):
     def setdefault(self, k, default=None):
         self._key(k)
         self._differ = None
+        self._inner.clear()
         return dict.setdefault(self, k, default)
 
     def pop(self, k, *default):
         self._key(k)
         self._differ = None
+        self._inner.clear()
         return dict.pop(self, k, *default)
 
     def __repr__(self) -> str:
@@ -549,6 +582,46 @@ class CountedAttr:
 
     def __set__(self, obj, value) -> None:
         obj.__dict__[self.name] = value
+
+
+class _NoMemo(dict):
+    """A memo that keeps nothing: every answer is worked out again from the
+    watched values, so each read is compared again (`dual_kin`)."""
+
+    def __setitem__(self, k, v) -> None:
+        pass
+
+    def setdefault(self, k, default=None):
+        return default
+
+
+def dual_kin(mine, theirs, watch: Watch, name: str = '_family_kin'):
+    """`mine`, the family site's family graph (`_lib.KinshipGraph`), read
+    through watchers: every value in it answers as the family site's and
+    counts a miss when `theirs`, the preview's graph, holds another value
+    for the same person (`DualDict`, `DualSet`). Its remembered answers
+    (who a person's ancestors and children are) are not kept, so each is
+    worked out again through the watchers on every read."""
+    inverse_mine = _graph_children(mine)
+    inverse_theirs = _graph_children(theirs)
+    for part in ('people', 'genetic_parents', 'other_parents', 'spouses', 'adjacency'):
+        setattr(mine, part, DualDict(getattr(mine, part), getattr(theirs, part), watch,
+                                     f'{name}.{part}'))
+    mine.half_sibling_pairs = DualSet(mine.half_sibling_pairs, theirs.half_sibling_pairs,
+                                      watch, f'{name}.half_sibling_pairs')
+    mine._ancestor_memo = _NoMemo()
+    mine._children_memo = DualDict(inverse_mine, inverse_theirs, watch, f'{name}.children')
+    return mine
+
+
+def _graph_children(graph) -> dict:
+    """Who each person in `graph` is a genetic parent of
+    (`KinshipGraph.genetic_children`, for every person at once)."""
+    out: dict = {}
+    for child, parents in dict.items(graph.genetic_parents):
+        for p in parents:
+            out.setdefault(p, set()).add(child)
+    return out
 
 
 # -- values worked out as the build goes --------------------------------------
@@ -905,6 +978,16 @@ class GuardAttr:
 
     def __delete__(self, obj) -> None:
         obj.__dict__.pop(self.name, None)
+
+
+def vouch(memo, key) -> None:
+    """`memo[key]`, which the family site's words wrote on a page that read
+    something that differs, is the same on both sites after all: its caller
+    worked out the preview's value by the preview's own rules and found it
+    equal. A later page that reads it is not "different" for its sake.
+    Nothing else changes: the entry keeps the family site's value."""
+    if isinstance(memo, TaintDict) and not memo._w.other() and dict.__contains__(memo, key):
+        memo._tags[key] = None
 
 
 def _wrap(value, watch: Watch, name: str):
