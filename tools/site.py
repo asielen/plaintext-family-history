@@ -18255,6 +18255,12 @@ class _SiteBuilder:
             self._person_place_spans(pid, homes=True)
         return self._stay_claims.get(pid, set())
 
+    def _place_spans_of(self, key: tuple) -> list[dict]:
+        """`_person_place_spans` for one key of its memo, `(pid,
+        fold_addresses, homes)` (`site_both.MEMO_TWIN`)."""
+        pid, fold_addresses, homes = key
+        return self._person_place_spans(pid, fold_addresses, homes=homes)
+
     def _person_place_spans(self, pid: str, fold_addresses: bool = True, *,
                             homes: bool = False) -> list[dict]:
         """The marks and spans of `_lib.place_spans` (TOOLING §12, "Where
@@ -18299,7 +18305,8 @@ class _SiteBuilder:
         memo_key = (pid, fold_addresses, homes)
         if memo_key in self._place_spans_cache:
             return self._place_spans_cache[memo_key]
-        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
+        by_row = self._sql_filters_by_row()
+        living_filter = '' if self._for_preview() or by_row else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.date_edtf, c.date_min, c.place_id, c.place_text, "
             "c.source_id, s.source_type FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
@@ -18309,6 +18316,8 @@ class _SiteBuilder:
             "AND ((c.place_id IS NOT NULL AND c.place_id != '') "
             "     OR (c.place_text IS NOT NULL AND TRIM(c.place_text) != '')) "
             f"{living_filter} ORDER BY c.id", (pid,)).fetchall()
+        if by_row:
+            rows = [r for r in rows if not self._claim_withheld_here(r['id'])]
         parents = {normalize_id(str(m['within'])) for m in self.place_meta.values()
                    if m['within']}
         marks = []
@@ -24281,10 +24290,12 @@ class _SiteBuilder:
         one hop, and the depth cap guards a registry cycle. A shared build
         keeps accepted claims only, drops a claim about a living person, a
         restricted claim and one on a hard-restricted source."""
-        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
+        by_row = self._sql_filters_by_row()
+        living_filter = '' if self._for_preview() or by_row else _NO_REDACTED_PERSON_SQL
         # Same audience split as the person timeline (owner decision 2026-07-22):
         # public = accepted only; linked/workbench keeps reviewed-but-open, marked.
-        place_status_filter = self._status_sql("c.status = 'accepted'", _ACCEPTED_OR_PARKED_SQL)
+        place_status_filter = (f'AND {_ACCEPTED_OR_PARKED_SQL}' if by_row else
+                               self._status_sql("c.status = 'accepted'", _ACCEPTED_OR_PARKED_SQL))
         scope = [r[0] for r in self.conn.execute(
             'WITH RECURSIVE scope(id, depth) AS (SELECT ?, 0 UNION '
             'SELECT p.id, scope.depth + 1 FROM places p JOIN scope ON p.within = scope.id '
@@ -24299,6 +24310,12 @@ class _SiteBuilder:
             f"ORDER BY {claim_date_order_sql('c')}",
             scope,
         ).fetchall()
+        if by_row:
+            # The family site's two filters, asked of this place's rows only.
+            claim_rows = [c for c in claim_rows
+                          if not self._withholds(lambda c=c: c['status'] != 'accepted',
+                                                 'index filter: review status')
+                          and not self._claim_withheld_here(c['id'])]
         # Match the person-timeline policy (`_source_hard_restricted`): show
         # the event with its citation redacted when the source is merely
         # withheld (names a living person), and omit only a restricted claim
@@ -31763,6 +31780,23 @@ class _SiteBuilder:
             shows = f'({preview}) IS 1' if preview else '1'
             return f'AND (({shared}) OR fha_held(({shared}) IS NOT 1 AND {shows}))'
         return f'AND ({shared})'
+
+    def _sql_filters_by_row(self) -> bool:
+        """Does this read ask the family site's claim filters row by row
+        (`_claim_withheld_here`) rather than in its SQL? Only in `fha site
+        --both`, for the family site: SQLite may ask an SQL filter of rows
+        the query's other terms then reject (another place's claims), and
+        each such ask would count a miss the page never had."""
+        return self._both_watching() and not self._for_preview()
+
+    def _claim_withheld_here(self, cid) -> bool:
+        """`fha_claim_withheld` (`_NO_REDACTED_PERSON_SQL`) asked of one row
+        the query kept: does the family site hold claim `cid` back? Counts
+        exactly as the SQL function does, for this row only."""
+        if cid in self._cut_claim_ids:
+            self._held_back('claim date cut')
+        return self._withholds(lambda: self._claim_verdicts.get(cid) == CLAIM_WITHHELD,
+                               'index filter: claim withheld')
 
     def _held_back(self, why: str = 'withheld') -> None:
         """The family site just held something back that the preview shows:

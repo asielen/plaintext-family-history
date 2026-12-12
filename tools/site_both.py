@@ -31,7 +31,13 @@ between the two sites, and one miss makes the page "different"):
   site's answer and counts a miss whenever the preview's answer for that
   read would be different.
 - The SQL filters the index reads with (`fha_person_redacted`,
-  `fha_claim_withheld`): a row they hold back counts a miss.
+  `fha_claim_withheld`): a row they hold back counts a miss. A few busy
+  reads ask the same filters row by row instead, of the rows they kept
+  (`_claim_withheld_here`), since SQLite may ask an SQL filter of rows the
+  query then rejects for another reason.
+- The family graph (`dual_kin`): read person by person against the
+  preview's, so a person page counts a miss only when it reaches someone
+  whose family differs (a living cousin), not because one exists.
 - Values the build works out as it goes and keeps (memos and lists made on
   first use) are watched too (`TaintDict`, `TaintSet`, `GuardAttr`): a
   value worked out while a miss was counted is marked, and every later page
@@ -139,6 +145,7 @@ TWIN_CHECKS = {
     '_family_steps_cache': '_family_steps',
     '_place_parents': '_place_parent_ids',
     '_surname_cache': '_surname_groups',
+    '_related_index': '_related_photo_keys',
 }
 
 
@@ -163,6 +170,7 @@ MEMO_TWIN = {
     '_obtained_cache': '_source_obtained',
     '_picked_vitals_cache': '_person_picked_vitals',
     '_key_facts_cache': '_person_picked_vitals',
+    '_place_spans_cache': '_place_spans_of',
 }
 
 
