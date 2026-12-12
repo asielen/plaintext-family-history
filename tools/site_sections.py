@@ -170,6 +170,11 @@ SECTIONS: dict[str, dict[str, str]] = {
     },
 }
 
+# When the classes a section had before it was named stop being written.
+# `fha lint` (W208) tells an owner whose style rule still uses one. Set it to
+# '' once the old classes are kept for good.
+LEGACY_DROPPED_IN = 'the next release'
+
 # The template each kind of page is written from -> its page type. A
 # template not named here takes its own file name ("people.html" -> people).
 _TYPE_OF_TEMPLATE = {

@@ -10,6 +10,7 @@ site.py - fha site: the static-HTML family explorer (TOOLING §12).
   fha site home --text TEXT | --file PATH | --show [--dry-run]   (site_home.py)
   fha site hide ID [NAME ...] | unhide ID NAME ... [--dry-run] [--root PATH]   (site_hide.py)
   fha site trace PAGE [PART | #anchor | "words"] [--json] [--linked | --out PATH]   (site_trace.py)
+  fha site snapshot PAGE [--widths 390,1280] [--out DIR] [--site shared|preview] [--dark] [--json]   (site_snapshot.py)
 
 ARCHITECTURE OVERVIEW
 ----------------------
@@ -633,6 +634,7 @@ import site_look  # noqa: E402 - `fha site look`
 import site_hide  # noqa: E402 - `site: hide:` on a record, `fha site hide`
 import site_home  # noqa: E402 - `fha site home`
 import site_trace  # noqa: E402 - `fha site trace`
+import site_snapshot  # noqa: E402 - `fha site snapshot`
 import site_slots  # noqa: E402 - one page render, filled in for either site
 import site_both  # noqa: E402 - `fha site --both`: both sites in one run
 import site_shared  # noqa: E402 - shared pages written only when they change
@@ -34867,6 +34869,8 @@ def _cmd_site(args: argparse.Namespace) -> int:
     (`site_background`)."""
     if getattr(args, 'step', None) == 'trace':
         return _cmd_site_trace(args)
+    if getattr(args, 'step', None) == 'snapshot':
+        return _cmd_site_snapshot(args)
     if getattr(args, 'trace_json', False):
         print('`--json` only means something with `trace`, as in '
               '`fha site trace persons/p-0f3a9c.html life-story --json`.', file=sys.stderr)
@@ -34881,6 +34885,10 @@ def _cmd_site(args: argparse.Namespace) -> int:
             or getattr(args, 'home_show', False)):
         print('`--text`, `--file` and `--show` only mean something with `home`, as in '
               '`fha site home --show`.', file=sys.stderr)
+        return EXIT_FAILURE
+    if getattr(args, 'widths', None) or getattr(args, 'snap_site', None):
+        print('`--widths` and `--site` only mean something with `snapshot`, as in '
+              '`fha site snapshot p-0f3a9c --widths 390,1280`.', file=sys.stderr)
         return EXIT_FAILURE
     if getattr(args, 'dark', None) is not None or getattr(args, 'reset', False):
         print('`--dark` and `--reset` only mean something with `look`, as in '
@@ -34935,6 +34943,28 @@ def _cmd_site(args: argparse.Namespace) -> int:
     if getattr(args, 'step', None) == 'pictures':
         return _cmd_site_pictures(args)
     return _cmd_site_build(args)
+
+
+def _cmd_site_snapshot(args: argparse.Namespace) -> int:
+    """`fha site snapshot`: pictures of one built page. It only reads the
+    built site, so it takes none of the build's flags."""
+    asked = [flag for flag, on in (
+        ('--both', getattr(args, 'both', False)), ('--full', getattr(args, 'full', False)),
+        ('--changed', getattr(args, 'changed', False)), ('--fresh', getattr(args, 'fresh', False)),
+        ('--swap', getattr(args, 'swap', False)), ('--dry-run', getattr(args, 'dry_run', False)),
+        ('--background', getattr(args, 'background', False)), ('--stop', getattr(args, 'stop', False)),
+        ('--status', getattr(args, 'status', False)), ('--watch', getattr(args, 'watch', False)),
+        ('--list', getattr(args, 'list_settings', False)), ('--reset', getattr(args, 'reset', False)),
+        ('--linked', getattr(args, 'linked', False)),
+        ('--text', getattr(args, 'home_text', None) is not None),
+        ('--file', bool(getattr(args, 'home_file', None))),
+        ('--show', getattr(args, 'home_show', False))) if on]
+    if asked:
+        print(f'`fha site snapshot` only photographs a built page, so {", ".join(asked)} means '
+              'nothing with it. It takes the page, then --widths, --site, --dark, --out and --json. '
+              'For your private preview use `--site preview`.', file=sys.stderr)
+        return EXIT_FAILURE
+    return site_snapshot.cmd_snapshot(args)
 
 
 def _cmd_site_trace(args: argparse.Namespace) -> int:
@@ -35366,7 +35396,8 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
 
 def _add_site_args(p: argparse.ArgumentParser) -> None:
     p.add_argument('step', nargs='?',
-                   choices=['pictures', 'set', 'unset', 'look', 'home', 'hide', 'unhide', 'trace'],
+                   choices=['pictures', 'set', 'unset', 'look', 'home', 'hide', 'unhide', 'trace',
+                            'snapshot'],
                    default=None,
                    help='`pictures`: only save the web copy of every picture, write no pages. '
                         '`set` and `unset`: change a site setting in fha.yaml (build nothing). '
@@ -35377,7 +35408,9 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
                         '`hide` and `unhide`: leave a part off one person, source or place '
                         'page, or put it back (the `site: hide:` key in its record; build nothing). '
                         '`trace`: say which record, field and file a part of a built page, '
-                        'or some words on it, come from (reads only).')
+                        'or some words on it, come from (reads only). '
+                        '`snapshot`: take pictures of one built page at phone and desktop '
+                        'width (reads the built site only; builds nothing).')
     p.add_argument('--text', metavar='TEXT', dest='home_text', default=None,
                    help='With `home`: the new home page words, written whole.')
     p.add_argument('--file', metavar='PATH', dest='home_file', default=None,
@@ -35394,13 +35427,21 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
     p.add_argument('--list', action='store_true', dest='list_settings',
                    help='With `set`: show every setting, its value now and what it does. '
                         'With `look`: show every dial.')
-    p.add_argument('--dark', metavar='VALUE', dest='dark', default=None,
-                   help='With `look` and a colour dial: the colour to use on dark screens.')
+    p.add_argument('--dark', metavar='VALUE', dest='dark', default=None, nargs='?', const='',
+                   help='With `look` and a colour dial: the colour to use on dark screens. '
+                        'With `snapshot`: show the page as a dark-mode screen shows it.')
+    p.add_argument('--widths', metavar='W,W', dest='widths', default=None,
+                   help='With `snapshot`: the screen widths to photograph, in pixels '
+                        '(default 390,1280: a phone and a computer).')
+    p.add_argument('--site', choices=['shared', 'preview'], dest='snap_site', default=None,
+                   help='With `snapshot`: photograph the shared site (default) or your private '
+                        'preview (built with `fha site --linked`).')
     p.add_argument('--reset', action='store_true', dest='reset',
                    help='With `look`: put one dial (or every dial, with no name) back to the '
                         "design's own.")
     p.add_argument('--out', metavar='PATH', dest='out',
-                   help='Output directory (default: generated/site/, or generated/site-linked/ with --linked).')
+                   help='Output directory (default: generated/site/, or generated/site-linked/ with --linked). '
+                        'With `snapshot`: the folder for the pictures (default: .cache/site-snapshots/).')
     mode = p.add_mutually_exclusive_group()
     mode.add_argument('--standalone', dest='linked', action='store_false',
                       help='Self-contained, redacted snapshot safe to share (default).')
@@ -35468,6 +35509,8 @@ Build a browsable family website you can open in any browser.
   fha site unhide ID NAME...  Put a part back on that page
   fha site trace PAGE [PART | "words"]  Say which record, field and file a part of a built
                           page comes from, and what to edit (reads only; --json for skills)
+  fha site snapshot PAGE  Take pictures of one built page at phone and desktop width
+                          (reads only; --widths, --dark, --site preview, --out DIR)
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
   fha site --fresh        Start over, rather than carry on from where a stopped build left off

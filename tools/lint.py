@@ -453,6 +453,7 @@ configure_utf8_stdout()
 #                                  the tools last wrote it (the refresh rewrites it)
 #    _check_site_settings        - W206: a `site:` setting in fha.yaml the build does not read
 #    _check_site_hide            - W207: a record's `site: hide:` the build cannot use
+#    _check_own_style_rules      - W208: a rule in the owner's own CSS that matches nothing
 #    _check_place_kinds          - W202: a place kind: not on the list (built-in
 #                                  words plus fha.yaml place_kinds:)
 #    _check_site_photo_marks     - W194-W197: a photo marked for the family site with
@@ -5239,6 +5240,7 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     _check_place_kinds(registry, findings)
     _check_site_settings(registry, findings)
     _check_site_hide(registry, findings)
+    _check_own_style_rules(registry, findings)
 
     # W183, W184: documents loose or left behind where `fha reorganize`
     # would move them (SPEC §12.1)
@@ -6568,6 +6570,21 @@ def _check_site_hide(registry: Registry, findings: list[Finding]) -> None:
                 f'{noun} {rid}: `site: hide:` names "{name}", which is not a part of a {page} '
                 f'page, so the site shows the page as usual.{site_hide.unknown_hint(name, page)} '
                 f'The parts are: {site_hide.valid_words(page)}.'))
+
+
+# ── W208: a rule in the owner's own style files that matches nothing ────────
+
+def _check_own_style_rules(registry: Registry, findings: list[Finding]) -> None:
+    """W208: a rule in `.fha/design/custom.css` (below the dials) or a file in
+    `.fha/design/css/` whose class or id names nothing the site writes, as
+    when an update renames a part of a page and the owner's rule is left
+    talking about the old name; or one that still uses a part's old class,
+    kept for one release. The page just ignores the rule, so the owner is
+    told which one and what the part is called now. Report only
+    (`site_css_check`, TOOLING 12 "Section names")."""
+    import site_css_check
+    for found in site_css_check.check_archive(registry.archive_root):
+        findings.append(Finding('W', 'W208', found.path, found.plain()))
 
 
 # ── W202: a place kind that is not on the list (SPEC §15) ───────────────────

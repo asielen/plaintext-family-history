@@ -30,7 +30,7 @@ Commands are written bare; on macOS or Linux type `./fha`, and in Windows PowerS
 
 3. **Apply it:** the same command without `--dry-run`.
 
-4. **Review what it reports.** If anything went into `.plaintext-backup/{date}/`, look at it: that's your edited copy. Keep anything you meant to keep by making the same change in the workshop copy (see above), then delete the backup folder. A file the project has *retired* goes to the same place and is reported the same way: moved aside, never deleted.
+4. **Review what it reports.** If anything went into `.plaintext-backup/{date}/`, look at it: that's your edited copy. Keep anything you meant to keep by making the same change in the workshop copy (see above), then delete the backup folder. A file the project has *retired* goes to the same place and is reported the same way: moved aside, never deleted. If you wrote your own style rules (`.fha/design/custom.css` or a file in `.fha/design/css/`), the update also ends by listing any that match nothing on the site now, with the new name where there is one.
 
    If your archive was installed before the manual moved into `docs/`, you'll see one more set of retired files once: the old root `README.md` (a page about the public project, not your archive) and the old root copies of `SPEC.md`, `TOOLING.md`, `GETTING_STARTED.md` and `CHEATSHEET.md`. The update puts the new copies in `docs/` and sets the old ones aside. The archive's top folder then holds only `START_HERE.md`, `fha.yaml`, `AGENTS.md`, `CLAUDE.md` and the launchers.
 

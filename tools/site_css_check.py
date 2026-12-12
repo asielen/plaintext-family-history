@@ -1,0 +1,353 @@
+"""site_css_check.py - warn when the owner's own style rules match nothing.
+
+What the owner gains: after an update renames a part of the site, a rule he
+wrote in `.fha/design/custom.css` (or a file in `.fha/design/css/`) that
+used the old name would quietly stop doing anything, and nothing would tell
+him why the page went back to looking as it did. This check reads those files
+after `fha update-tools` and in `fha lint` (W208) and says, in a line each,
+which rule matches nothing and what the part is called now.
+
+What counts as a name the site publishes (TOOLING §12, "Section names"):
+
+  - the section names (`site_sections.SECTIONS`): `section-life-map` and the
+    id `life-map` (and `life-map-2` for a part that repeats);
+  - the page classes: `page`, `page-person` and the rest, and a record's own
+    id on its body (`#p-0f3a9c`);
+  - the old class a section had before it was named, kept for one release
+    (`LEGACY_DROPPED_IN` says when it stops). It matches today and is
+    reported as going;
+  - any other class or id the templates, the style sheets or the build's own
+    code write. A rule against an inner class such as `.person-portrait`
+    is the owner's to make, so it is not flagged while the tools still
+    write it.
+
+Reads only. CSS is read conservatively: comments, strings and the dials
+block (`site_look`) are skipped; element-only selectors, pseudo-classes,
+attribute selectors and anything inside `:not(...)` / `:is(...)` are ignored;
+rules inside `@media`, `@supports`, `@layer` and `@container` are read, and
+`@keyframes`, `@font-face` and other at-rules with no selectors are skipped.
+A name found nowhere is only reported, never changed.
+"""
+from __future__ import annotations
+
+import difflib
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import site_sections
+
+# The folders the owner's rules live in, inside `.fha/design/`.
+CUSTOM_FILE = 'custom.css'
+EXTRA_FOLDER = 'css'
+
+# At-rules whose body holds ordinary rules, read like the top level. Any other
+# at-rule's body (`@keyframes`, `@font-face`, `@page`, `@property`) is skipped.
+_NESTING_AT_RULES = frozenset({'media', 'supports', 'layer', 'container', 'scope', 'document'})
+
+_NAME = r'-?[_a-zA-Z -￿][\w -￿-]*'
+_CLASS_RE = re.compile(r'\.(' + _NAME + ')')
+_ID_RE = re.compile(r'#(' + _NAME + ')')
+_TOKEN_RE = re.compile(r'[A-Za-z_][\w-]*')
+# A record's own ID on a page body (SPEC §10): one letter, a dash, ten characters.
+_RECORD_ID_RE = re.compile(r'^[a-z]-[0-9a-hjkmnp-tv-z]{4,}$')
+# The dials block `fha site look` writes at the top of custom.css.
+_LOOK_START = re.compile(r'/\* fha:look\b[^\n]*?\*/')
+_LOOK_END = re.compile(r'/\* /fha:look \*/')
+
+
+@dataclass(frozen=True)
+class Finding:
+    path: Path
+    line: int
+    message: str
+
+    def plain(self) -> str:
+        return f'{self.path.name} line {self.line}: {self.message}'
+
+
+# - what the tools publish -
+
+def _tools_dir(tools: Path | None) -> Path:
+    return Path(tools) if tools else Path(__file__).resolve().parent
+
+
+def _legacy_map(tools: Path) -> dict[str, list[str]]:
+    """{old class: [section names that kept it]} from the templates' `section_open`
+    calls, the one place a legacy class is written."""
+    found: dict[str, list[str]] = {}
+    for tpl in sorted((tools / 'templates').glob('*.html')):
+        try:
+            text = tpl.read_text(encoding='utf-8')
+        except OSError:
+            continue
+        for m in re.finditer(r"section_open\(\s*'([\w-]+)'\s*,\s*'([^']+)'", text):
+            for old in m.group(2).split():
+                names = found.setdefault(old, [])
+                if m.group(1) not in names:
+                    names.append(m.group(1))
+    return found
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return ''
+
+
+def published_words(tools: Path, design: Path) -> tuple[set[str], tuple[str, ...]]:
+    """(every word the tools write in a page or style it, the prefixes of
+    names they build from a part and a variable ("pcard-{{ kind }}")).
+    Deliberately generous: a rule is only flagged when its name is found nowhere."""
+    words: set[str] = set()
+    prefixes: set[str] = set()
+    files: list[Path] = []
+    templates = tools / 'templates'
+    if templates.is_dir():
+        files += [p for p in templates.rglob('*')
+                  if p.is_file() and p.suffix in ('.html', '.js', '.css', '.svg')]
+    files += sorted(tools.glob('site*.py'))
+    for name in ('styles.css', 'view.css'):
+        files.append(design / name)
+    for path in files:
+        for tok in _TOKEN_RE.findall(_read(path)):
+            words.add(tok)
+            if tok.endswith('-') and len(tok) >= 4 and tok not in ('section-', 'page-'):
+                prefixes.add(tok)
+    return words, tuple(sorted(prefixes))
+
+
+class Published:
+    """The names the site publishes, and how to say what a missing one became."""
+
+    def __init__(self, tools: Path | None = None, design: Path | None = None) -> None:
+        self.tools = _tools_dir(tools)
+        self.design = Path(design) if design else self.tools.parent / 'design'
+        self.sections: dict[str, set[str]] = {}
+        for page, names in site_sections.SECTIONS.items():
+            for name in names:
+                self.sections.setdefault(name, set()).add(page)
+        self.pages = {f'page-{p}' for p in site_sections.SECTIONS}
+        self.pages |= {'page', 'page-not-found', 'page-gallery', 'page-surname-moved'}
+        self.legacy = _legacy_map(self.tools)
+        self.words, self.prefixes = published_words(self.tools, self.design)
+
+    def known_class(self, cls: str) -> bool:
+        if cls in self.words or cls in self.pages:
+            return True
+        if cls.startswith('section-') and cls[8:] in self.sections:
+            return True
+        return any(cls.startswith(p) for p in self.prefixes)
+
+    def known_id(self, ident: str) -> bool:
+        if ident in self.words or _RECORD_ID_RE.match(ident):
+            return True
+        base = re.sub(r'-\w+$', '', ident)    # a part that repeats: life-map-2, grave-place-l-...
+        return ident in self.sections or base in self.sections
+
+    def _suggest(self, wanted: str, pool: list[str]) -> str | None:
+        squashed = wanted.replace('-', '').lower()
+        for cand in pool:
+            if cand.replace('-', '').lower() == squashed:
+                return cand
+        close = difflib.get_close_matches(wanted, pool, n=1, cutoff=0.8)
+        return close[0] if close else None
+
+    def message_for_class(self, cls: str) -> str | None:
+        """What to tell the owner about `.cls`, or None when it matches."""
+        legacy_of = self.legacy.get(cls)
+        if legacy_of and not (cls in {f'section-{n}' for n in legacy_of}):
+            if site_sections.LEGACY_DROPPED_IN and cls not in self.sections:
+                use = ' or '.join(f'`.section-{n}`' for n in legacy_of)
+                return (f'`.{cls}` is the old name of a part of the page. It still matches, but will '
+                        f'stop matching after {site_sections.LEGACY_DROPPED_IN}. '
+                        f'Use {use} instead.')
+        if self.known_class(cls):
+            return None
+        pool = [f'section-{n}' for n in self.sections] + sorted(self.pages)
+        near = self._suggest(cls, pool)
+        if near:
+            what = 'The section is now called' if near.startswith('section-') else 'The page class is'
+            return f'`.{cls}` matches nothing on the site any more. {what} `{near}`.'
+        return (f'`.{cls}` matches nothing on the site any more. Check the spelling, or look up '
+                'the names to use in docs/CUSTOMIZING_SITE.md ("Pointing a rule at one part of a page").')
+
+    def message_for_id(self, ident: str) -> str | None:
+        if self.known_id(ident):
+            return None
+        near = self._suggest(ident, sorted(self.sections))
+        if near:
+            return (f'`#{ident}` matches nothing on the site any more. The section is now '
+                    f'called `#{near}`.')
+        return (f'`#{ident}` matches nothing on the site any more. Check the spelling, or look up '
+                'the names to use in docs/CUSTOMIZING_SITE.md ("Pointing a rule at one part of a page").')
+
+
+# - reading the CSS -
+
+def _blank_comments(text: str) -> str:
+    """`text` with every comment and string turned to spaces (newlines kept), so
+    line numbers hold and a brace or dot inside one is never read as CSS."""
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith('/*', i):
+            end = text.find('*/', i + 2)
+            end = n if end < 0 else end + 2
+            out.append(''.join(ch if ch == '\n' else ' ' for ch in text[i:end]))
+            i = end
+        elif c in '"\'':
+            j = i + 1
+            while j < n and text[j] != c and text[j] != '\n':
+                j += 2 if text[j] == '\\' else 1
+            j = min(j, n)
+            closed = j < n and text[j] == c
+            out.append(c + ' ' * (j - i - 1) + (c if closed else ''))
+            i = j + (1 if closed else 0)
+        else:
+            out.append(c)
+            i += 1
+    return ''.join(out)
+
+
+def _skip_dials(text: str) -> str:
+    """`text` with the dials block turned to blank lines. A damaged pair of
+    markers leaves the file as it is."""
+    starts, ends = list(_LOOK_START.finditer(text)), list(_LOOK_END.finditer(text))
+    if len(starts) == 1 and len(ends) == 1 and ends[0].start() > starts[0].start():
+        a, b = starts[0].start(), ends[0].end()
+        return text[:a] + ''.join(ch if ch == '\n' else ' ' for ch in text[a:b]) + text[b:]
+    return text
+
+
+def selector_preludes(text: str) -> list[tuple[int, str]]:
+    """[(line, selector text)] for each style rule, with the line its selector
+    starts on. Walks the braces, so a nested at-rule's rules are read and a
+    `@keyframes` body is not."""
+    clean = _blank_comments(_skip_dials(text))
+    found: list[tuple[int, str]] = []
+    # stack entries: True when the block holds rules to read, False when to skip
+    stack: list[bool] = []
+    start, line, start_line = 0, 1, 1
+    for i, c in enumerate(clean):
+        if c == '\n':
+            line += 1
+        elif c == '{':
+            prelude = clean[start:i]
+            lead = len(prelude) - len(prelude.lstrip())
+            at_line = start_line + prelude[:lead].count('\n')
+            prelude = prelude.strip()
+            reading = not stack or stack[-1]
+            if prelude.startswith('@'):
+                kind = re.match(r'@([\w-]+)', prelude)
+                stack.append(bool(reading and kind and kind.group(1).lower() in _NESTING_AT_RULES))
+            else:
+                if reading and prelude:
+                    found.append((at_line, prelude))
+                stack.append(False)     # the declarations (and any nested rules) are not selectors
+            start, start_line = i + 1, line
+        elif c == '}':
+            if stack:
+                stack.pop()
+            start, start_line = i + 1, line
+        elif c == ';' and (not stack or stack[-1]):
+            start, start_line = i + 1, line     # an `@import ...;` or `@charset ...;`
+    return found
+
+
+def names_in(selector: str) -> list[tuple[str, str]]:
+    """[('class'|'id', name)] the selector's own class and id parts, leaving out
+    anything in brackets or parentheses (attribute tests, `:not(...)`)."""
+    flat: list[str] = []
+    depth = 0
+    for c in selector:
+        if c in '([':
+            depth += 1
+        elif c in ')]':
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            flat.append(c)
+    top = ''.join(flat)
+    top = re.sub(r'::?[\w-]+', ' ', top)          # pseudo-classes and pseudo-elements
+    found = [('class', m.group(1)) for m in _CLASS_RE.finditer(top)]
+    found += [('id', m.group(1)) for m in _ID_RE.finditer(top)]
+    return found
+
+
+def check_text(text: str, published: Published, path: Path) -> list[Finding]:
+    """The findings for one style sheet's text, in line order, each name once per rule."""
+    out: list[Finding] = []
+    for line, prelude in selector_preludes(text):
+        said: set[tuple[str, str]] = set()
+        for kind, name in names_in(prelude):
+            if (kind, name) in said:
+                continue
+            said.add((kind, name))
+            msg = published.message_for_class(name) if kind == 'class' else published.message_for_id(name)
+            if msg:
+                out.append(Finding(path, line, msg))
+    return out
+
+
+def own_style_files(design: Path) -> list[Path]:
+    """`custom.css`, then the files of the extra folder in the order they are linked."""
+    files = []
+    custom = design / CUSTOM_FILE
+    if custom.is_file():
+        files.append(custom)
+    folder = design / EXTRA_FOLDER
+    if folder.is_dir():
+        try:
+            names = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == '.css']
+        except OSError:
+            names = []
+        files += sorted(names, key=lambda p: (p.name.lower(), p.name))
+    return files
+
+
+def check_design(design: Path, tools: Path | None = None) -> list[Finding]:
+    """Every finding for the owner's style files in `design` (an archive's
+    `.fha/design`). `tools` is the tools folder whose names count (default:
+    this one). Nothing is written."""
+    design = Path(design)
+    files = own_style_files(design)
+    if not files:
+        return []
+    published = Published(tools, design)
+    out: list[Finding] = []
+    for path in files:
+        out += check_text(_read(path), published, path)
+    return out
+
+
+def check_archive(archive_root: Path, tools: Path | None = None) -> list[Finding]:
+    return check_design(Path(archive_root) / '.fha' / 'design', tools)
+
+
+def summary(findings: list[Finding]) -> str:
+    n = len(findings)
+    if n == 1:
+        return ('1 rule in your own style files matches nothing on the site as the tools now '
+                'write it. The page simply ignores it.')
+    return (f'{n} rules in your own style files match nothing on the site as the tools now '
+            'write it. The page simply ignores them.')
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`python site_css_check.py --root ARCHIVE`: print the findings (used by
+    `fha update-tools`, which runs the freshly installed copy)."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    root = Path(args[args.index('--root') + 1]) if '--root' in args else Path.cwd()
+    findings = check_archive(root)
+    if findings:
+        print(summary(findings))
+        for f in findings:
+            print(f'  {f.plain()}')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
