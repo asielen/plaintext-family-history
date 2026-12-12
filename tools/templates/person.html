@@ -92,8 +92,8 @@
       screen, one over the other on a phone. -#}
   {% if person.summary or person.family_sentences or person.roles %}<div class="person-facts">{% endif %}
   {% if person.summary %}
-  <div class="person-facts-main">
-  <h2 class="facts-head" id="key-facts">Key facts</h2>
+  {{ section_open('key-facts', 'person-facts-main') }}
+  <h2 class="section-heading facts-head">Key facts</h2>
   <dl class="summary">
     {% for row in person.summary %}
     <dt{% if row.fact %} id="fact-{{ row.fact }}"{% endif %}>{{ label_mark(row.label, symbol) }}{{ row.label }}</dt>
@@ -116,25 +116,25 @@
   {#- Elsewhere and Buried at sit right under Key facts, in their column,
       so a tall Family and Roles column beside them leaves no gap above. #}
   {{ elsewhere_and_burial() }}
-  </div>
+  </section>
   {% endif %}
   {% if person.family_sentences or person.roles %}<div class="person-facts-side">{% endif %}
   {% if person.family_sentences %}
-  <div class="family-sentences">
-  <h2 class="facts-head">Family in brief</h2>
+  {{ section_open('family-in-brief', 'family-sentences') }}
+  <h2 class="section-heading facts-head">Family in brief</h2>
   {% for s in person.family_sentences %}<p>{{ s }}</p>
-  {% endfor %}</div>
+  {% endfor %}</section>
   {% endif %}
   {% if person.roles %}
   {#- The roles panel (#606), turned on with `page_sections: roles`: what
       the person did, one row per kind with its years and one line. -#}
-  <div class="roles-panel">
-  <h2 class="facts-head">Roles</h2>
+  {{ section_open('roles', 'roles-panel') }}
+  <h2 class="section-heading facts-head">Roles</h2>
   <ul class="roles-list">
     {% for r in person.roles %}<li><span class="role-kind">{{ mark_or_icon(r.icon, symbol) }}{{ r.kind }}</span>{% if r.years %}, <span class="role-years">{{ r.years }}</span>{% endif %}.{% if r.detail %} <span class="role-detail">{{ r.detail }}</span>{% endif %}{% if r.source_html %}&nbsp;{{ r.source_html }}{% endif %}</li>
     {% endfor %}
   </ul>
-  </div>
+  </section>
   {% endif %}
   {% if person.family_sentences or person.roles %}</div>{% endif %}
   {% if person.summary or person.family_sentences or person.roles %}</div>{% endif %}
@@ -201,8 +201,10 @@
 
   {#- A section with nothing in it is left out, heading and all (#606): a
       page with no dated record and no place has no "Life at a glance". -#}
-  {% if person.timeline or person.lived or person.undated or workbench %}
-  <h2 id="timeline">Life at a glance</h2>
+  {%- set has_timeline = person.timeline or person.lived or person.undated or workbench %}
+  {% if has_timeline %}
+  {{ section_open('timeline') }}
+  <h2 class="section-heading">Life at a glance</h2>
   {% endif %}
   {% if person.has_qa_badges %}
   {#- One note for the labels a fact on this page carries, and only those
@@ -289,13 +291,14 @@
     {%- if person.has_ages %}{% if person.has_family_rows %} {% endif %}The ages are {{ person.given }}'s, worked out from the recorded dates, so "5 or 6" means the records do not say which.{% endif %}
     {%- if person.lived %}{% if person.has_family_rows or person.has_ages %} {% endif %}The places with their years are where the records place {{ person.given }}, worked out from censuses and other dated records.{% endif %}</p>
   {% endif %}
+  {% if has_timeline %}</section>{% endif %}
   {% if person.life_map %}
   {#- The map of the places in the life (#606), turned on with
       `page_sections: map`: vendor/fha-map.js draws the numbered pins from
       the inline JSON; the numbered list is the same places as text, which
       is what a reader without script, or a printer, gets. -#}
-  <section class="person-map" aria-labelledby="life-map">
-  <h3 id="life-map">Places in {{ person.given }}'s life</h3>
+  {{ section_open('life-map', 'person-map') }}
+  <h3 class="section-heading">Places in {{ person.given }}'s life</h3>
   <div id="fha-person-map" class="map-canvas person-map-canvas" role="img" aria-label="Map of the places in {{ person.given }}'s life, numbered in order" hidden></div>
   <ol class="person-map-stops">
     {% for st in person.life_map.stops %}<li>{{ st.html }}, {{ st.years }}</li>
@@ -314,18 +317,22 @@
 
   {#- Life story (#606): the written biography, as written. -#}
   {% if person.biography_html or workbench %}
-  <h2 id="life-story">Life story{% if workbench %}
+  {{ section_open('life-story') }}
+  <h2 class="section-heading">Life story{% if workbench %}
     <a class="wb-fix" href="#" data-wb-open="tpl-edit-bio" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">edit&hellip;</a>{% endif %}</h2>
   {% if person.biography_html %}<div class="prose">{{ person.biography_html }}</div>{% endif %}
+  </section>
   {% endif %}
 
   {% if person.recordings -%}
-  <h2>Recordings</h2>
+  {{ section_open('recordings') }}
+  <h2 class="section-heading">Recordings</h2>
   <p class="note">{{ person.name }} can be heard on {{ 'this recording' if person.recordings|length == 1 else 'these recordings' }}.</p>
   {% for r in person.recordings %}
   <figure class="recording"><audio id="{{ r.audio_id }}" controls preload="none"><source src="{{ r.audio_href }}" type="{{ r.audio_type }}">Your browser cannot play this recording. <a href="{{ r.audio_href }}">Download it</a>.</audio>
   <figcaption>{{ r.title_html }}{% if r.date %}, {{ r.date }}{% endif %}</figcaption></figure>
   {% endfor %}
+  </section>
   {% endif %}{% if person.strip.tiles %}
   {#- Photos & media (plan B2, C): the photos they are in, the ones their
       life story places and the ones marked as connected to them, each
@@ -333,13 +340,16 @@
       tooltip, and the photo's page says the rest. More than fit end in a
       "+N more" tile that opens the gallery. -#}
   {%- set strip = person.strip %}
-  <div class="sect-head"><h2 id="photos">Photos &amp; media</h2>
+  {{ section_open('photos') }}
+  <div class="sect-head"><h2 class="section-heading">Photos &amp; media</h2>
     {%- if strip.gallery and strip.gallery.count > 1 %}<a class="sect-more" href="{{ strip.gallery.href }}">All {{ '{:,}'.format(strip.gallery.count) }} photos <span aria-hidden="true">&rarr;</span></a>{% endif %}</div>
   {{ photo_strip(strip, person.name) }}
+  </section>
   {% endif %}
 
   {% if person.stories_html or person.written_stories or person.newspaper_stories or workbench %}
-  <h2 id="stories">Stories{% if workbench %}
+  {{ section_open('stories') }}
+  <h2 class="section-heading">Stories{% if workbench %}
     <a class="wb-fix" href="#" data-wb-open="tpl-note" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">add&hellip;</a>{% endif %}</h2>
   {%- if workbench and person.stories_entries %}
   {#- One edit button per append-log entry; the modal rewrites just that
@@ -358,7 +368,7 @@
   {%- set both_kinds = person.written_stories and person.newspaper_stories %}
   {%- if person.written_stories %}
   {%- if both_kinds %}
-  <h3 id="written-stories">Written stories</h3>
+  <h3 id="written-stories" class="section-subheading">Written stories</h3>
   {%- endif %}
   <ul class="pcards{% if person.written_stories | length == 1 %} is-wide{% endif %} story-pcards" data-size="l">
     {% for s in person.written_stories %}<li>{{ parts.card(s.href, s.title, s.sub, picture=s.picture.src, drawn=s.picture.drawn, focus=s.picture.focus,
@@ -368,7 +378,7 @@
   {%- endif %}
   {%- if person.newspaper_stories %}
   {%- if both_kinds %}
-  <h3 id="newspaper-stories">Newspaper stories</h3>
+  <h3 id="newspaper-stories" class="section-subheading">Newspaper stories</h3>
   {%- endif %}
   <ul class="rrows newspaper-stories">{% for r in person.newspaper_stories %}{{ parts.record_row(r) }}{% endfor %}</ul>
   {%- endif %}
@@ -376,6 +386,7 @@
   <p><button class="btn btn-sm" data-wb-open="tpl-note" data-wb-args='{{ {"person_id": person.display_id} | tojson }}'>Add a story or note&hellip;</button>
     <span class="wb-later">appends to this record, marked human-written - never overwrites.</span></p>
   {% endif %}
+  </section>
   {% endif %}
 
   {% if workbench %}
@@ -383,7 +394,8 @@
       entry, and the question log naming the person (read here, never
       edited: a question is answered through the research log). A page for
       the family shows the short sections at its foot instead (plan I). -#}
-  <h2 id="research-notes">Research Notes
+  {{ section_open('research-notes') }}
+  <h2 class="section-heading">Research Notes
     <a class="wb-fix" href="#" data-wb-open="tpl-add-research" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">add&hellip;</a></h2>
   {%- if person.research_entries %}
   {% for e in person.research_entries %}
@@ -393,12 +405,16 @@
        data-wb-prefill='{{ {"text": e.raw} | tojson }}'>edit&hellip;</a></div>
   {% endfor %}
   {%- elif person.research_html %}<div class="prose">{{ person.research_html }}</div>{% endif %}
+  </section>
   {% if person.question_items_all %}
-  <h2>Open questions</h2>
+  {{ section_open('open-questions') }}
+  <h2 class="section-heading">Open questions</h2>
   <ul class="wb-open-questions">{% for item in person.question_items_all %}<li>{{ item }}</li>{% endfor %}</ul>
+  </section>
   {% endif %}
   {% if person.open_questions %}
-  <h2>Question log</h2>
+  {{ section_open('question-log') }}
+  <h2 class="section-heading">Question log</h2>
   {% for q in person.open_questions %}
   <div>
     <h3>{{ q.heading }}</h3>
@@ -406,13 +422,15 @@
     <p class="wb-later">raised in {{ q.file }}</p>
   </div>
   {% endfor %}
+  </section>
   {% endif %}
   {% endif %}
 
   {#- Workbench only (the ctx key is empty in every other build). A click opens
       the other website's own search; nothing is sent before it. -#}
   {% if workbench and person.research_links %}
-  <h2>Look for {{ person.research_given }} on other websites</h2>
+  {{ section_open('research-links') }}
+  <h2 class="section-heading">Look for {{ person.research_given }} on other websites</h2>
   {% if person.research_living %}<details class="wb-research"><summary>This person may still be living. Open the searches</summary>{% endif %}
   <p class="wb-later">{% if person.research_living %}Only the name goes into these searches: no dates, places or relatives, because this person may be alive.{% else %}Each link opens that website's own search, filled in from this page: name, years give or take two, places, and the names of parents and spouse who have died.{% endif %} Nothing is sent to a website until you click its link.</p>
   <ul class="wb-research-links">
@@ -420,6 +438,7 @@
     {% endfor %}
   </ul>
   {% if person.research_living %}</details>{% endif %}
+  </section>
   {% endif %}
 
   {#- Everyone who shares records with the person: a bubble chart drawn by
@@ -427,8 +446,8 @@
       people as a plain list when script is off. Under the family tree in
       the Family section, or a section of its own when there is no tree. -#}
   {% macro shared_records_block(sr, level) -%}
-  <div class="swarm" data-swarm>
-  <h{{ level }} id="shared-records">Who shares records with {{ sr.name }}</h{{ level }}>
+  {{ section_open('shared-records', 'swarm', {'data-swarm': true}) }}
+  <h{{ level }} class="section-heading">Who shares records with {{ sr.name }}</h{{ level }}>
   {#- On a wide screen the chart sits at the left and the words beside it;
       on a phone the words come first, then the chart. #}
   <div class="swarm-body">
@@ -452,7 +471,7 @@
   <p class="note swarm-more">and {{ sr.more }} more</p>
   {%- endif %}
   <script type="application/json" class="swarm-data">{{ sr.json | safe }}</script>
-  </div>
+  </section>
   {%- endmacro %}
 
   {#- Friends & associates sits beside the Family section on a wide screen,
@@ -476,8 +495,8 @@
   {%- macro plain_list(boxes) -%}
   {%- for b in boxes %}{{ plain_box(b) }}{% if loop.revindex == 2 %} and {% elif not loop.last %}, {% endif %}{% endfor -%}
   {%- endmacro %}
-  <section class="family-tree" aria-labelledby="family">
-  <h2 id="family">Family</h2>
+  {{ section_open('family', 'family-tree') }}
+  <h2 class="section-heading">Family</h2>
   <div class="ptree" data-ptree>
     {%- if ft.views | length > 1 or ft.stepfam %}
     <div class="ptree-tools">
@@ -513,9 +532,7 @@
   {%- endif %}
   </section>
   {% elif person.shared_records %}
-  <section aria-labelledby="shared-records">
   {{ shared_records_block(person.shared_records, 2) }}
-  </section>
   {% endif %}
 
   {% if person.friends %}
@@ -523,8 +540,8 @@
       how they knew the person at the right, beside the Family section on a
       wide screen. The section in the person's file keeps its name, `##
       Friends & Family`. -#}
-  <section class="friends" aria-labelledby="friends">
-  <h2 id="friends">Friends &amp; associates</h2>
+  {{ section_open('friends', 'friends') }}
+  <h2 class="section-heading">Friends &amp; associates</h2>
   <dl class="friends-list">
     {% for f in person.friends %}<div><dt>{{ f.name }}</dt>{% if f.how %}<dd>{{ f.how }}</dd>{% endif %}</div>
     {% endfor %}
@@ -538,7 +555,8 @@
       whose records differ, or whose differing version was set aside, ends
       in a word ("records differ", "settled") that opens its note here. Key
       facts only; the life story, timeline and roles carry no word. -#}
-  <h2 id="fact-notes">Notes on the facts</h2>
+  {{ section_open('fact-notes') }}
+  <h2 class="section-heading">Notes on the facts</h2>
   <ul class="fact-notes">
     {% for n in person.fact_notes %}
     <li id="{{ n.id }}" class="fact-note fact-{{ n.level }}">
@@ -549,6 +567,7 @@
     </li>
     {% endfor %}
   </ul>
+  </section>
   {% endif %}
 
   {% if has_records %}
@@ -578,15 +597,15 @@
       is not shown; nothing here comes from the question log. -#}
   <div class="notes-pair" id="research-notes">
     {% if person.research_items %}
-    <section class="notes-research" aria-labelledby="notes-research-head">
-      <h2 id="notes-research-head">Research notes</h2>
+    {{ section_open('notes-research', 'notes-research', {'aria-labelledby': 'notes-research-head'}) }}
+      <h2 class="section-heading" id="notes-research-head">Research notes</h2>
       <ul>{% for item in person.research_items %}<li>{{ item }}</li>{% endfor %}</ul>
       {% if person.research_left %}<p class="notes-more note">And {{ person.research_left }} more not listed here.</p>{% endif %}
     </section>
     {% endif %}
     {% if person.question_items %}
-    <section class="notes-questions" aria-labelledby="notes-questions-head">
-      <h2 id="notes-questions-head">Open questions</h2>
+    {{ section_open('notes-questions', 'notes-questions', {'aria-labelledby': 'notes-questions-head'}) }}
+      <h2 class="section-heading" id="notes-questions-head">Open questions</h2>
       <ul>{% for item in person.question_items %}<li>{{ item }}</li>{% endfor %}</ul>
       {% if person.questions_more %}<p class="notes-more"><a href="{{ person.questions_more.href }}">All {{ person.questions_more.count }} open questions →</a></p>
       {%- elif person.questions_left %}<p class="notes-more note">And {{ person.questions_left }} more not listed here.</p>{% endif %}

@@ -177,7 +177,7 @@ class RecordViewerPageTests(_Record):
 
     def test_the_words_follow_the_scan_in_the_page_and_name_each_page(self):
         page = self.seed()
-        self.assertLess(page.index('class="source-record"'), page.index('class="source-reads"'))
+        self.assertLess(page.index('class="source-record"'), page.index('class="section section-transcription source-reads"'))
         self.assertEqual(len(re.findall(r'data-scan-goto="\d"', page)), 3)
         self.assertRegex(page, r'<div class="reads-scroll" data-reads-scroll tabindex="0" role="region" '
                                r'aria-label="What it reads">')

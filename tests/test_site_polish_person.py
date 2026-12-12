@@ -102,7 +102,7 @@ class PlainYearsOnThePageTests(_Base):
         self.assertEqual(years, 'born about 1840')
         cite = re.search(r'<p class="cite-page">(.*?)</p>', page, re.S).group(1)
         self.assertIn('Thomas Hartley (born about 1840)', cite)
-        fam = page[page.index('class="family-sentences"'):]
+        fam = page[page.index('class="section section-family-in-brief family-sentences"'):]
         fam = fam[:fam.index('</div>')]
         self.assertIn('(1879 to about 1969)', fam)
         # The chart data keeps the short forms the fan draws; fha-charts.js
@@ -466,7 +466,7 @@ class PageTopTests(_Base):
         page = self._read(f'persons/{TOM}.html')
         if 'class="burial-visit"' not in page:
             self.skipTest('no burial line in this build')
-        main = page[page.index('<div class="person-facts-main">'):page.index('<div class="person-facts-side">')]
+        main = page[page.index('<section id="key-facts"'):page.index('<div class="person-facts-side">')]
         self.assertIn('class="burial-visit"', main)
 
 
@@ -525,8 +525,8 @@ class PersonStoriesTests(_Base):
                           people=(TOM,))
         self._run()
         page = self._read(f'persons/{TOM}.html')
-        part = page[page.index('<h2 id="stories">'):]
-        part = part[:part.index('<h2', 10)] if '<h2' in part[10:] else part
+        part = page[page.index('<section id="stories"'):]
+        part = part[:part.index('</section>')]
         # The story: a picture card with its drawn stand-in, its summary
         # and its years, as on the Stories page.
         self.assertIn('<ul class="pcards is-wide story-pcards" data-size="l">', part)
@@ -575,7 +575,7 @@ class PersonStoriesTests(_Base):
                 # copy exists; the second finds them made. Both crop alike.
                 self._run(linked=False)
                 page = self._read(f'persons/{TOM}.html')
-                part = page[page.index('<h2 id="stories">'):]
+                part = page[page.index('<section id="stories"'):]
                 imgs.append(re.search(
                     r'<a class="pcard[^"]*"[^>]*>\s*<span class="pcard-pic[^"]*">\s*(<img[^>]*>)',
                     part).group(1))

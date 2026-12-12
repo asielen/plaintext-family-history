@@ -339,7 +339,7 @@ class SitePageTests(_Base):
         # life events: no drawn mark among the line icons, whatever row a
         # later build adds.
         text = (TEMPLATES / 'place.html').read_text(encoding='utf-8')
-        self.assertIn('{% call key_facts(place.facts) %}', text)
+        self.assertIn("{% call key_facts(place.facts, page='place') %}", text)
         self.assertNotIn('key_facts(place.facts, symbol)', text)
 
     def test_the_home_page_has_no_drawing_over_its_title(self):

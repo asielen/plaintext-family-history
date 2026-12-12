@@ -1864,8 +1864,7 @@ article.source h2 { font-size: var(--text-lg); margin-top: var(--space-6); }
 /* A proof argument's own parts (The question, The evidence ...) sit under
    "The argument" as small headings, so the section's title reads first. */
 article.source .proof-argument .prose h3 { font-family: var(--font-sans); font-size: var(--text-base); margin: var(--space-5) 0 var(--space-2); }
-.source-facts h2:first-child { margin-top: 0; }
-.source-facts > * + h2 { margin-top: var(--space-6); }
+.source-facts > .section:first-child > h2:first-child { margin-top: 0; }
 /* Every list on the page ends where the facts and the citation end. */
 article.source ul.prows, article.source ul.rrows { max-width: none; }
 /* A place's Sources end where its Photographs heading and its facts end. */

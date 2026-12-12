@@ -2,7 +2,8 @@
 {% from "_parts.html" import icon_button %}
 {% from "_icons.html" import icon %}
 {% block title %}Family tree charts - {{ site_title }}{% endblock %}
-{% block body_attrs %} class="charts-page" data-paper="letter" data-orient="landscape"{% endblock %}
+{% block body_class %} charts-page{% endblock %}
+{% block body_attrs %} data-paper="letter" data-orient="landscape"{% endblock %}
 {% block content %}
 {#- The Charts page (TOOLING 12, "Charts page"). vendor/fha-charts.js draws
     the fan, pedigree and descendants from data/chart-data.js, starting from
@@ -76,10 +77,10 @@
   <div class="chart-sheet" data-chart-sheet>
     <div class="chart-body" data-chart-body>
       {%- if pedigree %}
-      <div class="chart-fallback">
-      <h2 id="pedigree">Family</h2>
+      {{ section_open('pedigree', 'chart-fallback') }}
+      <h2 class="section-heading">Family</h2>
       {% include "_pedigree_home.html" %}
-      </div>
+      </section>
       {%- elif charts.fan %}
       <figure class="chart-fallback">
         {{ charts.fan }}

@@ -52,7 +52,7 @@ class _Records(base._Base):
 
     def records(self) -> str:
         page = self.person_page()
-        return page[page.index('<h2 id="records">'):page.index('id="records-says"')]
+        return page[page.index('<section id="records"'):page.index('id="records-says"')]
 
     def dated(self, cid, sid, ctype, edtf, lo, hi):
         self.claim(cid, sid, ctype, edtf, [THOMAS])
@@ -362,7 +362,7 @@ class _Strip(unittest.TestCase):
     def strip(self) -> str:
         """The section from its heading to the end of the strip."""
         html = (self.out / 'persons' / f'{self.thomas}.html').read_text(encoding='utf-8')
-        return html[html.index('<h2 id="photos">'):html.index('</ul>', html.index('class="pcards pcards-strip"'))]
+        return html[html.index('<section id="photos"'):html.index('</ul>', html.index('class="pcards pcards-strip"'))]
 
 
 @unittest.skipUnless(base.site._PIL_AVAILABLE, 'Pillow not installed')
@@ -683,7 +683,7 @@ class ExampleThomasTests(unittest.TestCase):
         self.assertIn('class="tl-thumb', line)
 
     def test_no_age_past_his_life(self):
-        records = self.page[self.page.index('<h2 id="records">'):]
+        records = self.page[self.page.index('<section id="records"'):]
         ages = [int(a) for a in re.findall(r'<small>age (?:about )?(\d+)', records)]
         self.assertTrue(ages)
         self.assertLess(max(ages), 60)

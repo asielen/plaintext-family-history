@@ -17,9 +17,9 @@
   </div>
   {%- if map %}{{ drawn_map(map, 'Where the graves are: each pin opens its place', 'grave', 'graves') }}{% endif %}
   {% for g in groups %}
-  <section class="grave-place" id="grave-place-{{ loop.index }}">
+  {{ section_open('grave-place', 'grave-place', n=loop.index) }}
     <div class="grave-place-head">
-      <h2>{% if g.registered %}{{ g.html }}{% else %}{{ g.name }}{% endif %}</h2>
+      <h2 class="section-heading">{% if g.registered %}{{ g.html }}{% else %}{{ g.name }}{% endif %}</h2>
       <div class="grave-place-tools screen-only">
         {%- if g.registered and g.coords %}<a class="ctl" href="{{ g.directions_url }}">{{ parts.kind_icon('place') }}Directions</a>{% endif %}
         <button type="button" class="ctl grave-print" data-print-block hidden>Print this list</button>

@@ -34,7 +34,7 @@
 
   <div class="fgs" role="group" aria-label="The couple and their parents">
   {%- for p in (f.husband, f.wife) %}
-    <section class="fgs-side" aria-label="{{ p.role }}">
+    {{ section_open('partner', 'fgs-side', {'aria-label': p.role}, n=loop.index) }}
       {#- Above each of them, their own parents; the arrow opens the parents'
           own family sheet when there is one. -#}
       <div class="fgs-parents">
@@ -71,7 +71,8 @@
   {#- "Lived" only when some child has a year to put in it: a column empty
       for every child reads as something gone missing. -#}
   {%- set lived = f.children | selectattr('born') | list or f.children | selectattr('died') | list %}
-  <h2>Children</h2>
+  {{ section_open('children') }}
+  <h2 class="section-heading">Children</h2>
   <div class="table-scroll">
   <table class="claims family-children">
     <thead><tr><th>No.</th><th>Name</th>{% if lived %}<th class="date-cell">Lived</th>{% endif %}<th>Married</th></tr></thead>
@@ -90,6 +91,7 @@
     </tbody>
   </table>
   </div>
+  </section>
   {%- endif %}
   {%- if f.private %}
   <p class="fgs-held">{{ f.private }} {% if f.children %}more {% endif %}{{ 'child is' if f.private == 1 else 'children are' }} not shown, because they may still be living.</p>

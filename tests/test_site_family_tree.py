@@ -96,7 +96,7 @@ class _TreeBase(_Base):
     def _tree(self, pid):
         """The Family section's markup."""
         page = self._page(pid)
-        start = page.index('class="family-tree"')
+        start = page.index('class="section section-family family-tree"')
         return page[start:page.index('</section>', start)]
 
     def _views(self, pid):
@@ -243,7 +243,7 @@ class FamilyTreeTests(_TreeBase):
         self._seed_person('p-aaaaaaaaaa', 'Lone Person', surname='Lone')
         self._run(linked=False)
         page = self._page('p-aaaaaaaaaa')
-        self.assertNotIn('class="family-tree"', page)
+        self.assertNotIn('family-tree', page)
         self.assertNotIn('fha-charts.js', page)
 
     def _calvin_two_wives(self, louisa_first):

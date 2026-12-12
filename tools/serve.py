@@ -135,6 +135,7 @@ configure_utf8_stdout()
 # The engines serve drives in-process. Front-door imports (see module docstring).
 import site_home  # noqa: E402 - the home page words, written the same way as `fha site home`
 import site_css  # noqa: E402 - the owner's extra style sheets, linked on its pages too
+import site_sections  # noqa: E402 - page types for the workbench pages
 import capture  # noqa: E402
 import claim  # noqa: E402
 import confirm  # noqa: E402
@@ -323,6 +324,7 @@ class ServeState:
             loader=jinja2.FileSystemLoader(str(_TEMPLATES_DIR)),
             autoescape=jinja2.select_autoescape(['html']),
         )
+        site_sections.install(self.env)
         self._memo_lock = threading.Lock()
         self._mtime_memo: tuple[float, float] | None = None
         self._inbox_count_memo: tuple[float, int] | None = None
@@ -3844,6 +3846,7 @@ class _Handler(BaseHTTPRequestHandler):
         ctx = _workbench_context(self.state, review_count=review_count, inbox_count=inbox_count)
         ctx.update(data)
         ctx['page_title'] = title
+        ctx.setdefault('page_type', site_sections.page_type(template))
         try:
             tmpl = self.state.env.get_template(template)
             html_out = tmpl.render(**ctx)

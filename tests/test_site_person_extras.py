@@ -54,7 +54,7 @@ def _map_json(page: str) -> dict | None:
 
 
 def _roles_panel(page: str) -> str:
-    m = re.search(r'<div class="roles-panel">.*?</div>', page, re.S)
+    m = re.search(r'<section id="roles".*?</section>', page, re.S)
     return m.group(0) if m else ''
 
 
@@ -445,10 +445,10 @@ class StoriesSplitTests(_Person):
 
     def stories_section(self) -> str:
         page = self.page()
-        start = page.find('<h2 id="stories">')
+        start = page.find('<section id="stories"')
         if start == -1:
             return ''
-        return page[start:page.find('<h2', start + 10)]
+        return page[start:page.find('</section>', start)]
 
     def test_both_kinds_are_labelled(self):
         self.thomas()

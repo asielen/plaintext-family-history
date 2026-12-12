@@ -118,7 +118,7 @@ class StoryPageTests(_Stories):
         self.assertIn('[Living Person]', page)
         self.assertIn('[Restricted Person]', page)
         self.assertIn('Typed Name', page)    # a name typed as plain text is published as written
-        panel = re.search(r'<aside class="story-panel".*?</aside>', page, re.S).group(0)
+        panel = re.search(r'<aside id="in-this-story".*?</aside>', page, re.S).group(0)
         self.assertIn('Thomas Hartley', panel)
         self.assertNotIn('Living', panel)    # no placeholder in the mentions list
 
@@ -456,7 +456,7 @@ class NewspaperNameTests(_Stories):
         self._article('s-2222222222', 'newspaper: Fairview Champion\n')
         self._run()
         home = self.page('index.html')
-        card = re.search(r'<section class="featured-article".*?</section>', home, re.S).group(0)
+        card = re.search(r'<section id="featured-article" class="section section-featured-article featured-article".*?</section>', home, re.S).group(0)
         self.assertIn('Fairview Champion', card)
         self.assertNotIn('family collection', card)
         stories = self.page('stories.html')
@@ -471,7 +471,7 @@ class NewspaperNameTests(_Stories):
         # record's own page has no "Newspaper" line, only "Held at".
         self._article('s-2222222222', '')
         self._run()
-        card = re.search(r'<section class="featured-article".*?</section>',
+        card = re.search(r'<section id="featured-article" class="section section-featured-article featured-article".*?</section>',
                          self.page('index.html'), re.S).group(0)
         self.assertIn('family collection (clipping)', card)
         self.assertIn('<small class="rrow-line">family collection (clipping) · Thomas Hartley</small>',

@@ -105,7 +105,7 @@ class RecordPageOrderTests(_Words):
         page = self.seed(pages=2)
         # The scans are in the viewer, whose Full size button opens each;
         # the transcript's words are on the page.
-        self.assertNotIn('<h2>Files</h2>', page)
+        self.assertNotIn('>Files</h2>', page)
         self.assertNotIn('full-size-link', page)
         self.assertIn('data-viewer-full', page)
         self.assertNotIn('Transcript', page[page.index('</article>') - 400:])
@@ -115,7 +115,7 @@ class RecordPageOrderTests(_Words):
         out = self.root / 'linked'
         self.build(linked=True, out=out)
         page = self.page(SID, out=out)
-        files = page[page.index('<h2>Files</h2>'):]
+        files = page[page.index('>Files</h2>'):]
         files = files[:files.index('</ul>')]
         for n in range(2):
             self.assertIn(f'letter-{n}_{SID}.jpg', files)
@@ -250,14 +250,14 @@ class RecordingTests(sp._SourcePage):
         self.assertIn('<audio id="rec-1"', record)
         # The owner's preview lists the recording by its file name, as a
         # link: one player on the page.
-        files = page[page.index('<h2>Files</h2>'):]
+        files = page[page.index('>Files</h2>'):]
         self.assertIn(f'talk_{SID}.mp3', files[:files.index('</ul>')])
         self.assertEqual(page.count('<audio '), 1)
         self.assertIn('href="#transcription"', record)
 
     def test_the_words_are_what_it_reads_as_on_every_record(self):
         page = self.seed_interview()
-        self.assertIn('<h2 id="transcription">What it reads</h2>', page)
+        self.assertIn('>What it reads</h2>', page)
         self.assertNotIn('>Transcription</h2>', page)
 
     def test_the_people_heard_are_speakers(self):

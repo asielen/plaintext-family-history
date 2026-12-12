@@ -568,7 +568,7 @@ class PhotoWorkshopTests(_PhotoPages):
 
     def test_where_it_appears_is_grouped(self):
         html = self.photo_page('g-family')
-        appears = html[html.index('<h2>Where this photo appears</h2>'):]
+        appears = html[html.index('>Where this photo appears</h2>'):]
         self.assertIn('<h3 class="appears-h">People</h3>', appears)
         self.assertIn(f'<a href="../galleries/{THOMAS}.html">Thomas&#8217;s photos</a>', appears)
 
@@ -1066,7 +1066,7 @@ class PhotoPageAuditTests(_PhotoPages):
 
     def test_the_people_line_names_the_persons_page_and_photos(self):
         appears = self.photo_page('g-family')
-        appears = appears[appears.index('<h2>Where this photo appears</h2>'):]
+        appears = appears[appears.index('>Where this photo appears</h2>'):]
         self.assertIn(f'<a href="../persons/{THOMAS}.html">Thomas&#8217;s page</a>', appears)
         self.assertIn(f'<a href="../galleries/{THOMAS}.html">Thomas&#8217;s photos</a>', appears)
 

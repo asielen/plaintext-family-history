@@ -631,6 +631,7 @@ import site_slots  # noqa: E402 - one page render, filled in for either site
 import site_both  # noqa: E402 - `fha site --both`: both sites in one run
 import site_shared  # noqa: E402 - shared pages written only when they change
 import site_noop  # noqa: E402 - the quick build that stops when nothing changed
+import site_sections  # noqa: E402 - the published names of every page and section
 
 configure_utf8_stdout()
 
@@ -10174,6 +10175,7 @@ class _SiteBuilder:
                 autoescape=jinja2.select_autoescape(['html']),
             )
             self.env.globals['extra_css'] = []
+            site_sections.install(self.env)
         else:  # pragma: no cover - guarded earlier in run_site
             self.env = None
         # The owner's extra style sheets (`site_css`), read when the build
@@ -13601,7 +13603,8 @@ class _SiteBuilder:
                                           | {_posix_rel(f, self.out_dir) for f in unit['files']})
                     rec['reads'] = sorted(set(rec['reads']) | unit['reads'])
                     rec['walks'] = sorted(set(rec['walks']) | unit['walks'])
-                rows_html = self._filled(tmpl.render(rows=rows).strip(), path.name)
+                rows_html = site_sections.label_sections(
+                    self._filled(tmpl.render(rows=rows).strip(), path.name))
                 self._put_text(path, text.replace(marker, rows_html, 1))
         finally:
             # A page left unwritten by a failure above is still written.
@@ -32006,7 +32009,9 @@ class _SiteBuilder:
         build's own by default): its slots filled in, then the printed dates
         legend left off when nothing on it needs one, which reads the filled
         words."""
-        return _drop_unneeded_dates_legend(self._filled(text, path.name, site))
+        # Labelled once filled: a section a slot holds is labelled too.
+        return site_sections.label_sections(
+            _drop_unneeded_dates_legend(self._filled(text, path.name, site)))
 
     def _write_page_now(self, path: Path, template: str, ctx: dict) -> None:
         try:
@@ -32093,6 +32098,10 @@ class _SiteBuilder:
             # sites counts as a choice (`site_slots.SiteFlag`).
             full['owner_only'] = self._owner_only
             full['shared_only'] = self._shared_only
+            # What the page is, for its <body> (`site_sections`): the kind of
+            # page, and the record's own ID where the page is one record's.
+            full['page_type'] = site_sections.page_type(template)
+            full['page_id'] = site_sections.body_id(template, path)
             full.update(ctx)
             if 'linked' in full and self.slots is not None:
                 full['linked'] = self.slots.flag(full['linked'])

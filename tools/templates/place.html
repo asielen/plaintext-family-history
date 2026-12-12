@@ -78,7 +78,7 @@
     {#- Line icons throughout, no drawn marks: a place's rows say who was
         there and what it holds, not a life event, and one mark among line
         icons would read as a mistake. -#}
-    {% call key_facts(place.facts) %}{% if workbench %}
+    {% call key_facts(place.facts, page='place') %}{% if workbench %}
       <dt>{{ icon('name') }}Edit</dt><dd>
         <a class="wb-vital-edit" href="#" data-wb-open="tpl-place-aka"
            data-wb-args='{{ {"place_id": place.display_id} | tojson }}'
@@ -106,8 +106,8 @@
     </figure>
     {%- endif %}
     {%- if place.elsewhere %}
-    <aside class="elsewhere" aria-labelledby="elsewhere-head">
-      <h2 class="elsewhere-head" id="elsewhere-head">Elsewhere</h2>
+    {{ section_open('elsewhere', 'elsewhere', {'aria-labelledby': 'elsewhere-head'}, tag='aside') }}
+      <h2 class="section-heading elsewhere-head" id="elsewhere-head">Elsewhere</h2>
       <ul>{% for e in place.elsewhere %}<li><a href="{{ e.href }}">{{ icon(e.icon) }}{{ e.label }}</a></li>{% endfor %}</ul>
     </aside>
     {%- endif %}
@@ -132,8 +132,8 @@
       The years are also written at the end of each row, so the chart reads
       the same without the drawing. -#}
   {% set w = place.who %}
-  <section class="who-here" id="who-was-here">
-  <h2>Who was here, when</h2>
+  {{ section_open('who-was-here', 'who-here') }}
+  <h2 class="section-heading">Who was here, when</h2>
   <div class="who-chart">
     {%- if w.axis %}
     <div class="who-row who-axis" aria-hidden="true"><span></span><span class="who-track">
@@ -152,8 +152,8 @@
   {% endif %}
 
   {% if place.timeline %}
-  <section class="place-timeline" id="timeline">
-  <h2>Timeline</h2>
+  {{ section_open('timeline', 'place-timeline') }}
+  <h2 class="section-heading">Timeline</h2>
   {% if place.has_context %}
   {#- The town's own dated names, mixed in on request with no script: a
       switch (a checkbox drawn as one) before the timeline, so
@@ -177,8 +177,8 @@
   {% endif %}
 
   {% if place.history_html or place.biography_html or place.notes_html or workbench %}
-  <section id="history">
-  <h2>History{% if workbench %}
+  {{ section_open('history') }}
+  <h2 class="section-heading">History{% if workbench %}
     <a class="wb-fix" href="#" data-wb-open="tpl-place-note" style="font-weight:400"
        data-wb-args='{{ {"place_id": place.display_id} | tojson }}'>add a note&hellip;</a>{% endif %}</h2>
   {#- The owner's own words from the place's page (SPEC §15): the rest of
@@ -202,8 +202,8 @@
   {% if place.stories_html or place.stories %}
   {#- The page's own Stories, then the owner's written stories that mention
       the place (SPEC §17e), as on a person page. -#}
-  <section id="stories">
-  <h2>Stories</h2>
+  {{ section_open('stories') }}
+  <h2 class="section-heading">Stories</h2>
   {% if place.stories_html %}<div class="prose">{{ place.stories_html }}</div>{% endif %}
   {%- if place.stories %}
   <ul class="story-list">
@@ -214,8 +214,8 @@
   {% endif %}
 
   {% if place.strip and place.strip.tiles %}
-  <section id="photos">
-  <div class="sect-head"><h2>Photographs</h2>
+  {{ section_open('photos') }}
+  <div class="sect-head"><h2 class="section-heading">Photographs</h2>
     {%- if place.strip.gallery and place.strip.gallery.count > 1 %}<a class="sect-more" href="{{ place.strip.gallery.href }}">All {{ '{:,}'.format(place.strip.gallery.count) }} photos <span aria-hidden="true">&rarr;</span></a>{% endif %}</div>
   {{ photo_strip(place.strip, place.name) }}
   </section>
@@ -224,8 +224,8 @@
   {% if place.records %}
   {#- The shared record rows (plan W5), numbered as the footnotes above
       count them; each row's id is the footnote's anchor. -#}
-  <section id="records">
-  <h2>Sources</h2>
+  {{ section_open('records') }}
+  <h2 class="section-heading">Sources</h2>
   <ul class="rrows">
     {%- for r in place.records %}
     {%- if r.plain %}

@@ -338,7 +338,7 @@ class _ArchiveCase(unittest.TestCase):
             # `words_of`: records whose own words may print the name (SPEC 21).
             for sid in words_of:
                 rel = f'sources/{sid}.html'
-                got[rel] = re.sub(rb'<section class="source-reads".*?</section>', b'',
+                got[rel] = re.sub(rb'<section id="transcription" class="section section-transcription source-reads".*?</section>', b'',
                                   got[rel], flags=re.S)
             needle = withheld.encode('utf-8')
             self.assertEqual([k for k, v in got.items() if k not in allowed and needle in v], [])
@@ -411,7 +411,7 @@ class _ArchiveCase(unittest.TestCase):
         files = site_files(self.out)
         for sid in words_of:
             rel = f'sources/{sid}.html'
-            files[rel] = re.sub(rb'<section class="source-reads".*?</section>', b'',
+            files[rel] = re.sub(rb'<section id="transcription" class="section section-transcription source-reads".*?</section>', b'',
                                 files[rel], flags=re.S)
         found = [rel for rel, data in files.items() if needle in data]
         self.assertEqual(found, [], f'{text!r} still in {found[:5]}')
@@ -1037,7 +1037,7 @@ class TestChangedBuildRelatedSources(_ArchiveCase):
         pages = {p.stem: p.read_text(encoding='utf-8')
                  for p in (self.out / 'sources').glob('s-*.html')}
         related = {sid: ''.join(re.findall(
-            r'<section class="source-related".*?</section>', text, re.S))
+            r'<section id="related" class="section section-related source-related".*?</section>', text, re.S))
             for sid, text in pages.items()}
         unlisted = [sid for sid in sorted(pages)
                     if not any(f'{sid}.html' in text

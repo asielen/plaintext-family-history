@@ -217,8 +217,8 @@ class PrintSiteTests(unittest.TestCase):
         self.assertRegex(_print_block(STYLES.read_text(encoding='utf-8')),
                          r'\.print-only-inline\s*\{[^}]*display:\s*inline')
         html = next(p for p in self._person_pages()
-                    if 'class="swarm"' in p.read_text(encoding='utf-8')).read_text(encoding='utf-8')
-        self.assertRegex(html, r'<div class="swarm"[^>]*>\s*<h3')     # its heading goes with it
+                    if 'section-shared-records swarm"' in p.read_text(encoding='utf-8')).read_text(encoding='utf-8')
+        self.assertRegex(html, r'<section[^>]*swarm"[^>]*>\s*<h3')     # its heading goes with it
         self.assertIn('class="ptree-charts"', html)
 
     def test_life_at_a_glance_can_break_across_sheets(self):

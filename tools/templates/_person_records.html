@@ -59,7 +59,8 @@
 {%- macro records_section(person, root_prefix) -%}
 {%- set rec = person.records %}
 {%- set n = rec.rows | length %}
-<div class="sect-head"><h2 id="records">Records</h2>{% if n %}<span class="sect-count">{{ '{:,}'.format(n) }} {{ 'record' if n == 1 else 'records' }}</span>{% endif %}</div>
+{{ section_open('records', page='person') }}
+<div class="sect-head"><h2 class="section-heading">Records</h2>{% if n %}<span class="sect-count">{{ '{:,}'.format(n) }} {{ 'record' if n == 1 else 'records' }}</span>{% endif %}</div>
 {%- if n %}
 <div class="records-x" data-records>
 {%- if rec.bar %}
@@ -131,4 +132,5 @@
 <p class="empty">No sources cite this person yet.</p>
   {%- endif %}
 {%- endif %}
+</section>
 {%- endmacro %}

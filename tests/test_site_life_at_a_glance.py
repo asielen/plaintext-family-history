@@ -86,7 +86,7 @@ class LifeAtAGlanceTests(_Base):
         self._run(linked=True)
         page = self._read(f'persons/{TOM}.html')
         self.assertIn('class="tl-context"', page)
-        timeline = page[page.index('<div class="timeline">'):page.index('<h2 id="records">')]
+        timeline = page[page.index('<div class="timeline">'):page.index('<section id="records"')]
         self.assertNotIn('Census 1856', timeline)
 
     def test_a_suggested_claim_does_not_count(self):

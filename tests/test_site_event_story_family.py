@@ -120,7 +120,7 @@ def _read(rel: str) -> str:
 
 def _section(page: str, anchor: str) -> str:
     """The text of `<section id="anchor">` to its end tag."""
-    return page.split(f'<section id="{anchor}">', 1)[1].split('</section>', 1)[0]
+    return page.split(f'<section id="{anchor}" class="section section-{anchor}', 1)[1].split('</section>', 1)[0]
 
 
 class WordsTests(unittest.TestCase):
@@ -198,7 +198,7 @@ class EventPageTests(unittest.TestCase):
 
     def test_a_page_with_no_other_events_has_no_related_block(self):
         self.assertNotIn('Other weddings', _read(WEDDING))
-        self.assertNotIn('class="event-more"', _read(WEDDING))
+        self.assertNotIn('section-more', _read(WEDDING))
 
 
 class EventPageRichTests(_Rich):
@@ -213,18 +213,18 @@ class EventPageRichTests(_Rich):
 
     def test_other_events_of_the_same_kind_and_place_are_rows(self):
         page = self.page(WEDDING)
-        weddings = _section(page, 'more-1') if '<section id="more-1"' in page else page.split('aria-labelledby="more-1">', 1)[1].split('</section>', 1)[0]
+        weddings = page.split('<section id="more-1"', 1)[1].split('</section>', 1)[0]
         self.assertIn('Other weddings in the family', weddings)
         self.assertIn('Calvin Hartley wedding', weddings)
         self.assertEqual(weddings.count('<li class="rrow'), 1)
-        here = page.split('aria-labelledby="more-2">', 1)[1].split('</section>', 1)[0]
+        here = page.split('<section id="more-2"', 1)[1].split('</section>', 1)[0]
         self.assertIn('Also in Fairview in the 1870s', here)
         self.assertIn('Fairview picnic', here)
         self.assertNotIn('Calvin Hartley wedding', here)
 
     def test_the_other_events_page_lists_this_one_back(self):
         page = self.page(f'events/{OTHER_WEDDING}.html')
-        self.assertIn('Hartley-Cole wedding', page.split('aria-labelledby="more-1">', 1)[1])
+        self.assertIn('Hartley-Cole wedding', page.split('<section id="more-1"', 1)[1])
 
 
 class StoryPageTests(unittest.TestCase):
@@ -237,7 +237,7 @@ class StoryPageTests(unittest.TestCase):
         self.assertNotIn('class="story-years"', page)
 
     def test_the_rail_rows_carry_their_icon_and_people_their_portrait(self):
-        rail = _read(STORY).split('<aside class="story-panel"', 1)[1].split('</aside>', 1)[0]
+        rail = _read(STORY).split('<aside id="in-this-story"', 1)[1].split('</aside>', 1)[0]
         self.assertIn('icon-place', rail)
         self.assertIn('icon-event', rail)
         self.assertIn('icon-source', rail)

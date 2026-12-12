@@ -42,7 +42,7 @@ class _Base(base._Base):
 
     def month(self, page: str, label: str) -> str:
         """The text of one month's section."""
-        start = page.index(f'<h2>{label}</h2>')
+        start = page.index(f'>{label}</h2>')
         end = page.find('<section', start)
         return page[start:] if end < 0 else page[start:end]
 
@@ -113,7 +113,7 @@ class ContentTests(_Base):
     def test_months_newest_first_with_facts_grouped_by_person(self):
         self.build()
         page = self.page()
-        self.assertLess(page.index('<h2>October 2026'), page.index('<h2>September 2026'))
+        self.assertLess(page.index('-head">October 2026'), page.index('-head">September 2026'))
         self.assertRegex(page, r'Margaret Cole</a>: 3 facts added \(census, died, married\)')
         self.assertRegex(page, r'Margaret Cole</a>: 1 fact added \(born\)')
         self.assertRegex(page, r'Thomas Edward Hartley</a>: 2 facts added \(census, married\)')
@@ -151,7 +151,7 @@ class ContentTests(_Base):
                        reviewed=f'{2020 + y}-{m + 1:02d}-10')
         self.build()
         page = self.page()
-        self.assertEqual(page.count('class="wn-month"'), 12)
+        self.assertEqual(page.count('class="section section-month wn-month"'), 12)
         self.assertIn('Earlier changes are not listed.', page)
 
     def test_discovery_entries_land_in_their_month(self):

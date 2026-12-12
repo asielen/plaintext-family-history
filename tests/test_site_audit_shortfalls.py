@@ -144,8 +144,8 @@ class ChartScriptsWaitForTheWordsTests(unittest.TestCase):
             self.assertEqual(near, '.family-tree, .swarm, .person-map')
         # The sections it waits for are on the page, and the lists a reader
         # without script gets are still there.
-        self.assertIn('<div class="swarm" data-swarm>', html)
-        self.assertIn('<section class="person-map"', html)
+        self.assertIn('<section id="shared-records" class="section section-shared-records swarm"', html)
+        self.assertIn('<section id="life-map" class="section section-life-map person-map"', html)
         self.assertIn('<ol class="person-map-stops">', html)
 
     def test_the_family_map_and_gallery_wait_too(self):
@@ -577,7 +577,7 @@ class OneLinePerEventPageTests(base._Base):
         self.build()
         html = (self.out / 'persons' / f'{base.THOMAS}.html').read_text(encoding='utf-8')
         timeline = html.split('<div class="timeline">', 1)[1]
-        timeline = timeline.split('</section>', 1)[0].split('<h2 id="records">', 1)[0]
+        timeline = timeline.split('</section>', 1)[0].split('<section id="records"', 1)[0]
         return re.findall(r'<li[^>]*>(.*?)</li>', timeline, re.S)
 
     def numbers(self, line: str) -> list[str]:
@@ -673,7 +673,7 @@ class OneLinePerEventPageTests(base._Base):
                         'Thomas E. Hartley born about 1840 in New York')
         self.build(linked=True)
         html = (self.out / 'persons' / f'{base.THOMAS}.html').read_text(encoding='utf-8')
-        html = html.split('<h2 id="records">', 1)[0]    # the timeline, not what each record says
+        html = html.split('<section id="records"', 1)[0]    # the timeline, not what each record says
         self.assertEqual(len(re.findall(r'Born in New York', html)), 2)
 
     def test_his_name_spelled_two_ways_with_anything_else_different_stays_two_lines(self):

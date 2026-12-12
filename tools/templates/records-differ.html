@@ -11,8 +11,8 @@
   {% if people %}
   <p>On these facts the family's records give different answers, and which one is right is not settled yet. If you know, or have a paper, a photo or a family story that bears on it, {% if has_contact %}please use the "Tell me what you know" link under each person.{% else %}please tell the family member who shared this site with you.{% endif %}</p>
   {% for p in people %}
-  <section class="records-differ-person">
-    <h2 class="visually-hidden">{{ p.name }}</h2>
+  {{ section_open('person', 'records-differ-person', n=loop.index) }}
+    <h2 class="section-heading visually-hidden">{{ p.name }}</h2>
     <ul class="prows">{{ parts.person_row(p.row) }}</ul>
     {% for f in p.facts %}
     <div class="differ-block">

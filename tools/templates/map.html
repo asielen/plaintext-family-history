@@ -55,7 +55,8 @@
   <p class="note">{{ map.journey_note }}</p>
   {%- endif %}
 
-  <h2>Places on the map</h2>
+  {{ section_open('places-on-map') }}
+  <h2 class="section-heading">Places on the map</h2>
   <ul class="prows map-rows">
     {%- for g in map.groups %}
     {{ parts.list_group(g.country, g.rows | length) }}
@@ -64,9 +65,11 @@
     {%- endfor %}
     {%- endfor %}
   </ul>
+  </section>
   {%- if map.unmapped %}
 
-  <h2>Places with no map position yet</h2>
+  {{ section_open('places-not-on-map') }}
+  <h2 class="section-heading">Places with no map position yet</h2>
   <ul class="prows map-rows">
     {%- for r in map.unmapped %}
     {{ parts.person_row(r) }}
@@ -75,6 +78,7 @@
   {%- if workbench %}
   <p class="note">Set a position on each place's page to put it on the map.</p>
   {%- endif %}
+  </section>
   {%- endif %}
   {%- if map.moves %}
 

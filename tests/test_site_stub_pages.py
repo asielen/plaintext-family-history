@@ -133,7 +133,7 @@ class StubPagesOnSharedBuildsTests(_StubBase):
         # sentences; the family tree stays, the way on to the rest of them.
         self.assertNotIn('Life at a glance', page)
         self.assertNotIn('No dated events recorded yet', page)
-        self.assertIn('class="family-tree"', page)
+        self.assertIn('class="section section-family family-tree"', page)
 
     def test_the_word_stub_never_reaches_a_reader(self):
         self._family()

@@ -409,7 +409,7 @@ class FactNotesPageTests(base._Base):
         self.build()
         page = self.person_page()
         outside = page.replace(_key_facts(page), '')
-        notes = re.search(r'<ul class="fact-notes">.*?</ul>\s*(?=<div class="sect-head">|<h2)', page, re.S).group(0)
+        notes = re.search(r'<ul class="fact-notes">.*?</ul>\s*(?=</section>)', page, re.S).group(0)
         outside = outside.replace(notes, '')
         # The footer's link to the "Where the records differ" page is not a note.
         outside = re.sub(r'<p class="footer-row">.*?</p>', '', outside, flags=re.S)

@@ -144,6 +144,17 @@ Or ask your assistant to open the stylesheet for you.
 
 **More than one file.** If you would rather keep your changes in separate pieces (one for colours, one for the printed page, say), put each piece in its own file ending in `.css` in a folder called `css` beside `custom.css`: `.fha/design/css/`. Create the folder if it is not there. Every build copies those files into the site and every page uses them, after `custom.css`, in the order of their file names. To control the order, start the names with numbers: `1-colours.css`, then `2-print.css`. Delete a file and its changes are gone from the next build. An update never touches this folder either.
 
+**Pointing a rule at one part of a page.** Every page says what it is, and every part of a page that has its own heading has a name that stays the same after an update. The page's `<body>` is `class="page page-person"` on a person's page, `page-source` on a source, `page-place`, `page-event`, `page-photo`, `page-family`, `page-story`, `page-home` and so on, and on a page that is one record's it also carries that record's ID (`id="p-0f3a9c"`), so a rule can aim at one person. A part is a `<section>` with the name as its id and as a class, `section-` and the name, and its heading has the class `section-heading`. The life map on a person's page is `section-life-map`:
+
+```css
+.page-person .section-life-map { display: none; }          /* no map on person pages */
+#p-0f3a9c .section-friends { display: none; }              /* no friends list on this one person */
+.page-place .section-heading { font-size: 1.4rem; }        /* smaller headings on place pages */
+.page-source .section-says { background: #f7f2e4; }        /* a tint behind "What this record says" */
+```
+
+The whole list is the table "Section names" in TOOLING 12 (`TOOLING.md`, or `docs/TOOLING.md` in an installed archive); the ones you will use most are `key-facts`, `timeline`, `life-story`, `photos`, `stories`, `family`, `friends` and `records` on a person's page (`photos`, `stories` and `records` are also on place and event pages), and `says`, `people-named` and `transcription` on a source. Hiding a part with CSS only hides it on screen; the words are still in the page. Where a part had a class of its own before it was given a name, that class stays beside the new ones for one release, so a rule you wrote earlier keeps working; move it to the new name in that time.
+
 **How fast a change shows.** A change to `custom.css`, or to a file in `css`, shows up at the next `fha site` in about the time of any small change, not the long wait of a full build. Adding or removing a file in `css` takes a little longer, because every page has to learn about it; the build does that for you without rebuilding the pages. Only a change to the stock design files in `.fha/design/` (the ones an update brings) makes the next build a full one.
 
 If you run `fha site` when nothing has changed since the last build (no record, no setting, no style sheet, no photo, and nothing in the site folder itself), it takes a few seconds and says so in one line: "Nothing has changed since the last build on 11 December 2026 at 14:05; the site is up to date." It writes nothing. If the folder is marked not ready to share, it says again to run `fha site --full` before you share it. On a new day the build runs as usual, because the calendar and "what's new" pages depend on the date.

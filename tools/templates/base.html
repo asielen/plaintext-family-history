@@ -22,7 +22,10 @@
 <!-- fha:css root="{{ root_prefix }}" -->{{ chrome.css_links(root_prefix, extra_css|default([])) }}<!-- /fha:css -->
 {% if workbench %}<link rel="stylesheet" href="{{ root_prefix }}/assets/workbench.css">{% endif %}
 </head>
-<body{% block body_attrs %}{% endblock %}>
+{#- What the page is, so a style sheet can say "on a person's page" and a
+    page-edit tool can find the page: the kind of page (`page-person`) and,
+    on a page that is one record's, the record's own ID (`site_sections.py`). -#}
+<body{% if page_id %} id="{{ page_id }}"{% endif %} class="page{% if page_type %} page-{{ page_type }}{% endif %}{% block body_class %}{% endblock %}"{% block body_attrs %}{% endblock %}>
 {#- The first stop for the keyboard: straight to the page itself, past the
     menu and the search box. It shows only while it has focus. #}
 <a class="skip-link" href="#main">Skip to the page</a>
