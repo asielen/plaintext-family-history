@@ -83,7 +83,10 @@ class MissingSlotText(RuntimeError):
 
 class CrossedSites(RuntimeError):
     """Working out another site's words tried to write into the build's own
-    site (`fha site --both`): the page is not written."""
+    site (`fha site --both`). Nothing is written. Inside a slot (`SlotTable.slot`)
+    it is a miss: the own site's words stand, the page is written for the own
+    site, and it is never filled in for the other. Anywhere else (a block, a
+    choice, a derived or decided value) the page fails and is not written."""
 
 
 def _is_markup(value) -> bool:
@@ -209,7 +212,9 @@ class SlotTable:
         site's exact text). Every kept site's function is called, the own
         site's first, each time: whatever it notes about the page (a
         picture it made, a file it read) is noted for this page too. The
-        same words on every site give the same marker.
+        same words on every site give the same marker. Inside one site's own
+        words (`_inside`) only that site's function runs, and its text comes
+        back as it is, with no marker.
 
         The marker comes back as Markup when the own text is Markup, so the
         page treats it as it would have treated the text. No marker is made
@@ -231,8 +236,11 @@ class SlotTable:
                 value = self.within(site, texts[site])
             # Words worked out from a miss, or that tried to write into the
             # own site: that page is never filled in for this site.
-            except (MissingSlotText, CrossedSites):
+            except MissingSlotText:
                 return self._miss(own_value) if str(own_value) else self._miss(own_raw)
+            except CrossedSites:
+                why = 'slot: crossed sites'
+                return self._miss(own_value, why) if str(own_value) else self._miss(own_raw, why)
             got[site] = '' if value is None else value
         words = {site: str(v) for site, v in got.items()}
         if not words[self.own]:
@@ -258,7 +266,9 @@ class SlotTable:
         must land as it is (Markup, or a plain string escaping leaves
         alone): one that does not raises, since a block has no own words
         to fall back on. A block's words may hold other slots: `fill`
-        fills those in for the same site."""
+        fills those in for the same site. Inside one site's own words
+        (`_inside`) only that site's text is worked out, and comes back with
+        no marker."""
         for site in self.sites:
             if site not in texts:
                 raise ValueError(f'a block needs the {site} text')
@@ -286,7 +296,9 @@ class SlotTable:
         """The own site's answer where the sites make a different choice
         (show a line or not; how big a picture is drawn): `answers` is site
         -> a function giving that site's answer. When another kept site
-        answers otherwise, that page cannot be filled in for it: a miss."""
+        answers otherwise, that page cannot be filled in for it: a miss.
+        Inside one site's own words (`_inside`) only that site's answer is
+        worked out, and it is the answer."""
         for site in self.sites:
             if site not in answers:
                 raise ValueError(f'a choice needs the {site} answer')
@@ -310,7 +322,9 @@ class SlotTable:
         already says it) are worked out for each site from that site's own
         words, and are a slot in turn. `fn` must depend on its arguments
         alone, which must be strings or None, and `name` must say what it
-        works out. With no slot in the arguments it is just `fn(*args)`."""
+        works out. With no slot in the arguments it is just `fn(*args)`.
+        Inside one site's own words (`_inside`) it is `fn` read with that
+        site's words alone, not a slot."""
         if not any(isinstance(a, str) and self._prefix in a for a in args):
             return fn(*args)
         here = self._inside()
@@ -326,7 +340,8 @@ class SlotTable:
         arguments, for a choice a page makes by reading them (is this the
         record's own date? is this picture already on the page?). When the
         build keeps other sites and their words give another answer, that
-        page cannot be filled in for them: a miss."""
+        page cannot be filled in for them: a miss. Inside one site's own
+        words (`_inside`) it is read with that site's words alone."""
         def answer(site: str):
             return self.within(site, lambda: fn(
                 *(fill_value(a, lambda t: self.fill(t, site)) for a in args)))

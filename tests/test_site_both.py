@@ -206,6 +206,37 @@ class WatchedValueTests(unittest.TestCase):
         self.assertEqual({'a', 'c'} - dual, {'c'})
         self.assertIn('b', dual)
 
+    def test_emptying_a_kept_set_ends_in_either_sites_words(self):
+        import site_slots
+        import threading
+
+        def run(fn) -> None:
+            done: list = []
+            t = threading.Thread(target=lambda: done.append(fn()), daemon=True)
+            t.start()
+            t.join(5)
+            self.assertTrue(done, f'{fn} never ended')
+
+        def kept() -> site_both.TaintSet:
+            s = site_both.TaintSet({'a', 'b'}, self.watch, 'kept')
+            self.table.within(site_slots.LINKED, lambda: s.add('c'))
+            return s
+
+        for name, empty in (('clear', lambda s: s.clear()),
+                            ('s -= s', lambda s: _isub(s, s))):
+            with self.subTest(name):
+                s = kept()
+                run(lambda: self.table.within(site_slots.LINKED, lambda: empty(s)) or True)
+                # The family site's members are never taken out for the preview.
+                self.assertEqual(set(s._s), {'a', 'b'})
+                s = kept()
+                run(lambda: empty(s) or True)
+                self.assertEqual(set(s._s), set())
+        s = kept()
+        with self.assertRaises(RuntimeError):
+            self.table.within(site_slots.LINKED, s.pop)
+        self.assertIn(s.pop(), {'a', 'b'})
+
     def test_a_memo_kept_empty_and_filled_in_after_a_miss_is_marked(self):
         memo = site_both.TaintDict({}, self.watch, 'memo')
         memo['k'] = out = []
@@ -318,11 +349,14 @@ class NestedWordsTests(unittest.TestCase):
         import site_slots
         table = site_slots.SlotTable(site_slots.SHARED, (site_slots.LINKED,))
 
+        table.why = []
+
         def crosses():
             raise site_slots.CrossedSites('x')
         out = table.slot({site_slots.SHARED: lambda: 'family words', site_slots.LINKED: crosses})
         self.assertEqual(table.fill(out, site_slots.SHARED), 'family words')
         self.assertEqual(table.counted, 1)
+        self.assertEqual(table.why, ['slot: crossed sites'])
         with self.assertRaises(site_slots.MissingSlotText):
             table.fill(out, site_slots.LINKED)
 

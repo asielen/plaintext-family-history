@@ -829,6 +829,34 @@ class TaintSet(_WatchedSet):
     def __repr__(self) -> str:
         return f'TaintSet({self._s!r})'
 
+    # Emptying: the inherited ways loop until the set is empty, which in the
+    # preview's words it never is (the family site's members stay).
+    def clear(self) -> None:
+        if self._w.other():
+            # As `TaintDict.clear`: only what the preview's words added.
+            self._over.clear()
+            self._over_tags.clear()
+            return
+        self._tags.clear()
+        self._pending.clear()
+        self._s.clear()
+
+    def __isub__(self, other):
+        if other is self:
+            self.clear()
+            return self
+        for x in list(other):
+            self.discard(x)
+        return self
+
+    def pop(self):
+        if self._w.other():
+            raise RuntimeError(f'{self._why}: a member cannot be taken out of the family '
+                               "site's set while the preview's words are worked out")
+        x = next(iter(self))
+        self.discard(x)
+        return x
+
 
 class GuardAttr:
     """A builder value worked out on first use and set as a whole

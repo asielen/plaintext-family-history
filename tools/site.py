@@ -32180,9 +32180,12 @@ class _SiteBuilder:
 
     def _no_preview_writes(self, path: Path) -> None:
         """In `fha site --both`, nothing worked out for the preview's words
-        of a slot may write into the family site's folder: that page is not
-        written (it fails, and the family site is held back until it can be
-        built), and nothing is put in the folder for it."""
+        of a slot may write into the family site's folder, and nothing is put
+        in the folder for it. Raised inside a slot's words, it is a miss: the
+        family site's page is written and is never handed to the preview
+        (`site_slots.SlotTable.slot`). Raised anywhere else (a block, a
+        choice), that page fails, and the family site is held back until it
+        can be built."""
         if self._both_watching() and self.__dict__['_both'].other():
             raise site_slots.CrossedSites(
                 f'{Path(path).name}: a file was about to be written into the family '
