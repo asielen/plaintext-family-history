@@ -239,6 +239,21 @@ class SectionNameTests(_Both):
         self.assertGreater(both, 30)
 
 
+class WithoutJinjaTests(unittest.TestCase):
+    """A machine without Jinja2 still gets `fha site`'s and `fha serve`'s own
+    "install Jinja2" message, not a traceback from loading the names."""
+
+    def test_site_and_serve_load_without_jinja2(self):
+        import subprocess
+        code = ("import sys; sys.modules['jinja2'] = None; sys.modules['markupsafe'] = None; "
+                f"sys.path.insert(0, {str(ROOT / 'tools')!r}); "
+                "import site_sections, site, serve; print('ok')")
+        run = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
+                             encoding='utf-8')
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        self.assertIn('ok', run.stdout)
+
+
 class RegistryTests(unittest.TestCase):
 
     def test_a_name_the_registry_does_not_have_is_refused(self):

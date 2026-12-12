@@ -28,11 +28,21 @@ import html
 import re
 from pathlib import Path
 
+# Importable without Jinja2, so `fha site` and `fha serve` still reach their
+# own "install Jinja2" message instead of a traceback (they check after
+# importing this module).
 try:  # Jinja2 3 renamed `contextfunction`; the old name still works on 2.x
     from jinja2 import pass_context
-except ImportError:  # pragma: no cover - old Jinja2
-    from jinja2 import contextfunction as pass_context  # type: ignore[no-redef]
-from markupsafe import Markup
+except ImportError:  # pragma: no cover - old or missing Jinja2
+    try:
+        from jinja2 import contextfunction as pass_context  # type: ignore[no-redef]
+    except ImportError:
+        def pass_context(func):  # type: ignore[no-redef]
+            return func
+try:
+    from markupsafe import Markup
+except ImportError:  # pragma: no cover - missing with Jinja2
+    Markup = str  # type: ignore[misc,assignment]
 
 # Page type -> {section name: what it holds, in the owner's words}.
 # The order is the order a page shows them. A name is the same on every
