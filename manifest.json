@@ -20,14 +20,14 @@
     {
       "path": ".agents/skills/edit-site-page/SKILL.md",
       "category": "operating",
-      "sha256": "2f65f751a29f2b2220d1b638a5c98d98766bae306128c8408a050feb6997aa01",
+      "sha256": "6ea4ec88a5c12e7792912de68d5acf8c64d01cd641fa13f5666f9980e84a0519",
       "spec_version": "2.79",
       "src": ".claude/skills/edit-site-page/SKILL.md"
     },
     {
       "path": ".agents/skills/find-photos/SKILL.md",
       "category": "operating",
-      "sha256": "8d4ffafb4bb6888eb6cf0aab92868555aa01362ea82474749dabc487d977045a",
+      "sha256": "e5a23ee33dbb16650088aa4171f9b1b7348b658d48e72b0b36b98f93eda6f87b",
       "spec_version": "2.79",
       "src": ".claude/skills/find-photos/SKILL.md"
     },
@@ -228,13 +228,13 @@
     {
       "path": ".claude/skills/edit-site-page/SKILL.md",
       "category": "operating",
-      "sha256": "2f65f751a29f2b2220d1b638a5c98d98766bae306128c8408a050feb6997aa01",
+      "sha256": "6ea4ec88a5c12e7792912de68d5acf8c64d01cd641fa13f5666f9980e84a0519",
       "spec_version": "2.79"
     },
     {
       "path": ".claude/skills/find-photos/SKILL.md",
       "category": "operating",
-      "sha256": "8d4ffafb4bb6888eb6cf0aab92868555aa01362ea82474749dabc487d977045a",
+      "sha256": "e5a23ee33dbb16650088aa4171f9b1b7348b658d48e72b0b36b98f93eda6f87b",
       "spec_version": "2.79"
     },
     {
