@@ -1500,7 +1500,9 @@ def _section_answer(name: str, ctx: dict, files: _Files, conn, page: _Page | Non
         'feeds': feeds,
         'edit': _with_hidden(_format_edit(entry.edit, ctx), feeds, files, ctx['id'])
                 if entry else TOOLS_EDIT,
-        'looks': LOOKS.replace('{name}', name),
+        'looks': LOOKS.replace('{name}', name) + (
+            f' To leave this part off this page: `fha site hide {ctx["id"]} {name}`.'
+            if ctx['type'] in ('person', 'source', 'place') and ctx['id'] else ''),
     }
 
 
