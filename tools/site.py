@@ -11979,15 +11979,17 @@ class _SiteBuilder:
         (`Plan.outside_changed`: a mark taken off, a face named, a photo
         deleted, which only a scan can tell), or a person's names or pages
         changed (`Plan.people_changed`: the names decide which faces are of
-        a living person, and a person gone takes their gallery): a page
-        that may have to go is not kept. True when the section is held.
+        a living person, and a person gone takes their gallery), or an
+        event's page or what it shows changed (`Plan.events_changed`: an
+        event marked restricted takes its gallery and its title off the
+        photo pages): a page that may have to go is not kept. True when the section is held.
 
         The next build that can read the catalog writes every photo page and
         gallery again (this build keeps no fingerprints for them), and every
         record page built meanwhile, which has no photos from the catalog
         (`photos_held` on its record, `site_changes.plan_changed_build`)."""
         if (plan is None or plan.resume or plan.all_shared or self.photos_status != 'stale'
-                or plan.people_changed
+                or plan.people_changed or plan.events_changed
                 or any(key.startswith(('ph:', 'g:')) for key in plan.outside_changed)
                 or not (any(key.startswith(('ph:', 'g:')) for key in plan.units)
                         or 'photos' in (plan.menu or {}))):
@@ -32291,6 +32293,10 @@ class _SiteBuilder:
             'has_records_differ': bool(self._records_differ_cache),
             # The "Stories & events" link: only when stories.html is built.
             'has_stories': self._stories_page_built(),
+            # The "Photos" link: only when photos.html is built, or kept from
+            # the last build on an out-of-date catalog (`_hold_photo_section`,
+            # which one site may do and the other not).
+            'has_photos': self._photo_section_shown(),
         }
 
     # The links of `_menu_links_here` the footer shows (`_chrome.html`
@@ -32377,12 +32383,10 @@ class _SiteBuilder:
                 # switch and the home page link it (it is not in the menu of
                 # seven).
                 'has_map': self._map_data() is not None,
-                # The Questions, Records differ and Stories links.
+                # The Questions, Records differ, Stories and Photos links.
                 **(menu := self._menu_links())[0],
                 # Whether stories.html has an Events section.
                 'has_events': bool(self.event_views),
-                # The "Photos" link: only when photos.html is built.
-                'has_photos': self._photo_section_shown(),
                 # The "Charts" link: only when charts.html is built.
                 'has_charts': self._charts_page_built(),
                 # "How are two people related?" links: only when related.html

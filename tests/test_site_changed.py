@@ -1752,6 +1752,24 @@ class TestChangedBuildStalePhotoCatalog(_ArchiveCase):
         self.assertFalse((self.out / 'persons' / 'p-7g8h9jkamb.html').exists())
 
 
+    def test_an_event_restricted_is_never_held(self) -> None:
+        """The wedding, with a photo of its own, marked restricted: its
+        gallery and its title on the photo pages do not stay from the last
+        build."""
+        write_photo_catalog(self.root, extra_keywords={
+            'hartley-family-gathering.jpg': ['RELATED: e-5h4rq3mh5j']})
+        self.full_build()
+        gallery = 'galleries/e-5h4rq3mh5j.html'
+        self.assertIn(gallery, self.photo_section())
+        result = self.stale_quick_build(lambda: self.edit(
+            'events/hartley-cole-wedding_e-5h4rq3mh5j.md', 'kind: wedding\n',
+            'kind: wedding\nrestricted: true\n'))
+        self.assertFalse(self.held(result))
+        self.assertNotIn(gallery, self.photo_section())
+        self.assertEqual([rel for rel, data in self.photo_section().items()
+                          if b'Hartley-Cole wedding' in data], [])
+
+
 class TestHeldPhotoMenu(unittest.TestCase):
     """A held photo section shows Photos in the menu only when the last
     build's menu had it: a site whose photo pages had no Photos page never
@@ -1780,6 +1798,9 @@ class TestChangedBuildStalePhotoCatalogLinked(TestChangedBuildStalePhotoCatalog)
 
     def test_a_privacy_change_is_never_held(self) -> None:
         self.skipTest('the preview shows living people')
+
+    def test_an_event_restricted_is_never_held(self) -> None:
+        self.skipTest('the preview shows restricted events')
 
 
 _STATUS = re.compile(r'^(  status: )(accepted|suggested|rejected)$', re.M)

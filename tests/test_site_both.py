@@ -29,6 +29,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -44,7 +45,7 @@ import site_shared  # noqa: E402
 import site_status  # noqa: E402
 from fha import _load_site_module  # noqa: E402
 from site_equivalence import full_build_files, site_differences, site_files  # noqa: E402
-from test_site_changed import write_photo_catalog  # noqa: E402
+from test_site_changed import THOMAS, write_photo_catalog  # noqa: E402
 
 site = _load_site_module()
 
@@ -505,6 +506,58 @@ class BothWithPhotoCatalogTests(_BothCase):
         # pages still hand over with a catalog.
         self.assertTrue(any(k.startswith('p:') for k in out['both']['taken_keys']))
         self.assert_each_site_as_alone()
+
+
+class BothWithAStalePhotoCatalogTests(_BothCase):
+    """The family site keeps its photo pages on an out-of-date catalog (a
+    quick build after an edit), while the preview, built for the first
+    time, has none: no page is handed to the preview with the family site's
+    Photos link, which would lead to a page the preview does not have."""
+
+    photos = True
+
+    def test_the_preview_never_links_a_photos_page_it_does_not_have(self):
+        _quiet(site.run_site, self.root, self.shared_out)
+        self.assertTrue((self.shared_out / 'photos.html').is_file())
+        self.set_field(THOMAS, 'He spent most of his adult life',
+                       'He spent nearly all of his adult life')
+        _quiet(index_mod.update_index, self.root, {}, changed=True)
+        catalog = self.root / '.cache' / 'photos.sqlite'
+        when = time.time() - 10_000
+        os.utime(catalog, (when, when))
+        out = self.both(changed=True)
+        self.assertTrue(any('left as the last build made them' in m
+                            for m in out['shared']['messages']), out['shared']['messages'])
+        self.assertTrue((self.shared_out / 'photos.html').is_file())
+        self.assertFalse((self.linked_out / 'photos.html').exists())
+        got = site_files(self.linked_out)
+        self.assertEqual([rel for rel, data in got.items()
+                          if rel.endswith('.html') and b'photos.html' in data], [])
+        want = full_build_files(site, self.root, self.linked_out, linked=True)
+        self.assertEqual(site_differences(got, want), [], 'preview differs from its own build')
+
+
+class PhotosMenuLinkTests(unittest.TestCase):
+    """The menu's Photos link is one of the links each site works out for
+    itself (`_menu_links_here`), so a family site that keeps its photo
+    pages on an out-of-date catalog hands no page to a preview that has
+    none: the two sites' links differ, and that is a miss."""
+
+    def links(self, held: bool) -> dict:
+        builder = site._SiteBuilder.__new__(site._SiteBuilder)
+        builder.show_questions = False
+        builder._shared_questions_cache = []
+        builder._records_differ_cache = []
+        builder._stories_page_built = lambda: False
+        builder._photos_held = held
+        builder._held_photos_in_menu = held
+        builder._galleries = lambda: {}
+        return builder._menu_links_here()
+
+    def test_the_photos_link_is_compared_by_site(self):
+        self.assertTrue(self.links(True)['has_photos'])
+        self.assertFalse(self.links(False)['has_photos'])
+        self.assertNotIn('has_photos', site._SiteBuilder._FOOTER_LINKS)
 
 
 class MenuLinksTests(_BothCase):

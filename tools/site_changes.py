@@ -445,6 +445,9 @@ class Plan:
     # A person's names (`row:person`, `row:person_variant`) or page
     # (`page:person`) changed: a photo section is then never kept as it was.
     people_changed: bool = False
+    # An event's page or what it shows changed (`page:event`, `row:event`:
+    # one marked restricted leaves the site, and takes its gallery).
+    events_changed: bool = False
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -719,7 +722,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 photo_decisions={cat: dict(old.get(cat) or {})
                                  for cat in ('after:photo', 'after:gallery')},
                 people_changed=bool(changed_in('row:person') | changed_in('row:person_variant')
-                                    | changed_in('page:person')))
+                                    | changed_in('page:person')),
+                events_changed=bool(changed_in('row:event') | changed_in('page:event')))
 
 
 def _photo_groups_naming(builder, ids: set[str]) -> set[str] | None:
