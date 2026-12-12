@@ -9883,6 +9883,12 @@ class _SiteBuilder:
         # Pages that failed this build: {'key' or 'page', 'name', 'reason'}.
         self.skipped: list[dict] = []
         self._page_failures: list[tuple[Path, str]] = []
+        # Files this build could not copy or write into the site and only
+        # warned about (a style sheet held open, the tree library, a
+        # recording's copy): while any is listed, the build keeps no key
+        # (`site_noop`), so the next `fha site` tries them again rather than
+        # saying the site is up to date.
+        self.copy_failures: list[str] = []
 
         self.person_meta: dict[str, sqlite3.Row] = {}
         self.source_meta: dict[str, sqlite3.Row] = {}
@@ -11184,6 +11190,7 @@ class _SiteBuilder:
             self.messages.append(
                 f'WARNING: could not make a shareable copy of the recording {f["path"]} '
                 '(ffmpeg could not read it); the site lists it as kept in the archive.')
+            self.copy_failures.append(str(f['path']))
             entry['note'] = _with_role_note('recording kept in the archive', role_note)
             return entry
         entry.update(audio_href=_rel_href(dest, page_dir), audio_type=_AUDIO_TYPES[suffix],
@@ -22882,6 +22889,7 @@ class _SiteBuilder:
                 self.messages.append(
                     f'WARNING: could not copy the picture {src.name} for {what} ({e}). Run '
                     '`fha update-tools` to restore the tools\' pictures.')
+                self.copy_failures.append(src.name)
                 return None
             self._note_output(dest)
             return dest
@@ -27558,6 +27566,7 @@ class _SiteBuilder:
                                                    indent=2, ensure_ascii=False))
         except OSError as e:
             self.messages.append(f'WARNING: could not write tree data for {fmt_id_display(seed)} ({e}).')
+            self.copy_failures.append(f'tree data {seed}')
         return {'data_json': self._site_json(tree, _json_for_script), 'caption': caption,
                 'initial_depth': initial_depth,
                 'has_weak': any(n.get('line_confidence') == 'low' for n in tree['nodes']),
@@ -27577,6 +27586,7 @@ class _SiteBuilder:
             shutil.copytree(src, self.vendor_dir, dirs_exist_ok=True)
         except OSError as e:
             self.messages.append(f'WARNING: could not copy the tree library into the site ({e}).')
+            self.copy_failures.append('vendor')
 
     def _copy_assets(self) -> None:
         """Copy the design system - stylesheet, user override, self-hosted fonts -
@@ -27621,6 +27631,7 @@ class _SiteBuilder:
                         shutil.copy2(f, self.assets_dir / name)
         except OSError as e:
             self.messages.append(f'WARNING: could not copy the design assets into the site ({e}).')
+            self.copy_failures.append('assets')
 
     def _copy_css(self) -> None:
         """Copy `custom.css` and the extra style sheets of `design/css/` into
@@ -27631,11 +27642,13 @@ class _SiteBuilder:
             site_css.copy_css(self.assets_dir)
         except site_css.CssFolderError as e:
             self.messages.append(f'WARNING: {e.plain()} The site keeps its old style sheets.')
+            self.copy_failures.append('css')
         except OSError as e:
             named = f' {Path(e.filename).name}' if getattr(e, 'filename', None) else 's'
             self.messages.append(f'WARNING: could not copy the style sheet{named} into the site '
                                  f'({e.strerror or e}). The site shows its old styles until '
                                  'you run `fha site` again.')
+            self.copy_failures.append('css')
 
     # - home pedigree (#115) -
 
@@ -29820,6 +29833,7 @@ class _SiteBuilder:
             self.messages.append(
                 f'WARNING: could not write {path.name} ({e}), so {lost}. '
                 'Close any program using that file and run `fha site` again.')
+            self.copy_failures.append(path.name)
 
     def _attach_row_faces(self, entries: dict) -> dict:
         """Give each person in the search file the small round face a list
@@ -31265,6 +31279,7 @@ class _SiteBuilder:
                     f'WARNING: could not copy the drawing {src.name} into the site ({e}); '
                     'the pages that use it show without it. Run `fha update-tools` to '
                     'restore the tools\' drawings.')
+                self.copy_failures.append(src.name)
                 return None
             self._note_output(dest)
             return dest
@@ -32888,6 +32903,7 @@ class _SiteBuilder:
                 f'WARNING: could not write the {_SITE_MARKER_NAME} marker file ({e}); '
                 'the next rebuild may ask you to point --out at a new or empty folder.'
             )
+            self.copy_failures.append(_SITE_MARKER_NAME)
 
     def _reset_output(self) -> None:
         """Clear only the subtrees this tool owns, so a rebuild drops pages for
@@ -33489,12 +33505,19 @@ def _keep_key(archive_root: Path, out_dir: Path, start: dict | None, builder: _S
               writer, outputs: dict, pages: int) -> None:
     """A build finished in place: keep its key (`site_noop`) so the next
     quick build can stop at once if nothing changes. Not for a build with a
-    page it could not build, or whose journal could not be written. Nor
+    page it could not build, a file it could not copy or write, or whose
+    journal could not be written. Nor
     for a build made without an up-to-date photo catalog: its photo section
     is left out until `fha photoindex`, which is never "up to date". The
     build's warnings are kept with the key, so a build that stops at once
     says them again, word for word."""
     if start is None or builder.skipped or writer.broken:
+        return
+    # A file the build could not copy or write (a style sheet held open), a
+    # page it could not make, or a picture that failed: the folder is not
+    # what the archive asks for, so the next build must try again.
+    if (builder.copy_failures or builder._page_failures
+            or getattr(builder, '_failed_pictures', None)):
         return
     roots = builder.fha_config.get('roots')
     has_photos = isinstance(roots, dict) and bool(roots.get('photos'))

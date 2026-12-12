@@ -253,6 +253,27 @@ class EachPartOfTheKeyTests(_NoopCase):
         self.assert_carries_on()
         self.assert_stops()
 
+    def test_7_a_style_sheet_that_could_not_be_copied_is_copied_by_the_next_build(self):
+        """A colour change whose copy failed (a window held the file open)
+        is never "up to date": the next plain `fha site` copies it."""
+        design = Path(self._tmp.name) / 'design'
+        shutil.copytree(site_css.DESIGN_DIR, design)
+        with unittest.mock.patch.object(site_css, 'DESIGN_DIR', design):
+            (design / 'custom.css').write_text('body { color: #123456; }\n', encoding='utf-8')
+
+            def held_open(*_a, **_k):
+                raise PermissionError(13, 'The file is in use', 'custom.css')
+            with unittest.mock.patch.object(site_css, 'copy_css', held_open):
+                built = self.quick()
+            self.assertTrue(any('style sheet' in m for m in built['messages']), built['messages'])
+            self.assertFalse(site_journal.key_path(self.root, self.out).exists())
+            result = self.quick()
+            self.assertFalse(result.get('up_to_date'))
+            self.assertEqual((self.out / 'assets' / 'custom.css').read_bytes(),
+                             (design / 'custom.css').read_bytes())
+            self.assert_matches_full()
+            self.assert_stops()
+
     def test_7_custom_css_and_extra_sheets(self):
         design = Path(self._tmp.name) / 'design'
         shutil.copytree(site_css.DESIGN_DIR, design)
