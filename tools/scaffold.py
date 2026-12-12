@@ -3464,6 +3464,29 @@ def _report_plan(
             print(f'{archive_path} is already up to date.')
 
 
+def _warn_unmatched_style_rules(archive_root: Path) -> None:
+    """After an update, say which rules in the owner's own style files
+    (`.fha/design/custom.css`, `.fha/design/css/*.css`) match nothing now
+    (`site_css_check`, also lint W208). The check is the one just installed,
+    so it knows the new names. Its words are printed as they are; a failure
+    to run it never fails the update."""
+    import subprocess
+    check = archive_root / '.fha' / 'tools' / 'site_css_check.py'
+    if not check.is_file():
+        return
+    try:
+        done = subprocess.run([sys.executable, str(check), '--root', str(archive_root)],
+                              capture_output=True, text=True, encoding='utf-8',
+                              errors='replace', timeout=120,
+                              env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+    except (OSError, subprocess.SubprocessError):
+        return
+    if done.returncode == 0 and done.stdout.strip():
+        print()
+        print(done.stdout.rstrip())
+        print('`fha lint` shows the same lines (W208) whenever you want to check again.')
+
+
 def _cmd_update_tools(args: argparse.Namespace) -> int:
     """argparse bridge for `fha update-tools`."""
     repo_arg = getattr(args, 'repo', None)
@@ -3507,13 +3530,17 @@ def _cmd_update_tools(args: argparse.Namespace) -> int:
 
     repo_root = _resolve_repo_root(repo_arg)
     try:
-        return run_update_tools(
+        dry = bool(getattr(args, 'dry_run', False))
+        code = run_update_tools(
             archive_root,
             repo_root,
-            dry_run=bool(getattr(args, 'dry_run', False)),
+            dry_run=dry,
             verbose=bool(getattr(args, 'verbose', False)),
             ask=_terminal_ask(),
         ).exit_code
+        if not dry:
+            _warn_unmatched_style_rules(archive_root)
+        return code
     except ScaffoldError as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return EXIT_FAILURE

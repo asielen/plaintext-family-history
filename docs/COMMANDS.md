@@ -2618,6 +2618,8 @@ Build a browsable family website you can open in any browser.
   fha site unhide ID NAME...  Put a part back on that page
   fha site trace PAGE [PART | "words"]  Say which record, field and file a part of a built
                           page comes from, and what to edit (reads only; --json for skills)
+  fha site snapshot PAGE  Take pictures of one built page at phone and desktop width
+                          (reads only; --widths, --dark, --site preview, --out DIR)
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
   fha site --fresh        Start over, rather than carry on from where a stopped build left off
@@ -2634,16 +2636,18 @@ Living people and restricted material are redacted by default.
 
 | Argument | What it does |
 |---|---|
-| `[{pictures,set,unset,look,home,hide,unhide,trace}]` | `pictures`: only save the web copy of every picture, write no pages. `set` and `unset`: change a site setting in fha.yaml (build nothing). `look`: change the colours, text size, typefaces, spacing, portrait or tile size in custom.css (build nothing). `home`: write the words at the top of the home page (notes/home.md; build nothing). `hide` and `unhide`: leave a part off one person, source or place page, or put it back (the `site: hide:` key in its record; build nothing). `trace`: say which record, field and file a part of a built page, or some words on it, come from (reads only). |
+| `[{pictures,set,unset,look,home,hide,unhide,trace,snapshot}]` | `pictures`: only save the web copy of every picture, write no pages. `set` and `unset`: change a site setting in fha.yaml (build nothing). `look`: change the colours, text size, typefaces, spacing, portrait or tile size in custom.css (build nothing). `home`: write the words at the top of the home page (notes/home.md; build nothing). `hide` and `unhide`: leave a part off one person, source or place page, or put it back (the `site: hide:` key in its record; build nothing). `trace`: say which record, field and file a part of a built page, or some words on it, come from (reads only). `snapshot`: take pictures of one built page at phone and desktop width (reads the built site only; builds nothing). |
 | `--text` `TEXT` | With `home`: the new home page words, written whole. |
 | `--file` `PATH` | With `home`: take the new home page words from this text file. |
 | `--show` | With `home`: print the home page words as they are now. |
 | `[SETTING VALUE ...]` | With `set`: the setting and its new value. With `unset`: the setting. With `look`: the dial and its new value. With `trace`: the page (a path in the site folder, its address, or a record ID), then a part name, #anchor or "words on the page". |
 | `--json` | With `trace`: the answer as JSON, for the page-edit skill. |
 | `--list` | With `set`: show every setting, its value now and what it does. With `look`: show every dial. |
-| `--dark` `VALUE` | With `look` and a colour dial: the colour to use on dark screens. |
+| `--dark` `[VALUE]` | With `look` and a colour dial: the colour to use on dark screens. With `snapshot`: show the page as a dark-mode screen shows it. |
+| `--widths` `W,W` | With `snapshot`: the screen widths to photograph, in pixels (default 390,1280: a phone and a computer). |
+| `--site` `{shared,preview}` | With `snapshot`: photograph the shared site (default) or your private preview (built with `fha site --linked`). |
 | `--reset` | With `look`: put one dial (or every dial, with no name) back to the design's own. |
-| `--out` `PATH` | Output directory (default: generated/site/, or generated/site-linked/ with --linked). |
+| `--out` `PATH` | Output directory (default: generated/site/, or generated/site-linked/ with --linked). With `snapshot`: the folder for the pictures (default: .cache/site-snapshots/). |
 | `--standalone` | Self-contained, redacted snapshot safe to share (default). |
 | `--linked` | Local developer preview: real paths, no copies, no redaction. |
 | `--both` | Build the shareable site and your private preview in one go, into their usual folders. Pages that are the same on both are worked out once. |
