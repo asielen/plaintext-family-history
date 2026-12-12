@@ -169,7 +169,7 @@ def _same(a, b) -> bool:
         return True
     try:
         return bool(a == b)
-    except Exception:  # noqa: BLE001 - not comparable is not the same
+    except Exception:  # noqa: BLE001 (not comparable counts as not the same)
         return False
 
 
@@ -292,7 +292,7 @@ class Watch:
                     done.add(method)
                     getattr(self.twin, method)()
                 theirs = self.twin.__dict__.get(name, _MISSING)
-            except Exception:  # noqa: BLE001 - not worked out is not the same
+            except Exception:  # noqa: BLE001 (not worked out counts as not the same)
                 continue
             mine = builder.__dict__.get(name, _MISSING)
             if theirs is _MISSING:
@@ -595,7 +595,7 @@ class TaintDict(dict):
             return False
         try:
             theirs = getattr(twin, self._twin_method)(k)
-        except Exception:  # noqa: BLE001 - not worked out is not the same
+        except Exception:  # noqa: BLE001 (not worked out counts as not the same)
             return False
         return _same(dict.get(self, k, _MISSING), theirs)
 

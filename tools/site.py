@@ -1802,7 +1802,7 @@ def _same_plain(a, b) -> bool:
     that cannot say is not (`_SiteBuilder._merged`)."""
     try:
         return bool(a == b)
-    except Exception:  # noqa: BLE001 - not comparable is not the same
+    except Exception:  # noqa: BLE001 (not comparable counts as not the same)
         return False
 
 
@@ -22693,7 +22693,7 @@ class _SiteBuilder:
                     theirs = table.within(site_slots.LINKED,
                                           lambda: picked(self._profile_photo_file(pid, True)))
                     differs = theirs != picked(own)
-                except Exception:  # noqa: BLE001 - not worked out is not the same
+                except Exception:  # noqa: BLE001 (not worked out counts as not the same)
                     differs = True
                 if differs:
                     table.count('choice: portrait')
@@ -31610,7 +31610,7 @@ class _SiteBuilder:
             return None
         try:
             return table.within(site_slots.LINKED, fn)
-        except Exception:  # noqa: BLE001 - not worked out is not the same
+        except Exception:  # noqa: BLE001 (not worked out counts as not the same)
             table.count('preview part failed')
             return None
 
@@ -31630,7 +31630,7 @@ class _SiteBuilder:
         own = table.within(table.own, lambda: fn(*args))
         try:
             theirs = getattr(self.__dict__['_both'].twin, name)(*args)
-        except Exception:  # noqa: BLE001 - not worked out is not the same
+        except Exception:  # noqa: BLE001 (not worked out counts as not the same)
             table.count(f'not worked out for the preview: {name}')
             return own
         if not site_both._same(own, theirs):
