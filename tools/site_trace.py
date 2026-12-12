@@ -34,7 +34,12 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import site_journal
+from _lib import (VITAL_SUBJECT_ROLES, claim_is_own_vital, claim_role_pairs, claim_subjects,
+                  normalize_id, sqlite_readonly_uri)
 from site_sections import SECTIONS
+
+# The ties the Friends & associates part shows (site.py `_FAMILY_GROUPS`).
+_SOCIAL_TIES = ('friend', 'associate', 'neighbor')
 
 # - what each part of a page is made from -
 
@@ -47,6 +52,7 @@ SETTING = 'setting'    # a `site:` setting in fha.yaml
 PHOTOS = 'photos'      # the photo catalog: the photos' own details
 FILES = 'files'        # a source's attached files (scans, transcripts)
 TOOLS = 'tools'        # worked out by the tools from the records
+LINKED = 'linked'      # the source records this part of the page links
 
 
 @dataclass(frozen=True)
@@ -143,9 +149,10 @@ TRACE: dict[str, dict[str, Trace]] = {
             'the write-biography skill drafts new words, `fha confirm draft {id}` accepts a draft)',
             Feed(HEADING, 'Biography', 'the `## Biography` part of the person file')),
         'recordings': _t(
-            'The recording\'s source record ({file} names the speakers); a voice goes public only '
-            'with `recording_ok: true` on that source, which you add yourself.',
-            Feed(TOOLS, 'speakers', 'interview sources whose `speakers:` name this person')),
+            'The recording\'s own source record ({linked}): its `speakers:` line says who is '
+            'heard. A voice goes public only with `recording_ok: true` on that source, which you '
+            'add yourself.',
+            Feed(LINKED, 'sources', 'the interview sources whose `speakers:` name this person')),
         'photos': _t(_PHOTO_EDIT, _PHOTOS),
         'stories': _t(
             'fha person edit {id} --section stories --text "..."; a shared story: '
@@ -179,8 +186,12 @@ TRACE: dict[str, dict[str, Trace]] = {
         'shared-records': _t(
             TOOLS_EDIT + ' Who a record names is a fact: the review-claims skill.',
             Feed(TOOLS, 'shared', 'the people named on the same source records')),
-        'friends': _t(FACT_EDIT, Feed(CLAIMS, 'roles', 'accepted claims naming others in a role '
-                                      '(witness, neighbour, sponsor)')),
+        'friends': _t(
+            'How each friend knew him: edit that line under ## Friends & Family in {file}. A tie '
+            'from a record is a fact: the review-claims skill.',
+            Feed(HEADING, 'Friends & Family', 'your own lines under `## Friends & Family` in the '
+                 'person file'),
+            Feed(CLAIMS, 'roles', 'the accepted friend, associate and neighbour ties')),
         'fact-notes': _t(
             'The weigh-evidence skill lays the records side by side and can write up why one is right.',
             Feed(CLAIMS, 'differ', 'accepted claims whose records disagree')),
@@ -260,7 +271,7 @@ TRACE: dict[str, dict[str, Trace]] = {
             'fha event add {id} --person p-... (or `fha event remove`); a part someone played is a '
             'fact: the review-claims skill.',
             Feed(FIELD, 'subjects', 'the people the event record names'),
-            Feed(CLAIMS, 'event', 'accepted claims tied to the event')),
+            Feed(CLAIMS, 'people', 'accepted claims about those people tied to the event')),
         'story': _t('fha event edit {id} --section story --text "..."',
                     Feed(HEADING, 'Story', 'the `## Story` part of the event record')),
         'stories': _t(_STORY_EDIT, _STORIES),
@@ -438,6 +449,7 @@ _BLOCKS = frozenset({'p', 'li', 'dt', 'dd', 'td', 'th', 'figcaption', 'h1', 'h2'
                      'h5', 'h6', 'blockquote', 'summary', 'pre'})
 _BREAKS = _BLOCKS | {'div', 'section', 'aside', 'article', 'tr', 'ul', 'ol', 'dl', 'br',
                      'figure', 'header', 'footer', 'nav', 'table', 'details', 'main'}
+_RECORD_LINK = re.compile(r'(?:^|/)(?:sources|persons)/([ps]-[0-9a-z]+)\.html', re.I)
 _FN_SOURCE = re.compile(r'(?:^|/)sources/(s-[0-9a-z]+)\.html', re.I)
 
 
@@ -458,6 +470,7 @@ class _Page(HTMLParser):
         self.block_refs: dict[int, set] = {}
         self.fact_refs: dict[str, set] = {}
         self.fn_source: dict[str, str] = {}
+        self.links: dict[str, list[str]] = {}   # part or section -> records it links
         self._stack: list[dict] = []
         self._last_fact: str | None = None
         self._blocks = 0
@@ -523,6 +536,13 @@ class _Page(HTMLParser):
             m = _FN_SOURCE.search(href)
             if m:
                 self.fn_source[ctx['fn']] = m.group(1)
+        if tag == 'a' and not ctx.get('fn'):
+            m = _RECORD_LINK.search(href)
+            area = ctx.get('part') or ctx.get('section')
+            if m and area:
+                linked = self.links.setdefault(area, [])
+                if m.group(1) not in linked:
+                    linked.append(m.group(1))
         if fid:
             self.ids.setdefault(fid, dict(ctx))
         if tag not in _VOID:
@@ -626,7 +646,7 @@ def _open_index(root: Path) -> sqlite3.Connection | None:
     if not db.is_file():
         return None
     try:
-        conn = sqlite3.connect(f'file:{db.as_posix()}?mode=ro', uri=True)
+        conn = sqlite3.connect(sqlite_readonly_uri(db), uri=True)
         conn.row_factory = sqlite3.Row
         conn.execute('SELECT 1 FROM persons LIMIT 1')
         return conn
@@ -770,7 +790,8 @@ def _claims_for(conn, ptype: str, rid: str, kinds: str, sources: set[str] | None
     """The accepted claims about record `rid` of the kinds named (a comma
     list of claim types; '*' and the other words in `TRACE` mean any)."""
     types = [k for k in kinds.split(',') if k and k not in ('*', 'dated', 'places', 'roles',
-                                                            'differ', 'source', 'place', 'event')]
+                                                            'differ', 'source', 'place', 'event',
+                                                            'people')]
     where, args = ["c.status = 'accepted'"], []
     if ptype in ('person', 'family'):
         pids = rid.split('_') if ptype == 'family' else [rid]
@@ -787,8 +808,18 @@ def _claims_for(conn, ptype: str, rid: str, kinds: str, sources: set[str] | None
         where.append('(c.id IN (SELECT claim_id FROM event_claims WHERE event_id = ?) '
                      'OR c.source_id IN (SELECT source_id FROM event_sources WHERE event_id = ?))')
         args += [rid, rid]
+        if kinds == 'people':
+            # Only what the records say of the event's own people.
+            where.append('c.id IN (SELECT claim_id FROM claim_persons WHERE person_id IN '
+                         '(SELECT person_id FROM event_people WHERE event_id = ?))')
+            args.append(rid)
     else:
         return []
+    if kinds == 'roles' and ptype == 'person':
+        # The friend, associate and neighbour ties, as Friends & associates reads them.
+        where.append(f'c.id IN (SELECT claim_id FROM relationships WHERE person_id = ? '
+                     f'AND rel IN ({",".join("?" * len(_SOCIAL_TIES))}))')
+        args += [rid, *_SOCIAL_TIES]
     if kinds == 'places':
         where.append('c.place_id IS NOT NULL')
     if types:
@@ -800,9 +831,27 @@ def _claims_for(conn, ptype: str, rid: str, kinds: str, sources: set[str] | None
     rows = _all(conn, 'SELECT c.id, c.type, c.status, c.value, c.date_edtf, c.source_id, s.path '
                 f'FROM claims c LEFT JOIN sources s ON s.id = c.source_id WHERE {" AND ".join(where)} '
                 'ORDER BY c.date_min, c.id', args)
+    if ptype in ('person', 'family'):
+        pids = {normalize_id(p) for p in (rid.split('_') if ptype == 'family' else [rid])}
+        rows = [r for r in rows if _about(conn, r['id'], r['type'], pids)]
     return [{'id': r['id'], 'type': r['type'], 'status': r['status'], 'source': r['source_id'],
              'file': _rel(r['path']), 'value': r['value'] or '', 'date': r['date_edtf'] or ''}
             for r in rows]
+
+
+def _about(conn, claim_id: str, claim_type: str, pids: set[str]) -> bool:
+    """Is the claim about one of `pids`, not only naming them? A birth
+    record names the parents and a death record the informant; the page
+    reads a vital claim as a person's own only when it is
+    (`_lib.claim_is_own_vital`, as `_SiteBuilder._claim_is_own_vital`), and
+    any other claim by its subjects (`_lib.claim_subjects`)."""
+    ctype = str(claim_type or '').strip().lower()
+    if ctype in VITAL_SUBJECT_ROLES:
+        return any(claim_is_own_vital(conn, pid, claim_id, ctype) for pid in pids)
+    rows = _all(conn, 'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                'ORDER BY position', (claim_id,))
+    pairs = claim_role_pairs((normalize_id(str(r[0])), r[1]) for r in rows)
+    return bool(pids & set(claim_subjects(ctype, pairs)))
 
 
 # - the build's record of the page -
@@ -873,8 +922,8 @@ def resolve_page(root: Path, out_dir: Path, page: str) -> tuple[Path, str, str]:
                 if (out_dir / rel).is_file():
                     return out_dir, rel, fragment
             return out_dir, '/'.join(segs), fragment
-    elif '#' in page:
-        page, fragment = page.split('#', 1)
+    elif '#' in page and not Path(page).exists():
+        page, fragment = page.rsplit('#', 1)
     if _ID_RE.fullmatch(page):
         rid = page.lower()
         folder = _PAGE_DIRS.get(rid[0])
@@ -893,6 +942,10 @@ def resolve_page(root: Path, out_dir: Path, page: str) -> tuple[Path, str, str]:
             raise TraceError(f'{page} is not a page of a site built by fha site (no site folder '
                              'around it).') from None
     rel = _rel(page).lstrip('./') if page not in ('', '/', '.') else 'index.html'
+    if not (out_dir / rel).exists() and (Path(root) / rel).exists():
+        # A path from the archive's own folder (generated/site/persons/...).
+        found, inner, _none = resolve_page(root, out_dir, str(Path(root).absolute() / rel))
+        return found, inner, fragment
     if (out_dir / rel).is_dir():
         rel = rel.rstrip('/') + '/index.html'
     if not rel.lower().endswith('.html'):
@@ -915,7 +968,23 @@ def _resolve_feed(feed: Feed, ctx: dict, files: _Files, conn, *, claims_cap: int
     root, rid, ptype, main = ctx['root'], ctx['id'], ctx['type'], ctx['main']
     out = {'kind': feed.kind, 'what': feed.what, 'words': feed.words, 'how': 'map'}
     what = feed.what.replace('{id}', rid or '')
-    if feed.kind == FIELD and main:
+    if feed.kind == FIELD and ptype == 'family' and len(ctx['files']) > 1:
+        # One part per partner: both partners' own files.
+        out['files'] = []
+        for rel in ctx['files']:
+            found = _field_lines(files, rel, what.split(','))
+            out['files'].append({'file': rel, 'role': ', '.join(n for _l, n in found),
+                                 'line': found[0][0] if found else None})
+    elif feed.kind == LINKED:
+        ids = [i for i in (ctx.get('links') or {}).get(ctx.get('area') or '', []) if i.startswith('s-')]
+        out['sources'] = []
+        for sid in ids:
+            row = _one(conn, 'SELECT title, path FROM sources WHERE id = ?', (sid,))
+            out['sources'].append({'id': sid, 'title': row['title'] if row else '',
+                                   'file': _rel(row['path']) if row else ''})
+        if len(out['sources']) == 1:
+            out['file'] = out['sources'][0]['file']
+    elif feed.kind == FIELD and main:
         found = _field_lines(files, main, what.split(','))
         out.update(file=main, field=', '.join(name for _n, name in found) or what.split(',')[0],
                    line=found[0][0] if found else None)
@@ -993,19 +1062,84 @@ def _yaml_path_at(lines: list[str], n: int) -> str:
     return '.'.join(k for _i, k in path)
 
 
-def _search_file(files: _Files, rel: str, query: str) -> dict | None:
+# Front-matter keys the tools keep in step with others (`aliases:` mirrors the
+# name and other names), or that are no one's words: a match there is not
+# where the words are written.
+_TOOL_KEPT = frozenset({'id', 'aliases', 'created', 'tier', 'version'})
+
+
+def _key_at(rel: str, lines: list[str], n: int, fm_end: int) -> str:
+    """The key path line `n` sits under; in places.yaml, inside its place's
+    entry (`hierarchy`, `notes`), the entry's `id` left off."""
+    path = _yaml_path_at(lines[:fm_end] if 0 < n <= fm_end else lines, n)
+    if rel == 'places/places.yaml' and path.startswith('id.'):
+        path = path[3:]
+    return path
+
+
+def _place_entry(lines: list[str], lid: str) -> tuple[int, int] | None:
+    """(first, last) line numbers of place `lid`'s entry in places.yaml."""
+    start = None
+    for n, line in enumerate(lines, 1):
+        if start is None:
+            if re.match(rf'^-\s+id:\s*{re.escape(lid)}\b', line):
+                start = n
+        elif re.match(r'^-\s', line):
+            return start, n - 1
+    return (start, len(lines)) if start else None
+
+
+def _entry_id(lines: list[str], n: int) -> str | None:
+    """The id of the YAML list entry line `n` sits in (a place in
+    places.yaml), or None."""
+    for line in reversed(lines[:n]):
+        m = re.match(r'^-\s+id:\s*(\S+)', line)
+        if m:
+            return m.group(1)
+        if re.match(r'^-\s', line):
+            break
+    return None
+
+
+def _claim_at(lines: list[str], n: int) -> str | None:
+    """The claim (`id: c-...`) whose block line `n` sits in, or None."""
+    first = n
+    while first > 1 and not re.match(r'^-\s', lines[first - 1]) and not lines[first - 1].startswith('#'):
+        first -= 1
+    last = n
+    while last < len(lines) and not re.match(r'^(?:-\s|#)', lines[last]):
+        last += 1
+    for line in lines[first - 1:last]:
+        m = re.search(r'\bid:\s*["\']?(c-[0-9a-z]+)', line)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _search_file(files: _Files, rel: str, query: str, *, place: str | None = None) -> dict | None:
     """Where in file `rel` the words are written: {'file', 'line',
-    'heading' or 'field'}, or None. Lines the tools write (generated blocks,
-    the tool notes, a person file's summary lines) are not counted."""
+    'heading' or 'field', and 'claim' or 'place' when the line is part of
+    one}, or None. Lines the tools write (generated blocks, the tool notes,
+    a person file's summary lines, `aliases:`), and YAML comments, are not
+    counted. In places.yaml with `place`, only that place's entry."""
     lines = files.lines(rel)
     if not lines:
         return None
     is_yaml = rel.endswith(('.yaml', '.yml'))
     fm_end = 0 if is_yaml else _front_matter_end(lines)
+    span = _place_entry(lines, place) if (place and rel == 'places/places.yaml') else None
+    if place and rel == 'places/places.yaml' and span is None:
+        return None
     usable: list[tuple[int, str]] = []
     heading, generated = None, False
     headings: dict[int, str | None] = {}
     for n, line in enumerate(lines, 1):
+        if span and not span[0] <= n <= span[1]:
+            continue
+        if (is_yaml or n <= fm_end) and line.lstrip().startswith('#'):
+            continue
+        if (is_yaml or n <= fm_end) and _key_at(rel, lines, n, fm_end).split('.')[0] in _TOOL_KEPT:
+            continue
         if n > fm_end and not is_yaml:
             if 'GENERATED-BEGIN' in line:
                 generated = True
@@ -1040,11 +1174,18 @@ def _search_file(files: _Files, rel: str, query: str) -> dict | None:
         return None
     out = {'file': rel, 'line': hit}
     if is_yaml:
-        out['field'] = _yaml_path_at(lines, hit)
+        out['field'] = _key_at(rel, lines, hit, fm_end)
+        if rel == 'places/places.yaml':
+            out['place'] = _entry_id(lines, hit)
     elif hit <= fm_end:
         out['field'] = _yaml_path_at(lines[:fm_end], hit)
     elif headings.get(hit):
         out['heading'] = headings[hit]
+        claim = _claim_at(lines, hit) if headings[hit].lower() == 'claims' else None
+        if claim:
+            out['claim'] = claim
+    if not out.get('field'):
+        out.pop('field', None)
     return out
 
 
@@ -1053,21 +1194,31 @@ def _record_of_file(rel: str) -> str | None:
     return m.group(1).lower() if m else None
 
 
+_PLACE_FLAGS = {'kind': '--kind WORD', 'alt_names': '--aka NAME', 'aka': '--aka NAME',
+                'history': '--history "PERIOD | HIERARCHY"', 'coords': '--coords "LAT, LON"'}
+
+
 def _edit_for_hit(hit: dict, ctx: dict) -> str:
     """The command or file that changes words found at `hit`."""
     rel, line = hit['file'], hit.get('line')
     heading, field = hit.get('heading'), hit.get('field') or ''
     near = f'edit {rel} near line {line}' if line else f'edit {rel}'
+    if hit.get('claim'):
+        return FACT_EDIT
     if rel == 'notes/home.md':
         return 'fha site home --text "..." (`fha site home --show` prints the words as they are now)'
     if rel == 'fha.yaml':
-        key = field[5:] if field.startswith('site.') else field
-        return f'fha site set {key} "..."' if field.startswith('site.') else near
+        return f'fha site set {field[5:]} "..."' if field.startswith('site.') else near
     if rel == 'places/places.yaml':
-        lid = ctx['id'] if ctx['type'] == 'place' else 'l-...'
-        if field.endswith('notes'):
+        lid = hit.get('place') or (ctx['id'] if ctx['type'] == 'place' else None) or 'l-...'
+        key = field.split('.')[0]
+        if key == 'notes':
             return f'fha places edit-note {lid} --old-text "..." --text "..."'
-        return f'fha places set {lid} ... ({field.split(".")[-1]}), or {near}'
+        if key in _PLACE_FLAGS:
+            return f'fha places set {lid} {_PLACE_FLAGS[key]}'
+        if key:
+            return f'edit the `{key}:` line of {lid} in places/places.yaml (line {line})'
+        return near
     if rel == 'notes/discoveries.md':
         return '`fha confirm discovery --list`, then `fha confirm discovery --edit N "new words"`'
     if rel.startswith('notes/narratives/'):
@@ -1085,9 +1236,11 @@ def _edit_for_hit(hit: dict, ctx: dict) -> str:
                     'Biography: give all of it, with --dry-run first to see the change)')
         if section:
             return f'fha person edit-note {rid} --section {section} --old-text "..." --text "..."'
+        if (heading or '').lower() == 'friends & family':
+            return f'edit {rel} near line {line} (your line under ## Friends & Family)'
         if key == 'name':
-            return f'fha person rename {rid} "New Name"'
-        if key in ('name_variants', 'also_known_as', 'married_name', 'name_at_birth', 'aliases'):
+            return f'fha person rename {rid} "New Name" (add --keep-variant to keep the old one)'
+        if key in ('name_variants', 'also_known_as', 'married_name', 'name_at_birth'):
             return f'fha person aka {rid} --add "NAME" (or --remove "NAME")'
         if key == 'tags':
             return f'fha person tag {rid} --add TAG (or --remove TAG)'
@@ -1102,7 +1255,8 @@ def _edit_for_hit(hit: dict, ctx: dict) -> str:
         return near
     if rid and rid.startswith('e-'):
         if (heading or '').lower() == 'story':
-            return f'fha event edit {rid} --section story --text "..."'
+            return (f'fha event edit {rid} --section story --text "..." (it writes the whole '
+                    'Story: give all of it, with --dry-run first)')
         if (heading or '').lower() == 'notes':
             return f'fha event edit-note {rid} --section notes --old-text "..." --text "..."'
         return near
@@ -1111,21 +1265,86 @@ def _edit_for_hit(hit: dict, ctx: dict) -> str:
     return near
 
 
+def _hidden_note(files: _Files, rel: str | None, heading: str | None, rid: str | None) -> str:
+    """A sentence naming what a part holds that the shared page does not
+    show (an AI draft not yet accepted, private words) or that a whole-part
+    write would drop (a picture line in notes/home.md), or ''."""
+    lines = files.lines(rel) if rel else None
+    if not lines:
+        return ''
+    if rel == 'notes/home.md':
+        pics = [n for n, line in enumerate(lines, 1) if '![[' in line]
+        if not pics:
+            return ''
+        where = ', '.join(f'line {n}' for n in pics[:3])
+        return (f' notes/home.md also holds a picture ({where}, a `![[...]]` line): '
+                '`fha site home --text` writes the whole file, so keep that line in the new words, '
+                f'or edit notes/home.md near the words you want to change.')
+    if not heading or heading == '*':
+        return ''
+    start = _first_line(lines, rf'^##\s+{re.escape(heading)}\s*$')
+    if start is None:
+        return ''
+    found = []
+    for n in range(start + 1, len(lines) + 1):
+        line = lines[n - 1]
+        if re.match(r'^##\s', line):
+            break
+        if 'AI-DRAFT' in line and not any(k == 'draft' for k, _n in found):
+            found.append(('draft', n))
+        elif re.search(r'<!--\s*private', line, re.I) and not any(k == 'private' for k, _n in found):
+            found.append(('private', n))
+    if not found:
+        return ''
+    words = {'draft': 'an AI draft not yet accepted', 'private': 'private words'}
+    held = ' and '.join(f'{words[k]} (line {n})' for k, n in found)
+    out = (f' Under ## {heading}, {rel} also holds {held}, which the shared page does not show, '
+           'so they cannot be copied from the page. A command that writes the whole part would '
+           f'replace them: edit {rel} near line {found[0][1]}')
+    if any(k == 'draft' for k, _n in found) and rid:
+        out += f', or accept the draft with `fha confirm draft {rid}`'
+    if rid and rid.startswith('p-'):
+        out += f'; to add a line, `fha person note {rid}`'
+    return out + '.'
+
+
+def _first_line(lines: list[str], pattern: str) -> int | None:
+    rx = re.compile(pattern, re.I)
+    return next((n for n, line in enumerate(lines, 1) if rx.search(line)), None)
+
+
 def _format_edit(edit: str, ctx: dict) -> str:
-    return edit.replace('{id}', ctx['id'] or 'ID').replace('{file}', ctx['main'] or 'the record file')
+    linked = [i for i in (ctx.get('links') or {}).get(ctx.get('area') or '', []) if i.startswith('s-')]
+    return (edit.replace('{id}', ctx['id'] or 'ID')
+            .replace('{file}', ctx['main'] or 'the record file')
+            .replace('{linked}', ', '.join(linked) if linked else 'the source the page links there'))
+
+
+def _with_hidden(edit: str, feeds: list[dict], files: _Files, rid: str | None) -> str:
+    """`edit`, followed by what the part's own files hold that the page
+    does not show (`_hidden_note`)."""
+    for feed in feeds:
+        if feed.get('file') == 'notes/home.md' or (feed.get('kind') == HEADING and feed.get('file')):
+            note = _hidden_note(files, feed['file'], feed.get('heading'), rid)
+            if note and note not in edit:
+                edit += note
+    return edit
 
 
 def _section_answer(name: str, ctx: dict, files: _Files, conn, page: _Page | None) -> dict:
     entry = TRACE.get(ctx['type'], {}).get(name)
     about = SECTIONS.get(ctx['type'], {}).get(name, '')
     shown = next((s for s in (page.sections if page else ()) if s['name'] == name), None)
+    ctx = dict(ctx, area=name)
+    feeds = [_resolve_feed(f, ctx, files, conn) for f in entry.feeds] if entry else []
     return {
         'section': name, 'about': about,
         'heading': shown['heading'] if shown else '',
         'on_page': shown is not None,
         'how': 'map',
-        'feeds': [_resolve_feed(f, ctx, files, conn) for f in entry.feeds] if entry else [],
-        'edit': _format_edit(entry.edit, ctx) if entry else TOOLS_EDIT,
+        'feeds': feeds,
+        'edit': _with_hidden(_format_edit(entry.edit, ctx), feeds, files, ctx['id'])
+                if entry else TOOLS_EDIT,
         'looks': LOOKS.replace('{name}', name),
     }
 
@@ -1133,9 +1352,15 @@ def _section_answer(name: str, ctx: dict, files: _Files, conn, page: _Page | Non
 def _part_answer(part: str, ctx: dict, files: _Files, conn) -> dict:
     parts = {**PARTS.get('*', {}), **PARTS.get(ctx['type'], {})}
     label, entry = parts[part]
-    return {'section': None, 'part': part, 'about': label, 'how': 'map',
-            'feeds': [_resolve_feed(f, ctx, files, conn) for f in entry.feeds],
-            'edit': _format_edit(entry.edit, ctx)}
+    ctx = dict(ctx, area=part)
+    people = [i for i in (ctx.get('links') or {}).get(part, []) if i.startswith('p-')]
+    if ctx['type'] == 'home' and people:
+        # The featured ancestor's line is that person's own `summary:`.
+        row = _one(conn, 'SELECT path FROM persons WHERE id = ?', (people[0],))
+        ctx = dict(ctx, main=_rel(row['path']) if row else None)
+    feeds = [_resolve_feed(f, ctx, files, conn) for f in entry.feeds]
+    return {'section': None, 'part': part, 'about': label, 'how': 'map', 'feeds': feeds,
+            'edit': _with_hidden(_format_edit(entry.edit, ctx), feeds, files, ctx['id'])}
 
 
 def _cited_sources(conn, refs: set[str], page: _Page, files: _Files) -> list[dict]:
@@ -1201,16 +1426,31 @@ def _element_answer(found: dict, query: str | None, ctx: dict, files: _Files, co
                 edit = (f'fha person estimate {ctx["id"]} --{fact} DATE (a record that gives the '
                         'date is better: the process-source and review-claims skills)')
     if query and not exact and len(query) >= 6:
-        for rel in candidates:
-            hit = _search_file(files, rel, query)
-            if hit:
-                where = ('its record file' if rel == ctx['main'] else 'your file')
-                hit.update(kind=HEADING if hit.get('heading') else FIELD if hit.get('field') else NOTE,
-                           what=hit.get('heading') or hit.get('field') or rel, how='exact',
-                           words=f'the words, as written in {where}')
-                exact.append(hit)
-                edit = _edit_for_hit(hit, ctx)
+        place = ctx['id'] if ctx['type'] == 'place' else None
+        own = [f['file'] for f in base['feeds'] if f.get('kind') == FIELD and f.get('file')]
+        for rel in dict.fromkeys(own + candidates):
+            hit = _search_file(files, rel, query, place=place)
+            if not hit:
+                continue
+            if hit.get('claim'):
+                claim = _one(conn, 'SELECT id, type, status, value, date_edtf, source_id FROM claims '
+                             'WHERE id = ?', (hit['claim'],))
+                exact.append({'kind': CLAIMS, 'what': 'claim', 'how': 'exact',
+                              'words': 'the claim these words are part of', 'claims': [{
+                                  'id': hit['claim'], 'type': claim['type'] if claim else '',
+                                  'status': claim['status'] if claim else '',
+                                  'value': claim['value'] if claim else '',
+                                  'source': claim['source_id'] if claim else '',
+                                  'file': rel, 'line': hit['line']}]})
+                edit = FACT_EDIT + f' The claim is {hit["claim"]} in {rel}.'
                 break
+            where = ('its record file' if rel == ctx['main'] else 'your file')
+            hit.update(kind=HEADING if hit.get('heading') else FIELD if hit.get('field') else NOTE,
+                       what=hit.get('heading') or hit.get('field') or rel, how='exact',
+                       words=f'the words, as written in {where}')
+            exact.append(hit)
+            edit = _with_hidden(_edit_for_hit(hit, ctx), [hit], files, _record_of_file(rel) or ctx['id'])
+            break
     if cited:
         exact_or_map = 'exact' if exact else 'map'
         cited_feed = {'kind': 'sources', 'what': 'cited', 'how': exact_or_map, 'sources': cited,
@@ -1319,8 +1559,9 @@ def trace(root, page: str, element: str | None = None, *, out_dir=None,
         else:
             result['message'] = (f'There is no page {rel} in {out_dir}. A record can be left off '
                                  'the shared site (a living or private person, a restricted record), '
-                                 'or the site was built before it was added: run `fha site`, or try '
-                                 '`fha site trace` on the preview with --linked.')
+                                 'or the site was built before it was added: run `fha site`. For '
+                                 'your private preview, build it with `fha site --linked` and trace '
+                                 'it with `fha site trace --linked`.')
         return result
     parsed = read_page(path)
     ptype = parsed.page_type or _page_type_from_path(rel)
@@ -1342,7 +1583,8 @@ def _trace(root, out_dir, rel, element, parsed, ptype, rid, conn, result) -> dic
     build = build_state(root, journal.head if journal else None,
                         bool(journal and journal.end is not None), list(rec['files']))
     build['reads'] = sorted((unit or {}).get('reads') or {})
-    ctx = {'root': str(root), 'type': ptype, 'id': rid, 'main': rec['main'], 'files': rec['files']}
+    ctx = {'root': str(root), 'type': ptype, 'id': rid, 'main': rec['main'], 'files': rec['files'],
+           'links': parsed.links}
     files = _Files(root)
     result['page'] = {'path': rel, 'site': str(out_dir), 'type': ptype, 'record': rid,
                       'name': rec['name'], 'files': rec['files'], 'main': rec['main']}
@@ -1386,8 +1628,8 @@ def _trace(root, out_dir, rel, element, parsed, ptype, rid, conn, result) -> dic
         result['answer'] = answer
         return result
     query = _norm(element.strip().strip('"\N{LEFT DOUBLE QUOTATION MARK}\N{RIGHT DOUBLE QUOTATION MARK}'))
-    text = parsed.text()
-    at = text.find(query) if query else -1
+    spans = find_words(parsed, query) if query else []
+    at = spans[0][0] if spans else -1
     if at < 0:
         result['ok'] = False
         if re.fullmatch(r'[a-z0-9-]+', element.strip()):
@@ -1398,10 +1640,10 @@ def _trace(root, out_dir, rel, element, parsed, ptype, rid, conn, result) -> dic
                                  'exactly as the page shows them, or name a part. '
                                  + _parts_sentence(parsed, ptype))
         return result
-    n = next((parsed.ctx_of[i] for i in range(at, min(at + len(query), len(parsed.ctx_of)))
+    n = next((parsed.ctx_of[i] for i in range(at, min(spans[0][1], len(parsed.ctx_of)))
               if parsed.ctx_of[i] >= 0), -1)
     found = parsed.ctxs[n] if n >= 0 else {}
-    others = text.count(query) - 1
+    others = len(spans) - 1
     answer = _element_answer(found, query, ctx, files, conn, parsed,
                              _candidates(ctx, conn, parsed, found, unit))
     answer['found'] = element
@@ -1409,6 +1651,18 @@ def _trace(root, out_dir, rel, element, parsed, ptype, rid, conn, result) -> dic
         answer['elsewhere'] = others
     result['answer'] = answer
     return result
+
+
+def find_words(page: _Page, query: str) -> list[tuple[int, int]]:
+    """Where words copied from the page are in its text, as (start, end)
+    spans. Spaces count for nothing, so words split across the page's
+    elements ("June 1880" then "age about 39", drawn with no space between)
+    are found as the reader sees them."""
+    tokens = [re.escape(ch) for ch in _norm(query).replace(' ', '')]
+    if not tokens:
+        return []
+    rx = re.compile(r'\s*'.join(tokens))
+    return [(m.start(), m.end()) for m in rx.finditer(page.text())]
 
 
 def _unique_sections(page: _Page) -> list[dict]:
