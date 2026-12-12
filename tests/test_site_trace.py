@@ -819,6 +819,113 @@ class TraceAuditTests(unittest.TestCase):
         self.assertEqual(answer['feeds'][0].get('heading'), 'Stories', answer)
         self.assertNotIn('--section biography', answer['edit'])
 
+    def test_a_home_known_only_from_a_census_names_that_census(self):
+        # A home on the place strip no other timeline line falls in gets a
+        # made-up "Living in ..." line citing the census that puts him there:
+        # the trace names that census behind the timeline too.
+        root = Path(self.tmp.name) / 'census-home'
+        shutil.copytree(self.root, root)
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        conn.execute("INSERT INTO places (id, name, hierarchy) VALUES "
+                     "('l-c3nsush0me', 'Prairie Hollow', 'Prairie Hollow, Kansas')")
+        conn.execute("INSERT INTO claims (id, source_id, type, value, status, place_id, date_edtf, "
+                     "date_min, date_max) VALUES ('c-c3nsus1895', 's-4f5f215e60', 'census', "
+                     "'Thomas in the household', 'accepted', 'l-c3nsush0me', '1895', "
+                     "'1895-01-01', '1895-12-31')")
+        conn.execute("INSERT INTO claim_persons (claim_id, person_id, position) VALUES "
+                     "('c-c3nsus1895', ?, 0)", (THOMAS,))
+        conn.commit()
+        conn.close()
+        import site_trace
+        conn = site_trace._open_index(root)
+        try:
+            view, _ev = site_trace._site_view(root, self.out, None, conn, 'person', THOMAS)
+            self.assertIsNotNone(view)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    named = view.trace_claims('person', THOMAS, 'timeline', self.out / 'persons')
+                    page_dir = self.out / 'persons'
+                    groups = [g for g in view._person_timeline(THOMAS, page_dir)
+                              if g['decade'] is not None]
+                    periods = site.timeline_periods(
+                        [e for g in groups for e in g['entries']],
+                        view._person_places_lived(THOMAS, page_dir),
+                        lambda h: view._home_line(THOMAS, h, page_dir))
+            finally:
+                view.close()
+        finally:
+            conn.close()
+        lines = [e for p in periods for e in p['entries']
+                 if 'Living in' in str(e.get('value')) and 'Prairie Hollow' in str(e.get('value'))]
+        self.assertTrue(lines, periods)          # the page's line, citing the census's source
+        self.assertEqual([s for s, _c in lines[0]['cites']], ['s-4f5f215e60'])
+        self.assertIn('c-c3nsus1895', named)
+
+    def test_an_event_held_at_a_place_names_its_claims_behind_the_timeline(self):
+        # A place's timeline has a line for each event held there, citing
+        # the event's records, whatever place those records name.
+        easton = 'l-hs0wwyd15z'
+        import site_trace
+        conn = site_trace._open_index(self.root)
+        try:
+            view, _ev = site_trace._site_view(self.root, self.out, None, conn, 'place', easton)
+            self.assertIsNotNone(view)
+            try:
+                eid, held = next((e, v) for e, v in view.event_views.items() if v.claims)
+                try:
+                    held.place = easton
+                except AttributeError:
+                    import dataclasses
+                    view.event_views[eid] = held = dataclasses.replace(held, place=easton)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    named = view.trace_claims('place', easton, 'timeline', self.out / 'places')
+            finally:
+                view.close()
+        finally:
+            conn.close()
+        self.assertLessEqual(set(held.claims), set(named))
+
+    def _translated_source(self, name):
+        """The 1880 census page with a translation under its transcription,
+        as source.html draws it, and the translation attached to the source
+        (its words those of a claim of the source too)."""
+        root = Path(self.tmp.name) / name
+        shutil.copytree(self.root, root)
+        rel = 'documents/census/hartley-1880-translation.txt'
+        (root / rel).write_text('Hartley household residing in Fairview, seven persons.\n', encoding='utf-8')
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        conn.execute("INSERT INTO source_files (source_id, path, role, is_primary) VALUES "
+                     "('s-4f5f215e60', ?, 'translation', 0)", (rel,))
+        conn.commit()
+        conn.close()
+        site_dir = Path(self.tmp.name) / f'{name}-site'
+        (site_dir / 'sources').mkdir(parents=True)
+        (site_dir / '.fha-site').write_text('', encoding='utf-8')
+        (site_dir / 'sources' / 's-4f5f215e60.html').write_text(
+            '<html><body id="s-4f5f215e60" class="page page-source"><main>'
+            '<section id="transcription" class="section section-transcription">'
+            '<h2 class="section-heading">What it reads</h2><p>The household of Thomas.</p>'
+            '<div data-text="translation"><h3 id="translation" data-text-head>Translation</h3>'
+            '<p>Hartley household residing in Fairview, seven persons.</p></div></section>'
+            '</main></body></html>', encoding='utf-8')
+        return root, site_dir, rel
+
+    def test_the_translation_anchor_traces_to_the_translation_file(self):
+        root, site_dir, rel = self._translated_source('translation-anchor')
+        answer = self.st.trace(root, 'sources/s-4f5f215e60.html', '#translation',
+                               out_dir=site_dir)['answer']
+        self.assertEqual(answer['section'], 'translation', answer)
+        self.assertIn(rel, _feed_files(answer))
+
+    def test_translated_words_trace_to_the_translation_file(self):
+        root, site_dir, rel = self._translated_source('translation-words')
+        # The same words are a claim's value in the source record: the
+        # translation shown here is still where they come from.
+        answer = self.st.trace(root, 'sources/s-4f5f215e60.html',
+                               'Hartley household residing in Fairview', out_dir=site_dir)['answer']
+        self.assertEqual(answer['section'], 'translation', answer)
+        self.assertEqual(answer['feeds'][0].get('file'), rel, answer)
+
     def test_options_between_the_page_and_the_words(self):
         code, out, err = _run('trace', f'persons/{THOMAS}.html', '--json', 'life-story',
                               '--root', str(self.root), '--out', str(self.out))

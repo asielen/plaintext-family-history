@@ -458,6 +458,9 @@ _SAME_FOLDER_LINK = re.compile(r'^([psle]-[0-9a-z]+)\.html(?:[#?]|$)', re.I)
 _ID_TYPES = {'p': 'person', 's': 'source', 'l': 'place', 'e': 'event'}
 _LINK_TYPES = {'persons': 'person', 'sources': 'source', 'places': 'place', 'events': 'event',
                'stories': 'story'}
+# The `data-text` blocks drawn inside another part (source.html), each a
+# part of its own: its id is its name.
+_INNER_SECTIONS = frozenset({'translation'})
 _FN_SOURCE = re.compile(r'(?:^|/)sources/(s-[0-9a-z]+)\.html', re.I)
 
 
@@ -510,7 +513,17 @@ class _Page(HTMLParser):
                 entry = {'name': name, 'id': a['id'], 'heading': ''}
                 self.sections.append(entry)
                 self._entries[a['id']] = entry
-        if tag in ('h2', 'h3') and 'section-heading' in classes:
+        if a.get('data-text') in _INNER_SECTIONS:
+            # A part drawn inside another (a source's translation, under its
+            # transcription, `<div data-text="translation">` with its own
+            # `<h3 id="translation">`): its words and its anchor are its own.
+            name = a['data-text']
+            ctx['section'], ctx['section_id'] = name, name
+            if name not in self._entries:
+                entry = {'name': name, 'id': name, 'heading': ''}
+                self.sections.append(entry)
+                self._entries[name] = entry
+        if tag in ('h2', 'h3') and ('section-heading' in classes or 'data-text-head' in a):
             entry = self._entries.get(ctx.get('section_id') or '')
             if entry is not None and not entry['heading']:
                 ctx['heading_of'] = entry['id']

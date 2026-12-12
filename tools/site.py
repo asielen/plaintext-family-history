@@ -14969,9 +14969,7 @@ class _SiteBuilder:
                     'lo': p['lo'],
                     'hi': p['hi'],
                     'entries': p['entries']}
-                   for p in timeline_periods([e for g in timeline for e in g['entries']],
-                                             lived,
-                                             lambda h: self._home_line(pid, h, page_dir))]
+                   for p in self._person_periods(pid, timeline, lived, page_dir)]
         # #130: whether this page shows the "low confidence" and/or
         # "unconfirmed" badges at all - person.html's own legend paragraph
         # only earns its place on a page that actually carries one of them
@@ -16690,6 +16688,14 @@ class _SiteBuilder:
                 ids = [r['id'] for r in picked['rows']]
                 ids += [ev['claim_id'] for ev in picked['family']['events']]
                 ids += [cid for _eid, _role, view in picked['event_lines'] for cid in view.claims]
+                # The made-up "Living in ..." line of a home no other line
+                # falls in cites records of its own (a census): those too,
+                # through the same periods the page draws.
+                groups = self._person_timeline(rid, page_dir)
+                homes: list = []
+                self._person_periods(rid, [g for g in groups if g['decade'] is not None],
+                                     self._person_places_lived(rid, page_dir), page_dir, homes)
+                ids += [r['id'] for r in homes]
             elif part == 'roles':
                 ids = [r['id'] for r, _key in self._person_role_claims(rid)]
             elif part == 'life-map':
@@ -16706,7 +16712,12 @@ class _SiteBuilder:
             else:
                 return None
         elif page == 'place' and part in ('who-was-here', 'timeline'):
-            ids = [c['id'] for c in self._place_scope_claims(rid)[1]]
+            scope, claim_rows = self._place_scope_claims(rid)
+            ids = [c['id'] for c in claim_rows]
+            if part == 'timeline':
+                # An event held here is one line, citing its member claims.
+                ids += [cid for eid in self._place_event_ids(scope)
+                        for cid in self.event_views[eid].claims]
         elif page == 'source' and part in ('says', 'people-named', 'household'):
             self._footnotes, self._footnote_seq = {}, []
             ids = [r['id'] for r in self._source_claims(rid, page_dir)[2]]
@@ -18542,12 +18553,26 @@ class _SiteBuilder:
                         'lo': s['lo'], 'hi': s['hi']})
         return out
 
-    def _home_line(self, pid: str, home: dict, page_dir: Path) -> dict | None:
-        """The plain timeline line for a home no other line falls in, in the
-        timeline's own words: "1850 Living in Easton" with the record that
-        puts the person there (the earliest residence or census, else any
-        record), so the page never draws an empty box. None when no record
-        the page may show is found."""
+    def _person_periods(self, pid: str, timeline: list, lived: list, page_dir: Path,
+                        home_records: list | None = None) -> list[dict]:
+        """The person page's timeline cut into the homes of the place strip
+        (`timeline_periods`), a home no line falls in given its "Living in"
+        line (`_home_line`). When `home_records` is a list, the records those
+        made-up lines cite are added to it, so `fha site trace` names exactly
+        what the page cites."""
+        def home_line(h):
+            line = self._home_line(pid, h, page_dir)
+            if line is not None and home_records is not None:
+                home_records.extend(self._home_line_records(pid, h))
+            return line
+        return timeline_periods([e for g in timeline for e in g['entries']], lived, home_line)
+
+    def _home_line_records(self, pid: str, home: dict) -> list:
+        """The records a made-up "Living in ..." line cites for `home` (see
+        `_home_line`): the residence and census records that put the person
+        there in its years, else the first record there; [] when the page may
+        show none. `_home_line` cites them, and `fha site trace` names them
+        (`trace_claims`)."""
         living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.date_edtf, c.date_min, c.place_id, c.place_text, "
@@ -18566,11 +18591,21 @@ class _SiteBuilder:
                 continue
             found.append((years[0], r))
         if not found:
-            return None
+            return []
         # By the year each names, not the SQL's date_min: a set's stand-in
         # year-1 date_min would put it first.
         found = [r for _y, r in sorted(found, key=lambda x: x[0])]
-        homes = [x for x in found if x['type'] in ('residence', 'census')] or found[:1]
+        return [x for x in found if x['type'] in ('residence', 'census')] or found[:1]
+
+    def _home_line(self, pid: str, home: dict, page_dir: Path) -> dict | None:
+        """The plain timeline line for a home no other line falls in, in the
+        timeline's own words: "1850 Living in Easton" with the record that
+        puts the person there (the earliest residence or census, else any
+        record), so the page never draws an empty box. None when no record
+        the page may show is found."""
+        homes = self._home_line_records(pid, home)
+        if not homes:
+            return None
         r = homes[0]
         family = self._family_events(pid)
         cites = []
@@ -24956,6 +24991,13 @@ class _SiteBuilder:
             text += ', with ' + _and_list(people)
         return text + where
 
+    def _place_event_ids(self, scope: list[str]) -> list[str]:
+        """The weddings and reunions a place page shows: held there or at a
+        place within it (`scope`), only events the shared reader shows
+        (SPEC §21a). `fha site trace` names their claims (`trace_claims`)."""
+        in_scope = set(scope)
+        return self._sorted_event_ids(e for e, v in self.event_views.items() if v.place in in_scope)
+
     def _place_timeline(self, lid: str, claim_rows: list, event_ids: list[str],
                         page_dir: Path) -> list[dict]:
         """"Timeline" on a place's page (plan W2): what happened there,
@@ -25112,13 +25154,11 @@ class _SiteBuilder:
         ]
 
         scope, claim_rows = self._place_scope_claims(lid)
-        in_scope = set(scope)
         marks = ','.join('?' * len(scope))
         # The weddings and reunions held here or at a place within it: only
         # events the shared reader shows (SPEC §21a), naming only the people
         # it may name.
-        event_ids = self._sorted_event_ids(e for e, v in self.event_views.items()
-                                           if v.place in in_scope)
+        event_ids = self._place_event_ids(scope)
         people = self._place_people(claim_rows, page_dir)
         who = self._place_who_chart(lid, scope, people)
         timeline = self._place_timeline(lid, claim_rows, event_ids, page_dir)
