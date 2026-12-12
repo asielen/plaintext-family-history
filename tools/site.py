@@ -8,6 +8,7 @@ site.py - fha site: the static-HTML family explorer (TOOLING §12).
   fha site set NAME VALUE | unset NAME | set --list [--dry-run] [--root PATH]   (site_settings.py)
   fha site look NAME VALUE [--dark VALUE] | --reset [NAME] | --list [--dry-run]   (site_look.py)
   fha site home --text TEXT | --file PATH | --show [--dry-run]   (site_home.py)
+  fha site hide ID [NAME ...] | unhide ID NAME ... [--dry-run] [--root PATH]   (site_hide.py)
 
 ARCHITECTURE OVERVIEW
 ----------------------
@@ -517,6 +518,7 @@ from _lib import (
     AFTER_LIFE_EVENT_KINDS,
     LIVING_CUTOFF_YEARS,
     parse_frontmatter_strict,
+    FRONT_RE,
     age_phrase,
     family_life_events,
     close_family,
@@ -627,6 +629,7 @@ import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
 import site_settings  # noqa: E402 - `fha site set` and `fha site unset`
 import site_look  # noqa: E402 - `fha site look`
+import site_hide  # noqa: E402 - `site: hide:` on a record, `fha site hide`
 import site_home  # noqa: E402 - `fha site home`
 import site_slots  # noqa: E402 - one page render, filled in for either site
 import site_both  # noqa: E402 - `fha site --both`: both sites in one run
@@ -9657,6 +9660,11 @@ def _decode_page_value(value):
     if isinstance(value, list):
         return [_decode_page_value(v) for v in value]
     return value
+
+
+# The folder a page is written in -> the template it is written from, for the
+# three kinds of page that can leave a part off (`site: hide:`).
+_HIDE_TEMPLATE = {'persons': 'person.html', 'sources': 'source.html', 'places': 'place.html'}
 
 
 class _SiteBuilder:
@@ -24165,6 +24173,8 @@ class _SiteBuilder:
             return
         label = self._page_label or ''
         if label.startswith('persons/'):
+            if 'life-story' in self._hidden_sections('person.html', Path(label)):
+                return              # the owner left the life story off that page (`site: hide:`)
             label += '#life-story'
         elif not label.startswith('stories/'):
             return
@@ -32278,9 +32288,14 @@ class _SiteBuilder:
         build's own by default): its slots filled in, then the printed dates
         legend left off when nothing on it needs one, which reads the filled
         words."""
+        filled = self._filled(text, path.name, site)
+        # The parts the owner left off this page (`site: hide:`), cut from the
+        # finished page: a part a slot holds (the Files list) is there by now.
+        hidden = self._hidden_sections(_HIDE_TEMPLATE.get(path.parent.name, ''), path)
+        if hidden:
+            filled = site_hide.strip_hidden(filled, hidden)
         # Labelled once filled: a section a slot holds is labelled too.
-        return site_sections.label_sections(
-            _drop_unneeded_dates_legend(self._filled(text, path.name, site)))
+        return site_sections.label_sections(_drop_unneeded_dates_legend(filled))
 
     def _menu_links_here(self) -> dict:
         """The menu and footer links that hang on a list the whole site
@@ -32361,6 +32376,40 @@ class _SiteBuilder:
             return lambda: chrome.footer_links(prefix, whats_new, links['questions_page_built'],
                                                links['has_records_differ'])
         return self._block(shared=words(full), linked=words(theirs))
+
+    def _hidden_sections(self, template: str, path: Path) -> frozenset:
+        """The parts the owner left off this one page with `site: hide:` in
+        its record (a person, a source, or a place's page; `site_hide`). A
+        look choice, not privacy: both the family site and the preview leave
+        them off, and the workbench shows every part."""
+        if self.__dict__.get('workbench') or 'archive_root' not in self.__dict__ or not template:
+            return frozenset()
+        kind = site_sections.page_type(template)
+        rid = normalize_id(path.stem)
+        memo = self.__dict__.setdefault('_hide_memo', {})
+        if (kind, rid) not in memo:
+            memo[kind, rid] = self._read_hidden(kind, rid)
+        return memo[kind, rid]
+
+    def _read_hidden(self, kind: str, rid: str) -> frozenset:
+        """`_hidden_sections` for one record, read from its file."""
+        try:
+            if kind == 'person' and rid in self.person_meta:
+                file = self.archive_root / self.person_meta[rid]['path']
+            elif kind == 'source' and rid in self.source_meta:
+                file = self.archive_root / self.source_meta[rid]['path']
+            elif kind == 'place' and rid in self.place_meta:
+                file = place_page_path(self.archive_root, rid, self.place_meta[rid]['name'])
+            else:
+                return frozenset()
+            if file is None:
+                return frozenset()
+            head = FRONT_RE.match(file.read_text(encoding='utf-8-sig'))
+            if head is None or not re.search(r'^site[ 	]*:', head.group(1), re.M):
+                return frozenset()          # only the header counts, not a line of prose
+            return site_hide.hidden_from_meta(parse_frontmatter_strict(head.group(0)), kind)
+        except (OSError, UnicodeDecodeError):
+            return frozenset()
 
     def _write_page_now(self, path: Path, template: str, ctx: dict) -> None:
         try:
@@ -34633,6 +34682,8 @@ def _cmd_site(args: argparse.Namespace) -> int:
         return site_look.cmd_look(args)
     if getattr(args, 'step', None) == 'home':
         return site_home.cmd_home(args)
+    if getattr(args, 'step', None) in ('hide', 'unhide'):
+        return site_hide.cmd_hide(args, show=args.step == 'unhide')
     if (getattr(args, 'home_text', None) is not None or getattr(args, 'home_file', None)
             or getattr(args, 'home_show', False)):
         print('`--text`, `--file` and `--show` only mean something with `home`, as in '
@@ -35099,13 +35150,15 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
 
 
 def _add_site_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument('step', nargs='?', choices=['pictures', 'set', 'unset', 'look', 'home'], default=None,
+    p.add_argument('step', nargs='?', choices=['pictures', 'set', 'unset', 'look', 'home', 'hide', 'unhide'], default=None,
                    help='`pictures`: only save the web copy of every picture, write no pages. '
                         '`set` and `unset`: change a site setting in fha.yaml (build nothing). '
                         '`look`: change the colours, text size, typefaces, spacing, '
                         'portrait or tile size in custom.css (build nothing). '
                         '`home`: write the words at the top of the home page '
-                        '(notes/home.md; build nothing).')
+                        '(notes/home.md; build nothing). '
+                        '`hide` and `unhide`: leave a part off one person, source or place '
+                        'page, or put it back (the `site: hide:` key in its record; build nothing).')
     p.add_argument('--text', metavar='TEXT', dest='home_text', default=None,
                    help='With `home`: the new home page words, written whole.')
     p.add_argument('--file', metavar='PATH', dest='home_file', default=None,
@@ -35187,6 +35240,9 @@ Build a browsable family website you can open in any browser.
   fha site look NAME VALUE  Change the colours, text size, typefaces, spacing, portrait or
                           tile size in custom.css (builds nothing), e.g. fha site look text-size larger
   fha site look --list    Every dial, its value now and what it accepts; --reset puts one back
+  fha site hide ID NAME...  Leave a part (life-map, timeline, ...) off one person, source or
+                          place page (builds nothing); `fha site hide ID` lists the parts
+  fha site unhide ID NAME...  Put a part back on that page
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
   fha site --fresh        Start over, rather than carry on from where a stopped build left off

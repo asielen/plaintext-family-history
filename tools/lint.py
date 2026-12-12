@@ -452,6 +452,7 @@ configure_utf8_stdout()
 #    _check_hand_edited_regions  - W201: a GENERATED region changed by hand since
 #                                  the tools last wrote it (the refresh rewrites it)
 #    _check_site_settings        - W206: a `site:` setting in fha.yaml the build does not read
+#    _check_site_hide            - W207: a record's `site: hide:` the build cannot use
 #    _check_place_kinds          - W202: a place kind: not on the list (built-in
 #                                  words plus fha.yaml place_kinds:)
 #    _check_site_photo_marks     - W194-W197: a photo marked for the family site with
@@ -5237,6 +5238,7 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # W202: a place kind that is not on the list of place kinds
     _check_place_kinds(registry, findings)
     _check_site_settings(registry, findings)
+    _check_site_hide(registry, findings)
 
     # W183, W184: documents loose or left behind where `fha reorganize`
     # would move them (SPEC §12.1)
@@ -6530,6 +6532,42 @@ def _check_site_settings(registry, findings: list) -> None:
         findings.append(Finding('W', 'W206', registry.archive_root / 'fha.yaml',
             f'fha.yaml `site:` has "{name}", which the site does not read, so it changes '
             f'nothing.{hint} `fha site set --list` shows the settings it does read.'))
+
+
+# ── W207: a record's `site: hide:` the site does not read (SPEC §9, §14, §15) ─
+
+def _check_site_hide(registry: Registry, findings: list[Finding]) -> None:
+    """W207: a person's, source's or place page's `site:` that the site build
+    cannot use: not a block, a key other than `hide:`, a `hide:` that is not a
+    list of words, or a name that is not a section that kind of page has
+    (a misspelt `lifemap`). The page shows the part as usual, so the owner is
+    told instead of left to wonder. Report only; `fha site hide` refuses the
+    same names when it writes."""
+    import site_hide
+    sources: list[tuple[str, str, str, Path | None, dict]] = []
+    for pid, meta in sorted(registry.person_meta.items()):
+        sources.append(('person', 'Person', pid,
+                        (registry.person_profile_paths.get(pid) or [None])[0], meta))
+    for sid, meta in sorted(registry.source_meta.items()):
+        sources.append(('source', 'Source', sid, registry.source_paths.get(sid), meta))
+    for path, text in registry.place_pages:
+        sources.append(('place', 'Place', place_page_id(path) or path.stem, path,
+                        parse_frontmatter_strict(text) or {}))
+    for page, noun, rid, path, meta in sources:
+        if not isinstance(meta, dict) or 'site' not in meta:
+            continue
+        found = site_hide.read_hide(meta.get('site'), page)
+        for problem in found.problems:
+            findings.append(Finding('W', 'W207', path, f'{noun} {rid}: {problem}'))
+        for name in found.workbench:
+            findings.append(Finding('W', 'W207', path,
+                f'{noun} {rid}: `site: hide:` names "{name}". '
+                f'{site_hide.workbench_words(name, page)}'))
+        for name in found.unknown:
+            findings.append(Finding('W', 'W207', path,
+                f'{noun} {rid}: `site: hide:` names "{name}", which is not a part of a {page} '
+                f'page, so the site shows the page as usual.{site_hide.unknown_hint(name, page)} '
+                f'The parts are: {site_hide.valid_words(page)}.'))
 
 
 # ── W202: a place kind that is not on the list (SPEC §15) ───────────────────

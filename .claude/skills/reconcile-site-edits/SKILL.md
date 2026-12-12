@@ -52,6 +52,7 @@ For every change in the diff, decide which source owns it:
 | A colour, typeface, text size, spacing, portrait size or tile size that matches a dial | `fha site look NAME VALUE` (see the Styling step below); never a hand edit of the dial block |
 | Any other CSS / inline style | `.fha/design/custom.css`, below the dial block |
 | Homepage welcome/intro copy (prose in the home intro region) | `notes/home.md`, written with `fha site home` |
+| A part of one person, source or place page deleted by hand (the map, the timeline, a record's files list) | that record's `site: hide:`, written with `fha site hide ID NAME...` (names in TOOLING 12 "Section names"); a look choice, not privacy |
 | A person's biography or story prose on their page | that person's curated `people/…` record |
 | The masthead archive name, or the homepage hero title / tagline / image | `fha.yaml` `site:` (`site.archive_name`, `site.hero`), written with `fha site set` |
 | Who the homepage's "Featured ancestor" is, or how long a featured newspaper article must be | `fha.yaml` `site:` (`site.featured_person`, `site.featured_article_min_words`), written with `fha site set` |
