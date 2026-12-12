@@ -413,6 +413,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import types
 import unicodedata
@@ -642,10 +643,11 @@ except ModuleNotFoundError:  # pragma: no cover - exercised via the CLI guard
     jinja2 = None  # type: ignore[assignment]
 
 try:  # Pillow is OPTIONAL - standalone image derivatives use it when present.
-    from PIL import Image, __version__ as _PIL_VERSION
+    from PIL import Image, ImageFile, __version__ as _PIL_VERSION
     _PIL_AVAILABLE = True
 except ModuleNotFoundError:  # pragma: no cover - environment-dependent
     Image = None  # type: ignore[assignment]
+    ImageFile = None  # type: ignore[assignment]
     _PIL_VERSION = ''
     _PIL_AVAILABLE = False
 
@@ -896,7 +898,8 @@ _PICTURE_WORKERS_LIMIT = 61
 _PICTURES_BEFORE_POOL = 8
 # The warnings a picture that cannot be made brings to each page that wanted it.
 _PICTURE_WARNING_STARTS = ('WARNING: could not build a web image for ',
-                           'WARNING: could not build a small picture for ')
+                           'WARNING: could not build a small picture for ',
+                           'WARNING: could not make the web copy of ')
 # How many pictures may wait on the workers at once, per worker. It keeps the
 # workers busy while bounding the finished pictures held in memory.
 _PICTURE_QUEUE_PER_WORKER = 4
@@ -3778,7 +3781,8 @@ def _face_box(area: tuple[float, float, float, float], size: tuple[int, int]) ->
 
 
 def _picture_bytes(src: Path, max_px: int, suffix: str,
-                   crop: tuple[float, float, float, float] | None = None) -> bytes | None:
+                   crop: tuple[float, float, float, float] | None = None, *,
+                   lift_limit: bool = True) -> bytes | None:
     """The web picture of `src`: turned upright, resized, EXIF-stripped,
     encoded for a file ending in `suffix`. None when it cannot be made.
 
@@ -3803,32 +3807,129 @@ def _picture_bytes(src: Path, max_px: int, suffix: str,
     file but `src`. The format is the one Pillow picks for a file name ending in
     `suffix`, which is what saving straight to the `media/` file used to pick.
 
+    A JPEG cut short by a few bytes (a copy that stopped early) is made from
+    what is there, and a scan bigger than Pillow's guard against booby-trapped
+    files is opened again with the guard raised to `_PICTURE_PIXEL_CAP`: a
+    300-megapixel scan of a family photo is ordinary in an archive (#746).
+    Both settings are put back before this returns, under `_PILLOW_SETTINGS`,
+    so nothing else opens files with them. `lift_limit=False` (a helper
+    process, `_picture_job`) gives such a scan back instead, so the build
+    makes the huge ones itself, one at a time, never several at once.
+
     Failure (a corrupt image, an unsupported format, a locked file) returns
     None so the caller can warn-and-continue per the M8 UX bar (c) rather than
-    abort the whole build. Caller must ensure PIL is available before calling.
+    abort the whole build; the reason is kept in `_PICTURE_TROUBLE` for the
+    warning that names the file. Caller must ensure PIL is available before
+    calling.
     """
-    try:
-        with Image.open(src) as im:
-            stored = im.getexif().get(0x0112)
-            to_apply = _orientation_to_apply(im)
-            if crop is not None:
-                # MWG Guidelines 2.0 5.9: regions are relative to the stored
-                # pixels, before Exif Orientation. A reader that turns the
-                # picture as it loads (TIFF) needs the region turned to match.
-                area = crop if to_apply == stored else _upright_area(crop, stored)
-                im = im.crop(_face_box(area, im.size))
-            im = im.convert('RGB') if im.mode not in ('RGB', 'L') else im
-            im.thumbnail((max_px, max_px))
-            # Turned after shrinking: the same picture, with fewer pixels to move.
-            turn = _EXIF_UPRIGHT.get(to_apply)
-            if turn is not None:
-                im = im.transpose(turn)
-            buf = io.BytesIO()
-            # Re-save without the original info dict, so no EXIF/GPS survives.
-            im.save(buf, format=Image.registered_extensions()[suffix.lower()])
-        return buf.getvalue()
-    except Exception:
-        return None
+    with _PILLOW_SETTINGS:
+        truncated, limit = ImageFile.LOAD_TRUNCATED_IMAGES, Image.MAX_IMAGE_PIXELS
+        ImageFile.LOAD_TRUNCATED_IMAGES = True
+        try:
+            try:
+                data = _picture_made(src, max_px, suffix, crop)
+            except Image.DecompressionBombError:
+                if not lift_limit:
+                    return None
+                Image.MAX_IMAGE_PIXELS = None
+                data = _picture_made(src, max_px, suffix, crop, cap=_PICTURE_PIXEL_CAP)
+        except Exception as exc:  # noqa: BLE001 - any failure leaves this one picture off
+            _PICTURE_TROUBLE[str(src)] = _picture_trouble(exc)
+            return None
+        finally:
+            ImageFile.LOAD_TRUNCATED_IMAGES, Image.MAX_IMAGE_PIXELS = truncated, limit
+    _PICTURE_TROUBLE.pop(str(src), None)
+    return data
+
+
+# Pillow's pixel limit and its "load a file cut short" switch are settings for
+# the whole program. Whoever changes one for a moment holds this lock, so two
+# threads (`fha serve`) can never leave either one changed.
+_PILLOW_SETTINGS = threading.RLock()
+
+
+@contextlib.contextmanager
+def _header_limit_lifted():
+    """Pillow's pixel limit lifted, under `_PILLOW_SETTINGS`, while a
+    picture's header alone is read: a huge scan's size and turn are known
+    even though its web copy is made with the limit raised (#746)."""
+    with _PILLOW_SETTINGS:
+        limit, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, None
+        try:
+            yield
+        finally:
+            Image.MAX_IMAGE_PIXELS = limit
+
+# The biggest scan a web copy is made of: about 1,000 megapixels (1.2 GB or
+# more to decode). Anything bigger is left off as too big to open.
+_PICTURE_PIXEL_CAP = 1_000_000_000
+
+# Why `_picture_bytes` last failed to make a picture, by the original's path,
+# for the warning that names the file (`_SiteBuilder._picture_failed`): the
+# reason, and whether it is a fault of the file itself (`_picture_trouble`).
+_PICTURE_TROUBLE: dict[str, tuple[str, bool]] = {}
+
+
+class _PictureTooBig(Exception):
+    """A scan over `_PICTURE_PIXEL_CAP`."""
+
+
+def _picture_trouble(exc: BaseException) -> tuple[str, bool]:
+    """A short, plain reason a picture could not be made, and whether it is
+    a fault of the file that will be there again next build (damaged, too
+    big). Too little memory or a file another program holds passes, so its
+    reason says what to do, and it never counts as known (`_keep_key`)."""
+    if isinstance(exc, _PictureTooBig):
+        return 'the picture is too big to open (over 1,000 megapixels)', True
+    if isinstance(exc, MemoryError):
+        return 'there was not enough free memory to open it. Close other programs and build again', False
+    if isinstance(exc, FileNotFoundError):
+        return 'the file was not found; it may have been moved or deleted', False
+    if isinstance(exc, OSError) and exc.errno is not None:
+        return (f'the file could not be opened ({exc.strerror or "it is in use"}). '
+                'Close any program that has it open and build again'), False
+    # Anything else is Pillow failing on what the file holds (an OSError
+    # with no errno, ValueError, EOFError, SyntaxError, struct.error...): it
+    # fails the same way every build. A fault in the tools changes the
+    # tools fingerprint, which a no-change build checks anyway.
+    return 'the file is damaged, or is not a kind of picture this tool can read', True
+
+
+def _failed_picture_warning(shown: str, trouble: tuple[str, bool]) -> str:
+    """The warning that names a picture file that could not be made.
+    `shown` is the file the way the archive writes it (`photos/1950/x.jpg`),
+    never the owner's own folders."""
+    reason, lasting = trouble
+    return (f'WARNING: could not make the web copy of {shown}: {reason}.'
+            + (' Its pages leave it off until the file is repaired or replaced.' if lasting
+               else ' Its pages leave it off for now.'))
+
+
+def _picture_made(src: Path, max_px: int, suffix: str,
+                  crop: tuple[float, float, float, float] | None, *, cap: int | None = None) -> bytes:
+    """`_picture_bytes`'s recipe, raising whatever stops it; `_PictureTooBig`
+    for a picture over `cap` pixels, before any of it is decoded."""
+    with Image.open(src) as im:
+        if cap is not None and im.size[0] * im.size[1] > cap:
+            raise _PictureTooBig(src)
+        stored = im.getexif().get(0x0112)
+        to_apply = _orientation_to_apply(im)
+        if crop is not None:
+            # MWG Guidelines 2.0 5.9: regions are relative to the stored
+            # pixels, before Exif Orientation. A reader that turns the
+            # picture as it loads (TIFF) needs the region turned to match.
+            area = crop if to_apply == stored else _upright_area(crop, stored)
+            im = im.crop(_face_box(area, im.size))
+        im = im.convert('RGB') if im.mode not in ('RGB', 'L') else im
+        im.thumbnail((max_px, max_px))
+        # Turned after shrinking: the same picture, with fewer pixels to move.
+        turn = _EXIF_UPRIGHT.get(to_apply)
+        if turn is not None:
+            im = im.transpose(turn)
+        buf = io.BytesIO()
+        # Re-save without the original info dict, so no EXIF/GPS survives.
+        im.save(buf, format=Image.registered_extensions()[suffix.lower()])
+    return buf.getvalue()
 
 
 def _make_derivative(src: Path, dest: Path, max_px: int = _DERIVATIVE_MAX_PX,
@@ -3859,10 +3960,14 @@ def _picture_job(src: str, max_px: int, suffix: str) -> tuple[bytes | None, list
 
     Python warnings raised while decoding (Pillow's DecompressionBombWarning
     for a huge scan) are caught and returned as plain values, so the build can
-    show them in the same order a one-at-a-time build would."""
+    show them in the same order a one-at-a-time build would.
+
+    A scan over Pillow's pixel limit is given back (None) without being
+    decoded: the build makes it itself, so the biggest scans are decoded one
+    at a time, never one in each helper at once (#746)."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
-        data = _picture_bytes(Path(src), max_px, suffix)
+        data = _picture_bytes(Path(src), max_px, suffix, lift_limit=False)
     return data, [(str(w.message), w.category, w.filename, w.lineno) for w in caught]
 
 
@@ -4534,6 +4639,15 @@ class _DerivativeCache:
                 break
         self._locations[str(src)] = found
         return found
+
+    def shown_name(self, src: Path) -> str:
+        """`src` the way the archive writes it (`photos/1950/x.jpg`), for a
+        warning: never the owner's own folders, only the file's name when it
+        is under no root."""
+        alias, rel = self.location(src)
+        if alias == '/':
+            return Path(src).name
+        return f'{alias}/{rel}' if alias else rel
 
     def entry_fields(self, src: Path, st: os.stat_result, max_px: int, suffix: str,
                      crop: tuple[float, float, float, float] | None = None) -> dict:
@@ -9346,6 +9460,7 @@ def _photo_file_meta(path: Path) -> dict:
     out = {'created': '', 'source': '', 'copyright': '', 'creator': ''}
     if not _PIL_AVAILABLE:
         return out
+    _PILLOW_SETTINGS.acquire()   # see `_picture_bytes`
     limit, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, None
     try:
         with Image.open(path) as im:
@@ -9375,6 +9490,7 @@ def _photo_file_meta(path: Path) -> dict:
         pass
     finally:
         Image.MAX_IMAGE_PIXELS = limit
+        _PILLOW_SETTINGS.release()
     return out
 
 
@@ -9441,7 +9557,7 @@ def _picture_size(path: Path) -> tuple[int, int] | None:
     if not _PIL_AVAILABLE:
         return None
     try:
-        with Image.open(path) as im:
+        with _header_limit_lifted(), Image.open(path) as im:
             width, height = im.size
             if _orientation_to_apply(im) in (5, 6, 7, 8):
                 return height, width
@@ -9478,6 +9594,7 @@ def _small_copy_size(path: Path, max_px: int) -> tuple[int, int] | None:
     the same on every machine."""
     if not _PIL_AVAILABLE:
         return None
+    _PILLOW_SETTINGS.acquire()   # see `_picture_bytes`
     limit, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, None
     try:
         with Image.open(path) as im:
@@ -9487,6 +9604,7 @@ def _small_copy_size(path: Path, max_px: int) -> tuple[int, int] | None:
         return None
     finally:
         Image.MAX_IMAGE_PIXELS = limit
+        _PILLOW_SETTINGS.release()
     return (box[1], box[0]) if turned else box
 
 
@@ -9498,11 +9616,13 @@ def _drawn_size(path: Path, box_w: int, box_h: int) -> tuple[int, int] | None:
     the picture already gave its warning about a huge scan, once."""
     if not _PIL_AVAILABLE:
         return None
+    _PILLOW_SETTINGS.acquire()   # see `_picture_bytes`
     limit, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, None
     try:
         size = _picture_size(path)
     finally:
         Image.MAX_IMAGE_PIXELS = limit
+        _PILLOW_SETTINGS.release()
     if not size:
         return None
     scale = min(1.0, box_w / size[0], box_h / size[1])
@@ -9638,6 +9758,13 @@ class _SiteBuilder:
         # Pictures that could not be made this build (their saved-picture
         # names): a page asking again leaves the picture off at once.
         self._failed_pictures: set[str] = set()
+        # Those of them an earlier build failed to make in the same way, from
+        # the same unchanged file: they do not stop the build keeping its key
+        # (`_keep_key`). And the warning naming the original of each, by
+        # saved-picture name, said by every page that asks for it
+        # (`_say_failed_picture`).
+        self._known_failed_pictures: set[str] = set()
+        self._failed_picture_names: dict[str, str] = {}
         self._stepped_keys: frozenset = frozenset()   # pictures the Pictures step handled
         self.pictures_result = None
         # The optional calendar panel (TOOLING §12, "Optional panels"): off
@@ -12620,6 +12747,7 @@ class _SiteBuilder:
         if self._derived_dests.get(dest) == key:
             return True
         if key in self._failed_pictures:
+            self._say_failed_picture(key)
             return False   # already known not to work this build: leave it off
         data = cache.fetch(key, fields)
         if data is None:
@@ -12637,8 +12765,10 @@ class _SiteBuilder:
             self._derived_dests[dest] = key
             return True
         if not self._make_counted(src, dest, max_px, crop):
+            self._picture_failed(src, key, fields)
             self._note_failure(src, st, key, fields)
             self._failed_pictures.add(key)
+            self._say_failed_picture(key)
             return False
         self._derived_dests[dest] = key
         self._save_for_reuse(src, st, key, fields, dest)
@@ -12660,6 +12790,8 @@ class _SiteBuilder:
         the file's header, and only when someone is watching."""
         if self.status is site_status.NO_STATUS or Image is None:
             return
+        _PILLOW_SETTINGS.acquire()   # the biggest scans too (see `_picture_bytes`)
+        limit, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, None
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore')
@@ -12667,6 +12799,9 @@ class _SiteBuilder:
                     megapixels = im.size[0] * im.size[1] / 1e6
         except Exception:  # noqa: BLE001 - the picture's own failure is reported by its maker
             return
+        finally:
+            Image.MAX_IMAGE_PIXELS = limit
+            _PILLOW_SETTINGS.release()
         if megapixels >= 40:
             self.status.detail(f'a very large scan, {megapixels:.0f} megapixels')
 
@@ -12694,6 +12829,53 @@ class _SiteBuilder:
         except OSError:
             pass
 
+    def _picture_failed(self, src: Path, key: str, fields: dict) -> None:
+        """A picture of `src` could not be made. Keep the warning naming the
+        file, with the reason, for each page that asks for it
+        (`_say_failed_picture`), so the owner can repair it; and note
+        whether an earlier build failed on the same unchanged file in
+        the same way (its `.failed` note, read before this build writes one).
+        A picture made and then not written to the site folder has no
+        reason: that is no fault of the file, so it is neither named nor
+        known. Called before `_note_failure`."""
+        trouble = _PICTURE_TROUBLE.pop(str(src), None)
+        if trouble is None:
+            return
+        self._note_external(src)   # a repaired file is a change the next build sees
+        try:
+            # Only a fault of the file is known: too little memory, or a
+            # file another program holds, may pass by the next build.
+            if trouble[1] and self.derivative_cache.failed_before(key, fields):
+                self._known_failed_pictures.add(key)
+        except OSError:
+            pass
+        self._failed_picture_names[key] = _failed_picture_warning(
+            self._display_path(Path(src)), trouble)
+
+    def _say_failed_picture(self, key: str) -> None:
+        """The warning naming the file a page asked for and could not have.
+        It is said while the page is built, so it is kept with the page's
+        record and said again by a quick build that keeps the page as it
+        was (`_merge_unit`), and by a build that stops at once. A build says
+        it once however many pages ask (`_PICTURE_WARNING_STARTS`)."""
+        message = self._failed_picture_names.get(key)
+        if message is not None:
+            self.messages.append(message)
+
+    def _step_picture_bytes(self, src: Path, max_px: int, suffix: str) -> bytes | None:
+        """`_picture_bytes` for the Pictures step: a picture it cannot make
+        is named and checked against its earlier failure (`_picture_failed`)."""
+        data = _picture_bytes(src, max_px, suffix)
+        if data is None and str(src) in _PICTURE_TROUBLE:
+            cache = self.derivative_cache
+            try:
+                fields = cache.entry_fields(src, os.stat(src), max_px, suffix)
+            except OSError:
+                _PICTURE_TROUBLE.pop(str(src), None)
+                return None
+            self._picture_failed(src, cache.entry_key(fields), fields)
+        return data
+
     def _pictures_step(self) -> None:
         """Make every web copy the pages could ask for before any page is
         written (TOOLING §12, "Pictures first"): the Pictures stage of a full
@@ -12708,7 +12890,7 @@ class _SiteBuilder:
             **_wanted_kwargs(self.archive_root, self.fha_config))
         self.status.expect('pictures', len(requests))
         self.pictures_result = site_pictures.fill(
-            self.derivative_cache, requests, make_bytes=_picture_bytes,
+            self.derivative_cache, requests, make_bytes=self._step_picture_bytes,
             settled=_settled_and_unchanged, pool=self._new_picture_pool(),
             made_here_first=_PICTURES_BEFORE_POOL, warn=_warn_as_raised_at,
             helper_can_open=_helpers_can_open, count=self.timings.picture, tick=lambda done, total: self.timings.page_written(),
@@ -22158,7 +22340,12 @@ class _SiteBuilder:
         if not _PIL_AVAILABLE:
             return None
         try:
-            with Image.open(resolve_path(path, self.fha_config, self.archive_root)) as im:
+            # A scan over Pillow's limit has an upright web copy too
+            # (`_picture_bytes`), so its turn is read the same way.
+            with _header_limit_lifted(), \
+                    Image.open(resolve_path(path, self.fha_config, self.archive_root)) as im:
+                if im.size[0] * im.size[1] > _PICTURE_PIXEL_CAP:
+                    return None   # no web copy is made of it
                 return im.getexif().get(0x0112)
         except Exception:  # noqa: BLE001 - an unreadable picture draws its boxes as stored
             return None
@@ -33882,10 +34069,14 @@ def _keep_key(archive_root: Path, out_dir: Path, start: dict | None, builder: _S
     if start is None or builder.skipped or writer.broken:
         return
     # A file the build could not copy or write (a style sheet held open), a
-    # page it could not make, or a picture that failed: the folder is not
-    # what the archive asks for, so the next build must try again.
+    # page it could not make, or a picture that failed for the first time:
+    # the folder is not what the archive asks for, so the next build must
+    # try again. A picture that failed the same way last time, from the same
+    # unchanged file, will fail again: it keeps the key, whose warnings name
+    # it, and a repaired file is a changed file the key looks at (#746).
+    failed = set(getattr(builder, '_failed_pictures', None) or ())
     if (builder.copy_failures or builder._page_failures
-            or getattr(builder, '_failed_pictures', None)):
+            or failed - getattr(builder, '_known_failed_pictures', set())):
         return
     roots = builder.fha_config.get('roots')
     has_photos = isinstance(roots, dict) and bool(roots.get('photos'))
@@ -34502,11 +34693,21 @@ def run_pictures(archive_root: Path, *, progress=None) -> dict:
         cache = _DerivativeCache(archive_root, fha_config)
         requests = site_pictures.wanted(
             conn, archive_root, fha_config, **_wanted_kwargs(archive_root, fha_config))
+        failed: dict[str, str] = {}
+
+        def make_bytes(src, max_px, suffix):
+            data = _picture_bytes(src, max_px, suffix)
+            if data is None and str(src) in _PICTURE_TROUBLE:
+                failed.setdefault(str(src), _PICTURE_TROUBLE.pop(str(src)))
+            return data
+
         result = site_pictures.fill(
-            cache, requests, make_bytes=_picture_bytes, settled=_settled_and_unchanged,
+            cache, requests, make_bytes=make_bytes, settled=_settled_and_unchanged,
             pool=_PicturePool(workers) if workers > 1 else None,
             made_here_first=_PICTURES_BEFORE_POOL, warn=_warn_as_raised_at,
             helper_can_open=_helpers_can_open, tick=progress)
+        messages += [_failed_picture_warning(cache.shown_name(Path(src)), trouble)
+                     for src, trouble in failed.items()]
         if cache.write_error is not None:
             # The cache's own note is worded for a site build ("The site is
             # complete"); the command says it in its own words instead.
