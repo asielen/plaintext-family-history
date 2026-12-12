@@ -52,6 +52,9 @@ _ID_RE = re.compile(r'#(' + _NAME + ')')
 _TOKEN_RE = re.compile(r'[A-Za-z_][\w-]*')
 # A record's own ID on a page body (SPEC §10): one letter, a dash, ten characters.
 _RECORD_ID_RE = re.compile(r'^[a-z]-[0-9a-hjkmnp-tv-z]{4,}$')
+# `section_open('name', 'old-class other-old')`: group 1 is everything up to the
+# old classes, which are what is cut out.
+_LEGACY_ARG_RE = re.compile(r"(section_open\(\s*'[\w-]+'\s*,\s*)'[^']+'")
 # The dials block `fha site look` writes at the top of custom.css.
 _LOOK_START = re.compile(r'/\* fha:look\b[^\n]*?\*/')
 _LOOK_END = re.compile(r'/\* /fha:look \*/')
@@ -97,22 +100,50 @@ def _read(path: Path) -> str:
         return ''
 
 
-def published_words(tools: Path, design: Path) -> tuple[set[str], tuple[str, ...]]:
+def _code_strings(source: str) -> str:
+    """The string literals of Python `source`, joined, without docstrings and comments."""
+    import ast
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return source
+    skip: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            body = node.body
+            if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], 'value', None), ast.Constant):
+                skip.add(id(body[0].value))
+    return '\n'.join(n.value for n in ast.walk(tree)
+                     if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in skip)
+
+
+def published_words(tools: Path, design: Path, markup_only: bool = False) -> tuple[set[str], tuple[str, ...]]:
     """(every word the tools write in a page or style it, the prefixes of
     names they build from a part and a variable ("pcard-{{ kind }}")).
-    Deliberately generous: a rule is only flagged when its name is found nowhere."""
+    Deliberately generous: a rule is only flagged when its name is found nowhere.
+    `markup_only` leaves the style sheets out: a class the tools only style is not one
+    they write into a page."""
     words: set[str] = set()
     prefixes: set[str] = set()
     files: list[Path] = []
     templates = tools / 'templates'
     if templates.is_dir():
-        files += [p for p in templates.rglob('*')
-                  if p.is_file() and p.suffix in ('.html', '.js', '.css', '.svg')]
-    files += sorted(tools.glob('site*.py'))
-    for name in ('styles.css', 'view.css'):
-        files.append(design / name)
+        kinds = ('.html', '.js', '.svg') if markup_only else ('.html', '.js', '.css', '.svg')
+        files += [p for p in templates.rglob('*') if p.is_file() and p.suffix in kinds]
+    files += [p for p in sorted(tools.glob('site*.py')) if p.name != Path(__file__).name]
+    if not markup_only:
+        for name in ('styles.css', 'view.css'):
+            files.append(design / name)
     for path in files:
-        for tok in _TOKEN_RE.findall(_read(path)):
+        text = _read(path)
+        if markup_only and path.suffix == '.py':
+            text = _code_strings(text)      # what the code writes, not what its comments say
+        if path.suffix == '.html':
+            # A class passed to `section_open` as the section's old class is not
+            # a place the tools write it for its own sake: `prose` is also a class
+            # of its own elsewhere, `person-map` is not.
+            text = _LEGACY_ARG_RE.sub(lambda m: m.group(1), text)
+        for tok in _TOKEN_RE.findall(text):
             words.add(tok)
             if tok.endswith('-') and len(tok) >= 4 and tok not in ('section-', 'page-'):
                 prefixes.add(tok)
@@ -132,7 +163,11 @@ class Published:
         self.pages = {f'page-{p}' for p in site_sections.SECTIONS}
         self.pages |= {'page', 'page-not-found', 'page-gallery', 'page-surname-moved'}
         self.legacy = _legacy_map(self.tools)
+        # Every word the tools write except as a section's old class: such a class is
+        # going only when nothing else uses it (`.prose` is also a class of its own).
         self.words, self.prefixes = published_words(self.tools, self.design)
+        self.words_elsewhere = published_words(self.tools, self.design, markup_only=True)[0]
+        self.words = self.words | set(self.legacy)
 
     def known_class(self, cls: str) -> bool:
         if cls in self.words or cls in self.pages:
@@ -147,18 +182,19 @@ class Published:
         base = re.sub(r'-\w+$', '', ident)    # a part that repeats: life-map-2, grave-place-l-...
         return ident in self.sections or base in self.sections
 
-    def _suggest(self, wanted: str, pool: list[str]) -> str | None:
+    def _suggest(self, wanted: str, pool: list[str]) -> tuple[str, bool] | None:
+        """(nearest name, whether it differs only by hyphens and capitals) or None."""
         squashed = wanted.replace('-', '').lower()
         for cand in pool:
             if cand.replace('-', '').lower() == squashed:
-                return cand
+                return cand, True
         close = difflib.get_close_matches(wanted, pool, n=1, cutoff=0.8)
-        return close[0] if close else None
+        return (close[0], False) if close else None
 
     def message_for_class(self, cls: str) -> str | None:
         """What to tell the owner about `.cls`, or None when it matches."""
         legacy_of = self.legacy.get(cls)
-        if legacy_of and not (cls in {f'section-{n}' for n in legacy_of}):
+        if legacy_of and cls not in self.words_elsewhere:
             if site_sections.LEGACY_DROPPED_IN and cls not in self.sections:
                 use = ' or '.join(f'`.section-{n}`' for n in legacy_of)
                 return (f'`.{cls}` is the old name of a part of the page. It still matches, but will '
@@ -169,19 +205,30 @@ class Published:
         pool = [f'section-{n}' for n in self.sections] + sorted(self.pages)
         near = self._suggest(cls, pool)
         if near:
-            what = 'The section is now called' if near.startswith('section-') else 'The page class is'
-            return f'`.{cls}` matches nothing on the site any more. {what} `{near}`.'
-        return (f'`.{cls}` matches nothing on the site any more. Check the spelling, or look up '
+            return f'`.{cls}` matches nothing on the site{self._said(near)}'
+        return (f'`.{cls}` matches nothing on the site. Check the spelling, or look up '
                 'the names to use in docs/CUSTOMIZING_SITE.md ("Pointing a rule at one part of a page").')
+
+    @staticmethod
+    def _said(near: tuple[str, bool]) -> str:
+        """The end of a message about a class: a name that differs only by hyphens or
+        capitals was most likely renamed; any other near name is a likely slip."""
+        name, renamed = near
+        what = 'section is now called' if name.startswith('section-') else 'page class is'
+        if renamed:
+            return f' any more. The {what} `{name}`.'
+        return f'. Did you mean `{name}`?'
 
     def message_for_id(self, ident: str) -> str | None:
         if self.known_id(ident):
             return None
         near = self._suggest(ident, sorted(self.sections))
         if near:
-            return (f'`#{ident}` matches nothing on the site any more. The section is now '
-                    f'called `#{near}`.')
-        return (f'`#{ident}` matches nothing on the site any more. Check the spelling, or look up '
+            if near[1]:
+                return (f'`#{ident}` matches nothing on the site any more. The section is now '
+                        f'called `#{near[0]}`.')
+            return f'`#{ident}` matches nothing on the site. Did you mean `#{near[0]}`?'
+        return (f'`#{ident}` matches nothing on the site. Check the spelling, or look up '
                 'the names to use in docs/CUSTOMIZING_SITE.md ("Pointing a rule at one part of a page").')
 
 
@@ -258,23 +305,26 @@ def selector_preludes(text: str) -> list[tuple[int, str]]:
     return found
 
 
-def names_in(selector: str) -> list[tuple[str, str]]:
-    """[('class'|'id', name)] the selector's own class and id parts, leaving out
-    anything in brackets or parentheses (attribute tests, `:not(...)`)."""
+def names_in(selector: str) -> list[tuple[str, str, int]]:
+    """[('class'|'id', name, offset)] the selector's own class and id parts, leaving
+    out anything in brackets or parentheses (attribute tests, `:not(...)`). The
+    offset is where the name's dot or hash is in `selector`."""
     flat: list[str] = []
     depth = 0
     for c in selector:
         if c in '([':
             depth += 1
+            flat.append(' ')
         elif c in ')]':
             depth = max(0, depth - 1)
-        elif depth == 0:
-            flat.append(c)
+            flat.append(' ')
+        else:
+            flat.append(c if depth == 0 or c == '\n' else ' ')
     top = ''.join(flat)
-    top = re.sub(r'::?[\w-]+', ' ', top)          # pseudo-classes and pseudo-elements
-    found = [('class', m.group(1)) for m in _CLASS_RE.finditer(top)]
-    found += [('id', m.group(1)) for m in _ID_RE.finditer(top)]
-    return found
+    top = re.sub(r'::?[\w-]+', lambda m: ' ' * len(m.group(0)), top)   # pseudo-classes and -elements
+    found = [('class', m.group(1), m.start()) for m in _CLASS_RE.finditer(top)]
+    found += [('id', m.group(1), m.start()) for m in _ID_RE.finditer(top)]
+    return sorted(found, key=lambda f: f[2])
 
 
 def check_text(text: str, published: Published, path: Path) -> list[Finding]:
@@ -282,13 +332,13 @@ def check_text(text: str, published: Published, path: Path) -> list[Finding]:
     out: list[Finding] = []
     for line, prelude in selector_preludes(text):
         said: set[tuple[str, str]] = set()
-        for kind, name in names_in(prelude):
+        for kind, name, offset in names_in(prelude):
             if (kind, name) in said:
                 continue
             said.add((kind, name))
             msg = published.message_for_class(name) if kind == 'class' else published.message_for_id(name)
             if msg:
-                out.append(Finding(path, line, msg))
+                out.append(Finding(path, line + prelude[:offset].count('\n'), msg))
     return out
 
 
@@ -329,11 +379,9 @@ def check_archive(archive_root: Path, tools: Path | None = None) -> list[Finding
 
 def summary(findings: list[Finding]) -> str:
     n = len(findings)
-    if n == 1:
-        return ('1 rule in your own style files matches nothing on the site as the tools now '
-                'write it. The page simply ignores it.')
-    return (f'{n} rules in your own style files match nothing on the site as the tools now '
-            'write it. The page simply ignores them.')
+    return (f'{n} line{"s" if n != 1 else ""} in your own style files need{"" if n != 1 else "s"} a look. '
+            'Each is a name the site no longer writes (the page ignores that rule) or an '
+            'old name that still works for now:')
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -57,18 +57,18 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(found(css), [])
 
     def test_an_old_class_still_matches_but_is_said_to_be_going(self) -> None:
-        got = found('.person-map { border: 0 }')
+        got = found('.person-facts-main { border: 0 }')
         self.assertEqual(len(got), 1, got)
         self.assertIn('still matches', got[0][1])
         self.assertIn('will stop matching after the next release', got[0][1])
-        self.assertIn('`.section-life-map`', got[0][1])
+        self.assertIn('`.section-key-facts`', got[0][1])
 
     def test_the_old_class_goes_quiet_when_the_registry_stops_naming_a_release(self) -> None:
         import site_sections
         old = site_sections.LEGACY_DROPPED_IN
         site_sections.LEGACY_DROPPED_IN = ''
         try:
-            self.assertEqual(found('.person-map { border: 0 }'), [])
+            self.assertEqual(found('.person-facts-main { border: 0 }'), [])
         finally:
             site_sections.LEGACY_DROPPED_IN = old
 
@@ -96,6 +96,28 @@ class SelectorTests(unittest.TestCase):
                '.section-lifemap { x: y }\n')
         got = found(css)
         self.assertEqual([line for line, _ in got], [5], got)
+
+    def test_classes_the_tools_also_write_for_their_own_sake_are_not_called_old(self) -> None:
+        # `prose`, `index-page` and `chart-fallback` are passed to section_open as a
+        # section's old class but are written elsewhere too: the rules work.
+        css = '.prose { line-height: 1.6 }\n.index-page { x: y }\n.chart-fallback { x: y }\n'
+        self.assertEqual(found(css), [])
+        # `.swarm`, `.person-map`, `.family-tree` and `.wn-month` are read by the pages' own scripts.
+        self.assertEqual(found('.swarm, .person-map, .family-tree, .wn-month { x: y }'), [])
+
+    def test_a_class_only_the_stylesheet_mentions_is_still_called_old(self) -> None:
+        got = found('.person-facts-main { x: y }')
+        self.assertIn('will stop matching after the next release', got[0][1])
+
+    def test_the_line_is_the_one_the_bad_name_is_on(self) -> None:
+        got = found('.page,\n.section-life-mapp {\n  x: y }\n')
+        self.assertEqual([line for line, _ in got], [2], got)
+
+    def test_a_typo_does_not_say_it_stopped_matching(self) -> None:
+        got = found('.section-life-mapp { x: y }')[0][1]
+        self.assertNotIn('any more', got)
+        self.assertIn('Did you mean `section-life-map`?', got)
+        self.assertIn('any more', found('.section-lifemap { x: y }')[0][1])
 
     def test_a_name_found_nowhere_gets_a_plain_pointer_to_the_list(self) -> None:
         got = found('.zzzqqq { x: y }')
@@ -162,7 +184,7 @@ class LintAndUpdateTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             scaffold._warn_unmatched_style_rules(root)
         text = out.getvalue()
-        self.assertIn('1 rule in your own style files matches nothing', text)
+        self.assertIn('1 line in your own style files needs a look', text)
         self.assertIn('custom.css line 1: `.section-lifemap`', text)
         self.assertIn('W208', text)
 

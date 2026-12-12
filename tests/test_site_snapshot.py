@@ -116,7 +116,17 @@ class CommandTests(_Site):
     def test_pictures_may_not_go_inside_the_built_site(self) -> None:
         code, _out, err = _run(self.root, 'p-aaaaaaaaaa', '--out', str(self.root / 'generated' / 'site' / 'shots'))
         self.assertEqual(code, EXIT_FAILURE)
-        self.assertIn('inside the built site', err)
+        self.assertIn('inside a built site', err)
+        self.assertEqual(self.shots, [])
+
+    def test_a_relative_out_is_taken_from_the_archive_and_the_other_site_is_refused(self) -> None:
+        code, _out, err = _run(self.root, 'p-aaaaaaaaaa', '--out', '.cache/before')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.shots[0][4].parent, self.root / '.cache' / 'before')
+        self.shots.clear()
+        code, _out, err = _run(self.root, 'p-aaaaaaaaaa', '--out', 'generated/site-linked/shots')
+        self.assertEqual(code, EXIT_FAILURE)
+        self.assertIn('inside a built site', err)
         self.assertEqual(self.shots, [])
 
     def test_a_bad_width_is_explained(self) -> None:

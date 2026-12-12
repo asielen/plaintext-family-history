@@ -3477,7 +3477,8 @@ def _warn_unmatched_style_rules(archive_root: Path) -> None:
     try:
         done = subprocess.run([sys.executable, str(check), '--root', str(archive_root)],
                               capture_output=True, text=True, encoding='utf-8',
-                              errors='replace', timeout=120)
+                              errors='replace', timeout=120,
+                              env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
     except (OSError, subprocess.SubprocessError):
         return
     if done.returncode == 0 and done.stdout.strip():

@@ -121,7 +121,8 @@ class _Browser:
         if port is None:
             raise SnapshotError('The browser did not start, so no picture was taken. Close other '
                                 'copies of it and try again.')
-        targets = json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json', timeout=30))
+        targets = json.load(urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                            .open(f'http://127.0.0.1:{port}/json', timeout=30))
         page = next(t for t in targets if t['type'] == 'page')
         host_path = page['webSocketDebuggerUrl'].split(f'127.0.0.1:{port}', 1)[1]
         self.sock = socket.create_connection(('127.0.0.1', port), timeout=60)
@@ -300,14 +301,14 @@ def snapshot(root: Path, page: str, *, widths: list[int], dark: bool = False,
                             f'only looks at a built page and never builds one{mine}.')
     folder = Path(out) if out else root.joinpath(*SCREEN_FOLDER)
     if not folder.is_absolute():
-        folder = Path.cwd() / folder
-    try:
-        folder.resolve().relative_to(site_dir.resolve())
-    except ValueError:
-        pass
-    else:
-        raise SnapshotError(f'{folder} is inside the built site, which the next build would '
-                            'sweep away. Choose a folder outside it, or leave `--out` off.')
+        folder = root / folder           # relative to the archive, as the docs say
+    for built in (root / 'generated' / 'site', root / 'generated' / 'site-linked'):
+        try:
+            folder.resolve().relative_to(built.resolve())
+        except ValueError:
+            continue
+        raise SnapshotError(f'{folder} is inside a built site ({built.name}), which the next build '
+                            'would sweep away. Choose a folder outside it, or leave `--out` off.')
     chrome = find_browser()
     if chrome is None:
         raise SnapshotError(NO_BROWSER)
