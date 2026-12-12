@@ -808,7 +808,10 @@ def _claims_for(conn, ptype: str, rid: str, kinds: str, sources: set[str] | None
     types = [k for k in kinds.split(',') if k and k not in ('*', 'dated', 'places', 'roles',
                                                             'differ', 'source', 'place', 'event',
                                                             'people')]
-    where, args = ["c.status = 'accepted'"], []
+    # A denial ("not born in 1900") is never the evidence for a fact the
+    # page states, as the site picks them (`_person_picked_vitals`); a
+    # source's own claim list shows it, so a source keeps it.
+    where, args = ["c.status = 'accepted'", 'COALESCE(c.negated, 0) = 0'], []
     if ptype in ('person', 'family'):
         pids = rid.split('_') if ptype == 'family' else [rid]
         where.append(f'c.id IN (SELECT claim_id FROM claim_persons WHERE person_id IN '
@@ -1777,8 +1780,11 @@ def _trace(root, out_dir, rel, element, parsed, ptype, rid, conn, result) -> dic
     found = parsed.ctxs[n] if n >= 0 else {}
     inside = {parsed.ctxs[i].get('link') for i in
               (parsed.ctx_of[j] for j in range(at, min(spans[0][1], len(parsed.ctx_of)))) if i >= 0}
+    # The link counts only when the words lie wholly inside it: words that
+    # run on into the prose are written where the prose is.
+    found = {k: v for k, v in found.items() if k != 'link'}
     if len(inside) == 1 and None not in inside:
-        found = dict(found, link=inside.pop())
+        found['link'] = inside.pop()
     others = len(spans) - 1
     answer = _element_answer(found, query, ctx, files, conn, parsed,
                              _candidates(ctx, conn, parsed, found, unit))

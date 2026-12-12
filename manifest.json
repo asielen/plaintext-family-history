@@ -1951,7 +1951,7 @@
     {
       "path": ".fha/tools/site_trace.py",
       "category": "operating",
-      "sha256": "1f85af94befd3cb910ec50018d5e7b10700e568d5e6ccafaa0928c136bc27f99",
+      "sha256": "6b8a15f54d6a88ec701883654742908442895b023bd5460767419bdc8298c320",
       "spec_version": "2.79",
       "src": "tools/site_trace.py"
     },

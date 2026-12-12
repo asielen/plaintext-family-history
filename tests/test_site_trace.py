@@ -464,6 +464,62 @@ class TraceAuditTests(unittest.TestCase):
                 self.assertEqual({c['type'] for c in claims}, {'marriage'})
                 self.assertEqual(answer['how'], 'exact')
 
+    def _label_site(self, name, prose, html):
+        """A copy of the index, the story file with `prose` added, and a
+        one-page site showing the story's `html`."""
+        root = Path(self.tmp.name) / name
+        (root / '.cache').mkdir(parents=True)
+        shutil.copy(self.root / '.cache' / 'index.sqlite', root / '.cache' / 'index.sqlite')
+        story = 'notes/narratives/how-the-hartleys-came-to-fairview.md'
+        (root / story).parent.mkdir(parents=True)
+        (root / story).write_text((self.root / story).read_text(encoding='utf-8') + f'\n{prose}\n',
+                                  encoding='utf-8')
+        site_dir = Path(self.tmp.name) / f'{name}-site'
+        (site_dir / 'stories').mkdir(parents=True)
+        (site_dir / '.fha-site').write_text('', encoding='utf-8')
+        (site_dir / 'stories' / 'how-the-hartleys-came-to-fairview.html').write_text(
+            '<html><body class="page page-story"><main><h1>How the Hartleys came to Fairview</h1>'
+            f'<p>{html}</p></main></body></html>', encoding='utf-8')
+        return root, site_dir, story
+
+    def test_words_running_past_a_link_trace_to_the_prose(self):
+        root, site_dir, story = self._label_site(
+            'past-link', '[[p-de957bcda1|Thomas Edward Hartley]] was a boy of ten at the depot.',
+            '<a href="../persons/p-de957bcda1.html">Thomas Edward Hartley</a> was a boy of ten '
+            'at the depot.')
+        got = self.st.trace(root, 'stories/how-the-hartleys-came-to-fairview.html',
+                            'Thomas Edward Hartley was a boy of ten', out_dir=site_dir)
+        answer = got['answer']
+        self.assertEqual(answer['feeds'][0]['file'], story)
+        self.assertNotIn('rename', answer['edit'])
+
+    def test_a_denial_is_not_the_evidence_for_a_birth_row(self):
+        # His file gives a provisional `birth: 1890~`, and an accepted record
+        # says he was NOT born in 1900: the row is not drawn from the denial.
+        root = Path(self.tmp.name) / 'denial'
+        (root / '.cache').mkdir(parents=True)
+        shutil.copy(self.root / '.cache' / 'index.sqlite', root / '.cache' / 'index.sqlite')
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        thomas_file = conn.execute('SELECT path FROM persons WHERE id = ?',
+                                   (THOMAS,)).fetchone()[0].replace('\\', '/')
+        conn.execute("UPDATE claims SET status = 'suggested' WHERE type = 'birth' AND id IN "
+                     "(SELECT claim_id FROM claim_persons WHERE person_id = ?)", (THOMAS,))
+        conn.execute("INSERT INTO claims (id, source_id, type, value, status, negated) VALUES "
+                     "('c-notborn', 's-4f5f215e60', 'birth', 'Not born in 1900', 'accepted', 1)")
+        conn.execute("INSERT INTO claim_persons (claim_id, person_id, position) VALUES "
+                     "('c-notborn', ?, 0)", (THOMAS,))
+        conn.commit()
+        conn.close()
+        text = (self.root / thomas_file).read_text(encoding='utf-8')
+        (root / thomas_file).parent.mkdir(parents=True)
+        (root / thomas_file).write_text(text.replace('living: false\n', 'living: false\nbirth: 1890~\n'),
+                                        encoding='utf-8')
+        answer = self.st.trace(root, f'persons/{THOMAS}.html', '#fact-birth',
+                               out_dir=self.out)['answer']
+        claims = {c['id'] for f in answer['feeds'] for c in f.get('claims') or []}
+        self.assertNotIn('c-notborn', claims)
+        self.assertEqual(answer['feeds'][0].get('field'), 'birth')
+
     def test_options_between_the_page_and_the_words(self):
         code, out, err = _run('trace', f'persons/{THOMAS}.html', '--json', 'life-story',
                               '--root', str(self.root), '--out', str(self.out))
