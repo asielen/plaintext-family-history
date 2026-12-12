@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.77, 2026-12-11**
+**Version 2.78, 2026-12-11**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -1107,7 +1107,7 @@ Every profile carries its own `## Research Notes` section (above): free prose fo
 
 A research file holds what outgrows that: `## Research Notes` (the overflow, not a duplicate of the profile's section) and `## Open Questions` (this person's questions and working answers, in the §17b entry form). **It exists only once something is written in it.** No tool scaffolds an empty one: `fha person new`, `fha stubs` and `fha person promote` never create it, and a tool that writes this person's first question or overflow note creates the file at that moment. A research file holding nothing but its scaffold is clutter and may be deleted. A person with both keeps the profile's `## Research Notes` as the short version; tooling never reconciles the two.
 
-A profile may also carry a short `## Open Questions` list of its own: plain lines a relative can read (`- When and where did he die?`), not §17b entries. No tool reads it as a question, scaffolds it, or adds to it. The site shows the profile's `## Research Notes` and `## Open Questions` together at the foot of the person page, at most four lines of each (list items, or paragraphs when there is no list), private and AI-draft text withheld as anywhere else (§16c); a section the profile does not have shows nothing.
+A profile may also carry a short `## Open Questions` list of its own: plain lines a relative can read (`- When and where did he die?`), not §17b entries. No tool reads it as a question or scaffolds it empty; `fha person edit|note|edit-note --section questions` writes to it on the owner's word and makes the heading in its §9 place the first time. The site shows the profile's `## Research Notes` and `## Open Questions` together at the foot of the person page, at most four lines of each (list items, or paragraphs when there is no list), private and AI-draft text withheld as anywhere else (§16c); a section the profile does not have shows nothing.
 
 The `## Sources` section is never hand-maintained; it is generated from cited claims (§21b).
 

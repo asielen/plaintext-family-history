@@ -10477,8 +10477,9 @@ def ensure_section_in_order(
     the end of the file where lint would flag it. A missing heading is
     inserted, empty, in front of the first of `before` that exists, else in
     front of whatever heading follows `after`; with neither, the lines come
-    back unchanged and the section writer makes it at EOF. Returns
-    `(lines, inserted)`."""
+    back unchanged and the section writer makes it at EOF. Raises ValueError
+    (in plain words) when a `<!-- private -->` fence is still open at the
+    insertion point. Returns `(lines, inserted)`."""
     if section_bounds(lines, body_start, heading_text) is not None:
         return lines, False
     at = None
@@ -10493,6 +10494,23 @@ def ensure_section_in_order(
             at = located[2]
     if at is None:
         return lines, False
+    depth = 0
+    opened_in = ''
+    heading_now = ''
+    for ln in lines[body_start:at]:
+        if ln.startswith('## '):
+            heading_now = ln[3:].strip()
+        for tok in _PRIVATE_TOKEN_RE.finditer(ln):
+            if tok.group(1):
+                depth = max(0, depth - 1)
+            else:
+                depth += 1
+                opened_in = heading_now
+    if depth > 0:
+        raise ValueError(
+            f'a private section opened in ## {opened_in or "the profile"} is still open where '
+            f'## {heading_text} would go, so the new section would be hidden from every shared '
+            f'page. Close it, or add the ## {heading_text} heading by hand')
     new_lines = list(lines[:at]) + [f'## {heading_text}{cr}', cr] + list(lines[at:])
     return new_lines, True
 

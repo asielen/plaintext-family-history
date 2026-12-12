@@ -54,6 +54,7 @@ from _lib import (  # noqa: E402
     NARRATIVES_REL,
     Result,
     configure_utf8_stdout,
+    convert_written_links,
     edit_frontmatter_field,
     fha_launcher,
     frontmatter_fence_span,
@@ -61,6 +62,7 @@ from _lib import (  # noqa: E402
     index_after_write,
     is_valid_edtf,
     is_valid_id,
+    link_writer,
     match_log_entry,
     narrative_paths,
     normalize_id,
@@ -436,6 +438,7 @@ def run_story_new(archive_root: Path, *, title: str, name: str | None = None,
     content = '---\n' + '\n'.join(keys) + '\n---\n\n# ' + title + '\n'
     if body_text:
         content += '\n' + body_text + '\n'
+    content = convert_written_links('', content, link_writer(archive_root))
     folder = Path(archive_root) / NARRATIVES_REL
     path = folder / f'{slug}.md'
     result.data.update(name=slug, path=str(path))

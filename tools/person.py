@@ -4325,6 +4325,18 @@ def _prepare_questions(
     return ensure_section_in_order(lines, body_start, SECTION_HEADINGS[section], cr)
 
 
+def _questions_or_refusal(
+    result: Result, path: Path, lines: list[str], body_start: int, section: str, cr: str,
+) -> tuple[list[str], bool] | None:
+    """`_prepare_questions`, or None after filling `result` with a refusal when the
+    heading would land inside an open private fence."""
+    try:
+        return _prepare_questions(lines, body_start, section, cr)
+    except ValueError as why:
+        _refuse_result(result, 'refused', f'{path.name}: {why}. Nothing was written.')
+        return None
+
+
 def _prepend_to_section(
     lines: list[str], body_start: int, heading_text: str, new_text: str, cr: str,
 ) -> tuple[list[str], bool, str]:
@@ -4430,10 +4442,20 @@ def run_edit(
     cr = '\r' if lines[0].endswith('\r') else ''
     heading_text = SECTION_HEADINGS[section]
 
-    lines, made_in_order = _prepare_questions(lines, fence_end + 1, section, cr)
+    prepared = _questions_or_refusal(result, path, lines, fence_end + 1, section, cr)
+    if prepared is None:
+        return result
+    lines, made_in_order = prepared
     if first:
         new_lines, created, old_content = _prepend_to_section(
             lines, fence_end + 1, heading_text, new_text, cr)
+        if old_content.count(_PRIVATE_OPEN) != old_content.count(_PRIVATE_CLOSE):
+            return _refuse_result(
+                result, 'refused',
+                f"{path.name}'s ## {heading_text} has an unclosed <!-- private --> marker, so "
+                'adding at the top could land the new text on the wrong side of the redaction '
+                f'fence. Open {path}, add the matching <!-- /private --> (or remove the stray '
+                'marker), then retry. Nothing was written.')
     elif append:
         new_lines, created, old_content = _append_to_section(
             lines, fence_end + 1, heading_text, new_text, cr)
@@ -4582,7 +4604,10 @@ def run_note(
     cr = '\r' if lines[0].endswith('\r') else ''
     heading_text = SECTION_HEADINGS[section]
 
-    lines, made_in_order = _prepare_questions(lines, fence_end + 1, section, cr)
+    prepared = _questions_or_refusal(result, path, lines, fence_end + 1, section, cr)
+    if prepared is None:
+        return result
+    lines, made_in_order = prepared
     add_to = _prepend_to_section if first else _append_to_section
     new_lines, created, old_content = add_to(lines, fence_end + 1, heading_text, text, cr)
     created = created or made_in_order

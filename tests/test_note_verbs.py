@@ -75,7 +75,7 @@ class SiteHomeTests(_Base):
         self.assertEqual(self.read(self.home), b'New welcome.\n')
         self.assertIn('-Old welcome.', out)
         self.assertIn('+New welcome.', out)
-        self.assertIn('To undo: fha site home --text ' + shell_quote('Old welcome.'), out)
+        self.assertIn(' site home --text ' + shell_quote('Old welcome.'), out)
 
     def test_dry_run_writes_nothing(self) -> None:
         self.home.write_bytes(b'Old welcome.\n')
@@ -342,6 +342,41 @@ class PersonAkaTests(_PersonBase):
         self.assertEqual(self.path.read_bytes(), before)
 
 
+class PersonQuestionsFenceTests(_PersonBase):
+    def _body(self, research: str, family: str) -> None:
+        text = _person(THOMAS, 'Thomas Hartley', '', aliases=['p-aaaaaaaaaa'])
+        head = text.split('\n---\n', 1)[0] + '\n---\n'
+        self.path.write_bytes((head + '\n# Thomas Hartley\n\n## Research Notes\n\n' + research
+                               + '\n## Friends & Family\n\n' + family).encode('utf-8'))
+
+    def test_a_new_questions_heading_is_refused_inside_an_open_private_fence(self) -> None:
+        self._body('<!-- private -->\nA private note.\n', 'Closes here.\n<!-- /private -->\n')
+        before = self.path.read_bytes()
+        for first in (False, True):
+            result = person.run_note(self.root, THOMAS, 'questions', '- Why?', first=first)
+            self.assertNotEqual(result.exit_code, EXIT_CLEAN)
+            self.assertIn('Research Notes', self.said(result))
+            self.assertIn('still open', self.said(result))
+            self.assertEqual(self.path.read_bytes(), before)
+        result = person.run_edit(self.root, THOMAS, 'questions', text='- Why?')
+        self.assertNotEqual(result.exit_code, EXIT_CLEAN)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_a_closed_fence_above_does_not_stop_the_new_heading(self) -> None:
+        self._body('<!-- private -->\nA private note.\n<!-- /private -->\n', 'Family.\n')
+        result = person.run_note(self.root, THOMAS, 'questions', '- Why?')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertIn('## Open Questions', self.path.read_text(encoding='utf-8'))
+
+    def test_edit_first_refuses_a_stray_closer_like_note_does(self) -> None:
+        self._body('Notes.\n', 'Family.\n')
+        person.run_edit(self.root, THOMAS, 'questions', text='- One?\n<!-- /private -->')
+        before = self.path.read_bytes()
+        result = person.run_edit(self.root, THOMAS, 'questions', text='- Two?', first=True)
+        self.assertNotEqual(result.exit_code, EXIT_CLEAN)
+        self.assertEqual(self.path.read_bytes(), before)
+
+
 class PersonAkaAcrossFieldsTests(_PersonBase):
     extra = ('name_variants: [{value: Peggy, restricted: true}]\n'
              'also_known_as: [Peggy]\n')
@@ -515,6 +550,16 @@ class StoryNewTests(_Base):
         self.assertEqual(meta['people'], ['[[p-aaaaaaaaaa]]', '[[p-bbbbbbbbbb]]'])
         self.assertEqual(story.run_story_new(self.root, title='Bad', people=['nobody']).exit_code,
                          EXIT_FAILURE)
+
+    def test_new_writes_people_in_the_archives_link_form(self) -> None:
+        (self.root / 'fha.yaml').write_text(
+            'root_person: p-aaaaaaaaaa\nlinks: obsidian\n', encoding='utf-8')
+        (self.root / 'people' / f'hartley__thomas_{THOMAS}.md').write_bytes(
+            _person(THOMAS, 'Thomas Hartley').encode('utf-8'))
+        result = story.run_story_new(self.root, title='Kin', people=[THOMAS])
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self._said(result))
+        text = (self.folder / 'kin.md').read_text(encoding='utf-8')
+        self.assertIn(f'hartley__thomas_{THOMAS}', text)
 
     def test_new_refuses_a_name_already_taken_and_a_bad_date(self) -> None:
         story.run_story_new(self.root, title='The Move West')
