@@ -468,11 +468,10 @@ class DualDict(dict):
         self._l, self._w, self._why = dict(linked), watch, f'differs: {name}'
         self._name = name
         self._differ: bool | None = None
-        # A value that is itself a mapping on both sites, by key: the value
-        # as it is when the two are equal, else a `DualDict` of the two, so
-        # only what a page reads inside it is compared (a person's entry in
-        # the Charts page's data, not the whole family).
-        self._inner: dict = {}
+        # A value that is itself a mapping on both sites is read as itself
+        # when the two are equal, else as a `DualDict` of the two, so only
+        # what a page reads inside it is compared (a person's entry in the
+        # Charts page's data, not the whole family) (`_value`).
 
     def _key(self, k) -> None:
         if self._w.counting() and not _same(dict.get(self, k, _MISSING),
@@ -485,12 +484,11 @@ class DualDict(dict):
         if type(mine) is dict:
             theirs = self._l.get(k, _MISSING)
             if type(theirs) is dict or isinstance(theirs, DualDict):
-                inner = self._inner.get(k, _MISSING)
-                if inner is _MISSING:
-                    inner = (mine if _same(mine, theirs) else
-                             DualDict(mine, theirs, self._w, f'{self._name}[]'))
-                    self._inner[k] = inner
-                return inner
+                # Compared on every read, not remembered: an entry changed
+                # in place since the last read is compared as it is now.
+                if _same(mine, theirs):
+                    return mine
+                return DualDict(mine, theirs, self._w, f'{self._name}[]')
         self._key(k)
         if mine is _MISSING:
             if default is _MISSING:
@@ -552,7 +550,6 @@ class DualDict(dict):
     def _changed(name):
         def change(self, *args, **kw):
             self._differ = None
-            self._inner.clear()
             return getattr(dict, name)(self, *args, **kw)
         change.__name__ = name
         return change
@@ -564,13 +561,11 @@ class DualDict(dict):
     def setdefault(self, k, default=None):
         self._key(k)
         self._differ = None
-        self._inner.clear()
         return dict.setdefault(self, k, default)
 
     def pop(self, k, *default):
         self._key(k)
         self._differ = None
-        self._inner.clear()
         return dict.pop(self, k, *default)
 
     def __repr__(self) -> str:
