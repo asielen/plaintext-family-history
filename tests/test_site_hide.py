@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 import shutil
 import sys
 import tempfile
@@ -246,6 +247,7 @@ class SiteTests(_Edited):
         builder.person_meta = {'p-aaaaaaaaaa': {'path': 'p.md'}}
         self.assertEqual(builder._hidden_sections('person.html', Path('p-aaaaaaaaaa.html')), frozenset())
         record.write_text('---\nid: p-aaaaaaaaaa\nsite:\n  hide: life-map\n---\n', encoding='utf-8')
+        builder.__dict__.pop('_hide_memo')      # the build reads each record once
         self.assertEqual(builder._hidden_sections('person.html', Path('p-aaaaaaaaaa.html')),
                          frozenset({'life-map'}))
 
@@ -253,6 +255,81 @@ class SiteTests(_Edited):
         builder = site._SiteBuilder.__new__(site._SiteBuilder)
         builder.workbench = True
         self.assertEqual(builder._hidden_sections('person.html', Path(f'{THOMAS}.html')), frozenset())
+
+
+class EveryPartTests(_BothCase):
+    """Every part a person, source or place page has can be left off, and is gone
+    from the finished file in a normal build, not only equal across build modes:
+    the parts a slot holds (the Files list), the Related sources drawn once every
+    source page is built, and a translation set beside a transcription."""
+
+    RECORDS = (('persons', THOMAS, THOMAS_FILE, 'person'),
+               ('sources', CENSUS, CENSUS_FILE, 'source'),
+               ('places', FAIRVIEW, FAIRVIEW_FILE, 'place'))
+
+    def prepare_archive(self) -> None:
+        # a record that reads in two languages
+        text = (self.root / CENSUS_FILE).read_text(encoding='utf-8')
+        old = '    original_filename: 1880-census-fairview-hartley.txt\n'
+        assert old in text
+        (self.root / CENSUS_FILE).write_text(
+            text.replace(old, old + '  - file: documents/census/1880-translation_s-4f5f215e60.txt\n'
+                         '    role: translation\n', 1), encoding='utf-8', newline='\n')
+        (self.root / 'documents' / 'census' / '1880-translation_s-4f5f215e60.txt').write_text(
+            'The Hartley household, Fairview, in English.\n', encoding='utf-8', newline='\n')
+
+    def parts(self, rel_dir: str, rid: str, kind: str) -> set[str]:
+        found: set[str] = set()
+        for out in (self.shared_out, self.linked_out):
+            page = (out / rel_dir / f'{rid}.html').read_text(encoding='utf-8')
+            found |= {m.group(1) for m in re.finditer(
+                r'<(?:section|aside) id="([a-z-]+)" class="section section-\1[ "]', page)}
+        return found & set(site_hide.section_names(kind))
+
+    def test_each_part_of_each_kind_of_page_is_gone_from_the_written_file(self) -> None:
+        self.both()
+        want = {}
+        for rel_dir, rid, rel, kind in self.RECORDS:
+            want[rid] = self.parts(rel_dir, rid, kind)
+        # the parts the example's pages are known to have
+        self.assertTrue({'life-map', 'timeline', 'key-facts'} <= want[THOMAS], want[THOMAS])
+        self.assertTrue({'says', 'transcription', 'related'} <= want[CENSUS], want[CENSUS])
+        self.assertTrue({'elsewhere', 'who-was-here'} <= want[FAIRVIEW], want[FAIRVIEW])
+        page = (self.shared_out / 'sources' / f'{CENSUS}.html').read_text(encoding='utf-8')
+        self.assertIn('data-text="translation"', page)
+        for rel_dir, rid, rel, kind in self.RECORDS:
+            names = sorted(want[rid] | ({'translation', 'files'} if kind == 'source' else set()))
+            head = {'person': HIDE_TWO, 'source': 'source_type: census\n',
+                    'place': 'location: [39.8, -95.6]\n'}[kind]
+            self.set_field(rel, head, head + f'site:\n  hide: [{", ".join(names)}]\n')
+        _quiet(index_mod.build_index, self.root, {})
+        self.both(fresh=True)
+        for rel_dir, rid, rel, kind in self.RECORDS:
+            for out in (self.shared_out, self.linked_out):
+                page = (out / rel_dir / f'{rid}.html').read_text(encoding='utf-8')
+                left = {m.group(1) for m in re.finditer(
+                    r'<(?:section|aside) id="([a-z-]+)" class="section section-\1[ "]', page)}
+                self.assertEqual(left & want[rid], set(), f'{out.name}/{rel_dir}/{rid}')
+                self.assertNotIn('<!--fha-related-->', page)
+                self.assertNotIn('data-text="translation"', page)
+                self.assertNotIn('data-text-tools', page)
+        self.assert_each_site_as_alone()
+
+    def test_files_and_related_go_when_named_alone(self) -> None:
+        self.both()
+        for name in ('files', 'related', 'translation'):
+            self.set_field(CENSUS_FILE, 'source_type: census\n',
+                           f'source_type: census\nsite:\n  hide: [{name}]\n')
+            _quiet(index_mod.build_index, self.root, {})
+            self.both(fresh=True)
+            for out in (self.shared_out, self.linked_out):
+                page = (out / 'sources' / f'{CENSUS}.html').read_text(encoding='utf-8')
+                self.assertNotIn(f'id="{name}" class="section', page, f'{out.name}: {name}')
+                self.assertIn('id="says"', page)
+            if name == 'translation':
+                self.assertNotIn('data-text="translation"', page)
+                self.assertIn('data-text-body="transcript"', page)
+            self.set_field(CENSUS_FILE, f'site:\n  hide: [{name}]\n', '')
 
 
 class PhotoLinkTests(_BothCase):

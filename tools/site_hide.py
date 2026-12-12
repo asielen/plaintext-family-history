@@ -208,6 +208,31 @@ def _cut(page: str, name: str) -> tuple[str, int]:
         cut += 1
 
 
+_RELATED_MARK = '<!--fha-related-->'
+_TOOLS = re.compile(r'[ \t]*<p class="text-tools" data-text-tools hidden>.*?</p>[ \t]*\n?', re.S)
+
+
+def _cut_translation(page: str) -> tuple[str, int]:
+    """A record that reads in two languages shows its translation inside the
+    "What it reads" part, in a `<div data-text="translation">`, beside a switch
+    between the two. Take both out, so the words that are left read as one."""
+    start = re.search(r'[ \t]*<div data-text="translation"[^>]*>', page)
+    if start is None:
+        return page, 0
+    depth = 1
+    for t in re.finditer(r'<(/?)div\b[^>]*>', page[start.end():]):
+        depth += -1 if t.group(1) else 1
+        if depth == 0:
+            end = start.end() + t.end()
+            break
+    else:
+        return page, 0
+    if page[end:end + 1] == '\n':
+        end += 1
+    page = page[:start.start()] + page[end:]
+    return _TOOLS.sub('', page), 1
+
+
 _PAIR = re.compile(r'[ \t]*<div class="notes-pair" id="research-notes">\s*</div>[ \t]*\n?')
 
 _LINK = re.compile(r'<a\b[^>]*\bhref="#([^"]+)"[^>]*>(.*?)</a>', re.S)
@@ -225,6 +250,14 @@ def strip_hidden(page: str, names) -> str:
     for name in names:
         page, n = _cut(page, name)
         cut += n
+        if name == 'related' and _RELATED_MARK in page:
+            # a source's Related sources are drawn into this mark once every
+            # source page is built, so a hidden part leaves the mark empty
+            page, n = page.replace(_RELATED_MARK, ''), 1
+            cut += n
+        elif name == 'translation':
+            page, n = _cut_translation(page)
+            cut += n
     if not cut:
         return page
     page = _PAIR.sub('', page)      # the foot-of-page pair's box, once both its parts are gone

@@ -9662,6 +9662,11 @@ def _decode_page_value(value):
     return value
 
 
+# The folder a page is written in -> the template it is written from, for the
+# three kinds of page that can leave a part off (`site: hide:`).
+_HIDE_TEMPLATE = {'persons': 'person.html', 'sources': 'source.html', 'places': 'place.html'}
+
+
 class _SiteBuilder:
     """Holds the shared state for one site build and renders every page.
 
@@ -32283,9 +32288,14 @@ class _SiteBuilder:
         build's own by default): its slots filled in, then the printed dates
         legend left off when nothing on it needs one, which reads the filled
         words."""
+        filled = self._filled(text, path.name, site)
+        # The parts the owner left off this page (`site: hide:`), cut from the
+        # finished page: a part a slot holds (the Files list) is there by now.
+        hidden = self._hidden_sections(_HIDE_TEMPLATE.get(path.parent.name, ''), path)
+        if hidden:
+            filled = site_hide.strip_hidden(filled, hidden)
         # Labelled once filled: a section a slot holds is labelled too.
-        return site_sections.label_sections(
-            _drop_unneeded_dates_legend(self._filled(text, path.name, site)))
+        return site_sections.label_sections(_drop_unneeded_dates_legend(filled))
 
     def _menu_links_here(self) -> dict:
         """The menu and footer links that hang on a list the whole site
@@ -32372,10 +32382,17 @@ class _SiteBuilder:
         its record (a person, a source, or a place's page; `site_hide`). A
         look choice, not privacy: both the family site and the preview leave
         them off, and the workbench shows every part."""
-        if self.workbench:
+        if self.__dict__.get('workbench') or 'archive_root' not in self.__dict__ or not template:
             return frozenset()
         kind = site_sections.page_type(template)
         rid = normalize_id(path.stem)
+        memo = self.__dict__.setdefault('_hide_memo', {})
+        if (kind, rid) not in memo:
+            memo[kind, rid] = self._read_hidden(kind, rid)
+        return memo[kind, rid]
+
+    def _read_hidden(self, kind: str, rid: str) -> frozenset:
+        """`_hidden_sections` for one record, read from its file."""
         try:
             if kind == 'person' and rid in self.person_meta:
                 file = self.archive_root / self.person_meta[rid]['path']
@@ -32484,9 +32501,6 @@ class _SiteBuilder:
             self._note_output(path)
             path.parent.mkdir(parents=True, exist_ok=True)
             rendered = tmpl.render(**full)
-            hidden = self._hidden_sections(template, path)
-            if hidden:
-                rendered = site_hide.strip_hidden(rendered, hidden)
             text = self._page_text(rendered, path)
             # `fha site --both`: the preview's copy of a record page.
             self._both_keep(path, lambda site: self._page_text(rendered, path, site))
