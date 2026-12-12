@@ -38,6 +38,14 @@ The key holds, and the check compares:
     edited, deleted or added by hand is noticed;
   - the folder's pending-rebuild log, as the build left it.
 
+A build made without an up-to-date photo catalog keeps no key: its photo
+section is left out, and the next build must look again. The key also
+keeps the build's warnings, and a build that stops at once says them again,
+word for word, so a warning that still holds is never lost. A photo added
+to the photos folder after a build that kept a key shows after `fha
+photoindex` (the check does not walk the photos folder: that walk alone
+takes seconds on a large archive).
+
 The key is deleted when any build of the folder starts, so a build that
 stops part way leaves none. It is written only by a build that finished
 in place on the day it began (`write_key`).
@@ -155,10 +163,11 @@ def forget(archive_root: Path, out_dir: Path) -> None:
 
 def write_key(archive_root: Path, out_dir: Path, start: dict, *, today: str,
               photos_digest: str | None, external: dict, photo_names: dict,
-              outputs: dict, pages: int, finished: str) -> bool:
+              outputs: dict, pages: int, finished: str, warnings: list | None = None) -> bool:
     """Keep the key of a build that finished in place: `start` (from
     `start_state`), what it read from outside the records, and the folder as
-    it left it. Not kept when the day changed while it ran. True when kept."""
+    it left it, and its warnings, which a build that stops at once says
+    again. Not kept when the day changed while it ran. True when kept."""
     if start.get('day') != today or start.get('css') is None:
         return False
     root = Path(archive_root)
@@ -174,6 +183,7 @@ def write_key(archive_root: Path, out_dir: Path, start: dict, *, today: str,
         'pending': _sig(pending),
         'journal': _sig(journal),
         'pages': pages,
+        'warnings': list(warnings or []),
         'finished': finished,
     }
     path = site_journal.key_path(root, out_dir)

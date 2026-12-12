@@ -33489,8 +33489,17 @@ def _keep_key(archive_root: Path, out_dir: Path, start: dict | None, builder: _S
               writer, outputs: dict, pages: int) -> None:
     """A build finished in place: keep its key (`site_noop`) so the next
     quick build can stop at once if nothing changes. Not for a build with a
-    page it could not build, or whose journal could not be written."""
+    page it could not build, or whose journal could not be written. Nor
+    for a build made without an up-to-date photo catalog: its photo section
+    is left out until `fha photoindex`, which is never "up to date". The
+    build's warnings are kept with the key, so a build that stops at once
+    says them again, word for word."""
     if start is None or builder.skipped or writer.broken:
+        return
+    roots = builder.fha_config.get('roots')
+    has_photos = isinstance(roots, dict) and bool(roots.get('photos'))
+    if not (builder.photos_status == 'fresh'
+            or (builder.photos_status == 'absent' and not has_photos)):
         return
     writer.close()      # the journal as the next build will find it
     site_noop.write_key(
@@ -33500,6 +33509,8 @@ def _keep_key(archive_root: Path, out_dir: Path, start: dict | None, builder: _S
                        else None),
         external=builder.external_reads, photo_names=builder.photo_name_walks,
         outputs=outputs, pages=pages,
+        warnings=[str(m) for m in builder.messages
+                  if str(m).startswith(('WARNING', 'ERROR'))],
         finished=datetime.datetime.now().isoformat(timespec='minutes'))
 
 
@@ -33520,7 +33531,10 @@ def _up_to_date_payload(archive_root: Path, out_dir: Path, key: dict, *, mode: s
     if mode == 'standalone' and (out_dir / site_changes.NOT_READY_FILE).is_file():
         notes.append(site_changes.PRIVACY_WAITING if site_changes.privacy_waiting(archive_root, out_dir)
                      else site_changes.FULL_BUILD_WAITING)
-    return {'status': 'ok', 'messages': [], 'out_dir': out_dir, 'pages': key.get('pages') or 0,
+    # The last build's warnings still hold (nothing changed): said again.
+    warnings = [str(m) for m in key.get('warnings') or []]
+    return {'status': 'ok', 'messages': warnings, 'out_dir': out_dir,
+            'pages': key.get('pages') or 0,
             'notes': notes, 'rebuilt': [], 'deferred': [], 'skipped': [], 'swapped': True,
             'up_to_date': line}
 
@@ -34343,8 +34357,9 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
             _write_build_log(archive_root, command, list(result['messages']),
                              list(result.get('notes') or []),
                              captured.getvalue() if captured is not None else '')
-    if not (ok and screen):
-        # On a terminal the end summary already carries these; the full text
+    if not (ok and screen) or nothing_built:
+        # On a terminal the end summary already carries these (not after a
+        # build that stopped at once, which draws no summary); the full text
         # is in the log.
         for m in result['messages']:
             print(m, file=sys.stderr)

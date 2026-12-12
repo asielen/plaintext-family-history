@@ -60,7 +60,10 @@ def _tomorrow() -> str:
 
 
 class _NoopCase(_ArchiveCase):
-    """A copy of example-archive with one full build and its key."""
+    """A copy of example-archive, with its photo catalog up to date, and one
+    full build and its key."""
+
+    photos = True
 
     def quick(self, **kw) -> dict:
         result = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True, **kw)
@@ -161,6 +164,7 @@ class EachPartOfTheKeyTests(_NoopCase):
     def test_1_a_stopped_build_leaves_no_key(self):
         self.edit(THOMAS, '# Thomas Edward Hartley\n', '# Thomas Edward Hartley\n\nHe kept bees.\n')
         _quiet(index_mod.update_index, self.root, {}, changed=True)
+        write_photo_catalog(self.root)      # a person edit makes the catalog out of date
 
         class Stop(site_status._Quiet):
             def attach(self, builder):
@@ -313,7 +317,6 @@ class EachPartOfTheKeyTests(_NoopCase):
 
 
 class PhotoCatalogTests(_NoopCase):
-    photos = True
 
     def test_6_a_rescan_that_found_nothing_new_still_stops(self):
         write_photo_catalog(self.root, later=20_000)
@@ -324,6 +327,53 @@ class PhotoCatalogTests(_NoopCase):
                             later=20_000)
         result = self.quick()
         self.assertFalse(result.get('up_to_date'))
+
+    def test_6_a_build_with_an_out_of_date_catalog_keeps_no_key(self):
+        """A new photo makes the catalog out of date: the site is built
+        without its photo section and says so. That is never "up to date":
+        the next build builds again and warns again, until `fha photoindex`."""
+        shutil.copy2(self.root / 'photos' / 'calvin-hartley-garden.jpg',
+                     self.root / 'photos' / 'zz-new.jpg')
+        _touch_later(self.root / 'photos' / 'zz-new.jpg')
+        result = self.quick(early_exit=False)
+        self.assertTrue(any('photo catalog' in m for m in result['messages']), result['messages'])
+        self.assertFalse(site_journal.key_path(self.root, self.out).exists())
+        result = self.quick()
+        self.assertFalse(result.get('up_to_date'))
+        self.assertTrue(any('photo catalog' in m for m in result['messages']), result['messages'])
+
+    def test_6_a_photo_catalog_out_of_date_at_the_build_is_not_trusted_after_a_rescan(self):
+        shutil.copy2(self.root / 'photos' / 'calvin-hartley-garden.jpg',
+                     self.root / 'photos' / 'zz-new.jpg')
+        _touch_later(self.root / 'photos' / 'zz-new.jpg')
+        self.quick(early_exit=False)
+        (self.root / 'photos' / 'zz-new.jpg').unlink()
+        write_photo_catalog(self.root, later=20_000)    # nothing new found
+        self.assertFalse(self.quick().get('up_to_date'))
+
+
+class WarningsTests(_NoopCase):
+
+    def test_the_last_builds_warnings_are_said_again_word_for_word(self):
+        warning = ('WARNING: a photograph of someone still living may be in it; look through '
+                   'the pictures yourself before you share this site.')
+        real = site._SiteBuilder.prepare
+
+        def prepare(builder):
+            real(builder)
+            builder.messages.append(warning)
+        with unittest.mock.patch.object(site._SiteBuilder, 'prepare', prepare):
+            built = self.quick(early_exit=False)
+        self.assertIn(warning, built['messages'])
+        result = self.assert_stops()
+        self.assertEqual(result['messages'], [warning])
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = site._standalone_main(['--root', str(self.root), '--out', str(self.out),
+                                          '--no-wait', '--quiet'])
+        self.assertEqual(code, _lib.EXIT_WARNINGS)
+        self.assertIn(UP_TO_DATE, out.getvalue())
+        self.assertIn(warning, err.getvalue())
 
 
 class NotReadyTests(_NoopCase):
@@ -364,6 +414,7 @@ class NotReadyTests(_NoopCase):
 
 
 class BothSitesTests(_BothCase):
+    photos = True
 
     def test_each_site_checks_itself(self):
         self.both()
