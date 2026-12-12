@@ -11977,19 +11977,20 @@ class _SiteBuilder:
         catalog. Never with a privacy change waiting (`Plan.all_shared`), a
         photo file or gallery input changed since the last build
         (`Plan.outside_changed`: a mark taken off, a face named, a photo
-        deleted, which only a scan can tell), or a person's names or pages
-        changed (`Plan.people_changed`: the names decide which faces are of
-        a living person, and a person gone takes their gallery), or an
-        event's page or what it shows changed (`Plan.events_changed`: an
-        event marked restricted takes its gallery and its title off the
-        photo pages): a page that may have to go is not kept. True when the section is held.
+        deleted, which only a scan can tell), or any page a photo page or
+        gallery is made for or links came, went or changed its name or
+        what it shows (`Plan.photo_links_changed`: a person, place, event
+        or source page, a link alias, a story; a person's names also decide
+        which faces are of a living person, and an event marked restricted
+        takes its gallery): a page that may have to go is not kept. True
+        when the section is held.
 
         The next build that can read the catalog writes every photo page and
         gallery again (this build keeps no fingerprints for them), and every
         record page built meanwhile, which has no photos from the catalog
         (`photos_held` on its record, `site_changes.plan_changed_build`)."""
         if (plan is None or plan.resume or plan.all_shared or self.photos_status != 'stale'
-                or plan.people_changed or plan.events_changed
+                or plan.photo_links_changed
                 or any(key.startswith(('ph:', 'g:')) for key in plan.outside_changed)
                 or not (any(key.startswith(('ph:', 'g:')) for key in plan.units)
                         or 'photos' in (plan.menu or {}))):

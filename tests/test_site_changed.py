@@ -1770,6 +1770,49 @@ class TestChangedBuildStalePhotoCatalog(_ArchiveCase):
                           if b'Hartley-Cole wedding' in data], [])
 
 
+    def test_a_place_removed_is_never_held(self) -> None:
+        """Fairview taken out of the place registry: its gallery does not
+        stay, linking a place page that is gone."""
+        gallery = 'galleries/l-7c1a9f4e22.html'
+        self.assertIn(gallery, self.photo_section())
+
+        def remove_fairview():
+            path = self.root / 'places' / 'places.yaml'
+            text = path.read_text(encoding='utf-8')
+            start = text.index('- id: l-7c1a9f4e22\n')
+            end = text.index('- id: ', start + 1)
+            path.write_text(text[:start] + text[end:], encoding='utf-8', newline='\n')
+            _touch_later(path)
+        result = self.stale_quick_build(remove_fairview)
+        self.assertFalse(self.held(result))
+        self.assertNotIn(gallery, self.photo_section())
+
+    def test_a_place_renamed_is_never_held(self) -> None:
+        """Fairview renamed: its gallery and the photo pages do not keep the
+        old name."""
+        result = self.stale_quick_build(lambda: self.edit(
+            'places/places.yaml', '- id: l-7c1a9f4e22\n  name: Fairview\n',
+            '- id: l-7c1a9f4e22\n  name: Fair View\n'))
+        self.assertFalse(self.held(result))
+
+    def test_a_source_retitled_is_never_held(self) -> None:
+        """Thomas's portrait record retitled: the photo page that names its
+        record does not stay with the old title."""
+        text = (self.root / PORTRAIT).read_text(encoding='utf-8')
+        title = re.search(r'^title: (.+)$', text, re.M).group(1)
+        result = self.stale_quick_build(lambda: self.edit(
+            PORTRAIT, f'title: {title}\n', f'title: {title} (retitled)\n'))
+        self.assertFalse(self.held(result))
+
+    def test_a_story_edited_is_never_held(self) -> None:
+        """A family story changed: the photo pages that say where a photo
+        appears do not stay as they were."""
+        story = 'notes/narratives/how-the-hartleys-came-to-fairview.md'
+        result = self.stale_quick_build(lambda: self.write(
+            story, (self.root / story).read_text(encoding='utf-8') + '\nOne more line.\n'))
+        self.assertFalse(self.held(result))
+
+
 class TestHeldPhotoMenu(unittest.TestCase):
     """A held photo section shows Photos in the menu only when the last
     build's menu had it: a site whose photo pages had no Photos page never

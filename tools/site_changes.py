@@ -162,6 +162,16 @@ FULL_BUILD_WAITING = ('Some pages are not up to date yet: run `fha site --full` 
 # The pending-rebuild reason for a page a build written in place could not
 # build (`skipped_entries`).
 SKIPPED = 'skipped'
+# The decisions about the pages a photo page or gallery is made for or
+# links: a person's, place's, event's or source's page, its name and what
+# it shows, and every name a link is written with. A quick build on an
+# out-of-date photo catalog keeps the last build's photo section only when
+# none of them changed (`site._SiteBuilder._hold_photo_section`).
+_SHOWN_ON_PHOTO_PAGES = (
+    'page:person', 'row:person', 'row:person_variant',
+    'page:place', 'row:place', 'row:place_name', 'row:place_history',
+    'page:event', 'row:event', 'page:source', 'row:source', 'alias',
+)
 # How far, in family steps, a person's change shows on relatives' pages.
 _KIN_REACH = 3
 
@@ -442,12 +452,11 @@ class Plan:
     # `after:gallery`), kept by a build whose photo catalog is out of date
     # (`site._SiteBuilder._hold_photo_section`).
     photo_decisions: dict = field(default_factory=dict)
-    # A person's names (`row:person`, `row:person_variant`) or page
-    # (`page:person`) changed: a photo section is then never kept as it was.
-    people_changed: bool = False
-    # An event's page or what it shows changed (`page:event`, `row:event`:
-    # one marked restricted leaves the site, and takes its gallery).
-    events_changed: bool = False
+    # A page a photo page or gallery is made for or links (a person, place,
+    # event or source page, a story) came, went, or changed its name or what
+    # it shows (`_SHOWN_ON_PHOTO_PAGES`, a link alias, a story file): a
+    # photo section is then never kept as it was.
+    photo_links_changed: bool = False
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -721,9 +730,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 outside_changed=outside_changed, kept=manifest.get('kept') or {},
                 photo_decisions={cat: dict(old.get(cat) or {})
                                  for cat in ('after:photo', 'after:gallery')},
-                people_changed=bool(changed_in('row:person') | changed_in('row:person_variant')
-                                    | changed_in('page:person')),
-                events_changed=bool(changed_in('row:event') | changed_in('page:event')))
+                photo_links_changed=(any(changed_in(cat) for cat in _SHOWN_ON_PHOTO_PAGES)
+                                     or any(rel.startswith(_NARRATIVES) for rel in changed)))
 
 
 def _photo_groups_naming(builder, ids: set[str]) -> set[str] | None:
