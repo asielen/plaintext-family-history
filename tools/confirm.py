@@ -1913,6 +1913,7 @@ def run_add_discovery(
 # The entry lines of the log: a bullet at the left edge, with any indented lines
 # under it. `##` sections (the site reads those too) are not numbered here.
 _DISCOVERY_BULLET_RE = re.compile(r'^- ')
+_DISCOVERY_ANY_BULLET_RE = re.compile(r'^[ \t]*[-*][ \t]+')
 _DISCOVERY_DATE_RE = re.compile(r'^- (\d{4}-\d{2}-\d{2}): ')
 # The links an entry ends with (`[[p-…]]` or `[P-…]`), kept when only the words change.
 _DISCOVERY_TRAIL_RE = re.compile(
@@ -1920,15 +1921,38 @@ _DISCOVERY_TRAIL_RE = re.compile(
 
 
 def _discovery_entries(lines: list[str]) -> list[tuple[int, int]]:
-    """(first line, line after the last) of each numbered entry, in file order."""
-    starts = [i for i, ln in enumerate(lines) if _DISCOVERY_BULLET_RE.match(ln)]
-    spans = []
-    for k, i in enumerate(starts):
-        j = i + 1
-        while j < len(lines) and lines[j].strip() and lines[j][:1] in (' ', '\t'):
-            j += 1
-        spans.append((i, j))
-    return spans
+    """(first line, line after the last) of each numbered entry, in file order.
+
+    The same rule the site's discoveries page reads by (`_read_discoveries`),
+    so the numbers `--list` shows are the entries a reader sees: a bullet
+    starts an entry unless it sits two or more columns deeper than the
+    shallowest bullet; an entry runs on over indented lines, blank lines and
+    a lazy continuation line, and ends at unindented text after a blank line."""
+    def indent_of(ln: str) -> int:
+        ln = ln.rstrip('\r')
+        return len(ln) - len(ln.lstrip(' \t'))
+
+    top = min((indent_of(ln) for ln in lines if _DISCOVERY_ANY_BULLET_RE.match(ln)),
+              default=0)
+    spans: list[list[int]] = []
+    open_entry = False
+    for i, raw in enumerate(lines):
+        ln = raw.rstrip('\r')
+        bullet = _DISCOVERY_ANY_BULLET_RE.match(ln)
+        if bullet and (not open_entry or indent_of(ln) < top + 2):
+            spans.append([i, i + 1])
+            open_entry = True
+        elif open_entry and (indent_of(ln) > top or not ln.strip()
+                             or lines[spans[-1][1] - 1].strip()):
+            spans[-1][1] = i + 1
+        else:
+            open_entry = False
+    out = []
+    for first, end in spans:
+        while end > first + 1 and not lines[end - 1].strip():
+            end -= 1                                  # trailing blank lines are not his entry
+        out.append((first, end))
+    return out
 
 
 def _discovery_words(line: str) -> tuple[str, str, str]:
@@ -2009,6 +2033,10 @@ def run_edit_discovery(
             '`fha confirm discovery --list` numbers them. Nothing was written.',
             next_step='fha confirm discovery --list')
     first, after = entries[number - 1]
+    if not remove and not _DISCOVERY_BULLET_RE.match(lines[first]):
+        return _fail(result, 'failed', f'entry {number} is not written as a plain `- ` line, so '
+                     'this verb will not rewrite it. Change it by hand in notes/discoveries.md. '
+                     'Nothing was written.')
     old_line = lines[first].rstrip('\r')
     date, old_words, old_trail = _discovery_words(lines[first])
     result.data['old'] = old_line
@@ -2025,9 +2053,10 @@ def run_edit_discovery(
         ids = _ids_in(old_trail)
         if ids:
             undo_bits += ['--refs', shell_quote(','.join(ids))]
-        done = (f'Took entry {number} out of {path.name}: {old_line}{extra}. Entries after it '
-                f'moved up by one. To undo: {" ".join(undo_bits)} (it goes back at the end of '
-                'the log).')
+        done = (f'Took entry {number} out of {path.name}: {old_line}{extra}'
+                f'{"" if (extra or old_line.endswith(".")) else "."} Entries after it moved up by '
+                f'one. To undo: {" ".join(undo_bits)} (this adds the words and links back as '
+                'a new entry at the end of the log, not in the old place).')
         if after - first > 1:
             done += (' The indented lines under it are not brought back by that command; '
                      f'they were: {removed!r}.')
@@ -2053,8 +2082,8 @@ def run_edit_discovery(
         undo_bits = [launcher, 'confirm', 'discovery', '--edit', str(number), shell_quote(old_words)]
         if refs and old_trail:
             undo_bits += ['--refs', shell_quote(','.join(_ids_in(old_trail)))]
-        done = (f'Changed entry {number} of {path.name}: {old_line} -> {new_first}. '
-                f'To undo: {" ".join(undo_bits)}')
+        done = (f'Changed entry {number} of {path.name}: {old_line} -> {new_first}'
+                f'{"" if new_first.endswith(".") else "."} To undo: {" ".join(undo_bits)}')
         if refs and not old_trail:
             done = done.replace(' To undo:', ' The old entry had no links. To undo:')
     new_text = '\n'.join(new_lines)

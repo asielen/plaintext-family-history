@@ -1684,7 +1684,7 @@ Update a person's record directly, one field or section at a time.
   fha person set-living <p-id> true|false|unknown
   fha person set-external-id <p-id> SITE ID [--replace]
   fha person tag <p-id> --add TAG | --remove TAG | --list
-  fha person aka <p-id> --add NAME [--private] | --remove NAME | --list [--field FIELD]
+  fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list [--field FIELD]
   fha person restrict <p-id> [--off]
   fha person relate <p-id> --parent|--child|--sibling|--spouse <p-id2>
   fha person estimate <p-id> --birth DATE --death DATE
@@ -1955,7 +1955,7 @@ Add or remove one of the other names of a person (a nickname, a married name, th
 | `--add` `NAME` | A name to add; repeat the flag for more. |
 | `--remove` `NAME` | A name to take off; repeat the flag for more. |
 | `--field` `{also_known_as,name_variants,married_name,name_at_birth}` | Which kind of name: also_known_as (the default: a nickname or other spelling), name_variants, married_name or name_at_birth. |
-| `--private` | With --add: keep this name off the shared site and exports. |
+| `--private` `[MARKER]` | With --add: keep this name off the shared site and exports. An optional marker (such as by-request) is written as given. |
 | `--list` | Show every other name this person carries. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
@@ -2503,9 +2503,10 @@ Write down a family story, and say when it goes on the family site.
                      --share true | --restricted true | --unset summary
 
 NAME is the story's file name without .md. A new story is not shared until you
-say so with `set --share true`. Every verb previews with --dry-run, and a write
-prints the command that undoes it. Words under an AI draft mark are never
-rewritten by these commands.
+say so with `set --share true`. Every verb previews with --dry-run. `new` and
+`set` print the command that undoes the write; `edit`, `note` and `edit-note`
+show what changed, and the old words come back by running the verb again with
+them. Words under an AI draft mark are never rewritten by these commands.
 ```
 
 | Argument | What it does |

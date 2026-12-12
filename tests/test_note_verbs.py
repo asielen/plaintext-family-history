@@ -684,6 +684,32 @@ class StorySetTests(_StoryBase):
         story.run_story_set(self.root, STORY_SLUG, setting='share', value=None)
         self.assertEqual(self.raw(), before)
 
+    def test_sharing_a_restricted_story_says_it_stays_home(self) -> None:
+        story.run_story_set(self.root, STORY_SLUG, setting='restricted', value='true')
+        result = story.run_story_set(self.root, STORY_SLUG, setting='share', value='true')
+        said = self.said(result)
+        self.assertIn('stays home', said)
+        self.assertNotIn('It links', said)
+        self.assertNotIn('quick build', said)
+
+    def test_turning_sharing_off_only_mentions_an_earlier_build_when_it_was_shared(self) -> None:
+        story.run_story_set(self.root, STORY_SLUG, setting='share', value='false')
+        said = self.said(story.run_story_set(self.root, STORY_SLUG, setting='share',
+                                             value=None))
+        self.assertNotIn('built earlier', said)
+        story.run_story_set(self.root, STORY_SLUG, setting='share', value='true')
+        result = story.run_story_set(self.root, STORY_SLUG, setting='share', value='false')
+        self.assertIn('built earlier', self.said(result))
+
+    def test_the_old_share_value_is_printed_as_true_or_false_and_the_undo_matches(self) -> None:
+        story.run_story_set(self.root, STORY_SLUG, setting='share', value='true')
+        result = story.run_story_set(self.root, STORY_SLUG, setting='share', value=None)
+        said = self.said(result)
+        self.assertNotIn('True', said)
+        self.assertIn(f'story set {STORY_SLUG} --share true', said)
+        result = story.run_story_set(self.root, STORY_SLUG, setting='share', value='false')
+        self.assertNotIn('None', self.said(result))
+
     def test_share_already_set_says_so(self) -> None:
         story.run_story_set(self.root, STORY_SLUG, setting='share', value='true')
         before = self.raw()
@@ -981,6 +1007,31 @@ class DiscoveryEditTests(_Base):
             'Proved both parents. [[p-aaaaaaaaaa]]'))
         undo = [m.text for m in result.messages if 'To undo:' in m.text][0]
         self.assertIn('confirm discovery --edit 1 ' + shell_quote('Proved the parents of Thomas Hartley.'), undo)
+
+    def test_entries_are_counted_the_way_the_site_reads_them(self) -> None:
+        self.log.write_bytes((
+            '# Discoveries Log\n'
+            '- 2026-07-03: First entry\n'
+            'runs on in a lazy line.\n'
+            '  - a sub-bullet is not an entry\n'
+            '\n'
+            '  A second paragraph, indented.\n'
+            '\n'
+            '- 2026-08-10: Second entry.\n'
+            '\n'
+            'Loose text after a blank line ends it.\n'
+            '- 2026-09-01: Third entry.\n').encode('utf-8'))
+        result = confirm.run_list_discoveries(self.root)
+        lines = [m.text for m in result.messages]
+        self.assertEqual(len(lines), 3, lines)
+        confirm.run_edit_discovery(self.root, number=1, remove=True)
+        self.assertEqual(self.text(), (
+            '# Discoveries Log\n'
+            '\n'
+            '- 2026-08-10: Second entry.\n'
+            '\n'
+            'Loose text after a blank line ends it.\n'
+            '- 2026-09-01: Third entry.\n'))
 
     def test_edit_then_the_undo_words_put_it_back(self) -> None:
         confirm.run_edit_discovery(self.root, number=3, text='Changed.')

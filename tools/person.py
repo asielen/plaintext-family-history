@@ -11,7 +11,7 @@ person.py - fha person: deterministic person-field write-backs (TOOLING §3c).
   fha person set-sex <P-id> M|F|intersex|unknown [--dry-run] [--root PATH]
   fha person set-external-id <P-id> SITE ID [--replace] [--dry-run] [--root PATH]
   fha person tag <p-id> (--add TAG... | --remove TAG... | --list) [--dry-run] [--root PATH]
-  fha person aka <p-id> (--add NAME [--private] | --remove NAME | --list) [--field FIELD] [--dry-run] [--root PATH]
+  fha person aka <p-id> (--add NAME [--private [MARKER]] | --remove NAME | --list) [--field FIELD] [--dry-run] [--root PATH]
   fha person restrict <p-id> [--off] [--dry-run] [--root PATH]
   fha person relate <p-id> (--parent|--child|--sibling|--spouse) <p-id2>
                      [--subtype WORD] [--reciprocal] [--dry-run]
@@ -4976,7 +4976,7 @@ Update a person's record directly, one field or section at a time.
   fha person set-living <p-id> true|false|unknown
   fha person set-external-id <p-id> SITE ID [--replace]
   fha person tag <p-id> --add TAG | --remove TAG | --list
-  fha person aka <p-id> --add NAME [--private] | --remove NAME | --list [--field FIELD]
+  fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list [--field FIELD]
   fha person restrict <p-id> [--off]
   fha person relate <p-id> --parent|--child|--sibling|--spouse <p-id2>
   fha person estimate <p-id> --birth DATE --death DATE

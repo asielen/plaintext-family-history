@@ -1251,7 +1251,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "cdc386d36287480730ec68f36596f155eb410af2277688219d52ee4d4c1db076",
+      "sha256": "6f010230c01cf7830c15f867ca7a7839ae9e2211d9b06ffdd3f4ee70a90d3525",
       "spec_version": "2.77",
       "src": "tools/_lib.py"
     },
@@ -1426,7 +1426,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "5b3d15992cbe712c87e5c42d137b02694209d62ee5713c4a151d2b07c378000e",
+      "sha256": "8ded43b2d7ec9e094c3d6da209e8931759c91c5ae51fe15c6b942dff089913b6",
       "spec_version": "2.77",
       "src": "tools/confirm.py"
     },
@@ -1545,7 +1545,7 @@
     {
       "path": ".fha/tools/person.py",
       "category": "operating",
-      "sha256": "d68d44ee09bb1f28bc987618e46e55f532e9d97cf04ab7c1698597d46e2dbbc7",
+      "sha256": "a534dfcfcd04a3965b3ff6cc04202fa6c1112898ba0c1cf25dc07a23bf9e1fd4",
       "spec_version": "2.77",
       "src": "tools/person.py"
     },
@@ -1937,7 +1937,7 @@
     {
       "path": ".fha/tools/story.py",
       "category": "operating",
-      "sha256": "3a981cb51bab47c6a82764b08eb0ac2d6e8eb96dfd09563a49dd24cfbc536a87",
+      "sha256": "69c2dc47d97e9741f96fb1905e6ee2683c438d3bb33ddea865b270ae3b9eb9db",
       "spec_version": "2.77",
       "src": "tools/story.py"
     },
@@ -2616,7 +2616,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "7ea117a41f49090933df86fdd733bfeb485dbf32b3edf5ef47bccb3dbf821695",
+      "sha256": "24caf38783219beafa4ea0d15c8d00dfb8d08b22b0851f978505ad56ea64fada",
       "spec_version": "2.77"
     },
     {
@@ -2641,7 +2641,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "2f8b05b2fbd698e68b6fbe44f2ace40b83c15140aaca51de400acd6c2672625e",
+      "sha256": "c6e94d04ed56bc0e4cbf5472ddd325fd885d69be7c577c3b641e0b22a19522b9",
       "spec_version": "2.77"
     },
     {
@@ -2708,7 +2708,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "13c97159df5fbf50f0f07bc37f099e41b26a61800b8af101fc0b04bc897c87fd",
+      "sha256": "9f2e61da71e7b01416ebc891f332b4df97fd7ba89580def4454db866fda82b78",
       "spec_version": "2.77",
       "src": "TOOLING.md"
     },

@@ -531,12 +531,14 @@ def run_story_set(archive_root: Path, name: str, *, setting: str, value: str | N
             result.data['status'] = 'already'
             result.add('info', f'{label} has no {setting}: nothing to take off.')
             return result
-        undo = (f'{verb} {undo_flag} {shell_quote(str(raw_old))}'
+        shown_old = str(raw_old).lower() if isinstance(raw_old, bool) else raw_old
+        undo = (f'{verb} {undo_flag} {shell_quote(str(shown_old))}'
                 if isinstance(raw_old, (str, int, float, bool)) else None)
-        edit = FieldEdit(None, old_words(), '(none)', undo, expected=None)
+        edit = FieldEdit(None, _words(shown_old), '(none)', undo, expected=None)
         edit_frontmatter_field(path, text, before, setting, edit, order=NARRATIVE_KEY_ORDER,
                                label=label, noun=setting, dry_run=dry_run, result=result)
-        return _after_set(result, setting, path, off=True, value=None, dry_run=dry_run)
+        return _after_set(result, setting, path, off=True, value=None, dry_run=dry_run,
+                          before=before)
 
     raw = str(value)
     if setting == 'share':
@@ -550,11 +552,13 @@ def run_story_set(archive_root: Path, name: str, *, setting: str, value: str | N
             result.add('info', f'{label} is already `share: {word}`: nothing to change.')
             return result
         undo = f'{verb} --share {"false" if flag else "true"}'
-        edit = FieldEdit([f'share: {word}'], _words(raw_old if 'share' in before else 'not set (not shared)'),
-                         word, undo, expected=flag)
+        old_share = ('true' if raw_old is True else 'false' if raw_old is False
+                     else _words(raw_old) if 'share' in before else 'not set (not shared)')
+        edit = FieldEdit([f'share: {word}'], old_share, word, undo, expected=flag)
         edit_frontmatter_field(path, text, before, 'share', edit, order=NARRATIVE_KEY_ORDER,
                                label=label, noun='sharing', dry_run=dry_run, result=result)
-        return _after_set(result, setting, path, off=not flag, value=word, dry_run=dry_run)
+        return _after_set(result, setting, path, off=not flag, value=word, dry_run=dry_run,
+                          before=before)
     if setting == 'restricted':
         word = raw.strip().lower()
         if word not in ('true', 'false'):
@@ -612,18 +616,29 @@ def run_story_set(archive_root: Path, name: str, *, setting: str, value: str | N
     if result.data['status'] == 'ok' and setting == 'title':
         result.add('info', 'The `# ` heading in the story\'s own words keeps its old words; '
                    'change that line with `fha story edit-note` if you want them to match.')
-    return _after_set(result, setting, path, off=False, value=clean, dry_run=dry_run)
+    return _after_set(result, setting, path, off=False, value=clean, dry_run=dry_run,
+                      before=before)
 
 
 def _after_set(result: Result, setting: str, path: Path, *, off: bool, value: str | None,
-               dry_run: bool) -> Result:
+               dry_run: bool, before: dict | None = None) -> Result:
     if setting == 'share' and result.data.get('status') in ('ok', 'dry-run'):
+        before = before or {}
+        was_shared = before.get('share') is True
+        marker = before.get('restricted')
+        held_back = marker not in (None, False, '', 'false')
         if value == 'true':
-            for line in _story_links_note(path):
-                result.add('info', line)
-            result.add('info', 'A shared story is a quick build (`fha site`), and a lint run '
-                       'names anything in it you may want to keep private (`fha lint`).')
-        else:
+            if held_back:
+                result.add('warning', 'This story is restricted, so it stays home whatever '
+                           '`share:` says: it is not on the shared site. Lift that first with '
+                           f'`{_cmd("story", "set", path.stem, "--restricted", "false")}` '
+                           'if you want it shared.')
+            else:
+                for line in _story_links_note(path):
+                    result.add('info', line)
+                result.add('info', 'A shared story is a quick build (`fha site`), and a lint run '
+                           'names anything in it you may want to keep private (`fha lint`).')
+        elif was_shared:
             result.add('info', 'The shared site you built earlier still has its page until '
                        'it is rebuilt. Run `fha site --full` before you share it again.')
     return result
@@ -717,9 +732,10 @@ Write down a family story, and say when it goes on the family site.
                      --share true | --restricted true | --unset summary
 
 NAME is the story's file name without .md. A new story is not shared until you
-say so with `set --share true`. Every verb previews with --dry-run, and a write
-prints the command that undoes it. Words under an AI draft mark are never
-rewritten by these commands."""
+say so with `set --share true`. Every verb previews with --dry-run. `new` and
+`set` print the command that undoes the write; `edit`, `note` and `edit-note`
+show what changed, and the old words come back by running the verb again with
+them. Words under an AI draft mark are never rewritten by these commands."""
 
 
 def _common(p: argparse.ArgumentParser, *, suppress_root: bool) -> None:
