@@ -1936,6 +1936,13 @@ def _discovery_layout(lines: list[str]) -> tuple[list[tuple[int, int]], list[str
         if not ln.strip():
             open_entry = False
             continue
+        if '<!--' in ln or '-->' in ln:
+            # A private fence, a draft marker or a comment, anywhere on the line:
+            # removing or rewording the entry around it could drop one half.
+            problems.append(f'line {i + 1} has a comment or marker ({ln.strip()[:40]})')
+            open_entry = False
+            seen_text = True
+            continue
         if ln.startswith('- '):
             entries.append([i, i + 1])
             open_entry = True
@@ -1945,8 +1952,6 @@ def _discovery_layout(lines: list[str]) -> tuple[list[tuple[int, int]], list[str
             open_entry = False
             if ln.startswith('# ') and not seen_text:
                 pass
-            elif ln.lstrip().startswith('<!--'):
-                problems.append(f'line {i + 1} is a comment or marker ({ln.strip()[:40]})')
             elif ln.startswith('#'):
                 problems.append(f'line {i + 1} is a heading ({ln.strip()[:40]})')
             else:
@@ -1992,7 +1997,7 @@ def run_list_discoveries(archive_root: Path) -> Result:
         result.add('info', 'There is no notes/discoveries.md yet: nothing logged.')
         return result
     try:
-        lines = read_text_exact(path).split('\n')
+        lines = read_text_exact(path).removeprefix('\ufeff').split('\n')
     except (OSError, UnicodeDecodeError) as e:
         return _fail(result, 'failed', f'cannot read {path}: {e}')
     entries, problems = _discovery_layout(lines)
@@ -2038,7 +2043,8 @@ def run_edit_discovery(
         old_text = read_text_exact(path)
     except (OSError, UnicodeDecodeError) as e:
         return _fail(result, 'failed', f'cannot read {path}: {e}')
-    nl_style = '\r\n' if '\r\n' in old_text else '\n'
+    bom = '\ufeff' if old_text.startswith('\ufeff') else ''
+    old_text = old_text[len(bom):]
     lines = old_text.split('\n')
     entries, problems = _discovery_layout(lines)
     if problems:
@@ -2066,7 +2072,7 @@ def run_edit_discovery(
         if ids:
             undo_bits += ['--refs', shell_quote(','.join(ids))]
         done = (f'Took entry {number} out of {path.name}. Entries after it moved up by one. '
-                f'It read, word for word: {removed!r}. To undo: {" ".join(undo_bits)}. That '
+                f'It read, word for word:\n{removed}\nTo undo: {" ".join(undo_bits)}. That '
                 'adds the date, the words and the ID links back as a new entry at the end of '
                 'the log; links written as names ([[Name]]), the old position and any '
                 'indented lines under it do not come back, so paste the line above if you '
@@ -2110,7 +2116,7 @@ def run_edit_discovery(
                      'written. Open notes/discoveries.md and change the entry by hand.')
     if dry_run:
         result.data['status'] = 'dry-run'
-        result.add('info', '[dry-run] ' + done.split(' To undo:')[0])
+        result.add('info', '[dry-run] ' + done.split('To undo:')[0].rstrip())
         for dline in difflib.unified_diff(old_text.splitlines(), new_text.splitlines(),
                                           fromfile=f'{path} (before)', tofile=f'{path} (after)',
                                           lineterm=''):
@@ -2118,7 +2124,7 @@ def run_edit_discovery(
         result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
         return result
     try:
-        write_text_exact_atomic(path, reapply_newline(new_text, old_text))
+        write_text_exact_atomic(path, bom + new_text)
     except OSError as e:
         return _fail(result, 'failed', f'cannot write {path}: {e}')
     result.data['status'] = 'ok'

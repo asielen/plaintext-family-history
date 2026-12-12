@@ -1031,6 +1031,48 @@ class DiscoveryEditTests(_Base):
         self._refused('# Log\n- 2026-07-03: One\nruns on, lazily.\n')
         self._refused('# Log\n- 2026-07-03: One.\n\n  A paragraph after a blank line.\n')
 
+    LEAKS = (
+        '# Log\n- 2026-01-01: One.\n  <!-- private -->\n- 2026-01-02: Secret.\n  <!-- /private -->\n',
+        '# Log\n- 2026-01-01: Public <!-- private -->\n- 2026-01-02: Secret <!-- /private -->\n',
+        '# Log\n- 2026-01-01: Public <!-- note to self:\n  cousin Jane (living) is adopted -->\n',
+        '# Log\n- 2026-01-01: One.\n  <!-- AI-DRAFT 2026-12-01 model - x\n- 2026-01-02: Two.\n  -->\n',
+    )
+
+    def test_a_marker_anywhere_in_the_file_means_the_verbs_refuse_and_nothing_changes(self) -> None:
+        from _lib import withhold_private_and_drafts
+        for body in self.LEAKS:
+            self.log.write_bytes(body.encode('utf-8'))
+            before = self.log.read_bytes()
+            for number in (1, 2):
+                for args in ({'remove': True}, {'text': 'Public changed'}):
+                    result = confirm.run_edit_discovery(self.root, number=number, **args)
+                    self.assertNotEqual(result.exit_code, EXIT_CLEAN, (body, args))
+                    self.assertEqual(self.log.read_bytes(), before)
+            self.assertIn('will not touch', self.said(confirm.run_list_discoveries(self.root)))
+            cleaned, _problem = withhold_private_and_drafts(
+                before.decode('utf-8'), drop_private=True)
+            self.assertNotIn('Secret', cleaned)
+
+    def test_mixed_line_endings_keep_each_lines_own(self) -> None:
+        self.log.write_bytes(b'# T\n- A\r\n- B\n')
+        confirm.run_edit_discovery(self.root, number=1, remove=True)
+        self.assertEqual(self.log.read_bytes(), b'# T\n- B\n')
+        self.log.write_bytes(b'# T\r\n- A\r\n- B\n')
+        confirm.run_edit_discovery(self.root, number=2, text='C')
+        self.assertEqual(self.log.read_bytes(), b'# T\r\n- A\r\n- C\n')
+
+    def test_a_leading_byte_order_mark_is_kept_and_does_not_block_the_verbs(self) -> None:
+        self.log.write_bytes('﻿# T\n- A\n- B\n'.encode('utf-8'))
+        result = confirm.run_edit_discovery(self.root, number=1, remove=True)
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertEqual(self.log.read_bytes(), '﻿# T\n- B\n'.encode('utf-8'))
+        self.assertEqual(len(confirm.run_list_discoveries(self.root).messages), 1)
+
+    def test_the_removed_entry_is_printed_raw_with_its_indented_lines(self) -> None:
+        self.log.write_bytes(b'# T\n- A \\ back\n  second line\n- B\n')
+        said = self.said(confirm.run_edit_discovery(self.root, number=1, remove=True))
+        self.assertIn('word for word:\n- A \\ back\n  second line\nTo undo:', said)
+
     def test_edit_after_a_star_entry_is_refused_not_a_crash(self) -> None:
         self.log.write_bytes(b'# Log\n* 2026-07-03: Star.\n- 2026-08-10: Two.\n')
         result = confirm.run_edit_discovery(self.root, number=1, text='x')
