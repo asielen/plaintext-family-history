@@ -375,9 +375,9 @@ class PlaceHeaderTests(_Shared):
 
     def test_the_map_has_an_elsewhere_box_and_key_facts_no_map_row(self):
         page = self.page(f'places/{FAIRVIEW}.html')
-        rail = re.search(r'<div class="place-rail">.*?</aside>\s*</div>', page, re.S)
+        rail = re.search(r'<div class="place-rail">.*?</section>\s*</div>', page, re.S)
         self.assertIsNotNone(rail)
-        box = re.search(r'<aside class="elsewhere"[^>]*>(.*?)</aside>', rail.group(0), re.S).group(1)
+        box = re.search(r'<section id="elsewhere"[^>]*>(.*?)</section>', rail.group(0), re.S).group(1)
         self.assertIn('openstreetmap.org/?mlat=39.8', box)
         self.assertIn('openstreetmap.org/directions', box)
         self.assertIn(f'href="../map.html#place={FAIRVIEW}"', box)
@@ -468,7 +468,7 @@ class GravesTests(_Shared):
 
     def test_each_place_has_directions_and_print_and_person_rows(self):
         page = self.page('graves.html')
-        block = re.search(r'<section class="grave-place"[^>]*>.*?</section>', page, re.S).group(0)
+        block = re.search(r'<section id="grave-place-\d+"[^>]*>.*?</section>', page, re.S).group(0)
         self.assertRegex(block, r'<a class="ctl" href="https://www.openstreetmap.org/directions')
         self.assertRegex(block, r'<button type="button" class="ctl[^"]*" data-print-block hidden>')
         self.assertIn('<ul class="prows grave-rows">', block)
@@ -577,7 +577,7 @@ class GravesMapTests(_Town):
 
     def test_one_burial_place_draws_no_map(self):
         page = self.page('graves.html')
-        self.assertEqual(len(re.findall(r'<section class="grave-place"', page)), 1, 'one place in this build')
+        self.assertEqual(len(re.findall(r'<section id="grave-place-', page)), 1, 'one place in this build')
         self.assertNotIn('class="drawn-map', page)
 
 

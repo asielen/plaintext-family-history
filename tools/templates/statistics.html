@@ -28,13 +28,16 @@
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Family statistics</h1>
   <p class="note">Worked out from the dates on this site. Only dates known to within a couple of years are counted, and living relatives are never counted.</p>
 
-  <h2>How long they lived</h2>
+  {{ section_open('how-long-they-lived') }}
+  <h2 class="section-heading">How long they lived</h2>
   {% if lived %}
   {% if lived_svg %}{{ lived_svg }}{% endif %}
   {{ age_table(lived, 'Median age at death, by century of birth') }}
   {% else %}<p class="empty">Too few to say.</p>{% endif %}
+  </section>
 
-  <h2>Age at first marriage</h2>
+  {{ section_open('age-at-marriage') }}
+  <h2 class="section-heading">Age at first marriage</h2>
   {% if women or men %}
   {% if women %}
   <h3>Women</h3>
@@ -48,8 +51,10 @@
   {% endif %}
   {% else %}<p class="empty">Too few to say.</p>{% endif %}
   {% if no_sex %}<p class="note">{{ no_sex }} {{ 'person with no recorded sex is' if no_sex == 1 else 'people with no recorded sex are' }} not counted here.</p>{% endif %}
+  </section>
 
-  <h2>Children per family</h2>
+  {{ section_open('children-per-family') }}
+  <h2 class="section-heading">Children per family</h2>
   {% if enough_children %}
   {% if children_svg %}{{ children_svg }}{% endif %}
   <table class="claims stats-table">
@@ -59,23 +64,28 @@
   </table>
   {% else %}<p class="empty">Too few to say.</p>{% endif %}
   <p class="note">Counts only the children shown on this site.</p>
+  </section>
 
-  <h2>Common names</h2>
+  {{ section_open('common-names') }}
+  <h2 class="section-heading">Common names</h2>
   <h3>Women's first names</h3>
   {{ name_table(women_names, 'The ten most common first names among women') }}
   <h3>Men's first names</h3>
   {{ name_table(men_names, 'The ten most common first names among men') }}
   <h3>Surnames</h3>
   {{ name_table(surnames, 'The ten most common surnames') }}
+  </section>
 
   {% if generations %}
-  <h2>Generation by generation</h2>
+  {{ section_open('generations') }}
+  <h2 class="section-heading">Generation by generation</h2>
   <table class="claims stats-table">
     <caption class="note">The direct line from the starting person, as far as it is known</caption>
     <thead><tr><th scope="col">Generation</th><th scope="col">Known</th><th scope="col">Median birth year</th><th scope="col">Median age at death</th></tr></thead>
     <tbody>{% for g in generations %}<tr><th scope="row">{{ g.label }}</th><td>known {{ g.known }}</td><td>{% if g.born %}{{ g.born }}{% else %}Too few to say.{% endif %}</td><td>{% if g.age %}{{ g.age }} years{% else %}Too few to say.{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table>
+  </section>
   {% endif %}
 </article>
 {% endblock %}

@@ -15,10 +15,10 @@
   {#- One row: who wrote it, the years it covers, how long it takes. -#}
   <p class="story-byline">{% if story.author %}By {{ story.author }} &middot; {% endif %}{% if story.years %}covers {{ story.years }} &middot; {% endif %}{{ story.minutes }} min read</p>
   <div class="story-layout">
-    <div class="prose story-body" data-popup-group data-popup-title="Pictures in this story">{{ story.body }}</div>
+    {{ section_open('story-text', 'prose story-body', {'data-popup-group': true, 'data-popup-title': 'Pictures in this story'}) }}{{ story.body }}</section>
     {% if story.people or story.places or story.events or story.sources %}
-    <aside class="story-panel" aria-labelledby="in-this-story">
-      <h2 id="in-this-story">In this story</h2>
+    {{ section_open('in-this-story', 'story-panel') }}
+      <h2 class="section-heading">In this story</h2>
       {%- if story.people %}
       <h3 class="rail-head"><span>{{ icon('person') }}People</span></h3>
       <ul class="prows story-rail-people">
@@ -38,12 +38,13 @@
       <h3 class="rail-head"><span>{{ icon('source') }}Sources</span></h3>
       <ul class="story-rail"><li><a href="#story-sources">{{ story.source_count }} {{ 'record' if story.source_count == 1 else 'records' }}</a></li></ul>
       {%- endif %}
-    </aside>
+    </section>
     {% endif %}
   </div>
 
   {% if story.sources %}
-  <h2 id="story-sources">Sources</h2>
+  {{ section_open('story-sources') }}
+  <h2 class="section-heading">Sources</h2>
   {#- One shared record row each, as an event page lists its records; the
       number is the footnote the story's words point to. -#}
   <ul class="rrows">
@@ -52,6 +53,7 @@
     {%- else %}<li class="rrow no-pic" id="{{ r.id }}"><span class="rrow-date"><span class="rrow-num">{{ r.num }}</span></span><span class="rrow-main">{{ r.html }}</span></li>{% endif %}
     {% endfor %}
   </ul>
+  </section>
   {% endif %}
 
   {#- Before and after this one in the Stories list. -#}

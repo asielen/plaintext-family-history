@@ -87,11 +87,11 @@
       picked at random by vendor/fha-home.js from the list below; the build
       shows the oldest, so the page is whole without script and in print. -#}
   {% set fa = featured_article %}
-  <section class="featured-article" aria-labelledby="featured-title" data-featured>
+  {{ section_open('featured-article', 'featured-article', {'data-featured': true, 'aria-labelledby': 'featured-title'}) }}
     <a class="featured-pic" href="{{ fa.href }}" data-f="pic" tabindex="-1" aria-hidden="true"><img src="{{ fa.thumb }}" alt="" data-f="thumb" loading="lazy"></a>
     <div class="featured-text">
       <p class="page-kind">From the newspapers<span data-f="where">{% if fa.where %} &middot; {{ fa.where }}{% endif %}</span><span data-f="date">{% if fa.date %} &middot; {{ fa.date }}{% endif %}</span></p>
-      <h2 id="featured-title"><a href="{{ fa.href }}" data-f="title">{{ fa.title }}</a></h2>
+      <h2 class="section-heading" id="featured-title"><a href="{{ fa.href }}" data-f="title">{{ fa.title }}</a></h2>
       <p class="featured-opening" data-f="opening">{{ fa.opening }}</p>
       <p class="featured-people" data-f="people"{% if not fa.people %} hidden{% endif %}>{{ fa.people }}</p>
       <p class="featured-more"><a href="{{ fa.href }}" data-f="read">Read it</a> <span class="featured-words" data-f="words">{{ '{:,}'.format(fa.words) }} words</span>
@@ -102,8 +102,8 @@
   {% endif %}
 
   {% if family_lines %}
-  <section class="home-section" aria-labelledby="family-lines">
-    <h2 id="family-lines">Start with a family line</h2>
+  {{ section_open('family-lines', 'home-section') }}
+    <h2 class="section-heading">Start with a family line</h2>
     {#- A picture card each (T3): the line's oldest portrait, else its
         oldest photo, else a drawing chosen by the name; where the line
         moved, from when, and how many. -#}
@@ -128,8 +128,8 @@
       map and the time bar on the left, the chart buttons, the graves and
       "Are you family?" stacked on the right. A part with nothing to show is
       left out, and the heading with them. -#}
-  <section class="home-section" aria-labelledby="other-ways">
-    <h2 id="other-ways">Or explore another way</h2>
+  {{ section_open('other-ways', 'home-section') }}
+    <h2 class="section-heading">Or explore another way</h2>
     <div class="home-ways{% if not (main_ways and side_ways) %} is-one{% endif %}">
       {% if main_ways %}
       <div class="home-ways-main">
@@ -198,8 +198,8 @@
   {% endif %}
 
   {% if home_story or news_rows %}
-  <section class="home-section" aria-labelledby="home-stories">
-    <h2 id="home-stories">Stories</h2>
+  {{ section_open('home-stories', 'home-section') }}
+    <h2 class="section-heading">Stories</h2>
     <div class="home-stories{% if not (home_story and news_rows) %} is-one{% endif %}">
       {% if home_story %}{% set s = home_story %}
       {#- The mock-up's wide card (T7): the picture at the left. -#}
@@ -224,8 +224,8 @@
   {#- Workbench only (TOOLING_INTERFACE §1b): the week `fha report` shows,
       everyone named, each person linked to their workbench page. -#}
   {% set wk = week_calendar %}
-  <section class="family-calendar wb-week" aria-labelledby="this-week">
-  <h2 id="this-week">This week in the family</h2>
+  {{ section_open('this-week', 'family-calendar wb-week') }}
+  <h2 class="section-heading">This week in the family</h2>
   <p class="note">{{ wk.first }} to {{ wk.last }}, from accepted records dated to the day.</p>
   {% if wk.events %}
   <ul class="index-list family-calendar-events">
@@ -244,8 +244,8 @@
       in the family's past, and the latest discoveries. -#}
   <div class="home-foot">
     {% if recent %}
-    <section aria-labelledby="recently-added">
-      <h2 id="recently-added">Recently added</h2>
+    {{ section_open('recently-added') }}
+      <h2 class="section-heading">Recently added</h2>
       <ul class="home-recent">
         {% for r in recent %}<li><span>{{ icon(r.kind) }}<span class="home-recent-text">{{ r.html }}<small>{{ r.label }}{% if r.when %} · {{ r.when }}{% endif %}</small></span></span></li>
         {% endfor %}
@@ -270,8 +270,8 @@
     <p class="empty">Nothing on file for {{ m.name }} yet.</p>
     {% endif %}
     {%- endmacro %}
-    <section class="family-calendar" aria-labelledby="this-month">
-    <h2 id="this-month">This month in the family</h2>
+    {{ section_open('this-month', 'family-calendar') }}
+    <h2 class="section-heading">This month in the family</h2>
     <p class="note" id="cal-note">Showing {{ calendar.current.name }}, the month this copy of the site was made.</p>
     <div id="cal-current">{{ cal_month(calendar.current) }}</div>
     {% if wall_calendar %}<p><a href="calendar.html">See the whole year as a wall calendar.</a></p>
@@ -296,8 +296,8 @@
     {% endif -%}
 
     {% if discovery_cards %}
-    <section aria-labelledby="home-discoveries">
-      <h2 id="home-discoveries">Discoveries</h2>
+    {{ section_open('home-discoveries') }}
+      <h2 class="section-heading">Discoveries</h2>
       <ul class="disc-cards is-small">{% for d in discovery_cards %}{{ discovery_card(d, small=true) }}{% endfor %}</ul>
       <p><a href="discoveries.html">All discoveries</a></p>
     </section>
@@ -308,7 +308,8 @@
   {% if workbench %}
   {#- The owner's A to Z of everyone, with the "+" that makes a record for a
       name the claims use. A shared site lists people on people.html. -#}
-  <h2 id="people">People
+  {{ section_open('people') }}
+  <h2 class="section-heading">People
     <a class="wb-add" href="#" data-wb-open="tpl-mint">Add a person&hellip;</a></h2>
   {% if surnames %}
   {% for group in surnames %}
@@ -330,6 +331,7 @@
   {% else %}
   <p class="empty">No people are recorded yet.</p>
   {% endif %}
+  </section>
   {% endif %}
 </article>
 {#- The home page's own script (the article picker, the family pickers)

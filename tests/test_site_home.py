@@ -125,7 +125,7 @@ class _Home(base._Base):
         """The featured article's card, or '' when there is none. Its
         title may also be among the newest newspaper stories further down
         the page, which is not featuring it."""
-        m = re.search(r'<section class="featured-article".*?</section>', self.home(), re.S)
+        m = re.search(r'<section id="featured-article" class="section section-featured-article featured-article".*?</section>', self.home(), re.S)
         return m.group(0) if m else ''
 
     def featured_data(self) -> list | None:
@@ -152,7 +152,7 @@ class FeaturedArticleTests(_Home):
         self.assertIn('220 words', home)
         self.assertIn('>Read it</a>', home)
         # The clipping's small picture is the card's picture (T2).
-        card = re.search(r'<section class="featured-article".*?</section>', home, re.S).group(0)
+        card = re.search(r'<section id="featured-article" class="section section-featured-article featured-article".*?</section>', home, re.S).group(0)
         self.assertRegex(card, r'<img src="media/thumbs/[^"]+" alt="" data-f="thumb"')
         self.assertIn('Thomas Hartley', card)
         self.assertIn('Fairview Champion', home)
@@ -232,7 +232,7 @@ class FeaturedArticleTests(_Home):
         self._article('s-1111111111', 'Earlier article', LONG_TEXT, date='1883-12-20')
         self._run()
         first = self.home()
-        card = re.search(r'<section class="featured-article".*?</section>', first, re.S).group(0)
+        card = re.search(r'<section id="featured-article" class="section section-featured-article featured-article".*?</section>', first, re.S).group(0)
         self.assertIn('Earlier article', card.split('fha-featured-data')[0])
         data = self.featured_data()
         self.assertEqual([a['title'] for a in data], ['Earlier article', 'Later article'])

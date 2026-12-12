@@ -15,9 +15,9 @@
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Photos</h1>
   <p class="index-lede">{{ '{:,}'.format(total) }} photo{{ '' if total == 1 else 's' }}, in a gallery for each person, place and event they belong to{% if kinds | selectattr('value', 'equalto', 'album') | list %} and in the family's albums{% endif %}. Each photo shows once in a gallery, with its back and other versions inside.</p>
   {%- if latest %}
-  <section class="photos-latest" aria-labelledby="latest-h">
+  {{ section_open('latest', 'photos-latest', {'aria-labelledby': 'latest-h'}) }}
     <div class="photos-latest-head">
-      <h2 id="latest-h">From the latest years</h2>
+      <h2 class="section-heading" id="latest-h">From the latest years</h2>
       {%- if all_href %}<a class="photos-all" href="{{ all_href }}">All {{ '{:,}'.format(total) }} photos{{ icon('next') }}</a>{% endif %}
     </div>
     {#- One row of the latest photos by date, each in its own shape: the
@@ -31,7 +31,8 @@
     </ul>
   </section>
   {%- endif %}
-  <h2 class="photos-galleries-h">Galleries</h2>
+  {{ section_open('galleries') }}
+  <h2 class="section-heading photos-galleries-h">Galleries</h2>
   {% call parts.filter_bar('Choose which galleries to show',
         search={'label': 'Find a gallery', 'placeholder': 'Find a person, place, event or album', 'short': 'Find a gallery'},
         pills=({'key': 'kind', 'label': 'Kind of gallery', 'options': kinds, 'all_count': cards | length}
@@ -53,6 +54,7 @@
     </li>
     {%- endfor %}
   </ul>
+  </section>
 </article>
 <script src="vendor/fha-index.js" defer></script>
 {%- if latest | selectattr('popup') | list %}

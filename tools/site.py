@@ -631,6 +631,7 @@ import site_slots  # noqa: E402 - one page render, filled in for either site
 import site_both  # noqa: E402 - `fha site --both`: both sites in one run
 import site_shared  # noqa: E402 - shared pages written only when they change
 import site_noop  # noqa: E402 - the quick build that stops when nothing changed
+import site_sections  # noqa: E402 - the published names of every page and section
 
 configure_utf8_stdout()
 
@@ -10174,6 +10175,7 @@ class _SiteBuilder:
                 autoescape=jinja2.select_autoescape(['html']),
             )
             self.env.globals['extra_css'] = []
+            site_sections.install(self.env)
         else:  # pragma: no cover - guarded earlier in run_site
             self.env = None
         # The owner's extra style sheets (`site_css`), read when the build
@@ -32093,6 +32095,10 @@ class _SiteBuilder:
             # sites counts as a choice (`site_slots.SiteFlag`).
             full['owner_only'] = self._owner_only
             full['shared_only'] = self._shared_only
+            # What the page is, for its <body> (`site_sections`): the kind of
+            # page, and the record's own ID where the page is one record's.
+            full['page_type'] = site_sections.page_type(template)
+            full['page_id'] = site_sections.body_id(template, path)
             full.update(ctx)
             if 'linked' in full and self.slots is not None:
                 full['linked'] = self.slots.flag(full['linked'])

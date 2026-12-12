@@ -43,8 +43,8 @@
   {% if parts_on | length > 1 %}{% from "_page.html" import page_menu %}{{ page_menu(parts_on) }}{% endif %}
 
   {% if stories %}
-  <section class="stories-part" aria-labelledby="stories">
-    <h2 id="stories">Stories</h2>
+  {{ section_open('stories', 'stories-part') }}
+    <h2 class="section-heading">Stories</h2>
     {#- A lone story is the wide card (the picture at the left), so it does
         not leave two thirds of the row empty. -#}
     <ul class="pcards{% if stories | length == 1 %} is-wide{% endif %} story-pcards" data-size="l">
@@ -57,8 +57,8 @@
   {% endif %}
 
   {% if events.rows %}
-  <section class="stories-part" aria-labelledby="events">
-    <h2 id="events">Events</h2>
+  {{ section_open('events', 'stories-part') }}
+    <h2 class="section-heading">Events</h2>
     <p class="index-lede">The weddings, funerals, reunions and other days the family gathered, oldest first.</p>
     {{ row_list(events, 'ev', 'event', 'events', 'Choose which events to show', 'Search the events',
                 'Search events by name, kind or place', 'Search events', 'kind', 'Kind of event') }}
@@ -66,8 +66,8 @@
   {% endif %}
 
   {% if newspapers.rows %}
-  <section class="stories-part" aria-labelledby="newspapers">
-    <h2 id="newspapers">Short newspaper stories</h2>
+  {{ section_open('newspapers', 'stories-part') }}
+    <h2 class="section-heading">Short newspaper stories</h2>
     <p class="index-lede">Notices and articles from the papers, each with its clipping or its words on the record's page.</p>
     {{ row_list(newspapers, 'news', 'story', 'stories', 'Choose which newspaper stories to show', 'Search the newspaper stories',
                 'Search headlines, papers and people', 'Search stories', 'held', 'Newspaper') }}

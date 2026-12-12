@@ -11,8 +11,7 @@
   <p class="index-lede">{{ '{:,}'.format(count) }} {{ 'person' if count == 1 else 'people' }} on this site {{ 'is' if count == 1 else 'are' }} marked &ldquo;{{ display }}&rdquo;.</p>
   {#- 50 at a time once the page's script runs (vendor/fha-index.js); with
       JavaScript off every row shows. -#}
-  <section class="index-page index-embedded" data-index="tag" data-noun-one="person" data-noun="people"
-           data-empty-text="Nobody here has a name like that.">
+  {{ section_open('people', 'index-page index-embedded', {'data-index': 'tag', 'data-noun-one': 'person', 'data-noun': 'people', 'data-empty-text': 'Nobody here has a name like that.'}) }}
   {% if people | length > 12 %}
   {{ parts.filter_bar('Find a person marked ' ~ display,
         search={'label': 'Find a person marked ' ~ display, 'placeholder': 'Search these ' ~ ('{:,}'.format(people | length)) ~ ' people by name',

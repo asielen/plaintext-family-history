@@ -68,7 +68,7 @@ def _build(root: Path, out: Path, **mode):
 
 def _section(page: str, heading: str) -> str:
     """The HTML from an <h2> heading to the next <h2> (or the article's end)."""
-    m = re.search(rf'<h2>{re.escape(heading)}.*?(?=<h2>|</article>)', page, re.S)
+    m = re.search(rf'<h2[^>]*>{re.escape(heading)}.*?(?=<h2[ >]|</article>)', page, re.S)
     return m.group(0) if m else ''
 
 

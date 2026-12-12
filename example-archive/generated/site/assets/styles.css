@@ -1316,8 +1316,7 @@ article.source .source-reads h2 { margin-top: 0; }
 @media (min-width: 80rem) { .source-frame.has-record { column-gap: var(--space-8); } }
 article.source h2 { font-size: var(--text-lg); margin-top: var(--space-6); }
 article.source .proof-argument .prose h3 { font-family: var(--font-sans); font-size: var(--text-base); margin: var(--space-5) 0 var(--space-2); }
-.source-facts h2:first-child { margin-top: 0; }
-.source-facts > * + h2 { margin-top: var(--space-6); }
+.source-facts > .section:first-child > h2:first-child { margin-top: 0; }
 article.source ul.prows, article.source ul.rrows { max-width: none; }
 article.place ul.rrows { max-width: none; }
 .mark-legend .legend-item { white-space: nowrap; }

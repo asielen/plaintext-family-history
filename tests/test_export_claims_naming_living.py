@@ -342,7 +342,7 @@ class SharedSiteTests(_SiteBase):
         self.seed()
         self.build()
         html = self.page(f'places/{RIVERSIDE}.html')
-        events = html.split('<h2>Timeline</h2>', 1)[1]
+        events = html.split('<h2 class="section-heading">Timeline</h2>', 1)[1]
         self.assertIn('2 April 1885', events)
         self.assertIn('1 June 1910', events)
         self.assertIn('Thomas Hartley', events)

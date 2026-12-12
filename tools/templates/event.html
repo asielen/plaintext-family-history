@@ -23,7 +23,7 @@
 
   {% if event.facts or event.series or event.map %}
   <div class="record-top{% if event.series or event.map %} record-top-rail{% endif %}">
-    {% if event.facts %}<div class="record-facts">{{ key_facts(event.facts, symbol) }}</div>{% endif %}
+    {% if event.facts %}<div class="record-facts">{{ key_facts(event.facts, symbol, 'event') }}</div>{% endif %}
     {% if event.series or event.map %}
     <div class="record-rail">
       {#- Where it was, drawn when the site was built: one pin, linked to the
@@ -33,8 +33,8 @@
       {#- The other events the owner grouped with this one (`series:`), in
           date order, this one in bold. Only events this site shows are
           listed, and nothing says how many are not. -#}
-      <section class="event-series" aria-labelledby="series-head">
-        <h2 class="facts-head" id="series-head">Part of a series: {{ event.series.name }}</h2>
+      {{ section_open('series', 'event-series', {'aria-labelledby': 'series-head'}) }}
+        <h2 class="section-heading facts-head" id="series-head">Part of a series: {{ event.series.name }}</h2>
         <ol class="series-list">
           {% for s in event.series.events %}<li{% if s.current %} class="series-this" aria-current="page"{% endif %}>{% if s.date %}<span class="series-date">{{ s.date }}</span> {% endif %}{{ s.html }}</li>
           {% endfor %}
@@ -56,8 +56,8 @@
   {{ page_menu(menu) }}
 
   {% if event.people %}
-  <section id="who-was-there">
-  <h2>Who was there</h2>
+  {{ section_open('who-was-there') }}
+  <h2 class="section-heading">Who was there</h2>
   {#- Each person is a card: a small round portrait (or the drawn stand-in),
       the name, and their part in plain words with their age that day. Past
       about eight people a table keeps a long guest list easy to scan. -#}
@@ -108,8 +108,8 @@
   {% endif %}
 
   {% if event.story_html %}
-  <section id="story">
-  <h2>Story</h2>
+  {{ section_open('story') }}
+  <h2 class="section-heading">Story</h2>
   {#- The record the story rests on, its own scan, sits beside the words. -#}
   <div class="event-story{% if event.evidence %} has-evidence{% endif %}">
     <div class="prose">{{ event.story_html }}</div>
@@ -129,15 +129,15 @@
   </section>
   {% elif event.stories %}
   {#- The owner's written stories that mention this event (SPEC §17e). -#}
-  <section id="stories">
-  <h2>Stories</h2>
+  {{ section_open('stories') }}
+  <h2 class="section-heading">Stories</h2>
   {{ story_list(event.stories) }}
   </section>
   {% endif %}
 
   {% if event.strip and event.strip.tiles %}
-  <section id="photos">
-  <div class="sect-head"><h2>Photographs</h2>
+  {{ section_open('photos') }}
+  <div class="sect-head"><h2 class="section-heading">Photographs</h2>
     {%- if event.strip.gallery and event.strip.gallery.count > 1 %}<a class="sect-more" href="{{ event.strip.gallery.href }}">All {{ '{:,}'.format(event.strip.gallery.count) }} photos <span aria-hidden="true">&rarr;</span></a>{% endif %}</div>
   {{ photo_strip(event.strip, event.title) }}
   </section>
@@ -146,8 +146,8 @@
   {% if event.claims %}
   {#- The facts are the member claims, on their records (SPEC §15a): the
       day as each record tells it, one line each. -#}
-  <section id="what-the-records-say">
-  <h2>What the records say</h2>
+  {{ section_open('what-the-records-say') }}
+  <h2 class="section-heading">What the records say</h2>
   <ul class="event-claims">
     {% for c in event.claims %}
     <li>{% if c.date %}<b class="ec-date">{{ c.date }}</b> {% endif %}<span class="ec-what">{{ c.value }}{% if c.place %} at {{ c.place }}{% endif %}{{ c.source_html }}{% if c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</span></li>
@@ -157,8 +157,8 @@
   {% endif %}
 
   {% if event.sources %}
-  <section id="records">
-  <h2>Sources</h2>
+  {{ section_open('records') }}
+  <h2 class="section-heading">Sources</h2>
   {#- One shared record row each: its scan or its tag, its date, kind and
       where it is held. The number is the footnote the story points to. -#}
   <ul class="rrows">
@@ -173,8 +173,8 @@
   {#- More of the same kind, or from the same place and years: up to four
       rows each, only events this site shows. -#}
   {% for block in event.more %}
-  <section class="event-more" aria-labelledby="more-{{ loop.index }}">
-  <h2 id="more-{{ loop.index }}">{{ block.heading }}</h2>
+  {{ section_open('more', 'event-more', n=loop.index) }}
+  <h2 class="section-heading">{{ block.heading }}</h2>
   <ul class="rrows">
     {%- for r in block.rows %}{{ parts.record_row(r) }}
     {% endfor %}

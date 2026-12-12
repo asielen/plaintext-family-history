@@ -107,7 +107,7 @@ class ProofArgumentTests(_Page):
         self.seed()
         self.build()
         page = self.page(PROOF)
-        self.assertIn('<h2 id="argument">The argument</h2>', page)
+        self.assertIn('<h2 class="section-heading">The argument</h2>', page)
         for heading in ('The question', 'The evidence', 'The reasoning', 'Conclusion'):
             self.assertIn(f'<h3>{heading}</h3>', page)
         self.assertIn('Thomas was the son of the couple in the 1850 household.', page)
@@ -185,7 +185,7 @@ class TypedRecordWordsTests(_Page):
         self.seed()
         self.build()
         page = self.page('s-bbbbbbbbbb')
-        self.assertIn('<h2 id="transcription">What it reads</h2>', page)
+        self.assertIn('<h2 class="section-heading">What it reads</h2>', page)
         self.assertIn('Mrs. Margaret Hartley died at her home on Tuesday.', page)
         # Its words are on the page, so Files does not list it again.
         self.assertNotIn('original kept in the archive', page)

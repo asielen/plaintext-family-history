@@ -180,10 +180,10 @@ class EventPeopleTests(_Big):
     def test_an_event_with_its_own_story_has_one_story_heading(self):
         # The wedding read "Story" and then "Stories" straight after it.
         page = self.page('events/e-5h4rq3mh5j.html')
-        self.assertEqual(page.count('<h2>Story</h2>'), 1)
-        self.assertNotIn('<h2>Stories</h2>', page)
+        self.assertEqual(page.count('<h2 class="section-heading">Story</h2>'), 1)
+        self.assertNotIn('<h2 class="section-heading">Stories</h2>', page)
         self.assertNotIn('href="#stories"', page)
-        story = page[page.index('<section id="story">'):]
+        story = page[page.index('<section id="story" class="section section-story">'):]
         story = story[:story.index('</section>')]
         self.assertIn('Also told in:', story)
         self.assertIn('class="story-list"', story)

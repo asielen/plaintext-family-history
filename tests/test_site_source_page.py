@@ -286,7 +286,7 @@ class TranscriptionTests(_SourcePage):
                   text='Dear sister,\nThe wheat is in.\n<!-- private -->Aunt owes us money.<!-- /private -->\n')
         self.build()
         page = self.page('s-eeeeeeeeee')
-        self.assertIn('<h2 id="transcription">What it reads</h2>', page)
+        self.assertIn('<h2 class="section-heading">What it reads</h2>', page)
         self.assertIn('Dear sister,\nThe wheat is in.', page)
         self.assertNotIn('owes us money', page)
 
@@ -441,8 +441,8 @@ class ReadAlongsideTests(_SourcePage):
         # a phone (one column) reaches the facts before every page of the text;
         # on a wide screen the facts sit under both columns, full width.
         self.assertLess(frame.index('class="source-record"'), frame.index('id="says"'))
-        self.assertLess(frame.index('id="says"'), frame.index('class="source-reads"'))
-        self.assertIn('<h2 id="transcription">What it reads</h2>', frame)
+        self.assertLess(frame.index('id="says"'), frame.index('class="section section-transcription source-reads"'))
+        self.assertIn('<h2 class="section-heading">What it reads</h2>', frame)
         self.assertIn('class="transcript"', frame)
         self.assertNotIn('class="source-top', page)
 
@@ -456,7 +456,7 @@ class ReadAlongsideTests(_SourcePage):
         page = self.page('s-eeeeeeeeee')
         self.assertIn('source-frame has-record has-reads reads-left facts-below"', page)
         self.assertNotIn('class="source-record"', page)
-        self.assertIn('<h2 id="transcription">What it reads</h2>', page)
+        self.assertIn('<h2 class="section-heading">What it reads</h2>', page)
         # What the record says comes before its words in the page.
         self.assertLess(page.index('id="says"'), page.index('id="transcription"'))
         self.assertNotIn('data-viewer', page)
@@ -566,7 +566,7 @@ class ReadAlongsideTests(_SourcePage):
         self.assertIn('<h3 id="translation" data-text-head>Translation</h3>', top)
         self.assertEqual(page.count('id="translation"'), 1)
         # One fixed heading; the switch under it does the choosing.
-        self.assertIn('<h2 id="transcription">What it reads</h2>', top)
+        self.assertIn('<h2 class="section-heading">What it reads</h2>', top)
         self.assertIn('role="group" aria-label="Which text to show"', top)
         self.assertIn('data-show-text="transcript" aria-pressed="true"', top)
 
@@ -940,7 +940,7 @@ class RedesignedSourcePageTests(_SourcePage):
         self.conn.execute("UPDATE claims SET date_min = '1830-01-01' WHERE id = 'c-ffffffffff'")
         self.build()
         page = self.page('s-eeeeeeeeee')
-        says = page[page.index('<h2 id="says">'):]
+        says = page[page.index('<section id="says"'):]
         self.assertLess(says.index('birth 1838'), says.index('residence 1850'))
         self.assertRegex(says, r'say-instead">[^<]*<a href="\.\./persons/' + THOMAS + r'\.html">Thomas Edward Hartley</a>'
                                r'&rsquo;s page has <time datetime="1840-03-03">3 March 1840</time> in Easton')
@@ -993,7 +993,7 @@ class RedesignedSourcePageTests(_SourcePage):
         self.seed_census()
         self.build()
         page = self.page()
-        named = page[page.index('<h2 id="people-named">'):]
+        named = page[page.index('<section id="people-named"'):]
         named = named[:named.index('</ul>')]
         self.assertNotIn('Livesey', named)
         self.assertEqual(named.count('<li class="prow">'), 3)
@@ -1018,7 +1018,7 @@ class RedesignedSourcePageTests(_SourcePage):
             self.claim(f'c-{"vwxyz"[n] * 10}', sid, 'residence', year, [THOMAS], roles={THOMAS: 'head'})
         self.build()
         page = self.page()
-        related = page[page.index('<h2 id="related">'):]
+        related = page[page.index('<section id="related"'):]
         related = related[:related.index('</section>')]
         self.assertEqual(related.count('<li class="rrow'), 4)
         self.assertIn('Same household', related)
@@ -1102,7 +1102,7 @@ class PeopleNamedTests(_SourcePage):
                               (CENSUS, pid))
         self.build()
         page = self.page()
-        named = page[page.index('<h2 id="people-named">'):]
+        named = page[page.index('<section id="people-named"'):]
         named = named[:named.index('</ul>')]
         self.assertIn('Head of household', named)
         # The part in this record only, never how they are kin to anyone.
@@ -1135,7 +1135,7 @@ class PeopleNotInTheTreeTests(_SourcePage):
                    roles={self.GHOST2: 'witness'})
 
     def named(self, page):
-        named = page[page.index('<h2 id="people-named">'):]
+        named = page[page.index('<section id="people-named"'):]
         return named[:named.index('</ul>')]
 
     def test_a_name_the_record_gives_is_listed_with_no_link_on_both_builds(self):
@@ -1183,7 +1183,7 @@ class SamePlaceAndTimeTests(_SourcePage):
 
     def related(self, sid):
         page = self.page(sid)
-        return page[page.index('<h2 id="related">'):] if '<h2 id="related">' in page else ''
+        return page[page.index('<section id="related"'):] if '<section id="related"' in page else ''
 
     def test_records_near_in_date_in_one_town_are_not_related_by_the_town(self):
         self.seed('town')
@@ -1314,7 +1314,7 @@ class RelatedSourcesTests(_SourcePage):
                        roles={THOMAS: 'deceased' if year == '1941' else 'spouse'})
         self.build()
         census = self.page()
-        related = census[census.index('<h2 id="related">'):]
+        related = census[census.index('<section id="related"'):]
         related = related[:related.index('</ul>')]
         self.assertIn('1930 census, Hartley household', related)
         self.assertIn('Same household · Census', related)

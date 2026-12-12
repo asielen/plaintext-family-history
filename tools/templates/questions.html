@@ -6,8 +6,8 @@
   {% if questions %}
   <p>These are things we are still trying to find out. If you know anything, even a guess or a half-remembered story, {% if has_contact %}please use the "Tell me what you know" link under each question.{% else %}please tell the family member who shared this site with you.{% endif %}</p>
   {% for q in questions %}
-  <section class="question">
-    <h2>{{ q.heading_html }}</h2>
+  {{ section_open('question', 'question', n=loop.index) }}
+    <h2 class="section-heading">{{ q.heading_html }}</h2>
     {% if q.people %}<p class="note">About {{ q.people }}</p>{% endif %}
     {% if q.sources %}<p class="note">Records: {{ q.sources }}</p>{% endif %}
     {% if q.reply_href %}<p><a href="{{ q.reply_href }}">Tell me what you know</a></p>{% endif %}

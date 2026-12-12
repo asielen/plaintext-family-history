@@ -1743,6 +1743,101 @@ Every real build also writes `.cache/site-builds/last-timings.json` when it fini
 
 Every page carries print styles, at the screen's own text size: navigation and controls are left off paper, collapsed charts and sections open, pan/zoom charts and wide tables print whole, and the paper is white with black ink whatever the screen's theme. A family tree stays whole on its sheet with its heading (one taller than a sheet breaks between boxes, never through one); one wider than the paper gets narrower boxes and is scaled to fit, but never below 0.8, so names stay readable, and past that it wraps onto more lines (`vendor/fha-site.js`; without script it prints at full size and is cut at the paper's edge). A photo takes at most about a third of a sheet and is not split across pages; a photo on its own page may take most of the sheet, and each page of a record's scan up to 6in, every page printing upright one under another, under the record's title so a sheet always says what it holds. Long sections break across sheets, but a heading stays with what follows it, and a place on Life at a glance's strip or a row of a place's "Who was here, when" chart is never split (Life at a glance puts its places above the timeline, and its note says "above" on paper). Screen-only parts stay off paper: the interactive family explorer, the "who shares records" bubbles, the family group sheet and Charts links, an empty photo box, the "Elsewhere" links, Map and Directions links and the graves page's note about them, the viewer's tools, arrows and strip, a place's embedded map and every page's "Cite this page" line. The site footer stays off paper too; instead the page ends, once, after its last lines (kept with them, so never alone on a sheet), with "Printed from" and the site's title. A page that shows a marked date adds one line spelling out the marks (`~`, `?`, `193X`, `/`, `[..1920]`), since the "How to read the dates" link cannot be followed on paper; a page of plain dates, and the dates page itself, leaves it out (`_drop_unneeded_dates_legend` reads the page's words). A person page adds the person's name and years and the day its facts were last checked, in words, and offers a "Print this page" button, its line written into the page so nothing moves when the script arrives (a `<noscript>` style hides it, so a reader without script sees none and uses the browser's own Print).
 
+### Section names
+
+Every page says what it is, and every part of a page with its own heading has a name that stays the same from one update to the next, so the owner's `custom.css`, `site: hide:` (later) and the page-edit skill can point at one part and keep working. The names live in one place in code, `SECTIONS` in `tools/site_sections.py`, and in the table below; a test fails when the two disagree, when a template opens a section the code does not name, or when a built page has one the code does not name.
+
+- **The body.** `<body id="p-0f3a9c" class="page page-person">`. The class is `page` and `page-` and the kind of page (`person`, `source`, `place`, `event`, `photo`, `family`, `story`, `tag`, `surname`, `home`, and a name for each list page: `people`, `sources`, `places`, `photos`, `stories`, `charts`, `map`, `graves`, `statistics`, `questions`, `records-differ`, `whats-new`, `calendar`, `search`, `related`, `discoveries`, `dates`, `born`, `by-time`, `gallery`, `not-found`). A page that is one record's (person, source, place, event, photo, family) carries that record's own ID as the body's id; the id is the page's file name without `.html`. A page with no record of its own has the class and no id. No other element of a page uses the body's id. The charts page keeps its old body class `charts-page` as well.
+- **A section.** `<section id="life-map" class="section section-life-map">`, its heading `<h2 class="section-heading">` (a section nested in another keeps its own heading's level). The id is the name, so `#life-map` is also the link to it and the page menu uses it. A section that repeats on a page is numbered, `more-1`, `more-2`; one that is a month on the What's new page is `month-2026-11`. The name means the same thing wherever it appears: `photos` is the photo strip on a person, a place and an event page. A section with nothing to show is left out, heading and all. Every id a page had before the names (a heading's id, a menu target) is still on the page, so a link or bookmark to `#timeline` or `#research-notes` keeps working.
+- **Old classes stay for one release.** A section that had a class of its own before it was named keeps that class beside the new ones, so a `custom.css` rule written against it still matches: `person-facts-main` (key-facts), `family-sentences`, `roles-panel`, `person-map`, `swarm`, `family-tree`, `friends` on a person page; `event-series`, `event-more`; `who-here`, `place-timeline` and `elsewhere` on a place page; `source-reads`, `source-listen`, `proof-argument`, `source-related`; `photo-evidence`, `photo-appears`; `story-body`, `story-panel`; `fgs-side`; `index-page index-embedded` on tag and surname pages; `featured-article`, `home-section` and `family-calendar` on the home page; `photos-latest`, `stories-part`, `grave-place`, `wn-month`, `question`, `records-differ-person`, `chart-fallback`. They are dropped in the release after this one; write new rules against `section-NAME`.
+- **What is not a section.** The photo page's side panel (People, The file) is an `aside` inside the viewer, the lists on the People, Sources and Places pages are one list each, and the workbench's own review and inbox pages are not pages of the site. None has a name.
+
+| Page | Section | What it holds |
+|---|---|---|
+| `home` | `featured-article` | A newspaper story picked from the records |
+| `home` | `family-lines` | The family-name cards to start from |
+| `home` | `other-ways` | The map, the time bar, the charts and the graves |
+| `home` | `home-stories` | The latest story and newspaper stories |
+| `home` | `this-week` | This week in the family (the workbench only) |
+| `home` | `recently-added` | What was added lately |
+| `home` | `this-month` | This month in the family |
+| `home` | `home-discoveries` | The latest discoveries |
+| `home` | `people` | Everyone, A to Z (the workbench only) |
+| `person` | `key-facts` | Born, married, died and the like, with where |
+| `person` | `family-in-brief` | Parents, spouse and children in sentences |
+| `person` | `roles` | What the person did, by kind |
+| `person` | `timeline` | Life at a glance, with where they lived |
+| `person` | `life-map` | The map of the places in the life |
+| `person` | `life-story` | The written biography |
+| `person` | `recordings` | Recordings the person can be heard on |
+| `person` | `photos` | The photo strip |
+| `person` | `stories` | Stories that mention the person |
+| `person` | `research-notes` | Research notes (the workbench only) |
+| `person` | `open-questions` | Open questions (the workbench only) |
+| `person` | `notes-research` | Research notes, at the foot of the page |
+| `person` | `notes-questions` | Open questions, at the foot of the page |
+| `person` | `question-log` | The questions that name the person (the workbench only) |
+| `person` | `research-links` | Searches on other websites (the workbench only) |
+| `person` | `family` | The family tree |
+| `person` | `shared-records` | Who shares records with the person |
+| `person` | `friends` | Friends and associates |
+| `person` | `fact-notes` | Notes on facts whose records differ |
+| `person` | `records` | The records the page cites |
+| `family` | `husband` | One of the couple, with their parents |
+| `family` | `wife` | The other of the couple, with their parents |
+| `family` | `children` | The children |
+| `source` | `says` | What the record says (its claims) |
+| `source` | `people-named` | The people the record names |
+| `source` | `files` | The record's files |
+| `source` | `transcription` | What the record reads (its words) |
+| `source` | `household` | A census household, every answer |
+| `source` | `argument` | A proof argument's own words |
+| `source` | `translation` | The translation |
+| `source` | `research-notes` | Research notes (the workbench only) |
+| `source` | `related` | Related sources |
+| `place` | `key-facts` | What the place is, who was there, what it holds |
+| `place` | `elsewhere` | The place on other websites |
+| `place` | `who-was-here` | Who was here, and when |
+| `place` | `timeline` | What happened there, by decade |
+| `place` | `history` | The place's history |
+| `place` | `stories` | Stories that mention the place |
+| `place` | `photos` | The photo strip |
+| `place` | `records` | The records the page cites |
+| `event` | `key-facts` | When, where and what kind |
+| `event` | `series` | The other events of the same series |
+| `event` | `who-was-there` | Who was there, and their part |
+| `event` | `story` | The event's story |
+| `event` | `stories` | Stories that mention the event |
+| `event` | `photos` | The photo strip |
+| `event` | `what-the-records-say` | The day as each record tells it |
+| `event` | `records` | The records the page cites |
+| `event` | `more` | More events of the same kind or place (numbered) |
+| `photo` | `evidence` | What the photo shows as evidence |
+| `photo` | `appears` | Where the photo appears |
+| `story` | `story-text` | The story itself |
+| `story` | `in-this-story` | The people, places and events in the story |
+| `story` | `story-sources` | The records the story rests on |
+| `tag` | `people` | The people who carry the tag |
+| `surname` | `people` | The people with the family name |
+| `surname` | `records` | Records that mention them |
+| `stories` | `stories` | Written stories |
+| `stories` | `events` | Events |
+| `stories` | `newspapers` | Short newspaper stories |
+| `photos` | `latest` | The latest photos |
+| `photos` | `galleries` | The galleries |
+| `map` | `places-on-map` | The places that are on the map |
+| `map` | `places-not-on-map` | The places with no position yet |
+| `graves` | `grave-place` | The graves in one place (numbered) |
+| `charts` | `pedigree` | The family tree shown before the chart draws |
+| `statistics` | `how-long-they-lived` | Age at death |
+| `statistics` | `age-at-marriage` | Age at first marriage |
+| `statistics` | `children-per-family` | Children per family |
+| `statistics` | `common-names` | Common names |
+| `statistics` | `generations` | Generation by generation |
+| `questions` | `question` | One open question (numbered) |
+| `records-differ` | `person` | One person whose records differ (numbered) |
+| `whats-new` | `month` | One month's changes (named by the month) |
+
 ### Optional panels (`site:` switches, default off)
 Each reads `true`/`false` (or `yes`/`no`, `on`/`off`); any other value leaves the panel off with a warning naming the setting. The switches are for the shared site. The workbench (TOOLING_INTERFACE §1b) always shows the ring, and puts "This week in the family" on its home page in place of the month panel.
 - **`completeness_rings`**: changes nothing on the shared site; a build that still asks for it says so once. The ring (the five checks of `_lib.person_completeness`, §7a, accepted claims only, drawn by `_lib.completeness_ring_svg(result, size)`) is the workbench's, on every person page there.

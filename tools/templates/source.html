@@ -14,7 +14,8 @@
     column can hold), so they are drawn from one place. -#}
 {% macro says_section() -%}
   {% if source.claims or workbench %}
-  <h2 id="says">What this record says</h2>
+  {{ section_open('says') }}
+  <h2 class="section-heading">What this record says</h2>
   {% endif %}
   {% if source.claims %}
   {#- Three parts to a line (P7): a mark against the person's page, what it
@@ -66,17 +67,21 @@
   <p><button class="btn btn-sm" data-wb-open="tpl-add-claim" data-wb-args='{{ {"source_id": source.source_id} | tojson }}'>Add a claim&hellip;</button>
     <span class="wb-later">something this record says that isn't captured above.</span></p>
   {% endif %}
+  {% if source.claims or workbench %}</section>{% endif %}
 {%- endmacro %}
 {% macro people_section() -%}
   {% if source.people_named %}
-  <h2 id="people-named">People named</h2>
+  {{ section_open('people-named') }}
+  <h2 class="section-heading">People named</h2>
   <ul class="prows people-named">{% for p in source.people_named %}{{ parts.person_row(p) }}{% endfor %}</ul>
+  </section>
   {% endif %}
 {%- endmacro %}
 {#- The Files list. Each site lists its own (`build_source_page`): the family
     site its web copies, the preview every file, linking the original. -#}
 {%- macro files_section(files) %}
-  <h2>Files</h2>
+  {{ section_open('files', page='source') }}
+  <h2 class="section-heading">Files</h2>
   <ul class="files">
     {% for f in files %}
     <li{% if not f.thumb_href %} class="file-text"{% endif %}>
@@ -91,6 +96,7 @@
     </li>
     {% endfor %}
   </ul>
+  </section>
   {% endmacro %}
 {#- What it reads (P2): the record's own words, with a switch when there is
     a translation too (both, one under the other, without script). A page
@@ -101,7 +107,7 @@
     lit and in view. Its bar stays at the foot of the screen while the words
     are on it. -#}
 {% macro listen_words() -%}
-  <h2 id="transcription">What it reads</h2>
+  <h2 class="section-heading">What it reads</h2>
   <div class="follow-wrap">
   {{ text_block(source.transcript, source.language, source.text_dir, 'transcript') }}
   {%- if source.transcript.follow %}
@@ -113,8 +119,8 @@
   </div>
 {%- endmacro %}
 {% macro reads_section() -%}
-<section class="source-reads" aria-labelledby="transcription" data-source-text>
-  <h2 id="transcription">What it reads</h2>
+{{ section_open('transcription', 'source-reads', {'data-source-text': true}, page='source') }}
+  <h2 class="section-heading">What it reads</h2>
   {%- if source.translation %}
   <p class="text-tools" data-text-tools hidden>
     <span class="text-switch" role="group" aria-label="Which text to show"><button type="button" data-show-text="transcript" aria-pressed="true">Transcription</button><button type="button" data-show-text="translation" aria-pressed="false">Translation</button></span>
@@ -247,7 +253,7 @@
   {% if reads_here %}
   {{ reads_section() }}
   {% elif listen_here %}
-  <section class="source-reads source-listen" aria-labelledby="transcription">
+  {{ section_open('transcription', 'source-reads source-listen') }}
   {{ listen_words() }}
   </section>
   {% endif %}
@@ -256,8 +262,8 @@
   {% if source.household %}{% set hh = source.household %}
   {#- A census household, every answer on the form (SPEC 14, `## Household`).
       Columns come from the record, so each census year shows its own. -#}
-  <section class="household" aria-labelledby="household">
-    <h2 id="household">Household</h2>
+  {{ section_open('household') }}
+    <h2 class="section-heading">Household</h2>
     <p class="note">One row per person and one column per question the census asked.{% if hh.census %} {{ hh.census }}.{% endif %} Each name opens that person's answers below.</p>
     {% if hh.unchecked %}<p class="note">These answers are an AI reading that has not been checked against the page yet, so the shared site leaves them out.</p>{% endif %}
     <div class="table-scroll" tabindex="0" role="region" aria-label="Household">
@@ -308,8 +314,8 @@
   {#- A proof argument's own words: why the conclusion above holds, each
       part under the heading the record gives it. -#}
   {% if source.argument %}
-  <section class="proof-argument" aria-labelledby="argument">
-    <h2 id="argument">The argument</h2>
+  {{ section_open('argument', 'proof-argument') }}
+    <h2 class="section-heading">The argument</h2>
     <div class="prose">
     {% for part in source.argument %}
       <h3>{{ part.heading }}</h3>
@@ -322,11 +328,15 @@
   {#- A recording's words whose player is not on the page (or that has a
       scan beside it too): under the frame. -#}
   {% if source.transcript and not words_here %}
+  {{ section_open('transcription') }}
   {{ listen_words() }}
+  </section>
   {% endif %}
   {% if source.translation and not reads_here %}
-  <h2 id="translation">Translation</h2>
+  {{ section_open('translation') }}
+  <h2 class="section-heading">Translation</h2>
   {{ text_block(source.translation, 'en', none, 'translation-text') }}
+  </section>
   {% endif %}
 
   {#- Related records and the records before and after this one: drawn
@@ -346,7 +356,8 @@
   {% endif %}
 
   {% if workbench %}
-  <h2>Research Notes
+  {{ section_open('research-notes') }}
+  <h2 class="section-heading">Research Notes
     <a class="wb-fix" href="#" data-wb-open="tpl-source-note" data-wb-args='{{ {"source_id": source.source_id} | tojson }}' style="font-weight:400">add&hellip;</a></h2>
   {%- if source.notes_entries %}
   {#- One edit button per note; the modal rewrites just that paragraph
@@ -358,6 +369,7 @@
        data-wb-prefill='{{ {"text": e.raw} | tojson }}'>edit&hellip;</a></div>
   {% endfor %}
   {%- elif source.notes_html %}<div class="prose">{{ source.notes_html }}</div>{% else %}<p class="empty">(none yet)</p>{% endif %}
+  </section>
   {% endif %}
 </article>
 {% if source.scans %}<script src="{{ root_prefix }}/vendor/fha-viewer.js" defer></script>

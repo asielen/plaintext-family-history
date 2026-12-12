@@ -171,7 +171,7 @@ class PlacePageTests(SharedBuild):
         self.page = _read(self.out, f'places/{FAIRVIEW}.html')
 
     def test_sources_read_in_date_order_with_their_own_numbers(self):
-        sec = re.search(r'<section id="records">.*?</section>', self.page, re.S).group(0)
+        sec = re.search(r'<section id="records" class="section section-records">.*?</section>', self.page, re.S).group(0)
         years = []
         for li in re.findall(r'<li class="rrow[^>]*>.*?</li>', sec, re.S):
             m = re.search(r'rrow-date"><span class="rrow-num">\d+</span><b>([^<]*)</b>', li)

@@ -439,7 +439,7 @@ class PersonPageTests(_Base):
         self.source()
         self.build()
         html = self.person_page()
-        self.assertIn('<h2>Recordings</h2>', html)
+        self.assertIn('<h2 class="section-heading">Recordings</h2>', html)
         self.assertIn('Walter Hartley can be heard on this recording.', html)
         copy = self.media()[0]
         href = f'../media/{SID}/{copy.name}'
@@ -449,21 +449,21 @@ class PersonPageTests(_Base):
         self.assertIn(f'href="../sources/{SID}.html">Interview with Walter Hartley, 1998</a>', html)
         self.assertNotIn('documents/interviews', html)
         # The other speaker is heard on it too.
-        self.assertIn('<h2>Recordings</h2>', self.person_page(ASKER))
+        self.assertIn('<h2 class="section-heading">Recordings</h2>', self.person_page(ASKER))
 
     def test_someone_only_talked_about_gets_no_recordings_section(self):
         self.person(HELEN, 'Helen Hartley')
         self.source(people=(GRANDPA, HELEN))
         self.build()
         self.assertIn('<audio', self.page())
-        self.assertNotIn('<h2>Recordings</h2>', self.person_page(HELEN))
+        self.assertNotIn('<h2 class="section-heading">Recordings</h2>', self.person_page(HELEN))
 
     def test_a_living_speaker_keeps_both_the_recording_and_the_quote_home(self):
         self.person(LIVE, 'Carol Hartley', living='true')
         self.source(speakers=(GRANDPA, LIVE), extra=_quotes((GRANDPA, QUOTE, '00:14:32')))
         self.build()
         html = self.person_page()
-        self.assertNotIn('<h2>Recordings</h2>', html)
+        self.assertNotIn('<h2 class="section-heading">Recordings</h2>', html)
         self.assertNotIn('<audio', html)
         self.assertNotIn('locked the door', html)
         self.assertFalse((self.out / 'persons' / f'{LIVE}.html').exists())
@@ -472,7 +472,7 @@ class PersonPageTests(_Base):
         self.source(recording_ok=None, extra=_quotes((GRANDPA, QUOTE, '00:14:32')))
         self.build()
         html = self.person_page()
-        self.assertNotIn('<h2>Recordings</h2>', html)
+        self.assertNotIn('<h2 class="section-heading">Recordings</h2>', html)
         m = re.search(r'<blockquote class="voice-quote">(.*?)</blockquote>', html, re.S)
         self.assertIsNotNone(m, html)
         self.assertIn(f'"{QUOTE}"', m.group(1))
@@ -534,7 +534,7 @@ class PersonPageTests(_Base):
                     extra=_quotes((LIVE, QUOTE, '00:14:32')))
         self.build(linked=True)
         html = self.person_page(LIVE)
-        self.assertIn('<h2>Recordings</h2>', html)
+        self.assertIn('<h2 class="section-heading">Recordings</h2>', html)
         self.assertIn(f'documents/interviews/{SESSION}/{SESSION}_{SID}.m4a', html)
         self.assertIn(QUOTE, html)
 

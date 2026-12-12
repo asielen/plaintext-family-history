@@ -147,7 +147,7 @@ class PageMarkupTests(unittest.TestCase):
     def test_key_facts_family_and_roles_are_headings(self):
         for rel in ('persons/p-2b3c4d5e6f.html', 'places/l-7c1a9f4e22.html'):
             html = self._read(rel)
-            self.assertIn('<h2 class="facts-head"', html, rel)
+            self.assertIn('<h2 class="section-heading facts-head"', html, rel)
             self.assertNotRegex(html, r'<p class="facts-head"[^>]*>(Key facts|Family|Roles)<', rel)
 
     def test_photo_page_headings_never_skip_a_level(self):
@@ -156,7 +156,7 @@ class PageMarkupTests(unittest.TestCase):
         # headings skips no level. (This reads the template.)
         tpl = (ROOT / 'tools' / 'templates' / 'photo.html').read_text(encoding='utf-8')
         self.assertNotIn('<h4', tpl)
-        before, appears = tpl.split('<h2>Where this photo appears</h2>', 1)
+        before, appears = tpl.split('<h2 class="section-heading">Where this photo appears</h2>', 1)
         self.assertNotIn('<h3', before)
         self.assertIn('<h3 class="appears-h">', appears)
 

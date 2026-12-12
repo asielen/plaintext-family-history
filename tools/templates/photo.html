@@ -106,8 +106,8 @@
   </div>
 
   {%- if photo.source and photo.source.claims %}
-  <section class="photo-evidence">
-    <h2>What it shows as evidence</h2>
+  {{ section_open('evidence', 'photo-evidence') }}
+    <h2 class="section-heading">What it shows as evidence</h2>
     <ul class="photo-claims">
       {%- for c in photo.source.claims %}
       <li><span class="status status-{{ c.status }}">{{ c.type }}</span> {{ c.value }}{% if c.date %}, {{ c.date }}{% endif %}{% if c.place %}, {{ c.place }}{% endif %}{% if c.persons_html %}<span class="index-line">{{ c.persons_html }}</span>{% endif %}</li>
@@ -117,8 +117,8 @@
   {%- endif %}
 
   {%- if photo.appears %}
-  <section class="photo-appears">
-    <h2>Where this photo appears</h2>
+  {{ section_open('appears', 'photo-appears') }}
+    <h2 class="section-heading">Where this photo appears</h2>
     <div class="appears-groups">
       {%- for g in photo.appears %}
       <div class="appears-group">

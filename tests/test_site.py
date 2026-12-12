@@ -232,7 +232,7 @@ class _Base(unittest.TestCase):
         # Up to the note under it, else up to Records, whose panel repeats
         # what each record says.
         ends = [e for e in (html.find('<p class="note glance-note', start),
-                            html.find('<h2 id="records">', start)) if e != -1]
+                            html.find('<section id="records"', start)) if e != -1]
         part = html[start:min(ends) if ends else len(html)]
         # The places run down the timeline's edge, inside it (plan A).
         return re.sub(r'<p class="tl-place[^"]*"[^>]*>.*?</p>', '', part, flags=re.S)
@@ -1726,7 +1726,7 @@ class FamilyStripTests(_Base):
         self.assertNotIn('Living Child', standalone)
         # Nobody survives redaction, so the family block is absent (not
         # shown empty), as the pedigree chart's all-redacted case is.
-        self.assertNotIn('class="family-sentences"', standalone)
+        self.assertNotIn('class="section section-family-in-brief family-sentences"', standalone)
 
         self._run(linked=True)
         linked = self._read('persons/p-aaaaaaaaaa.html')
@@ -1758,7 +1758,7 @@ class FamilySentenceTests(_Base):
                          persons=(pid,), roles={pid: 'deceased'})
 
     def _family(self, page):
-        start = page.index('class="family-sentences"')
+        start = page.index('class="section section-family-in-brief family-sentences"')
         return page[start:page.index('</div>', start)]
 
     def _two_marriages(self):
@@ -5569,7 +5569,7 @@ class FileOpeningLinkTargetTests(_Base):
         # The viewer's Full size button and the owner's Files list (which
         # keeps every file in the linked preview) both open it in a new tab.
         full = re.search(r'<a [^>]*data-viewer-full[^>]*>', html).group(0)
-        files = html[html.index('<h2>Files</h2>'):]
+        files = html[html.index('<h2 class="section-heading">Files</h2>'):]
         listed = re.search(r'<a href="[^"]*pic\.jpg"[^>]*>', files).group(0)
         for link in (full, listed):
             self.assertIn('pic.jpg', link)
@@ -5586,7 +5586,7 @@ class FileOpeningLinkTargetTests(_Base):
             ('s-1111111111', 'documents/letters/note_s-1111111111.txt', 'notes'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        files_block = html[html.index('<h2>Files</h2>'):html.index('</ul>', html.index('<h2>Files</h2>'))]
+        files_block = html[html.index('<h2 class="section-heading">Files</h2>'):html.index('</ul>', html.index('<h2 class="section-heading">Files</h2>'))]
         self.assertIn('note_s-1111111111.txt', files_block)
         self.assertIn('target="_blank"', files_block)
         self.assertIn('rel="noopener"', files_block)
@@ -5833,7 +5833,7 @@ class PlacePageTests(_Base):
                                'Buried in the cemetery', '1880', ('p-aaaaaaaaaa',))
         self._run(linked=True)
         html = self._read('places/l-1111111111.html')
-        self.assertIn('<h2>Timeline</h2>', html)
+        self.assertIn('<h2 class="section-heading">Timeline</h2>', html)
         self.assertIn('Buried in the cemetery', html)
         self.assertIn('at <a href="l-2222222222.html">', html)
 
@@ -5900,7 +5900,7 @@ class PlacePageTests(_Base):
         self._seed_dated_claim('c-3333333333', 's-1111111111', 'l-1111111111', 'EventC undated', '')
         self._run(linked=True)
         html = self._read('places/l-1111111111.html')
-        body = html.split('<h2>Timeline</h2>', 1)[1]
+        body = html.split('<h2 class="section-heading">Timeline</h2>', 1)[1]
         # The year stands in the date column, not in the line (plan W2).
         a, name, b, c = (body.index(x) for x in
                          ('EventA', 'Called Fairview, Kansas Territory', 'EventB', 'EventC undated'))
@@ -6186,7 +6186,7 @@ class DiscoveriesTests(_Base):
             '# Discoveries Log\n\n## 2026-06-01\nFirst win.\n\n## 2026-06-02\nSecond win.\n')
         self._run(linked=True)
         home = self._read('index.html')
-        self.assertIn('<h2 id="home-discoveries">Discoveries</h2>', home)
+        self.assertIn('<h2 class="section-heading">Discoveries</h2>', home)
         self.assertIn('Second win.', home)
         self.assertIn('<a href="discoveries.html">All discoveries</a>', home)  # the full page
 
@@ -7821,7 +7821,7 @@ class AncestorCoupleMarriageEvidenceTests(_Base):
         marriage on file this chart does draw the bracket
         (HomePedigreeTests.test_home_page_shows_a_couple_bracket_for_the_hub_own_parents),
         so its absence below means something."""
-        m = re.search(r'<h2 id="pedigree">.*?(?=<h2 |</article>)',
+        m = re.search(r'<section id="pedigree".*?</section>',
                       self._read('charts.html'), re.S)
         self.assertIsNotNone(m, 'no family chart on charts.html')
         return m.group(0)
@@ -7987,7 +7987,7 @@ class HomePedigreeTests(_Base):
         generation is absent' means 'absent from the CHART', not 'absent
         anywhere on the page' (which the site-wide People index would give a
         false positive/negative on)."""
-        m = re.search(r'<h2 id="pedigree">.*?(?=<h2 |</article>)', page, re.S)
+        m = re.search(r'<section id="pedigree".*?</section>', page, re.S)
         self.assertIsNotNone(m, 'no home pedigree section found on the page')
         return m.group(0)
 
@@ -8786,7 +8786,7 @@ class HomeTreePrivateCardTests(_Base):
 
     def _ped(self, page=None):
         page = page if page is not None else self._read('charts.html')
-        m = re.search(r'<h2 id="pedigree">.*?(?=<h2 |</article>)', page, re.S)
+        m = re.search(r'<section id="pedigree".*?</section>', page, re.S)
         self.assertIsNotNone(m, 'no home pedigree section found on the page')
         return m.group(0)
 
@@ -9322,7 +9322,7 @@ class HomeTreeExampleArchiveTests(unittest.TestCase):
                     res = site.run_site(root, out, linked=False)
             self.assertEqual(res['status'], 'ok', res['messages'])
             page = (out / 'charts.html').read_text(encoding='utf-8')
-            ped = re.search(r'<h2 id="pedigree">.*?(?=<h2 |</article>)', page, re.S).group(0)
+            ped = re.search(r'<section id="pedigree".*?</section>', page, re.S).group(0)
             self.assertIn('James Robert Bradford&#39;s family', ped)
             self.assertEqual(ped.count('tree-card-private'), 1)     # Carol, his wife
             text = '\n'.join(p.read_text(encoding='utf-8', errors='replace')

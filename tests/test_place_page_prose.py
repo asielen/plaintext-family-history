@@ -107,7 +107,7 @@ def _build(root: Path, out: Path, **mode):
 
 def _h2(page: str, heading: str) -> str:
     """The HTML from an <h2> heading to the next <h2> (or the article's end)."""
-    m = re.search(rf'<h2>{re.escape(heading)}</h2>.*?(?=<h2>|</article>)', page, re.S)
+    m = re.search(rf'<h2[^>]*>{re.escape(heading)}</h2>.*?(?=<h2[ >]|</article>)', page, re.S)
     return m.group(0) if m else ''
 
 
@@ -152,7 +152,7 @@ class SharedSiteTests(unittest.TestCase):
         # His `## Stories` holds only a draft: no prose block under that
         # heading and none of the draft. (A "Stories" list of the owner's
         # written stories that mention the place may still be there.)
-        self.assertNotRegex(self.page, r'<h2>Stories</h2>\s*<div class="prose">')
+        self.assertNotRegex(self.page, r'<h2 class="section-heading">Stories</h2>\s*<div class="prose">')
         self.assertNotIn('Drafted sentence', self.page)
         stories = _h2(self.page, 'Stories')
         if stories:
@@ -225,7 +225,7 @@ class LinkedPreviewTests(unittest.TestCase):
         self.assertIn('green door', _described(self.house))
 
     def test_a_none_yet_section_reads_as_empty(self):
-        self.assertNotIn('<h2>Stories</h2>', self.house)
+        self.assertNotIn('<h2 class="section-heading">Stories</h2>', self.house)
         self.assertNotIn('none yet', self.house)
 
 

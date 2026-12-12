@@ -23,14 +23,16 @@
     templates that import it from here. base.html draws every page's own. -#}
 {%- macro crumbs(items) -%}{{ parts.breadcrumb(items) }}{%- endmacro %}
 
-{%- macro key_facts(rows, symbol=none) -%}
-<h2 class="facts-head" id="key-facts">Key facts</h2>
+{%- macro key_facts(rows, symbol=none, page=none) -%}
+{{ section_open('key-facts', page=page) }}
+<h2 class="section-heading facts-head">Key facts</h2>
 <dl class="summary">
   {%- for row in rows %}
   <dt>{{ label_mark(row.label, symbol) }}{{ row.label }}</dt><dd>{{ row.html }}</dd>
   {%- endfor %}
   {%- if caller is defined %}{{ caller() }}{% endif %}
 </dl>
+</section>
 {%- endmacro %}
 
 {%- macro page_menu(items) -%}

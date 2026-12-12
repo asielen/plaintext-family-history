@@ -13,8 +13,8 @@
       {% endfor %}
     </select></label></p>
   {% for m in months %}
-  <section class="wn-month" data-month="{{ m.key }}">
-    <h2>{{ m.label }}</h2>
+  {{ section_open('month', 'wn-month', {'data-month': m.key}, n=m.key) }}
+    <h2 class="section-heading">{{ m.label }}</h2>
     {% if m.new_pages or m.new_records or m.new_events %}
     <ul class="index-list">
       {% for p in m.new_pages %}<li>New page: {{ p }}</li>

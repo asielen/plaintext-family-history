@@ -222,7 +222,7 @@ class BadDateEntryPointsTest(unittest.TestCase):
         # The wedding's bad date files it with the undated lines of
         # Fairview's timeline, not first, above the town's 1858 name.
         page = (self.tmp / 'site' / 'places' / 'l-7c1a9f4e22.html').read_text(encoding='utf-8')
-        timeline = page.split('<h2>Timeline</h2>', 1)[1].split('</section>', 1)[0]
+        timeline = page.split('<h2 class="section-heading">Timeline</h2>', 1)[1].split('</section>', 1)[0]
         self.assertIn('1858', timeline)
         undated = timeline.split('<h3>Undated</h3>', 1)[1]
         # The wedding's line names the couple, as on a person's timeline

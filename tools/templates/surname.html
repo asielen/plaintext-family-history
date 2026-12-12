@@ -31,9 +31,8 @@
 
   {#- In birth order, 50 at a time once the page's script runs; with
       JavaScript off every row shows. -#}
-  <section class="index-page index-embedded" data-index="surname" data-noun-one="person" data-noun="people"
-           data-empty-text="Nobody here has a name like that.">
-  <h2>People</h2>
+  {{ section_open('people', 'index-page index-embedded', {'data-index': 'surname', 'data-noun-one': 'person', 'data-noun': 'people', 'data-empty-text': 'Nobody here has a name like that.'}) }}
+  <h2 class="section-heading">People</h2>
   {% if people | length > 12 %}
   {{ parts.filter_bar('Find a person in this family name',
         search={'label': 'Find a person in this family name', 'placeholder': 'Search these ' ~ ('{:,}'.format(people | length)) ~ ' people by name',
@@ -49,9 +48,8 @@
   </section>
 
   {% if records %}
-  <section class="index-page index-embedded" data-index="records" data-noun-one="record" data-noun="records"{% if records | length > 50 %} data-print-limit="50"{% endif %}
-           data-empty-text="No record matches these choices.">
-  <h2>Records that mention them</h2>
+  {{ section_open('records', 'index-page index-embedded', {'data-index': 'records', 'data-noun-one': 'record', 'data-noun': 'records', 'data-print-limit': ('50' if records | length > 50 else none), 'data-empty-text': 'No record matches these choices.'}) }}
+  <h2 class="section-heading">Records that mention them</h2>
   {% if more_records %}<p class="note">Showing {{ '{:,}'.format(records | length) }} of {{ '{:,}'.format(records | length + more_records) }} records, the ones that name most of the family. <a href="{{ sources_search_href }}">Search all {{ '{:,}'.format(records | length + more_records) }} in the sources</a>.</p>{% endif %}
   {% if records | length > 12 %}
   {%- call parts.filter_bar('Choose which records to show',
