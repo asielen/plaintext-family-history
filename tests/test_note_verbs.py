@@ -342,6 +342,51 @@ class PersonAkaTests(_PersonBase):
         self.assertEqual(self.path.read_bytes(), before)
 
 
+class PersonAkaAcrossFieldsTests(_PersonBase):
+    extra = ('name_variants: [{value: Peggy, restricted: true}]\n'
+             'also_known_as: [Peggy]\n')
+    aliases = ['p-aaaaaaaaaa', 'Thomas Hartley']
+
+    def test_removing_the_private_copy_would_publish_the_public_one_so_it_is_refused(self) -> None:
+        before = self.path.read_bytes()
+        result = person.run_person_aka(self.root, THOMAS, field='name_variants',
+                                       remove=['Peggy'])
+        self.assertEqual(result.exit_code, EXIT_FAILURE, self.said(result))
+        self.assertIn('also_known_as', self.said(result))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertNotIn('Peggy', self.meta()['aliases'])
+
+    def test_adding_a_public_copy_of_a_private_name_in_another_field_is_refused(self) -> None:
+        self.path.write_bytes(_person(
+            THOMAS, 'Thomas Hartley', 'name_variants: [{value: Peggy, restricted: true}]\n',
+            aliases=['p-aaaaaaaaaa', 'Thomas Hartley']).encode('utf-8'))
+        before = self.path.read_bytes()
+        result = person.run_person_aka(self.root, THOMAS, add=['Peggy'])
+        self.assertEqual(result.exit_code, EXIT_FAILURE, self.said(result))
+        self.assertIn('private', self.said(result))
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_removing_the_public_copy_first_then_the_private_one_is_fine(self) -> None:
+        person.run_person_aka(self.root, THOMAS, remove=['Peggy'])
+        result = person.run_person_aka(self.root, THOMAS, field='name_variants',
+                                       remove=['Peggy'])
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        self.assertNotIn('Peggy', self.text())
+
+
+class PersonAkaMarkerTests(_PersonBase):
+    extra = 'also_known_as: [{value: Peg, restricted: by-request}]\n'
+    aliases = ['p-aaaaaaaaaa', 'Thomas Hartley']
+
+    def test_undo_of_removing_a_typed_marker_keeps_the_marker(self) -> None:
+        result = person.run_person_aka(self.root, THOMAS, remove=['Peg'])
+        undo = [m.text for m in result.messages if m.text.startswith('To undo:')][0]
+        self.assertIn('--private by-request', undo)
+        person.run_person_aka(self.root, THOMAS, add=['Peg'], private='by-request')
+        self.assertEqual(self.meta()['also_known_as'],
+                         [{'value': 'Peg', 'restricted': 'by-request'}])
+
+
 class PersonAkaFormTests(_PersonBase):
     def test_a_new_field_lands_where_the_spec_orders_it(self) -> None:
         result = person.run_person_aka(self.root, THOMAS, add=['Ned'])
@@ -812,6 +857,31 @@ class PersonQuestionsTests(_PersonBase):
         self.assertIsNone(problem)
         self.assertIn('His own question?', cleaned)
         self.assertNotIn('Drafted?', cleaned)
+
+    def test_first_after_a_draft_goes_below_its_marker_not_inside_it(self) -> None:
+        marker = '<!-- AI-DRAFT 2026-12-11 model - notes for the person page -->'
+        for section in ('questions', 'research'):
+            person.run_note(self.root, THOMAS, section, f'- Drafted?\n{marker}', first=True)
+            result = person.run_note(self.root, THOMAS, section, '- My own line?', first=True)
+            self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+            text = self.text()
+            cleaned, problem = __import__('_lib').strip_unaccepted_drafts(text)
+            self.assertIsNone(problem)
+            self.assertIn('My own line?', cleaned, section)
+            self.assertNotIn('Drafted?', cleaned, section)
+            self.assertIn(f'{marker}\n\n- My own line?', text)
+        result = person.run_edit(self.root, THOMAS, 'questions', text='- Via edit?', first=True)
+        cleaned, _ = __import__('_lib').strip_unaccepted_drafts(self.text())
+        self.assertIn('Via edit?', cleaned)
+
+    def test_first_after_a_draft_keeps_his_older_lines_below_his_new_one(self) -> None:
+        marker = '<!-- AI-DRAFT 2026-12-11 model - notes -->'
+        person.run_edit(self.root, THOMAS, 'questions', text='- Old own?')
+        person.run_note(self.root, THOMAS, 'questions', f'- Drafted?\n{marker}', first=True)
+        person.run_note(self.root, THOMAS, 'questions', '- New own?', first=True)
+        text = self.text()
+        self.assertLess(text.index(marker), text.index('- New own?'))
+        self.assertLess(text.index('- New own?'), text.index('- Old own?'))
 
     def test_first_with_no_section_creates_it_in_order(self) -> None:
         result = person.run_note(self.root, THOMAS, 'questions', '- Where was she born?',

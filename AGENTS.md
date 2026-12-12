@@ -214,7 +214,7 @@ fha event new --title … --kind … --subjects P-IDS|none   start an event reco
 fha story new --title … | edit|note|edit-note|set <name> …   write a narrative in notes/narratives/ and
                             change its settings (share, title, summary, date); never edit one by
                             hand; --share and --restricted only on the owner's explicit yes
-fha person new "Name" …      mint a brand-new person stubfha person new "Name" …      mint a brand-new person stub from nothing (provisional vitals)
+fha person new "Name" …      mint a brand-new person stub from nothing (provisional vitals)
 fha person promote <p-id> [--into FOLDER]   graduate a stub to curated: tier flip, filing,
                             backfill any record section an older stub is still missing (never
                             a research file; that is created only when something is written

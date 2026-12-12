@@ -1225,8 +1225,8 @@ def _aka_clash(archive_root: Path, pid: str, name: str) -> list[str]:
 
 def run_person_aka(
     archive_root: Path, person_id: str, *, add: list[str] | None = None,
-    remove: list[str] | None = None, field: str = 'also_known_as', private: bool = False,
-    list_only: bool = False, dry_run: bool = False,
+    remove: list[str] | None = None, field: str = 'also_known_as',
+    private: bool | str = False, list_only: bool = False, dry_run: bool = False,
 ) -> Result:
     """Add or remove one other name of a person, or list them all; return a
     Result.
@@ -1311,6 +1311,17 @@ def run_person_aka(
             notes.append(('warning', f'{label} has no "{raw_name}" under `{field}:`, so there '
                                      f'is nothing to take off.{more}'))
             continue
+        if hit[1] is not None:
+            public = next((f for f in AKA_FIELDS if f != field and any(
+                same_name_key(v) == want and m is None
+                for v, m in _aka_entries(before_meta.get(f))[0])), None)
+            if public:
+                return _refuse_result(
+                    result, 'refused',
+                    f'{label} also has "{hit[0]}" as a plain name under `{public}:`, so taking '
+                    f'the private copy off `{field}:` would leave the name showing. Run '
+                    f'`--field {public} --remove "{hit[0]}"` first, then this again. Nothing '
+                    'was written.')
         final.remove(hit)
         removed.append(hit)
         gone_keys.add(want)
@@ -1325,7 +1336,17 @@ def run_person_aka(
             notes.append(('info', f'"{value}" is already the name of {label}, so it is not '
                                   'added as another one.'))
             continue
-        marker = True if private else None
+        marker = (private if isinstance(private, str) and private else True) if private else None
+        if marker is None:
+            hidden = next((f for f in AKA_FIELDS if f != field and any(
+                same_name_key(v) == key and m is not None
+                for v, m in _aka_entries(before_meta.get(f))[0])), None)
+            if hidden:
+                return _refuse_result(
+                    result, 'refused',
+                    f'{label} has "{value}" as a private name under `{hidden}:`, and a plain '
+                    f'copy under `{field}:` would make it public. Add it with `--private`, or '
+                    f'remove it from `{hidden}:` first. Nothing was written.')
         have = next((e for e in final if same_name_key(e[0]) == key), None)
         if have is not None:
             if have[1] is not None and marker is None:
@@ -1391,7 +1412,9 @@ def run_person_aka(
         for v, _m in added:
             undo_parts += ['--remove', v]
         for v, m in removed:
-            undo_parts += ['--add', v] + (['--private'] if m is not None else [])
+            undo_parts += ['--add', v]
+            if m is not None:
+                undo_parts += ['--private'] + ([str(m)] if isinstance(m, str) and m != 'true' else [])
         undo = _launcher_cmd('person', 'aka', shown, '--field', field, *undo_parts)
 
     aliases_seen: list = []
@@ -4825,7 +4848,7 @@ def _cmd_aka(args: argparse.Namespace) -> int:
     return _emit_write('fha person aka', args, archive_root, run_person_aka(
         archive_root, person_id=args.person_id, add=getattr(args, 'add', None),
         remove=getattr(args, 'remove', None), field=getattr(args, 'field', 'also_known_as'),
-        private=bool(getattr(args, 'private', False)),
+        private=getattr(args, 'private', False) or False,
         list_only=bool(getattr(args, 'list_only', False)),
         dry_run=bool(getattr(args, 'dry_run', False))))
 
@@ -5173,8 +5196,9 @@ def _add_aka_arguments(sub: argparse._SubParsersAction) -> None:
     ak.add_argument('--field', default='also_known_as', choices=list(AKA_FIELDS),
                     help='Which kind of name: also_known_as (the default: a nickname or other '
                          'spelling), name_variants, married_name or name_at_birth.')
-    ak.add_argument('--private', action='store_true',
-                    help='With --add: keep this name off the shared site and exports.')
+    ak.add_argument('--private', nargs='?', const=True, default=False, metavar='MARKER',
+                    help='With --add: keep this name off the shared site and exports. An '
+                         'optional marker (such as by-request) is written as given.')
     ak.add_argument('--list', action='store_true', dest='list_only',
                     help="Show every other name this person carries.")
     ak.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,

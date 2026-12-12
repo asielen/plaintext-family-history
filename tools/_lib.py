@@ -10441,12 +10441,30 @@ def prepend_paragraph_to_section(
             new_lines.append('')
         new_lines.extend(lines[content_end:])
         return _reopen_crlf_last_line(new_lines, closed), False, old_content
-    first_old = lines[content_start].strip()
+    # A section that opens with an unaccepted AI draft: the draft's marker
+    # reaches back to the heading, so text put above the marker would be
+    # inside the draft (withheld from the site, and accepted as AI text by
+    # `fha confirm draft`). The new text goes after the opening draft(s)
+    # instead, still above the owner's other lines.
+    at = content_start
+    reach = 0
+    for span_start, span_end in unaccepted_draft_spans(old_content):
+        if span_start > reach:
+            break
+        reach = span_end
+    if reach:
+        at = content_start + old_content[:reach].count('\n') + 1
+        new_lines = list(lines[:at])
+        if new_lines and new_lines[-1].strip() != '':
+            new_lines.append(cr)
+        new_lines.extend(f'{ln}{cr}' for ln in body_text.split('\n'))
+    rest = lines[at:]
+    first_old = rest[0].strip() if rest else ''
     last_new = body_text.split('\n')[-1].strip()
     both_list = re.match(r'^[-*] ', last_new) and re.match(r'^[-*] ', first_old)
     if first_old != '' and not both_list:
         new_lines.append(cr)
-    new_lines.extend(lines[content_start:])
+    new_lines.extend(rest)
     return _reopen_crlf_last_line(new_lines, closed), False, old_content
 
 
