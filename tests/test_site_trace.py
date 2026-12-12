@@ -24,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 import os
 import shutil
 import sqlite3
@@ -380,6 +381,139 @@ class TraceAuditTests(unittest.TestCase):
                               '--root', str(self.root), '--out', str(self.out))
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)['answer']['section'], 'life-story')
+
+
+def _commands(edit: str) -> list[tuple[list[str], list[str]]]:
+    """Each `fha ...` command an edit line names: (its words, its --flags)."""
+    out = []
+    for chunk in edit.split('fha ')[1:]:
+        words = []
+        for token in chunk.split():
+            word = token.rstrip('`.,;:)')
+            if not re.fullmatch(r'[a-z][a-z-]*', word):
+                break
+            words.append(word)
+            if word != token:
+                break
+        flags = re.findall(r'(?<![\w-])(--[a-z][a-z-]*)', chunk.split(';')[0])
+        out.append((words, flags))
+    return out
+
+
+def _parser_for(parser, words: list[str]):
+    """The sub-parser `fha WORDS` reaches, and how many words it took."""
+    import argparse
+    used = 0
+    for word in words:
+        subs = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+        if not subs or word not in subs[0].choices:
+            break
+        parser = subs[0].choices[word]
+        used += 1
+    return parser, used
+
+
+def _flags(parser) -> set[str]:
+    return {s for a in parser._actions for s in a.option_strings}
+
+
+def _file_verbs(rel: str) -> list[str]:
+    """The commands that write file `rel`: an edit for words found there
+    must name the file itself or one of these."""
+    m = re.search(r'_([psle]-[0-9a-z]+)\.md$', rel)
+    rid = m.group(1) if m else None
+    if rel == 'places/places.yaml':
+        return ['fha places set', 'fha places edit-note', 'fha places note']
+    if rel == 'notes/home.md':
+        return ['fha site home']
+    if rel == 'fha.yaml':
+        return ['fha site set']
+    if rel == 'notes/discoveries.md':
+        return ['fha confirm discovery']
+    if rel.startswith('notes/narratives/'):
+        return [f'fha story {v} {Path(rel).stem}' for v in ('set', 'edit', 'edit-note', 'note')]
+    if rid and rid.startswith('p-'):
+        return [f'fha person {v} {rid}' for v in (
+            'rename', 'aka', 'tag', 'edit', 'edit-note', 'note', 'estimate')]
+    if rid and rid.startswith('s-'):
+        return [f'fha source {v} {rid}' for v in ('set-title', 'edit-note')] + ['review-claims']
+    if rid and rid.startswith('e-'):
+        return [f'fha event {v} {rid}' for v in ('edit', 'edit-note', 'note')]
+    return []
+
+
+class TraceEditTests(unittest.TestCase):
+    """Every edit line the trace gives names the file the words were found
+    in (or a command that writes that file), and every command it names is
+    one fha has, with flags it takes: following the line never fails and
+    never changes a different record."""
+
+    PAGES = (f'persons/{THOMAS}.html', f'places/{FAIRVIEW}.html', 'sources/s-4f5f215e60.html',
+             'events/e-5h4rq3mh5j.html', 'stories/how-the-hartleys-came-to-fairview.html',
+             'index.html')
+
+    @classmethod
+    def setUpClass(cls):
+        import fha
+        import site_trace
+        cls.st = site_trace
+        cls.parser = fha.build_full_parser()
+        cls.root, cls.out = _built()
+        cls.answers = []
+        for page in cls.PAGES:
+            if not (cls.out / page).is_file():
+                continue
+            got = site_trace.trace(cls.root, page, out_dir=cls.out)
+            cls.answers += [(page, None, a) for a in got['sections'] + got['parts']]
+            parsed = site_trace.read_page(cls.out / page)
+            text = parsed.text()
+            seen, spans, start = set(), [], 0
+            for i in range(1, len(text) + 1):
+                if i == len(text) or parsed.ctx_of[i] != parsed.ctx_of[start]:
+                    chunk = text[start:i].strip(' ,.;:')
+                    if len(chunk) >= 8 and chunk not in seen and parsed.ctx_of[start] >= 0:
+                        seen.add(chunk)
+                        spans.append(chunk)
+                    start = i
+            for words in spans[:40]:
+                got = site_trace.trace(cls.root, page, words, out_dir=cls.out)
+                if got['answer']:
+                    cls.answers.append((page, words, got['answer']))
+
+    def test_a_linked_name_traces_to_that_records_name(self):
+        got = self.st.trace(self.root, f'places/{FAIRVIEW}.html', 'Thomas Edward Hartley',
+                            out_dir=self.out)
+        answer = got['answer']
+        self.assertEqual(answer['how'], 'exact')
+        feed = answer['feeds'][0]
+        self.assertTrue(feed['file'].endswith(f'_{THOMAS}.md'), feed)
+        self.assertEqual(feed.get('field'), 'name')
+        self.assertIn(f'fha person rename {THOMAS}', answer['edit'])
+        self.assertNotIn('story set', answer['edit'])
+
+    def test_every_command_named_exists_with_its_flags(self):
+        self.assertTrue(self.answers)
+        for page, words, answer in self.answers:
+            for cmd, flags in _commands(answer['edit']):
+                with self.subTest(page=page, words=words, cmd=' '.join(cmd), edit=answer['edit']):
+                    parser, used = _parser_for(self.parser, cmd)
+                    self.assertGreater(used, 0)
+                    self.assertLessEqual(set(flags) - {'--help'}, _flags(parser))
+
+    def test_every_found_hit_edit_matches_its_file(self):
+        checked = 0
+        for page, words, answer in self.answers:
+            if not words or answer.get('how') != 'exact':
+                continue
+            feed = answer['feeds'][0]
+            rel = feed.get('file')
+            if not rel or feed.get('kind') == 'claims':
+                continue
+            checked += 1
+            with self.subTest(page=page, words=words, file=rel, edit=answer['edit']):
+                verbs = _file_verbs(rel)
+                self.assertTrue(rel in answer['edit'] or any(v in answer['edit'] for v in verbs))
+        self.assertGreater(checked, 5)
 
 
 class TraceMapTests(unittest.TestCase):
