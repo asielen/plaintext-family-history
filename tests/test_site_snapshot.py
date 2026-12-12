@@ -213,5 +213,20 @@ class RealBrowserTests(unittest.TestCase):
             self.assertNotEqual(sizes[(1280, False)][2], sizes[(1280, True)][2])
 
 
+    def test_a_page_that_grows_a_moment_after_the_resize_is_photographed_whole(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            page = tmp / 'p.html'
+            page.write_text(
+                '<!doctype html><body style="margin:0"><div id="d" style="height:1000px">x</div>'
+                '<script>var done = false; window.addEventListener("resize", function () {'
+                ' if (done) return; done = true;'
+                ' setTimeout(function () { document.getElementById("d").style.height = "4000px"; }, 250);'
+                '});</script></body>', encoding='utf-8')
+            dest = tmp / 'p.png'
+            w, h, cut = snap.capture(_CHROME, page.as_uri(), 1280, False, dest)
+            self.assertEqual((h, cut), (4000, False))
+
+
 if __name__ == '__main__':
     unittest.main()

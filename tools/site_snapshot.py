@@ -37,6 +37,9 @@ SCREEN_FOLDER = ('.cache', 'site-snapshots')
 # A picture taller than this many device pixels is cut off (browsers cannot
 # draw much more than 16384 in one go); the owner is told.
 MAX_PIXELS_TALL = 16000
+# After the resize, how long to wait for the page to stop growing, and how often to look.
+SETTLE_SECONDS = 3.0
+SETTLE_STEP = 0.15
 PHONE_WIDTH = 500           # at or under this the page is drawn as on a phone
 PHONE_SCALE = 2
 
@@ -240,10 +243,21 @@ def capture(chrome: str, url: str, width: int, dark: bool, dest: Path) -> tuple[
         height = min(max(height, 200), limit)
         size(height)                         # the whole page in view, so lazy pictures load
         browser.wait_for(_IMAGES_IN, 20)
-        again = int(browser.value(_PAGE_HEIGHT) or height)
-        if again != height and again <= limit:
-            height = again
-            size(height)
+        # A page can grow for a moment after the window is resized (parts that draw
+        # themselves once they have room). Measure again until the height holds.
+        steady, end = 0, time.time() + SETTLE_SECONDS
+        while steady < 3 and time.time() < end:
+            time.sleep(SETTLE_STEP)
+            again = int(browser.value(_PAGE_HEIGHT) or height)
+            if again > limit:
+                cut = True
+                again = limit
+            if again != height:
+                height = max(again, 200)
+                size(height)
+                steady = 0
+            else:
+                steady += 1
         shot = browser.send('Page.captureScreenshot', format='png', fromSurface=True)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(base64.b64decode(shot['data']))

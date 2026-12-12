@@ -52,7 +52,8 @@ _CLASS_RE = re.compile(r'\.(' + _NAME + ')')
 _ID_RE = re.compile(r'#(' + _NAME + ')')
 _TOKEN_RE = re.compile(r'[A-Za-z_][\w-]*')
 # A record's own ID on a page body (SPEC §10): one letter, a dash, ten characters.
-_RECORD_ID_RE = re.compile(r'^[a-z]-[0-9a-hjkmnp-tv-z]{4,}$')
+# A family page's body carries its two partners' IDs joined by an underscore.
+_RECORD_ID_RE = re.compile(r'^[a-z]-[0-9a-z]{4,}(?:_[a-z]-[0-9a-z]{4,})*$')
 # `section_open('name', 'old-class other-old')`: group 1 is everything up to the
 # old classes, which are what is cut out.
 _LEGACY_ARG_RE = re.compile(r"(section_open\(\s*'[\w-]+'\s*,\s*)'[^']+'")
@@ -146,7 +147,7 @@ def published_words(tools: Path, design: Path, markup_only: bool = False) -> tup
             text = _LEGACY_ARG_RE.sub(lambda m: m.group(1), text)
         for tok in _TOKEN_RE.findall(text):
             words.add(tok)
-            if tok.endswith('-') and len(tok) >= 4 and tok not in ('section-', 'page-'):
+            if tok.endswith('-') and len(tok) >= 3 and tok not in ('section-', 'page-'):
                 prefixes.add(tok)
     return words, tuple(sorted(prefixes))
 
@@ -161,12 +162,23 @@ class Published:
         for page, names in site_sections.SECTIONS.items():
             for name in names:
                 self.sections.setdefault(name, set()).add(page)
-        self.pages = {f'page-{p}' for p in site_sections.SECTIONS}
-        self.pages |= {'page', 'page-not-found', 'page-gallery', 'page-surname-moved'}
 
     # The word lists are read from every template and build module, which takes
     # seconds, so they are worked out only when a rule's name needs checking (an
     # archive whose style files hold no class or id never pays for them).
+
+    @functools.cached_property
+    def pages(self) -> set[str]:
+        """`page` and `page-TYPE` for every page type: base.html writes the type of
+        each template, which is its file name unless `site_sections` names it."""
+        found = {'page'} | {f'page-{p}' for p in site_sections.SECTIONS}
+        found |= {'page-not-found', 'page-gallery', 'page-surname-moved'}
+        templates = self.tools / 'templates'
+        if templates.is_dir():
+            for tpl in templates.glob('*.html'):
+                if not tpl.name.startswith('_'):
+                    found.add('page-' + site_sections.page_type(tpl.name))
+        return found
 
     @functools.cached_property
     def legacy(self) -> dict[str, list[str]]:
@@ -201,8 +213,11 @@ class Published:
     def known_id(self, ident: str) -> bool:
         if ident in self.words or _RECORD_ID_RE.match(ident):
             return True
+        ident = re.sub(r'-head$', '', ident)       # a section's heading: life-map-head
         base = re.sub(r'-\w+$', '', ident)    # a part that repeats: life-map-2, grave-place-l-...
-        return ident in self.sections or base in self.sections
+        if ident in self.sections or base in self.sections:
+            return True
+        return any(ident.startswith(p) for p in self.prefixes)    # fact-birth, fn-3, letter-a
 
     def _suggest(self, wanted: str, pool: list[str]) -> tuple[str, bool] | None:
         """(nearest name, whether it differs only by hyphens and capitals) or None."""

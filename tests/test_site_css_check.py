@@ -128,6 +128,41 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(len(found('.zzzqqq .zzzqqq, .zzzqqq:hover { x: y }')), 1)
 
 
+class EverythingTheSiteWritesTests(unittest.TestCase):
+    """No class or id in any page of the example site is called a name that
+    matches nothing: a rule against any of them must never be warned about."""
+
+    def test_no_class_or_id_in_the_built_example_site_is_flagged(self) -> None:
+        import re
+        from fha import _load_site_module
+        from example_site import example_site
+        out, _res = example_site(_load_site_module())
+        classes: dict[str, str] = {}
+        ids: dict[str, str] = {}
+        for page in sorted(out.rglob('*.html')):
+            text = page.read_text(encoding='utf-8', errors='replace')
+            for m in re.finditer(r'class="([^"{}]*)"', text):
+                for cls in m.group(1).split():
+                    classes.setdefault(cls, page.name)
+            for m in re.finditer(r'id="([^"{}]*)"', text):
+                ids.setdefault(m.group(1), page.name)
+        self.assertGreater(len(classes), 100)
+        flagged = [f'.{c} ({p}): {PUBLISHED.message_for_class(c)}' for c, p in classes.items()
+                   if PUBLISHED.message_for_class(c) and 'old name' not in PUBLISHED.message_for_class(c)]
+        flagged += [f'#{i} ({p}): {PUBLISHED.message_for_id(i)}' for i, p in ids.items()
+                    if PUBLISHED.message_for_id(i)]
+        self.maxDiff = None
+        self.assertEqual(flagged, [])
+
+    def test_every_page_type_class_is_known_and_none_is_corrected_to_another(self) -> None:
+        for cls in ('page-people', 'page-places', 'page-sources', 'page-events', 'page-born',
+                    'page-by-time', 'page-person', 'page-place'):
+            self.assertIsNone(PUBLISHED.message_for_class(cls), cls)
+        self.assertIsNone(PUBLISHED.message_for_id('fact-birth'))
+        self.assertIsNone(PUBLISHED.message_for_id('fn-3'))
+        self.assertIsNone(PUBLISHED.message_for_id('letter-a'))
+
+
 class FilesTests(unittest.TestCase):
 
     def setUp(self) -> None:
