@@ -3780,6 +3780,103 @@ class UprightWebPictureTests(_Base):
         self.assert_media_upright()
 
 
+@unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
+class DamagedAndHugeScanTests(_Base):
+    """A big scan of a family photo, or a JPEG cut short by a copy that
+    stopped a few bytes early, used to be left off the shared site with no
+    word of which file or why (#746). Both are made now; a picture that
+    still cannot be made is named in the build's warnings, with the reason,
+    so the owner can repair that one file."""
+
+    _image = DerivativeCacheTests._image
+    _photo_source = DerivativeCacheTests._photo_source
+
+    def setUp(self) -> None:
+        super().setUp()
+        _no_record_row_pictures(self)
+
+    def _truncated_jpeg(self, rel: str) -> Path:
+        from PIL import Image
+        path = self.archive_root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        im = Image.new('RGB', (300, 200))
+        im.putdata([((x * 7) % 256, (y * 5) % 256, (x * y) % 256)
+                    for y in range(200) for x in range(300)])
+        im.save(path, format='JPEG', quality=90)
+        path.write_bytes(path.read_bytes()[:-200])
+        _age(path)
+        return path
+
+    def test_a_jpeg_cut_short_is_made(self):
+        from PIL import ImageFile
+        path = self._truncated_jpeg('photos/1950/cut-short.jpg')
+        self.assertIsNotNone(site._picture_bytes(path, 1200, '.jpg'))
+        self.assertFalse(ImageFile.LOAD_TRUNCATED_IMAGES, 'the setting leaked past the picture')
+
+    def test_a_scan_over_pillows_size_limit_is_made(self):
+        # A real one is a 300-megapixel scan; a low limit stands in for it.
+        path = self._image('photos/1950/big-scan.png', size=(100, 100))
+        with unittest.mock.patch.object(site.Image, 'MAX_IMAGE_PIXELS', 2000):
+            self.assertIsNotNone(site._picture_bytes(path, 1200, '.jpg'))
+            self.assertEqual(site.Image.MAX_IMAGE_PIXELS, 2000, 'the limit leaked past the picture')
+
+    def test_a_helper_leaves_a_huge_scan_to_the_build_itself(self):
+        # Seven helpers each decoding a 300-megapixel scan at once would ask
+        # for more memory than the computer has. A helper gives a scan over
+        # Pillow's limit back, and the build makes it, one at a time.
+        path = self._image('photos/1950/big-scan.png', size=(100, 100))
+        with unittest.mock.patch.object(site.Image, 'MAX_IMAGE_PIXELS', 2000):
+            data, _caught = site._picture_job(str(path), 1200, '.jpg')
+            self.assertIsNone(data, 'a helper decoded a scan over the limit')
+            self.assertIsNotNone(site._picture_bytes(path, 1200, '.jpg'))
+
+    def test_a_scan_over_a_thousand_megapixels_is_left_off_as_too_big(self):
+        path = self._image('photos/1950/huge-scan.png', size=(100, 100))
+        with unittest.mock.patch.object(site.Image, 'MAX_IMAGE_PIXELS', 2000), \
+                unittest.mock.patch.object(site, '_PICTURE_PIXEL_CAP', 5000):
+            self.assertIsNone(site._picture_bytes(path, 1200, '.jpg'))
+            self.assertEqual(site.Image.MAX_IMAGE_PIXELS, 2000, 'the limit leaked past the picture')
+        reason, lasting = site._PICTURE_TROUBLE.pop(str(path))
+        self.assertIn('too big', reason)
+        self.assertTrue(lasting)
+
+    def test_a_passing_trouble_says_what_to_do_and_is_not_a_fault_of_the_file(self):
+        reason, lasting = site._picture_trouble(MemoryError())
+        self.assertFalse(lasting)
+        self.assertIn('Close other programs and build again', reason)
+        reason, lasting = site._picture_trouble(PermissionError(13, 'Permission denied'))
+        self.assertFalse(lasting)
+        self.assertIn('Close any program that has it open and build again', reason)
+        reason, lasting = site._picture_trouble(OSError('broken data stream when reading image file'))
+        self.assertTrue(lasting)
+        self.assertNotIn('broken data stream', reason)
+        reason, lasting = site._picture_trouble(FileNotFoundError(2, 'No such file or directory'))
+        self.assertFalse(lasting)
+        self.assertIn('the file was not found; it may have been moved or deleted', reason)
+        self.assertNotIn('Close any program', reason)
+        # Pillow raises these for a damaged file too: it fails the same way
+        # every build, so it is a fault of the file.
+        for exc in (ValueError('tile cannot extend outside image'), EOFError(),
+                    SyntaxError('not a TIFF file')):
+            with self.subTest(exc=type(exc).__name__):
+                reason, lasting = site._picture_trouble(exc)
+                self.assertTrue(lasting)
+                self.assertIn('the file is damaged', reason)
+                self.assertNotIn('tile', reason)
+
+    def test_a_picture_that_still_fails_is_named_once_with_the_reason(self):
+        broken = self.archive_root / 'photos' / '1890' / 'broken.jpg'
+        broken.parent.mkdir(parents=True, exist_ok=True)
+        broken.write_bytes(b'\xff\xd8 this is not a whole jpeg')
+        _age(broken)
+        self._photo_source('s-4444444444', 'photos/1890/broken.jpg')
+        res = self._run(linked=False)
+        named = [m for m in res['messages'] if 'could not make the web copy of photos/1890/broken.jpg' in m]
+        self.assertEqual(len(named), 1, res['messages'])
+        self.assertIn('damaged', named[0])
+        self.assertTrue(named[0].startswith('WARNING:'), named[0])
+
+
 class HomeBannerSizesTests(_Base):
     """The home page's banner photo took half the bytes a relative on a slow
     phone line waited through before the first words. Every phone (a screen
@@ -4639,6 +4736,15 @@ class PicturesFirstTests(_Base):
         self.assertEqual(len([m for m in said if 'could not build a web image' in m]), 1)
         self.assertIn('image could not be processed', self._read('sources/s-4444444444.html'))
         self.assertFalse(hasattr(site._SiteBuilder, 'needs_serial_rebuild'))
+
+    def test_fha_site_pictures_names_a_picture_it_cannot_make(self):
+        self._three_sources_and_a_broken_scan()
+        out = self._pictures()
+        self.assertEqual(out['status'], 'ok', out['messages'])
+        self.assertEqual([m for m in out['messages'] if 'broken.jpg' in m],
+                         [site._failed_picture_warning(
+                             self.archive_root / 'photos' / '1890' / 'broken.jpg', self.archive_root,
+                             site._picture_trouble(site.Image.UnidentifiedImageError('x')))])
 
     def test_a_quick_build_and_the_linked_preview_have_no_pictures_step(self):
         self._two_sources()

@@ -28,6 +28,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import types
 import unittest
 import unittest.mock
@@ -395,6 +396,92 @@ class WarningsTests(_NoopCase):
         self.assertEqual(code, _lib.EXIT_WARNINGS)
         self.assertIn(UP_TO_DATE, out.getvalue())
         self.assertIn(warning, err.getvalue())
+
+
+class BrokenPictureTests(_NoopCase):
+    """A photo file that is damaged for good used to make every build try it
+    again, fail, and keep no key, so `fha site` with nothing changed never
+    stopped at once (#746). Once the same file has failed the same way twice,
+    the build keeps its key and the next one stops at once and names the
+    file again; a repaired file is noticed."""
+
+    PHOTO = 'photos/calvin-hartley-garden.jpg'
+
+    def _set_photo(self, data: bytes) -> None:
+        path = self.root / self.PHOTO
+        path.write_bytes(data)
+        then = time.time() - 3600     # settled, as an original nobody is editing
+        os.utime(path, (then, then))
+        write_photo_catalog(self.root, later=20_000)
+
+    def _named(self, result: dict) -> list[str]:
+        return [m for m in result['messages']
+                if 'could not make the web copy of' in m and 'calvin-hartley-garden.jpg' in m]
+
+    def test_a_picture_that_keeps_failing_the_same_way_lets_the_next_build_stop(self):
+        good = (self.root / self.PHOTO).read_bytes()
+        self._set_photo(b'\xff\xd8 this is not a whole jpeg')
+        first = _quiet(site.run_site, self.root, self.out, linked=self.linked)
+        self.assertEqual(first['status'], 'ok', first['messages'])
+        self.assertEqual(len(self._named(first)), 1, first['messages'])
+        self.assertFalse(site_journal.key_path(self.root, self.out).exists(),
+                         'a new failure keeps no key: the next build tries it again')
+        second = _quiet(site.run_site, self.root, self.out, linked=self.linked)
+        self.assertEqual(self._named(second), self._named(first))
+        self.assertTrue(site_journal.key_path(self.root, self.out).is_file(),
+                        'the same failure again keeps the key')
+        stopped = self.assert_stops()
+        self.assertEqual(self._named(stopped), self._named(first))
+
+        self._set_photo(good)
+        repaired = self.quick()
+        self.assertFalse(repaired.get('up_to_date'), 'a repaired photo was not noticed')
+        self.assertEqual(self._named(repaired), [])
+        self.assert_stops()
+
+    def test_running_out_of_memory_twice_is_not_taken_for_a_damaged_photo(self):
+        # Too little free memory, or a file held open by another program,
+        # passes. Two builds in a row that meet it must not leave every
+        # later build saying "up to date" and asking him to repair a good
+        # photo.
+        self._set_photo((self.root / self.PHOTO).read_bytes())
+        real = site._picture_made
+
+        def out_of_memory(src, *a, **kw):
+            if Path(src).name == 'calvin-hartley-garden.jpg':
+                raise MemoryError
+            return real(src, *a, **kw)
+        with unittest.mock.patch.object(site, '_picture_made', out_of_memory), \
+                unittest.mock.patch.object(site, '_auto_picture_workers', lambda: 1):
+            for _ in range(2):
+                built = _quiet(site.run_site, self.root, self.out, linked=self.linked)
+                self.assertEqual(built['status'], 'ok', built['messages'])
+                named = self._named(built)
+                self.assertEqual(len(named), 1, built['messages'])
+                self.assertIn('Close other programs and build again', named[0])
+        self.assertFalse(site_journal.key_path(self.root, self.out).exists(),
+                         'a passing trouble kept the key')
+
+    def test_a_photo_pillow_reads_as_a_bad_value_twice_keeps_the_key(self):
+        # A damaged file can make Pillow raise ValueError (a tile outside
+        # the picture) on every build. The second time is known, so the next
+        # `fha site` with nothing changed stops at once.
+        self._set_photo((self.root / self.PHOTO).read_bytes())
+        real = site._picture_made
+
+        def bad_tile(src, *a, **kw):
+            if Path(src).name == 'calvin-hartley-garden.jpg':
+                raise ValueError('tile cannot extend outside image')
+            return real(src, *a, **kw)
+        with unittest.mock.patch.object(site, '_picture_made', bad_tile), \
+                unittest.mock.patch.object(site, '_auto_picture_workers', lambda: 1):
+            first = _quiet(site.run_site, self.root, self.out, linked=self.linked)
+            self.assertEqual(len(self._named(first)), 1, first['messages'])
+            self.assertFalse(site_journal.key_path(self.root, self.out).exists())
+            second = _quiet(site.run_site, self.root, self.out, linked=self.linked)
+            self.assertIn('until the file is repaired or replaced', self._named(second)[0])
+        self.assertTrue(site_journal.key_path(self.root, self.out).is_file(),
+                        'the same fault of the file again keeps the key')
 
 
 class NotReadyTests(_NoopCase):
