@@ -120,7 +120,22 @@ NOT_WATCHED = frozenset({
     # This module's own watcher, and what it hands over (`Donations`).
     '_both', '_both_donations', '_both_unit', '_both_setup', '_both_take',
     '_both_records_same',
+    # The menu and footer links each site shows, worked out once and
+    # compared with the preview's (`_menu_links`).
+    '_both_menu',
 })
+
+
+# Values a builder works out on first use and keeps, by the builder method
+# that works each out, from what is the same for both sites (the index).
+# When the family site's build has worked one out before the first page and
+# the preview builder has not needed it yet, the preview builder works out
+# its own before the two are compared (`watch_builder`). Otherwise the value would differ only
+# because one side had not asked yet, and every page that reads it would
+# count a miss.
+TWIN_FILLS = {
+    '_living_carried': '_living_survivors',
+}
 
 
 # Values a page works out once for the whole site (a list of galleries, the
@@ -1038,6 +1053,14 @@ def watch_builder(builder, twin) -> Setup:
             continue
         mine = d[name]
         other = theirs.get(name, _MISSING)
+        if name in TWIN_FILLS and other is None and mine is not None:
+            # Only the preview builder is filled in: the family site's build
+            # is never changed for the watching.
+            try:
+                getattr(twin, TWIN_FILLS[name])()
+                other = theirs.get(name, _MISSING)
+            except Exception:  # noqa: BLE001 (not worked out counts as not the same)
+                pass
         if other is _MISSING or not _same(mine, other):
             found.differing.append(name)
             if type(mine) in (set, frozenset) and isinstance(other, (set, frozenset)):

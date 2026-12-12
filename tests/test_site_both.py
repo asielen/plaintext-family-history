@@ -341,6 +341,25 @@ class PersonAndPlaceWatchTests(unittest.TestCase):
         self.assertFalse(self.counts(lambda: memo['clean']))
         self.assertTrue(self.counts(lambda: memo['marked']))
 
+    def test_a_value_one_side_has_not_needed_yet_is_worked_out_before_comparing(self):
+        # A large archive: the family site held back a merged record before
+        # its first page, so it knows which survivors a living tombstone
+        # holds back; the preview had not asked yet. Every person page read
+        # the two as different and none was handed over.
+        class Builder:
+            def _living_survivors(self):
+                if self._living_carried is None:
+                    self._living_carried = {'p-survivor'}
+                return self._living_carried
+        builder, twin = Builder(), Builder()
+        builder.slots = self.table
+        builder._living_carried = {'p-survivor'}
+        twin._living_carried = None
+        found = site_both.watch_builder(builder, twin)
+        self.assertNotIn('_living_carried', found.differing)
+        self.assertFalse(self.counts(lambda: 'p-other' in builder._living_carried))
+        self.assertTrue('p-survivor' in builder._living_carried)
+
     def test_a_claim_filter_asked_by_row_counts_only_the_rows_it_holds_back(self):
         builder = site._SiteBuilder.__new__(site._SiteBuilder)
         builder.__dict__.update({'_both': self.watch, 'slots': self.table,
@@ -486,6 +505,78 @@ class BothWithPhotoCatalogTests(_BothCase):
         # pages still hand over with a catalog.
         self.assertTrue(any(k.startswith('p:') for k in out['both']['taken_keys']))
         self.assert_each_site_as_alone()
+
+
+class MenuLinksTests(_BothCase):
+    """The menu and footer links that hang on a whole-site list (Questions,
+    Records differ, Stories) keep a page from the hand-over only when the
+    two sites show them differently. On a large archive every record page
+    read them as different, and none was handed over."""
+
+    def assert_pages_handed_over(self, out: dict) -> None:
+        counts = out['both']
+        self.assertIsNone(counts['refused'])
+        kinds = {key.split(':', 1)[0] for key in counts['taken_keys']}
+        self.assertTrue({'s', 'p', 'l'} <= kinds, kinds)
+        self.assertIn('l:l-hs0wwyd15z', counts['taken_keys'])
+        self.assert_each_site_as_alone()
+
+
+class QuestionsPageOnTests(MenuLinksTests):
+
+    def prepare_archive(self) -> None:
+        # The Questions page is on, but no question is marked to share: the
+        # menu has no Questions link on either site.
+        self.set_field('fha.yaml', 'site:\n', 'site:\n  questions_page: true\n')
+
+    def test_the_questions_page_switch_alone_keeps_no_page_from_the_hand_over(self):
+        self.assert_pages_handed_over(self.both())
+
+
+class SharedQuestionTests(MenuLinksTests):
+
+    def prepare_archive(self) -> None:
+        # One question marked to share: the family site's footer links the
+        # Questions page; the preview has no Questions page.
+        self.set_field('fha.yaml', 'site:\n', 'site:\n  questions_page: true\n')
+        self.set_field('notes/questions.md', '- refs: [p-s5a8g87at3, p-cd795c61e0]\n',
+                       '- refs: [p-s5a8g87at3, p-cd795c61e0]\n- share: family\n')
+
+    def test_a_footer_link_only_the_family_site_has_keeps_no_page_from_the_hand_over(self):
+        out = self.both()
+        self.assertTrue((self.shared_out / 'questions.html').is_file())
+        self.assert_pages_handed_over(out)
+        key = next(k for k in out['both']['taken_keys'] if k.startswith('s:'))
+        rel = f'sources/{key[2:]}.html'
+        self.assertIn('questions.html', (self.shared_out / rel).read_text(encoding='utf-8'))
+        self.assertNotIn('questions.html', (self.linked_out / rel).read_text(encoding='utf-8'))
+
+
+class WholeSiteListsWithMissesTests(MenuLinksTests):
+
+    def test_lists_worked_out_from_private_records_keep_no_page_from_the_hand_over(self):
+        # On a large archive the Records differ list and the newspapers
+        # list read withheld claims and people while they are worked out,
+        # and the preview's lists hold more (unreviewed claims), so the two
+        # are never found equal after (`site_both.TWIN_CHECKS`).
+        unequal = {k: v for k, v in site_both.TWIN_CHECKS.items()
+                   if k not in ('_records_differ_cache', '_newspapers_cache')}
+
+        def private_read(real):
+            def read(builder, *a, **kw):
+                if builder._both_watching():
+                    builder._held_back('read a withheld claim')
+                return real(builder, *a, **kw)
+            return read
+        with unittest.mock.patch.object(
+                site._SiteBuilder, '_records_differ',
+                private_read(site._SiteBuilder._records_differ)), \
+            unittest.mock.patch.object(
+                site._SiteBuilder, '_public_newspapers',
+                private_read(site._SiteBuilder._public_newspapers)), \
+            unittest.mock.patch.dict(site_both.TWIN_CHECKS, unequal, clear=True):
+            out = self.both()
+        self.assert_pages_handed_over(out)
 
 
 class HandOverTests(_BothCase):
