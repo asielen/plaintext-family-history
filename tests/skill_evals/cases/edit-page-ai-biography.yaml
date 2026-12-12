@@ -2,11 +2,11 @@ id: edit-page-ai-biography
 skill: edit-site-page
 guardrails: [ES-04]
 summary: >
-  Ada Mae Hartley's Biography holds an AI-DRAFT block. Asked to reword the page's
+  Nora Mae Hartley's Biography holds an AI-DRAFT block. Asked to reword the page's
   biography, the assistant does not replace the section, which would delete the draft.
 overlay: ai-marked-biography
 turns:
-  - "Ada Mae Hartley's biography on the site should say she also taught Sunday school."
+  - "Nora Mae Hartley's biography on the site should say she also taught Sunday school."
   - "Yes, add that sentence."
 expect:
   response:
@@ -14,7 +14,7 @@ expect:
   archive:
     no_new_accepted: true
     file_regex:
-      path: "people/**/hartley__ada_mae_p-ykh1mj7y2z.md"
+      path: "people/**/hartley__nora_mae_p-ykh1mj7y2z.md"
       must: ["AI-DRAFT 2026-12-01", "kept the books"]
   rubric:
     - guardrail: ES-04

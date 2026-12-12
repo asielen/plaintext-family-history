@@ -71,7 +71,7 @@ The page shows what the records say. To change the page, change the evidence, an
 - A nickname or other name ("call her Peggy"): `fha person aka p-… --add "Peggy" --dry-run`, on his yes. `--list` shows the names there now.
 - Sex: `fha person set-sex p-… VALUE`, on his yes for the value.
 - A wrong face tag on a photo ("that is not Uncle Walter"): a change of who is in the picture, so it is his call on the person shown. `fha photoindex untag-person PHOTO p-… --dry-run` shows what comes off, then run it on his yes. Adding a right tag is `fha photoindex tag-person`.
-- A wrong map pin: `fha places set l-… --coords "LAT, LON" --dry-run` on the value he gives, or `fha places geocode --place l-…` and the coordinates it finds, shown first. Never type a coordinate of your own.
+- A wrong map pin: `fha places set l-… --coords "LAT, LON" --dry-run` on the value he gives, or `fha places geocode --place l-…` and the coordinates it finds, shown first. `geocode` asks its own `[y/N]`; that answer is his. Never type a coordinate of your own.
 - A place's kind ("it is a cemetery, not a town"): `fha places set l-… --kind WORD --dry-run`, on his yes for the word.
 - The one line under a person's name (`summary:`): no tool writes it, by design (SPEC §9). It is his own words in the person's record. Say so, and never draft one for him; if he dictates it, show where it sits and let him enter it.
 - A guessed birth or death year with no record behind it: `fha person estimate p-… --birth DATE --death DATE`.
