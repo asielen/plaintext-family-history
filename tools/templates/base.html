@@ -99,7 +99,8 @@
     {#- The Discoveries page is always built, and this is its way in from
         every page, even before the first entry. #}
     {{- ' ' }}<span class="footer-item"><a href="{{ root_prefix }}/discoveries.html">Discoveries</a></span>
-    {#- -#}<!-- fha:footer root="{{ root_prefix }}" -->{{ chrome.footer_links(root_prefix, has_whats_new, questions_page_built, has_records_differ) }}<!-- /fha:footer -->
+    {#- `footer_block`: in `fha site --both`, each site's own links when the two differ. -#}
+    <!-- fha:footer root="{{ root_prefix }}" -->{% if footer_block is defined %}{{ footer_block }}{% else %}{{ chrome.footer_links(root_prefix, has_whats_new, questions_page_built, has_records_differ) }}{% endif %}<!-- /fha:footer -->
     {#- The reader's legend for the marks a date can carry (~ ? X /
         [..1920]) lives on dates.html, so it is written once; every page
         links it, because any page can show a mark. #}

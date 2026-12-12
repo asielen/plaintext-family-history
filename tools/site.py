@@ -11923,9 +11923,14 @@ class _SiteBuilder:
         survivor = merge_survivor(chain)
         if survivor is None:
             return False
+        return survivor['id'] in self._living_survivors()
+
+    def _living_survivors(self) -> set[str]:
+        """The survivors a merged record marked living holds back
+        (`living_carried_to_survivors`), worked out on first use."""
         if self._living_carried is None:
             self._living_carried = set(living_carried_to_survivors(self.conn))
-        return survivor['id'] in self._living_carried
+        return self._living_carried
 
     def _person_row_is_redacted(self, row: sqlite3.Row) -> bool:
         """The redaction rule for one record on its own, merges not followed."""
@@ -17409,7 +17414,13 @@ class _SiteBuilder:
         """{'count', 'href'} for the quiet "All 9 open questions" link under
         a person's Open questions (plan I3): the open questions about them
         on the shared Questions page, when it is built and holds more than
-        the page shows; else None."""
+        the page shows; else None. In `fha site --both` the preview's
+        answer is compared (`_twin_checked`): it never has the link, so a
+        page differs only when the family site's has one."""
+        return self._twin_checked('_person_questions_more_here', pid, shown)
+
+    def _person_questions_more_here(self, pid: str, shown: int) -> dict | None:
+        """`_person_questions_more` as this build works it out."""
         if not self.show_questions:
             return None
         count = sum(1 for q in self._shared_questions() if pid in q.get('pids', ()))
@@ -32013,6 +32024,82 @@ class _SiteBuilder:
         return site_sections.label_sections(
             _drop_unneeded_dates_legend(self._filled(text, path.name, site)))
 
+    def _menu_links_here(self) -> dict:
+        """The menu and footer links that hang on a list the whole site
+        works out (base.html, `_chrome.html`), as this build shows them."""
+        return {
+            # Footer link to questions.html: only when this build writes that
+            # page and it lists a question, so the footer never sends a
+            # relative to an empty page (DESIGN principle 3).
+            'questions_page_built': self.show_questions and bool(self._shared_questions_cache),
+            # The same for records-differ.html, written in every build.
+            'has_records_differ': bool(self._records_differ_cache),
+            # The "Stories & events" link: only when stories.html is built.
+            'has_stories': self._stories_page_built(),
+        }
+
+    # The links of `_menu_links_here` the footer shows (`_chrome.html`
+    # `footer_links`), and those the menu shows.
+    _FOOTER_LINKS = ('questions_page_built', 'has_records_differ')
+
+    def _menu_links(self) -> tuple[dict, dict | None]:
+        """`_menu_links_here` for the page being written, and the preview's
+        links when its footer shows other ones (else None).
+
+        In `fha site --both` the family site works its links out once, as
+        its own (nothing it reads counts), and the preview builder (`Twin`)
+        works out the preview's. The lists behind them differ by site on
+        most archives (the preview's Records differ list has unreviewed
+        claims too), but a page shows only whether each link is there. The
+        footer's links can differ by site and the page still hand over: the
+        page writes each site's footer (`_footer_block`). A menu link that
+        differs is a miss."""
+        d = self.__dict__
+        # Inside one site's words the links are worked out by that site's
+        # rules alone and count no miss, so they need no comparing; a page's
+        # own level, where a page is written, never takes this way.
+        if not self._both_watching() or self.slots.context:
+            return self._menu_links_here(), None
+        if '_both_menu' not in d:
+            # The stories and newspapers lists are worked out on the first
+            # page, as in a build of one site, so what they keep is marked
+            # (`site_both.Watch`) as it always was. Then only read.
+            self._stories_page_built()
+            table = self.slots
+            mine = table.within(table.own, self._menu_links_here)
+            twin = d['_both'].twin
+            try:
+                # As `run` does, before its first page.
+                if twin.show_questions:
+                    twin._shared_questions()
+                twin._records_differ()
+                theirs = twin._menu_links_here()
+            except Exception:  # noqa: BLE001 (not worked out counts as not the same)
+                theirs = None
+            d['_both_menu'] = (mine, theirs)
+        mine, theirs = d['_both_menu']
+        if theirs is None or any(mine[k] != theirs[k] for k in mine
+                                 if k not in self._FOOTER_LINKS):
+            self._held_back('differs: menu links')
+            return dict(mine), None
+        if all(mine[k] == theirs[k] for k in self._FOOTER_LINKS):
+            return dict(mine), None
+        return dict(mine), dict(theirs)
+
+    def _footer_block(self, full: dict, theirs: dict):
+        """The footer's links (`_chrome.html` `footer_links`) as a block
+        holding each site's own (`_block`), for a page whose footer differs
+        by site (`_menu_links`). Each site's copy of the page reads exactly
+        as base.html writes it in that site's own build."""
+        chrome = self.env.get_template('_chrome.html').module
+        prefix = full.get('root_prefix', '')
+        whats_new = full.get('has_whats_new')
+
+        def words(links: dict):
+            return lambda: chrome.footer_links(prefix, whats_new, links['questions_page_built'],
+                                               links['has_records_differ'])
+        return self._block(shared=words(full), linked=words(theirs))
+
     def _write_page_now(self, path: Path, template: str, ctx: dict) -> None:
         try:
             tmpl = self.env.get_template(template)
@@ -32035,12 +32122,8 @@ class _SiteBuilder:
                 # switch and the home page link it (it is not in the menu of
                 # seven).
                 'has_map': self._map_data() is not None,
-                # Nav link to questions.html (base.html): only when this
-                # build writes that page and it lists a question, so the menu
-                # never sends a relative to an empty page (DESIGN principle 3).
-                'questions_page_built': self.show_questions and bool(self._shared_questions_cache),
-                # The same for records-differ.html, written in every build.
-                'has_records_differ': bool(self._records_differ_cache),
+                # The Questions, Records differ and Stories links.
+                **(menu := self._menu_links())[0],
                 # Whether stories.html has an Events section.
                 'has_events': bool(self.event_views),
                 # The "Photos" link: only when photos.html is built.
@@ -32052,8 +32135,6 @@ class _SiteBuilder:
                 # from. With search off the page is still built, but no
                 # page links to it.
                 'has_related': self.show_search and self._related_page_built(),
-                # The "Stories & events" link: only when stories.html is built.
-                'has_stories': self._stories_page_built(),
             }
             self._menu_worked_out = True
             # Workbench chrome (serve only). base.html gates the serve bar, the
@@ -32103,6 +32184,9 @@ class _SiteBuilder:
             full['page_type'] = site_sections.page_type(template)
             full['page_id'] = site_sections.body_id(template, path)
             full.update(ctx)
+            if menu[1] is not None:
+                # `fha site --both`: the preview's footer links differ.
+                full['footer_block'] = self._footer_block(full, menu[1])
             if 'linked' in full and self.slots is not None:
                 full['linked'] = self.slots.flag(full['linked'])
             self._note_output(path)
