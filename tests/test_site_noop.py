@@ -439,6 +439,34 @@ class BrokenPictureTests(_NoopCase):
         self.assertEqual(self._named(repaired), [])
         self.assert_stops()
 
+    def test_quick_builds_that_keep_its_pages_still_name_the_damaged_photo(self):
+        # A quick build makes no pictures and keeps the pages that show the
+        # damaged photo as they were. It must still say which file is
+        # damaged, and so must the no-change build after it. The census
+        # scan, without its small copy on the Sources list, shows only on
+        # its record page, which a quick build keeps.
+        no_thumbs = unittest.mock.patch.object(site._SiteBuilder, '_record_thumb',
+                                               lambda builder, sid, page_dir: None)
+        no_thumbs.start()
+        self.addCleanup(no_thumbs.stop)
+        scan =self.root / ('documents/census/1850-census-easton-hartley-household_s-7k2m9q4w1e/'
+                            '1850-census-easton-hartley-household_s-7k2m9q4w1e.jpg')
+        scan.write_bytes(b'\xff\xd8 this is not a whole jpeg')
+        then = time.time() - 3600
+        os.utime(scan, (then, then))
+        first = _quiet(site.run_site, self.root, self.out, linked=self.linked)
+        named = [m for m in first['messages']
+                 if 'could not make the web copy of' in m and scan.name in m]
+        self.assertEqual(len(named), 1, first['messages'])
+        for _ in range(2):
+            again = self.quick(early_exit=False)
+            self.assertIsNotNone(again['rebuilt'], 'not a quick build')
+            self.assertFalse([k for k in again['rebuilt'] if k.startswith('s:')], 'its page was rebuilt')
+            self.assertEqual([m for m in again['messages'] if m in named], named, again['messages'])
+        _quiet(site.run_site, self.root, self.out, linked=self.linked)   # known now: keeps the key
+        stopped = self.assert_stops()
+        self.assertEqual([m for m in stopped['messages'] if m in named], named)
+
     def test_running_out_of_memory_twice_is_not_taken_for_a_damaged_photo(self):
         # Too little free memory, or a file held open by another program,
         # passes. Two builds in a row that meet it must not leave every

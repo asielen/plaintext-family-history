@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -388,6 +389,19 @@ class SidewaysPhotoTests(unittest.TestCase):
                 r, g, b = im.getpixel((round(0.5 * im.width), round(0.2 * im.height)))
                 self.assertGreater(r, 200, f'the box on {copy.name} is not on the face')
                 self.assertLess(b, 60, f'the box on {copy.name} is not on the face')
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class SidewaysHugeScanTests(SidewaysPhotoTests):
+    """The same, for a sideways scan over Pillow's pixel limit (a low limit
+    stands in for a 300-megapixel scan): its web copy is made upright, so
+    the face box must be turned with it, or a name sits on the wrong face
+    (#746)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        with unittest.mock.patch.object(Image, 'MAX_IMAGE_PIXELS', 20_000):
+            super().setUpClass()
 
 
 # One physical photo as photokin writes it: two prints of the same picture

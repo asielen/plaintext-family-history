@@ -3876,6 +3876,26 @@ class DamagedAndHugeScanTests(_Base):
         self.assertIn('damaged', named[0])
         self.assertTrue(named[0].startswith('WARNING:'), named[0])
 
+    def test_a_photo_under_a_photos_folder_elsewhere_is_named_the_archives_way(self):
+        # His photos live on another drive. The warning names the file the
+        # way his records do (`photos/...`), never by his own folders.
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        photos = Path(outside.name) / 'Family Photos'
+        broken = photos / '1890' / 'broken.jpg'
+        broken.parent.mkdir(parents=True)
+        broken.write_bytes(b'\xff\xd8 this is not a whole jpeg')
+        _age(broken)
+        (self.archive_root / 'fha.yaml').write_text(
+            f'roots:\n  photos: {photos.as_posix()}\n', encoding='utf-8')
+        self._photo_source('s-4444444444', 'photos/1890/broken.jpg')
+        res = self._run(linked=False)
+        named = [m for m in res['messages'] if 'could not make the web copy of' in m]
+        self.assertEqual(len(named), 1, res['messages'])
+        self.assertIn('could not make the web copy of photos/1890/broken.jpg:', named[0])
+        self.assertNotIn('Family Photos', named[0])
+        self.assertNotIn(Path(outside.name).name, named[0])
+
 
 class HomeBannerSizesTests(_Base):
     """The home page's banner photo took half the bytes a relative on a slow
@@ -4743,7 +4763,7 @@ class PicturesFirstTests(_Base):
         self.assertEqual(out['status'], 'ok', out['messages'])
         self.assertEqual([m for m in out['messages'] if 'broken.jpg' in m],
                          [site._failed_picture_warning(
-                             self.archive_root / 'photos' / '1890' / 'broken.jpg', self.archive_root,
+                             'photos/1890/broken.jpg',
                              site._picture_trouble(site.Image.UnidentifiedImageError('x')))])
 
     def test_a_quick_build_and_the_linked_preview_have_no_pictures_step(self):

@@ -898,7 +898,8 @@ _PICTURE_WORKERS_LIMIT = 61
 _PICTURES_BEFORE_POOL = 8
 # The warnings a picture that cannot be made brings to each page that wanted it.
 _PICTURE_WARNING_STARTS = ('WARNING: could not build a web image for ',
-                           'WARNING: could not build a small picture for ')
+                           'WARNING: could not build a small picture for ',
+                           'WARNING: could not make the web copy of ')
 # How many pictures may wait on the workers at once, per worker. It keeps the
 # workers busy while bounding the finished pictures held in memory.
 _PICTURE_QUEUE_PER_WORKER = 4
@@ -3846,6 +3847,19 @@ def _picture_bytes(src: Path, max_px: int, suffix: str,
 # threads (`fha serve`) can never leave either one changed.
 _PILLOW_SETTINGS = threading.RLock()
 
+
+@contextlib.contextmanager
+def _header_limit_lifted():
+    """Pillow's pixel limit lifted, under `_PILLOW_SETTINGS`, while a
+    picture's header alone is read: a huge scan's size and turn are known
+    even though its web copy is made with the limit raised (#746)."""
+    with _PILLOW_SETTINGS:
+        limit, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, None
+        try:
+            yield
+        finally:
+            Image.MAX_IMAGE_PIXELS = limit
+
 # The biggest scan a web copy is made of: about 1,000 megapixels (1.2 GB or
 # more to decode). Anything bigger is left off as too big to open.
 _PICTURE_PIXEL_CAP = 1_000_000_000
@@ -3881,13 +3895,11 @@ def _picture_trouble(exc: BaseException) -> tuple[str, bool]:
     return 'the file is damaged, or is not a kind of picture this tool can read', True
 
 
-def _failed_picture_warning(src: Path, archive_root: Path, trouble: tuple[str, bool]) -> str:
-    """The warning that names a picture file that could not be made."""
+def _failed_picture_warning(shown: str, trouble: tuple[str, bool]) -> str:
+    """The warning that names a picture file that could not be made.
+    `shown` is the file the way the archive writes it (`photos/1950/x.jpg`),
+    never the owner's own folders."""
     reason, lasting = trouble
-    try:
-        shown = Path(src).relative_to(archive_root).as_posix()
-    except ValueError:
-        shown = str(src)
     return (f'WARNING: could not make the web copy of {shown}: {reason}.'
             + (' Its pages leave it off until the file is repaired or replaced.' if lasting
                else ' Its pages leave it off for now.'))
@@ -4627,6 +4639,15 @@ class _DerivativeCache:
                 break
         self._locations[str(src)] = found
         return found
+
+    def shown_name(self, src: Path) -> str:
+        """`src` the way the archive writes it (`photos/1950/x.jpg`), for a
+        warning: never the owner's own folders, only the file's name when it
+        is under no root."""
+        alias, rel = self.location(src)
+        if alias == '/':
+            return Path(src).name
+        return f'{alias}/{rel}' if alias else rel
 
     def entry_fields(self, src: Path, st: os.stat_result, max_px: int, suffix: str,
                      crop: tuple[float, float, float, float] | None = None) -> dict:
@@ -9536,7 +9557,7 @@ def _picture_size(path: Path) -> tuple[int, int] | None:
     if not _PIL_AVAILABLE:
         return None
     try:
-        with Image.open(path) as im:
+        with _header_limit_lifted(), Image.open(path) as im:
             width, height = im.size
             if _orientation_to_apply(im) in (5, 6, 7, 8):
                 return height, width
@@ -9739,8 +9760,9 @@ class _SiteBuilder:
         self._failed_pictures: set[str] = set()
         # Those of them an earlier build failed to make in the same way, from
         # the same unchanged file: they do not stop the build keeping its key
-        # (`_keep_key`). And the warning naming each original that failed,
-        # said at the end of the build (`run`).
+        # (`_keep_key`). And the warning naming the original of each, by
+        # saved-picture name, said by every page that asks for it
+        # (`_say_failed_picture`).
         self._known_failed_pictures: set[str] = set()
         self._failed_picture_names: dict[str, str] = {}
         self._stepped_keys: frozenset = frozenset()   # pictures the Pictures step handled
@@ -12725,6 +12747,7 @@ class _SiteBuilder:
         if self._derived_dests.get(dest) == key:
             return True
         if key in self._failed_pictures:
+            self._say_failed_picture(key)
             return False   # already known not to work this build: leave it off
         data = cache.fetch(key, fields)
         if data is None:
@@ -12745,6 +12768,7 @@ class _SiteBuilder:
             self._picture_failed(src, key, fields)
             self._note_failure(src, st, key, fields)
             self._failed_pictures.add(key)
+            self._say_failed_picture(key)
             return False
         self._derived_dests[dest] = key
         self._save_for_reuse(src, st, key, fields, dest)
@@ -12806,10 +12830,10 @@ class _SiteBuilder:
             pass
 
     def _picture_failed(self, src: Path, key: str, fields: dict) -> None:
-        """A picture of `src` could not be made. Name the file once in the
-        build's warnings, with the reason, so the owner can repair it (said
-        at the end of `run`); and
-        note whether an earlier build failed on the same unchanged file in
+        """A picture of `src` could not be made. Keep the warning naming the
+        file, with the reason, for each page that asks for it
+        (`_say_failed_picture`), so the owner can repair it; and note
+        whether an earlier build failed on the same unchanged file in
         the same way (its `.failed` note, read before this build writes one).
         A picture made and then not written to the site folder has no
         reason: that is no fault of the file, so it is neither named nor
@@ -12825,9 +12849,18 @@ class _SiteBuilder:
                 self._known_failed_pictures.add(key)
         except OSError:
             pass
-        self._failed_picture_names.setdefault(
-            os.path.normcase(os.path.abspath(src)),
-            _failed_picture_warning(src, self.archive_root, trouble))
+        self._failed_picture_names[key] = _failed_picture_warning(
+            self._display_path(Path(src)), trouble)
+
+    def _say_failed_picture(self, key: str) -> None:
+        """The warning naming the file a page asked for and could not have.
+        It is said while the page is built, so it is kept with the page's
+        record and said again by a quick build that keeps the page as it
+        was (`_merge_unit`), and by a build that stops at once. A build says
+        it once however many pages ask (`_PICTURE_WARNING_STARTS`)."""
+        message = self._failed_picture_names.get(key)
+        if message is not None:
+            self.messages.append(message)
 
     def _step_picture_bytes(self, src: Path, max_px: int, suffix: str) -> bytes | None:
         """`_picture_bytes` for the Pictures step: a picture it cannot make
@@ -22307,7 +22340,12 @@ class _SiteBuilder:
         if not _PIL_AVAILABLE:
             return None
         try:
-            with Image.open(resolve_path(path, self.fha_config, self.archive_root)) as im:
+            # A scan over Pillow's limit has an upright web copy too
+            # (`_picture_bytes`), so its turn is read the same way.
+            with _header_limit_lifted(), \
+                    Image.open(resolve_path(path, self.fha_config, self.archive_root)) as im:
+                if im.size[0] * im.size[1] > _PICTURE_PIXEL_CAP:
+                    return None   # no web copy is made of it
                 return im.getexif().get(0x0112)
         except Exception:  # noqa: BLE001 - an unreadable picture draws its boxes as stored
             return None
@@ -32541,10 +32579,6 @@ class _SiteBuilder:
             # read back and a page rebuilt may both carry it.
             said: set[str] = set()
             self.messages = [m for m in self.messages if not (m in said or said.add(m))]
-        # Each picture file that could not be made, named once, in a steady
-        # order whether the Pictures step or a page found it.
-        self.messages += [m for _, m in sorted(self._failed_picture_names.items())
-                          if m not in self.messages]
         self._write_marker()
         timings.end()
         return self._page_count()
@@ -34672,8 +34706,8 @@ def run_pictures(archive_root: Path, *, progress=None) -> dict:
             pool=_PicturePool(workers) if workers > 1 else None,
             made_here_first=_PICTURES_BEFORE_POOL, warn=_warn_as_raised_at,
             helper_can_open=_helpers_can_open, tick=progress)
-        messages += [_failed_picture_warning(Path(src), archive_root, reason)
-                     for src, reason in failed.items()]
+        messages += [_failed_picture_warning(cache.shown_name(Path(src)), trouble)
+                     for src, trouble in failed.items()]
         if cache.write_error is not None:
             # The cache's own note is worded for a site build ("The site is
             # complete"); the command says it in its own words instead.
