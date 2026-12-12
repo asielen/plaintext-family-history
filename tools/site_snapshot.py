@@ -302,7 +302,7 @@ def snapshot(root: Path, page: str, *, widths: list[int], dark: bool = False,
     folder = Path(out) if out else root.joinpath(*SCREEN_FOLDER)
     if not folder.is_absolute():
         folder = root / folder           # relative to the archive, as the docs say
-    for built in (root / 'generated' / 'site', root / 'generated' / 'site-linked'):
+    for built in (site_dir, root / 'generated' / 'site', root / 'generated' / 'site-linked'):
         try:
             folder.resolve().relative_to(built.resolve())
         except ValueError:

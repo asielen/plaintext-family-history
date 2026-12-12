@@ -31,6 +31,7 @@ A name found nowhere is only reported, never changed.
 from __future__ import annotations
 
 import difflib
+import functools
 import re
 import sys
 from dataclasses import dataclass
@@ -162,12 +163,33 @@ class Published:
                 self.sections.setdefault(name, set()).add(page)
         self.pages = {f'page-{p}' for p in site_sections.SECTIONS}
         self.pages |= {'page', 'page-not-found', 'page-gallery', 'page-surname-moved'}
-        self.legacy = _legacy_map(self.tools)
-        # Every word the tools write except as a section's old class: such a class is
-        # going only when nothing else uses it (`.prose` is also a class of its own).
-        self.words, self.prefixes = published_words(self.tools, self.design)
-        self.words_elsewhere = published_words(self.tools, self.design, markup_only=True)[0]
-        self.words = self.words | set(self.legacy)
+
+    # The word lists are read from every template and build module, which takes
+    # seconds, so they are worked out only when a rule's name needs checking (an
+    # archive whose style files hold no class or id never pays for them).
+
+    @functools.cached_property
+    def legacy(self) -> dict[str, list[str]]:
+        return _legacy_map(self.tools)
+
+    @functools.cached_property
+    def _all_words(self) -> tuple[set[str], tuple[str, ...]]:
+        return published_words(self.tools, self.design)
+
+    @property
+    def words(self) -> set[str]:
+        return self._all_words[0] | set(self.legacy)
+
+    @property
+    def prefixes(self) -> tuple[str, ...]:
+        return self._all_words[1]
+
+    @functools.cached_property
+    def words_elsewhere(self) -> set[str]:
+        """Every word the tools write into a page except as a section's old class: such
+        a class is going only when nothing else uses it (`.prose` is also a class of
+        its own). Worked out the first time an old class is met."""
+        return published_words(self.tools, self.design, markup_only=True)[0]
 
     def known_class(self, cls: str) -> bool:
         if cls in self.words or cls in self.pages:
@@ -217,7 +239,7 @@ class Published:
         what = 'section is now called' if name.startswith('section-') else 'page class is'
         if renamed:
             return f' any more. The {what} `{name}`.'
-        return f'. Did you mean `{name}`?'
+        return f'. Did you mean `.{name}`?'
 
     def message_for_id(self, ident: str) -> str | None:
         if self.known_id(ident):
@@ -366,10 +388,13 @@ def check_design(design: Path, tools: Path | None = None) -> list[Finding]:
     files = own_style_files(design)
     if not files:
         return []
+    texts = [(path, _read(path)) for path in files]
+    if not any(names_in(prelude) for _p, text in texts for _l, prelude in selector_preludes(text)):
+        return []                  # nothing to check: the stock file is only a comment
     published = Published(tools, design)
     out: list[Finding] = []
-    for path in files:
-        out += check_text(_read(path), published, path)
+    for path, text in texts:
+        out += check_text(text, published, path)
     return out
 
 

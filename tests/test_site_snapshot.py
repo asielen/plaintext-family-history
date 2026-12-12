@@ -129,6 +129,17 @@ class CommandTests(_Site):
         self.assertIn('inside a built site', err)
         self.assertEqual(self.shots, [])
 
+    def test_out_inside_the_pages_own_site_folder_is_refused(self) -> None:
+        elsewhere = self.root / 'web'          # a site built with `fha site --out web`
+        (elsewhere / 'persons').mkdir(parents=True)
+        (elsewhere / '.fha-site').write_text('x', encoding='utf-8')
+        page = elsewhere / 'persons' / 'p-aaaaaaaaaa.html'
+        page.write_text('<html></html>', encoding='utf-8')
+        code, _out, err = _run(self.root, str(page), '--out', str(elsewhere / 'shots'))
+        self.assertEqual(code, EXIT_FAILURE)
+        self.assertIn('inside a built site', err)
+        self.assertEqual(self.shots, [])
+
     def test_a_bad_width_is_explained(self) -> None:
         code, _out, err = _run(self.root, 'p-aaaaaaaaaa', '--widths', '12,abc')
         self.assertEqual(code, EXIT_FAILURE)

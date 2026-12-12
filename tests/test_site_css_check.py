@@ -46,7 +46,7 @@ class SelectorTests(unittest.TestCase):
         got = found('#lifemap, .page-persons h2 { a: b }')
         self.assertEqual(len(got), 2, got)
         self.assertIn('`#life-map`', got[0][1] + got[1][1])
-        self.assertIn('`page-person`', got[0][1] + got[1][1])
+        self.assertIn('`.page-person`', got[0][1] + got[1][1])
 
     def test_names_the_site_writes_are_quiet(self) -> None:
         css = ('.page-person .section-life-map { display: none }\n'
@@ -116,7 +116,7 @@ class SelectorTests(unittest.TestCase):
     def test_a_typo_does_not_say_it_stopped_matching(self) -> None:
         got = found('.section-life-mapp { x: y }')[0][1]
         self.assertNotIn('any more', got)
-        self.assertIn('Did you mean `section-life-map`?', got)
+        self.assertIn('Did you mean `.section-life-map`?', got)
         self.assertIn('any more', found('.section-lifemap { x: y }')[0][1])
 
     def test_a_name_found_nowhere_gets_a_plain_pointer_to_the_list(self) -> None:
@@ -145,6 +145,33 @@ class FilesTests(unittest.TestCase):
         got = chk.check_archive(self.root)
         self.assertEqual([f.path.name for f in got], ['custom.css', '1-colours.css', '2-print.css'])
         self.assertTrue(got[0].plain().startswith('custom.css line 1: `.zzzone` matches nothing'))
+
+    def test_the_stock_custom_css_never_builds_the_word_sets(self) -> None:
+        from unittest import mock
+        d = self.root / '.fha' / 'design'
+        shutil.copy(ROOT / 'design' / 'custom.css', d / 'custom.css')
+        (d / 'custom.css').write_text(
+            (d / 'custom.css').read_text(encoding='utf-8')
+            + '\n/* fha:look - written by fha site look; edit the rest of this file freely */\n'
+              ':root { --text-scale: 1.1; }\n.in-the-dials {}\n/* /fha:look */\n', encoding='utf-8')
+        with mock.patch.object(chk, 'published_words', side_effect=AssertionError('read the tools')), \
+                mock.patch.object(chk, '_legacy_map', side_effect=AssertionError('read the tools')):
+            self.assertEqual(chk.check_archive(self.root), [])
+
+    def test_the_markup_words_are_read_only_when_an_old_class_turns_up(self) -> None:
+        from unittest import mock
+        real = chk.published_words
+        calls: list[bool] = []
+
+        def counting(tools, design, markup_only=False):
+            calls.append(markup_only)
+            return real(tools, design, markup_only)
+        with mock.patch.object(chk, 'published_words', counting):
+            pub = chk.Published(ROOT / 'tools', ROOT / 'design')
+            pub.message_for_class('zzzqqq')
+            self.assertEqual(calls, [False])
+            pub.message_for_class('person-facts-main')
+            self.assertEqual(calls, [False, True])
 
     def test_no_style_files_is_quiet(self) -> None:
         self.assertEqual(chk.check_archive(self.root), [])
