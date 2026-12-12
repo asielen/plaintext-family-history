@@ -40,6 +40,7 @@ import lint  # noqa: E402
 import site_hide  # noqa: E402
 from _lib import load_fha_yaml, parse_frontmatter_strict  # noqa: E402
 from test_site_both import _BothCase, _quiet, site  # noqa: E402
+from test_site_changed import write_photo_catalog  # noqa: E402
 
 THOMAS = 'p-de957bcda1'
 THOMAS_FILE = ('people/040 Thomas Edward Hartley [Calvin + Ethel + Frances]/'
@@ -254,6 +255,37 @@ class SiteTests(_Edited):
         self.assertEqual(builder._hidden_sections('person.html', Path(f'{THOMAS}.html')), frozenset())
 
 
+class PhotoLinkTests(_BothCase):
+    """A photo page says where the photo appears; it must not point into a life
+    story the owner left off the person's page."""
+    photos = True
+
+    def story_links(self) -> list[str]:
+        out = []
+        for folder in (self.shared_out, self.linked_out):
+            for page in sorted((folder / 'photos').glob('*.html')):
+                if f'persons/{THOMAS}.html#life-story' in page.read_text(encoding='utf-8'):
+                    out.append(f'{folder.name}/{page.name}')
+        return out
+
+    def test_no_photo_page_links_into_a_hidden_life_story(self) -> None:
+        self.both()
+        self.assertTrue(self.story_links(), 'the example has no photo in the life story')
+        self.set_field(THOMAS_FILE, HIDE_TWO, HIDE_TWO + 'site:\n  hide: [life-story]\n')
+        _quiet(index_mod.build_index, self.root, {})
+        write_photo_catalog(self.root)
+        self.both(fresh=True)
+        self.assertTrue(list((self.shared_out / 'photos').glob('*.html')))
+        self.assertEqual(self.story_links(), [])
+        for folder in (self.shared_out, self.linked_out):
+            for page in (folder / 'photos').glob('*.html'):
+                text = page.read_text(encoding='utf-8')
+                if f'persons/{THOMAS}.html' not in text:
+                    continue
+                self.assertNotIn('In the life story', text, page.name)
+        self.assert_each_site_as_alone()
+
+
 class _Copy(unittest.TestCase):
     """A scratch copy of the example archive, to write to."""
 
@@ -353,6 +385,21 @@ class VerbTests(_Copy):
         self.assertEqual(code, 0, out)
         self.assertEqual(parse_frontmatter_strict(self.text(THOMAS_FILE))['site'],
                          {'hide': ['life-map', 'stories']})
+
+    def test_unhiding_a_typed_workbench_name_prints_the_undo_for_its_twin(self) -> None:
+        self.put(THOMAS_FILE, HIDE_TWO, HIDE_TWO + 'site:\n  hide: [research-notes]\n')
+        code, out = _run(self.root, 'unhide', THOMAS, 'research-notes')
+        self.assertEqual(code, 0, out)
+        self.assertIn(' site hide p-de957bcda1 notes-research', out)
+        self.assertNotIn('Taken out', out)
+
+    def test_hiding_the_twin_of_a_name_already_there_changes_nothing(self) -> None:
+        self.put(THOMAS_FILE, HIDE_TWO, HIDE_TWO + 'site:\n  hide: [research-notes]\n')
+        before = self.text(THOMAS_FILE)
+        code, out = _run(self.root, 'hide', THOMAS, 'notes-research')
+        self.assertEqual(code, 0, out)
+        self.assertIn('nothing to change', out)
+        self.assertEqual(self.text(THOMAS_FILE), before)
 
     def test_a_place_is_called_by_its_name(self) -> None:
         code, out = _run(self.root, 'hide', FAIRVIEW, 'elsewhere')

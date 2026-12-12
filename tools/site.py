@@ -24168,6 +24168,8 @@ class _SiteBuilder:
             return
         label = self._page_label or ''
         if label.startswith('persons/'):
+            if 'life-story' in self._hidden_sections('person.html', Path(label)):
+                return              # the owner left the life story off that page (`site: hide:`)
             label += '#life-story'
         elif not label.startswith('stories/'):
             return

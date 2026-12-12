@@ -419,7 +419,8 @@ def run_hide(archive_root: Path, record_id: str, names: list[str], *,
             return result_fail(result, 'refused',
                                f'{", ".join(bad)} is not a part of a {_NOUN[page]} page.{hints} '
                                f'The parts are: {valid_words(page)}. Nothing was changed.')
-        final = current + [n for n in wanted if n not in current]
+        have = {site_part(page, n) for n in current}
+        final = current + [n for n in wanted if n not in have]
     else:
         gone = {site_part(page, n) for n in wanted}
         final = [n for n in current if n not in wanted and site_part(page, n) not in gone]
@@ -436,14 +437,23 @@ def run_hide(archive_root: Path, record_id: str, names: list[str], *,
         return result_fail(result, 'refused',
                            f'{label}: {bad}, so this command will not rewrite it. Open {path}, '
                            'change it by hand, then try again. Nothing was written.')
-    # The command that puts it back, only for names `hide` would take again.
-    redo = [n for n in changed if n in site_sections.SECTIONS[page] and n not in workbench_only(page)]
+    # The command that puts it back, only for names `hide` takes (a workbench
+    # name with a twin on the site is put back as the twin).
+    redo: list[str] = []
+    lost: list[str] = []
+    for n in changed:
+        twin = site_part(page, n)
+        if twin in site_sections.SECTIONS[page] and twin not in workbench_only(page):
+            if twin not in redo:
+                redo.append(twin)
+        else:
+            lost.append(n)
     undo = None
-    if redo and len(redo) == len(changed):
+    if redo:
         undo = ' '.join([fha_launcher(), 'site', 'hide' if show else 'unhide',
-                         shell_quote(shown), *(shell_quote(n) for n in changed)])
-    elif show:
-        result.add('info', f'Taken out: {_words(changed)}. (Not a name `fha site hide` takes, so '
+                         shell_quote(shown), *(shell_quote(n) for n in redo)])
+    if show and lost:
+        result.add('info', f'Taken out: {_words(lost)}. (Not a name `fha site hide` takes, so '
                    'there is no command to put it back.)')
     edit = FieldEdit(lines, _words(current), _words(final), undo, expected=expected)
     edit_frontmatter_field(path, text, before_meta, 'site', edit, order=_ORDER[page],
