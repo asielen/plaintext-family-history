@@ -259,6 +259,129 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(snapshot(), before)
 
 
+class TraceAuditTests(unittest.TestCase):
+    """The first audit's findings, each held by a test."""
+
+    ETHEL = 'p-c4b26bb4bc'
+
+    @classmethod
+    def setUpClass(cls):
+        import site_trace
+        cls.st = site_trace
+        cls.root, cls.out = _built()
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+
+    def _trace(self, page, element=None, **kw):
+        kw.setdefault('out_dir', self.out)
+        return self.st.trace(self.root, page, element, **kw)
+
+    def test_a_relatives_birth_is_not_behind_the_row(self):
+        # A birth record of his daughter names him as her father: it is not
+        # the record of his own birth, and the row never shows it.
+        root = Path(self.tmp.name) / 'relative'
+        (root / '.cache').mkdir(parents=True)
+        shutil.copy(self.root / '.cache' / 'index.sqlite', root / '.cache' / 'index.sqlite')
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        conn.execute("INSERT INTO claims (id, source_id, type, value, status) VALUES "
+                     "('c-ethelbirth', 's-4f5f215e60', 'birth', 'Ethel born', 'accepted')")
+        conn.executemany('INSERT INTO claim_persons (claim_id, person_id, position, role) '
+                         'VALUES (?, ?, ?, ?)', [('c-ethelbirth', self.ETHEL, 0, 'child'),
+                                                 ('c-ethelbirth', THOMAS, 1, 'father')])
+        conn.commit()
+        conn.close()
+        got = self.st.trace(root, f'persons/{THOMAS}.html', '#fact-birth', out_dir=self.out)
+        claims = {c['id'] for f in got['answer']['feeds'] for c in f.get('claims') or []}
+        self.assertNotIn('c-ethelbirth', claims)
+        self.assertTrue(claims)
+        listing = self.st.trace(root, f'persons/{THOMAS}.html', 'key-facts', out_dir=self.out)
+        claims = {c['id'] for f in listing['answer']['feeds'] for c in f.get('claims') or []}
+        self.assertNotIn('c-ethelbirth', claims)
+
+    def test_an_archive_in_a_folder_with_a_hash_in_its_name(self):
+        root = Path(self.tmp.name) / 'Family #2'
+        (root / '.cache').mkdir(parents=True)
+        shutil.copy(self.root / '.cache' / 'index.sqlite', root / '.cache' / 'index.sqlite')
+        before = sorted(p.name for p in Path(self.tmp.name).iterdir())
+        conn = self.st._open_index(root)
+        self.assertIsNotNone(conn)
+        conn.close()
+        self.assertEqual(sorted(p.name for p in Path(self.tmp.name).iterdir()), before)
+
+    def test_the_name_traces_to_the_name_line(self):
+        got = self._trace(f'persons/{THOMAS}.html', 'Thomas Edward Hartley')
+        answer = got['answer']
+        self.assertEqual(answer['part'], 'h1')
+        self.assertEqual(answer['feeds'][0].get('field'), 'name')
+        self.assertIn(f'fha person rename {THOMAS}', answer['edit'])
+
+    def test_registry_words_trace_to_the_places_own_entry(self):
+        got = self._trace(f'places/{FAIRVIEW}.html', 'Breton County, Kansas, USA')
+        feed = got['answer']['feeds'][0]
+        self.assertEqual(feed['file'], 'places/places.yaml')
+        lines = (self.root / 'places' / 'places.yaml').read_text(encoding='utf-8').splitlines()
+        self.assertFalse(lines[feed['line'] - 1].lstrip().startswith('#'), lines[feed['line'] - 1])
+        self.assertIn('hierarchy', feed['field'])
+        self.assertNotIn('()', self.st.words(got))
+
+    def test_words_of_a_claim_name_the_claim(self):
+        got = self._trace('sources/s-4f5f215e60.html', 'bookkeeper, Plains Junction Railroad')
+        answer = got['answer']
+        self.assertEqual(answer['how'], 'exact')
+        self.assertIn('c-d22ce0ac77', json.dumps(answer['feeds']))
+        self.assertIn('review-claims', answer['edit'])
+
+    def test_hidden_words_are_named_before_a_whole_section_edit(self):
+        got = self._trace(f'persons/{THOMAS}.html', 'notes-research')
+        self.assertIn('private', got['answer']['edit'])
+        self.assertIn('line 96', got['answer']['edit'])
+        home = self._trace('index.html', 'A record of the Hartley family and the lines')
+        self.assertIn('picture', home['answer']['edit'])
+        self.assertIn('line 1', home['answer']['edit'])
+
+    def test_recordings_name_the_recordings_source(self):
+        site_dir = Path(self.tmp.name) / 'rec-site'
+        (site_dir / 'persons').mkdir(parents=True)
+        (site_dir / '.fha-site').write_text('', encoding='utf-8')
+        (site_dir / 'persons' / f'{THOMAS}.html').write_text(
+            f'<html><body id="{THOMAS}" class="page page-person"><main>'
+            '<section id="recordings" class="section section-recordings">'
+            '<h2 class="section-heading">Recordings</h2>'
+            '<p><a href="../sources/s-4f5f215e60.html">An interview</a></p></section>'
+            '</main></body></html>', encoding='utf-8')
+        got = self._trace(f'persons/{THOMAS}.html', 'recordings', out_dir=site_dir)
+        files = _feed_files(got['answer'])
+        self.assertIn('sources/census/1880-census-fairview-hartley-household_s-4f5f215e60.md', files)
+        self.assertIn('s-4f5f215e60', got['answer']['edit'])
+
+    def test_friends_reads_the_friends_section_and_only_the_social_ties(self):
+        got = self._trace(f'persons/{THOMAS}.html', 'friends')
+        feeds = got['answer']['feeds']
+        self.assertIn('Friends & Family', [f.get('heading') for f in feeds])
+        claims = [c for f in feeds for c in f.get('claims') or []]
+        self.assertTrue(claims)
+        self.assertNotIn('birth', {c['type'] for c in claims})
+
+    def test_archive_relative_paths_and_words_across_elements(self):
+        site_dir = Path(self.tmp.name) / 'arch'
+        shutil.copytree(self.out, site_dir / 'generated' / 'site')
+        shutil.copytree(self.root / '.cache', site_dir / '.cache')
+        for page in (f'generated/site/persons/{THOMAS}.html',
+                     f'generated\\site\\persons\\{THOMAS}.html'):
+            with self.subTest(page=page):
+                got = self.st.trace(site_dir, page, 'life-story')
+                self.assertTrue(got['ok'], got)
+        page = self.st.read_page(self.out / 'persons' / f'{THOMAS}.html')
+        self.assertTrue(self.st.find_words(page, 'June 1880 age about 39'))
+        self.assertFalse(self.st.find_words(page, 'words nobody wrote'))
+
+    def test_options_between_the_page_and_the_words(self):
+        code, out, err = _run('trace', f'persons/{THOMAS}.html', '--json', 'life-story',
+                              '--root', str(self.root), '--out', str(self.out))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)['answer']['section'], 'life-story')
+
+
 class TraceMapTests(unittest.TestCase):
 
     def test_every_registered_section_has_a_trace_entry(self):

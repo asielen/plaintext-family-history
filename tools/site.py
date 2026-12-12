@@ -34868,6 +34868,21 @@ The site opens from a plain file with no server: build it, then open it.
 Living people and restricted material are redacted by default."""
 
 
+class _SiteParser(argparse.ArgumentParser):
+    """`fha site`'s parser. With `trace`, words after an option still
+    belong to the trace (`fha site trace PAGE --json "words"`): argparse
+    takes the positional words only once, so the ones after an option come
+    back as left over and are put with the rest here."""
+
+    def parse_known_args(self, args=None, namespace=None):
+        ns, extras = super().parse_known_args(args, namespace)
+        if (getattr(ns, 'step', None) == 'trace' and extras
+                and not any(str(e).startswith('-') for e in extras)):
+            ns.words = list(getattr(ns, 'words', None) or []) + list(extras)
+            extras = []
+        return ns, extras
+
+
 def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     p = subs.add_parser(
         'site',
@@ -34875,6 +34890,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    p.__class__ = _SiteParser
     _add_site_args(p)
     add_no_wait_argument(p)
     p.set_defaults(func=_cmd_site)
@@ -34882,7 +34898,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
 
 
 def _standalone_main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = _SiteParser(
         prog='fha site', description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
