@@ -43,7 +43,9 @@ from site_equivalence import site_differences, site_files, full_build_files  # n
 from fha import _load_site_module  # noqa: E402
 import _lib  # noqa: E402
 import site_changes  # noqa: E402
+import site_journal  # noqa: E402
 import site_menu  # noqa: E402
+import site_noop  # noqa: E402
 import site_shared  # noqa: E402
 
 site = _load_site_module()
@@ -231,7 +233,23 @@ class _ArchiveCase(unittest.TestCase):
             text = text.replace(json.dumps(form(built_root), ensure_ascii=False)[1:-1],
                                 json.dumps(form(self.root), ensure_ascii=False)[1:-1])
         record.unlink()
-        site_changes.manifest_path(self.root, self.out).write_text(text, encoding='utf-8')
+        journal = site_changes.manifest_path(self.root, self.out)
+        journal.write_text(text, encoding='utf-8')
+        # The key that lets a quick build with nothing to do stop at once
+        # (`site_noop`) moves with it, naming this copy's folder and journal.
+        key = self.root / site_changes.MANIFEST_DIR / site_journal.key_path(
+            self.root, built_out).name
+        if key.is_file():
+            text = key.read_text(encoding='utf-8')
+            for form in (str, Path.as_posix):
+                text = text.replace(json.dumps(form(built_root), ensure_ascii=False)[1:-1],
+                                    json.dumps(form(self.root), ensure_ascii=False)[1:-1])
+            data = json.loads(text)
+            data['out'] = site_noop._out_key(self.out)
+            data['journal'] = site_journal.file_sig(journal)
+            key.unlink()
+            site_journal.key_path(self.root, self.out).write_text(json.dumps(data),
+                                                                  encoding='utf-8')
 
     def prepare_archive(self) -> None:
         """Changes to the archive before its first index and build."""
@@ -697,7 +715,9 @@ class TestChangedBuildBattery(_ArchiveCase):
         site._SiteBuilder.build_index_page = boom
         try:
             with self.assertRaises(KeyboardInterrupt):
-                _quiet(site.run_site, self.root, self.out, changed=True)
+                # A build that runs: nothing changed, so a plain quick build
+                # would stop before any page (`site_noop`).
+                _quiet(site.run_site, self.root, self.out, changed=True, early_exit=False)
         finally:
             site._SiteBuilder.build_index_page = original
         self.assertIsNone(site_changes.load_manifest(self.root, self.out))
@@ -1532,9 +1552,16 @@ class TestChangedBuildPhotoPages(_ArchiveCase):
             when = time.time() + 20_000
             os.utime(path, (when, when))
             return found
+        # A quick build that runs (nothing changed, so it would otherwise stop
+        # at once, `site_noop`, and never plan); the next one checks itself.
+        _quiet(index_mod.update_index, self.root, {}, changed=True)
+        write_photo_catalog(self.root)
         with unittest.mock.patch.object(site_changes, 'plan_changed_build', plan_then_rescan):
-            self.changed_build()
+            result = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True,
+                            early_exit=False)
+        self.assertEqual(result['status'], 'ok', result['messages'])
         result = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
+        self.assertFalse(result.get('up_to_date'), 'the catalog changed while the last build ran')
         self.assertEqual(result['status'], 'ok', result['messages'])
         shown = any(b'Frances in the deep snow' in data
                     for rel, data in site_files(self.out).items() if rel.startswith('photos/'))

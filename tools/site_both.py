@@ -1067,7 +1067,9 @@ class Donations:
         """The preview's build began from `started`: unless it is what the
         family site's build began from, nothing is handed over."""
         if self.started is None or self.started != started:
-            self.refused = 'the records changed between the two builds'
+            # An earlier reason (the family site was up to date, so it
+            # handed nothing over) is the one to say.
+            self.refused = self.refused or 'the records changed between the two builds'
             self.pages.clear()
 
 

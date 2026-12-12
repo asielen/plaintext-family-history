@@ -630,6 +630,7 @@ import site_home  # noqa: E402 - `fha site home`
 import site_slots  # noqa: E402 - one page render, filled in for either site
 import site_both  # noqa: E402 - `fha site --both`: both sites in one run
 import site_shared  # noqa: E402 - shared pages written only when they change
+import site_noop  # noqa: E402 - the quick build that stops when nothing changed
 
 configure_utf8_stdout()
 
@@ -9882,6 +9883,12 @@ class _SiteBuilder:
         # Pages that failed this build: {'key' or 'page', 'name', 'reason'}.
         self.skipped: list[dict] = []
         self._page_failures: list[tuple[Path, str]] = []
+        # Files this build could not copy or write into the site and only
+        # warned about (a style sheet held open, the tree library, a
+        # recording's copy): while any is listed, the build keeps no key
+        # (`site_noop`), so the next `fha site` tries them again rather than
+        # saying the site is up to date.
+        self.copy_failures: list[str] = []
 
         self.person_meta: dict[str, sqlite3.Row] = {}
         self.source_meta: dict[str, sqlite3.Row] = {}
@@ -11183,6 +11190,7 @@ class _SiteBuilder:
             self.messages.append(
                 f'WARNING: could not make a shareable copy of the recording {f["path"]} '
                 '(ffmpeg could not read it); the site lists it as kept in the archive.')
+            self.copy_failures.append(str(f['path']))
             entry['note'] = _with_role_note('recording kept in the archive', role_note)
             return entry
         entry.update(audio_href=_rel_href(dest, page_dir), audio_type=_AUDIO_TYPES[suffix],
@@ -22881,6 +22889,7 @@ class _SiteBuilder:
                 self.messages.append(
                     f'WARNING: could not copy the picture {src.name} for {what} ({e}). Run '
                     '`fha update-tools` to restore the tools\' pictures.')
+                self.copy_failures.append(src.name)
                 return None
             self._note_output(dest)
             return dest
@@ -27557,6 +27566,7 @@ class _SiteBuilder:
                                                    indent=2, ensure_ascii=False))
         except OSError as e:
             self.messages.append(f'WARNING: could not write tree data for {fmt_id_display(seed)} ({e}).')
+            self.copy_failures.append(f'tree data {seed}')
         return {'data_json': self._site_json(tree, _json_for_script), 'caption': caption,
                 'initial_depth': initial_depth,
                 'has_weak': any(n.get('line_confidence') == 'low' for n in tree['nodes']),
@@ -27576,6 +27586,7 @@ class _SiteBuilder:
             shutil.copytree(src, self.vendor_dir, dirs_exist_ok=True)
         except OSError as e:
             self.messages.append(f'WARNING: could not copy the tree library into the site ({e}).')
+            self.copy_failures.append('vendor')
 
     def _copy_assets(self) -> None:
         """Copy the design system - stylesheet, user override, self-hosted fonts -
@@ -27620,6 +27631,7 @@ class _SiteBuilder:
                         shutil.copy2(f, self.assets_dir / name)
         except OSError as e:
             self.messages.append(f'WARNING: could not copy the design assets into the site ({e}).')
+            self.copy_failures.append('assets')
 
     def _copy_css(self) -> None:
         """Copy `custom.css` and the extra style sheets of `design/css/` into
@@ -27630,11 +27642,13 @@ class _SiteBuilder:
             site_css.copy_css(self.assets_dir)
         except site_css.CssFolderError as e:
             self.messages.append(f'WARNING: {e.plain()} The site keeps its old style sheets.')
+            self.copy_failures.append('css')
         except OSError as e:
             named = f' {Path(e.filename).name}' if getattr(e, 'filename', None) else 's'
             self.messages.append(f'WARNING: could not copy the style sheet{named} into the site '
                                  f'({e.strerror or e}). The site shows its old styles until '
                                  'you run `fha site` again.')
+            self.copy_failures.append('css')
 
     # - home pedigree (#115) -
 
@@ -29819,6 +29833,7 @@ class _SiteBuilder:
             self.messages.append(
                 f'WARNING: could not write {path.name} ({e}), so {lost}. '
                 'Close any program using that file and run `fha site` again.')
+            self.copy_failures.append(path.name)
 
     def _attach_row_faces(self, entries: dict) -> dict:
         """Give each person in the search file the small round face a list
@@ -31264,6 +31279,7 @@ class _SiteBuilder:
                     f'WARNING: could not copy the drawing {src.name} into the site ({e}); '
                     'the pages that use it show without it. Run `fha update-tools` to '
                     'restore the tools\' drawings.')
+                self.copy_failures.append(src.name)
                 return None
             self._note_output(dest)
             return dest
@@ -32887,6 +32903,7 @@ class _SiteBuilder:
                 f'WARNING: could not write the {_SITE_MARKER_NAME} marker file ({e}); '
                 'the next rebuild may ask you to point --out at a new or empty folder.'
             )
+            self.copy_failures.append(_SITE_MARKER_NAME)
 
     def _reset_output(self) -> None:
         """Clear only the subtrees this tool owns, so a rebuild drops pages for
@@ -32925,6 +32942,7 @@ def _site_payload(
     swap: bool = False,
     announce=None,
     both: 'site_both.BothRun | None' = None,
+    early_exit: bool = True,
 ) -> dict:
     """Build the site and return a result dict.
 
@@ -32951,6 +32969,12 @@ def _site_payload(
     be done safely (`site_changes`); otherwise build everything and say why.
     The folder ends up the same either way. A quick build writes in place.
     Library callers (serve, tests) get a full build unless they ask.
+
+    A quick build with nothing to do stops at once (`site_noop`): when
+    nothing has changed since the last finished build of `out_dir`, it
+    writes nothing and returns 'ok' with `up_to_date`, the plain line to
+    print, and `rebuilt` empty. `early_exit=False` (a background build)
+    always builds.
 
     Returns {'status', 'messages', 'out_dir', 'pages'} where status is one of:
       'no-jinja'    - Jinja2 not installed (CLI prints an install hint)
@@ -33040,6 +33064,26 @@ def _site_payload(
         else:
             both.donations.check(began)
     index_stale = (changed or unfinished) and linked and site_changes.index_is_stale(archive_root)
+
+    # A quick build with nothing to do stops here (`site_noop`): the folder
+    # is already what a build would make of it. Anything changed, missing or
+    # unreadable, and the quick build carries on below.
+    start = None
+    if not dry_run:
+        if changed and early_exit and not workbench and not fresh and not unfinished:
+            key, start = site_noop.unchanged(
+                archive_root, out_dir, mode=mode, today=_today(), inputs=inputs,
+                index_stale=index_stale,
+                photo_walk=lambda ref: _SiteBuilder._photo_name_walk(
+                    types.SimpleNamespace(fha_config=fha_config, archive_root=archive_root), ref))
+            if key is not None:
+                return _up_to_date_payload(archive_root, out_dir, key, mode=mode, both=both)
+        elif not workbench:
+            start = site_noop.start_state(archive_root, out_dir, mode=mode, today=_today(),
+                                          inputs=inputs)
+        # A build of this folder starts: until it finishes, nothing vouches
+        # for it.
+        site_noop.forget(archive_root, out_dir)
 
     # Standalone builds refuse a stale index to avoid publishing redacted persons whose
     # living flag was changed since the last `fha index` run.  Linked (dev preview)
@@ -33340,7 +33384,9 @@ def _site_payload(
                     waiting_notes = site_changes.finish_build(archive_root, out_dir, mode=mode,
                                                               deferred=None)
                     waiting_notes += _leftover_notes(out_dir, archive_root)
-                    writer.write({'t': 'end', 'outputs': site_changes.scan_outputs(out_dir)})
+                    outputs = site_changes.scan_outputs(out_dir)
+                    writer.write({'t': 'end', 'outputs': outputs})
+                    _keep_key(archive_root, out_dir, start, builder, writer, outputs, pages)
         else:
             # The list of what a quick build left for the next full one, and
             # the shared folder's "not ready to share" file, before the
@@ -33354,7 +33400,9 @@ def _site_payload(
                 deferred = list(deferred or []) + site_changes.skipped_entries(builder.skipped)
             waiting_notes = site_changes.finish_build(
                 archive_root, out_dir, mode=mode, deferred=deferred)
-            writer.write({'t': 'end', 'outputs': site_changes.scan_outputs(out_dir)})
+            outputs = site_changes.scan_outputs(out_dir)
+            writer.write({'t': 'end', 'outputs': outputs})
+            _keep_key(archive_root, out_dir, start, builder, writer, outputs, pages)
         if plan is not None and not resume:
             records = sum(1 for key in builder.unit_log if key[:2] in ('s:', 'p:', 'l:', 'e:'))
             photos = len(builder.unit_log) - records
@@ -33381,7 +33429,7 @@ def _site_payload(
 
 
 def run_both(archive_root: Path, shared_out: Path, linked_out: Path, *, changed: bool = False,
-             fresh: bool = False, status=None, announce=None) -> dict:
+             fresh: bool = False, status=None, announce=None, early_exit: bool = True) -> dict:
     """`fha site --both`: build the family site, then the private preview,
     in one run (#746, 4c). Each site keeps its own journal and staging
     folder, and each is built exactly as it would be alone (`changed` and
@@ -33410,8 +33458,10 @@ def run_both(archive_root: Path, shared_out: Path, linked_out: Path, *, changed:
         # from where its folder sits: two folders apart could differ.
         donations.refused = 'the two folders are not side by side'
         gives = False
+    # A quick build of each site checks on its own whether anything changed
+    # since its last build (`site_noop`).
     shared = _site_payload(archive_root, shared_out, changed=changed, status=status,
-                           fresh=fresh, announce=announce,
+                           fresh=fresh, announce=announce, early_exit=early_exit,
                            both=site_both.BothRun(True, donations, linked_out) if gives else None)
     out = {'status': shared['status'], 'shared': shared, 'linked': None,
            'both': donations.counts()}
@@ -33420,7 +33470,7 @@ def run_both(archive_root: Path, shared_out: Path, linked_out: Path, *, changed:
     if status is not None and hasattr(status, 'next_site'):
         status.next_site('linked', linked_out)
     linked = _site_payload(archive_root, linked_out, linked=True, changed=changed, status=status,
-                           fresh=fresh, announce=announce,
+                           fresh=fresh, announce=announce, early_exit=early_exit,
                            both=site_both.BothRun(False, donations, shared_out) if gives else None)
     out.update(status=linked['status'], linked=linked, both=donations.counts())
     return out
@@ -33449,6 +33499,67 @@ def _unit_keys(builder: _SiteBuilder) -> set[str]:
     """The record pages this build writes, as journal keys."""
     return ({f's:{s}' for s in builder.source_pages} | {f'p:{p}' for p in builder.person_pages}
             | {f'l:{p}' for p in builder.place_pages} | {f'e:{e}' for e in builder.event_views})
+
+
+def _keep_key(archive_root: Path, out_dir: Path, start: dict | None, builder: _SiteBuilder,
+              writer, outputs: dict, pages: int) -> None:
+    """A build finished in place: keep its key (`site_noop`) so the next
+    quick build can stop at once if nothing changes. Not for a build with a
+    page it could not build, a file it could not copy or write, or whose
+    journal could not be written. Nor
+    for a build made without an up-to-date photo catalog: its photo section
+    is left out until `fha photoindex`, which is never "up to date". The
+    build's warnings are kept with the key, so a build that stops at once
+    says them again, word for word."""
+    if start is None or builder.skipped or writer.broken:
+        return
+    # A file the build could not copy or write (a style sheet held open), a
+    # page it could not make, or a picture that failed: the folder is not
+    # what the archive asks for, so the next build must try again.
+    if (builder.copy_failures or builder._page_failures
+            or getattr(builder, '_failed_pictures', None)):
+        return
+    roots = builder.fha_config.get('roots')
+    has_photos = isinstance(roots, dict) and bool(roots.get('photos'))
+    if not (builder.photos_status == 'fresh'
+            or (builder.photos_status == 'absent' and not has_photos)):
+        return
+    writer.close()      # the journal as the next build will find it
+    site_noop.write_key(
+        archive_root, out_dir, start, today=_today(),
+        photos_digest=(builder.photos_digest
+                       if list(builder.photos_sig or []) == list(start.get('photos') or [])
+                       else None),
+        external=builder.external_reads, photo_names=builder.photo_name_walks,
+        outputs=outputs, pages=pages,
+        warnings=[str(m) for m in builder.messages
+                  if str(m).startswith(('WARNING', 'ERROR'))],
+        finished=datetime.datetime.now().isoformat(timespec='minutes'))
+
+
+def _up_to_date_payload(archive_root: Path, out_dir: Path, key: dict, *, mode: str,
+                        both: 'site_both.BothRun | None') -> dict:
+    """The answer of a quick build that found nothing changed: nothing was
+    written. A shared folder still marked not ready to share says again what
+    to run before sharing it."""
+    from _lib import print_index_pending_note
+    print_index_pending_note(archive_root)
+    name = None
+    if both is not None:
+        name = 'the shareable site' if mode == 'standalone' else 'your private preview'
+        if both.gives:
+            both.donations.refused = 'the shareable site was already up to date'
+    line = site_noop.up_to_date_line(key, name)
+    notes = [line]
+    if mode == 'standalone' and (out_dir / site_changes.NOT_READY_FILE).is_file():
+        notes.append(site_changes.PRIVACY_WAITING if site_changes.privacy_waiting(archive_root, out_dir)
+                     else site_changes.FULL_BUILD_WAITING)
+    # The last build's warnings still hold (nothing changed): said again.
+    warnings = [str(m) for m in key.get('warnings') or []]
+    return {'status': 'ok', 'messages': warnings, 'out_dir': out_dir,
+            'pages': key.get('pages') or 0,
+            'notes': notes, 'rebuilt': [], 'deferred': [], 'skipped': [], 'swapped': True,
+            'up_to_date': line}
 
 
 def _resume_plan(builder: _SiteBuilder, journal, inputs: dict, *, mode: str, tools: str,
@@ -33520,7 +33631,10 @@ def _nothing_changed(builder: _SiteBuilder, journal, inputs: dict, decisions: di
 
 def _finish_swap(archive_root: Path, out_dir: Path, staging: Path, journal, writer, *,
                  mode: str, how: str) -> dict:
-    """Put a finished build waiting in staging in place; the payload."""
+    """Put a finished build waiting in staging in place; the payload. The
+    folder changes, and no key vouches for it (`site_noop`): the next quick
+    build builds."""
+    site_noop.forget(archive_root, out_dir)
     built = journal.built
     # The owner's style sheets are not part of the tools: the site that goes in
     # place always has the ones in the design folder now, even when the build
@@ -33689,12 +33803,14 @@ def run_site(
     fresh: bool = False,
     swap: bool = False,
     announce=None,
+    early_exit: bool = True,
 ) -> Result:
     """Library entry point. Build the site and return a Result.
 
-    `fresh`, `swap` and `announce` are `_site_payload`'s: start over rather
-    than carry on a stopped build, only put a waiting build in place, and
-    hear where a stopped build is carried on from.
+    `fresh`, `swap`, `announce` and `early_exit` are `_site_payload`'s:
+    start over rather than carry on a stopped build, only put a waiting
+    build in place, hear where a stopped build is carried on from, and let
+    a quick build with nothing to do stop at once.
 
     `data` is the `_site_payload` dict ({'status', 'messages', 'out_dir',
     'pages'}); Result exposes dict-style access (_lib.py), so callers keep
@@ -33739,7 +33855,7 @@ def run_site(
     payload = _site_payload(archive_root, out_dir, linked=linked, dry_run=dry_run,
                             workbench=workbench, workbench_context=workbench_context,
                             changed=changed, status=status, fresh=fresh, swap=swap,
-                            announce=announce)
+                            announce=announce, early_exit=early_exit)
     status = payload['status']
     changed = [str(payload['out_dir'])] if status == 'ok' else []
     # Mirror _cmd_site's per-status exit codes so headless callers returning
@@ -33940,7 +34056,7 @@ def _both_result(archive_root: Path, raw: dict) -> dict:
     ok = [(part, name) for part, name in built if part['status'] == 'ok']
     last = built[-1][0]
     notes = [n for part, _name in built for n in part.get('notes') or []]
-    if raw['linked'] is not None:
+    if raw['linked'] is not None and not raw['linked'].get('up_to_date'):
         notes.append(_both_note(raw['both']))
     return {
         'status': raw['status'],
@@ -34180,11 +34296,13 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
             print(text, file=sys.stderr)
             announced.add(text)   # said once: not again among the notes at the end
     try:
+        # A background build always builds (`site_background.CHILD_ENV`).
+        early_exit = not site_background.is_child()
         if both:
             result = _both_result(archive_root, run_both(
                 archive_root, out_dir, archive_root / 'generated' / 'site-linked',
                 changed=quick, status=reporter, fresh=getattr(args, 'fresh', False),
-                announce=announce))
+                announce=announce, early_exit=early_exit))
         else:
             result = run_site(
                 archive_root, out_dir,
@@ -34195,6 +34313,7 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
                 fresh=getattr(args, 'fresh', False),
                 swap=getattr(args, 'swap', False),
                 announce=announce,
+                early_exit=early_exit,
             )
     except site_status.BuildStopRequested:
         # `fha site --stop`: a plain, finished stop, not a crash or a Ctrl+C.
@@ -34249,16 +34368,21 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
                  if ln.startswith(('WARNING', 'ERROR'))]
     notes = ([_plain_note(m) for m in messages if m not in loud]
              + [_plain_note(m) for m in result.get('notes') or [] if m not in held])
+    # A quick build that found nothing changed (`site_noop`) built nothing:
+    # its one line is printed below, and it leaves no build log.
+    nothing_built = ok and all(part.get('up_to_date')
+                               for part in [p for p, _n in result.get('parts') or []] or [result])
     if reporter is not None:
         reporter.finish('finished' if ok else 'failed', pages=result['pages'] if ok else None,
                         notes=notes,
                         warnings=[_plain_note(m, full=True) for m in loud + held])
-        if ok or result['status'] == 'reset-failed':
+        if (ok and not nothing_built) or result['status'] == 'reset-failed':
             _write_build_log(archive_root, command, list(result['messages']),
                              list(result.get('notes') or []),
                              captured.getvalue() if captured is not None else '')
-    if not (ok and screen):
-        # On a terminal the end summary already carries these; the full text
+    if not (ok and screen) or nothing_built:
+        # On a terminal the end summary already carries these (not after a
+        # build that stopped at once, which draws no summary); the full text
         # is in the log.
         for m in result['messages']:
             print(m, file=sys.stderr)
@@ -34295,10 +34419,14 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
             print('Nothing from a previous build to remove there.')
         return EXIT_WARNINGS if result['messages'] else EXIT_CLEAN
 
-    if not screen:
+    if not screen or nothing_built:
+        said = set()
         for part, part_mode in ((result.get('parts') or [(result, mode)])):
             part_where = _display_path(part['out_dir'], archive_root)
-            if part.get('swapped') is False:
+            if part.get('up_to_date'):
+                print(part['up_to_date'])
+                said.add(part['up_to_date'])
+            elif part.get('swapped') is False:
                 # Held in the staging folder: the warning above says why and what next.
                 waiting = _display_path(site_journal.staging_dir(part['out_dir']), archive_root)
                 print(f'Site built: {part["pages"]} pages ({part_mode}) in {waiting}, '
@@ -34306,7 +34434,7 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
             else:
                 print(f'Site built: {part["pages"]} pages ({part_mode}) in {part_where}')
         for note in result.get('notes') or []:
-            if note not in announced:
+            if note not in announced and note not in said:
                 print(note, file=sys.stderr)
     if not getattr(args, 'linked', False) and not _PIL_AVAILABLE:
         print('Note: Pillow is not installed, so images were omitted. Install it with '

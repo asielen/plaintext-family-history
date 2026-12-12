@@ -146,6 +146,8 @@ Or ask your assistant to open the stylesheet for you.
 
 **How fast a change shows.** A change to `custom.css`, or to a file in `css`, shows up at the next `fha site` in about the time of any small change, not the long wait of a full build. Adding or removing a file in `css` takes a little longer, because every page has to learn about it; the build does that for you without rebuilding the pages. Only a change to the stock design files in `.fha/design/` (the ones an update brings) makes the next build a full one.
 
+If you run `fha site` when nothing has changed since the last build (no record, no setting, no style sheet, no photo, and nothing in the site folder itself), it takes a few seconds and says so in one line: "Nothing has changed since the last build on 11 December 2026 at 14:05; the site is up to date." It writes nothing. If the folder is marked not ready to share, it says again to run `fha site --full` before you share it. On a new day the build runs as usual, because the calendar and "what's new" pages depend on the date.
+
 ### 4. The facts themselves: your records
 
 Most of the site shows your archive as it is. To change what a person's page *says*, improve that person's record: accept a claim, write a biography paragraph, choose their portrait photo, add a place's history (a person who lived there while it changed hands gets a grey "Place history" line on their timeline). That's ordinary genealogy work, and the site shows it the next time you build. There is no separate website content to maintain.

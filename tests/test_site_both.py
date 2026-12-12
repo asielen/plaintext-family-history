@@ -434,8 +434,9 @@ class HandOverTests(_BothCase):
         self.assertGreater(out['both']['taken'], 0)
         self.assertEqual(out['both']['taken'], len(out['both']['taken_keys']))
         self.assert_each_site_as_alone()
-        # The record of the handed-over pages lets a quick build carry on.
-        self.both(changed=True)
+        # The record of the handed-over pages lets a quick build carry on
+        # (one that builds, not one that stops at once with nothing to do).
+        self.both(changed=True, early_exit=False)
         self.assert_each_site_as_alone()
 
     def test_nothing_is_handed_over_when_the_folders_are_not_side_by_side(self):
