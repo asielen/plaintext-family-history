@@ -126,6 +126,15 @@ class BothEqualsAloneTests(_BothCase):
                          + sum(1 for _ in (self.shared_out / 'sources').glob('*.html'))
                          + sum(1 for _ in (self.shared_out / 'places').glob('*.html'))
                          + sum(1 for _ in (self.shared_out / 'events').glob('*.html')))
+        # Some record pages read the same on both sites and are handed over
+        # (a source whose files, scans and lines need no difference), and
+        # none of them links a picture only the family site makes.
+        self.assertGreater(counts['taken'], 0)
+        folders = {'s': 'sources', 'p': 'persons', 'l': 'places', 'e': 'events'}
+        for key in counts['taken_keys']:
+            kind, stem = key.split(':', 1)
+            page = self.linked_out / folders[kind] / f'{stem}.html'
+            self.assertNotIn('media/', page.read_text(encoding='utf-8'), key)
         self.assert_each_site_as_alone()
 
     def test_a_quick_build_of_both_after_an_edit_equals_each_built_alone(self):
@@ -134,6 +143,242 @@ class BothEqualsAloneTests(_BothCase):
         _quiet(index_mod.update_index, self.root, {}, changed=True)
         self.both(changed=True)
         self.assert_each_site_as_alone()
+
+
+class FastReadTests(_BothCase):
+    """A value the two sites decided differently, read whole the quick way
+    (`set(x)`), still keeps the page that read it from being handed over:
+    otherwise the preview would get the family site's answer."""
+
+    def test_a_set_read_whole_the_quick_way_keeps_the_page_from_the_hand_over(self):
+        out = self.both()
+        taken = {k for k in out['both']['taken_keys'] if k.startswith('s:')}
+        self.assertTrue(taken, 'no record page is handed over on the example archive')
+        real = site._SiteBuilder.build_source_page
+        read: list[str] = []
+
+        def build_source_page(builder, sid, *a, **kw):
+            pages = builder.__dict__.get('person_pages')
+            if isinstance(pages, site_both.DualSet):
+                # The family site and the preview list different people.
+                read.append(sid)
+                set(pages)
+            return real(builder, sid, *a, **kw)
+        with unittest.mock.patch.object(site._SiteBuilder, 'build_source_page',
+                                        build_source_page):
+            out = self.both(fresh=True)
+        self.assertTrue(read)
+        self.assertEqual([k for k in out['both']['taken_keys'] if k.startswith('s:')], [])
+        self.assert_each_site_as_alone()
+
+
+class WatchedValueTests(unittest.TestCase):
+    """The watchers themselves: every way of reading a value the two sites
+    see differently counts, so no page that read it is handed over."""
+
+    def setUp(self) -> None:
+        import site_slots
+        self.table = site_slots.SlotTable(site_slots.SHARED, (site_slots.LINKED,))
+        self.watch = site_both.Watch(self.table)
+
+    def test_every_way_of_reading_a_differing_set_counts(self):
+        reads = {
+            'set()': lambda s: set(s), 'frozenset()': lambda s: frozenset(s),
+            'sorted': sorted, 's -= x': lambda s: _isub({'b'}, s),
+            's |= x': lambda s: _ior({'z'}, s), 'update': lambda s: {'z'}.update(s),
+            'union': lambda s: {'z'}.union(s), 'isdisjoint': lambda s: {'z'}.isdisjoint(s),
+            'issubset': lambda s: {'a'}.issubset(s), 'x | y': lambda s: s | {'z'},
+            # Asked one member at a time: counts when a member asked differs.
+            'y - x': lambda s: {'b', 'z'} - s, 'copy': lambda s: s.copy(),
+            '==': lambda s: s == {'a'}, 'len': len,
+        }
+        for name, read in reads.items():
+            with self.subTest(name):
+                dual = site_both.DualSet({'a', 'b'}, {'a'}, self.watch, 'test')
+                before = self.table.counted
+                read(dual)
+                self.assertGreater(self.table.counted, before)
+
+    def test_a_differing_set_answers_as_the_family_sites(self):
+        dual = site_both.DualSet({'a', 'b'}, {'a'}, self.watch, 'test')
+        self.assertEqual(set(dual), {'a', 'b'})
+        self.assertEqual(sorted(dual | {'c'}), ['a', 'b', 'c'])
+        self.assertEqual({'a', 'c'} - dual, {'c'})
+        self.assertIn('b', dual)
+
+    def test_emptying_a_kept_set_ends_in_either_sites_words(self):
+        import site_slots
+        import threading
+
+        def run(fn) -> None:
+            done: list = []
+            t = threading.Thread(target=lambda: done.append(fn()), daemon=True)
+            t.start()
+            t.join(5)
+            self.assertTrue(done, f'{fn} never ended')
+
+        def kept() -> site_both.TaintSet:
+            s = site_both.TaintSet({'a', 'b'}, self.watch, 'kept')
+            self.table.within(site_slots.LINKED, lambda: s.add('c'))
+            return s
+
+        for name, empty in (('clear', lambda s: s.clear()),
+                            ('s -= s', lambda s: _isub(s, s))):
+            with self.subTest(name):
+                s = kept()
+                run(lambda: self.table.within(site_slots.LINKED, lambda: empty(s)) or True)
+                # The family site's members are never taken out for the preview.
+                self.assertEqual(set(s._s), {'a', 'b'})
+                s = kept()
+                run(lambda: empty(s) or True)
+                self.assertEqual(set(s._s), set())
+        s = kept()
+        with self.assertRaises(RuntimeError):
+            self.table.within(site_slots.LINKED, s.pop)
+        self.assertIn(s.pop(), {'a', 'b'})
+
+    def test_a_memo_kept_empty_and_filled_in_after_a_miss_is_marked(self):
+        memo = site_both.TaintDict({}, self.watch, 'memo')
+        memo['k'] = out = []
+        self.table.count('a page read something private')
+        out.append('filled in from it')
+        self.watch.segment()
+        before = self.table.counted
+        memo.get('k')
+        self.assertGreater(self.table.counted, before)
+
+    def test_a_value_set_whole_and_filled_in_after_a_miss_is_marked(self):
+        class Builder:
+            _cache = site_both.GuardAttr('_cache')
+        b = Builder()
+        b.__dict__['_both'] = self.watch
+        b._cache = out = {}
+        self.table.count('a page read something private')
+        out['x'] = 1
+        self.watch.segment()
+        before = self.table.counted
+        b._cache
+        self.assertGreater(self.table.counted, before)
+
+
+def _isub(a: set, b) -> set:
+    a -= b
+    return a
+
+
+def _ior(a: set, b) -> set:
+    a |= b
+    return a
+
+
+class HeldBackScanTests(_BothCase):
+    """A record with two scans, one of which the family site keeps home (it
+    shows a living person): the preview's scans are worked out apart from
+    the family site's, and nothing worked out for them is written into the
+    family site's folder, not even a small copy nothing links to."""
+
+    photos = True
+    SCAN_DIR = 'documents/vital-record/calvin-hartley-marriage-1898_s-fb2345678c'
+    SCAN = 'calvin-hartley-marriage-1898_s-fb2345678c'
+
+    def prepare_archive(self) -> None:
+        folder = self.root / self.SCAN_DIR
+        shutil.copy2(folder / f'{self.SCAN}.jpg', folder / f'{self.SCAN}-back.jpg')
+        self.set_field(
+            'sources/vital-record/calvin-hartley-marriage-1898_s-fb2345678c.md',
+            '    original_filename: calvin-harriet-marriage-1898.jpg\n',
+            '    original_filename: calvin-harriet-marriage-1898.jpg\n'
+            f'  - file: {self.SCAN_DIR}/{self.SCAN}-back.jpg\n'
+            '    role: back\n')
+
+    def setUp(self) -> None:
+        super().setUp()
+        import sqlite3
+        rel = f'{self.SCAN_DIR}/{self.SCAN}-back.jpg'
+        st = (self.root / rel).stat()
+        conn = sqlite3.connect(str(self.root / '.cache' / 'photos.sqlite'))
+        conn.execute('INSERT INTO photos(path, mtime, size, caption, edtf, source_id, group_id, '
+                     'is_primary, variant_role) VALUES (?,?,?,?,?,?,?,?,?)',
+                     (rel, st.st_mtime, st.st_size, None, None, 's-fb2345678c',
+                      'STEM:back', 1, None))
+        conn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)',
+                     (rel, 'p-c3erm9dtf3'))
+        conn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
+                     (rel, 'p-c3erm9dtf3', 'keyword'))
+        conn.commit()
+        conn.close()
+
+    def test_a_scan_kept_home_leaves_nothing_in_the_family_site(self):
+        self.both()
+        self.assert_each_site_as_alone()
+
+
+class NestedWordsTests(unittest.TestCase):
+    """The family site's words of a slot worked out inside the preview's
+    words are the preview's work: nothing they do reaches the family site."""
+
+    def test_a_family_site_write_inside_the_previews_words_is_refused(self):
+        import site_slots
+        table = site_slots.SlotTable(site_slots.SHARED, (site_slots.LINKED,))
+        watch = site_both.Watch(table)
+        self.assertFalse(watch.other())
+
+        def write():
+            self.assertTrue(watch.other())
+            builder = site._SiteBuilder.__new__(site._SiteBuilder)
+            builder.__dict__.update({'_both': watch, 'slots': table})
+            with self.assertRaises(site_slots.CrossedSites):
+                builder._no_preview_writes(Path('media/thumbs/x.jpg'))
+        table.within(site_slots.LINKED, lambda: table.within(site_slots.SHARED, write))
+
+    def test_a_slot_inside_one_sites_words_is_worked_out_for_that_site_only(self):
+        import site_slots
+        table = site_slots.SlotTable(site_slots.SHARED, (site_slots.LINKED,))
+        ran: list[str] = []
+
+        def text(site):
+            def fn():
+                ran.append(site)
+                return site
+            return fn
+        inner = lambda: table.slot({s: text(s) for s in table.sites})  # noqa: E731
+        self.assertEqual(table.within(site_slots.LINKED, inner), site_slots.LINKED)
+        self.assertEqual(ran, [site_slots.LINKED])
+
+    def test_preview_words_that_cross_into_the_family_site_are_a_miss(self):
+        import site_slots
+        table = site_slots.SlotTable(site_slots.SHARED, (site_slots.LINKED,))
+
+        table.why = []
+
+        def crosses():
+            raise site_slots.CrossedSites('x')
+        out = table.slot({site_slots.SHARED: lambda: 'family words', site_slots.LINKED: crosses})
+        self.assertEqual(table.fill(out, site_slots.SHARED), 'family words')
+        self.assertEqual(table.counted, 1)
+        self.assertEqual(table.why, ['slot: crossed sites'])
+        with self.assertRaises(site_slots.MissingSlotText):
+            table.fill(out, site_slots.LINKED)
+
+
+class PhotoInWritingTests(unittest.TestCase):
+    """A picture the preview's words show in a life story is not noted as
+    shown on the family site: the family site's photo page would otherwise
+    name a story that does not show it there."""
+
+    def test_the_previews_words_note_no_photo_in_the_writing(self):
+        import site_slots
+        table = site_slots.SlotTable(site_slots.SHARED, (site_slots.LINKED,))
+        builder = site._SiteBuilder.__new__(site._SiteBuilder)
+        builder.__dict__.update({'_both': site_both.Watch(table), 'slots': table,
+                                 '_page_label': 'persons/p-x.html', '_photo_seen_on': {}})
+        builder._resolve_photo_ref = lambda ref: Path('photos/a.jpg')
+        builder._path_group_key = lambda path: 'STEM:photos:a'
+        builder._photo_page_groups = lambda: {'STEM:photos:a': []}
+        table.within(site_slots.LINKED, lambda: builder._note_photo_in_writing('a.jpg'))
+        self.assertEqual(builder._photo_seen_on, {})
+        builder._note_photo_in_writing('a.jpg')
+        self.assertEqual(builder._photo_seen_on, {'STEM:photos:a': ['persons/p-x.html#life-story']})
 
 
 class BothWithPhotoCatalogTests(_BothCase):
@@ -147,8 +392,8 @@ class BothWithPhotoCatalogTests(_BothCase):
 class HandOverTests(_BothCase):
     """The hand-over itself: writing what was handed over, and the build
     record that lets the next quick build carry on. On the example archive
-    no record page is yet the same on both sites (each holds a difference
-    the slots do not carry: the Files list, a scan's link), so here the
+    only a few record pages are the same on both sites yet (most person
+    pages still ask "is this the preview?" outside the slots), so here the
     preview's own copy of each page is put in what the family site's build
     hands over, and every page without "Related sources" is handed over."""
 

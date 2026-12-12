@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import contextlib
 import zlib
+from collections.abc import MutableSet
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -99,9 +100,17 @@ NOT_WATCHED = frozenset({
     # page's record (`Donation`), which is checked on its own.
     '_unit', '_photo_seen_on', '_face_name_notes', '_face_name_placed',
     '_unmarked_left_out', '_recordings_without_ffmpeg',
+    # A page's own footnote numbering: set as a page begins and cleared as it
+    # ends, so nothing in it outlives the page. A page that failed can leave
+    # it set; the page after one is never handed over (`_build_unit`).
+    '_footnotes', '_footnote_seq', '_fn_on_page',
     # The family site's own picture work (`_derive`): only the family site's
     # words of a slot reach it.
     '_derived_dests', '_failed_pictures', '_stepped_keys', 'derivative_cache',
+    # Where a list row's round face sits: the preview never asks
+    # (`_row_face_focus` answers '' first), and a place the family site
+    # gives counts a miss each time it is read.
+    '_row_focus_cache',
     # This module's own watcher, and what it hands over (`Donations`).
     '_both', '_both_donations', '_both_unit', '_both_setup', '_both_take',
 })
@@ -130,13 +139,37 @@ TWIN_CHECKS = {
 }
 
 
+# Memos whose key names the site (a portrait, `(pid, linked)`) or that only
+# the family site's own picture work fills (`_derived_from`, keyed by its own
+# web copies): what the family site's words keep in them is not marked as
+# that site's alone (`Watch.tag_for_write`, `own_as_page`), since the key
+# already says whose it is. Every reader of the family site's entry at a page's own
+# level compares it with the preview's (`_profile_photo_file`), or reads from
+# it only what the preview reads from the original itself (a portrait's
+# shape, from `_derived_from`).
+SITE_KEYED = frozenset({'_profile_photo_cache', '_derived_from'})
+
+
+# Memos kept per key, by the builder method whose answer for that key each
+# entry is (`memo[k] == method(k)`). An entry marked when it was worked out
+# (on a page that had a miss) is checked against the preview builder's
+# answer for the same key the first time a page reads it, and unmarked when
+# the two are equal: the entry is then the same for both sites after all.
+# The same idea as `TWIN_CHECKS`, one key at a time.
+MEMO_TWIN = {
+    '_obtained_cache': '_source_obtained',
+    '_picked_vitals_cache': '_person_picked_vitals',
+    '_key_facts_cache': '_person_picked_vitals',
+}
+
+
 def _same(a, b) -> bool:
     """Do two values read the same? Anything that cannot say is not."""
     if a is b:
         return True
     try:
         return bool(a == b)
-    except Exception:  # noqa: BLE001 - not comparable is not the same
+    except Exception:  # noqa: BLE001 (not comparable counts as not the same)
         return False
 
 
@@ -162,15 +195,45 @@ class Watch:
         self.known: set[str] = set()
         self.twin = None
         self.unverified: set[str] = set()
+        # Values kept this stretch that can still be filled in after they
+        # are kept (`self._x = out`, then `out[...] = ...`), with the miss
+        # count when each was kept (`segment`).
+        self.kept_open: list[tuple[object, object, int]] = []
+
+    def kept(self, where, key, value) -> None:
+        """A value kept as the family site's (an attribute when `where` is
+        None, else a `TaintDict` entry, kept empty) that a page could still
+        fill in."""
+        if isinstance(value, (dict, list, set)):
+            self.kept_open.append((where, key, self.table.counted))
+
+    def close_kept(self) -> None:
+        """At the end of a stretch: a value kept during it, with a miss
+        counted after it was kept, may have been filled in from what
+        differs, so it is marked as if worked out then."""
+        open_, self.kept_open = self.kept_open, []
+        for where, key, at in open_:
+            if self.table.counted <= at:
+                continue
+            if where is None:
+                if self.attr_tags.get(key) is None:
+                    self.attr_tags[key] = 'tainted'
+                    if key in TWIN_CHECKS:
+                        self.unverified.add(key)
+            elif (dict.__contains__(where, key) and where._tags.get(key) is None
+                  and dict.__getitem__(where, key)):
+                # Kept empty and filled in since.
+                where._tags[key] = 'tainted'
 
     def context(self) -> str | None:
         ctx = self.table.context
         return ctx[-1] if ctx else None
 
     def other(self) -> bool:
-        """Are the preview's words being worked out right now?"""
-        ctx = self.context()
-        return ctx is not None and ctx != self.own
+        """Are the preview's words being worked out right now? Also when the
+        family site's words are worked out inside them: that is still the
+        preview's work, and nothing it does may reach the family site."""
+        return any(site != self.own for site in self.table.context)
 
     def counting(self) -> bool:
         return self.table.counting()
@@ -185,19 +248,25 @@ class Watch:
     def segment(self) -> None:
         """A record page begins or ends: a value worked out from here on is
         judged by the misses counted from here on."""
+        self.close_kept()
         self.segment_mark = self.table.counted
 
-    def tag_for_write(self, since: int | None) -> str | None:
+    def tag_for_write(self, since: int | None, own_as_page: bool = False) -> str | None:
         """How a value just worked out is marked: 'own' when worked out for
         the family site's words alone, 'tainted' when a miss was counted
         while it was worked out, else None (the same for both sites).
         Worked out means since `since`, when it was looked for and not
         found (a memo: what it is worked out from is read after that), or
-        else since the page, or the work between pages, began."""
+        else since the page, or the work between pages, began.
+        `own_as_page`: for a memo whose key names the site (`SITE_KEYED`),
+        the family site's words are judged as the page's own are."""
         ctx = self.context()
-        if ctx == self.own:
+        if ctx == self.own and not own_as_page:
             return 'own'
-        start = self.segment_mark if since is None else since
+        # A value looked for on an earlier page and worked out on this one is
+        # worked out from what this page read: misses of the pages between
+        # do not mark it.
+        start = self.segment_mark if since is None else max(since, self.segment_mark)
         return 'tainted' if self.table.counted > start else None
 
     def read_tag(self, tag: str | None, why: str) -> None:
@@ -214,7 +283,8 @@ class Watch:
         names, self.unverified = self.unverified, set()
         done: set[str] = set()
         for name in sorted(names):
-            if self.attr_tags.get(name) != 'tainted':
+            # Worked out while a miss counted, or as the family site's words.
+            if self.attr_tags.get(name) not in ('tainted', 'own'):
                 continue
             method = TWIN_CHECKS[name]
             try:
@@ -222,12 +292,13 @@ class Watch:
                     done.add(method)
                     getattr(self.twin, method)()
                 theirs = self.twin.__dict__.get(name, _MISSING)
-            except Exception:  # noqa: BLE001 - not worked out is not the same
+            except Exception:  # noqa: BLE001 (not worked out counts as not the same)
                 continue
             mine = builder.__dict__.get(name, _MISSING)
             if theirs is _MISSING:
                 continue
-            if _same(mine, theirs):
+            # A watched set is compared as it stands, which is no page's read.
+            if _same(mine._s if isinstance(mine, _WatchedSet) else mine, theirs):
                 self.attr_tags[name] = None
             elif type(mine) is dict and isinstance(theirs, dict):
                 # Equal for most keys: from now on each key read is
@@ -241,90 +312,134 @@ class Watch:
 
 # -- values decided before the first page, that differ between the sites ------
 
-class DualSet(set):
+class _WatchedSet(MutableSet):
+    """A set the builder keeps, watched. Not a Python `set`, on purpose:
+    Python reads a real set's members straight from memory wherever one set
+    meets another (`set(x)`, `s -= x`, `s.update(x)`, `s.union(x)`), and
+    such a read could not be counted. Every read of this one goes through
+    `__iter__` or `__contains__`, which count. A set worked out from one
+    (`x | y`, `x - y`, `x.copy()`) is a plain set."""
+
+    __slots__ = ()
+    __hash__ = None
+
+    @classmethod
+    def _from_iterable(cls, it):
+        return set(it)
+
+    def copy(self) -> set:
+        return set(self)
+
+    def union(self, *others) -> set:
+        out = set(self)
+        for o in others:
+            out.update(o)
+        return out
+
+    def intersection(self, *others) -> set:
+        out = set(self)
+        for o in others:
+            out.intersection_update(o)
+        return out
+
+    def difference(self, *others) -> set:
+        out = set(self)
+        for o in others:
+            out.difference_update(o)
+        return out
+
+    def symmetric_difference(self, other) -> set:
+        return set(self) ^ set(other)
+
+    def issubset(self, other) -> bool:
+        return self <= set(other)
+
+    def issuperset(self, other) -> bool:
+        return self >= set(other)
+
+    def update(self, *others) -> None:
+        for o in others:
+            for x in o:
+                self.add(x)
+
+    def difference_update(self, *others) -> None:
+        for o in others:
+            for x in list(o):
+                self.discard(x)
+
+    def intersection_update(self, *others) -> None:
+        keep = self.intersection(*others)
+        for x in list(self):
+            if x not in keep:
+                self.discard(x)
+
+    def symmetric_difference_update(self, other) -> None:
+        for x in set(other):
+            if x in self:
+                self.discard(x)
+            else:
+                self.add(x)
+
+    def __reduce__(self):
+        # Copied or pickled, it is the plain set it reads as.
+        return (set, (list(self),))
+
+
+class DualSet(_WatchedSet):
     """A set the family site's build decided (before its first page, or a
     whole-site value it worked out, `Watch.verify`) whose preview twin
-    differs. It is the family site's set, as a real set, so everything that
+    differs. It answers with the family site's set, so everything that
     reads it gets the family site's answer; membership counts a miss when
     the preview's answer differs, and reading the whole set counts one when
-    the two sets differ at all. Python's own fast paths (`set(x)`, JSON)
-    read it without counting, which can only make a preview page wrong,
-    never a family site page."""
+    the two sets differ at all."""
+
+    __slots__ = ('_s', '_l', '_w', '_why', '_differ')
 
     def __init__(self, shared, linked, watch: Watch, name: str) -> None:
-        super().__init__(shared)
+        self._s = set(shared)
         self._l, self._w, self._why = frozenset(linked), watch, f'differs: {name}'
         self._differ: bool | None = None
 
     def _whole(self) -> None:
         if self._w.counting():
             if self._differ is None:
-                self._differ = set.__ne__(self, self._l)
+                self._differ = self._s != self._l
             if self._differ:
                 self._w.count(self._why)
 
     def __contains__(self, x) -> bool:
-        a = set.__contains__(self, x)
+        a = x in self._s
         if self._w.counting() and a != (x in self._l):
             self._w.count(self._why)
         return a
 
     def __iter__(self):
         self._whole()
-        return set.__iter__(self)
+        return iter(self._s)
 
     def __len__(self) -> int:
         self._whole()
-        return set.__len__(self)
+        return len(self._s)
 
     def __bool__(self) -> bool:
         # Only whether it is empty is read: a miss only when that differs.
-        a = set.__len__(self) > 0
+        a = len(self._s) > 0
         if self._w.counting() and a != bool(self._l):
             self._w.count(self._why)
         return a
 
-    def __eq__(self, other):
-        self._whole()
-        return set.__eq__(self, other)
-
-    def __ne__(self, other):
-        self._whole()
-        return set.__ne__(self, other)
-
-    __hash__ = None
-
-    def _read(name):
-        def read(self, *args):
-            self._whole()
-            return getattr(set, name)(self, *args)
-        read.__name__ = name
-        return read
-
-    for _name in ('__and__', '__rand__', '__or__', '__ror__', '__sub__', '__rsub__',
-                  '__xor__', '__rxor__', '__le__', '__lt__', '__ge__', '__gt__', 'copy',
-                  'union', 'intersection', 'difference', 'symmetric_difference',
-                  'issubset', 'issuperset', 'isdisjoint', '__reduce__'):
-        locals()[_name] = _read(_name)
-    del _name, _read
-
     # Changing the set changes the family site's; the preview's stays as it
     # was decided, so a read after may differ (fail closed).
-    def _changed(name):
-        def change(self, *args):
-            self._differ = None
-            return getattr(set, name)(self, *args)
-        change.__name__ = name
-        return change
+    def add(self, x) -> None:
+        self._differ = None
+        self._s.add(x)
 
-    for _name in ('add', 'discard', 'remove', 'update', 'pop', 'clear',
-                  'difference_update', 'intersection_update', 'symmetric_difference_update',
-                  '__ior__', '__iand__', '__isub__', '__ixor__'):
-        locals()[_name] = _changed(_name)
-    del _name, _changed
+    def discard(self, x) -> None:
+        self._differ = None
+        self._s.discard(x)
 
     def __repr__(self) -> str:
-        return f'DualSet({set(set.__iter__(self))!r})'
+        return f'DualSet({self._s!r})'
 
 
 class DualDict(dict):
@@ -450,6 +565,8 @@ class TaintDict(dict):
         super().__init__(data)
         self._w = watch
         self._why = f'kept: {name}'
+        self._site_keyed = name in SITE_KEYED
+        self._twin_method = MEMO_TWIN.get(name)
         self._tags: dict = {}
         self._pending: dict = {}
         self._over: dict = {}
@@ -464,8 +581,23 @@ class TaintDict(dict):
             return
         tags = self._over_tags if layer == 'over' else self._tags
         tag = tags.get(k)
+        if tag is not None and layer == 'base' and self._twin_method and w.counting() \
+                and self._twin_agrees(k):
+            self._tags[k] = tag = None
         if tag is not None:
             w.read_tag(tag, self._why)
+
+    def _twin_agrees(self, k) -> bool:
+        """Does the preview builder's answer for `k` (`MEMO_TWIN`) equal
+        the family site's entry?"""
+        twin = self._w.twin
+        if twin is None:
+            return False
+        try:
+            theirs = getattr(twin, self._twin_method)(k)
+        except Exception:  # noqa: BLE001 (not worked out counts as not the same)
+            return False
+        return _same(dict.get(self, k, _MISSING), theirs)
 
     def _lookup(self, k):
         """(layer, value) for `k` as the current words see it."""
@@ -531,18 +663,47 @@ class TaintDict(dict):
         m = self._merged()
         return m.items() if m is not None else dict.items(self)
 
+    # Python's own ways of reading a whole dict that skip the above.
+    def copy(self) -> dict:
+        return dict(self.items())
+
+    def __or__(self, other):
+        if not isinstance(other, dict):
+            return NotImplemented
+        out = self.copy()
+        out.update(other)
+        return out
+
+    def __ror__(self, other):
+        if not isinstance(other, dict):
+            return NotImplemented
+        out = dict(other)
+        out.update(self.items())
+        return out
+
+    def __reversed__(self):
+        return reversed(list(self.keys()))
+
+    def __reduce__(self):
+        return (dict, (self.copy(),))
+
     # - writes -
 
     def __setitem__(self, k, v) -> None:
         w = self._w
         since = self._pending.pop(k, None)
         tag = w.tag_for_write(since)
+        if tag == 'own' and self._site_keyed:
+            tag = w.tag_for_write(since, own_as_page=True)
         if w.other():
             self._over[k] = v
             self._over_tags[k] = tag
             return
         dict.__setitem__(self, k, v)
         self._tags[k] = tag
+        if tag is None and isinstance(v, (dict, list, set)) and not v:
+            # Kept empty, to be filled in: `memo[k] = out`, then `out[...]`.
+            w.kept(self, k, v)
 
     def setdefault(self, k, default=None):
         layer, v = self._lookup(k)
@@ -579,6 +740,14 @@ class TaintDict(dict):
         for k, v in dict(*a, **kw).items():
             self[k] = v
 
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def popitem(self):
+        k = next(reversed(self))
+        return k, self.pop(k)
+
     def clear(self) -> None:
         if self._w.other():
             self._over.clear()
@@ -589,11 +758,13 @@ class TaintDict(dict):
         dict.clear(self)
 
 
-class TaintSet(set):
+class TaintSet(_WatchedSet):
     """`TaintDict` for a set the builder keeps and adds to as it goes."""
 
+    __slots__ = ('_s', '_w', '_why', '_tags', '_pending', '_over', '_over_tags')
+
     def __init__(self, data, watch: Watch, name: str) -> None:
-        super().__init__(data)
+        self._s = set(data)
         self._w = watch
         self._why = f'kept: {name}'
         self._tags: dict = {}
@@ -606,58 +777,85 @@ class TaintSet(set):
         if w.other() and x in self._over:
             w.read_tag(self._over_tags.get(x), self._why)
             return True
-        if set.__contains__(self, x):
+        if x in self._s:
             w.read_tag(self._tags.get(x), self._why)
             return True
         self._pending[x] = w.mark()
         return False
 
     def _whole(self) -> None:
-        if any(t is not None for t in self._tags.values()):
+        if any(t is not None for t in self._tags.values()) or (
+                self._w.other() and any(t is not None for t in self._over_tags.values())):
             self._w.count(self._why)
 
-    def __iter__(self):
+    def _seen_whole(self) -> set:
         self._whole()
         if self._w.other() and self._over:
-            return iter(set(set.__iter__(self)) | self._over)
-        return set.__iter__(self)
+            return self._s | self._over
+        return self._s
+
+    def __iter__(self):
+        return iter(self._seen_whole())
 
     def __len__(self) -> int:
-        self._whole()
-        if self._w.other() and self._over:
-            return len(set(set.__iter__(self)) | self._over)
-        return set.__len__(self)
+        return len(self._seen_whole())
 
     def add(self, x) -> None:
         w = self._w
         tag = w.tag_for_write(self._pending.pop(x, None))
         if w.other():
-            if not set.__contains__(self, x):
+            if x not in self._s:
                 self._over.add(x)
                 self._over_tags[x] = tag
             return
-        if not set.__contains__(self, x):
+        if x not in self._s:
             self._tags[x] = tag
-        set.add(self, x)
-
-    def update(self, *others) -> None:
-        for o in others:
-            for x in o:
-                self.add(x)
+        self._s.add(x)
 
     def discard(self, x) -> None:
         if self._w.other():
             self._over.discard(x)
             return
         self._tags.pop(x, None)
-        set.discard(self, x)
+        self._s.discard(x)
 
     def remove(self, x) -> None:
         if self._w.other():
             self._over.remove(x)
             return
         self._tags.pop(x, None)
-        set.remove(self, x)
+        self._s.remove(x)
+
+    def __repr__(self) -> str:
+        return f'TaintSet({self._s!r})'
+
+    # Emptying: the inherited ways loop until the set is empty, which in the
+    # preview's words it never is (the family site's members stay).
+    def clear(self) -> None:
+        if self._w.other():
+            # As `TaintDict.clear`: only what the preview's words added.
+            self._over.clear()
+            self._over_tags.clear()
+            return
+        self._tags.clear()
+        self._pending.clear()
+        self._s.clear()
+
+    def __isub__(self, other):
+        if other is self:
+            self.clear()
+            return self
+        for x in list(other):
+            self.discard(x)
+        return self
+
+    def pop(self):
+        if self._w.other():
+            raise RuntimeError(f'{self._why}: a member cannot be taken out of the family '
+                               "site's set while the preview's words are worked out")
+        x = next(iter(self))
+        self.discard(x)
+        return x
 
 
 class GuardAttr:
@@ -700,7 +898,9 @@ class GuardAttr:
             return
         d[name] = value
         w.attr_tags[name] = tag
-        if tag == 'tainted' and name in TWIN_CHECKS:
+        if tag is None:
+            w.kept(None, name, value)
+        if tag in ('tainted', 'own') and name in TWIN_CHECKS:
             w.unverified.add(name)
 
     def __delete__(self, obj) -> None:
@@ -779,10 +979,10 @@ def watch_new_values(builder) -> None:
         if isinstance(d[name], TaintDict):
             d[name]._tags = {k: tag for k in d[name]}
         elif isinstance(d[name], TaintSet):
-            d[name]._tags = {k: tag for k in set.__iter__(d[name])}
+            d[name]._tags = {k: tag for k in d[name]._s}
         setattr(sub, name, GuardAttr(name))
         watch.attr_tags[name] = tag
-        if tag == 'tainted' and name in TWIN_CHECKS:
+        if tag in ('tainted', 'own') and name in TWIN_CHECKS:
             watch.unverified.add(name)
 
 

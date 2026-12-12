@@ -1797,6 +1797,15 @@ def _escape(text: str) -> str:
     return html.escape(text, quote=False)
 
 
+def _same_plain(a, b) -> bool:
+    """Do two plain values (numbers, None, sizes) read the same? Anything
+    that cannot say is not (`_SiteBuilder._merged`)."""
+    try:
+        return bool(a == b)
+    except Exception:  # noqa: BLE001 (not comparable counts as not the same)
+        return False
+
+
 def _says_where(value: str, date: str, place: str) -> str:
     """The date and place under a record's words on a person page's
     Records list, each only when the words do not already say it ("born
@@ -11147,7 +11156,9 @@ class _SiteBuilder:
         suffix = Path(f['path']).suffix.lower()
         if suffix not in _AUDIO_TYPES:
             return entry
-        if self.linked:
+        # A page with a recording is never the same on both sites
+        # (`_source_file_entries`), so the site is asked without counting.
+        if self._for_preview():
             if entry.get('link_href'):
                 entry.update(audio_href=entry['link_href'], audio_type=_AUDIO_TYPES[suffix])
             return entry
@@ -12451,8 +12462,10 @@ class _SiteBuilder:
         facts never silently vanish just because the FILE became
         unpresentable (#123 follow-up, Codex review on PR #149: this used to
         replace the whole note with a fixed message on each of these paths)."""
+        # Each site works its entry out apart (`_source_file_entries`), so
+        # the site is asked without counting.
         label = Path(asset_rel).name
-        role_note = _role_note(role, copy, date_edtf, shared=not self.linked)
+        role_note = _role_note(role, copy, date_edtf, shared=not self._for_preview())
         try:
             resolved = resolve_path(asset_rel, self.fha_config, self.archive_root)
         except Exception:
@@ -12465,7 +12478,7 @@ class _SiteBuilder:
             return {'label': label, 'note': _with_role_note('file not available in this build', role_note),
                     'link_href': None, 'thumb_href': None}
 
-        if self.linked:
+        if self._for_preview():
             href = self._asset_href(resolved, page_dir)
             entry = {
                 'label': label, 'note': role_note,
@@ -12845,13 +12858,19 @@ class _SiteBuilder:
             said = html.unescape(re.sub(r'<[^>]+>', '', str(value))).casefold()
             place_label = self._place_label(*self._shared_place(c['place_text'], c['place_id']))
             raw_date = str(c['date_edtf'] or '')
-            show_date = self._choice(
-                shared=lambda: bool(raw_date) and _humanize_edtf(raw_date).casefold() not in said,
-                linked=lambda: bool(raw_date) and raw_date.casefold() not in said)
             place_head = (claim_place_parts(place_label) or ('',))[0]
+            show_place = bool(place_head) and place_head not in said
+            place_html = self._place_html(c['place_text'], c['place_id'], page_dir)
             claims.append({
-                'show_date': show_date,
-                'show_place': bool(place_head) and place_head not in said,
+                # The line's date and place under its words: each site says
+                # the date its own way, so shows it where its own words do
+                # not already say it.
+                'detail': self._block(
+                    shared=functools.partial(self._says_detail, raw_date, said, show_place,
+                                             place_html, False),
+                    linked=functools.partial(self._says_detail, raw_date, said, show_place,
+                                             place_html, True)),
+                'show_place': show_place,
                 'instead': self._claim_instead(c, pairs, about, page_dir),
                 'type': c['type'],
                 # The row's anchor, which a person page's record number links
@@ -12865,7 +12884,7 @@ class _SiteBuilder:
                                                        for pid in about)),
                 'value': value,
                 'date': self._date_html(c['date_edtf']),
-                'place': self._place_html(c['place_text'], c['place_id'], page_dir),
+                'place': place_html,
                 'persons_html': self._markup(persons_html), 'status': c['status'],
                 'confidence': c['confidence'] or '',
                 # Looked at, still open (SPEC §8.1): tinted in the workbench.
@@ -12939,11 +12958,19 @@ class _SiteBuilder:
         source_type = row['source_type'] or ''
         argument = (self._proof_argument_html(record_body, row['path'], page_dir)
                     if source_type == 'proof-argument' else [])
-        pictures = self._source_pictures(row['title'] or fmt_id_display(sid), scans, page_dir)
-        transcript, translation = self._source_texts(sid)
-        transcript = self._source_text_view(transcript, scans, files, recordings, pictures=pictures)
-        translation = self._source_text_view(translation, scans, files, recordings, 'tl',
-                                             pictures=pictures)
+        title = row['title'] or fmt_id_display(sid)
+
+        def scans_and_words(files, scans, recordings):
+            """The viewer's pages and the record's words, which link the
+            scans and the PDF the way this site's Files list does."""
+            pictures = self._source_pictures(title, scans, page_dir)
+            texts = self._source_texts(sid)
+            return (pictures,
+                    self._source_text_view(texts[0], scans, files, recordings,
+                                           pictures=pictures),
+                    self._source_text_view(texts[1], scans, files, recordings, 'tl',
+                                           pictures=pictures))
+        pictures, transcript, translation = scans_and_words(files, scans, recordings)
         # A recording that plays has its player where a scan would show.
         # On the family site Files lists only what the page does not already
         # hold: not a scan the viewer shows (its Full size button opens the
@@ -12953,11 +12980,29 @@ class _SiteBuilder:
         # buttons); a recording there is a link, its player is at the top.
         players = [f for f in files if f.get('audio_href')]
         shown_texts = {t['path'] for t in (transcript, translation) if t and t.get('path')}
-        if not self._withholds(lambda: not self.workbench):
-            listed = list(files)
-        else:
-            listed = [f for f in files if not f.get('audio_href')
-                      and not (any(f is s for s in scans) or f.get('path') in shown_texts)]
+
+        def listing(files, scans, preview: bool) -> list[dict]:
+            if preview or self.workbench:
+                return list(files)
+            return [f for f in files if not f.get('audio_href')
+                    and not (any(f is s for s in scans) or f.get('path') in shown_texts)]
+        listed = listing(files, scans, self._for_preview())
+        preview_listed = listed
+        # `fha site --both`: the preview's own files, scans and words,
+        # worked out by its own rules. Its Files list is a block of its own
+        # (`files_section`); the scans and words differ in their links only,
+        # each held in a slot (`_merged`). Anything else that differs (a page
+        # one site leaves out) makes the page "different".
+        theirs = self._preview_part(lambda: self._source_file_entries(sid, page_dir))
+        if theirs is not None:
+            their_files, their_scans = theirs
+            preview_listed = listing(their_files, their_scans, True)
+            their_words = self._preview_part(lambda: scans_and_words(
+                their_files, their_scans, self.recording_files.get(sid, [])))
+            if their_words is None:
+                self._held_back('scans not worked out for the preview')
+            pictures, transcript, translation = self._merged(
+                (pictures, transcript, translation), their_words, 'scans differ')
         # Who gave the facts the page shows, for how far to trust it.
         information = {str(c['information'] or '').strip().lower() for c in shown_rows}
 
@@ -12981,6 +13026,7 @@ class _SiteBuilder:
                                             linked=lambda: 'Reliability'),
             'places': [self._markup(str(p)) for p in places],
             'source_class': row['source_class'] or '', 'claims': claims, 'files': listed,
+            'preview_files': preview_listed,
             'players': players,
             # A photo that is this record: a link back to its own page.
             'photo_href': self._source_photo_href(sid, page_dir),
@@ -13372,12 +13418,8 @@ class _SiteBuilder:
             lo, hi = _year_of(c['date_min']), _year_of(c['date_max'] or c['date_min'])
             if lo is None or hi is None:
                 continue
-            for other, olo, ohi, persons in self._facts_at_place(lid):
-                if not listable(other):
-                    continue
-                d = max(olo - hi, lo - ohi, 0)
-                if d > 5 or not (small or mine & persons):
-                    continue
+            for other, d in self._twin_checked('_near_at_place', sid, lid, lo, hi, small,
+                                               frozenset(mine)):
                 if other not in near_gap or d < near_gap[other]:
                     near_gap[other] = d
                 nearby.setdefault(other, 'Same place and time')
@@ -13392,7 +13434,29 @@ class _SiteBuilder:
             self._related_chosen[sid] = [other for other, _why in chosen]
         return bool(chosen)
 
+    def _near_at_place(self, sid: str, lid: str, lo: int, hi: int, small: bool,
+                       mine: frozenset) -> tuple[tuple[str, int], ...]:
+        """The records with a fact at `lid` near one of `sid`'s own (from
+        year `lo` to `hi`, naming `mine`), as (record, years apart), for
+        "Same place and time" (`_note_related_sources`). Asked as one
+        question so that `fha site --both` compares only the answer with
+        the preview's, not every fact at the place."""
+        out = []
+        for other, olo, ohi, persons in self._facts_at_place_here(lid):
+            if other == sid or other not in self.source_pages:
+                continue
+            d = max(olo - hi, lo - ohi, 0)
+            if d > 5 or not (small or mine & persons):
+                continue
+            out.append((other, d))
+        return tuple(out)
+
     def _facts_at_place(self, lid: str) -> list[tuple[str, int, int, frozenset]]:
+        """`_facts_at_place_here`, checked against the preview's
+        (`_twin_checked`)."""
+        return self._twin_checked('_facts_at_place_here', lid)
+
+    def _facts_at_place_here(self, lid: str) -> list[tuple[str, int, int, frozenset]]:
         """The accepted, dated facts at this registered place, as
         (record, first year, last year, people they name), as each record's
         own page shows its places: a shared build leaves out a restricted
@@ -13486,7 +13550,12 @@ class _SiteBuilder:
     def source_step_ids(self, sid: str) -> tuple[str | None, str | None]:
         """The ids of the records just before and after this one in date
         order (None at either end, and for a record with no date or one the
-        Sources index does not list)."""
+        Sources index does not list). Checked against the preview's
+        (`_twin_checked`)."""
+        return self._twin_checked('_source_step_ids_here', sid)
+
+    def _source_step_ids_here(self, sid: str) -> tuple[str | None, str | None]:
+        """`source_step_ids` on this builder's own lists."""
         row = self.source_meta.get(sid)
         if row is None or not row['date_min']:
             return None, None
@@ -13503,6 +13572,14 @@ class _SiteBuilder:
         when no photo with a page of its own is this record. Read from the
         photo catalog, as the photo pages themselves are chosen
         (`_photo_page_groups`)."""
+        key = self._twin_checked('_photo_of_source_key', sid)
+        if key is None:
+            return None
+        return _rel_href(self.photos_dir / photo_page_name(key), page_dir)
+
+    def _photo_of_source_key(self, sid: str) -> str | None:
+        """The photo group whose page is the record `sid`, or None
+        (`_source_photo_href`)."""
         if self.__dict__.get('_photo_of_source') is None:
             found: dict[str, str] = {}
             pages = self._photo_page_groups()
@@ -13513,10 +13590,7 @@ class _SiteBuilder:
                     if r['source_id']:
                         found.setdefault(normalize_id(str(r['source_id'])), key)
             self._photo_of_source = found
-        key = self._photo_of_source.get(normalize_id(sid))
-        if key is None:
-            return None
-        return _rel_href(self.photos_dir / photo_page_name(key), page_dir)
+        return self._photo_of_source.get(normalize_id(sid))
 
     def _source_step(self, sid: str, row, page_dir: Path) -> dict | None:
         """The records just before and after this one in date order, for the
@@ -13860,8 +13934,12 @@ class _SiteBuilder:
             # A recording first, before anything reads its name: on the
             # shared site one SPEC §19 holds back is never named.
             if Path(f['path']).suffix.lower() in _RECORDING_SUFFIXES:
+                # Its player, its "play from" links and the links other
+                # pages keep to it (`recording_hrefs`) are each site's own:
+                # in `fha site --both` the page is "different".
+                self._held_back('a recording')
                 entry = self._recording_entry(sid, f, page_dir)
-                if self.linked:
+                if self._for_preview():
                     entry['path'] = f['path']
                 entry['kind'] = _file_kind(f['role'], f['copy'])
                 entry['_word'] = _file_word(f['path'])
@@ -13922,7 +14000,7 @@ class _SiteBuilder:
                 # An image is going into a shareable snapshot, past the
                 # living-person gate at the top of this loop.
                 self._warn_if_published_photo_went_unchecked()
-        _name_files(entries, shared=not self.linked)
+        _name_files(entries, shared=not self._for_preview())
         scans = [entry for _rank, entry in sorted(candidates, key=lambda c: c[0])]
         # Players are numbered in file order, so a link from another page
         # (`#play-rec-1-872`) always finds the same recording.
@@ -15983,6 +16061,32 @@ class _SiteBuilder:
             return self._markup(f'<time datetime="{raw}">{_escape(words)}</time>')
         return self._markup(f'<span class="date-words" title="{html.escape(raw, quote=True)}">'
                             f'{_escape(words)}</span>')
+
+    def _says_detail(self, raw_date: str, said: str, show_place: bool, place_html,
+                     preview: bool):
+        """The date and place under a line of a source page's "What this
+        record says", as one site writes it: the family site gives the date
+        in words, the preview as it is stored, and each shows the date only
+        where the line's own words (`said`) do not already say it that way.
+        '' for neither."""
+        raw = raw_date.strip()
+        if preview:
+            show_date = bool(raw_date) and raw_date.casefold() not in said
+            date_html = _html_text(raw) if raw else ''
+        else:
+            show_date = bool(raw_date) and _humanize_edtf(raw_date).casefold() not in said
+            date_html = self._date_words_html(raw) if raw else ''
+        if not (show_date or show_place):
+            return ''
+        parts = ['<span class="say-detail">']
+        if show_date:
+            parts.append(str(date_html))
+        if show_date and show_place and place_html:
+            parts.append(' &middot; ')
+        if show_place:
+            parts.append(str(place_html))
+        parts.append('</span>')
+        return self._markup(''.join(parts))
 
     # - how firmly each key fact is known (#705) -
 
@@ -19040,9 +19144,12 @@ class _SiteBuilder:
         `_gate_last_unknown`, so it belongs straight after the gate call for
         the image just published, with no other gate call in between.
         """
-        if self._withholds(lambda: self.photos_status != 'fresh'):
+        # A warning for the family site's build, never a word on a page (a
+        # page whose build warns is never handed to the preview), so asked
+        # without counting a miss (`fha site --both`).
+        if not self._for_preview() and self.photos_status != 'fresh':
             self._warn_living_photo_check_unavailable(
-                unknown_to_catalog=self._gate_last_unknown)
+                unknown_to_catalog=self.__dict__.get('_gate_last_unknown', False))
 
     def _person_family(self, pid: str, page_dir: Path) -> list[dict]:
         """Friends & Family: the people tied to the person outside the family
@@ -20853,6 +20960,11 @@ class _SiteBuilder:
         return alias_path
 
     def _group_withheld(self, key: str) -> bool:
+        """`_group_withheld_here`, checked against the preview's answer
+        (`_twin_checked`)."""
+        return self._twin_checked('_group_withheld_here', key)
+
+    def _group_withheld_here(self, key: str) -> bool:
         """Does any version of this physical photo belong to a source the
         shared site withholds: a `SOURCE:` keyword naming one, or a file one
         lists in `files:`? Then every version is held back - a restored copy
@@ -22558,10 +22670,34 @@ class _SiteBuilder:
             chosen = self._resolve_profile_photo(pid, linked)
             return chosen if chosen is not None else self._resolve_face_photo(pid, linked)
         if linked is None:
-            # This build's site: where the two sites pick differently, a
-            # choice (`_choice`), so the page is not the same on both.
-            return self._choice(shared=lambda: self._profile_photo_file(pid, False),
-                                linked=lambda: self._profile_photo_file(pid, True))
+            # This build's site. The family site's file is its web copy of
+            # the preview's original: a page reads from it only whether
+            # there is one and the original's shape, so the two sites pick
+            # alike when they pick the same original the same way (a face
+            # cut from a group photo is the family site's alone). Where they
+            # pick differently, a choice (`_choice`): the page is not the
+            # same on both.
+            # The own pick is worked out as the page's own (what it reads
+            # counts, and its memo is marked by that); only the preview's
+            # is worked out as the preview's words.
+            def picked(f):
+                if f is None:
+                    return None
+                src = self._derived_from.get(os.path.normcase(os.path.abspath(f)))
+                return (os.path.normcase(os.path.abspath(src or f)), Path(f).parent.name == 'faces')
+            own = self._profile_photo_file(pid, self._for_preview())
+            table = self.slots
+            if (table is not None and len(table.sites) > 1 and not table.context
+                    and table.own == site_slots.SHARED):
+                try:
+                    theirs = table.within(site_slots.LINKED,
+                                          lambda: picked(self._profile_photo_file(pid, True)))
+                    differs = theirs != picked(own)
+                except Exception:  # noqa: BLE001 (not worked out counts as not the same)
+                    differs = True
+                if differs:
+                    table.count('choice: portrait')
+            return own
         return self._memo(self._profile_photo_cache, (pid, linked), choose)
 
     def _face_names(self) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
@@ -22734,6 +22870,7 @@ class _SiteBuilder:
         def copy() -> Path | None:
             src = Path(__file__).resolve().parent.parent / 'design' / 'placeholders' / f'{stem}.svg'
             dest = self.assets_dir / 'placeholders' / src.name
+            self._no_preview_writes(dest)
             try:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dest)
@@ -22991,7 +23128,7 @@ class _SiteBuilder:
         self._hand_pick_reasons = []
         try:
             found = self._find_image_source(ref)
-            if found is None or (self.linked if linked is None else linked):
+            if found is None or (self._for_preview() if linked is None else linked):
                 return found
             # The file's own attachment, and - whatever state the catalog is
             # in - its physical photo's other versions: a restored copy of a
@@ -23002,6 +23139,9 @@ class _SiteBuilder:
                     and not self._hand_pick_allows(
                         alias, self._source_reason(self._sources_listing(alias)
                                                    + self._group_sources(group)))):
+                if linked is None:
+                    # The preview shows it (`fha site --both`).
+                    self._held_back('a picture kept home')
                 return None
             self._warn_hand_picked(found)
             self._warn_if_moved_sealed(found)
@@ -23049,8 +23189,17 @@ class _SiteBuilder:
         disk = self._resolve_asset_path(ref)
         if disk is None:
             return None
-        if self.linked:
+        if self._for_preview():
             return disk
+        shown = self._shared_disk_hit(disk)
+        if shown is None:
+            # The preview shows the file (`fha site --both`).
+            self._held_back('a picture kept home')
+        return shown
+
+    def _shared_disk_hit(self, disk: Path) -> Path | None:
+        """`_find_image_source` for a file found on disk by its path, on
+        the family site: the file, or None when it is kept home."""
         # Standalone + a fresh catalog: a disk hit that has no catalog entry
         # (or one that fails the privacy gate) is fail-closed.
         if self.photos_conn is not None:
@@ -23073,6 +23222,11 @@ class _SiteBuilder:
         return disk
 
     def _file_has_withheld_source(self, disk: Path) -> bool:
+        """`_file_has_withheld_source_here`, checked against the preview's
+        answer (`_twin_checked`)."""
+        return self._twin_checked('_file_has_withheld_source_here', disk)
+
+    def _file_has_withheld_source_here(self, disk: Path) -> bool:
         """True when the file at `disk` is attached to any source this
         standalone snapshot does not publish.
 
@@ -23539,7 +23693,9 @@ class _SiteBuilder:
         resolved = self._resolve_image_source(ref, use=use)
         if resolved is None:
             return None
-        if self.linked:
+        # Each site works its picture out apart (`_render_embed`), so the
+        # site is asked without counting.
+        if self._for_preview():
             return {'src': self._asset_href(resolved, page_dir), 'width': None,
                     'height': None, 'phone': None}
         if not _PIL_AVAILABLE:
@@ -23565,7 +23721,11 @@ class _SiteBuilder:
     def _note_photo_in_writing(self, target: str) -> None:
         """Note that the page being built shows the photo `target` in its
         writing (a person's life story, a written story's figures), so the
-        photo's own page can list it under "Where this photo appears"."""
+        photo's own page can list it under "Where this photo appears".
+        Not for the preview's words in `fha site --both`: the note is the
+        family site's, and the preview's own build makes its own."""
+        if self._both_watching() and self.__dict__['_both'].other():
+            return
         label = self._page_label or ''
         if label.startswith('persons/'):
             label += '#life-story'
@@ -23587,6 +23747,20 @@ class _SiteBuilder:
     def _render_embed(self, target: str, caption: str, page_dir: Path, *,
                       number: int | None = None, link_href: str | None = None,
                       popup: dict | None = None) -> str:
+        """`_render_embed_here`, the figure as this build's site draws it.
+        In `fha site --both` the preview's figure (the original, where the
+        family site has its web copy) is worked out by the preview's rules,
+        and the two are one slot (`_merged`); a picture one site shows and
+        the other does not makes the page "different"."""
+        def draw():
+            return self._markup(self._render_embed_here(
+                target, caption, page_dir, number=number, link_href=link_href, popup=popup))
+        own = draw()
+        return str(self._merged(own, self._preview_part(draw), 'a picture in the writing'))
+
+    def _render_embed_here(self, target: str, caption: str, page_dir: Path, *,
+                           number: int | None = None, link_href: str | None = None,
+                           popup: dict | None = None) -> str:
         """A `![[S-id|Caption]]` prose embed → a responsive <figure>. The image is
         capped in height by CSS so a large scan never blows up the page. An
         unresolvable or withheld reference renders nothing (never a raw id).
@@ -24874,7 +25048,7 @@ class _SiteBuilder:
         if self.linked:
             return self._version_records(version, page_dir)
         hidden = {normalize_id(str(rec.get('source_id') or '')) for rec in version}
-        hidden -= set(self.source_pages)
+        hidden = {sid for sid in hidden if sid not in self.source_pages}
         shown = [rec for rec in version
                  if normalize_id(str(rec.get('source_id') or '')) not in hidden]
         parts = [self._version_records(shown, page_dir)] if shown else []
@@ -27726,10 +27900,14 @@ class _SiteBuilder:
         as the display is replaced by the person's shown name (SPEC §18)."""
         if not text:
             return text
-        if not self.linked:
+        if not self._for_preview():
             if self._prose_anonymizer is None:
                 self._prose_anonymizer = prose_person_anonymizer(self.event_privacy_rules())
-            text = self._prose_anonymizer(text)
+            shown = self._prose_anonymizer(text)
+            if shown != text:
+                # The family site hid a person the preview names.
+                self._held_back('a person hidden in a line')
+            text = shown
 
         def words(m: re.Match) -> str:
             if m.group(1):
@@ -27948,7 +28126,7 @@ class _SiteBuilder:
             'story': {'title': view['title'], 'summary': view['summary'],
                       'author': view['author'], 'years': years,
                       'minutes': _story_minutes(view['body']),
-                      'has_popup': 'data-popup="' in str(body),
+                      'has_popup': self._decided(lambda t: 'data-popup="' in t, str(body)),
                       'previous': before, 'next': after,
                       'body': self._markup(body), 'sources': sources, 'record_rows': record_rows,
                       'source_count': len(sources), **mentions}})
@@ -28705,15 +28883,31 @@ class _SiteBuilder:
         face marked, or the picture is already square or a face cut out of
         a photo). Measured from the original, as the cards are
         (`_portrait_card_focus`)."""
+        # Only the family site measures one: the preview's portraits are
+        # never noted in `_row_face_origin` (`_resolve_profile_photo`), so
+        # its rows keep the middle. In `fha site --both` a place the family
+        # site gives counts a miss: the preview's row differs.
+        if self._for_preview():
+            return ''
         if pid in self._row_focus_cache:
-            return self._row_focus_cache[pid]
-        out = ''
-        origin = self._row_face_origin.get(pid)
-        if origin is not None and self._profile_photo_file(pid) is not None:
-            size = _picture_size(Path(origin))
-            if size and size[0] and size[1]:
-                out = _crop_focus(size[0] / size[1], 1.0, self._face_boxes_of_file(Path(origin)))
-        self._row_focus_cache[pid] = out
+            out = self._row_focus_cache[pid]
+        else:
+            def measure() -> str:
+                # The family site's own note, read as such (see above).
+                origin = dict.get(self._row_face_origin, pid)
+                if origin is not None and self._profile_photo_file(pid) is not None:
+                    size = _picture_size(Path(origin))
+                    if size and size[0] and size[1]:
+                        return _crop_focus(size[0] / size[1], 1.0,
+                                           self._face_boxes_of_file(Path(origin)))
+                return ''
+            # Worked out as the family site's own: the preview's row keeps
+            # the middle whatever this finds, and a place found counts below.
+            out = (self.slots.within(self.slots.own, measure)
+                   if self._both_watching() and not self.slots.context else measure())
+            self._row_focus_cache[pid] = out
+        if out:
+            self._held_back('a round picture moved to its face')
         return out
 
     def _home_place_map(self, ranked: list[dict]) -> dict:
@@ -28738,7 +28932,7 @@ class _SiteBuilder:
         accepted claims the site may show count, and only people with a
         page on this build, so no number counts anyone left out."""
         seen: dict[str, set[str]] = {}
-        shown_people = set(self.person_pages)
+        shown_people = self.person_pages
         for r in self.conn.execute(
                 'SELECT c.id, c.source_id, c.status, c.place_id, cp.person_id FROM claims c '
                 'JOIN claim_persons cp ON cp.claim_id = c.id '
@@ -28941,8 +29135,12 @@ class _SiteBuilder:
         # ancestor (it sits under the search box, in the same row)? A few
         # lines or none leave the welcome column short, and the page holds
         # the ancestor's picture lower so no hole opens under the search box.
-        intro_long = ('<figure' in str(intro)
-                      or len(re.sub(r'<[^>]+>', ' ', str(intro)).split()) >= _HOME_INTRO_LONG_WORDS)
+        # Read with the words filled in: a picture in the writing is held in
+        # a slot when the two sites draw it differently.
+        intro_long = self._decided(
+            lambda t: ('<figure' in t
+                       or len(re.sub(r'<[^>]+>', ' ', t).split()) >= _HOME_INTRO_LONG_WORDS),
+            str(intro))
 
         # The banner and the words over it. `fha.yaml site: hero:` is either a
         # scalar photo ref (an S-id or path) or a mapping documented in
@@ -29363,7 +29561,9 @@ class _SiteBuilder:
                 rec = None
             if rec is not None and not rec.get('undecodable') and not rec['parse_errors']:
                 meta = rec['meta'] or {}
-        private = set() if self.linked else (
+        # Each name the family site drops counts (`_withholds`), so the site
+        # is asked here without counting.
+        private = set() if self._for_preview() else (
             self.restricted_names.get(pid, set()) | person_restricted_names(meta))
         names: list[tuple[str, str]] = []
         for field, value, marker in person_other_name_entries(meta):
@@ -31055,6 +31255,7 @@ class _SiteBuilder:
         def copy() -> Path | None:
             src = _SYMBOLS_DIR / f'{stem}.svg'
             dest = self.assets_dir / 'symbols' / src.name
+            self._no_preview_writes(dest)
             try:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dest)
@@ -31393,6 +31594,88 @@ class _SiteBuilder:
         if self.slots is None:
             return (linked if self.linked else shared)()
         return self.slots.choose({site_slots.SHARED: shared, site_slots.LINKED: linked})
+
+    def _preview_part(self, fn):
+        """In `fha site --both`, `fn()` worked out as the preview's own words
+        (`site_slots.SlotTable.within`): for a part of a record page the two
+        sites work out apart (a source's Files list, its scans), which the
+        page then holds in a block or slots of its own (`_block`,
+        `_merged`). `fn` asks `_for_preview`, never `self.linked`. None in
+        any other build, and inside another site's words; a part that cannot
+        be worked out for the preview is a miss (the page is "different")
+        and None too."""
+        table = self.slots
+        if (table is None or len(table.sites) < 2 or table.context
+                or table.own != site_slots.SHARED):
+            return None
+        try:
+            return table.within(site_slots.LINKED, fn)
+        except Exception:  # noqa: BLE001 (not worked out counts as not the same)
+            table.count('preview part failed')
+            return None
+
+    def _twin_checked(self, name: str, *args):
+        """`getattr(self, name)(*args)`, an answer worked out from what the
+        build reads once for the whole site (which records have pages, which
+        photos are kept home). In `fha site --both` the family site's answer
+        is worked out as its own (`site_slots.SlotTable.within`: what it
+        reads there does not count), and the preview's builder (`Twin`,
+        prepared on the same records) gives its own: an answer that differs
+        is a miss, so a page counts only where the two sites' lists differ
+        for what it asks, not wherever a list differs at all."""
+        fn = getattr(self, name)
+        if not self._both_watching() or self.slots.context:
+            return fn(*args)
+        table = self.slots
+        own = table.within(table.own, lambda: fn(*args))
+        try:
+            theirs = getattr(self.__dict__['_both'].twin, name)(*args)
+        except Exception:  # noqa: BLE001 (not worked out counts as not the same)
+            table.count(f'not worked out for the preview: {name}')
+            return own
+        if not site_both._same(own, theirs):
+            table.count(f'differs: {name}')
+        return own
+
+    def _merged(self, own, other, why: str = 'parts differ'):
+        """`own` (this build's site's value of a page part: words, or dicts
+        and lists of them) with `other` (the preview's, `_preview_part`)
+        folded in: where the two differ in words only, a slot holds each
+        site's words (`site_slots.SlotTable.slot`); anything else that
+        differs (a line on one site only, a different number of pages) is
+        a miss, and `own` comes back as it is. `other` None: `own`."""
+        if other is None or self.slots is None:
+            return own
+        table = self.slots
+
+        class _Differs(Exception):
+            pass
+
+        def merge(a, b):
+            if isinstance(a, str) and isinstance(b, str):
+                if type(a) is type(b) and a == b:
+                    return a
+                if not a or not b:
+                    raise _Differs
+                # Words for each site, as `_slot` keeps them: a text that
+                # cannot be a slot is a miss there.
+                return table.slot({table.own: lambda: a, site_slots.LINKED: lambda: b})
+            if type(a) is dict and type(b) is dict:
+                if list(a) != list(b):
+                    raise _Differs
+                return {k: merge(a[k], b[k]) for k in a}
+            if type(a) in (list, tuple) and type(b) is type(a):
+                if len(a) != len(b):
+                    raise _Differs
+                return type(a)(merge(x, y) for x, y in zip(a, b))
+            if type(a) is type(b) and _same_plain(a, b):
+                return a
+            raise _Differs
+        try:
+            return merge(own, other)
+        except _Differs:
+            table.count(why)
+            return own
 
     def _filled(self, text: str, where: str = 'page', site: str | None = None) -> str:
         """`text` with its slots filled in for `site` (this build's own by
@@ -31897,9 +32180,12 @@ class _SiteBuilder:
 
     def _no_preview_writes(self, path: Path) -> None:
         """In `fha site --both`, nothing worked out for the preview's words
-        of a slot may write into the family site's folder: that page is not
-        written (it fails, and the family site is held back until it can be
-        built), and nothing is put in the folder for it."""
+        of a slot may write into the family site's folder, and nothing is put
+        in the folder for it. Raised inside a slot's words, it is a miss: the
+        family site's page is written and is never handed to the preview
+        (`site_slots.SlotTable.slot`). Raised anywhere else (a block, a
+        choice), that page fails, and the family site is held back until it
+        can be built."""
         if self._both_watching() and self.__dict__['_both'].other():
             raise site_slots.CrossedSites(
                 f'{Path(path).name}: a file was about to be written into the family '
@@ -31987,6 +32273,11 @@ class _SiteBuilder:
             self.__dict__['_both'].segment()
             both_start = self.slots.counted
             self._both_unit = {'texts': {}, 'why': None}
+            d = self.__dict__
+            if d.get('_footnotes') is not None or d.get('_fn_on_page'):
+                # A page before this one failed with its footnotes still
+                # set (`site_both.NOT_WATCHED`): not the same on both.
+                self._both_unit['why'] = 'a page before it failed'
         failures_before = len(self._page_failures)
         failed: Exception | None = None
         seen_on, self._photo_seen_on = self._photo_seen_on, {}

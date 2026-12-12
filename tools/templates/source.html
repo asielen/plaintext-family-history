@@ -28,7 +28,7 @@
       <tr id="{{ c.row_id }}"{% if workbench and c.parked %} class="wb-parked"{% elif workbench and c.status == 'suggested' %} class="wb-suggested"{% endif %}>
         <td class="claim-mark{% if c.mark %} mark-{{ c.mark }}{% endif %}">{% if c.mark %}{% set m = source.marks[c.mark] %}<span aria-hidden="true" title="{{ m.words }}">{{ m.sign }}</span><span class="visually-hidden">{{ m.words }}</span>{% endif %}</td>
         <td>{{ c.value }}{% if c.status == 'accepted' and c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}
-          {%- if c.show_date or c.show_place %}<span class="say-detail">{% if c.show_date %}{{ c.date }}{% endif %}{% if c.show_date and c.show_place and c.place %} &middot; {% endif %}{% if c.show_place %}{{ c.place }}{% endif %}</span>{% endif %}
+          {{- c.detail }}
           {%- if c.instead %}<span class="say-instead">{{ c.instead.who }}&rsquo;s page has {% if c.instead.date or c.instead.place %}{{ c.instead.date }}{% if c.instead.date and c.instead.place %} in {% endif %}{{ c.instead.place }}{% else %}a different record{% endif %}.</span>{% endif %}
           {%- if c.back_html %}<span class="row-back">{{ c.back_html }}</span>{% endif %}</td>
         <td class="say-for"><span class="say-type">{{ c.supports }}</span>{% if c.used_on_html %} <span class="say-who">for {{ c.used_on_html }}</span>{% endif %}</td>{% call owner_only() %}
@@ -73,6 +73,25 @@
   <ul class="prows people-named">{% for p in source.people_named %}{{ parts.person_row(p) }}{% endfor %}</ul>
   {% endif %}
 {%- endmacro %}
+{#- The Files list. Each site lists its own (`build_source_page`): the family
+    site its web copies, the preview every file, linking the original. -#}
+{%- macro files_section(files) %}
+  <h2>Files</h2>
+  <ul class="files">
+    {% for f in files %}
+    <li{% if not f.thumb_href %} class="file-text"{% endif %}>
+      {% if f.thumb_href %}
+      <a href="{{ f.link_href }}" target="_blank" rel="noopener"><img class="thumb" src="{{ f.small_href or f.thumb_href }}"{% if f.tile_size %} width="{{ f.tile_size[0] }}" height="{{ f.tile_size[1] }}"{% endif %} alt="{{ source.title }}{% if f.kind %} ({{ f.kind | lower }}){% endif %}" loading="lazy"></a>
+      <span>{{ f.label }}</span>
+      <a class="full-size-link" href="{{ f.link_href }}" target="_blank" rel="noopener">full size</a>
+      {% elif f.link_href %}<a href="{{ f.link_href }}" target="_blank" rel="noopener">{{ f.label }}</a>
+      {% else %}{{ f.label }}{% endif %}
+      {% if f.note %}<span class="note">{{ f.note }}</span>{% endif %}
+      {% if workbench and f.path %}<a class="wb-fix" href="#" data-wb-open-file="{{ f.path }}">open</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endmacro %}
 {#- What it reads (P2): the record's own words, with a switch when there is
     a translation too (both, one under the other, without script). A page
     heading that found its page of the scan says "See page 2"; with script
@@ -131,13 +150,16 @@
     full width. With words beside the record the facts sit in the frame
     under both, so on a phone they come before the words: the reader meets
     what the record says and who it names without scrolling through every
-    page of its text first. -#}
-{% set side = has_record and not words_here and has_facts and not (linked or workbench or source.has_play) and (source.claims | length) <= 5 and (source.people_named | length) <= 5 %}
+    page of its text first. The owner's preview keeps the facts under the
+    frame: `side` is the family site's, drawn there alone (`shared_only`),
+    and the preview's place for them under the frame is its own
+    (`owner_only`), so one render holds both. -#}
+{% set side = has_record and not words_here and has_facts and not (workbench or source.has_play) and (source.claims | length) <= 5 and (source.people_named | length) <= 5 %}
 {% set facts_below = words_here and has_facts %}
 <article class="source">
   {#- Two columns in one frame (P3): the title, the facts and the citation
       first in the page, the record at the left on a wide screen. -#}
-  <div class="source-frame{% if has_record or reads_left %} has-record{% endif %}{% if side %} has-facts{% endif %}{% if words_here %} has-reads{% endif %}{% if listen_here %} has-listen{% endif %}{% if reads_left %} reads-left{% endif %}{% if facts_below %} facts-below{% endif %}">
+  <div class="source-frame{% if has_record or reads_left %} has-record{% endif %}{% if side %}{% call shared_only() %} has-facts{% endcall %}{% endif %}{% if words_here %} has-reads{% endif %}{% if listen_here %} has-listen{% endif %}{% if reads_left %} reads-left{% endif %}{% if facts_below %} facts-below{% endif %}">
   <div class="source-head">
   <p class="page-kind">{{ source.kind_line }}</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ source.title }}</h1>
@@ -208,12 +230,17 @@
   {#- What this record says and who it names: in the column beside the
       record so the facts are in the first screen, or under the record and
       its words, and before the words in the page. -#}
-  {% if side or facts_below %}
+  {% if facts_below %}
   <div class="source-facts">
   {{ says_section() }}
   {{ people_section() }}
   </div>
-  {% endif %}
+  {% elif side %}{% call shared_only() %}
+  <div class="source-facts">
+  {{ says_section() }}
+  {{ people_section() }}
+  </div>
+  {% endcall %}{% endif %}
   {#- What it reads: at the right of the record, under the title and the
       citation, scrolling inside itself on a wide screen and turning to the
       page in view; with no record, at the left. On a phone, after the facts. -#}
@@ -273,7 +300,10 @@
   {% if not (side or facts_below) %}
   {{ says_section() }}
   {{ people_section() }}
-  {% endif %}
+  {% elif side %}{% call owner_only() %}
+  {{ says_section() }}
+  {{ people_section() }}
+  {% endcall %}{% endif %}
 
   {#- A proof argument's own words: why the conclusion above holds, each
       part under the heading the record gives it. -#}
@@ -303,23 +333,7 @@
       with the shared record row once every page is built (`_fill_related_sources`). -#}
   {% if source.related %}<!--fha-related-->{% endif %}
 
-  {% if source.files %}
-  <h2>Files</h2>
-  <ul class="files">
-    {% for f in source.files %}
-    <li{% if not f.thumb_href %} class="file-text"{% endif %}>
-      {% if f.thumb_href %}
-      <a href="{{ f.link_href }}" target="_blank" rel="noopener"><img class="thumb" src="{{ f.small_href or f.thumb_href }}"{% if f.tile_size %} width="{{ f.tile_size[0] }}" height="{{ f.tile_size[1] }}"{% endif %} alt="{{ source.title }}{% if f.kind %} ({{ f.kind | lower }}){% endif %}" loading="lazy"></a>
-      <span>{{ f.label }}</span>
-      <a class="full-size-link" href="{{ f.link_href }}" target="_blank" rel="noopener">full size</a>
-      {% elif f.link_href %}<a href="{{ f.link_href }}" target="_blank" rel="noopener">{{ f.label }}</a>
-      {% else %}{{ f.label }}{% endif %}
-      {% if f.note %}<span class="note">{{ f.note }}</span>{% endif %}
-      {% if workbench and f.path %}<a class="wb-fix" href="#" data-wb-open-file="{{ f.path }}">open</a>{% endif %}
-    </li>
-    {% endfor %}
-  </ul>
-  {% endif %}{% if source.has_recordings %}
+  {% if source.files or source.preview_files %}{% call shared_only() %}{% if source.files %}{{ files_section(source.files) }}{% endif %}{% endcall %}{% call owner_only() %}{% if source.preview_files %}{{ files_section(source.preview_files) }}{% endif %}{% endcall %}{% endif %}{% if source.has_recordings %}
   {% include "_recording_script.html" %}{% endif %}
 
   {% if source.step %}

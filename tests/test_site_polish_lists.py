@@ -400,6 +400,7 @@ class AvatarFocusTests(lists._Lists):
         picture = self.root / 'wide.jpg'
         Image.new('RGB', (1200, 400), 'white').save(picture)
         b = site._SiteBuilder.__new__(site._SiteBuilder)
+        b.linked = False  # the family site: only it measures a focus
         b._row_focus_cache = {}
         b._row_face_origin = {'p-x': picture}
         b._profile_photo_file = lambda pid: picture
