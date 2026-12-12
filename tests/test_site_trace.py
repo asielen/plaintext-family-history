@@ -620,6 +620,118 @@ class TraceAuditTests(unittest.TestCase):
                 claims = {c['id'] for f in answer['feeds'] for c in f.get('claims') or []}
                 self.assertIn('c-h0usec1a1m', claims)
 
+    def test_an_extracted_text_attachment_is_what_the_record_reads(self):
+        # The page shows a scan's extracted text as "What it reads": that
+        # file is where its words are, as the site picks it.
+        root = Path(self.tmp.name) / 'extracted'
+        (root / '.cache').mkdir(parents=True)
+        shutil.copy(self.root / '.cache' / 'index.sqlite', root / '.cache' / 'index.sqlite')
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        conn.execute("UPDATE source_files SET role = 'extracted-text' "
+                     "WHERE source_id = 's-4f5f215e60' AND role = 'transcript'")
+        conn.commit()
+        conn.close()
+        got = self.st.trace(root, 'sources/s-4f5f215e60.html', 'transcription', out_dir=self.out)
+        self.assertIn('documents/census/1880-census-fairview-hartley-household_s-4f5f215e60.txt',
+                      _feed_files(got['answer']))
+
+    def test_the_life_map_names_only_the_records_it_draws(self):
+        # An undated record and one at a place with no position are not
+        # stops on the map, so the trace does not name them behind it.
+        root = Path(self.tmp.name) / 'map-stops'
+        shutil.copytree(self.root, root)
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        conn.execute("INSERT INTO places (id, name, hierarchy) VALUES "
+                     "('l-n0p1n00001', 'Nowhere Farm', 'Nowhere Farm, Kansas')")
+        conn.executemany(
+            "INSERT INTO claims (id, source_id, type, value, status, place_id, date_edtf, "
+            "date_min, date_max) VALUES (?, 's-4f5f215e60', 'residence', ?, 'accepted', ?, ?, ?, ?)",
+            [('c-und4ted001', 'Thomas lived in Fairview', FAIRVIEW, None, None, None),
+             ('c-unp1nned01', 'Thomas lived at Nowhere Farm', 'l-n0p1n00001', '1885',
+              '1885-01-01', '1885-12-31')])
+        conn.executemany("INSERT INTO claim_persons (claim_id, person_id, position) VALUES (?, ?, 0)",
+                         [('c-und4ted001', THOMAS), ('c-unp1nned01', THOMAS)])
+        conn.commit()
+        conn.close()
+        import site_trace
+        conn = site_trace._open_index(root)
+        try:
+            view, _ev = site_trace._site_view(root, self.out, None, conn, 'person', THOMAS)
+            self.assertIsNotNone(view)
+            try:
+                entries = {c['id'] for c, _pos in view._person_map_claims(THOMAS)}
+                drawn = view.trace_claims('person', THOMAS, 'life-map', self.out / 'persons')
+            finally:
+                view.close()
+        finally:
+            conn.close()
+        self.assertTrue(drawn)
+        for cid in ('c-und4ted001', 'c-unp1nned01'):
+            if cid in entries:          # the map reads it, and leaves it off
+                self.assertNotIn(cid, drawn)
+
+    def test_a_spouses_name_in_the_married_row_traces_to_her_record(self):
+        got = self._trace(f'persons/{THOMAS}.html', 'Margaret A. Cole')
+        answer = got['answer']
+        self.assertEqual(answer.get('fact'), 'marriage', answer)
+        self.assertIn('fha person rename p-cd795c61e0', answer['edit'])
+
+    def test_the_roles_part_names_a_lodge_membership(self):
+        # The roles panel reads membership ties (`relationship` claims) as
+        # well as jobs: the trace names what the panel chose, unfiltered.
+        answer = self._trace(f'persons/{THOMAS}.html', 'roles')['answer']
+        claims = {c['id'] for f in answer['feeds'] for c in f.get('claims') or []}
+        self.assertIn('c-4q2p9k3n7m', claims)
+
+    def test_words_of_a_role_trace_to_the_record_not_the_biography(self):
+        answer = self._trace(f'persons/{THOMAS}.html', 'Fairview Masonic')['answer']
+        self.assertEqual(answer.get('section'), 'roles', answer)
+        self.assertIn('c-4q2p9k3n7m', json.dumps(answer['feeds']))
+        self.assertNotIn('Biography', answer['edit'])
+
+    def test_an_index_only_answer_says_so(self):
+        root = Path(self.tmp.name) / 'index-only'
+        (root / '.cache').mkdir(parents=True)
+        shutil.copy(self.root / '.cache' / 'index.sqlite', root / '.cache' / 'index.sqlite')
+        answer = self.st.trace(root, f'persons/{THOMAS}.html', '#fact-birth',
+                               out_dir=self.out)['answer']
+        self.assertIn('search index', json.dumps(answer['feeds']))
+        built = self._trace(f'persons/{THOMAS}.html', '#fact-birth')['answer']
+        self.assertNotIn('search index', json.dumps(built['feeds']))
+
+    def test_private_words_are_not_where_shown_words_come_from(self):
+        # The same sentence sits in a private paragraph of the Biography and
+        # in the Stories, which the shared page shows: it is the Story's.
+        sentence = 'He kept bees behind the depot every summer.'
+        root = Path(self.tmp.name) / 'private-words'
+        (root / '.cache').mkdir(parents=True)
+        shutil.copy(self.root / '.cache' / 'index.sqlite', root / '.cache' / 'index.sqlite')
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        rel = conn.execute('SELECT path FROM persons WHERE id = ?',
+                           (THOMAS,)).fetchone()[0].replace('\\', '/')
+        conn.close()
+        text = (self.root / rel).read_text(encoding='utf-8')
+        text = text.replace('## Biography\n', f'## Biography\n\n<!-- private -->\n{sentence}\n'
+                                              '<!-- /private -->\n', 1)
+        text = text.replace('## Stories\n', f'## Stories\n\n{sentence}\n', 1)
+        (root / rel).parent.mkdir(parents=True)
+        (root / rel).write_text(text, encoding='utf-8')
+        site_dir = Path(self.tmp.name) / 'private-words-site'
+        (site_dir / 'persons').mkdir(parents=True)
+        (site_dir / '.fha-site').write_text('', encoding='utf-8')
+        (site_dir / 'persons' / f'{THOMAS}.html').write_text(
+            f'<html><body id="{THOMAS}" class="page page-person"><main>'
+            '<section id="stories" class="section section-stories">'
+            f'<h2 class="section-heading">Stories</h2><p>{sentence}</p></section>'
+            '</main></body></html>', encoding='utf-8')
+        answer = self.st.trace(root, f'persons/{THOMAS}.html', sentence, out_dir=site_dir)['answer']
+        self.assertEqual(answer['feeds'][0].get('heading'), 'Stories', answer)
+
+    def test_a_married_name_is_changed_in_its_own_field(self):
+        answer = self._trace('persons/p-cd795c61e0.html', 'Margaret Hartley')['answer']
+        self.assertEqual(answer['feeds'][0].get('field'), 'married_name', answer)
+        self.assertIn('--field married_name', answer['edit'])
+
     def test_options_between_the_page_and_the_words(self):
         code, out, err = _run('trace', f'persons/{THOMAS}.html', '--json', 'life-story',
                               '--root', str(self.root), '--out', str(self.out))

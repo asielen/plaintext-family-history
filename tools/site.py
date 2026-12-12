@@ -7694,6 +7694,26 @@ _STOP_ORDER = ('birth', 'baptism', 'marriage', 'divorce', 'death', 'burial', 'im
                'residence', 'census', 'military', 'education', 'occupation')
 
 
+def source_text_files(files) -> dict[str, str]:
+    """The attached files whose words a source page shows, from its
+    `source_files` rows in their order: {'transcript': path, 'translation':
+    path}, each slot only when there is one. A transcript or transcription
+    comes first, then extracted text, then a typed record with no role (an
+    obituary kept as a text file is the record's own words, SPEC §6).
+    `_read_source_texts` reads them, and `fha site trace` names them."""
+    wanted = {'transcript': 0, 'transcription': 0, 'extracted-text': 1, '': 2,
+              'translation': 0}
+    best: dict[str, tuple[int, str]] = {}
+    for f in files:
+        role = (f['role'] or '').strip().lower()
+        if role not in wanted or Path(f['path'] or '').suffix.lower() not in TRANSCRIPT_TEXT_SUFFIXES:
+            continue
+        slot = 'translation' if role == 'translation' else 'transcript'
+        if slot not in best or wanted[role] < best[slot][0]:
+            best[slot] = (wanted[role], f['path'])
+    return {slot: rel for slot, (_rank, rel) in best.items()}
+
+
 def _journey_stops(entries) -> tuple[list[dict], list, list]:
     """One person's stops, from their records in the timeline's order, each
     with the pin it lands on (None for a place with no map position): the
@@ -14213,21 +14233,8 @@ class _SiteBuilder:
                             for f in files)
         if has_recording and not self._recording_is_public(sid):
             return None, None
-        # A typed record with no role (an obituary kept as a text file) is
-        # the record's own words (SPEC §6), so it shows them too, after any
-        # transcript a scan carries.
-        wanted = {'transcript': 0, 'transcription': 0, 'extracted-text': 1, '': 2,
-                  'translation': 0}
-        best: dict[str, tuple[int, str]] = {}
-        for f in files:
-            role = (f['role'] or '').strip().lower()
-            if role not in wanted or Path(f['path'] or '').suffix.lower() not in TRANSCRIPT_TEXT_SUFFIXES:
-                continue
-            slot = 'translation' if role == 'translation' else 'transcript'
-            if slot not in best or wanted[role] < best[slot][0]:
-                best[slot] = (wanted[role], f['path'])
         out: dict[str, dict | None] = {'transcript': None, 'translation': None}
-        for slot, (_rank, rel) in best.items():
+        for slot, rel in source_text_files(files).items():
             try:
                 path = resolve_path(rel, self.fha_config, self.archive_root)
                 self._note_external(path)
@@ -16673,7 +16680,13 @@ class _SiteBuilder:
             elif part == 'roles':
                 ids = [r['id'] for r, _key in self._person_role_claims(rid)]
             elif part == 'life-map':
-                ids = [c['id'] for c, _pos in self._person_map_claims(rid)]
+                # Only the records the map draws: `_journey_stops` leaves
+                # off one with no usable date or no position.
+                entries = self._person_map_claims(rid)
+                stops, undated, unplaced = _journey_stops(entries)
+                left_off = set(undated) | set(unplaced)
+                ids = ([c['id'] for c, _pos in entries if c['id'] not in left_off]
+                       if len({s['place'] for s in stops}) >= 2 else [])   # no map under two pins
             elif part == 'friends':
                 ids = [r['claim_id'] for rows in self._person_friend_ties(rid).values()
                        for r in rows if r['claim_id']]
