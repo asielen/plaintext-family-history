@@ -23721,7 +23721,11 @@ class _SiteBuilder:
     def _note_photo_in_writing(self, target: str) -> None:
         """Note that the page being built shows the photo `target` in its
         writing (a person's life story, a written story's figures), so the
-        photo's own page can list it under "Where this photo appears"."""
+        photo's own page can list it under "Where this photo appears".
+        Not for the preview's words in `fha site --both`: the note is the
+        family site's, and the preview's own build makes its own."""
+        if self._both_watching() and self.__dict__['_both'].other():
+            return
         label = self._page_label or ''
         if label.startswith('persons/'):
             label += '#life-story'

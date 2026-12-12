@@ -314,6 +314,38 @@ class NestedWordsTests(unittest.TestCase):
         self.assertEqual(table.within(site_slots.LINKED, inner), site_slots.LINKED)
         self.assertEqual(ran, [site_slots.LINKED])
 
+    def test_preview_words_that_cross_into_the_family_site_are_a_miss(self):
+        import site_slots
+        table = site_slots.SlotTable(site_slots.SHARED, (site_slots.LINKED,))
+
+        def crosses():
+            raise site_slots.CrossedSites('x')
+        out = table.slot({site_slots.SHARED: lambda: 'family words', site_slots.LINKED: crosses})
+        self.assertEqual(table.fill(out, site_slots.SHARED), 'family words')
+        self.assertEqual(table.counted, 1)
+        with self.assertRaises(site_slots.MissingSlotText):
+            table.fill(out, site_slots.LINKED)
+
+
+class PhotoInWritingTests(unittest.TestCase):
+    """A picture the preview's words show in a life story is not noted as
+    shown on the family site: the family site's photo page would otherwise
+    name a story that does not show it there."""
+
+    def test_the_previews_words_note_no_photo_in_the_writing(self):
+        import site_slots
+        table = site_slots.SlotTable(site_slots.SHARED, (site_slots.LINKED,))
+        builder = site._SiteBuilder.__new__(site._SiteBuilder)
+        builder.__dict__.update({'_both': site_both.Watch(table), 'slots': table,
+                                 '_page_label': 'persons/p-x.html', '_photo_seen_on': {}})
+        builder._resolve_photo_ref = lambda ref: Path('photos/a.jpg')
+        builder._path_group_key = lambda path: 'STEM:photos:a'
+        builder._photo_page_groups = lambda: {'STEM:photos:a': []}
+        table.within(site_slots.LINKED, lambda: builder._note_photo_in_writing('a.jpg'))
+        self.assertEqual(builder._photo_seen_on, {})
+        builder._note_photo_in_writing('a.jpg')
+        self.assertEqual(builder._photo_seen_on, {'STEM:photos:a': ['persons/p-x.html#life-story']})
+
 
 class BothWithPhotoCatalogTests(_BothCase):
     photos = True

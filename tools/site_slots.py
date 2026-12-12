@@ -229,7 +229,9 @@ class SlotTable:
         for site in self.sites[1:]:
             try:
                 value = self.within(site, texts[site])
-            except MissingSlotText:      # words worked out from a miss
+            # Words worked out from a miss, or that tried to write into the
+            # own site: that page is never filled in for this site.
+            except (MissingSlotText, CrossedSites):
                 return self._miss(own_value) if str(own_value) else self._miss(own_raw)
             got[site] = '' if value is None else value
         words = {site: str(v) for site, v in got.items()}
