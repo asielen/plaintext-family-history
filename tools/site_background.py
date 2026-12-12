@@ -43,6 +43,17 @@ CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 
 WATCH, STATUS, STOP = 'fha site --watch', 'fha site --status', 'fha site --stop'
 
+# Set in the background build's environment. A background build always
+# builds, so its progress and end are in the status `--watch` shows: it
+# never takes the quick build's "nothing has changed" stop (`site_noop`),
+# which would end it before it reported anything.
+CHILD_ENV = 'FHA_SITE_BACKGROUND_CHILD'
+
+
+def is_child() -> bool:
+    """Is this process a build `--background` started?"""
+    return os.environ.get(CHILD_ENV) == '1'
+
 
 # -- refusing flags that make no sense with --background --------------------
 
@@ -109,7 +120,7 @@ def launch(root: Path, argv: list[str], *, windows: bool | None = None):
     windows = (os.name == 'nt') if windows is None else windows
     output = Path(root) / OUTPUT_FILE
     output.parent.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
+    env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8', **{CHILD_ENV: '1'})
     kwargs: dict = {'stdin': subprocess.DEVNULL, 'cwd': str(root), 'env': env,
                     'close_fds': True}
     with open(output, 'wb') as sink:

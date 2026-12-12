@@ -685,8 +685,11 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # A page that is new has no record to read back: it is built.
     rebuild = (rebuild & expected) | (expected - set(units))
     # The pages not rebuilt still show what they read last time (checked
-    # unchanged above), so their files stay in this build's record.
-    builder.external_reads.update(manifest.get('external') or {})
+    # unchanged above), so their files stay in this build's record. A file
+    # that changed is left for the pages rebuilt from it to note afresh, so
+    # the record holds its size and time now, not the old ones.
+    builder.external_reads.update({path: sig for path, sig in (manifest.get('external') or {}).items()
+                                   if path not in changed_outside})
     builder.photo_name_walks.update(manifest.get('photo_names') or {})
     if known is not None:
         builder.ancestry_by_source = known

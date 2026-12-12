@@ -50,7 +50,10 @@ per line, each with a type `t`:
           the whole build (`site_status.BuildTimer.absorb_report`).
 
 A line cut short by a kill is ignored. A journal with an `end` line is the
-folder's build record for `fha site --changed` (`build_record`). A carried
+folder's build record for `fha site --changed` (`build_record`). Beside it,
+a build that finished in place keeps a small key, `last-build-key-<hash>.json`
+(`key_path`, `site_noop`), so a quick build with nothing to do can stop at
+once without reading the journal. A carried
 unit whose files are gone from the staging folder is built again
 (`units_missing_files`).
 
@@ -104,6 +107,12 @@ def folder_key(out_dir: Path) -> str:
 def journal_path(archive_root: Path, out_dir: Path) -> Path:
     """Where the journal of the site in `out_dir` lives."""
     return Path(archive_root) / JOURNAL_DIR / f'journal-{folder_key(out_dir)}.jsonl'
+
+
+def key_path(archive_root: Path, out_dir: Path) -> Path:
+    """Where the key of the folder's last finished build lives, which lets a
+    quick build with nothing to do stop at once (`site_noop`)."""
+    return Path(archive_root) / JOURNAL_DIR / f'last-build-key-{folder_key(out_dir)}.json'
 
 
 def legacy_record_path(archive_root: Path, out_dir: Path) -> Path:
@@ -382,8 +391,10 @@ def _jsonable(value):
 
 
 def forget(archive_root: Path, out_dir: Path) -> None:
-    """Remove the folder's journal (and a build record from before it)."""
-    for path in (journal_path(archive_root, out_dir), legacy_record_path(archive_root, out_dir)):
+    """Remove the folder's journal (and a build record from before it, and
+    the key of its last finished build)."""
+    for path in (journal_path(archive_root, out_dir), legacy_record_path(archive_root, out_dir),
+                 key_path(archive_root, out_dir)):
         try:
             path.unlink()
         except OSError:
