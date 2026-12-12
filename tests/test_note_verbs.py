@@ -1008,30 +1008,43 @@ class DiscoveryEditTests(_Base):
         undo = [m.text for m in result.messages if 'To undo:' in m.text][0]
         self.assertIn('confirm discovery --edit 1 ' + shell_quote('Proved the parents of Thomas Hartley.'), undo)
 
-    def test_entries_are_counted_the_way_the_site_reads_them(self) -> None:
-        self.log.write_bytes((
-            '# Discoveries Log\n'
-            '- 2026-07-03: First entry\n'
-            'runs on in a lazy line.\n'
-            '  - a sub-bullet is not an entry\n'
-            '\n'
-            '  A second paragraph, indented.\n'
-            '\n'
-            '- 2026-08-10: Second entry.\n'
-            '\n'
-            'Loose text after a blank line ends it.\n'
-            '- 2026-09-01: Third entry.\n').encode('utf-8'))
-        result = confirm.run_list_discoveries(self.root)
-        lines = [m.text for m in result.messages]
-        self.assertEqual(len(lines), 3, lines)
-        confirm.run_edit_discovery(self.root, number=1, remove=True)
-        self.assertEqual(self.text(), (
-            '# Discoveries Log\n'
-            '\n'
-            '- 2026-08-10: Second entry.\n'
-            '\n'
-            'Loose text after a blank line ends it.\n'
-            '- 2026-09-01: Third entry.\n'))
+    def _refused(self, body: str, **kw) -> None:
+        self.log.write_bytes(body.encode('utf-8'))
+        before = self.log.read_bytes()
+        for args in ({'remove': True}, {'text': 'New words.'}):
+            result = confirm.run_edit_discovery(self.root, number=1, **args)
+            self.assertNotEqual(result.exit_code, EXIT_CLEAN, body)
+            self.assertIn('by hand', self.said(result))
+            self.assertEqual(self.log.read_bytes(), before)
+        listed = confirm.run_list_discoveries(self.root)
+        self.assertIn('will not touch', self.said(listed))
+
+    def test_a_private_fence_on_either_side_is_never_touched(self) -> None:
+        self._refused('# Log\n- 2026-07-03: One.\n<!-- private -->\n- 2026-08-10: Hidden.\n'
+                      '<!-- /private -->\n')
+        self._refused('# Log\n<!-- private -->\n- 2026-08-10: Hidden.\n<!-- /private -->\n'
+                      '- 2026-07-03: One.\n')
+
+    def test_a_heading_a_star_entry_and_a_lazy_line_are_refused(self) -> None:
+        self._refused('# Log\n- 2026-07-03: One.\n## 2027\n- 2027-01-01: Two.\n')
+        self._refused('# Log\n- 2026-07-03: One.\n* 2027-01-01: Star.\n')
+        self._refused('# Log\n- 2026-07-03: One\nruns on, lazily.\n')
+        self._refused('# Log\n- 2026-07-03: One.\n\n  A paragraph after a blank line.\n')
+
+    def test_edit_after_a_star_entry_is_refused_not_a_crash(self) -> None:
+        self.log.write_bytes(b'# Log\n* 2026-07-03: Star.\n- 2026-08-10: Two.\n')
+        result = confirm.run_edit_discovery(self.root, number=1, text='x')
+        self.assertNotEqual(result.exit_code, EXIT_CLEAN)
+
+    def test_the_remove_undo_says_what_it_brings_back_and_prints_the_line(self) -> None:
+        self.log.write_bytes(
+            '# Log\n- 2026-07-03: Proved it. [[p-aaaaaaaaaa]] [[Thomas Hartley]]\n'.encode('utf-8'))
+        result = confirm.run_edit_discovery(self.root, number=1, remove=True)
+        said = self.said(result)
+        self.assertIn('[[Thomas Hartley]]', said)
+        self.assertIn('do not come back', said)
+        self.assertIn('--refs', said)
+        self.assertEqual(self.text(), '# Log\n')
 
     def test_edit_then_the_undo_words_put_it_back(self) -> None:
         confirm.run_edit_discovery(self.root, number=3, text='Changed.')

@@ -1912,47 +1912,58 @@ def run_add_discovery(
 
 # The entry lines of the log: a bullet at the left edge, with any indented lines
 # under it. `##` sections (the site reads those too) are not numbered here.
-_DISCOVERY_BULLET_RE = re.compile(r'^- ')
-_DISCOVERY_ANY_BULLET_RE = re.compile(r'^[ \t]*[-*][ \t]+')
 _DISCOVERY_DATE_RE = re.compile(r'^- (\d{4}-\d{2}-\d{2}): ')
 # The links an entry ends with (`[[p-…]]` or `[P-…]`), kept when only the words change.
 _DISCOVERY_TRAIL_RE = re.compile(
     r'(?:[ \t]+(?:\[\[[^\[\]]+\]\]|\[[A-Za-z]-[0-9A-Za-z]{10}\]))+[ \t]*$')
 
 
-def _discovery_entries(lines: list[str]) -> list[tuple[int, int]]:
-    """(first line, line after the last) of each numbered entry, in file order.
-
-    The same rule the site's discoveries page reads by (`_read_discoveries`),
-    so the numbers `--list` shows are the entries a reader sees: a bullet
-    starts an entry unless it sits two or more columns deeper than the
-    shallowest bullet; an entry runs on over indented lines, blank lines and
-    a lazy continuation line, and ends at unindented text after a blank line."""
-    def indent_of(ln: str) -> int:
-        ln = ln.rstrip('\r')
-        return len(ln) - len(ln.lstrip(' \t'))
-
-    top = min((indent_of(ln) for ln in lines if _DISCOVERY_ANY_BULLET_RE.match(ln)),
-              default=0)
-    spans: list[list[int]] = []
+def _discovery_layout(lines: list[str]) -> tuple[list[tuple[int, int]], list[str]]:
+    """(entries, problems) of the log. An entry is a line that starts with
+    `- ` at column 0 plus the lines right under it that are indented two
+    spaces or more, with no blank line between. A single `# ` title and blank
+    lines are fine. Anything else (a `<!--` line, a `##` heading, a `* ` or
+    indented bullet, an unindented continuation, an indented paragraph after
+    a blank line) is left out of the entries and named in `problems`, because
+    an edit or removal around it could take a private fence or heading with
+    it. The edit verbs refuse while there are any."""
+    entries: list[list[int]] = []
+    problems: list[str] = []
     open_entry = False
+    seen_text = False
     for i, raw in enumerate(lines):
         ln = raw.rstrip('\r')
-        bullet = _DISCOVERY_ANY_BULLET_RE.match(ln)
-        if bullet and (not open_entry or indent_of(ln) < top + 2):
-            spans.append([i, i + 1])
+        if not ln.strip():
+            open_entry = False
+            continue
+        if ln.startswith('- '):
+            entries.append([i, i + 1])
             open_entry = True
-        elif open_entry and (indent_of(ln) > top or not ln.strip()
-                             or lines[spans[-1][1] - 1].strip()):
-            spans[-1][1] = i + 1
+        elif open_entry and ln.startswith('  '):
+            entries[-1][1] = i + 1
         else:
             open_entry = False
-    out = []
-    for first, end in spans:
-        while end > first + 1 and not lines[end - 1].strip():
-            end -= 1                                  # trailing blank lines are not his entry
-        out.append((first, end))
-    return out
+            if ln.startswith('# ') and not seen_text:
+                pass
+            elif ln.lstrip().startswith('<!--'):
+                problems.append(f'line {i + 1} is a comment or marker ({ln.strip()[:40]})')
+            elif ln.startswith('#'):
+                problems.append(f'line {i + 1} is a heading ({ln.strip()[:40]})')
+            else:
+                problems.append(f'line {i + 1} is not a plain `- ` entry or an indented line '
+                                f'under one ({ln.strip()[:40]})')
+        seen_text = True
+    return [(a, e) for a, e in entries], problems
+
+
+_DISCOVERY_BY_HAND = ('Edit notes/discoveries.md by hand: this verb only changes a log made of '
+                      'plain `- ` entries, and will not touch one with anything else in it.')
+
+
+def _discovery_refusal(problems: list[str]) -> str:
+    return ('notes/discoveries.md holds something this verb cannot place exactly: '
+            + '; '.join(problems[:3]) + ('; and more' if len(problems) > 3 else '')
+            + '. ' + _DISCOVERY_BY_HAND + ' Nothing was written.')
 
 
 def _discovery_words(line: str) -> tuple[str, str, str]:
@@ -1984,12 +1995,15 @@ def run_list_discoveries(archive_root: Path) -> Result:
         lines = read_text_exact(path).split('\n')
     except (OSError, UnicodeDecodeError) as e:
         return _fail(result, 'failed', f'cannot read {path}: {e}')
-    entries = _discovery_entries(lines)
+    entries, problems = _discovery_layout(lines)
     for n, (i, _j) in enumerate(entries, 1):
         result.data['entries'].append(lines[i].rstrip('\r'))
         result.add('info', f'{n}. {lines[i].rstrip(chr(13))[2:]}')
     if not entries:
         result.add('info', 'The log has no entries yet.')
+    if problems:
+        result.add('warning', 'This log has a shape the edit verbs will not touch ('
+                   + '; '.join(problems[:3]) + '). ' + _DISCOVERY_BY_HAND)
     return result
 
 
@@ -2026,17 +2040,15 @@ def run_edit_discovery(
         return _fail(result, 'failed', f'cannot read {path}: {e}')
     nl_style = '\r\n' if '\r\n' in old_text else '\n'
     lines = old_text.split('\n')
-    entries = _discovery_entries(lines)
+    entries, problems = _discovery_layout(lines)
+    if problems:
+        return _fail(result, 'failed', _discovery_refusal(problems))
     if not (isinstance(number, int) and 1 <= number <= len(entries)):
         return _notfound(
             result, f'There is no entry {number}: the log has {len(entries)}. '
             '`fha confirm discovery --list` numbers them. Nothing was written.',
             next_step='fha confirm discovery --list')
     first, after = entries[number - 1]
-    if not remove and not _DISCOVERY_BULLET_RE.match(lines[first]):
-        return _fail(result, 'failed', f'entry {number} is not written as a plain `- ` line, so '
-                     'this verb will not rewrite it. Change it by hand in notes/discoveries.md. '
-                     'Nothing was written.')
     old_line = lines[first].rstrip('\r')
     date, old_words, old_trail = _discovery_words(lines[first])
     result.data['old'] = old_line
@@ -2053,13 +2065,12 @@ def run_edit_discovery(
         ids = _ids_in(old_trail)
         if ids:
             undo_bits += ['--refs', shell_quote(','.join(ids))]
-        done = (f'Took entry {number} out of {path.name}: {old_line}{extra}'
-                f'{"" if (extra or old_line.endswith(".")) else "."} Entries after it moved up by '
-                f'one. To undo: {" ".join(undo_bits)} (this adds the words and links back as '
-                'a new entry at the end of the log, not in the old place).')
-        if after - first > 1:
-            done += (' The indented lines under it are not brought back by that command; '
-                     f'they were: {removed!r}.')
+        done = (f'Took entry {number} out of {path.name}. Entries after it moved up by one. '
+                f'It read, word for word: {removed!r}. To undo: {" ".join(undo_bits)}. That '
+                'adds the date, the words and the ID links back as a new entry at the end of '
+                'the log; links written as names ([[Name]]), the old position and any '
+                'indented lines under it do not come back, so paste the line above if you '
+                'need them exactly.')
         result.data['new'] = None
     else:
         words = ' '.join(str(text).split())
@@ -2088,9 +2099,10 @@ def run_edit_discovery(
             done = done.replace(' To undo:', ' The old entry had no links. To undo:')
     new_text = '\n'.join(new_lines)
     # Read back: the entries must be the old ones, less the removed or with the changed one.
-    got = [ln.rstrip('\r') for ln in new_text.split('\n') if _DISCOVERY_BULLET_RE.match(ln)]
-    want = [ln.rstrip('\r') for k, ln in enumerate(lines) if _DISCOVERY_BULLET_RE.match(ln)
-            and not (remove and k == first)]
+    new_split = new_text.split('\n')
+    got = [new_split[i].rstrip('\r') for i, _e in _discovery_layout(new_split)[0]]
+    want = [lines[i].rstrip('\r') for k, (i, _e) in enumerate(entries)
+            if not (remove and k == number - 1)]
     if not remove:
         want[number - 1] = new_first
     if got != want:

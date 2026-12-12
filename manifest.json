@@ -1426,7 +1426,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "8ded43b2d7ec9e094c3d6da209e8931759c91c5ae51fe15c6b942dff089913b6",
+      "sha256": "f4b437d3f70c76b91cb5a8af02ca4da447c5ad1c056ca007b7e9a091b67da3a9",
       "spec_version": "2.77",
       "src": "tools/confirm.py"
     },
@@ -2708,7 +2708,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "9f2e61da71e7b01416ebc891f332b4df97fd7ba89580def4454db866fda82b78",
+      "sha256": "a33c0cb6343cd982d40e0af8de8b24407a6829882719c0dbf95f7cba61647303",
       "spec_version": "2.77",
       "src": "TOOLING.md"
     },
