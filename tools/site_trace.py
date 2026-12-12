@@ -423,14 +423,16 @@ LOOKS = ('For how it looks (colours, sizes, spacing): `fha site look --list`, or
 
 # A fact row's id on a page (`fact-birth`) -> the claim types behind it.
 FACT_CLAIMS = {
-    'birth': ('birth', 'baptism', 'christening'), 'death': ('death',), 'burial': ('burial',),
+    'birth': ('birth',), 'baptism': ('baptism',), 'death': ('death',), 'burial': ('burial',),
     'marriage': ('marriage',), 'children': ('relationship',), 'lived-in': ('residence',),
     'worked': ('occupation',),
 }
 
 # The rows whose claims are all of one kind of fact, so the claims found are
 # the ones behind the row (not, as for children, a family's every tie).
-_ONE_KIND_FACTS = frozenset({'birth', 'death', 'burial', 'marriage', 'worked'})
+_ONE_KIND_FACTS = frozenset({'birth', 'baptism', 'death', 'burial', 'marriage', 'worked'})
+# The Key facts rows the site draws from one picked record (`_fact_evidence`).
+_VITAL_FACTS = frozenset({'birth', 'baptism', 'death', 'burial', 'marriage'})
 
 _ID_RE = re.compile(r'[psleh]-[0-9a-z]{4,}', re.I)
 _PAGE_DIRS = {'p': 'persons', 's': 'sources', 'l': 'places', 'e': 'events'}
@@ -802,9 +804,12 @@ def _heading_line(files: _Files, rel: str, heading: str) -> int | None:
     return files.line_of(rel, rf'^##\s+{re.escape(heading)}\s*$')
 
 
-def _claims_for(conn, ptype: str, rid: str, kinds: str, sources: set[str] | None = None) -> list[dict]:
+def _claims_for(conn, ptype: str, rid: str, kinds: str, sources: set[str] | None = None,
+                *, site=None) -> list[dict]:
     """The accepted claims about record `rid` of the kinds named (a comma
-    list of claim types; '*' and the other words in `TRACE` mean any)."""
+    list of claim types; '*' and the other words in `TRACE` mean any). With
+    `site` (the traced build's own `_SiteBuilder`), only claims that build
+    can show: never a restricted one on the shared site."""
     types = [k for k in kinds.split(',') if k and k not in ('*', 'dated', 'places', 'roles',
                                                             'differ', 'source', 'place', 'event',
                                                             'people')]
@@ -853,9 +858,61 @@ def _claims_for(conn, ptype: str, rid: str, kinds: str, sources: set[str] | None
     if ptype in ('person', 'family'):
         pids = {normalize_id(p) for p in (rid.split('_') if ptype == 'family' else [rid])}
         rows = [r for r in rows if _about(conn, r['id'], r['type'], pids)]
+    if site is not None:
+        rows = [r for r in rows if site.claim_shown(r['id'], r['source_id'])]
     return [{'id': r['id'], 'type': r['type'], 'status': r['status'], 'source': r['source_id'],
              'file': _rel(r['path']), 'value': r['value'] or '', 'date': r['date_edtf'] or ''}
             for r in rows]
+
+
+def _claim_rows(conn, ids: list[str]) -> list[dict]:
+    """Claims by ID, in the order given, shaped as `_claims_for` gives them."""
+    out = []
+    for cid in ids:
+        r = _one(conn, 'SELECT c.id, c.type, c.status, c.value, c.date_edtf, c.source_id, s.path '
+                 'FROM claims c LEFT JOIN sources s ON s.id = c.source_id WHERE c.id = ?', (cid,))
+        if r:
+            out.append({'id': r['id'], 'type': r['type'], 'status': r['status'],
+                        'source': r['source_id'], 'file': _rel(r['path']), 'value': r['value'] or '',
+                        'date': r['date_edtf'] or ''})
+    return out
+
+
+def _site_view(root: Path, out_dir: Path, head: dict | None, conn, ptype: str, rid: str | None):
+    """(the site's own builder for the traced folder's kind of build, the
+    records each Key facts row of a person page cites) - the same code that
+    built the page, so the trace names only what the page used - or
+    (None, None) when it cannot be set up (then the trace answers from the
+    index alone). Writes nothing."""
+    if conn is None:
+        return None, None
+    import contextlib
+    import io
+    mode = (head or {}).get('mode') or ('linked' if Path(out_dir).name == 'site-linked'
+                                        else 'standalone')
+    try:
+        from _lib import load_site_module
+        site_mod = load_site_module()
+        builder = site_mod._SiteBuilder(conn, Path(root), load_fha_yaml(root) or {}, Path(out_dir),
+                                        linked=mode != 'standalone', picture_pool=False)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            builder.prepare()
+            pages = {'person': builder.person_pages, 'source': builder.source_pages,
+                     'place': builder.place_pages, 'event': builder.event_views}.get(ptype)
+            if pages is not None and rid and normalize_id(rid) not in {normalize_id(p) for p in pages}:
+                # The build would give this record no page now (its files are
+                # gone, or it became private): its view of the page is not
+                # the one that made it, so the trace answers from the index.
+                builder.close()
+                return None, None
+            evidence = None
+            if ptype == 'person' and rid:
+                summary = builder._person_summary(rid, Path(out_dir) / 'persons')
+                evidence = {fkey: [rec['id'] for rec in found['agreeing']]
+                            for _row, fkey, _picked, found in builder._fact_evidence(rid, summary)}
+    except Exception:  # noqa: BLE001 - the trace still answers from the index
+        return None, None
+    return builder, evidence
 
 
 def _about(conn, claim_id: str, claim_type: str, pids: set[str]) -> bool:
@@ -1037,7 +1094,7 @@ def _resolve_feed(feed: Feed, ctx: dict, files: _Files, conn) -> dict:
             if out['line'] is None:
                 out['words'] += ' (not in the file now)'
     elif feed.kind == CLAIMS and rid and ptype in ('person', 'source', 'place', 'event', 'family'):
-        claims = _claims_for(conn, ptype, rid, what)
+        claims = _claims_for(conn, ptype, rid, what, site=ctx.get('site'))
         for c in claims:
             c['line'] = files.line_of(c['file'], re.escape(c['id'])) if c['file'] else None
         out['claims'] = claims            # all of them: the words show the first few
@@ -1505,8 +1562,15 @@ def _element_answer(found: dict, query: str | None, ctx: dict, files: _Files, co
     if fact and ctx['type'] in ('person', 'family') and ctx['id']:
         kinds = ','.join(FACT_CLAIMS.get(kind, (kind,)))
         sources = {c['id'] for c in cited}
-        claims = _claims_for(conn, ctx['type'], ctx['id'], kinds, sources or None) or (
-            _claims_for(conn, ctx['type'], ctx['id'], kinds) if sources else [])
+        evidence = ctx.get('evidence')
+        if kind in _VITAL_FACTS and evidence is not None:
+            # The records the page itself cites for this row, chosen by the
+            # site's own code (`_fact_evidence`) for this build's site.
+            claims = _claim_rows(conn, evidence.get(fact, []))
+        else:
+            site = ctx.get('site')
+            claims = _claims_for(conn, ctx['type'], ctx['id'], kinds, sources or None, site=site) or (
+                _claims_for(conn, ctx['type'], ctx['id'], kinds, site=site) if sources else [])
         for c in claims:
             c['line'] = files.line_of(c['file'], re.escape(c['id'])) if c['file'] else None
         if claims and kind in _ONE_KIND_FACTS:
@@ -1702,14 +1766,17 @@ def trace(root, page: str, element: str | None = None, *, out_dir=None,
     if ptype in ('story', 'surname') and not rid:
         rid = Path(rel).stem
     conn = _open_index(root)
+    opened: list = []
     try:
-        return _trace(root, out_dir, rel, element, parsed, ptype, rid, conn, result)
+        return _trace(root, out_dir, rel, element, parsed, ptype, rid, conn, result, opened)
     finally:
+        for builder in opened:
+            builder.close()
         if conn is not None:
             conn.close()
 
 
-def _trace(root, out_dir, rel, element, parsed, ptype, rid, conn, result) -> dict:
+def _trace(root, out_dir, rel, element, parsed, ptype, rid, conn, result, opened) -> dict:
     rec = record_files(root, conn, ptype, rid)
     journal = site_journal.read_journal(site_journal.journal_path(root, out_dir))
     unit = _find_unit(journal, rel, rid, ptype)
@@ -1720,6 +1787,10 @@ def _trace(root, out_dir, rel, element, parsed, ptype, rid, conn, result) -> dic
     build['reads'] = sorted((unit or {}).get('reads') or {})
     ctx = {'root': str(root), 'type': ptype, 'id': rid, 'main': rec['main'], 'files': rec['files'],
            'links': parsed.links}
+    ctx['site'], ctx['evidence'] = _site_view(root, out_dir, journal.head if journal else None,
+                                              conn, ptype, rid)
+    if ctx['site'] is not None:
+        opened.append(ctx['site'])
     files = _Files(root)
     result['page'] = {'path': rel, 'site': str(out_dir), 'type': ptype, 'record': rid,
                       'name': rec['name'], 'files': rec['files'], 'main': rec['main']}

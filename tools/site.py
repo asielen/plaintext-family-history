@@ -16604,39 +16604,9 @@ class _SiteBuilder:
         aside, a word follows the numbers ("records differ", "settled") that
         opens the fact's note; a well-supported or single-record fact has no
         word and no note. Key facts only: no other part of the page carries
-        a word.
-
-        Accepted records only, as the page's facts are, under the shared
-        site's filters (`_person_vital_rows`). A version the owner set aside
-        counts only when its record has a page the reader can open."""
-        vital_rows = [row for row in summary if row.get('vital') is not None]
-        if not vital_rows:
-            return []
-        accepted: dict[str, list] = {}
-        for r in self._person_vital_rows(pid):
-            accepted.setdefault(r['type'], []).append(self._certainty_record(r))
-        set_aside: dict[str, list] = {}
-        for r in self._person_vital_rows(pid, ('disputed', 'superseded')):
-            sid = normalize_id(str(r['source_id'] or ''))
-            if not self._withholds(lambda: sid not in self.source_pages):
-                set_aside.setdefault(r['type'], []).append(self._certainty_record(r))
+        a word. Which records those are is `_fact_evidence`."""
         notes = []
-        for row in vital_rows:
-            picked_row = row.pop('vital')
-            ftype = picked_row['type']
-            these = accepted.get(ftype, [])
-            aside = set_aside.get(ftype, [])
-            group = row.pop('group_ids', None)
-            if group is not None:
-                # One marriage of several: its own records, and only a
-                # version set aside that marries the person to the same one.
-                these = [rec for rec in these if rec['id'] in group]
-                spouse = self._spouse_key(pid, picked_row['id'])
-                aside = [rec for rec in aside if self._spouse_key(pid, rec['id']) == spouse]
-            fkey = row.pop('fact_key', None) or ftype
-            picked = next((rec for rec in these if rec['id'] == picked_row['id']),
-                          None) or self._certainty_record(picked_row)
-            found = fact_certainty(self.conn, picked, these, aside)
+        for row, fkey, picked, found in self._fact_evidence(pid, summary):
             row['fact'] = fkey
             cites: list[str] = []
             for rec in found['agreeing']:
@@ -16656,6 +16626,57 @@ class _SiteBuilder:
             row.pop('group_ids', None)
             row.pop('fact_key', None)
         return notes
+
+    def claim_shown(self, cid: str, sid: str | None) -> bool:
+        """Can a page of this build use claim `cid` (of source `sid`) as
+        evidence? Not on the shared site when the claim is restricted or
+        its source is hard-restricted, the rule `_person_vital_rows` applies.
+        For `fha site trace`; counts nothing."""
+        if self._for_preview():
+            return True
+        return (normalize_id(str(cid)) not in self.restricted_claims
+                and not self._source_hard_restricted(sid))
+
+    def _fact_evidence(self, pid: str, summary: list[dict]) -> list[tuple[dict, str, dict, dict]]:
+        """For each Key facts row of `_person_summary` drawn from a record:
+        (the row, its fact key as the page's `fact-` id gives it, the record
+        it shows, `fact_certainty`'s finding, whose `agreeing` records are
+        the ones the row cites). `_fact_notes` writes the row from it, and
+        `fha site trace` names the same records, so the two never differ.
+
+        Accepted records only, as the page's facts are, under the shared
+        site's filters (`_person_vital_rows`). A version the owner set aside
+        counts only when its record has a page the reader can open. Reads
+        the rows; changes nothing in them."""
+        vital_rows = [row for row in summary if row.get('vital') is not None]
+        if not vital_rows:
+            return []
+        accepted: dict[str, list] = {}
+        for r in self._person_vital_rows(pid):
+            accepted.setdefault(r['type'], []).append(self._certainty_record(r))
+        set_aside: dict[str, list] = {}
+        for r in self._person_vital_rows(pid, ('disputed', 'superseded')):
+            sid = normalize_id(str(r['source_id'] or ''))
+            if not self._withholds(lambda: sid not in self.source_pages):
+                set_aside.setdefault(r['type'], []).append(self._certainty_record(r))
+        out = []
+        for row in vital_rows:
+            picked_row = row['vital']
+            ftype = picked_row['type']
+            these = accepted.get(ftype, [])
+            aside = set_aside.get(ftype, [])
+            group = row.get('group_ids')
+            if group is not None:
+                # One marriage of several: its own records, and only a
+                # version set aside that marries the person to the same one.
+                these = [rec for rec in these if rec['id'] in group]
+                spouse = self._spouse_key(pid, picked_row['id'])
+                aside = [rec for rec in aside if self._spouse_key(pid, rec['id']) == spouse]
+            fkey = row.get('fact_key') or ftype
+            picked = next((rec for rec in these if rec['id'] == picked_row['id']),
+                          None) or self._certainty_record(picked_row)
+            out.append((row, fkey, picked, fact_certainty(self.conn, picked, these, aside)))
+        return out
 
     def _fact_note(self, ftype: str, label: str, picked: dict, found: dict,
                    page_dir: Path) -> dict:

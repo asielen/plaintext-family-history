@@ -520,6 +520,56 @@ class TraceAuditTests(unittest.TestCase):
         self.assertNotIn('c-notborn', claims)
         self.assertEqual(answer['feeds'][0].get('field'), 'birth')
 
+    def test_a_baptism_in_the_same_record_is_not_behind_the_birth_row(self):
+        # The page shows a baptism as a fact of its own: the birth row is
+        # drawn from birth records only, as the page picks them.
+        root = Path(self.tmp.name) / 'baptism'
+        (root / '.cache').mkdir(parents=True)
+        shutil.copy(self.root / '.cache' / 'index.sqlite', root / '.cache' / 'index.sqlite')
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        conn.execute("INSERT INTO claims (id, source_id, type, value, status) VALUES "
+                     "('c-b4pt1sm000', 's-4f5f215e60', 'baptism', 'Thomas baptised', 'accepted')")
+        conn.execute("INSERT INTO claim_persons (claim_id, person_id, position) VALUES "
+                     "('c-b4pt1sm000', ?, 0)", (THOMAS,))
+        conn.commit()
+        conn.close()
+        answer = self.st.trace(root, f'persons/{THOMAS}.html', '#fact-birth',
+                               out_dir=self.out)['answer']
+        claims = [c for f in answer['feeds'] for c in f.get('claims') or []]
+        self.assertTrue(claims, answer)
+        self.assertEqual({c['type'] for c in claims}, {'birth'})
+
+    def test_a_restricted_claim_is_not_behind_the_shared_birth_row(self):
+        # One census gives a second, restricted birth: the shared page never
+        # used it, so the trace never names it.
+        import index as index_mod
+        from _lib import load_fha_yaml
+        root = Path(self.tmp.name) / 'restricted'
+        shutil.copytree(self.root, root)
+        census = root / 'sources' / 'census' / '1880-census-fairview-hartley-household_s-4f5f215e60.md'
+        text = census.read_text(encoding='utf-8')
+        mark = '- value: Thomas Hartley born about 1840 in New York\n'
+        self.assertIn(mark, text)
+        census.write_text(text.replace(mark, (
+            '- value: Thomas Hartley born in 1841 in Ohio\n'
+            '  id: c-r3stb1rth0\n'
+            '  type: birth\n'
+            '  persons:\n'
+            '    - "[[p-de957bcda1|Thomas Edward Hartley]]"\n'
+            '  date: 1841\n'
+            '  status: accepted\n'
+            '  restricted: true\n\n') + mark), encoding='utf-8')
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            index_mod.build_index(root, load_fha_yaml(root))
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        self.assertTrue(conn.execute("SELECT 1 FROM claims WHERE id = 'c-r3stb1rth0'").fetchone())
+        conn.close()
+        answer = self.st.trace(root, f'persons/{THOMAS}.html', '#fact-birth',
+                               out_dir=self.out)['answer']
+        claims = {c['id'] for f in answer['feeds'] for c in f.get('claims') or []}
+        self.assertTrue(claims, answer)
+        self.assertNotIn('c-r3stb1rth0', claims)
+
     def test_options_between_the_page_and_the_words(self):
         code, out, err = _run('trace', f'persons/{THOMAS}.html', '--json', 'life-story',
                               '--root', str(self.root), '--out', str(self.out))
