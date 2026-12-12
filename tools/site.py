@@ -518,6 +518,7 @@ from _lib import (
     AFTER_LIFE_EVENT_KINDS,
     LIVING_CUTOFF_YEARS,
     parse_frontmatter_strict,
+    FRONT_RE,
     age_phrase,
     family_life_events,
     close_family,
@@ -32384,10 +32385,10 @@ class _SiteBuilder:
                 return frozenset()
             if file is None:
                 return frozenset()
-            head = file.read_text(encoding='utf-8-sig')
-            if 'site:' not in head:
-                return frozenset()
-            return site_hide.hidden_from_meta(parse_frontmatter_strict(head), kind)
+            head = FRONT_RE.match(file.read_text(encoding='utf-8-sig'))
+            if head is None or not re.search(r'^site[ 	]*:', head.group(1), re.M):
+                return frozenset()          # only the header counts, not a line of prose
+            return site_hide.hidden_from_meta(parse_frontmatter_strict(head.group(0)), kind)
         except (OSError, UnicodeDecodeError):
             return frozenset()
 

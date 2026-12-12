@@ -6558,8 +6558,11 @@ def _check_site_hide(registry: Registry, findings: list[Finding]) -> None:
             continue
         found = site_hide.read_hide(meta.get('site'), page)
         for problem in found.problems:
+            findings.append(Finding('W', 'W207', path, f'{noun} {rid}: {problem}'))
+        for name in found.workbench:
             findings.append(Finding('W', 'W207', path,
-                f'{noun} {rid}: {problem} The page shows every part until this is fixed.'))
+                f'{noun} {rid}: `site: hide:` names "{name}". '
+                f'{site_hide.workbench_words(name, page)}'))
         for name in found.unknown:
             findings.append(Finding('W', 'W207', path,
                 f'{noun} {rid}: `site: hide:` names "{name}", which is not a part of a {page} '

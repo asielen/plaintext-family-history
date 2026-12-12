@@ -35,7 +35,7 @@ from _lib import (
     fmt_id_display, frontmatter_fence_span, frontmatter_key_line_indexes, frontmatter_value_end,
     id_type_of, index_after_write, is_merged_meta, is_valid_id, normalize_id,
     parse_frontmatter_strict, place_page_path, read_places_registry, read_text_exact,
-    resolve_root_arg, result_fail,
+    resolve_root_arg, result_fail, shell_quote,
 )
 import site_sections
 
@@ -51,14 +51,38 @@ _ORDER = {'person': PERSON_FRONTMATTER_KEY_ORDER, 'source': SOURCE_FRONTMATTER_K
 
 # ── Reading the key ──────────────────────────────────────────────────────────
 
+# A part that shows only in the workbench cannot be hidden on the site. Two of
+# them have a part of the site's own that says the same thing (the foot-of-page
+# notes), and an owner who copies the page menu's anchor `#research-notes` means
+# that one; the rest have nothing on the site to hide.
+_SITE_PART_OF = {('person', 'research-notes'): 'notes-research',
+                 ('person', 'open-questions'): 'notes-questions'}
+_WORKBENCH_ONLY = '(the workbench only)'
+
+
+def workbench_only(page: str) -> list[str]:
+    """The names of `page`-type parts that only the workbench shows."""
+    return [n for n, d in site_sections.SECTIONS.get(page, {}).items() if _WORKBENCH_ONLY in d]
+
+
+def site_part(page: str, name: str) -> str:
+    """The part of the site's own page that `name` means: the name itself, or
+    (for a workbench-only part with a twin on the site) its twin."""
+    return _SITE_PART_OF.get((page, name), name)
+
+
 class HideRead:
-    """What a record's `site:` value says: `names` (the ones this page type has,
-    in the order written), `unknown` (names it does not have) and `problems`
-    (words for each part that is not the shape the build reads)."""
+    """What a record's `site:` value says: `typed` (every name written, lowercase,
+    once each), `names` (the parts of the site's own page they leave off),
+    `unknown` (names the page type does not have), `workbench` (names of parts
+    only the workbench shows, with no twin on the site) and `problems` (words for
+    each part that is not the shape the build reads)."""
 
     def __init__(self) -> None:
+        self.typed: list[str] = []
         self.names: list[str] = []
         self.unknown: list[str] = []
+        self.workbench: list[str] = []
         self.problems: list[str] = []
 
 
@@ -69,13 +93,16 @@ def section_names(page: str) -> list[str]:
 
 def read_hide(value: object, page: str) -> HideRead:
     """Read a record's `site:` value for a `page`-type page ("person", "source",
-    "place"). A name is compared without case or surrounding spaces."""
+    "place"). A name is compared without case or surrounding spaces. One word
+    (`hide: life-map`) or a comma line (`hide: life-map, timeline`) reads as a
+    list, as `page_sections:` does."""
     out = HideRead()
     if value is None:
         return out
     if not isinstance(value, dict):
-        out.problems.append('`site:` should be a block with `hide:` inside, like\n'
-                            '    site:\n      hide: [life-map, timeline]')
+        out.problems.append('`site:` should be a block with `hide:` inside, like '
+                            '`site:` then `  hide: [life-map, timeline]` on the next line, '
+                            'so the site shows every part until it is.')
         return out
     for key in value:
         if str(key) != 'hide':
@@ -84,21 +111,43 @@ def read_hide(value: object, page: str) -> HideRead:
     raw = value.get('hide')
     if raw is None:
         return out
+    if isinstance(raw, str):
+        raw = [w for w in raw.split(',')]
     if not isinstance(raw, list):
         out.problems.append('`hide:` should be a list of section names, like '
-                            '`hide: [life-map, timeline]`, so the site leaves it as it is.')
+                            '`hide: [life-map, timeline]`, so the site shows every part until it is.')
         return out
     valid = site_sections.SECTIONS.get(page, {})
+    only = workbench_only(page)
     for item in raw:
-        if not isinstance(item, str) or isinstance(item, bool) or not item.strip():
+        if not isinstance(item, str) or not item.strip():
             out.problems.append(f'`hide:` holds {item!r}, which is not a section name, so the '
                                 'site skips it. Each name is a word like `life-map`.')
             continue
         name = item.strip().lower()
-        if name in out.names or name in out.unknown:
+        if name in out.typed:
             continue
-        (out.names if name in valid else out.unknown).append(name)
+        out.typed.append(name)
+        if name not in valid:
+            out.unknown.append(name)
+        elif name in only and (page, name) not in _SITE_PART_OF:
+            out.workbench.append(name)
+        else:
+            twin = site_part(page, name)
+            if twin not in out.names:
+                out.names.append(twin)
     return out
+
+
+def workbench_words(name: str, page: str) -> str:
+    """Why `name` cannot be hidden on the site, and what to use instead."""
+    twin = _SITE_PART_OF.get((page, name))
+    if twin:
+        return (f'"{name}" is the workbench part, and the site has its own, `{twin}`, '
+                f'so `{twin}` is what to hide.')
+    others = [n for n in site_sections.SECTIONS.get(page, {}) if n not in workbench_only(page)]
+    return (f'"{name}" shows only in the workbench, never on the site, so there is nothing to '
+            f'hide. The parts the site shows on a {page} page are: {", ".join(others)}.')
 
 
 def valid_words(page: str) -> str:
@@ -159,18 +208,28 @@ def _cut(page: str, name: str) -> tuple[str, int]:
         cut += 1
 
 
+_PAIR = re.compile(r'[ \t]*<div class="notes-pair" id="research-notes">\s*</div>[ \t]*\n?')
+
+_LINK = re.compile(r'<a\b[^>]*\bhref="#([^"]+)"[^>]*>(.*?)</a>', re.S)
+
+
 def strip_hidden(page: str, names) -> str:
-    """The rendered `page` with each section in `names` left out, and the links
-    to it dropped from the page's own menu (the whole menu goes when two or
-    fewer links are left, as the menu is never drawn for so few). A page with
-    none of the names comes back as it was, byte for byte."""
+    """The rendered `page` with each section in `names` left out; the links to
+    it dropped from the page's own menu (the whole menu goes when two or fewer
+    links are left, as the menu is never drawn for so few); and any other link
+    in the page into a part that is gone ("and 3 more", "see them under
+    Records") unwrapped, keeping its words. A page with none of the names comes
+    back as it was, byte for byte."""
+    before = set(_ID.findall(page))
     cut = 0
     for name in names:
         page, n = _cut(page, name)
         cut += n
     if not cut:
         return page
+    page = _PAIR.sub('', page)      # the foot-of-page pair's box, once both its parts are gone
     here = set(_ID.findall(page))
+    gone = before - here
 
     def tidy(m):
         links = _MENU_LINK.findall(m.group(2))
@@ -180,7 +239,8 @@ def strip_hidden(page: str, names) -> str:
         if len(kept) <= 2:
             return ''
         return m.group(1) + ''.join(ln.group(0) for ln in kept) + m.group(3)
-    return _MENU.sub(tidy, page)
+    page = _MENU.sub(tidy, page)
+    return _LINK.sub(lambda m: m.group(2) if m.group(1) in gone else m.group(0), page)
 
 
 # ── Writing the key: fha site hide / unhide ──────────────────────────────────
@@ -241,8 +301,9 @@ def _site_lines(text: str, before_meta: dict, names: list[str]) -> tuple[list[st
         comment = found.group(0) if found else ''
     new = [f'{indent}hide: {_flow(names)}{comment}'] if names else []
     block[at:stop] = new
-    if not names and not others and all(not ln.strip() or ln.lstrip().startswith('#')
-                                        for ln in block[1:]):
+    if not names and not others:
+        if any(ln.strip() for ln in block[1:]):
+            return block, None          # the comments written under `site:` stay with it
         return None, None
     return block, (expected or None)
 
@@ -271,6 +332,7 @@ def _record(archive_root: Path, record_id: str, result: Result):
                         f'with `fha find {shown}`.', exit_code=EXIT_WARNINGS, level='warning',
                         next_step=f'fha find {shown}')
             return None
+        result.data['name'] = row.get('name')
         path = place_page_path(archive_root, rid, row.get('name'))
         if path is None:
             result_fail(result, 'refused',
@@ -327,9 +389,9 @@ def run_hide(archive_root: Path, record_id: str, names: list[str], *,
         return result
     path, text, before_meta, rid, page = found
     shown = fmt_id_display(rid)
-    label = f'{shown} ({before_meta.get("name") or before_meta.get("title") or page})'
+    label = f'{shown} ({result.data.get("name") or before_meta.get("name") or before_meta.get("title") or page})'
     now = read_hide(before_meta.get('site'), page)
-    current = now.names + now.unknown
+    current = list(now.typed)
     if not names:
         result.data.update(status='listed', old=_words(current), new=_words(current))
         result.add('info', f'{label}: left off its page now: {_words(current)}.')
@@ -343,6 +405,14 @@ def run_hide(archive_root: Path, record_id: str, names: list[str], *,
         if name and name not in wanted:
             wanted.append(name)
     if not show:
+        for n in wanted:
+            if n in workbench_only(page):
+                if (page, n) not in _SITE_PART_OF:
+                    return result_fail(result, 'refused',
+                                       f'{label}: {workbench_words(n, page)} Nothing was changed.')
+                result.add('info', workbench_words(n, page))
+        wanted = [site_part(page, n) for n in wanted]
+        wanted = [n for i, n in enumerate(wanted) if n not in wanted[:i]]
         bad = [n for n in wanted if n not in site_sections.SECTIONS[page]]
         if bad:
             hints = ''.join(unknown_hint(n, page) for n in bad[:1])
@@ -351,30 +421,37 @@ def run_hide(archive_root: Path, record_id: str, names: list[str], *,
                                f'The parts are: {valid_words(page)}. Nothing was changed.')
         final = current + [n for n in wanted if n not in current]
     else:
-        final = [n for n in current if n not in wanted]
+        gone = {site_part(page, n) for n in wanted}
+        final = [n for n in current if n not in wanted and site_part(page, n) not in gone]
     if final == current:
         result.data.update(status='already', old=_words(current), new=_words(final))
         result.add('info', f'{label}: {_words(wanted)} '
                    + ('is not left off its page' if show else 'is already left off')
                    + ' - nothing to change.')
         return result
-    changed = [n for n in wanted if (n in current) == show]
+    changed = [n for n in current if n not in final] if show else [n for n in final if n not in current]
     try:
         lines, expected = _site_lines(text, before_meta, final)
     except ValueError as bad:
         return result_fail(result, 'refused',
                            f'{label}: {bad}, so this command will not rewrite it. Open {path}, '
                            'change it by hand, then try again. Nothing was written.')
-    other = 'hide' if show else 'unhide'
-    undo = ' '.join([fha_launcher(), 'site', other, shown, *changed])
+    # The command that puts it back, only for names `hide` would take again.
+    redo = [n for n in changed if n in site_sections.SECTIONS[page] and n not in workbench_only(page)]
+    undo = None
+    if redo and len(redo) == len(changed):
+        undo = ' '.join([fha_launcher(), 'site', 'hide' if show else 'unhide',
+                         shell_quote(shown), *(shell_quote(n) for n in changed)])
+    elif show:
+        result.add('info', f'Taken out: {_words(changed)}. (Not a name `fha site hide` takes, so '
+                   'there is no command to put it back.)')
     edit = FieldEdit(lines, _words(current), _words(final), undo, expected=expected)
     edit_frontmatter_field(path, text, before_meta, 'site', edit, order=_ORDER[page],
                            label=label, noun='left-off parts', dry_run=dry_run, result=result)
     if result.data['status'] == 'ok':
         again = parse_frontmatter_strict(read_text_exact(path)) or {}
         said = read_hide(again.get('site'), page)
-        result.add('info', f'Read back from the file: left off its page: '
-                   f'{_words(said.names + said.unknown)}.')
+        result.add('info', f'Read back from the file: left off its page: {_words(said.typed)}.')
     if result.data['status'] in ('ok', 'dry-run'):
         result.add('info', 'This changes how the page looks, not what is private: the words stay in '
                    'your archive and in the workbench. Use `fha person restrict` or the privacy '

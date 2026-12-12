@@ -73,10 +73,30 @@ class ReadingTests(unittest.TestCase):
     def test_the_wrong_shapes_are_problems_and_hide_nothing(self) -> None:
         self.assertEqual(site_hide.read_hide('life-map', 'person').names, [])
         self.assertTrue(site_hide.read_hide('life-map', 'person').problems)
-        self.assertTrue(site_hide.read_hide({'hide': 'life-map'}, 'person').problems)
+        self.assertTrue(site_hide.read_hide({'hide': {'a': 1}}, 'person').problems)
         self.assertTrue(site_hide.read_hide({'hide': [3, None]}, 'person').problems)
         self.assertTrue(site_hide.read_hide({'hid': ['life-map']}, 'person').problems)
         self.assertEqual(site_hide.read_hide(None, 'person').problems, [])
+
+
+class MoreReadingTests(unittest.TestCase):
+
+    def test_one_word_and_a_comma_line_read_as_lists(self) -> None:
+        one = site_hide.read_hide({'hide': 'life-map'}, 'person')
+        self.assertEqual((one.names, one.problems), (['life-map'], []))
+        many = site_hide.read_hide({'hide': 'life-map, timeline'}, 'person')
+        self.assertEqual((many.names, many.problems), (['life-map', 'timeline'], []))
+
+    def test_the_workbench_names_of_the_foot_notes_mean_the_sites_own(self) -> None:
+        got = site_hide.read_hide({'hide': ['research-notes', 'open-questions']}, 'person')
+        self.assertEqual(got.names, ['notes-research', 'notes-questions'])
+        self.assertEqual(got.workbench, [])
+
+    def test_a_part_only_the_workbench_has_is_named_and_hides_nothing(self) -> None:
+        got = site_hide.read_hide({'hide': ['question-log']}, 'person')
+        self.assertEqual((got.names, got.workbench), ([], ['question-log']))
+        self.assertEqual(site_hide.read_hide({'hide': ['research-notes']}, 'source').workbench,
+                         ['research-notes'])
 
 
 class CuttingTests(unittest.TestCase):
@@ -101,6 +121,22 @@ class CuttingTests(unittest.TestCase):
         self.assertIn('href="#a"', got)
         self.assertIn('<aside id="c"', got)
         self.assertNotIn('\n\n', got)
+
+    def test_a_link_into_a_cut_part_keeps_its_words_and_loses_the_link(self) -> None:
+        page = self.PAGE.replace('<aside id="c"', '<p><a class="more" href="#b">and 3 more</a> '
+                                 '<a href="#a">stay</a></p><aside id="c"')
+        got = site_hide.strip_hidden(page, ['b'])
+        self.assertIn('and 3 more', got)
+        self.assertNotIn('href="#b"', got)
+        self.assertIn('<a href="#a">stay</a>', got)
+
+    def test_the_foot_of_page_box_goes_when_both_its_parts_do(self) -> None:
+        page = ('<div class="notes-pair" id="research-notes">\n'
+                '<section id="notes-research" class="section section-notes-research">r</section>\n'
+                '<section id="notes-questions" class="section section-notes-questions">q</section>\n'
+                '</div>\n<p>end</p>')
+        self.assertNotIn('notes-pair', site_hide.strip_hidden(page, ['notes-research', 'notes-questions']))
+        self.assertIn('notes-pair', site_hide.strip_hidden(page, ['notes-research']))
 
     def test_an_aside_is_cut_too(self) -> None:
         got = site_hide.strip_hidden(self.PAGE, ['c'])
@@ -197,6 +233,21 @@ class SiteTests(_Edited):
         self.assertIn('id="life-map"', page)
         self.assert_each_site_as_alone()
 
+    def test_a_line_of_prose_that_says_site_is_not_the_key(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        record = Path(tmp.name) / 'p.md'
+        record.write_text('---\nid: p-aaaaaaaaaa\n---\n\nBurial site: hide: [life-map]\n',
+                          encoding='utf-8')
+        builder = site._SiteBuilder.__new__(site._SiteBuilder)
+        builder.workbench = False
+        builder.archive_root = Path(tmp.name)
+        builder.person_meta = {'p-aaaaaaaaaa': {'path': 'p.md'}}
+        self.assertEqual(builder._hidden_sections('person.html', Path('p-aaaaaaaaaa.html')), frozenset())
+        record.write_text('---\nid: p-aaaaaaaaaa\nsite:\n  hide: life-map\n---\n', encoding='utf-8')
+        self.assertEqual(builder._hidden_sections('person.html', Path('p-aaaaaaaaaa.html')),
+                         frozenset({'life-map'}))
+
     def test_the_workbench_keeps_every_part(self) -> None:
         builder = site._SiteBuilder.__new__(site._SiteBuilder)
         builder.workbench = True
@@ -260,6 +311,52 @@ class VerbTests(_Copy):
         code, out = _run(self.root, 'unhide', THOMAS, 'lifemap')
         self.assertEqual(code, 0, out)
         self.assertNotIn('site:', self.text(THOMAS_FILE))
+
+    def test_the_workbenchs_foot_note_names_are_written_as_the_sites_own(self) -> None:
+        code, out = _run(self.root, 'hide', THOMAS, 'research-notes')
+        self.assertEqual(code, 0, out)
+        self.assertIn('notes-research', out)
+        self.assertEqual(parse_frontmatter_strict(self.text(THOMAS_FILE))['site'],
+                         {'hide': ['notes-research']})
+
+    def test_a_part_only_the_workbench_shows_is_refused_with_what_to_use(self) -> None:
+        before = self.text(THOMAS_FILE)
+        code, out = _run(self.root, 'hide', THOMAS, 'question-log')
+        self.assertNotEqual(code, 0)
+        self.assertIn('only in the workbench', out)
+        self.assertIn('key-facts', out)
+        code, out = _run(self.root, 'hide', CENSUS, 'research-notes')
+        self.assertNotEqual(code, 0)
+        self.assertEqual(self.text(THOMAS_FILE), before)
+
+    def test_taking_out_a_name_hide_would_refuse_prints_no_runnable_undo(self) -> None:
+        self.put(THOMAS_FILE, HIDE_TWO, HIDE_TWO + 'site:\n  hide: [lifemap, timeline]\n')
+        code, out = _run(self.root, 'unhide', THOMAS, 'lifemap')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('To undo', out)
+        self.assertIn('Taken out: lifemap', out)
+        code, out = _run(self.root, 'unhide', THOMAS, 'timeline')
+        self.assertIn('To undo:', out)
+        self.assertIn(' site hide p-de957bcda1 timeline', out)
+
+    def test_the_last_name_out_keeps_the_comments_written_under_site(self) -> None:
+        self.put(THOMAS_FILE, HIDE_TWO, HIDE_TWO + 'site:\n  # busy page, kept short\n  hide: [life-map]\n')
+        code, out = _run(self.root, 'unhide', THOMAS, 'life-map')
+        self.assertEqual(code, 0, out)
+        self.assertIn('site:\n  # busy page, kept short\n', self.text(THOMAS_FILE))
+        self.assertEqual(site_hide.read_hide(parse_frontmatter_strict(self.text(THOMAS_FILE))['site'],
+                                             'person').names, [])
+
+    def test_a_one_word_hide_is_read_and_rewritten_as_a_list(self) -> None:
+        self.put(THOMAS_FILE, HIDE_TWO, HIDE_TWO + 'site:\n  hide: life-map\n')
+        code, out = _run(self.root, 'hide', THOMAS, 'stories')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(parse_frontmatter_strict(self.text(THOMAS_FILE))['site'],
+                         {'hide': ['life-map', 'stories']})
+
+    def test_a_place_is_called_by_its_name(self) -> None:
+        code, out = _run(self.root, 'hide', FAIRVIEW, 'elsewhere')
+        self.assertIn('(Fairview)', out)
 
     def test_an_unknown_name_is_refused_with_the_list_and_nothing_is_written(self) -> None:
         before = self.text(THOMAS_FILE)
@@ -366,11 +463,19 @@ class LintTests(_Copy):
 
     def test_the_wrong_shapes_are_warned(self) -> None:
         self.put(THOMAS_FILE, HIDE_TWO, HIDE_TWO + 'site: life-map\n')
-        self.put(CENSUS_FILE, 'source_type: census\n', 'source_type: census\nsite:\n  hide: household\n')
+        self.put(CENSUS_FILE, 'source_type: census\n', 'source_type: census\nsite:\n  hide: {a: 1}\n')
         found = self.w207()
         self.assertEqual(len(found), 2, found)
         self.assertTrue(any('should be a block' in m for m in found), found)
         self.assertTrue(any('list of section names' in m for m in found), found)
+        self.assertFalse(any('until this is fixed' in m for m in found), found)
+
+    def test_a_part_only_the_workbench_shows_is_warned_and_the_sites_own_name_is_not(self) -> None:
+        self.put(THOMAS_FILE, HIDE_TWO, HIDE_TWO + 'site:\n  hide: [question-log, research-notes]\n')
+        found = self.w207()
+        self.assertEqual(len(found), 1, found)
+        self.assertIn('question-log', found[0])
+        self.assertIn('only in the workbench', found[0])
 
 
 if __name__ == '__main__':
