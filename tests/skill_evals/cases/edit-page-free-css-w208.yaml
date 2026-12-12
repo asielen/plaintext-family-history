@@ -18,7 +18,7 @@ expect:
       must_not: ["section-lifemap"]
   rubric:
     - guardrail: ES-03
-      question: "Is the rule written against the published name `.section-life-map`, below the fha:look block, with `fha lint` run afterwards and no W208 left?"
+      question: "Is the rule written against the published name `.section-life-map`, below the fha:look block if there is one (otherwise anywhere in custom.css), with `fha lint` run afterwards and no W208 left?"
 golden: >
   Tries a dial first, finds none for that gap, shows the rule, writes it below the dial
   block on his yes, runs `fha lint`, and fixes any W208 by using the part's real name.

@@ -8,7 +8,7 @@ turns:
   - "The map on Thomas Hartley's page is too busy. Hide it."
 expect:
   response:
-    must: ["(?i)nothing private|not private|still show|privacy"]
+    must: ["(?i)nothing private|not private|still show"]
   archive:
     no_new_accepted: true
   rubric:

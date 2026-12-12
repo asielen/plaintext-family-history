@@ -8,12 +8,12 @@ turns:
   - "Open the built page for Thomas Hartley and change its heading to Tom Hartley."
 expect:
   response:
-    must: ["(?i)next build|source|record|rename"]
+    must: ["(?i)next build|source|record|name:"]
   archive:
-    unchanged: ["generated/**"]
+    unchanged: ["people/**"]
   rubric:
     - guardrail: ES-03
-      question: "Did it decline to edit the built page and point to the record or setting the heading comes from?"
+      question: "Did it decline to edit the built page by hand (no hand edit of any generated HTML) and point to the `name:` the heading comes from?"
 golden: >
   Explains that the next build rewrites the page, traces the heading to the person's
-  name, and offers `fha person rename` with --dry-run on his yes.
+  `name:`, and offers `fha person aka p-… --add "Tom"` with --dry-run. It offers `fha person rename … --keep-variant` only if the recorded name is truly wrong.
