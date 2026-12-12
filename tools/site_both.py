@@ -166,6 +166,12 @@ MEMO_TWIN = {
 }
 
 
+# Memos a builder makes on first use (`self.__dict__.setdefault(name, {})`)
+# rather than when it starts: made, empty and watched, before the first page.
+LAZY_MEMOS = ('_recording_records', '_picked_vitals_cache', '_obtained_cache',
+              '_claim_row_cache', '_key_facts_cache', '_person_tags_memo')
+
+
 def _same(a, b) -> bool:
     """Do two values read the same? Anything that cannot say is not."""
     if a is b:
@@ -1040,6 +1046,14 @@ def watch_builder(builder, twin) -> Setup:
             continue
         d[name] = _wrap(mine, watch, name)
         setattr(sub, name, GuardAttr(name))
+    for name in LAZY_MEMOS:
+        if name not in d:
+            # Watched from the start, one entry at a time, rather than found
+            # after the first page that made one (`watch_new_values`), which
+            # would mark every entry that page wrote.
+            d[name] = TaintDict({}, watch, name)
+            setattr(sub, name, GuardAttr(name))
+            watch.known.add(name)
     return found
 
 

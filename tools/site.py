@@ -24116,13 +24116,16 @@ class _SiteBuilder:
 
         # Each family name its colour (plan W4), in the order the chart first
         # meets it, so the Hartleys' bars read as one family down the chart.
-        family_of = {pid: g['slug'] for g in self._surname_groups() for pid in g['pids']}
+        # The last group a person is listed in, read for each person alone
+        # (`_twin_checked`, in `fha site --both`).
         branch: dict[str, int] = {}
         rows = []
         for p in people:
             spans = spans_of[p['pid']]
             words = str(self.person_meta[p['pid']]['name'] or '').split()
-            family = family_of.get(p['pid']) or (_index_plain(words[-1]) if words else p['pid'])
+            groups = self._twin_checked('_surname_groups_of', p['pid'])
+            family = ((groups[-1][1] if groups else None)
+                      or (_index_plain(words[-1]) if words else p['pid']))
             card = self._person_row(p['pid'], self.places_dir) or {}
             rows.append({
                 'html': p['html'],
@@ -24798,8 +24801,7 @@ class _SiteBuilder:
             osm = self._map_links(lat, lon)
             elsewhere += [{'label': 'OpenStreetMap', 'href': osm['map_url'], 'icon': 'map'},
                           {'label': 'Directions', 'href': osm['directions_url'], 'icon': 'place'}]
-        family_map = self._map_data()
-        if family_map is not None and any(p['id'] == lid for p in family_map['places']):
+        if self._twin_checked('_on_family_map', lid):
             elsewhere.append({'label': 'On the family map', 'icon': 'map-view',
                               'href': _rel_href(self.out_dir / 'map.html', page_dir) + f'#place={lid}'})
 
@@ -24851,6 +24853,13 @@ class _SiteBuilder:
         ctx['stories'] = self._story_links(self._stories_mentioning('places', lid), page_dir)
         self._write_page(self.places_dir / _page_filename(lid), 'place.html',
                          {'place': ctx, 'root_prefix': '..'})
+
+    def _on_family_map(self, lid: str) -> bool:
+        """Does the family map (`_map_data`) put a pin on this place? Asked
+        through `_twin_checked` by its page, so the page reads only its own
+        pin, not the whole map's."""
+        family_map = self._map_data()
+        return family_map is not None and any(p['id'] == lid for p in family_map['places'])
 
     def _place_organizations(self, claim_rows: list) -> list[str]:
         """The organizations the page's own claims name (`value_org`: a
@@ -30452,21 +30461,18 @@ class _SiteBuilder:
         (SPEC §15: no private address on the shared site). Matched by path,
         never by name alone, so a public town that shares a private
         farmhouse's name keeps its words. The owner's own copies keep every
-        part."""
-        if self.linked:
-            return list(largest_first)
-
+        part (`_withholds`: in `fha site --both` a part dropped makes the
+        page differ)."""
         def fold(text: str) -> str:
             return fold_accents(str(text)).lower().strip()
 
-        kept = []
-        for i in range(len(largest_first)):
+        def held_back(i: int) -> bool:
             prefix = tuple(fold(x) for x in largest_first[:i + 1])
             at = self.shared_place_names.at_full_path().get(prefix, set())
-            if at and not (at & self.place_pages) and at & set(self.place_restrictions):
-                continue
-            kept.append(largest_first[i])
-        return kept
+            return bool(at and not (at & self.place_pages) and at & set(self.place_restrictions))
+
+        return [largest_first[i] for i in range(len(largest_first))
+                if not self._withholds(lambda: held_back(i), 'private address')]
 
     def _shared_hierarchy_text(self, hierarchy: object) -> str:
         """A place's `hierarchy:` as a shared build may print it: its first
@@ -31020,15 +31026,12 @@ class _SiteBuilder:
         self._surname_cache = groups
         return groups
 
-    def _surname_group_of(self, pid: str) -> tuple[str, str] | None:
-        """(display, slug) of the family-name group `pid` is listed in
-        (`_surname_groups`), or None: the breadcrumb over their page. In `fha
-        site --both` asked through `_twin_checked`, so a page reads only its
-        own person's group."""
-        for g in self._surname_groups():
-            if pid in g['pids']:
-                return g['display'], g['slug']
-        return None
+    def _surname_groups_of(self, pid: str) -> list[tuple[str, str]]:
+        """(display, slug) of each family-name group `pid` is listed in
+        (`_surname_groups`), in order: the first is the breadcrumb over
+        their page. In `fha site --both` asked through `_twin_checked`, so a
+        page reads only its own people's groups."""
+        return [(g['display'], g['slug']) for g in self._surname_groups() if pid in g['pids']]
 
     def _build_surname_groups(self) -> list[dict]:
         people = self._surname_people()
@@ -31572,9 +31575,9 @@ class _SiteBuilder:
                     + ('#' + rel.split('#', 1)[1] if '#' in rel else '')}
         out = [link(label, rel) for label, rel in parents]
         if template == 'person.html':
-            group = self._twin_checked('_surname_group_of', normalize_id(path.stem))
-            if group is not None:
-                out.append(link(group[0], f'surnames/{group[1]}.html'))
+            groups = self._twin_checked('_surname_groups_of', normalize_id(path.stem))
+            if groups:
+                out.append(link(groups[0][0], f'surnames/{groups[0][1]}.html'))
         elif template == 'source.html':
             source = ctx.get('source') or {}
             sid = normalize_id(path.stem)
