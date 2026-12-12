@@ -1244,7 +1244,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "1a6b331b895830f5fd797e2466cf04fef2ad862a2e1d57f3a24d50107eb56541",
+      "sha256": "31064a9e0f4c79829e65741fc934d86cf67d84ff4023e1ce8eb0966c5eee3ee6",
       "spec_version": "2.79",
       "src": "tools/README.md"
     },
@@ -1825,7 +1825,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "2bd6b85dc8ac9671b2dd0ced18a3ae3e130b4f1e756dc4f1750222ddbca00f46",
+      "sha256": "a0946f81eca42076a23109659c98df8cfaf002190ea5733882e05d9f5edb26fe",
       "spec_version": "2.79",
       "src": "tools/site.py"
     },
@@ -1947,6 +1947,13 @@
       "sha256": "7c524f14ee7ab2537d5dca17094ae39066c7949bd24586403a9754d937b7b5a6",
       "spec_version": "2.79",
       "src": "tools/site_status.py"
+    },
+    {
+      "path": ".fha/tools/site_trace.py",
+      "category": "operating",
+      "sha256": "b831398989c6e9cfa9b81c798cbb67fec0a69616c1e3be1bdefcd2d22892ed5b",
+      "spec_version": "2.79",
+      "src": "tools/site_trace.py"
     },
     {
       "path": ".fha/tools/source.py",
@@ -2662,7 +2669,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "f2a8f3e2a6491f687cf57720c371f2e52171d5bc3b6ec94762ad1e968ddce892",
+      "sha256": "5ddc2eebb00aee6ba100b624c69431dc9f846c4b1e4b551118cd629ac406c23f",
       "spec_version": "2.79"
     },
     {
@@ -2674,7 +2681,7 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "55ee5b7bfaa6073f6b28d0fed6939e5388f70c1fa68cd2d2867346a4b4346db8",
+      "sha256": "49a4f951a3f969aecd04429d99a3211a582fdf8bacd2a939c764838425b0a840",
       "spec_version": "2.79"
     },
     {
@@ -2729,7 +2736,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "b1fac4e53d1192906e10f6f60344ab281a98255100b1beb1dcf1188b7c89e2b9",
+      "sha256": "325f6fa6ee846bf510e99d2f736a4ecba5d028b0989e7260563224a2cf5ac080",
       "spec_version": "2.79",
       "src": "TOOLING.md"
     },

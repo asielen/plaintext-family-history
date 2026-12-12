@@ -9,6 +9,7 @@ site.py - fha site: the static-HTML family explorer (TOOLING §12).
   fha site look NAME VALUE [--dark VALUE] | --reset [NAME] | --list [--dry-run]   (site_look.py)
   fha site home --text TEXT | --file PATH | --show [--dry-run]   (site_home.py)
   fha site hide ID [NAME ...] | unhide ID NAME ... [--dry-run] [--root PATH]   (site_hide.py)
+  fha site trace PAGE [PART | #anchor | "words"] [--json] [--linked | --out PATH]   (site_trace.py)
 
 ARCHITECTURE OVERVIEW
 ----------------------
@@ -631,6 +632,7 @@ import site_settings  # noqa: E402 - `fha site set` and `fha site unset`
 import site_look  # noqa: E402 - `fha site look`
 import site_hide  # noqa: E402 - `site: hide:` on a record, `fha site hide`
 import site_home  # noqa: E402 - `fha site home`
+import site_trace  # noqa: E402 - `fha site trace`
 import site_slots  # noqa: E402 - one page render, filled in for either site
 import site_both  # noqa: E402 - `fha site --both`: both sites in one run
 import site_shared  # noqa: E402 - shared pages written only when they change
@@ -7692,6 +7694,26 @@ _STOP_ORDER = ('birth', 'baptism', 'marriage', 'divorce', 'death', 'burial', 'im
                'residence', 'census', 'military', 'education', 'occupation')
 
 
+def source_text_files(files) -> dict[str, str]:
+    """The attached files whose words a source page shows, from its
+    `source_files` rows in their order: {'transcript': path, 'translation':
+    path}, each slot only when there is one. A transcript or transcription
+    comes first, then extracted text, then a typed record with no role (an
+    obituary kept as a text file is the record's own words, SPEC §6).
+    `_read_source_texts` reads them, and `fha site trace` names them."""
+    wanted = {'transcript': 0, 'transcription': 0, 'extracted-text': 1, '': 2,
+              'translation': 0}
+    best: dict[str, tuple[int, str]] = {}
+    for f in files:
+        role = (f['role'] or '').strip().lower()
+        if role not in wanted or Path(f['path'] or '').suffix.lower() not in TRANSCRIPT_TEXT_SUFFIXES:
+            continue
+        slot = 'translation' if role == 'translation' else 'transcript'
+        if slot not in best or wanted[role] < best[slot][0]:
+            best[slot] = (wanted[role], f['path'])
+    return {slot: rel for slot, (_rank, rel) in best.items()}
+
+
 def _journey_stops(entries) -> tuple[list[dict], list, list]:
     """One person's stops, from their records in the timeline's order, each
     with the pin it lands on (None for a place with no map position): the
@@ -14211,21 +14233,8 @@ class _SiteBuilder:
                             for f in files)
         if has_recording and not self._recording_is_public(sid):
             return None, None
-        # A typed record with no role (an obituary kept as a text file) is
-        # the record's own words (SPEC §6), so it shows them too, after any
-        # transcript a scan carries.
-        wanted = {'transcript': 0, 'transcription': 0, 'extracted-text': 1, '': 2,
-                  'translation': 0}
-        best: dict[str, tuple[int, str]] = {}
-        for f in files:
-            role = (f['role'] or '').strip().lower()
-            if role not in wanted or Path(f['path'] or '').suffix.lower() not in TRANSCRIPT_TEXT_SUFFIXES:
-                continue
-            slot = 'translation' if role == 'translation' else 'transcript'
-            if slot not in best or wanted[role] < best[slot][0]:
-                best[slot] = (wanted[role], f['path'])
         out: dict[str, dict | None] = {'transcript': None, 'translation': None}
-        for slot, (_rank, rel) in best.items():
+        for slot, rel in source_text_files(files).items():
             try:
                 path = resolve_path(rel, self.fha_config, self.archive_root)
                 self._note_external(path)
@@ -14960,9 +14969,7 @@ class _SiteBuilder:
                     'lo': p['lo'],
                     'hi': p['hi'],
                     'entries': p['entries']}
-                   for p in timeline_periods([e for g in timeline for e in g['entries']],
-                                             lived,
-                                             lambda h: self._home_line(pid, h, page_dir))]
+                   for p in self._person_periods(pid, timeline, lived, page_dir)]
         # #130: whether this page shows the "low confidence" and/or
         # "unconfirmed" badges at all - person.html's own legend paragraph
         # only earns its place on a page that actually carries one of them
@@ -15268,6 +15275,41 @@ class _SiteBuilder:
             forms.append(f'{parts[0]} {parts[-1]}')
         return forms
 
+    def _person_role_claims(self, pid: str) -> list[tuple]:
+        """The records the roles panel is drawn from, as (row, role key),
+        after every filter the build applies (see `_person_roles`), oldest
+        first. `fha site trace` names the same records (`trace_claims`)."""
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
+        rows = self.conn.execute(
+            "SELECT DISTINCT c.id, c.type, c.subtype, c.value, c.value_org, c.date_edtf, "
+            "c.date_min, c.date_max, c.source_id FROM claim_persons cp JOIN claims c "
+            "ON cp.claim_id = c.id "
+            "WHERE cp.person_id = ? AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
+            "AND (c.type IN ('education', 'military', 'occupation') "
+            "     OR (c.type = 'relationship' AND LOWER(TRIM(COALESCE(c.subtype, ''))) "
+            "         IN ('member-of', 'employer', 'employee'))) "
+            f"{living_filter} ORDER BY {claim_date_order_sql('c')}", (pid,)).fetchall()
+        out = []
+        for r in rows:
+            cid = normalize_id(str(r['id']))
+            if self._withholds(lambda: (cid in self.restricted_claims
+                                    or self._source_hard_restricted(r['source_id']))):
+                continue
+            pairs = claim_role_pairs(
+                (x['person_id'], x['role']) for x in self.conn.execute(
+                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                    'ORDER BY position', (r['id'],)))
+            if r['type'] == 'relationship':
+                key = relationship_role_key(r['subtype'], pairs, pid)
+                if key is None:
+                    continue
+            else:
+                if pid not in claim_subjects(r['type'], pairs):
+                    continue
+                key = r['type']
+            out.append((r, key))
+        return out
+
     def _person_roles(self, pid: str, page_dir: Path) -> list[dict]:
         """The roles panel beside Key facts (#606): what the person did, one
         row per kind and line of detail, oldest first, as [{'kind', 'icon',
@@ -15292,35 +15334,11 @@ class _SiteBuilder:
         living godparent) gives only its organization, or no detail. Two
         records with the same kind and detail are one row, its years from
         the first to the last."""
-        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
-        rows = self.conn.execute(
-            "SELECT DISTINCT c.id, c.type, c.subtype, c.value, c.value_org, c.date_edtf, "
-            "c.date_min, c.date_max, c.source_id FROM claim_persons cp JOIN claims c "
-            "ON cp.claim_id = c.id "
-            "WHERE cp.person_id = ? AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
-            "AND (c.type IN ('education', 'military', 'occupation') "
-            "     OR (c.type = 'relationship' AND LOWER(TRIM(COALESCE(c.subtype, ''))) "
-            "         IN ('member-of', 'employer', 'employee'))) "
-            f"{living_filter} ORDER BY {claim_date_order_sql('c')}", (pid,)).fetchall()
         groups: dict[tuple, dict] = {}
-        for r in rows:
-            cid = normalize_id(str(r['id']))
-            if self._withholds(lambda: (cid in self.restricted_claims
-                                    or self._source_hard_restricted(r['source_id']))):
-                continue
-            pairs = claim_role_pairs(
-                (x['person_id'], x['role']) for x in self.conn.execute(
-                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
-                    'ORDER BY position', (r['id'],)))
+        for r, key in self._person_role_claims(pid):
             if r['type'] == 'relationship':
-                key = relationship_role_key(r['subtype'], pairs, pid)
-                if key is None:
-                    continue
                 words = str(r['value_org'] or '').strip() or str(r['value'] or '')
             else:
-                if pid not in claim_subjects(r['type'], pairs):
-                    continue
-                key = r['type']
                 words = (str(r['value_org'] or '').strip()
                          or _role_detail_words(str(r['value'] or ''), r['type'],
                                         self._person_name_forms(pid)))
@@ -15363,23 +15381,10 @@ class _SiteBuilder:
             del row['sort']
         return out
 
-    def _person_map(self, pid: str, page_dir: Path) -> dict | None:
-        """The map under the person's timeline (#606): a pin at each place
-        their records put them, numbered in life order, joined by a line.
-        None unless at least two places have a pin.
-
-        The records are the family map's for this one person (`_map_data`):
-        accepted claims at a registered place that are about them
-        (`_lib.claim_subjects`), with the shared build's filters (no
-        restricted claim, no hard-restricted source, nothing withheld for a
-        living person's sake). A place's position is its own or the first
-        one up its `within:` chain, and on a shared build a restricted place
-        is its nearest public parent (`_place_coords`), so the map never
-        shows a place the page may not name. Stops come in date order as
-        the family map's journeys do (`_journey_stops`); records with no
-        date, or at a place with no position, are not drawn.
-
-        Returns {'json' (Markup), 'stops': [{'n', 'html', 'years'}]}."""
+    def _person_map_claims(self, pid: str) -> list[tuple]:
+        """The records the life map is drawn from, as (row, position),
+        after every filter the build applies (see `_person_map`). `fha site
+        trace` names the same records (`trace_claims`)."""
         hidden_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.place_id, c.source_id, c.date_edtf, c.date_min, "
@@ -15407,6 +15412,26 @@ class _SiteBuilder:
                 continue
             coords = self._place_coords(c['place_id'])
             entries.append((c, coords[2] if coords else None))
+        return entries
+
+    def _person_map(self, pid: str, page_dir: Path) -> dict | None:
+        """The map under the person's timeline (#606): a pin at each place
+        their records put them, numbered in life order, joined by a line.
+        None unless at least two places have a pin.
+
+        The records are the family map's for this one person (`_map_data`):
+        accepted claims at a registered place that are about them
+        (`_lib.claim_subjects`), with the shared build's filters (no
+        restricted claim, no hard-restricted source, nothing withheld for a
+        living person's sake). A place's position is its own or the first
+        one up its `within:` chain, and on a shared build a restricted place
+        is its nearest public parent (`_place_coords`), so the map never
+        shows a place the page may not name. Stops come in date order as
+        the family map's journeys do (`_journey_stops`); records with no
+        date, or at a place with no position, are not drawn.
+
+        Returns {'json' (Markup), 'stops': [{'n', 'html', 'years'}]}."""
+        entries = self._person_map_claims(pid)
         stops, _undated, _unplaced = _journey_stops(entries)
         pins = list(dict.fromkeys(stop['place'] for stop in stops))
         if len(pins) < 2:
@@ -16602,39 +16627,9 @@ class _SiteBuilder:
         aside, a word follows the numbers ("records differ", "settled") that
         opens the fact's note; a well-supported or single-record fact has no
         word and no note. Key facts only: no other part of the page carries
-        a word.
-
-        Accepted records only, as the page's facts are, under the shared
-        site's filters (`_person_vital_rows`). A version the owner set aside
-        counts only when its record has a page the reader can open."""
-        vital_rows = [row for row in summary if row.get('vital') is not None]
-        if not vital_rows:
-            return []
-        accepted: dict[str, list] = {}
-        for r in self._person_vital_rows(pid):
-            accepted.setdefault(r['type'], []).append(self._certainty_record(r))
-        set_aside: dict[str, list] = {}
-        for r in self._person_vital_rows(pid, ('disputed', 'superseded')):
-            sid = normalize_id(str(r['source_id'] or ''))
-            if not self._withholds(lambda: sid not in self.source_pages):
-                set_aside.setdefault(r['type'], []).append(self._certainty_record(r))
+        a word. Which records those are is `_fact_evidence`."""
         notes = []
-        for row in vital_rows:
-            picked_row = row.pop('vital')
-            ftype = picked_row['type']
-            these = accepted.get(ftype, [])
-            aside = set_aside.get(ftype, [])
-            group = row.pop('group_ids', None)
-            if group is not None:
-                # One marriage of several: its own records, and only a
-                # version set aside that marries the person to the same one.
-                these = [rec for rec in these if rec['id'] in group]
-                spouse = self._spouse_key(pid, picked_row['id'])
-                aside = [rec for rec in aside if self._spouse_key(pid, rec['id']) == spouse]
-            fkey = row.pop('fact_key', None) or ftype
-            picked = next((rec for rec in these if rec['id'] == picked_row['id']),
-                          None) or self._certainty_record(picked_row)
-            found = fact_certainty(self.conn, picked, these, aside)
+        for row, fkey, picked, found in self._fact_evidence(pid, summary):
             row['fact'] = fkey
             cites: list[str] = []
             for rec in found['agreeing']:
@@ -16655,6 +16650,126 @@ class _SiteBuilder:
             row.pop('fact_key', None)
         return notes
 
+    def trace_claims(self, page: str, rid: str, part: str, page_dir: Path) -> list[str] | None:
+        """The records part `part` of page `rid` (of kind `page`) is drawn
+        from, as this build picks them, for `fha site trace`: the same
+        selection the page's own code makes (`_fact_evidence`,
+        `_person_timeline_claims`, `_person_role_claims`,
+        `_person_map_claims`, `_person_friend_ties`, `_place_scope_claims`,
+        `_source_claims`, the event's view), so the trace names only what
+        the page used. None when the part has no per-record selection to
+        name (a list the tools work out, such as the family groups)."""
+        rid = normalize_id(rid)
+        ids: list[str] = []
+        if page == 'person':
+            if part in ('key-facts', 'fact-notes', 'alt-names'):
+                summary = self._person_summary(rid, page_dir)
+                for row, fkey, picked, found in self._fact_evidence(rid, summary):
+                    if part == 'fact-notes':
+                        # Every record the note names (`_fact_note_shows`):
+                        # each version, the mentions, the record or argument
+                        # it rests on and the versions set aside.
+                        if not _FACT_WORDS.get(found['level']):
+                            continue
+                        shows = self._fact_note_shows(picked, found)
+                        recs = [rec for v in shows['versions'] for rec in v]
+                        recs += shows['mentions'] + shows['rests_on'] + list(shows['set_aside'])
+                        ids += [rec['id'] for rec in recs if rec.get('id')]
+                        if shows['proof']:
+                            ids += [r['id'] for r in self.conn.execute(
+                                'SELECT id FROM claims WHERE source_id = ? AND type = ? '
+                                "AND status = 'accepted'", (shows['proof'], picked['type']))]
+                        continue
+                    if part == 'alt-names' and fkey not in ('birth', 'death'):
+                        continue
+                    ids += [rec['id'] for rec in found['agreeing']]
+            elif part == 'timeline':
+                picked = self._person_timeline_claims(rid)
+                ids = [r['id'] for r in picked['rows']]
+                ids += [ev['claim_id'] for ev in picked['family']['events']]
+                ids += [cid for _eid, _role, view in picked['event_lines'] for cid in view.claims]
+                # The made-up "Living in ..." line of a home no other line
+                # falls in cites records of its own (a census): those too,
+                # through the same periods the page draws.
+                groups = self._person_timeline(rid, page_dir)
+                homes: list = []
+                self._person_periods(rid, [g for g in groups if g['decade'] is not None],
+                                     self._person_places_lived(rid, page_dir), page_dir, homes)
+                ids += [r['id'] for r in homes]
+            elif part == 'roles':
+                ids = [r['id'] for r, _key in self._person_role_claims(rid)]
+            elif part == 'life-map':
+                # Only the records the map draws: `_journey_stops` leaves
+                # off one with no usable date or no position.
+                entries = self._person_map_claims(rid)
+                stops, undated, unplaced = _journey_stops(entries)
+                left_off = set(undated) | set(unplaced)
+                ids = ([c['id'] for c, _pos in entries if c['id'] not in left_off]
+                       if len({s['place'] for s in stops}) >= 2 else [])   # no map under two pins
+            elif part == 'friends':
+                ids = [r['claim_id'] for rows in self._person_friend_ties(rid).values()
+                       for r in rows if r['claim_id']]
+            else:
+                return None
+        elif page == 'place' and part in ('who-was-here', 'timeline'):
+            scope, claim_rows = self._place_scope_claims(rid)
+            ids = [c['id'] for c in claim_rows]
+            if part == 'timeline':
+                # An event held here is one line, citing its member claims.
+                ids += [cid for eid in self._place_event_ids(scope)
+                        for cid in self.event_views[eid].claims]
+        elif page == 'source' and part in ('says', 'people-named', 'household'):
+            self._footnotes, self._footnote_seq = {}, []
+            ids = [r['id'] for r in self._source_claims(rid, page_dir)[2]]
+            self._footnotes = None
+        elif page == 'event' and part in ('who-was-there', 'what-the-records-say'):
+            view = self.event_views.get(rid)
+            ids = list(view.claims) if view else []
+        else:
+            return None
+        return list(dict.fromkeys(normalize_id(str(i)) for i in ids if i))
+
+    def _fact_evidence(self, pid: str, summary: list[dict]) -> list[tuple[dict, str, dict, dict]]:
+        """For each Key facts row of `_person_summary` drawn from a record:
+        (the row, its fact key as the page's `fact-` id gives it, the record
+        it shows, `fact_certainty`'s finding, whose `agreeing` records are
+        the ones the row cites). `_fact_notes` writes the row from it, and
+        `fha site trace` names the same records (`trace_claims`).
+
+        Accepted records only, as the page's facts are, under the shared
+        site's filters (`_person_vital_rows`). A version the owner set aside
+        counts only when its record has a page the reader can open. Reads
+        the rows; changes nothing in them."""
+        vital_rows = [row for row in summary if row.get('vital') is not None]
+        if not vital_rows:
+            return []
+        accepted: dict[str, list] = {}
+        for r in self._person_vital_rows(pid):
+            accepted.setdefault(r['type'], []).append(self._certainty_record(r))
+        set_aside: dict[str, list] = {}
+        for r in self._person_vital_rows(pid, ('disputed', 'superseded')):
+            sid = normalize_id(str(r['source_id'] or ''))
+            if not self._withholds(lambda: sid not in self.source_pages):
+                set_aside.setdefault(r['type'], []).append(self._certainty_record(r))
+        out = []
+        for row in vital_rows:
+            picked_row = row['vital']
+            ftype = picked_row['type']
+            these = accepted.get(ftype, [])
+            aside = set_aside.get(ftype, [])
+            group = row.get('group_ids')
+            if group is not None:
+                # One marriage of several: its own records, and only a
+                # version set aside that marries the person to the same one.
+                these = [rec for rec in these if rec['id'] in group]
+                spouse = self._spouse_key(pid, picked_row['id'])
+                aside = [rec for rec in aside if self._spouse_key(pid, rec['id']) == spouse]
+            fkey = row.get('fact_key') or ftype
+            picked = next((rec for rec in these if rec['id'] == picked_row['id']),
+                          None) or self._certainty_record(picked_row)
+            out.append((row, fkey, picked, fact_certainty(self.conn, picked, these, aside)))
+        return out
+
     def _fact_note(self, ftype: str, label: str, picked: dict, found: dict,
                    page_dir: Path) -> dict:
         """One fact's note (see `_fact_notes`): for records that differ,
@@ -16663,42 +16778,58 @@ class _SiteBuilder:
         set aside."""
         level = found['level']
         lines: list[str] = []
+        shows = self._fact_note_shows(picked, found)
         if level == CERTAINTY_DISAGREE:
-            records = [rec for v in found['versions'] for rec in v]
+            records = [rec for v in shows['versions'] for rec in v]
             pieces = len({fact_evidence_key(rec) for rec in records})
             head = 'Two records disagree.' if pieces == 2 else 'The records disagree.'
-            for version in found['versions']:
+            for version in shows['versions']:
                 lines.append(f'<span class="fact-version">{_escape(self._version_label(version))}'
                              f'</span>: {self._version_records(version, page_dir)}.')
-            if found['mentions']:
+            if shows['mentions']:
                 lines.append('Also mentioned, with no date or place: '
-                             f'{self._version_records(found["mentions"], page_dir)}.')
+                             f'{self._version_records(shows["mentions"], page_dir)}.')
             # What the Key facts row itself shows: the picked record's date
             # and place, not the fullest reading of its version.
             shown = self._version_label([picked], start=False)
             tail = (f'The page shows {_escape(shown)}. ' if shown else '') + 'Not settled yet.'
         else:
             when = _long_date(found['settled_on'])
-            proof = found['proof'] if found['proof'] in self.source_pages or (
-                self.linked and found['proof']) else ''
+            proof = shows['proof']
             if proof:
                 href = html.escape(_rel_href(self.sources_dir / _page_filename(proof), page_dir),
                                    quote=True)
                 by = f'<a href="{href}">a written argument</a>'
             else:
-                by = self._version_records([picked], page_dir)
+                by = self._version_records(shows['rests_on'], page_dir)
             aside = '; '.join(
                 f'{self._fact_note_title(rec)}: {_escape(self._version_label([rec]))}'
-                for rec in found['set_aside'])
+                for rec in shows['set_aside'])
             head = (f'Settled{" " + when if when else ""}, by {by}'
                     + (f' ({aside})' if aside else '') + '.')
-            n = len(found['set_aside'])
+            n = len(shows['set_aside'])
             tail = (f'<a href="#set-aside">See {"it" if n == 1 else "them"} under Records</a>, '
                     'with every record.') if n else ''
         return {'id': f'note-{ftype}', 'fact_id': f'fact-{ftype}', 'label': label,
                 'level': level, 'heading': self._markup(head),
                 'lines': [self._markup(line) for line in lines],
                 'tail': self._markup(tail) if tail else ''}
+
+    def _fact_note_shows(self, picked: dict, found: dict) -> dict:
+        """The records one fact's note names (see `_fact_note`), by where it
+        names them: {'versions' (each version's records, when they
+        disagree), 'mentions' (records with no date or place), 'rests_on'
+        (the record a settled fact rests on, when no written argument
+        settled it), 'proof' (that argument's source, or ''), 'set_aside'
+        (the versions set aside)}. `_fact_note` writes the note from it, and
+        `fha site trace` names the same records (`trace_claims`)."""
+        if found['level'] == CERTAINTY_DISAGREE:
+            return {'versions': found['versions'], 'mentions': found['mentions'] or [],
+                    'rests_on': [], 'proof': '', 'set_aside': []}
+        proof = found['proof'] if found['proof'] in self.source_pages or (
+            self.linked and found['proof']) else ''
+        return {'versions': [], 'mentions': [], 'rests_on': [] if proof else [picked],
+                'proof': proof, 'set_aside': found['set_aside']}
 
     def _version_label(self, version: list, start: bool = True) -> str:
         """What one version of a fact says, the long way: "3 March 1840,
@@ -17779,51 +17910,9 @@ class _SiteBuilder:
             (see below) and before `_timeline_value_html` escapes it for
             display.
         """
-        status_filter = self._status_sql("c.status = 'accepted'", _ACCEPTED_OR_PARKED_SQL)
-        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
-        rows = self.conn.execute(
-            "SELECT DISTINCT c.id, c.date_edtf, c.date_min, c.date_max, c.type, c.subtype, c.value, c.place_id, c.place_text, c.source_id, "
-            "c.status, c.confidence, c.reviewed, c.anchor "
-            "FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
-            f"WHERE cp.person_id = ? {status_filter} {living_filter} "
-            f"ORDER BY {claim_date_order_sql('c')}",
-            (pid,),
-        ).fetchall()
-        # Standalone: show the event with its citation redacted when the source is
-        # merely withheld (names a living person); omit only a restricted claim or a
-        # hard-restricted source. Events about a living person are already excluded
-        # by `living_filter`.
-        rows = [r for r in rows
-                if not self._withholds(
-                    lambda r=r: (normalize_id(str(r['id'])) in self.restricted_claims
-                                 or self._source_hard_restricted(r['source_id'])),
-                    'restricted claim')]
-        # A census is where the person lived, not an event in the life: it
-        # feeds the place strip beside the timeline and makes no line
-        # (TOOLING §12, "Where they lived").
-        visited_rows = rows      # a census still places the person for "Place history"
-        rows = [r for r in rows if not self._is_census_line(r)]
-        # Family rows: her father's death and her children's births sit
-        # between her own records, each saying how old she was
-        # (`_lib.family_life_events`). A claim shown as a family row is not
-        # shown again as her own bare "birth" line.
-        family = self._family_events(pid)
-        # Her wedding is one line, linking its page, in place of the records
-        # of it (SPEC §16): only events the shared reader shows, so a
-        # withheld one leaves its records to show as their own lines.
-        event_lines = self._person_event_lines(pid, family['death'])
-        member_claims = {cid for _eid, _role, view in event_lines for cid in view.claims}
-        rows = [r for r in rows if normalize_id(str(r['id'])) not in member_claims]
-        family['events'] = [ev for ev in family['events']
-                            if normalize_id(str(ev['claim_id'])) not in member_claims]
-        # One record of a house fire that names her and her daughter as
-        # deceased is still her own death line as well.
-        family_claims = {ev['claim_id'] for ev in family['events']}
-        rows = [r for r in rows
-                if (r['id'] not in family_claims
-                    and not self._repeats_family_event(r, family['events']))
-                or claim_is_own_vital(self.conn, pid, r['id'], r['type'],
-                                      self._vital_subjects)]
+        picked = self._person_timeline_claims(pid)
+        rows, visited_rows = picked['rows'], picked['visited']
+        family, event_lines = picked['family'], picked['event_lines']
         own_birth, own_death = family['birth'], family['death']
 
         # Own rows keep the SQL order; a family row goes after own rows on
@@ -17915,6 +18004,61 @@ class _SiteBuilder:
                     self._held_back('timeline lines merged')
                 group['entries'] = merged
         return groups
+
+    def _person_timeline_claims(self, pid: str) -> dict:
+        """The records a person's timeline is drawn from, after every filter
+        the build applies: {'rows' (own lines), 'visited' (rows that place the
+        person, census included), 'family' (`_family_events`, its rows not
+        repeated as own lines), 'event_lines' (the events shown as one line in
+        place of their records)}. `_person_timeline` lays them out, and `fha
+        site trace` names the same records (`trace_claims`)."""
+        status_filter = self._status_sql("c.status = 'accepted'", _ACCEPTED_OR_PARKED_SQL)
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
+        rows = self.conn.execute(
+            "SELECT DISTINCT c.id, c.date_edtf, c.date_min, c.date_max, c.type, c.subtype, c.value, c.place_id, c.place_text, c.source_id, "
+            "c.status, c.confidence, c.reviewed, c.anchor "
+            "FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
+            f"WHERE cp.person_id = ? {status_filter} {living_filter} "
+            f"ORDER BY {claim_date_order_sql('c')}",
+            (pid,),
+        ).fetchall()
+        # Standalone: show the event with its citation redacted when the source is
+        # merely withheld (names a living person); omit only a restricted claim or a
+        # hard-restricted source. Events about a living person are already excluded
+        # by `living_filter`.
+        rows = [r for r in rows
+                if not self._withholds(
+                    lambda r=r: (normalize_id(str(r['id'])) in self.restricted_claims
+                                 or self._source_hard_restricted(r['source_id'])),
+                    'restricted claim')]
+        # A census is where the person lived, not an event in the life: it
+        # feeds the place strip beside the timeline and makes no line
+        # (TOOLING §12, "Where they lived").
+        visited_rows = rows      # a census still places the person for "Place history"
+        rows = [r for r in rows if not self._is_census_line(r)]
+        # Family rows: her father's death and her children's births sit
+        # between her own records, each saying how old she was
+        # (`_lib.family_life_events`). A claim shown as a family row is not
+        # shown again as her own bare "birth" line.
+        family = self._family_events(pid)
+        # Her wedding is one line, linking its page, in place of the records
+        # of it (SPEC §16): only events the shared reader shows, so a
+        # withheld one leaves its records to show as their own lines.
+        event_lines = self._person_event_lines(pid, family['death'])
+        member_claims = {cid for _eid, _role, view in event_lines for cid in view.claims}
+        rows = [r for r in rows if normalize_id(str(r['id'])) not in member_claims]
+        family['events'] = [ev for ev in family['events']
+                            if normalize_id(str(ev['claim_id'])) not in member_claims]
+        # One record of a house fire that names her and her daughter as
+        # deceased is still her own death line as well.
+        family_claims = {ev['claim_id'] for ev in family['events']}
+        rows = [r for r in rows
+                if (r['id'] not in family_claims
+                    and not self._repeats_family_event(r, family['events']))
+                or claim_is_own_vital(self.conn, pid, r['id'], r['type'],
+                                      self._vital_subjects)]
+        return {'rows': rows, 'visited': visited_rows, 'family': family,
+                'event_lines': event_lines}
 
     def _timeline_entry(self, pid: str, r, ev, entries: list, page_dir: Path,
                         own_birth, own_death, players) -> None:
@@ -18409,12 +18553,26 @@ class _SiteBuilder:
                         'lo': s['lo'], 'hi': s['hi']})
         return out
 
-    def _home_line(self, pid: str, home: dict, page_dir: Path) -> dict | None:
-        """The plain timeline line for a home no other line falls in, in the
-        timeline's own words: "1850 Living in Easton" with the record that
-        puts the person there (the earliest residence or census, else any
-        record), so the page never draws an empty box. None when no record
-        the page may show is found."""
+    def _person_periods(self, pid: str, timeline: list, lived: list, page_dir: Path,
+                        home_records: list | None = None) -> list[dict]:
+        """The person page's timeline cut into the homes of the place strip
+        (`timeline_periods`), a home no line falls in given its "Living in"
+        line (`_home_line`). When `home_records` is a list, the records those
+        made-up lines cite are added to it, so `fha site trace` names exactly
+        what the page cites."""
+        def home_line(h):
+            line = self._home_line(pid, h, page_dir)
+            if line is not None and home_records is not None:
+                home_records.extend(self._home_line_records(pid, h))
+            return line
+        return timeline_periods([e for g in timeline for e in g['entries']], lived, home_line)
+
+    def _home_line_records(self, pid: str, home: dict) -> list:
+        """The records a made-up "Living in ..." line cites for `home` (see
+        `_home_line`): the residence and census records that put the person
+        there in its years, else the first record there; [] when the page may
+        show none. `_home_line` cites them, and `fha site trace` names them
+        (`trace_claims`)."""
         living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.date_edtf, c.date_min, c.place_id, c.place_text, "
@@ -18433,11 +18591,21 @@ class _SiteBuilder:
                 continue
             found.append((years[0], r))
         if not found:
-            return None
+            return []
         # By the year each names, not the SQL's date_min: a set's stand-in
         # year-1 date_min would put it first.
         found = [r for _y, r in sorted(found, key=lambda x: x[0])]
-        homes = [x for x in found if x['type'] in ('residence', 'census')] or found[:1]
+        return [x for x in found if x['type'] in ('residence', 'census')] or found[:1]
+
+    def _home_line(self, pid: str, home: dict, page_dir: Path) -> dict | None:
+        """The plain timeline line for a home no other line falls in, in the
+        timeline's own words: "1850 Living in Easton" with the record that
+        puts the person there (the earliest residence or census, else any
+        record), so the page never draws an empty box. None when no record
+        the page may show is found."""
+        homes = self._home_line_records(pid, home)
+        if not homes:
+            return None
         r = homes[0]
         family = self._family_events(pid)
         cites = []
@@ -19604,6 +19772,31 @@ class _SiteBuilder:
                 groups.append({'label': label, 'members': [self._markup(m) for m in sorted(by_rel[rel])]})
         return groups
 
+    def _person_friend_ties(self, pid: str) -> dict[str, list]:
+        """The friend, associate and neighbour ties Friends & associates
+        shows, by the other person: their `relationships` rows, under the
+        build's privacy rules (see `_person_friends`). `fha site trace`
+        names the same records (`trace_claims`)."""
+        def may_name(other: str) -> bool:
+            meta = self.person_meta.get(other)
+            if meta is None:
+                return False
+            return not self._withholds(lambda: self._person_is_redacted(meta))
+
+        tied: dict[str, list] = {}
+        social = tuple(rel for rel, _label in _FAMILY_GROUPS)
+        for r in self.conn.execute(
+                f"SELECT DISTINCT rel, other_id, claim_id FROM relationships WHERE person_id = ? "
+                f"AND rel IN ({','.join('?' * len(social))}) ORDER BY other_id, claim_id",
+                (pid, *social)):
+            other = normalize_id(str(r['other_id']))
+            if other == pid or not may_name(other):
+                continue
+            if self._withholds(lambda: not self._has_public_tie(pid, r['rel'], other)):
+                continue
+            tied.setdefault(other, []).append(r)
+        return tied
+
     def _person_friends(self, pid: str, page_dir: Path, section: str | None) -> list[dict]:
         """Friends & associates (plan F): one row per person tied to this
         one outside the family, as [{'name' (Markup link), 'how' (Markup)}].
@@ -19641,18 +19834,7 @@ class _SiteBuilder:
                 return False
             return not self._withholds(lambda: self._person_is_redacted(meta))
 
-        tied: dict[str, list] = {}
-        social = tuple(rel for rel, _label in _FAMILY_GROUPS)
-        for r in self.conn.execute(
-                f"SELECT DISTINCT rel, other_id, claim_id FROM relationships WHERE person_id = ? "
-                f"AND rel IN ({','.join('?' * len(social))}) ORDER BY other_id, claim_id",
-                (pid, *social)):
-            other = normalize_id(str(r['other_id']))
-            if other == pid or not may_name(other):
-                continue
-            if self._withholds(lambda: not self._has_public_tie(pid, r['rel'], other)):
-                continue
-            tied.setdefault(other, []).append(r)
+        tied = self._person_friend_ties(pid)
         rows = []
         for other in order + sorted((o for o in tied if o not in written),
                                     key=lambda o: str(self.person_meta[o]['name'] or o).lower()):
@@ -24809,6 +24991,13 @@ class _SiteBuilder:
             text += ', with ' + _and_list(people)
         return text + where
 
+    def _place_event_ids(self, scope: list[str]) -> list[str]:
+        """The weddings and reunions a place page shows: held there or at a
+        place within it (`scope`), only events the shared reader shows
+        (SPEC §21a). `fha site trace` names their claims (`trace_claims`)."""
+        in_scope = set(scope)
+        return self._sorted_event_ids(e for e, v in self.event_views.items() if v.place in in_scope)
+
     def _place_timeline(self, lid: str, claim_rows: list, event_ids: list[str],
                         page_dir: Path) -> list[dict]:
         """"Timeline" on a place's page (plan W2): what happened there,
@@ -24965,13 +25154,11 @@ class _SiteBuilder:
         ]
 
         scope, claim_rows = self._place_scope_claims(lid)
-        in_scope = set(scope)
         marks = ','.join('?' * len(scope))
         # The weddings and reunions held here or at a place within it: only
         # events the shared reader shows (SPEC §21a), naming only the people
         # it may name.
-        event_ids = self._sorted_event_ids(e for e, v in self.event_views.items()
-                                           if v.place in in_scope)
+        event_ids = self._place_event_ids(scope)
         people = self._place_people(claim_rows, page_dir)
         who = self._place_who_chart(lid, scope, people)
         timeline = self._place_timeline(lid, claim_rows, event_ids, page_dir)
@@ -34678,6 +34865,12 @@ def _cmd_site(args: argparse.Namespace) -> int:
     so they never wait for the long-run lock a build holds. `--background`
     starts the build detached and `--stop` ends a running one
     (`site_background`)."""
+    if getattr(args, 'step', None) == 'trace':
+        return _cmd_site_trace(args)
+    if getattr(args, 'trace_json', False):
+        print('`--json` only means something with `trace`, as in '
+              '`fha site trace persons/p-0f3a9c.html life-story --json`.', file=sys.stderr)
+        return EXIT_FAILURE
     if getattr(args, 'step', None) == 'look':
         return site_look.cmd_look(args)
     if getattr(args, 'step', None) == 'home':
@@ -34742,6 +34935,28 @@ def _cmd_site(args: argparse.Namespace) -> int:
     if getattr(args, 'step', None) == 'pictures':
         return _cmd_site_pictures(args)
     return _cmd_site_build(args)
+
+
+def _cmd_site_trace(args: argparse.Namespace) -> int:
+    """`fha site trace`: where the words on a built page come from. It
+    only reads, so it takes none of the build's flags."""
+    asked = [flag for flag, on in (
+        ('--both', getattr(args, 'both', False)), ('--full', getattr(args, 'full', False)),
+        ('--changed', getattr(args, 'changed', False)), ('--fresh', getattr(args, 'fresh', False)),
+        ('--swap', getattr(args, 'swap', False)), ('--dry-run', getattr(args, 'dry_run', False)),
+        ('--background', getattr(args, 'background', False)), ('--stop', getattr(args, 'stop', False)),
+        ('--status', getattr(args, 'status', False)), ('--watch', getattr(args, 'watch', False)),
+        ('--list', getattr(args, 'list_settings', False)), ('--reset', getattr(args, 'reset', False)),
+        ('--dark', getattr(args, 'dark', None) is not None),
+        ('--text', getattr(args, 'home_text', None) is not None),
+        ('--file', bool(getattr(args, 'home_file', None))),
+        ('--show', getattr(args, 'home_show', False))) if on]
+    if asked:
+        print(f'`fha site trace` only reads a built page, so {", ".join(asked)} means nothing '
+              'with it. It takes the page, then a part or some words, and --json, --linked or '
+              '--out.', file=sys.stderr)
+        return EXIT_FAILURE
+    return site_trace.cmd_trace(args)
 
 
 def _both_result(archive_root: Path, raw: dict) -> dict:
@@ -35150,7 +35365,9 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
 
 
 def _add_site_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument('step', nargs='?', choices=['pictures', 'set', 'unset', 'look', 'home', 'hide', 'unhide'], default=None,
+    p.add_argument('step', nargs='?',
+                   choices=['pictures', 'set', 'unset', 'look', 'home', 'hide', 'unhide', 'trace'],
+                   default=None,
                    help='`pictures`: only save the web copy of every picture, write no pages. '
                         '`set` and `unset`: change a site setting in fha.yaml (build nothing). '
                         '`look`: change the colours, text size, typefaces, spacing, '
@@ -35158,7 +35375,9 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
                         '`home`: write the words at the top of the home page '
                         '(notes/home.md; build nothing). '
                         '`hide` and `unhide`: leave a part off one person, source or place '
-                        'page, or put it back (the `site: hide:` key in its record; build nothing).')
+                        'page, or put it back (the `site: hide:` key in its record; build nothing). '
+                        '`trace`: say which record, field and file a part of a built page, '
+                        'or some words on it, come from (reads only).')
     p.add_argument('--text', metavar='TEXT', dest='home_text', default=None,
                    help='With `home`: the new home page words, written whole.')
     p.add_argument('--file', metavar='PATH', dest='home_file', default=None,
@@ -35167,7 +35386,11 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
                    help='With `home`: print the home page words as they are now.')
     p.add_argument('words', nargs='*', metavar='SETTING VALUE',
                    help='With `set`: the setting and its new value. With `unset`: the setting. '
-                        'With `look`: the dial and its new value.')
+                        'With `look`: the dial and its new value. With `trace`: the page (a '
+                        'path in the site folder, its address, or a record ID), then a part '
+                        'name, #anchor or "words on the page".')
+    p.add_argument('--json', action='store_true', dest='trace_json',
+                   help='With `trace`: the answer as JSON, for the page-edit skill.')
     p.add_argument('--list', action='store_true', dest='list_settings',
                    help='With `set`: show every setting, its value now and what it does. '
                         'With `look`: show every dial.')
@@ -35243,6 +35466,8 @@ Build a browsable family website you can open in any browser.
   fha site hide ID NAME...  Leave a part (life-map, timeline, ...) off one person, source or
                           place page (builds nothing); `fha site hide ID` lists the parts
   fha site unhide ID NAME...  Put a part back on that page
+  fha site trace PAGE [PART | "words"]  Say which record, field and file a part of a built
+                          page comes from, and what to edit (reads only; --json for skills)
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
   fha site --fresh        Start over, rather than carry on from where a stopped build left off
@@ -35257,6 +35482,21 @@ The site opens from a plain file with no server: build it, then open it.
 Living people and restricted material are redacted by default."""
 
 
+class _SiteParser(argparse.ArgumentParser):
+    """`fha site`'s parser. With `trace`, words after an option still
+    belong to the trace (`fha site trace PAGE --json "words"`): argparse
+    takes the positional words only once, so the ones after an option come
+    back as left over and are put with the rest here."""
+
+    def parse_known_args(self, args=None, namespace=None):
+        ns, extras = super().parse_known_args(args, namespace)
+        if (getattr(ns, 'step', None) == 'trace' and extras
+                and not any(str(e).startswith('-') for e in extras)):
+            ns.words = list(getattr(ns, 'words', None) or []) + list(extras)
+            extras = []
+        return ns, extras
+
+
 def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     p = subs.add_parser(
         'site',
@@ -35264,6 +35504,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    p.__class__ = _SiteParser
     _add_site_args(p)
     add_no_wait_argument(p)
     p.set_defaults(func=_cmd_site)
@@ -35271,7 +35512,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
 
 
 def _standalone_main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = _SiteParser(
         prog='fha site', description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
