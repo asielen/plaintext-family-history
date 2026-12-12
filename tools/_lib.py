@@ -9274,7 +9274,7 @@ PERSON_FRONTMATTER_KEY_ORDER: tuple[str, ...] = (
     'id', 'aliases', 'name', 'surname', 'name_variants', 'name_at_birth',
     'married_name', 'also_known_as', 'face_tags', 'profile_photo', 'sex',
     'living', 'birth', 'birth_place', 'death', 'death_place', 'tags',
-    'summary', 'page_sections', 'restricted', 'relationships', 'created', 'tier',
+    'summary', 'page_sections', 'site', 'restricted', 'relationships', 'created', 'tier',
     'no_known_marriages', 'no_known_children', 'gender', 'external_ids',
 )
 
@@ -14957,7 +14957,7 @@ def append_file_entry_to_record(record_text: str, entry_lines: list[str]) -> str
 SOURCE_FRONTMATTER_KEY_ORDER: tuple[str, ...] = (
     'id', 'aliases', 'title', 'source_type', 'source_date', 'source_class',
     'subtype', 'original_language', 'repository', 'newspaper', 'citation', 'people',
-    'places', 'restricted', 'provenance', 'external_links', 'files', 'ai_passes',
+    'places', 'restricted', 'site', 'provenance', 'external_links', 'files', 'ai_passes',
     'merged_from', 'created',
     'rights', 'physical_location', 'original', 'tested_person', 'provider', 'test_type',
 )

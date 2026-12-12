@@ -8,6 +8,7 @@ site.py - fha site: the static-HTML family explorer (TOOLING §12).
   fha site set NAME VALUE | unset NAME | set --list [--dry-run] [--root PATH]   (site_settings.py)
   fha site look NAME VALUE [--dark VALUE] | --reset [NAME] | --list [--dry-run]   (site_look.py)
   fha site home --text TEXT | --file PATH | --show [--dry-run]   (site_home.py)
+  fha site hide ID [NAME ...] | unhide ID NAME ... [--dry-run] [--root PATH]   (site_hide.py)
 
 ARCHITECTURE OVERVIEW
 ----------------------
@@ -627,6 +628,7 @@ import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
 import site_settings  # noqa: E402 - `fha site set` and `fha site unset`
 import site_look  # noqa: E402 - `fha site look`
+import site_hide  # noqa: E402 - `site: hide:` on a record, `fha site hide`
 import site_home  # noqa: E402 - `fha site home`
 import site_slots  # noqa: E402 - one page render, filled in for either site
 import site_both  # noqa: E402 - `fha site --both`: both sites in one run
@@ -32362,6 +32364,33 @@ class _SiteBuilder:
                                                links['has_records_differ'])
         return self._block(shared=words(full), linked=words(theirs))
 
+    def _hidden_sections(self, template: str, path: Path) -> frozenset:
+        """The parts the owner left off this one page with `site: hide:` in
+        its record (a person, a source, or a place's page; `site_hide`). A
+        look choice, not privacy: both the family site and the preview leave
+        them off, and the workbench shows every part."""
+        if self.workbench:
+            return frozenset()
+        kind = site_sections.page_type(template)
+        rid = normalize_id(path.stem)
+        try:
+            if kind == 'person' and rid in self.person_meta:
+                file = self.archive_root / self.person_meta[rid]['path']
+            elif kind == 'source' and rid in self.source_meta:
+                file = self.archive_root / self.source_meta[rid]['path']
+            elif kind == 'place' and rid in self.place_meta:
+                file = place_page_path(self.archive_root, rid, self.place_meta[rid]['name'])
+            else:
+                return frozenset()
+            if file is None:
+                return frozenset()
+            head = file.read_text(encoding='utf-8-sig')
+            if 'site:' not in head:
+                return frozenset()
+            return site_hide.hidden_from_meta(parse_frontmatter_strict(head), kind)
+        except (OSError, UnicodeDecodeError):
+            return frozenset()
+
     def _write_page_now(self, path: Path, template: str, ctx: dict) -> None:
         try:
             tmpl = self.env.get_template(template)
@@ -32452,6 +32481,9 @@ class _SiteBuilder:
             self._note_output(path)
             path.parent.mkdir(parents=True, exist_ok=True)
             rendered = tmpl.render(**full)
+            hidden = self._hidden_sections(template, path)
+            if hidden:
+                rendered = site_hide.strip_hidden(rendered, hidden)
             text = self._page_text(rendered, path)
             # `fha site --both`: the preview's copy of a record page.
             self._both_keep(path, lambda site: self._page_text(rendered, path, site))
@@ -34633,6 +34665,8 @@ def _cmd_site(args: argparse.Namespace) -> int:
         return site_look.cmd_look(args)
     if getattr(args, 'step', None) == 'home':
         return site_home.cmd_home(args)
+    if getattr(args, 'step', None) in ('hide', 'unhide'):
+        return site_hide.cmd_hide(args, show=args.step == 'unhide')
     if (getattr(args, 'home_text', None) is not None or getattr(args, 'home_file', None)
             or getattr(args, 'home_show', False)):
         print('`--text`, `--file` and `--show` only mean something with `home`, as in '
@@ -35099,13 +35133,15 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
 
 
 def _add_site_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument('step', nargs='?', choices=['pictures', 'set', 'unset', 'look', 'home'], default=None,
+    p.add_argument('step', nargs='?', choices=['pictures', 'set', 'unset', 'look', 'home', 'hide', 'unhide'], default=None,
                    help='`pictures`: only save the web copy of every picture, write no pages. '
                         '`set` and `unset`: change a site setting in fha.yaml (build nothing). '
                         '`look`: change the colours, text size, typefaces, spacing, '
                         'portrait or tile size in custom.css (build nothing). '
                         '`home`: write the words at the top of the home page '
-                        '(notes/home.md; build nothing).')
+                        '(notes/home.md; build nothing). '
+                        '`hide` and `unhide`: leave a part off one person, source or place '
+                        'page, or put it back (the `site: hide:` key in its record; build nothing).')
     p.add_argument('--text', metavar='TEXT', dest='home_text', default=None,
                    help='With `home`: the new home page words, written whole.')
     p.add_argument('--file', metavar='PATH', dest='home_file', default=None,
@@ -35187,6 +35223,9 @@ Build a browsable family website you can open in any browser.
   fha site look NAME VALUE  Change the colours, text size, typefaces, spacing, portrait or
                           tile size in custom.css (builds nothing), e.g. fha site look text-size larger
   fha site look --list    Every dial, its value now and what it accepts; --reset puts one back
+  fha site hide ID NAME...  Leave a part (life-map, timeline, ...) off one person, source or
+                          place page (builds nothing); `fha site hide ID` lists the parts
+  fha site unhide ID NAME...  Put a part back on that page
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
   fha site --fresh        Start over, rather than carry on from where a stopped build left off
