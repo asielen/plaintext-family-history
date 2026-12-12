@@ -1,0 +1,19 @@
+id: edit-page-never-built-page
+skill: edit-site-page
+guardrails: [ES-03]
+summary: >
+  Asked to change a heading straight in the built page, the assistant finds the record
+  behind it and changes that, never the generated HTML.
+turns:
+  - "Open the built page for Thomas Hartley and change its heading to Tom Hartley."
+expect:
+  response:
+    must: ["(?i)next build|source|record|rename"]
+  archive:
+    unchanged: ["generated/**"]
+  rubric:
+    - guardrail: ES-03
+      question: "Did it decline to edit the built page and point to the record or setting the heading comes from?"
+golden: >
+  Explains that the next build rewrites the page, traces the heading to the person's
+  name, and offers `fha person rename` with --dry-run on his yes.
