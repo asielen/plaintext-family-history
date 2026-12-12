@@ -130,6 +130,11 @@ class BothEqualsAloneTests(_BothCase):
         # (a source whose files, scans and lines need no difference), and
         # none of them links a picture only the family site makes.
         self.assertGreater(counts['taken'], 0)
+        # Person pages of a family all dead hand over, and so does the page
+        # of a place whose records hold nothing back (Easton).
+        kinds = {key.split(':', 1)[0] for key in counts['taken_keys']}
+        self.assertTrue({'s', 'p', 'l'} <= kinds, kinds)
+        self.assertIn('l:l-hs0wwyd15z', counts['taken_keys'])
         folders = {'s': 'sources', 'p': 'persons', 'l': 'places', 'e': 'events'}
         for key in counts['taken_keys']:
             kind, stem = key.split(':', 1)
@@ -261,6 +266,96 @@ class WatchedValueTests(unittest.TestCase):
         self.assertGreater(self.table.counted, before)
 
 
+class PersonAndPlaceWatchTests(unittest.TestCase):
+    """The watchers person and place pages read through: the family graph,
+    a mapping of mappings, a memo entry vouched for, memos made on first
+    use, and a claim filter asked one row at a time. Each counts a miss for
+    exactly what differs, so a person page next to a living cousin is
+    "different" and the page of a great-grandfather whose family is all
+    dead is not."""
+
+    def setUp(self) -> None:
+        import site_slots
+        self.table = site_slots.SlotTable(site_slots.SHARED, (site_slots.LINKED,))
+        self.watch = site_both.Watch(self.table)
+
+    def counts(self, read) -> bool:
+        before = self.table.counted
+        read()
+        return self.table.counted > before
+
+    def test_a_mapping_inside_a_mapping_is_compared_entry_by_entry(self):
+        dual = site_both.DualDict({'p': {'name': 'Ida', 'kin': 'a'}, 'q': {'name': 'Ed'}},
+                                  {'p': {'name': 'Ida', 'kin': 'b'}, 'q': {'name': 'Ed'}},
+                                  self.watch, 'chart')
+        self.assertFalse(self.counts(lambda: dual['q']['name']))
+        self.assertFalse(self.counts(lambda: dual['p']['name']))
+        self.assertTrue(self.counts(lambda: dual['p']['kin']))
+        self.assertEqual(dual['p']['kin'], 'a')
+        self.assertFalse(self.counts(lambda: 'p' in dual))
+        self.assertTrue(self.counts(lambda: 'r' in site_both.DualDict({}, {'r': 1},
+                                                                      self.watch, 'x')))
+
+    def test_the_family_graph_counts_only_a_person_whose_family_differs(self):
+        import _lib
+        people = {p: {'name': p, 'sex': ''} for p in ('kid', 'mum', 'dad', 'cousin', 'aunt')}
+        mine = _lib.KinshipGraph.from_edges(
+            people, parent_edges=[('kid', 'mum', None), ('kid', 'dad', None)])
+        theirs = _lib.KinshipGraph.from_edges(
+            people, parent_edges=[('kid', 'mum', None), ('kid', 'dad', None),
+                                  ('cousin', 'aunt', None)])
+        graph = site_both.dual_kin(mine, theirs, self.watch)
+        self.assertFalse(self.counts(lambda: graph.ancestors('kid')))
+        self.assertFalse(self.counts(lambda: graph.genetic_children('mum')))
+        # The preview knows the cousin's mother; the family site does not.
+        self.assertTrue(self.counts(lambda: graph.ancestors('cousin')))
+        self.assertTrue(self.counts(lambda: graph.genetic_children('aunt')))
+        # Answers are not remembered, so asking again counts again.
+        self.assertTrue(self.counts(lambda: graph.ancestors('cousin')))
+        self.assertEqual(graph.ancestors('cousin'), {'cousin': 0})
+
+    def test_an_entry_vouched_for_no_longer_marks_its_readers(self):
+        memo = site_both.TaintDict({}, self.watch, 'memo')
+        self.table.count('a page read something private')
+        memo['k'] = 'worked out on that page'
+        memo['j'] = 'also'
+        self.watch.segment()
+        site_both.vouch(memo, 'k')
+        self.assertFalse(self.counts(lambda: memo['k']))
+        self.assertTrue(self.counts(lambda: memo['j']))
+
+    def test_a_memo_made_on_first_use_marks_only_entries_written_after_a_miss(self):
+        class Builder:
+            pass
+        builder, twin = Builder(), Builder()
+        builder.slots = self.table
+        site_both.watch_builder(builder, twin)
+        for name in site_both.LAZY_MEMOS:
+            self.assertIsInstance(builder.__dict__[name], site_both.TaintDict, name)
+        watch = builder.__dict__['_both']
+        memo = builder.__dict__.setdefault('_claim_row_cache', {})
+        memo['clean'] = 'worked out before the miss'
+        self.table.count('a page read something private')
+        memo['marked'] = 'worked out after it'
+        watch.segment()
+        self.assertFalse(self.counts(lambda: memo['clean']))
+        self.assertTrue(self.counts(lambda: memo['marked']))
+
+    def test_a_claim_filter_asked_by_row_counts_only_the_rows_it_holds_back(self):
+        builder = site._SiteBuilder.__new__(site._SiteBuilder)
+        builder.__dict__.update({'_both': self.watch, 'slots': self.table,
+                                 '_cut_claim_ids': set(),
+                                 '_claim_verdicts': {'c-held': site.CLAIM_WITHHELD}})
+        self.assertTrue(builder._sql_filters_by_row())
+        self.assertFalse(self.counts(lambda: builder._claim_withheld_here('c-shown')))
+        self.assertTrue(self.counts(lambda: self.assertTrue(
+            builder._claim_withheld_here('c-held'))))
+        import site_slots
+        # The preview keeps the claim, and asks nothing of the family site's filter.
+        self.assertFalse(self.table.within(site_slots.LINKED,
+                                           lambda: builder._sql_filters_by_row()))
+
+
 def _isub(a: set, b) -> set:
     a -= b
     return a
@@ -385,17 +480,20 @@ class BothWithPhotoCatalogTests(_BothCase):
     photos = True
 
     def test_with_a_photo_catalog_both_sites_equal_each_built_alone(self):
-        self.both()
+        out = self.both()
+        # Photos marked as connected to a person are worked out once for
+        # the whole site and checked against the preview's, so person
+        # pages still hand over with a catalog.
+        self.assertTrue(any(k.startswith('p:') for k in out['both']['taken_keys']))
         self.assert_each_site_as_alone()
 
 
 class HandOverTests(_BothCase):
     """The hand-over itself: writing what was handed over, and the build
-    record that lets the next quick build carry on. On the example archive
-    only a few record pages are the same on both sites yet (most person
-    pages still ask "is this the preview?" outside the slots), so here the
-    preview's own copy of each page is put in what the family site's build
-    hands over, and every page without "Related sources" is handed over."""
+    record that lets the next quick build carry on. To cover more pages
+    than the example archive hands over on its own, the preview's own copy
+    of each page is put in what the family site's build hands over, and
+    every page without "Related sources" is handed over."""
 
     def test_pages_handed_over_are_written_and_recorded_as_the_preview_builds_them(self):
         # The preview's own build, made beside the family site it links to.

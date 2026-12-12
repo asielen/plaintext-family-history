@@ -31,7 +31,13 @@ between the two sites, and one miss makes the page "different"):
   site's answer and counts a miss whenever the preview's answer for that
   read would be different.
 - The SQL filters the index reads with (`fha_person_redacted`,
-  `fha_claim_withheld`): a row they hold back counts a miss.
+  `fha_claim_withheld`): a row they hold back counts a miss. A few busy
+  reads ask the same filters row by row instead, of the rows they kept
+  (`_claim_withheld_here`), since SQLite may ask an SQL filter of rows the
+  query then rejects for another reason.
+- The family graph (`dual_kin`): read person by person against the
+  preview's, so a person page counts a miss only when it reaches someone
+  whose family differs (a living cousin), not because one exists.
 - Values the build works out as it goes and keeps (memos and lists made on
   first use) are watched too (`TaintDict`, `TaintSet`, `GuardAttr`): a
   value worked out while a miss was counted is marked, and every later page
@@ -113,6 +119,7 @@ NOT_WATCHED = frozenset({
     '_row_focus_cache',
     # This module's own watcher, and what it hands over (`Donations`).
     '_both', '_both_donations', '_both_unit', '_both_setup', '_both_take',
+    '_both_records_same',
 })
 
 
@@ -136,6 +143,9 @@ TWIN_CHECKS = {
     '_kinship': '_kinship_context',
     '_rows_by_key': '_catalog_rows_by_key',
     '_family_steps_cache': '_family_steps',
+    '_place_parents': '_place_parent_ids',
+    '_surname_cache': '_surname_groups',
+    '_related_index': '_related_photo_keys',
 }
 
 
@@ -160,7 +170,14 @@ MEMO_TWIN = {
     '_obtained_cache': '_source_obtained',
     '_picked_vitals_cache': '_person_picked_vitals',
     '_key_facts_cache': '_person_picked_vitals',
+    '_place_spans_cache': '_place_spans_of',
 }
+
+
+# Memos a builder makes on first use (`self.__dict__.setdefault(name, {})`)
+# rather than when it starts: made, empty and watched, before the first page.
+LAZY_MEMOS = ('_recording_records', '_picked_vitals_cache', '_obtained_cache',
+              '_claim_row_cache', '_key_facts_cache', '_person_tags_memo')
 
 
 def _same(a, b) -> bool:
@@ -449,12 +466,35 @@ class DualDict(dict):
     def __init__(self, shared, linked, watch: Watch, name: str) -> None:
         super().__init__(shared)
         self._l, self._w, self._why = dict(linked), watch, f'differs: {name}'
+        self._name = name
         self._differ: bool | None = None
+        # A value that is itself a mapping on both sites is read as itself
+        # when the two are equal, else as a `DualDict` of the two, so only
+        # what a page reads inside it is compared (a person's entry in the
+        # Charts page's data, not the whole family) (`_value`).
 
     def _key(self, k) -> None:
         if self._w.counting() and not _same(dict.get(self, k, _MISSING),
                                             self._l.get(k, _MISSING)):
             self._w.count(self._why)
+
+    def _value(self, k, default=_MISSING):
+        """The family site's value for `k` (a read of one key)."""
+        mine = dict.get(self, k, _MISSING)
+        if type(mine) is dict:
+            theirs = self._l.get(k, _MISSING)
+            if type(theirs) is dict or isinstance(theirs, DualDict):
+                # Compared on every read, not remembered: an entry changed
+                # in place since the last read is compared as it is now.
+                if _same(mine, theirs):
+                    return mine
+                return DualDict(mine, theirs, self._w, f'{self._name}[]')
+        self._key(k)
+        if mine is _MISSING:
+            if default is _MISSING:
+                raise KeyError(k)
+            return default
+        return mine
 
     def _whole(self) -> None:
         if self._w.counting():
@@ -464,16 +504,18 @@ class DualDict(dict):
                 self._w.count(self._why)
 
     def __getitem__(self, k):
-        self._key(k)
-        return dict.__getitem__(self, k)
+        return self._value(k)
 
     def get(self, k, default=None):
-        self._key(k)
-        return dict.get(self, k, default)
+        return self._value(k, default)
 
     def __contains__(self, k) -> bool:
-        self._key(k)
-        return dict.__contains__(self, k)
+        # Only whether the key is there is read: a miss only when that
+        # differs (its value is compared when it is read).
+        a = dict.__contains__(self, k)
+        if self._w.counting() and a != (k in self._l):
+            self._w.count(self._why)
+        return a
 
     def __eq__(self, other):
         self._whole()
@@ -549,6 +591,46 @@ class CountedAttr:
 
     def __set__(self, obj, value) -> None:
         obj.__dict__[self.name] = value
+
+
+class _NoMemo(dict):
+    """A memo that keeps nothing: every answer is worked out again from the
+    watched values, so each read is compared again (`dual_kin`)."""
+
+    def __setitem__(self, k, v) -> None:
+        pass
+
+    def setdefault(self, k, default=None):
+        return default
+
+
+def dual_kin(mine, theirs, watch: Watch, name: str = '_family_kin'):
+    """`mine`, the family site's family graph (`_lib.KinshipGraph`), read
+    through watchers: every value in it answers as the family site's and
+    counts a miss when `theirs`, the preview's graph, holds another value
+    for the same person (`DualDict`, `DualSet`). Its remembered answers
+    (who a person's ancestors and children are) are not kept, so each is
+    worked out again through the watchers on every read."""
+    inverse_mine = _graph_children(mine)
+    inverse_theirs = _graph_children(theirs)
+    for part in ('people', 'genetic_parents', 'other_parents', 'spouses', 'adjacency'):
+        setattr(mine, part, DualDict(getattr(mine, part), getattr(theirs, part), watch,
+                                     f'{name}.{part}'))
+    mine.half_sibling_pairs = DualSet(mine.half_sibling_pairs, theirs.half_sibling_pairs,
+                                      watch, f'{name}.half_sibling_pairs')
+    mine._ancestor_memo = _NoMemo()
+    mine._children_memo = DualDict(inverse_mine, inverse_theirs, watch, f'{name}.children')
+    return mine
+
+
+def _graph_children(graph) -> dict:
+    """Who each person in `graph` is a genetic parent of
+    (`KinshipGraph.genetic_children`, for every person at once)."""
+    out: dict = {}
+    for child, parents in dict.items(graph.genetic_parents):
+        for p in parents:
+            out.setdefault(p, set()).add(child)
+    return out
 
 
 # -- values worked out as the build goes --------------------------------------
@@ -907,6 +989,16 @@ class GuardAttr:
         obj.__dict__.pop(self.name, None)
 
 
+def vouch(memo, key) -> None:
+    """`memo[key]`, which the family site's words wrote on a page that read
+    something that differs, is the same on both sites after all: its caller
+    worked out the preview's value by the preview's own rules and found it
+    equal. A later page that reads it is not "different" for its sake.
+    Nothing else changes: the entry keeps the family site's value."""
+    if isinstance(memo, TaintDict) and not memo._w.other() and dict.__contains__(memo, key):
+        memo._tags[key] = None
+
+
 def _wrap(value, watch: Watch, name: str):
     """A value the builder keeps, as its watched kind."""
     if type(value) is dict:
@@ -957,6 +1049,14 @@ def watch_builder(builder, twin) -> Setup:
             continue
         d[name] = _wrap(mine, watch, name)
         setattr(sub, name, GuardAttr(name))
+    for name in LAZY_MEMOS:
+        if name not in d:
+            # Watched from the start, one entry at a time, rather than found
+            # after the first page that made one (`watch_new_values`), which
+            # would mark every entry that page wrote.
+            d[name] = TaintDict({}, watch, name)
+            setattr(sub, name, GuardAttr(name))
+            watch.known.add(name)
     return found
 
 
