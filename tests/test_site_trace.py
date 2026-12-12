@@ -442,11 +442,18 @@ class TraceAuditTests(unittest.TestCase):
                  if f.get('kind') == 'claims']
         self.assertTrue(feeds)
         section, longest = max(feeds, key=lambda sf: len(sf[1].get('claims') or []))
+        # Every record the site's own code picks for the part (`trace_claims`).
         conn = self.st._open_index(self.root)
         try:
-            everything = self.st._claims_for(conn, 'person', THOMAS, longest['what'])
+            site_view, _evidence = self.st._site_view(self.root, self.out, None, conn, 'person', THOMAS)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    picked = site_view.trace_claims('person', THOMAS, section, self.out / 'persons')
+            finally:
+                site_view.close()
         finally:
             conn.close()
+        everything = picked
         self.assertGreater(len(everything), 8)
         self.assertEqual(len(longest['claims']), len(everything))
         text = self.st.words(self._trace(f'persons/{THOMAS}.html', section))
@@ -569,6 +576,49 @@ class TraceAuditTests(unittest.TestCase):
         claims = {c['id'] for f in answer['feeds'] for c in f.get('claims') or []}
         self.assertTrue(claims, answer)
         self.assertNotIn('c-r3stb1rth0', claims)
+
+    def test_words_in_a_claims_notes_and_a_transcript_trace_to_the_transcript(self):
+        # A claim's `notes:` are never shown on a page: words the page shows
+        # come from the transcript, even when a note quotes them.
+        root = Path(self.tmp.name) / 'notes-quote'
+        shutil.copytree(self.root, root)
+        record = root / 'sources' / 'newspaper' / '1871-marriage-notice-fairview_s-ea61339378.md'
+        text = record.read_text(encoding='utf-8')
+        old = '  notes: The notice appeared in the March 1871 issue;'
+        self.assertIn(old, text)
+        record.write_text(text.replace(old, '  notes: "At the residence of the bride\'s sister, in '
+                                            'this city." The notice appeared in the March 1871 issue;'),
+                          encoding='utf-8')
+        got = self.st.trace(root, 'sources/s-ea61339378.html', "At the residence of the bride's sister",
+                            out_dir=self.out)
+        answer = got['answer']
+        self.assertEqual(answer['feeds'][0].get('file'),
+                         'documents/newspaper/1871-marriage-notice-fairview_s-ea61339378.txt', answer)
+        self.assertNotIn('review-claims', answer['edit'])
+
+    def test_a_town_shows_the_claims_at_a_house_inside_it(self):
+        # The page for Fairview counts a record at a house in the town, as
+        # the site does (`_place_scope_claims`): so does the trace.
+        root = Path(self.tmp.name) / 'house'
+        shutil.copytree(self.root, root)
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        conn.execute("INSERT INTO places (id, name, hierarchy, within) VALUES "
+                     "('l-h0use00001', 'The Hartley house', 'The Hartley house, Fairview', ?)",
+                     (FAIRVIEW,))
+        conn.execute("INSERT INTO claims (id, source_id, type, value, status, place_id, date_edtf, "
+                     "date_min, date_max) VALUES ('c-h0usec1a1m', 's-4f5f215e60', 'residence', "
+                     "'Thomas lived at the house', 'accepted', 'l-h0use00001', '1880', "
+                     "'1880-01-01', '1880-12-31')")
+        conn.execute("INSERT INTO claim_persons (claim_id, person_id, position) VALUES "
+                     "('c-h0usec1a1m', ?, 0)", (THOMAS,))
+        conn.commit()
+        conn.close()
+        for section in ('who-was-here', 'timeline'):
+            with self.subTest(section=section):
+                answer = self.st.trace(root, f'places/{FAIRVIEW}.html', section,
+                                       out_dir=self.out)['answer']
+                claims = {c['id'] for f in answer['feeds'] for c in f.get('claims') or []}
+                self.assertIn('c-h0usec1a1m', claims)
 
     def test_options_between_the_page_and_the_words(self):
         code, out, err = _run('trace', f'persons/{THOMAS}.html', '--json', 'life-story',

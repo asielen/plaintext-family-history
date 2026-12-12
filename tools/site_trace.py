@@ -804,15 +804,17 @@ def _heading_line(files: _Files, rel: str, heading: str) -> int | None:
     return files.line_of(rel, rf'^##\s+{re.escape(heading)}\s*$')
 
 
-def _claims_for(conn, ptype: str, rid: str, kinds: str, sources: set[str] | None = None,
-                *, site=None) -> list[dict]:
+# The words in a `TRACE` claims feed that are not claim types.
+_CLAIM_WORDS = frozenset(('*', 'dated', 'places', 'roles', 'differ', 'source', 'place', 'event',
+                          'people'))
+
+
+def _claims_for(conn, ptype: str, rid: str, kinds: str, sources: set[str] | None = None) -> list[dict]:
     """The accepted claims about record `rid` of the kinds named (a comma
-    list of claim types; '*' and the other words in `TRACE` mean any). With
-    `site` (the traced build's own `_SiteBuilder`), only claims that build
-    can show: never a restricted one on the shared site."""
-    types = [k for k in kinds.split(',') if k and k not in ('*', 'dated', 'places', 'roles',
-                                                            'differ', 'source', 'place', 'event',
-                                                            'people')]
+    list of claim types; '*' and the other words in `TRACE` mean any), as
+    near as the index alone can tell: used only when the traced build's own
+    code cannot be asked (`_site_claims`)."""
+    types = [k for k in kinds.split(',') if k and k not in _CLAIM_WORDS]
     # A denial ("not born in 1900") is never the evidence for a fact the
     # page states, as the site picks them (`_person_picked_vitals`); a
     # source's own claim list shows it, so a source keeps it.
@@ -858,11 +860,33 @@ def _claims_for(conn, ptype: str, rid: str, kinds: str, sources: set[str] | None
     if ptype in ('person', 'family'):
         pids = {normalize_id(p) for p in (rid.split('_') if ptype == 'family' else [rid])}
         rows = [r for r in rows if _about(conn, r['id'], r['type'], pids)]
-    if site is not None:
-        rows = [r for r in rows if site.claim_shown(r['id'], r['source_id'])]
     return [{'id': r['id'], 'type': r['type'], 'status': r['status'], 'source': r['source_id'],
              'file': _rel(r['path']), 'value': r['value'] or '', 'date': r['date_edtf'] or ''}
             for r in rows]
+
+
+def _site_claims(ctx: dict, conn, what: str) -> list[dict] | None:
+    """The claims part `ctx['area']` of the page is drawn from. With the
+    traced build's own builder, exactly the ones its code picks
+    (`_SiteBuilder.trace_claims`), or None when it has no per-record
+    selection to name; with no builder (an index alone), the accepted
+    claims of the kinds named, as near as the index can tell."""
+    site = ctx.get('site')
+    if site is None:
+        return _claims_for(conn, ctx['type'], ctx['id'], what)
+    try:
+        ids = site.trace_claims(ctx['type'], ctx['id'], ctx.get('area') or '',
+                                Path(ctx['out_dir']) / _TYPE_DIRS.get(ctx['type'], ''))
+    except Exception:  # noqa: BLE001 - a part the builder cannot answer for: name none
+        return None
+    if ids is None:
+        return None
+    claims = _claim_rows(conn, ids)
+    types = {k for k in what.split(',') if k and k not in _CLAIM_WORDS}
+    return [c for c in claims if c['type'] in types] if types else claims
+
+
+_TYPE_DIRS = {'person': 'persons', 'source': 'sources', 'place': 'places', 'event': 'events'}
 
 
 def _claim_rows(conn, ids: list[str]) -> list[dict]:
@@ -1094,7 +1118,9 @@ def _resolve_feed(feed: Feed, ctx: dict, files: _Files, conn) -> dict:
             if out['line'] is None:
                 out['words'] += ' (not in the file now)'
     elif feed.kind == CLAIMS and rid and ptype in ('person', 'source', 'place', 'event', 'family'):
-        claims = _claims_for(conn, ptype, rid, what, site=ctx.get('site'))
+        claims = _site_claims(ctx, conn, what)
+        if claims is None:
+            return out          # the tools work the list out: no records to name one by one
         for c in claims:
             c['line'] = files.line_of(c['file'], re.escape(c['id'])) if c['file'] else None
         out['claims'] = claims            # all of them: the words show the first few
@@ -1206,6 +1232,30 @@ def _claim_at(lines: list[str], n: int) -> str | None:
     return None
 
 
+# The parts of a claim a page shows: its words, the organization, the date
+# and the place (`_source_claims`, the timeline, the Key facts). Its `notes:`,
+# review marks and evidence grades are the archive's paperwork and are shown
+# nowhere (AGENTS.md), so words found there are not where a page's words come
+# from.
+_CLAIM_SHOWN_KEYS = frozenset(('value', 'value_org', 'date', 'place_text', 'place'))
+# Front-matter keys of a record file that no page shows.
+_FM_UNSHOWN_KEYS = frozenset(('notes', 'reviewed', 'reviewed_by', 'anchor', 'information',
+                              'evidence', 'confidence', 'corroborates', 'hypothesis', 'status',
+                              'restricted', 'original_filename', 'is_primary', 'role', 'sha256'))
+
+
+def _claim_key_at(lines: list[str], n: int) -> str | None:
+    """The key of the claim field line `n` belongs to (`value`, `notes`,
+    ...), following a folded line back to its key."""
+    for k in range(n, 0, -1):
+        m = re.match(r'^(?:-\s+|\s{2})([A-Za-z_]+)\s*:', lines[k - 1])
+        if m:
+            return m.group(1)
+        if re.match(r'^(?:-\s|#|```)', lines[k - 1]):
+            return None
+    return None
+
+
 def _search_file(files: _Files, rel: str, query: str, *, place: str | None = None) -> dict | None:
     """Where in file `rel` the words are written: {'file', 'line',
     'heading' or 'field', and 'claim' or 'place' when the line is part of
@@ -1232,6 +1282,9 @@ def _search_file(files: _Files, rel: str, query: str, *, place: str | None = Non
             continue
         if (is_yaml or n <= fm_end) and _LINK_ONLY.match(line):
             continue                          # a link to another record: its words are that record's
+        if not is_yaml and n <= fm_end and set(
+                _key_at(rel, lines, n, fm_end).split('.')) & _FM_UNSHOWN_KEYS:
+            continue                          # a field no page shows
         if n > fm_end and not is_yaml:
             if 'GENERATED-BEGIN' in line:
                 generated = True
@@ -1243,6 +1296,9 @@ def _search_file(files: _Files, rel: str, query: str, *, place: str | None = Non
                 heading = m.group(1)
             if generated or line.lstrip().startswith('>'):
                 continue
+            if (heading or '').lower() == 'claims' and (
+                    _claim_key_at(lines, n) not in _CLAIM_SHOWN_KEYS):
+                continue                      # a claim's notes and marks: shown on no page
             if heading is None and re.match(r'^\*\*[^*]+:\*\*', line):
                 continue                      # a person file's generated summary lines
         headings[n] = heading
@@ -1567,10 +1623,13 @@ def _element_answer(found: dict, query: str | None, ctx: dict, files: _Files, co
             # The records the page itself cites for this row, chosen by the
             # site's own code (`_fact_evidence`) for this build's site.
             claims = _claim_rows(conn, evidence.get(fact, []))
+        elif ctx.get('site') is not None:
+            # A row the tools work out from several records (the children,
+            # the places lived): the page names no one record behind it.
+            claims = []
         else:
-            site = ctx.get('site')
-            claims = _claims_for(conn, ctx['type'], ctx['id'], kinds, sources or None, site=site) or (
-                _claims_for(conn, ctx['type'], ctx['id'], kinds, site=site) if sources else [])
+            claims = _claims_for(conn, ctx['type'], ctx['id'], kinds, sources or None) or (
+                _claims_for(conn, ctx['type'], ctx['id'], kinds) if sources else [])
         for c in claims:
             c['line'] = files.line_of(c['file'], re.escape(c['id'])) if c['file'] else None
         if claims and kind in _ONE_KIND_FACTS:
@@ -1606,7 +1665,13 @@ def _element_answer(found: dict, query: str | None, ctx: dict, files: _Files, co
             query = None                      # a name from the linked record, not words to search for
     if query and not exact and len(query) >= 6:
         place = ctx['id'] if ctx['type'] == 'place' else None
-        own = [f['file'] for f in base['feeds'] if f.get('kind') == FIELD and f.get('file')]
+        # The part's own files first, in the order its map gives them: the
+        # transcript a "What it reads" part shows before the record file.
+        own = []
+        for f in base['feeds']:
+            own += [x['file'] for x in f.get('files') or () if x.get('file')]
+            if f.get('file'):
+                own.append(f['file'])
         for rel in dict.fromkeys(own + candidates):
             hit = _search_file(files, rel, query, place=place)
             if not hit:
@@ -1786,7 +1851,7 @@ def _trace(root, out_dir, rel, element, parsed, ptype, rid, conn, result, opened
                         (unit or {}).get('reads') or {})
     build['reads'] = sorted((unit or {}).get('reads') or {})
     ctx = {'root': str(root), 'type': ptype, 'id': rid, 'main': rec['main'], 'files': rec['files'],
-           'links': parsed.links}
+           'links': parsed.links, 'out_dir': str(out_dir)}
     ctx['site'], ctx['evidence'] = _site_view(root, out_dir, journal.head if journal else None,
                                               conn, ptype, rid)
     if ctx['site'] is not None:

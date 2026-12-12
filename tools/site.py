@@ -15270,6 +15270,41 @@ class _SiteBuilder:
             forms.append(f'{parts[0]} {parts[-1]}')
         return forms
 
+    def _person_role_claims(self, pid: str) -> list[tuple]:
+        """The records the roles panel is drawn from, as (row, role key),
+        after every filter the build applies (see `_person_roles`), oldest
+        first. `fha site trace` names the same records (`trace_claims`)."""
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
+        rows = self.conn.execute(
+            "SELECT DISTINCT c.id, c.type, c.subtype, c.value, c.value_org, c.date_edtf, "
+            "c.date_min, c.date_max, c.source_id FROM claim_persons cp JOIN claims c "
+            "ON cp.claim_id = c.id "
+            "WHERE cp.person_id = ? AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
+            "AND (c.type IN ('education', 'military', 'occupation') "
+            "     OR (c.type = 'relationship' AND LOWER(TRIM(COALESCE(c.subtype, ''))) "
+            "         IN ('member-of', 'employer', 'employee'))) "
+            f"{living_filter} ORDER BY {claim_date_order_sql('c')}", (pid,)).fetchall()
+        out = []
+        for r in rows:
+            cid = normalize_id(str(r['id']))
+            if self._withholds(lambda: (cid in self.restricted_claims
+                                    or self._source_hard_restricted(r['source_id']))):
+                continue
+            pairs = claim_role_pairs(
+                (x['person_id'], x['role']) for x in self.conn.execute(
+                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                    'ORDER BY position', (r['id'],)))
+            if r['type'] == 'relationship':
+                key = relationship_role_key(r['subtype'], pairs, pid)
+                if key is None:
+                    continue
+            else:
+                if pid not in claim_subjects(r['type'], pairs):
+                    continue
+                key = r['type']
+            out.append((r, key))
+        return out
+
     def _person_roles(self, pid: str, page_dir: Path) -> list[dict]:
         """The roles panel beside Key facts (#606): what the person did, one
         row per kind and line of detail, oldest first, as [{'kind', 'icon',
@@ -15294,35 +15329,11 @@ class _SiteBuilder:
         living godparent) gives only its organization, or no detail. Two
         records with the same kind and detail are one row, its years from
         the first to the last."""
-        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
-        rows = self.conn.execute(
-            "SELECT DISTINCT c.id, c.type, c.subtype, c.value, c.value_org, c.date_edtf, "
-            "c.date_min, c.date_max, c.source_id FROM claim_persons cp JOIN claims c "
-            "ON cp.claim_id = c.id "
-            "WHERE cp.person_id = ? AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
-            "AND (c.type IN ('education', 'military', 'occupation') "
-            "     OR (c.type = 'relationship' AND LOWER(TRIM(COALESCE(c.subtype, ''))) "
-            "         IN ('member-of', 'employer', 'employee'))) "
-            f"{living_filter} ORDER BY {claim_date_order_sql('c')}", (pid,)).fetchall()
         groups: dict[tuple, dict] = {}
-        for r in rows:
-            cid = normalize_id(str(r['id']))
-            if self._withholds(lambda: (cid in self.restricted_claims
-                                    or self._source_hard_restricted(r['source_id']))):
-                continue
-            pairs = claim_role_pairs(
-                (x['person_id'], x['role']) for x in self.conn.execute(
-                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
-                    'ORDER BY position', (r['id'],)))
+        for r, key in self._person_role_claims(pid):
             if r['type'] == 'relationship':
-                key = relationship_role_key(r['subtype'], pairs, pid)
-                if key is None:
-                    continue
                 words = str(r['value_org'] or '').strip() or str(r['value'] or '')
             else:
-                if pid not in claim_subjects(r['type'], pairs):
-                    continue
-                key = r['type']
                 words = (str(r['value_org'] or '').strip()
                          or _role_detail_words(str(r['value'] or ''), r['type'],
                                         self._person_name_forms(pid)))
@@ -15365,23 +15376,10 @@ class _SiteBuilder:
             del row['sort']
         return out
 
-    def _person_map(self, pid: str, page_dir: Path) -> dict | None:
-        """The map under the person's timeline (#606): a pin at each place
-        their records put them, numbered in life order, joined by a line.
-        None unless at least two places have a pin.
-
-        The records are the family map's for this one person (`_map_data`):
-        accepted claims at a registered place that are about them
-        (`_lib.claim_subjects`), with the shared build's filters (no
-        restricted claim, no hard-restricted source, nothing withheld for a
-        living person's sake). A place's position is its own or the first
-        one up its `within:` chain, and on a shared build a restricted place
-        is its nearest public parent (`_place_coords`), so the map never
-        shows a place the page may not name. Stops come in date order as
-        the family map's journeys do (`_journey_stops`); records with no
-        date, or at a place with no position, are not drawn.
-
-        Returns {'json' (Markup), 'stops': [{'n', 'html', 'years'}]}."""
+    def _person_map_claims(self, pid: str) -> list[tuple]:
+        """The records the life map is drawn from, as (row, position),
+        after every filter the build applies (see `_person_map`). `fha site
+        trace` names the same records (`trace_claims`)."""
         hidden_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.place_id, c.source_id, c.date_edtf, c.date_min, "
@@ -15409,6 +15407,26 @@ class _SiteBuilder:
                 continue
             coords = self._place_coords(c['place_id'])
             entries.append((c, coords[2] if coords else None))
+        return entries
+
+    def _person_map(self, pid: str, page_dir: Path) -> dict | None:
+        """The map under the person's timeline (#606): a pin at each place
+        their records put them, numbered in life order, joined by a line.
+        None unless at least two places have a pin.
+
+        The records are the family map's for this one person (`_map_data`):
+        accepted claims at a registered place that are about them
+        (`_lib.claim_subjects`), with the shared build's filters (no
+        restricted claim, no hard-restricted source, nothing withheld for a
+        living person's sake). A place's position is its own or the first
+        one up its `within:` chain, and on a shared build a restricted place
+        is its nearest public parent (`_place_coords`), so the map never
+        shows a place the page may not name. Stops come in date order as
+        the family map's journeys do (`_journey_stops`); records with no
+        date, or at a place with no position, are not drawn.
+
+        Returns {'json' (Markup), 'stops': [{'n', 'html', 'years'}]}."""
+        entries = self._person_map_claims(pid)
         stops, _undated, _unplaced = _journey_stops(entries)
         pins = list(dict.fromkeys(stop['place'] for stop in stops))
         if len(pins) < 2:
@@ -16627,22 +16645,59 @@ class _SiteBuilder:
             row.pop('fact_key', None)
         return notes
 
-    def claim_shown(self, cid: str, sid: str | None) -> bool:
-        """Can a page of this build use claim `cid` (of source `sid`) as
-        evidence? Not on the shared site when the claim is restricted or
-        its source is hard-restricted, the rule `_person_vital_rows` applies.
-        For `fha site trace`; counts nothing."""
-        if self._for_preview():
-            return True
-        return (normalize_id(str(cid)) not in self.restricted_claims
-                and not self._source_hard_restricted(sid))
+    def trace_claims(self, page: str, rid: str, part: str, page_dir: Path) -> list[str] | None:
+        """The records part `part` of page `rid` (of kind `page`) is drawn
+        from, as this build picks them, for `fha site trace`: the same
+        selection the page's own code makes (`_fact_evidence`,
+        `_person_timeline_claims`, `_person_role_claims`,
+        `_person_map_claims`, `_person_friend_ties`, `_place_scope_claims`,
+        `_source_claims`, the event's view), so the trace names only what
+        the page used. None when the part has no per-record selection to
+        name (a list the tools work out, such as the family groups)."""
+        rid = normalize_id(rid)
+        ids: list[str] = []
+        if page == 'person':
+            if part in ('key-facts', 'fact-notes', 'alt-names'):
+                summary = self._person_summary(rid, page_dir)
+                for row, fkey, _picked, found in self._fact_evidence(rid, summary):
+                    if part == 'fact-notes' and not _FACT_WORDS.get(found['level']):
+                        continue
+                    if part == 'alt-names' and fkey not in ('birth', 'death'):
+                        continue
+                    ids += [rec['id'] for rec in found['agreeing']]
+            elif part == 'timeline':
+                picked = self._person_timeline_claims(rid)
+                ids = [r['id'] for r in picked['rows']]
+                ids += [ev['claim_id'] for ev in picked['family']['events']]
+                ids += [cid for _eid, _role, view in picked['event_lines'] for cid in view.claims]
+            elif part == 'roles':
+                ids = [r['id'] for r, _key in self._person_role_claims(rid)]
+            elif part == 'life-map':
+                ids = [c['id'] for c, _pos in self._person_map_claims(rid)]
+            elif part == 'friends':
+                ids = [r['claim_id'] for rows in self._person_friend_ties(rid).values()
+                       for r in rows if r['claim_id']]
+            else:
+                return None
+        elif page == 'place' and part in ('who-was-here', 'timeline'):
+            ids = [c['id'] for c in self._place_scope_claims(rid)[1]]
+        elif page == 'source' and part in ('says', 'people-named', 'household'):
+            self._footnotes, self._footnote_seq = {}, []
+            ids = [r['id'] for r in self._source_claims(rid, page_dir)[2]]
+            self._footnotes = None
+        elif page == 'event' and part in ('who-was-there', 'what-the-records-say'):
+            view = self.event_views.get(rid)
+            ids = list(view.claims) if view else []
+        else:
+            return None
+        return list(dict.fromkeys(normalize_id(str(i)) for i in ids if i))
 
     def _fact_evidence(self, pid: str, summary: list[dict]) -> list[tuple[dict, str, dict, dict]]:
         """For each Key facts row of `_person_summary` drawn from a record:
         (the row, its fact key as the page's `fact-` id gives it, the record
         it shows, `fact_certainty`'s finding, whose `agreeing` records are
         the ones the row cites). `_fact_notes` writes the row from it, and
-        `fha site trace` names the same records, so the two never differ.
+        `fha site trace` names the same records (`trace_claims`).
 
         Accepted records only, as the page's facts are, under the shared
         site's filters (`_person_vital_rows`). A version the owner set aside
@@ -17802,51 +17857,9 @@ class _SiteBuilder:
             (see below) and before `_timeline_value_html` escapes it for
             display.
         """
-        status_filter = self._status_sql("c.status = 'accepted'", _ACCEPTED_OR_PARKED_SQL)
-        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
-        rows = self.conn.execute(
-            "SELECT DISTINCT c.id, c.date_edtf, c.date_min, c.date_max, c.type, c.subtype, c.value, c.place_id, c.place_text, c.source_id, "
-            "c.status, c.confidence, c.reviewed, c.anchor "
-            "FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
-            f"WHERE cp.person_id = ? {status_filter} {living_filter} "
-            f"ORDER BY {claim_date_order_sql('c')}",
-            (pid,),
-        ).fetchall()
-        # Standalone: show the event with its citation redacted when the source is
-        # merely withheld (names a living person); omit only a restricted claim or a
-        # hard-restricted source. Events about a living person are already excluded
-        # by `living_filter`.
-        rows = [r for r in rows
-                if not self._withholds(
-                    lambda r=r: (normalize_id(str(r['id'])) in self.restricted_claims
-                                 or self._source_hard_restricted(r['source_id'])),
-                    'restricted claim')]
-        # A census is where the person lived, not an event in the life: it
-        # feeds the place strip beside the timeline and makes no line
-        # (TOOLING §12, "Where they lived").
-        visited_rows = rows      # a census still places the person for "Place history"
-        rows = [r for r in rows if not self._is_census_line(r)]
-        # Family rows: her father's death and her children's births sit
-        # between her own records, each saying how old she was
-        # (`_lib.family_life_events`). A claim shown as a family row is not
-        # shown again as her own bare "birth" line.
-        family = self._family_events(pid)
-        # Her wedding is one line, linking its page, in place of the records
-        # of it (SPEC §16): only events the shared reader shows, so a
-        # withheld one leaves its records to show as their own lines.
-        event_lines = self._person_event_lines(pid, family['death'])
-        member_claims = {cid for _eid, _role, view in event_lines for cid in view.claims}
-        rows = [r for r in rows if normalize_id(str(r['id'])) not in member_claims]
-        family['events'] = [ev for ev in family['events']
-                            if normalize_id(str(ev['claim_id'])) not in member_claims]
-        # One record of a house fire that names her and her daughter as
-        # deceased is still her own death line as well.
-        family_claims = {ev['claim_id'] for ev in family['events']}
-        rows = [r for r in rows
-                if (r['id'] not in family_claims
-                    and not self._repeats_family_event(r, family['events']))
-                or claim_is_own_vital(self.conn, pid, r['id'], r['type'],
-                                      self._vital_subjects)]
+        picked = self._person_timeline_claims(pid)
+        rows, visited_rows = picked['rows'], picked['visited']
+        family, event_lines = picked['family'], picked['event_lines']
         own_birth, own_death = family['birth'], family['death']
 
         # Own rows keep the SQL order; a family row goes after own rows on
@@ -17938,6 +17951,61 @@ class _SiteBuilder:
                     self._held_back('timeline lines merged')
                 group['entries'] = merged
         return groups
+
+    def _person_timeline_claims(self, pid: str) -> dict:
+        """The records a person's timeline is drawn from, after every filter
+        the build applies: {'rows' (own lines), 'visited' (rows that place the
+        person, census included), 'family' (`_family_events`, its rows not
+        repeated as own lines), 'event_lines' (the events shown as one line in
+        place of their records)}. `_person_timeline` lays them out, and `fha
+        site trace` names the same records (`trace_claims`)."""
+        status_filter = self._status_sql("c.status = 'accepted'", _ACCEPTED_OR_PARKED_SQL)
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
+        rows = self.conn.execute(
+            "SELECT DISTINCT c.id, c.date_edtf, c.date_min, c.date_max, c.type, c.subtype, c.value, c.place_id, c.place_text, c.source_id, "
+            "c.status, c.confidence, c.reviewed, c.anchor "
+            "FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
+            f"WHERE cp.person_id = ? {status_filter} {living_filter} "
+            f"ORDER BY {claim_date_order_sql('c')}",
+            (pid,),
+        ).fetchall()
+        # Standalone: show the event with its citation redacted when the source is
+        # merely withheld (names a living person); omit only a restricted claim or a
+        # hard-restricted source. Events about a living person are already excluded
+        # by `living_filter`.
+        rows = [r for r in rows
+                if not self._withholds(
+                    lambda r=r: (normalize_id(str(r['id'])) in self.restricted_claims
+                                 or self._source_hard_restricted(r['source_id'])),
+                    'restricted claim')]
+        # A census is where the person lived, not an event in the life: it
+        # feeds the place strip beside the timeline and makes no line
+        # (TOOLING §12, "Where they lived").
+        visited_rows = rows      # a census still places the person for "Place history"
+        rows = [r for r in rows if not self._is_census_line(r)]
+        # Family rows: her father's death and her children's births sit
+        # between her own records, each saying how old she was
+        # (`_lib.family_life_events`). A claim shown as a family row is not
+        # shown again as her own bare "birth" line.
+        family = self._family_events(pid)
+        # Her wedding is one line, linking its page, in place of the records
+        # of it (SPEC §16): only events the shared reader shows, so a
+        # withheld one leaves its records to show as their own lines.
+        event_lines = self._person_event_lines(pid, family['death'])
+        member_claims = {cid for _eid, _role, view in event_lines for cid in view.claims}
+        rows = [r for r in rows if normalize_id(str(r['id'])) not in member_claims]
+        family['events'] = [ev for ev in family['events']
+                            if normalize_id(str(ev['claim_id'])) not in member_claims]
+        # One record of a house fire that names her and her daughter as
+        # deceased is still her own death line as well.
+        family_claims = {ev['claim_id'] for ev in family['events']}
+        rows = [r for r in rows
+                if (r['id'] not in family_claims
+                    and not self._repeats_family_event(r, family['events']))
+                or claim_is_own_vital(self.conn, pid, r['id'], r['type'],
+                                      self._vital_subjects)]
+        return {'rows': rows, 'visited': visited_rows, 'family': family,
+                'event_lines': event_lines}
 
     def _timeline_entry(self, pid: str, r, ev, entries: list, page_dir: Path,
                         own_birth, own_death, players) -> None:
@@ -19627,6 +19695,31 @@ class _SiteBuilder:
                 groups.append({'label': label, 'members': [self._markup(m) for m in sorted(by_rel[rel])]})
         return groups
 
+    def _person_friend_ties(self, pid: str) -> dict[str, list]:
+        """The friend, associate and neighbour ties Friends & associates
+        shows, by the other person: their `relationships` rows, under the
+        build's privacy rules (see `_person_friends`). `fha site trace`
+        names the same records (`trace_claims`)."""
+        def may_name(other: str) -> bool:
+            meta = self.person_meta.get(other)
+            if meta is None:
+                return False
+            return not self._withholds(lambda: self._person_is_redacted(meta))
+
+        tied: dict[str, list] = {}
+        social = tuple(rel for rel, _label in _FAMILY_GROUPS)
+        for r in self.conn.execute(
+                f"SELECT DISTINCT rel, other_id, claim_id FROM relationships WHERE person_id = ? "
+                f"AND rel IN ({','.join('?' * len(social))}) ORDER BY other_id, claim_id",
+                (pid, *social)):
+            other = normalize_id(str(r['other_id']))
+            if other == pid or not may_name(other):
+                continue
+            if self._withholds(lambda: not self._has_public_tie(pid, r['rel'], other)):
+                continue
+            tied.setdefault(other, []).append(r)
+        return tied
+
     def _person_friends(self, pid: str, page_dir: Path, section: str | None) -> list[dict]:
         """Friends & associates (plan F): one row per person tied to this
         one outside the family, as [{'name' (Markup link), 'how' (Markup)}].
@@ -19664,18 +19757,7 @@ class _SiteBuilder:
                 return False
             return not self._withholds(lambda: self._person_is_redacted(meta))
 
-        tied: dict[str, list] = {}
-        social = tuple(rel for rel, _label in _FAMILY_GROUPS)
-        for r in self.conn.execute(
-                f"SELECT DISTINCT rel, other_id, claim_id FROM relationships WHERE person_id = ? "
-                f"AND rel IN ({','.join('?' * len(social))}) ORDER BY other_id, claim_id",
-                (pid, *social)):
-            other = normalize_id(str(r['other_id']))
-            if other == pid or not may_name(other):
-                continue
-            if self._withholds(lambda: not self._has_public_tie(pid, r['rel'], other)):
-                continue
-            tied.setdefault(other, []).append(r)
+        tied = self._person_friend_ties(pid)
         rows = []
         for other in order + sorted((o for o in tied if o not in written),
                                     key=lambda o: str(self.person_meta[o]['name'] or o).lower()):
