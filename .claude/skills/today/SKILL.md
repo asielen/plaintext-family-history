@@ -69,7 +69,7 @@ Session start, or "what should I work on?", "what's new?", "where do things stan
    fha confirm discovery "Margaret Cole's 1849 birth year corroborated by the 1871 marriage notice" \
      --refs s-ea61339378,p-cd795c61e0 --dry-run
    ```
-   Show him the previewed entry, then run it without `--dry-run`. This appends a dated line (with `[[s-…]]`/`[[p-…]]` refs) to `notes/discoveries.md`, the log of research wins (TOOLING §15a). `fha report` never reads that file back, because §0 recomputes its own changes every run (step 2). `fha site`'s discoveries page and home-page teaser read it the next time the site is built.
+   Show him the previewed entry, then run it without `--dry-run`. This appends a dated line (with `[[s-…]]`/`[[p-…]]` refs) to `notes/discoveries.md`, the log of research wins (TOOLING §15a). `fha report` never reads that file back, because §0 recomputes its own changes every run (step 2). `fha site`'s discoveries page and home-page teaser read it the next time the site is built. To fix or drop an entry he logged earlier, run `fha confirm discovery --list` to number them, then `fha confirm discovery --edit N "new words"` (the date and links stay) or `--remove N`, each with `--dry-run` first and on his yes; both print the command that puts the old entry back.
 
 6. **Act on a connection only when the human answers one.** When one of the briefing's §8 leads draws a reaction ("yes, they were neighbors", "those two were friends", "no, ignore that pair"), finish the job with him instead of assuming:
    - Fetch the pair's shared sources with a read-only `fha cooccur` run (the report shows the count, not the s-ids). If there is more than one, confirm with him which source supports the link.

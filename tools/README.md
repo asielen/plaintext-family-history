@@ -29,12 +29,13 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `capture.py` | fha capture: bring web records into the inbox (TOOLING §13b) |
 | `claim.py` | fha claim: human-directed claim review + minting (AGENTS.md, SPEC §8) |
 | `compare.py` | fha compare: every record about one fact of one person, side by side (TOOLING §7d). Flags: `--fact`, `--accepted-only`, `--include-rejected`, `--json`, `--root` all ✓ implemented; read-only, so no `--dry-run`. Exit codes 0 shown, 1 no such person or no records for that fact, 2 bad ID or a name that matches several people, 3 index missing |
-| `confirm.py` | fha confirm: human-directed write-back for detection candidates |
+| `confirm.py` | fha confirm: human-directed write-back for detection candidates; `confirm discovery` also lists, edits and removes a logged entry |
 | `convert_mining.py` | fha convert-mining: convert an older transcript-mining output into sources and claims |
 | `cooccur.py` | fha cooccur: connection candidate detection over the claim index |
 | `dates.py` | fha date: convert old-calendar, feast and Hebrew dates (TOOLING §4b) |
 | `doctor.py` | fha doctor: archive health check |
 | `event.py` | fha event: start an event record, add and remove its claims, sources and people, and write its story (TOOLING §3e) |
+| `story.py` | fha story: start a narrative under `notes/narratives/`, change its words and its settings, share it (TOOLING §3f) |
 | `fha.py` | the `fha` dispatcher |
 | `find.py` | fha find: the universal locator |
 | `gedcom.py` | fha gedcom: derive a GEDCOM 5.5.1 exchange file (TOOLING §13a) |
@@ -46,7 +47,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `metrics.py` | fha metrics: person completeness checks and archive totals (TOOLING §7a) |
 | `normalize_links.py` | fha normalize-links: settle citations to their canonical form |
 | `packet.py` | fha packet: build a person data-export packet |
-| `person.py` | fha person: deterministic person-field write-backs (TOOLING §3c). `set-external-id`: `--replace`, `--dry-run`, `--root` all ✓ implemented. `tag` (a person's own labels in `tags:`): `--add`, `--remove`, `--list`, `--dry-run`, `--root` all ✓ implemented. `restrict` (`restricted: true`, a privacy change): `--off`, `--dry-run`, `--root` all ✓ implemented |
+| `person.py` | fha person: deterministic person-field write-backs (TOOLING §3c). `set-external-id`: `--replace`, `--dry-run`, `--root` all ✓ implemented. `tag` (a person's own labels in `tags:`): `--add`, `--remove`, `--list`, `--dry-run`, `--root` all ✓ implemented. `aka` (other names and the `aliases:` mirror): `--add`, `--remove`, `--private`, `--field`, `--list`, `--dry-run`, `--root` all ✓ implemented. `restrict` (`restricted: true`, a privacy change): `--off`, `--dry-run`, `--root` all ✓ implemented |
 | `photoindex.py` | fha photoindex: photo metadata catalog. `publish` (mark photos for the family site, SPEC §20 rule 9): `--album`, `--related`, `--remove`, `--recursive`, `--dry-run`, `--root` all ✓ implemented; exit codes 0 written, previewed, declined or refused in working-copy mode, 3 a target or code refused, a write failed, or the catalog is missing or out of date. `untag-person` (take a wrong p-id keyword off a photo, the inverse of `tag-person`, same preview, `[y/N]` and safety copy): `--dry-run`, `--root` ✓ implemented |
 | `places.py` | fha places: place registry hygiene, recurrence detection, linking claims to registered places and registering a backlog in one reviewed batch, geocoding from GeoNames (one reviewed batch) and human-directed edits. `set`: `--coords`, `--kind`, `--aka`, `--history`, `--dry-run`, `--root` all ✓ implemented |
 | `process.py` | fha process: Stage A of the intake pipeline |
@@ -62,6 +63,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `site_pictures.py` | The Pictures step: which web copies a page could ask for, and saving the ones the picture cache lacks (`fha site pictures`; TOOLING §12) |
 | `site_settings.py` | `fha site set`, `fha site unset` and `fha site set --list`: change a `site:` setting in `fha.yaml` after checking its name and value, keeping the file's comments (TOOLING §12). The list of settings is `_lib.SITE_SETTINGS` |
 | `site_look.py` | `fha site look`: change the site's colours, text size, typefaces, spacing, portrait and tile size from named dials, written in a marked block at the top of `.fha/design/custom.css` with the owner's own rules left as they were (TOOLING §12). The list of dials is `site_look.DIALS` |
+| `site_home.py` | `fha site home`: write the words at the top of the home page (`notes/home.md`) from `--text` or `--file`, or print them with `--show`; the workbench's home-page save calls the same `edit_home` (TOOLING §12) |
 | `site_status.py` | The names of a site build's phases, the timer that writes `.cache/site-builds/last-timings.json`, and the status file and one-screen view a build shows (`fha site --status`, `--watch`) (TOOLING §12) |
 | `site_background.py` | `fha site --background` (a detached, low-priority build) and `fha site --stop` (a clean stop through a request file the build checks between records) (TOOLING §12) |
 | `site_changes.py` | The quick build, plain `fha site` (`--full` builds every page): which pages an edit reaches, the build record in `.cache/site-builds/`, and the pending-rebuild log a full build clears (TOOLING §12) |

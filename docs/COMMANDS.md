@@ -49,6 +49,7 @@ current folder.
 - [`fha person`](#fha-person)
 - [`fha source`](#fha-source)
 - [`fha event`](#fha-event)
+- [`fha story`](#fha-story)
 - [`fha site`](#fha-site)
 - [`fha serve`](#fha-serve)
 - [`fha install`](#fha-install)
@@ -1617,12 +1618,16 @@ Promote one of the report's event candidates to an event record, or set it aside
 
 ### `fha confirm discovery`
 
-Append a dated entry to notes/discoveries.md
+Append a dated entry to notes/discoveries.md, or list, change or remove one
 
 | Argument | What it does |
 |---|---|
-| `TEXT` | What was discovered. |
+| `[TEXT]` | What was discovered (with --edit: the new words). |
 | `--refs` `IDS` | Comma-separated S-/P-/C-/L-/H- refs. |
+| `--list` | Number the entries in the log, as --edit and --remove count them. |
+| `--edit` `N` | Change the words of entry N (its date and links stay). |
+| `--remove` `N` | Take entry N out of the log. |
+| `--date` `YYYY-MM-DD` | A new entry dated this day instead of today (puts a removed entry back). |
 | `--dry-run` | Preview the change without writing. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
@@ -1679,19 +1684,21 @@ Update a person's record directly, one field or section at a time.
   fha person set-living <p-id> true|false|unknown
   fha person set-external-id <p-id> SITE ID [--replace]
   fha person tag <p-id> --add TAG | --remove TAG | --list
+  fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list [--field FIELD]
   fha person restrict <p-id> [--off]
   fha person relate <p-id> --parent|--child|--sibling|--spouse <p-id2>
   fha person estimate <p-id> --birth DATE --death DATE
-  fha person edit <p-id> --section biography|stories|research --text TEXT
-  fha person note <p-id> --section stories|research --text TEXT
-  fha person edit-note <p-id> --section stories|research --old-text TEXT --text TEXT
+  fha person edit <p-id> --section biography|stories|research|questions --text TEXT [--first]
+  fha person note <p-id> --section stories|research|questions --text TEXT [--first]
+  fha person edit-note <p-id> --section stories|research|questions --old-text TEXT --text TEXT
 
 new mints a brand-new person and writes their stub record. promote graduates
 a direct-line stub to curated (tier flip, couple-folder filing, research
 file). rename corrects a name: filename, research companion, stale generated
 companions, and (when unambiguous) the couple folder's own text all follow.
 set-living marks a person as living, passed away, or unknown (drives
-export privacy). tag adds or removes the labels under a name, and
+export privacy). tag adds or removes the labels under a name, aka adds or
+removes a nickname or other name (and keeps aliases: in step), and
 restrict keeps a person out of what you share (a privacy change). relate jots an unsourced family-tie belief. estimate writes
 a provisional, unsourced birth/death date. edit and note add or replace
 prose in the curated profile's Biography, Stories, and Research Notes
@@ -1934,6 +1941,25 @@ Write restricted: true on a person, which keeps them out of the shared site, pac
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the one-line change without writing. |
 
+### `fha person aka`
+
+Add or remove a nickname or other name of a person, or list them.
+
+```text
+Add or remove one of the other names of a person (a nickname, a married name, the name at birth, a spelling variant) and keep the aliases: line in step, so a [[Peggy]] link finds her. --private writes the name as private: it is left out of aliases: and off every shared page and export. This verb never makes a private name public. --list shows every name the person carries.
+```
+
+| Argument | What it does |
+|---|---|
+| `p-id` | The person to update (e.g. p-2b3c4d5e6f). |
+| `--add` `NAME` | A name to add; repeat the flag for more. |
+| `--remove` `NAME` | A name to take off; repeat the flag for more. |
+| `--field` `{also_known_as,name_variants,married_name,name_at_birth}` | Which kind of name: also_known_as (the default: a nickname or other spelling), name_variants, married_name or name_at_birth. |
+| `--private` `[MARKER]` | With --add: keep this name off the shared site and exports. An optional marker (such as by-request) is written as given. |
+| `--list` | Show every other name this person carries. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
 ### `fha person relate`
 
 Jot an unsourced family-tie belief (parent/child/sibling/spouse).
@@ -2024,10 +2050,11 @@ every other section are left byte-for-byte alone.
 | Argument | What it does |
 |---|---|
 | `p-id` | The person whose profile gets edited. |
-| `--section` `{biography,stories,research}` | Which section to edit. |
+| `--section` `{biography,stories,research,questions}` | Which section to edit (questions is the Open Questions list). |
 | `--text` `TEXT` | The prose to write. |
 | `--file` `PATH` | A file already holding the prose. |
 | `--append` | Add as a new paragraph at the end instead of replacing. |
+| `--first` | Add at the top, directly under the heading, instead of replacing; what is there stays below it untouched. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
 
@@ -2051,8 +2078,9 @@ side of it the new text belongs on.
 | Argument | What it does |
 |---|---|
 | `p-id` | The person whose profile gets the note. |
-| `--section` `{stories,research}` | Which section to append to. |
+| `--section` `{stories,research,questions}` | Which section to append to. |
 | `--text` `TEXT` | The note to add. |
+| `--first` | Put the note at the top of the section, directly under the heading, instead of at the end. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
 
@@ -2076,7 +2104,7 @@ entry stays a hand edit to the record file.
 | Argument | What it does |
 |---|---|
 | `p-id` | The person whose entry is being corrected. |
-| `--section` `{stories,research}` | Which section the entry lives in. |
+| `--section` `{stories,research,questions}` | Which section the entry lives in. |
 | `--old-text` `TEXT` | The entry's current text: the whole paragraph, exactly as it stands. |
 | `--text` `TEXT` | The corrected entry text. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
@@ -2460,6 +2488,110 @@ Rewrite one paragraph of an event's Story or Notes.
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
 
+## `fha story`
+
+Write a family story: new, edit, note, edit-note, set
+
+```text
+Write down a family story, and say when it goes on the family site.
+
+  fha story new --title "How the Hartleys came to Fairview" --date 1868/1871
+  fha story edit NAME --text "..." | --file PATH [--append]
+  fha story note NAME --text "..."
+  fha story edit-note NAME --old-text "..." --text "..."
+  fha story set NAME --title "..." | --summary "..." | --author "..." | --date 1868 |
+                     --share true | --restricted true | --unset summary
+
+NAME is the story's file name without .md. A new story is not shared until you
+say so with `set --share true`. Every verb previews with --dry-run. `new` and
+`set` print the command that undoes the write; `edit`, `note` and `edit-note`
+show what changed, and the old words come back by running the verb again with
+them. Words under an AI draft mark are never rewritten by these commands.
+```
+
+| Argument | What it does |
+|---|---|
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+
+### `fha story new`
+
+Start a story in notes/narratives/.
+
+```text
+Start a story. It is not shared until `set --share true`.
+```
+
+| Argument | What it does |
+|---|---|
+| `--title` `TITLE` | The story's name. |
+| `--name` `SLUG` | File name without .md (default: from the title). |
+| `--summary` `TEXT` | One sentence about the story. |
+| `--author` `TEXT` | Who wrote it: a name, or a [[p-...]] link. |
+| `--date` `EDTF` | The years it covers, e.g. 1868/1871. |
+| `--person` `P-ID` | Someone the story is about (repeat, or comma list); written to people:. |
+| `--text` `TEXT` | The first words of the story. |
+| `--file` `PATH` | A file holding the first words. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+### `fha story edit`
+
+Replace or add to a story's words.
+
+| Argument | What it does |
+|---|---|
+| `NAME` | The story (file name without .md). |
+| `--text` `TEXT` | The words to write. |
+| `--file` `PATH` | A file holding the words. |
+| `--append` | Add at the end instead of replacing. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+### `fha story note`
+
+Add one paragraph at the end of a story.
+
+| Argument | What it does |
+|---|---|
+| `NAME` |  |
+| `--text` `TEXT` | The paragraph to add. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+### `fha story edit-note`
+
+Rewrite one paragraph of a story.
+
+| Argument | What it does |
+|---|---|
+| `NAME` |  |
+| `--old-text` `TEXT` | The paragraph's current words, exactly. |
+| `--text` `TEXT` | The corrected paragraph. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+### `fha story set`
+
+Change one setting at the top of a story.
+
+```text
+Change one setting at a time: title, summary, author, date, created, share, restricted, or --unset one.
+```
+
+| Argument | What it does |
+|---|---|
+| `NAME` |  |
+| `--title` `TEXT` |  |
+| `--summary` `TEXT` | One sentence. |
+| `--author` `TEXT` |  |
+| `--date` `EDTF` | The years it covers, e.g. 1868/1871. |
+| `--created` `YYYY-MM-DD` | The day it was written down. |
+| `--share` `true|false` | true gives it a page on the shared site; says who it links first. |
+| `--restricted` `true|false` | true keeps it out of every public output (a privacy change). |
+| `--unset` `SETTING` | Take one setting out (summary, author, date, created or share). |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
 ## `fha site`
 
 Generate the static HTML family explorer (standalone snapshot or linked preview).
@@ -2497,7 +2629,10 @@ Living people and restricted material are redacted by default.
 
 | Argument | What it does |
 |---|---|
-| `[{pictures,set,unset,look}]` | `pictures`: only save the web copy of every picture, write no pages. `set` and `unset`: change a site setting in fha.yaml (build nothing). `look`: change the colours, text size, typefaces, spacing, portrait or tile size in custom.css (build nothing). |
+| `[{pictures,set,unset,look,home}]` | `pictures`: only save the web copy of every picture, write no pages. `set` and `unset`: change a site setting in fha.yaml (build nothing). `look`: change the colours, text size, typefaces, spacing, portrait or tile size in custom.css (build nothing). `home`: write the words at the top of the home page (notes/home.md; build nothing). |
+| `--text` `TEXT` | With `home`: the new home page words, written whole. |
+| `--file` `PATH` | With `home`: take the new home page words from this text file. |
+| `--show` | With `home`: print the home page words as they are now. |
 | `[SETTING VALUE ...]` | With `set`: the setting and its new value. With `unset`: the setting. With `look`: the dial and its new value. |
 | `--list` | With `set`: show every setting, its value now and what it does. With `look`: show every dial. |
 | `--dark` `VALUE` | With `look` and a colour dial: the colour to use on dark screens. |

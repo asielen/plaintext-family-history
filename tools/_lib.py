@@ -9477,6 +9477,7 @@ def frontmatter_value_end(lines: list[str], index: int, end: int) -> int:
 def edit_frontmatter_field(
     path: Path, text: str, before_meta: dict, key: str, edit: FieldEdit, *,
     order: Iterable[str], label: str, noun: str, dry_run: bool, result: Result,
+    after_text: Callable[[str], str] | None = None, also_changed: Iterable[str] = (),
 ) -> Result:
     """Write one top-level header key of a record, or preview it; mutate and
     return `result` (`data['status']`: 'ok', 'dry-run' or 'refused').
@@ -9493,7 +9494,13 @@ def edit_frontmatter_field(
     vanish or change (`frontmatter_edit_problem`). A header the editor cannot
     own with certainty (the key twice, the key inside another field's value,
     the key written some way other than its own line) is a plain refusal with
-    nothing written. The write is atomic: the old bytes stay if it dies."""
+    nothing written. The write is atomic: the old bytes stay if it dies.
+
+    `after_text`, when given, is run on the rewritten file before the
+    read-back and may change other header keys that must follow the edit (a
+    person's `aliases:` mirror follows their other names); `also_changed`
+    names those keys so the read-back lets them differ and still holds every
+    other field to its old value. Both land in the one atomic write."""
     def refuse(message: str) -> Result:
         return result_fail(result, 'refused', message)
 
@@ -9543,7 +9550,10 @@ def edit_frontmatter_field(
         at = max(anchors) if anchors else end
         new_lines[at:at] = fresh
     new_text = '\n'.join(new_lines)
-    problem = frontmatter_edit_problem(new_text, before_meta=before_meta, changed_keys={key})
+    if after_text is not None:
+        new_text = after_text(new_text)
+    problem = frontmatter_edit_problem(new_text, before_meta=before_meta,
+                                       changed_keys={key, *also_changed})
     if problem is not None:
         return refuse(f'Refusing to change {label}: {problem}, so saving could corrupt the '
                       f'record. Nothing was written. Open {path} and make the change by '
@@ -10388,6 +10398,121 @@ def append_paragraph_to_section(
         new_lines.append('')             # the file's own end-of-file sentinel, restored
     new_lines.extend(lines[content_end:])
     return _reopen_crlf_last_line(new_lines, closed), False, old_content
+
+
+def prepend_paragraph_to_section(
+    lines: list[str], body_start: int, heading_text: str, paragraph: str, cr: str,
+    *, is_placeholder=None,
+) -> tuple[list[str], bool, str]:
+    """`append_paragraph_to_section`'s mirror: put `paragraph` FIRST under
+    `## {heading_text}`, ahead of what is already there. For text that must
+    sit directly under the heading (a drafted block's AI marker reaches back
+    to the heading, so it must not sit below the owner's own lines or it would
+    withhold them). Returns `(new_lines, created, old_content)` as the append
+    does.
+
+    What was there is kept byte for byte: the new lines go in front of it, with
+    one blank line between unless the existing content already starts with
+    one, or both sides are list lines (`- ...`, `* ...`), which join into one
+    list. A section holding only the scaffold's placeholder is replaced, as
+    the append does. A missing heading is created at EOF."""
+    lines, closed = _close_crlf_last_line(lines, cr)
+    located = section_bounds(lines, body_start, heading_text)
+    body_text = paragraph.strip('\n')
+    if located is None:
+        return (_reopen_crlf_last_line(
+            create_section_at_eof(lines, heading_text, body_text, cr), closed), True, '')
+    _, content_start, content_end = located
+    old_content_lines = lines[content_start:content_end]
+    old_content = '\n'.join(old_content_lines)
+    trimmed = list(old_content_lines)
+    while trimmed and trimmed[-1].strip() == '':
+        trimmed.pop()
+    is_empty = not trimmed or (len(trimmed) == 1
+                               and trimmed[0].strip() in ('*(none yet)*', '(none yet)'))
+    if not is_empty and is_placeholder is not None:
+        is_empty = is_placeholder(heading_text, old_content)
+    new_lines = list(lines[:content_start])
+    new_lines.extend(f'{ln}{cr}' for ln in body_text.split('\n'))
+    if is_empty:
+        if content_end < len(lines):
+            new_lines.append(cr)
+        elif lines_end_with_newline(lines):
+            new_lines.append('')
+        new_lines.extend(lines[content_end:])
+        return _reopen_crlf_last_line(new_lines, closed), False, old_content
+    # A section that opens with an unaccepted AI draft: the draft's marker
+    # reaches back to the heading, so text put above the marker would be
+    # inside the draft (withheld from the site, and accepted as AI text by
+    # `fha confirm draft`). The new text goes after the opening draft(s)
+    # instead, still above the owner's other lines.
+    at = content_start
+    reach = 0
+    for span_start, span_end in unaccepted_draft_spans(old_content):
+        if span_start > reach:
+            break
+        reach = span_end
+    if reach:
+        at = content_start + old_content[:reach].count('\n') + 1
+        new_lines = list(lines[:at])
+        if new_lines and new_lines[-1].strip() != '':
+            new_lines.append(cr)
+        new_lines.extend(f'{ln}{cr}' for ln in body_text.split('\n'))
+    rest = lines[at:]
+    first_old = rest[0].strip() if rest else ''
+    last_new = body_text.split('\n')[-1].strip()
+    both_list = re.match(r'^[-*] ', last_new) and re.match(r'^[-*] ', first_old)
+    if first_old != '' and not both_list:
+        new_lines.append(cr)
+    new_lines.extend(rest)
+    return _reopen_crlf_last_line(new_lines, closed), False, old_content
+
+
+def ensure_section_in_order(
+    lines: list[str], body_start: int, heading_text: str, cr: str,
+    *, before: tuple[str, ...] = ('Friends & Family',), after: str = 'Research Notes',
+) -> tuple[list[str], bool]:
+    """Make sure `## {heading_text}` exists, in the place SPEC §16 gives it,
+    so a section the template never scaffolds (Open Questions) is not made at
+    the end of the file where lint would flag it. A missing heading is
+    inserted, empty, in front of the first of `before` that exists, else in
+    front of whatever heading follows `after`; with neither, the lines come
+    back unchanged and the section writer makes it at EOF. Raises ValueError
+    (in plain words) when a `<!-- private -->` fence is still open at the
+    insertion point. Returns `(lines, inserted)`."""
+    if section_bounds(lines, body_start, heading_text) is not None:
+        return lines, False
+    at = None
+    for name in before:
+        located = section_bounds(lines, body_start, name)
+        if located is not None:
+            at = located[0]
+            break
+    if at is None:
+        located = section_bounds(lines, body_start, after)
+        if located is not None and located[2] < len(lines):
+            at = located[2]
+    if at is None:
+        return lines, False
+    depth = 0
+    opened_in = ''
+    heading_now = ''
+    for ln in lines[body_start:at]:
+        if ln.startswith('## '):
+            heading_now = ln[3:].strip()
+        for tok in _PRIVATE_TOKEN_RE.finditer(ln):
+            if tok.group(1):
+                depth = max(0, depth - 1)
+            else:
+                depth += 1
+                opened_in = heading_now
+    if depth > 0:
+        raise ValueError(
+            f'a private section opened in ## {opened_in or "the profile"} is still open where '
+            f'## {heading_text} would go, so the new section would be hidden from every shared '
+            f'page. Close it, or add the ## {heading_text} heading by hand')
+    new_lines = list(lines[:at]) + [f'## {heading_text}{cr}', cr] + list(lines[at:])
+    return new_lines, True
 
 
 def split_log_entries(text: str) -> list[str]:
@@ -18973,6 +19098,22 @@ def _remove_aliases_from_frontmatter(fm_text: str, drop: set[str]) -> tuple[str,
     return new_text, removed
 
 
+def drop_person_aliases(text: str, names: Iterable[str]) -> str:
+    """`text` with each of `names` (compared as `same_name_key` does) taken out
+    of the record's `aliases:`; `text` itself when none is there or the list is
+    written in a shape this cannot read safely. For a name the owner just took
+    off a person on purpose (`fha person aka --remove`): the mirror only ever
+    adds names, so a removal has to say so."""
+    keys = {same_name_key(n) for n in names}
+    fm = FRONT_RE.match(text)
+    if not fm or not keys:
+        return text
+    inner, removed = _remove_aliases_from_frontmatter(fm.group(1), keys)
+    if not removed:
+        return text
+    return text[:fm.start(1)] + inner + text[fm.end(1):]
+
+
 def sync_person_aliases(text: str) -> tuple[str, list[str], list[str]]:
     """Bring a person record's `aliases:` in step with its name fields.
 
@@ -20568,6 +20709,14 @@ def _cut_out(text: str, draft_cuts: list[tuple[int, int]],
         pos = max(pos, ce)
     out.append(text[pos:])
     return _AI_ACCEPTED_MARK_RE.sub('', ''.join(out))
+
+
+def unaccepted_draft_spans(text: str) -> list[tuple[int, int]]:
+    """The `[start, end)` ranges of `text` that are unaccepted AI draft prose:
+    each runs from the boundary above a draft marker (an earlier AI marker or a
+    `#`/`##` heading) to the end of the marker. For an editor that must not
+    write inside one."""
+    return _draft_cuts(text) if 'AI-DRAFT' in text else []
 
 
 def strip_unaccepted_drafts(text: str) -> tuple[str, str | None]:

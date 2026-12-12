@@ -31,7 +31,7 @@ COMMANDS = (
     'id', 'index', 'lint', 'check', 'stubs', 'views', 'doctor', 'find', 'search',
     'relate', 'metrics', 'compare', 'calendar', 'date', 'repositories', 'photoindex', 'xref', 'cooccur', 'report', 'packet', 'places',
     'gedcom', 'wikitree', 'process', 'capture', 'convert-mining', 'claim', 'confirm',
-    'person', 'source', 'event', 'site', 'serve', 'install', 'update-tools',
+    'person', 'source', 'event', 'story', 'site', 'serve', 'install', 'update-tools',
     'working-copy',
     'normalize-links', 'backup', 'reconcile', 'media', 'reorganize',
 )
@@ -70,6 +70,7 @@ TOOL_MODULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ('person', ('person',)),
     ('source', ('source',)),
     ('event', ('event',)),
+    ('story', ('story',)),
     ('site', ('site',)),
     ('serve', ('serve',)),
     ('scaffold', ('install', 'update-tools')),

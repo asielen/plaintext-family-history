@@ -205,11 +205,15 @@ fha claim new --source s-id --type … --value …    mint a brand-new claim ont
                             --negated mints a SPEC §8.6 confirmed absence, "researched, did
                             not happen", writing negated: true + evidence: negative)
 fha confirm <verb> …         act on a detection candidate, report prompt, or confirmed
-                            decision (xref/cooccur/dismiss/undismiss/place/discovery/search/draft/merge/event)
+                            decision (xref/cooccur/dismiss/undismiss/place/discovery/search/draft/merge/event);
+                            `confirm discovery --list|--edit N "…"|--remove N` fixes a logged win
 fha event new --title … --kind … --subjects P-IDS|none   start an event record (a wedding,
                             a funeral, a reunion) from claims, sources and people; add|remove
                             change its members, edit|note|edit-note write its story. Whose
                             event it is (--subjects) comes from the human, never a guess
+fha story new --title … | edit|note|edit-note|set <name> …   write a narrative in notes/narratives/ and
+                            change its settings (share, title, summary, date); never edit one by
+                            hand; --share and --restricted only on the owner's explicit yes
 fha person new "Name" …      mint a brand-new person stub from nothing (provisional vitals)
 fha person promote <p-id> [--into FOLDER]   graduate a stub to curated: tier flip, filing,
                             backfill any record section an older stub is still missing (never
@@ -231,10 +235,13 @@ fha person set-sex <p-id> M|F|intersex|unknown    correct the one fact Ahnentafe
                             (brackets reads the placement out of the index)
 fha person tag <p-id> --add|--remove TAG | --list   a person's own labels (tags:); reuses the
                             archive's spelling, flags a near miss; never edit `tags:` by hand
+fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list   other names (nickname,
+                            married name...) with aliases: kept in step; never edit them by hand
 fha person restrict <p-id> [--off]                 keep a person out of the shared site (a privacy
                             change: only on the owner's explicit yes; then `fha site --full`)
 fha person edit|note <p-id> --section … --text …  bounded prose write to Biography/Stories/
-                            Research Notes (edit replaces/appends; note is append-only)
+                            Research Notes/Open Questions (edit replaces/appends; note is
+                            append-only; --first puts the text directly under the heading)
 fha person edit-note <p-id> --section … --old-text … --text …   rewrite ONE existing
                             Stories/Research Notes entry (named by its exact text)
 fha source new --type proof-argument --title "…"   start a written proof argument (sources/proofs/), the one source made without a file

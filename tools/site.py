@@ -7,6 +7,7 @@ site.py - fha site: the static-HTML family explorer (TOOLING §12).
   fha site --background [the build flags] [--root PATH]
   fha site set NAME VALUE | unset NAME | set --list [--dry-run] [--root PATH]   (site_settings.py)
   fha site look NAME VALUE [--dark VALUE] | --reset [NAME] | --list [--dry-run]   (site_look.py)
+  fha site home --text TEXT | --file PATH | --show [--dry-run]   (site_home.py)
 
 ARCHITECTURE OVERVIEW
 ----------------------
@@ -625,6 +626,7 @@ import site_background  # noqa: E402 - `--background` and `--stop`
 import site_status  # noqa: E402 - phase names and the build's timing file
 import site_settings  # noqa: E402 - `fha site set` and `fha site unset`
 import site_look  # noqa: E402 - `fha site look`
+import site_home  # noqa: E402 - `fha site home`
 import site_slots  # noqa: E402 - one page render, filled in for either site
 import site_both  # noqa: E402 - `fha site --both`: both sites in one run
 import site_shared  # noqa: E402 - shared pages written only when they change
@@ -33576,6 +33578,13 @@ def _cmd_site(args: argparse.Namespace) -> int:
     (`site_background`)."""
     if getattr(args, 'step', None) == 'look':
         return site_look.cmd_look(args)
+    if getattr(args, 'step', None) == 'home':
+        return site_home.cmd_home(args)
+    if (getattr(args, 'home_text', None) is not None or getattr(args, 'home_file', None)
+            or getattr(args, 'home_show', False)):
+        print('`--text`, `--file` and `--show` only mean something with `home`, as in '
+              '`fha site home --show`.', file=sys.stderr)
+        return EXIT_FAILURE
     if getattr(args, 'dark', None) is not None or getattr(args, 'reset', False):
         print('`--dark` and `--reset` only mean something with `look`, as in '
               '`fha site look accent "#3e4a3a" --dark "#9fc29a"`.', file=sys.stderr)
@@ -34015,11 +34024,19 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
 
 
 def _add_site_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument('step', nargs='?', choices=['pictures', 'set', 'unset', 'look'], default=None,
+    p.add_argument('step', nargs='?', choices=['pictures', 'set', 'unset', 'look', 'home'], default=None,
                    help='`pictures`: only save the web copy of every picture, write no pages. '
                         '`set` and `unset`: change a site setting in fha.yaml (build nothing). '
                         '`look`: change the colours, text size, typefaces, spacing, '
-                        'portrait or tile size in custom.css (build nothing).')
+                        'portrait or tile size in custom.css (build nothing). '
+                        '`home`: write the words at the top of the home page '
+                        '(notes/home.md; build nothing).')
+    p.add_argument('--text', metavar='TEXT', dest='home_text', default=None,
+                   help='With `home`: the new home page words, written whole.')
+    p.add_argument('--file', metavar='PATH', dest='home_file', default=None,
+                   help='With `home`: take the new home page words from this text file.')
+    p.add_argument('--show', action='store_true', dest='home_show',
+                   help='With `home`: print the home page words as they are now.')
     p.add_argument('words', nargs='*', metavar='SETTING VALUE',
                    help='With `set`: the setting and its new value. With `unset`: the setting. '
                         'With `look`: the dial and its new value.')
