@@ -45,7 +45,9 @@ the folder being built and first move those values out of the pages), and,
 found after the pages are written, a shared page that went (a family or
 gallery page, a menu item `site_menu` does not write into the pages, or a
 page with no menu markers) with no privacy change waiting, since a page
-left as it was would still link it.
+left as it was would still link it. A photo catalog that is out of date
+drops no page: with no privacy change waiting, the quick build keeps the
+last build's photo section (`site._SiteBuilder._hold_photo_section`).
 
 REBUILT AT ONCE (`plan_changed_build`, `_expand`):
   - the seeds: changed source records (or files attached to them inside
@@ -160,6 +162,16 @@ FULL_BUILD_WAITING = ('Some pages are not up to date yet: run `fha site --full` 
 # The pending-rebuild reason for a page a build written in place could not
 # build (`skipped_entries`).
 SKIPPED = 'skipped'
+# The decisions about the pages a photo page or gallery is made for or
+# links: a person's, place's, event's or source's page, its name and what
+# it shows, and every name a link is written with. A quick build on an
+# out-of-date photo catalog keeps the last build's photo section only when
+# none of them changed (`site._SiteBuilder._hold_photo_section`).
+_SHOWN_ON_PHOTO_PAGES = (
+    'page:person', 'row:person', 'row:person_variant',
+    'page:place', 'row:place', 'row:place_name', 'row:place_history',
+    'page:event', 'row:event', 'page:source', 'row:source', 'alias',
+)
 # How far, in family steps, a person's change shows on relatives' pages.
 _KIN_REACH = 3
 
@@ -436,6 +448,15 @@ class Plan:
     # files of ({key: files}): not in `units`, so built again; their files
     # are kept again if they fail again (`_remove_stale_files`).
     kept: dict = field(default_factory=dict)
+    # The last build's photo and gallery pages (`after:photo`,
+    # `after:gallery`), kept by a build whose photo catalog is out of date
+    # (`site._SiteBuilder._hold_photo_section`).
+    photo_decisions: dict = field(default_factory=dict)
+    # A page a photo page or gallery is made for or links (a person, place,
+    # event or source page, a story) came, went, or changed its name or what
+    # it shows (`_SHOWN_ON_PHOTO_PAGES`, a link alias, a story file): a
+    # photo section is then never kept as it was.
+    photo_links_changed: bool = False
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -680,6 +701,11 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     for rid in people | sources | places | events:
         rebuild.update(cited.get(rid, ()))
     rebuild |= extra
+    # A record page built while the photo catalog was out of date has no row
+    # of photos (`site._SiteBuilder._hold_photo_section`): built again once
+    # the catalog can be read.
+    if builder.photos_conn is not None:
+        rebuild |= {key for key, rec in units.items() if rec.get('photos_held')}
     expected = ({f's:{s}' for s in builder.source_pages} | {f'p:{p}' for p in builder.person_pages}
                 | {f'l:{p}' for p in builder.place_pages} | {f'e:{e}' for e in builder.event_views})
     # A page that is new has no record to read back: it is built.
@@ -701,7 +727,11 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 changed_files=changed, deferred=deferred, all_shared=all_shared,
                 shared=manifest.get('shared') or {},
                 menu=(manifest.get('decisions') or {}).get('after:menu'),
-                outside_changed=outside_changed, kept=manifest.get('kept') or {})
+                outside_changed=outside_changed, kept=manifest.get('kept') or {},
+                photo_decisions={cat: dict(old.get(cat) or {})
+                                 for cat in ('after:photo', 'after:gallery')},
+                photo_links_changed=(any(changed_in(cat) for cat in _SHOWN_ON_PHOTO_PAGES)
+                                     or any(rel.startswith(_NARRATIVES) for rel in changed)))
 
 
 def _photo_groups_naming(builder, ids: set[str]) -> set[str] | None:
