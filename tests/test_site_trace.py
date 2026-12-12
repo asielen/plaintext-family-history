@@ -376,6 +376,94 @@ class TraceAuditTests(unittest.TestCase):
         self.assertTrue(self.st.find_words(page, 'June 1880 age about 39'))
         self.assertFalse(self.st.find_words(page, 'words nobody wrote'))
 
+    # The PR review's findings.
+
+    def test_a_changed_cited_source_makes_the_page_stale(self):
+        # He corrects the census record, not Thomas's own file: the page
+        # still shows the old words, and the trace must say so.
+        root = Path(self.tmp.name) / 'cited'
+        shutil.copytree(self.root, root)
+        got = self.st.trace(root, f'persons/{THOMAS}.html', 'life-story', out_dir=self.out)
+        self.assertEqual(got['build']['state'], 'ok', got['build'])
+        census = root / 'sources' / 'census' / '1880-census-fairview-hartley-household_s-4f5f215e60.md'
+        census.write_text(census.read_text(encoding='utf-8') + '\nA corrected line.\n', encoding='utf-8')
+        got = self.st.trace(root, f'persons/{THOMAS}.html', 'life-story', out_dir=self.out)
+        self.assertEqual(got['build']['state'], 'stale', got['build'])
+        self.assertIn('1880-census-fairview-hartley-household_s-4f5f215e60.md', got['build']['words'])
+
+    def test_a_transcript_under_an_outside_root_is_read(self):
+        root = Path(self.tmp.name) / 'roots'
+        (root / '.cache').mkdir(parents=True)
+        shutil.copy(self.root / '.cache' / 'index.sqlite', root / '.cache' / 'index.sqlite')
+        outside = Path(self.tmp.name) / 'family-docs'
+        (outside / 'census').mkdir(parents=True)
+        (outside / 'census' / 'hartley-1880.txt').write_text(
+            'Thomas Hartley, bookkeeper, Plains Junction Railroad\n', encoding='utf-8')
+        (root / 'fha.yaml').write_text(f'roots:\n  documents: "{outside.as_posix()}"\n',
+                                       encoding='utf-8')
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        conn.execute("INSERT INTO source_files (source_id, path, role, is_primary) VALUES "
+                     "('s-4f5f215e60', 'documents/census/hartley-1880.txt', 'transcript', 0)")
+        conn.commit()
+        conn.close()
+        got = self.st.trace(root, 'sources/s-4f5f215e60.html', 'Plains Junction Railroad',
+                            out_dir=self.out)
+        self.assertIn('documents/census/hartley-1880.txt', _feed_files(got['answer']))
+
+    def test_a_link_with_its_own_words_traces_to_where_they_are_written(self):
+        # "her father" is a link to Thomas written in the story; renaming
+        # Thomas would not change it.
+        root = Path(self.tmp.name) / 'label'
+        (root / '.cache').mkdir(parents=True)
+        shutil.copy(self.root / '.cache' / 'index.sqlite', root / '.cache' / 'index.sqlite')
+        story = 'notes/narratives/how-the-hartleys-came-to-fairview.md'
+        (root / story).parent.mkdir(parents=True)
+        (root / story).write_text(
+            (self.root / story).read_text(encoding='utf-8')
+            + '\nEthel remembered [[p-de957bcda1|her father]] at the depot.\n', encoding='utf-8')
+        site_dir = Path(self.tmp.name) / 'label-site'
+        (site_dir / 'stories').mkdir(parents=True)
+        (site_dir / '.fha-site').write_text('', encoding='utf-8')
+        (site_dir / 'stories' / 'how-the-hartleys-came-to-fairview.html').write_text(
+            '<html><body class="page page-story"><main><h1>How the Hartleys came to Fairview</h1>'
+            '<p>Ethel remembered <a href="../persons/p-de957bcda1.html">her father</a> at the '
+            'depot.</p></main></body></html>', encoding='utf-8')
+        got = self.st.trace(root, 'stories/how-the-hartleys-came-to-fairview.html', 'her father',
+                            out_dir=site_dir)
+        answer = got['answer']
+        self.assertEqual(answer['how'], 'exact')
+        self.assertEqual(answer['feeds'][0]['file'], story)
+        self.assertNotIn('rename', answer['edit'])
+        self.assertIn('how-the-hartleys-came-to-fairview', answer['edit'])
+
+    def test_json_keeps_every_claim(self):
+        got = self._trace(f'persons/{THOMAS}.html')
+        feeds = [(a.get('section'), f) for a in got['sections'] for f in a['feeds']
+                 if f.get('kind') == 'claims']
+        self.assertTrue(feeds)
+        section, longest = max(feeds, key=lambda sf: len(sf[1].get('claims') or []))
+        conn = self.st._open_index(self.root)
+        try:
+            everything = self.st._claims_for(conn, 'person', THOMAS, longest['what'])
+        finally:
+            conn.close()
+        self.assertGreater(len(everything), 8)
+        self.assertEqual(len(longest['claims']), len(everything))
+        text = self.st.words(self._trace(f'persons/{THOMAS}.html', section))
+        self.assertIn(f'and {len(everything) - 8} more (all of them with --json)', text)
+
+    def test_a_second_marriage_row_finds_its_claims(self):
+        page = 'persons/p-nf819w33dy.html'
+        parsed = self.st.read_page(self.out / page)
+        self.assertIn('fact-marriage-2', parsed.ids)
+        for anchor in ('#fact-marriage', '#fact-marriage-2'):
+            with self.subTest(anchor=anchor):
+                answer = self._trace(page, anchor)['answer']
+                claims = [c for f in answer['feeds'] for c in f.get('claims') or []]
+                self.assertTrue(claims, answer)
+                self.assertEqual({c['type'] for c in claims}, {'marriage'})
+                self.assertEqual(answer['how'], 'exact')
+
     def test_options_between_the_page_and_the_words(self):
         code, out, err = _run('trace', f'persons/{THOMAS}.html', '--json', 'life-story',
                               '--root', str(self.root), '--out', str(self.out))

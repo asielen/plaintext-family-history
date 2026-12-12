@@ -35,7 +35,7 @@ from urllib.parse import unquote, urlsplit
 
 import site_journal
 from _lib import (VITAL_SUBJECT_ROLES, claim_is_own_vital, claim_role_pairs, claim_subjects,
-                  normalize_id, sqlite_readonly_uri)
+                  load_fha_yaml, normalize_id, resolve_path, sqlite_readonly_uri)
 from site_sections import SECTIONS
 
 # The ties the Friends & associates part shows (site.py `_FAMILY_GROUPS`).
@@ -743,11 +743,20 @@ class _Files:
     def __init__(self, root: Path) -> None:
         self.root = Path(root)
         self._lines: dict[str, list[str] | None] = {}
+        self._config: dict | None = None
+
+    def path(self, rel: str) -> Path:
+        """Where an alias-form path is on disk, through fha.yaml `roots:`
+        (a transcript kept in an outside documents folder), as the build
+        reads it."""
+        if self._config is None:
+            self._config = load_fha_yaml(self.root) or {}
+        return resolve_path(rel, self._config, self.root)
 
     def lines(self, rel: str) -> list[str] | None:
         if rel not in self._lines:
             try:
-                self._lines[rel] = (self.root / rel).read_text(
+                self._lines[rel] = self.path(rel).read_text(
                     encoding='utf-8', errors='replace').splitlines()
             except OSError:
                 self._lines[rel] = None
@@ -863,7 +872,8 @@ def _about(conn, claim_id: str, claim_type: str, pids: set[str]) -> bool:
 
 # - the build's record of the page -
 
-def build_state(root: Path, head: dict | None, finished: bool, files: list[str]) -> dict:
+def build_state(root: Path, head: dict | None, finished: bool, files: list[str],
+                reads: dict | None = None) -> dict:
     """How far the last build of the folder can be trusted for this page, in
     plain words: 'missing' (no record), 'unfinished', 'stale' (a file the
     page is made from changed after the build) or 'ok'."""
@@ -878,7 +888,21 @@ def build_state(root: Path, head: dict | None, finished: bool, files: list[str])
             'records. Run `fha site` to finish it.')}
     inputs = head.get('inputs') or {}
     changed = []
-    for rel in files:
+    # The same comparison a quick build makes (`site_changes`): the
+    # archive files the page is made from against the build's record of
+    # them, the outside files the page read against what it read, and
+    # fha.yaml against the settings the build used.
+    if 'config' in head and site_journal.file_sig(Path(root) / 'fha.yaml') != head['config']:
+        changed.append('fha.yaml')
+    for path, sig in (reads or {}).items():
+        if site_journal.file_sig(path) != sig:
+            try:
+                changed.append(_rel(Path(path).resolve().relative_to(Path(root).resolve())))
+            except (ValueError, OSError):
+                changed.append(str(path))
+    for rel in dict.fromkeys(files):
+        if rel in changed:
+            continue
         if rel in inputs and site_journal.file_sig(Path(root) / rel) != inputs[rel]:
             changed.append(rel)
         elif rel not in inputs and (Path(root) / rel).is_file() and rel.split('/', 1)[0] in (
@@ -970,7 +994,7 @@ def _page_type_from_path(rel: str) -> str:
 
 # - answering -
 
-def _resolve_feed(feed: Feed, ctx: dict, files: _Files, conn, *, claims_cap: int = 8) -> dict:
+def _resolve_feed(feed: Feed, ctx: dict, files: _Files, conn) -> dict:
     """One feed as an answer line: the words, and where in the archive."""
     root, rid, ptype, main = ctx['root'], ctx['id'], ctx['type'], ctx['main']
     out = {'kind': feed.kind, 'what': feed.what, 'words': feed.words, 'how': 'map'}
@@ -1011,10 +1035,9 @@ def _resolve_feed(feed: Feed, ctx: dict, files: _Files, conn, *, claims_cap: int
                 out['words'] += ' (not in the file now)'
     elif feed.kind == CLAIMS and rid and ptype in ('person', 'source', 'place', 'event', 'family'):
         claims = _claims_for(conn, ptype, rid, what)
-        for c in claims[:claims_cap]:
+        for c in claims:
             c['line'] = files.line_of(c['file'], re.escape(c['id'])) if c['file'] else None
-        out['claims'] = claims[:claims_cap]
-        out['more'] = max(0, len(claims) - claims_cap)
+        out['claims'] = claims            # all of them: the words show the first few
     elif feed.kind == PLACES:
         out['file'] = 'places/places.yaml'
         if ptype == 'place' and rid:
@@ -1388,13 +1411,30 @@ _RENAME = {
 }
 
 
-def _linked_name(link: tuple[str, str], query: str, ctx: dict, files: _Files, conn):
-    """Words that sit wholly inside a link to another record are that
-    record's name or title, written in that record's file: (hit, edit) when
-    they are found there as written, else (None, (edit, feed)) naming the
-    linked record's name line all the same."""
+def _linked_name(link: tuple[str, str], query: str, ctx: dict, files: _Files, conn,
+                 candidates: list[str]):
+    """Words that sit wholly inside a link to another record: (hit, edit)
+    when they are found as written, else (None, (edit, feed)) naming the
+    linked record's name line. A link written with its own words
+    (`[[p-...|her father]]`) is traced to where it is written, since
+    renaming the record would not change them; otherwise the words are the
+    record's name or title, in that record's file."""
     ltype, lid = link
+    label = re.compile(rf'\[\[{re.escape(lid)}\|([^\]]+)\]\]', re.I)
     rec = record_files(Path(ctx['root']), conn, ltype, lid)
+    name = _norm(rec['name'] or '')
+    for rel in dict.fromkeys([*ctx['files'], *candidates]):
+        hit = _search_file(files, rel, query)
+        lines = files.lines(rel) or []
+        if not hit or hit.get('claim'):
+            continue
+        if any(query in _norm(m.group(1)) and _norm(m.group(1)) != name
+               for m in label.finditer(lines[hit['line'] - 1])):
+            hit.update(kind=HEADING if hit.get('heading') else FIELD if hit.get('field') else NOTE,
+                       what=hit.get('heading') or hit.get('field') or rel, how='exact',
+                       words=f'the words of a link to {lid}, as written in your file')
+            return hit, _with_hidden(_edit_for_hit(hit, ctx), [hit], files,
+                                     _record_of_file(rel) or ctx['id'])
     rels = ['places/places.yaml'] if ltype == 'place' else [r for r in (rec['main'],) if r]
     lctx = dict(ctx, type=ltype, id=lid, main=rec['main'])
     for rel in rels:
@@ -1456,16 +1496,19 @@ def _element_answer(found: dict, query: str | None, ctx: dict, files: _Files, co
     if found.get('block') is not None:
         refs |= page.block_refs.get(found['block'], set())
     cited = _cited_sources(conn, refs, page, files) if refs else []
+    # A second marriage row is `fact-marriage-2`: the number finds the row
+    # and its footnotes; the kind of fact is `marriage`.
+    kind = re.sub(r'-\d+$', '', fact) if fact else None
     if fact and ctx['type'] in ('person', 'family') and ctx['id']:
-        kinds = ','.join(FACT_CLAIMS.get(fact, (fact,)))
+        kinds = ','.join(FACT_CLAIMS.get(kind, (kind,)))
         sources = {c['id'] for c in cited}
         claims = _claims_for(conn, ctx['type'], ctx['id'], kinds, sources or None) or (
             _claims_for(conn, ctx['type'], ctx['id'], kinds) if sources else [])
         for c in claims:
             c['line'] = files.line_of(c['file'], re.escape(c['id'])) if c['file'] else None
-        if claims and fact in _ONE_KIND_FACTS:
+        if claims and kind in _ONE_KIND_FACTS:
             exact.append({'kind': CLAIMS, 'what': kinds, 'how': 'exact', 'claims': claims,
-                          'words': f'the accepted {fact} claim{"s" if len(claims) != 1 else ""} '
+                          'words': f'the accepted {kind} claim{"s" if len(claims) != 1 else ""} '
                                    'behind this row'})
             edit = FACT_EDIT
         elif claims:
@@ -1475,7 +1518,8 @@ def _element_answer(found: dict, query: str | None, ctx: dict, files: _Files, co
                               'words': f'the accepted {kinds.replace(",", ", ")} claims this row is '
                                        'drawn from'}]
             base['edit'] = FACT_EDIT
-        elif fact in ('birth', 'death') and ctx['main']:
+        elif kind in ('birth', 'death') and ctx['main']:
+            fact = kind
             line, _f = _field_line(files, ctx['main'], [fact])
             if line:
                 exact.append({'kind': FIELD, 'what': fact, 'how': 'exact', 'file': ctx['main'],
@@ -1485,7 +1529,7 @@ def _element_answer(found: dict, query: str | None, ctx: dict, files: _Files, co
                         'date is better: the process-source and review-claims skills)')
     link = found.get('link')
     if query and not exact and link and conn is not None:
-        hit, edit = _linked_name(link, query, ctx, files, conn)
+        hit, edit = _linked_name(link, query, ctx, files, conn, candidates)
         if hit:
             exact.append(hit)
         else:
@@ -1575,6 +1619,24 @@ def _candidates(ctx: dict, conn, page: _Page, found: dict | None, unit: dict | N
     return keep
 
 
+def _page_inputs(conn, parsed: _Page, ptype: str) -> list[str]:
+    """The archive files besides the page's own record that the page shows
+    words from: the records it cites or links (with their transcripts), and
+    the place registry on a place page."""
+    out = ['places/places.yaml'] if ptype in ('place', 'map', 'places') else []
+    if conn is None:
+        return out
+    sids = set(parsed.fn_source.values()) | {
+        i for linked in parsed.links.values() for i in linked if i.startswith('s-')}
+    for sid in sorted(sids):
+        row = _one(conn, 'SELECT path FROM sources WHERE id = ?', (sid,))
+        if row:
+            out.append(_rel(row['path']))
+        out += [_rel(r['path']) for r in _all(conn, 'SELECT path FROM source_files WHERE source_id = ?',
+                                              (sid,))]
+    return out
+
+
 def _find_unit(journal, rel: str, rid: str | None, ptype: str) -> dict | None:
     if journal is None:
         return None
@@ -1649,7 +1711,9 @@ def _trace(root, out_dir, rel, element, parsed, ptype, rid, conn, result) -> dic
     journal = site_journal.read_journal(site_journal.journal_path(root, out_dir))
     unit = _find_unit(journal, rel, rid, ptype)
     build = build_state(root, journal.head if journal else None,
-                        bool(journal and journal.end is not None), list(rec['files']))
+                        bool(journal and journal.end is not None),
+                        list(rec['files']) + _page_inputs(conn, parsed, ptype),
+                        (unit or {}).get('reads') or {})
     build['reads'] = sorted((unit or {}).get('reads') or {})
     ctx = {'root': str(root), 'type': ptype, 'id': rid, 'main': rec['main'], 'files': rec['files'],
            'links': parsed.links}
@@ -1785,23 +1849,26 @@ def _where(feed: dict, main: str | None) -> str:
     return loc
 
 
+CLAIMS_SHOWN = 8      # claims listed in the words; --json gives every one
+
+
 def _feed_lines(feed: dict, main: str | None, brief: bool = False) -> list[str]:
     where = _where(feed, main)
     first = f'  - {feed["words"]}' + (f': {where}' if where else '')
     claims = feed.get('claims') or []
     if brief:
-        n = len(claims) + (feed.get('more') or 0)
+        n = len(claims)
         if feed['kind'] == CLAIMS:
             first += f' ({n} now)' if n else ' (none now)'
         return [first]
     lines = [first]
-    for c in claims:
+    for c in claims[:CLAIMS_SHOWN]:
         at = ('' if c['file'] == main else f' in {c["file"]}') + (f' (line {c["line"]})' if c.get('line') else '')
         status = '' if c.get('status') in (None, 'accepted') else f', {c["status"]}'
         lines.append(f'      claim {c["id"]} ({c["type"]}{status}'
                      f'{": " + c["value"] if c.get("value") else ""}){at}')
-    if feed.get('more'):
-        lines.append(f'      and {feed["more"]} more (all of them with --json)')
+    if len(claims) > CLAIMS_SHOWN:
+        lines.append(f'      and {len(claims) - CLAIMS_SHOWN} more (all of them with --json)')
     for s in feed.get('sources') or []:
         lines.append(f'      {s["id"]} {s["title"]}: {s["file"]}')
     for f in feed.get('files') or []:
