@@ -8,6 +8,7 @@ site.py - fha site: the static-HTML family explorer (TOOLING §12).
   fha site set NAME VALUE | unset NAME | set --list [--dry-run] [--root PATH]   (site_settings.py)
   fha site look NAME VALUE [--dark VALUE] | --reset [NAME] | --list [--dry-run]   (site_look.py)
   fha site home --text TEXT | --file PATH | --show [--dry-run]   (site_home.py)
+  fha site trace PAGE [PART | #anchor | "words"] [--json] [--linked | --out PATH]   (site_trace.py)
 
 ARCHITECTURE OVERVIEW
 ----------------------
@@ -627,6 +628,7 @@ import site_status  # noqa: E402 - phase names and the build's timing file
 import site_settings  # noqa: E402 - `fha site set` and `fha site unset`
 import site_look  # noqa: E402 - `fha site look`
 import site_home  # noqa: E402 - `fha site home`
+import site_trace  # noqa: E402 - `fha site trace`
 import site_slots  # noqa: E402 - one page render, filled in for either site
 import site_both  # noqa: E402 - `fha site --both`: both sites in one run
 import site_shared  # noqa: E402 - shared pages written only when they change
@@ -34267,6 +34269,12 @@ def _cmd_site(args: argparse.Namespace) -> int:
     so they never wait for the long-run lock a build holds. `--background`
     starts the build detached and `--stop` ends a running one
     (`site_background`)."""
+    if getattr(args, 'step', None) == 'trace':
+        return _cmd_site_trace(args)
+    if getattr(args, 'trace_json', False):
+        print('`--json` only means something with `trace`, as in '
+              '`fha site trace persons/p-0f3a9c.html life-story --json`.', file=sys.stderr)
+        return EXIT_FAILURE
     if getattr(args, 'step', None) == 'look':
         return site_look.cmd_look(args)
     if getattr(args, 'step', None) == 'home':
@@ -34329,6 +34337,28 @@ def _cmd_site(args: argparse.Namespace) -> int:
     if getattr(args, 'step', None) == 'pictures':
         return _cmd_site_pictures(args)
     return _cmd_site_build(args)
+
+
+def _cmd_site_trace(args: argparse.Namespace) -> int:
+    """`fha site trace`: where the words on a built page come from. It
+    only reads, so it takes none of the build's flags."""
+    asked = [flag for flag, on in (
+        ('--both', getattr(args, 'both', False)), ('--full', getattr(args, 'full', False)),
+        ('--changed', getattr(args, 'changed', False)), ('--fresh', getattr(args, 'fresh', False)),
+        ('--swap', getattr(args, 'swap', False)), ('--dry-run', getattr(args, 'dry_run', False)),
+        ('--background', getattr(args, 'background', False)), ('--stop', getattr(args, 'stop', False)),
+        ('--status', getattr(args, 'status', False)), ('--watch', getattr(args, 'watch', False)),
+        ('--list', getattr(args, 'list_settings', False)), ('--reset', getattr(args, 'reset', False)),
+        ('--dark', getattr(args, 'dark', None) is not None),
+        ('--text', getattr(args, 'home_text', None) is not None),
+        ('--file', bool(getattr(args, 'home_file', None))),
+        ('--show', getattr(args, 'home_show', False))) if on]
+    if asked:
+        print(f'`fha site trace` only reads a built page, so {", ".join(asked)} means nothing '
+              'with it. It takes the page, then a part or some words, and --json, --linked or '
+              '--out.', file=sys.stderr)
+        return EXIT_FAILURE
+    return site_trace.cmd_trace(args)
 
 
 def _both_result(archive_root: Path, raw: dict) -> dict:
@@ -34727,13 +34757,16 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
 
 
 def _add_site_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument('step', nargs='?', choices=['pictures', 'set', 'unset', 'look', 'home'], default=None,
+    p.add_argument('step', nargs='?', choices=['pictures', 'set', 'unset', 'look', 'home', 'trace'],
+                   default=None,
                    help='`pictures`: only save the web copy of every picture, write no pages. '
                         '`set` and `unset`: change a site setting in fha.yaml (build nothing). '
                         '`look`: change the colours, text size, typefaces, spacing, '
                         'portrait or tile size in custom.css (build nothing). '
                         '`home`: write the words at the top of the home page '
-                        '(notes/home.md; build nothing).')
+                        '(notes/home.md; build nothing). '
+                        '`trace`: say which record, field and file a part of a built page, '
+                        'or some words on it, come from (reads only).')
     p.add_argument('--text', metavar='TEXT', dest='home_text', default=None,
                    help='With `home`: the new home page words, written whole.')
     p.add_argument('--file', metavar='PATH', dest='home_file', default=None,
@@ -34742,7 +34775,11 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
                    help='With `home`: print the home page words as they are now.')
     p.add_argument('words', nargs='*', metavar='SETTING VALUE',
                    help='With `set`: the setting and its new value. With `unset`: the setting. '
-                        'With `look`: the dial and its new value.')
+                        'With `look`: the dial and its new value. With `trace`: the page (a '
+                        'path in the site folder, its address, or a record ID), then a part '
+                        'name, #anchor or "words on the page".')
+    p.add_argument('--json', action='store_true', dest='trace_json',
+                   help='With `trace`: the answer as JSON, for the page-edit skill.')
     p.add_argument('--list', action='store_true', dest='list_settings',
                    help='With `set`: show every setting, its value now and what it does. '
                         'With `look`: show every dial.')
@@ -34815,6 +34852,8 @@ Build a browsable family website you can open in any browser.
   fha site look NAME VALUE  Change the colours, text size, typefaces, spacing, portrait or
                           tile size in custom.css (builds nothing), e.g. fha site look text-size larger
   fha site look --list    Every dial, its value now and what it accepts; --reset puts one back
+  fha site trace PAGE [PART | "words"]  Say which record, field and file a part of a built
+                          page comes from, and what to edit (reads only; --json for skills)
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
   fha site --fresh        Start over, rather than carry on from where a stopped build left off

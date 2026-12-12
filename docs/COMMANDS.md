@@ -2613,6 +2613,8 @@ Build a browsable family website you can open in any browser.
   fha site look NAME VALUE  Change the colours, text size, typefaces, spacing, portrait or
                           tile size in custom.css (builds nothing), e.g. fha site look text-size larger
   fha site look --list    Every dial, its value now and what it accepts; --reset puts one back
+  fha site trace PAGE [PART | "words"]  Say which record, field and file a part of a built
+                          page comes from, and what to edit (reads only; --json for skills)
   fha site --status       Say how the build is going (or how the last one ended)
   fha site --watch        Watch a running build; closing the window leaves it running
   fha site --fresh        Start over, rather than carry on from where a stopped build left off
@@ -2629,11 +2631,12 @@ Living people and restricted material are redacted by default.
 
 | Argument | What it does |
 |---|---|
-| `[{pictures,set,unset,look,home}]` | `pictures`: only save the web copy of every picture, write no pages. `set` and `unset`: change a site setting in fha.yaml (build nothing). `look`: change the colours, text size, typefaces, spacing, portrait or tile size in custom.css (build nothing). `home`: write the words at the top of the home page (notes/home.md; build nothing). |
+| `[{pictures,set,unset,look,home,trace}]` | `pictures`: only save the web copy of every picture, write no pages. `set` and `unset`: change a site setting in fha.yaml (build nothing). `look`: change the colours, text size, typefaces, spacing, portrait or tile size in custom.css (build nothing). `home`: write the words at the top of the home page (notes/home.md; build nothing). `trace`: say which record, field and file a part of a built page, or some words on it, come from (reads only). |
 | `--text` `TEXT` | With `home`: the new home page words, written whole. |
 | `--file` `PATH` | With `home`: take the new home page words from this text file. |
 | `--show` | With `home`: print the home page words as they are now. |
-| `[SETTING VALUE ...]` | With `set`: the setting and its new value. With `unset`: the setting. With `look`: the dial and its new value. |
+| `[SETTING VALUE ...]` | With `set`: the setting and its new value. With `unset`: the setting. With `look`: the dial and its new value. With `trace`: the page (a path in the site folder, its address, or a record ID), then a part name, #anchor or "words on the page". |
+| `--json` | With `trace`: the answer as JSON, for the page-edit skill. |
 | `--list` | With `set`: show every setting, its value now and what it does. With `look`: show every dial. |
 | `--dark` `VALUE` | With `look` and a colour dial: the colour to use on dark screens. |
 | `--reset` | With `look`: put one dial (or every dial, with no name) back to the design's own. |
