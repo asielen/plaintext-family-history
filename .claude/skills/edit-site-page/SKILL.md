@@ -70,6 +70,9 @@ The page shows what the records say. To change the page, change the evidence, an
 - A name spelled wrong on the page: `fha person rename p-… "New Name" --dry-run`, shown on the exact text, then applied on his yes. Add `--keep-variant` to keep the old spelling as another name. If a record contradicts the new spelling, say so and offer `review-claims`.
 - A nickname or other name ("call her Peggy"): `fha person aka p-… --add "Peggy" --dry-run`, on his yes. `--list` shows the names there now.
 - Sex: `fha person set-sex p-… VALUE`, on his yes for the value.
+- A wrong face tag on a photo ("that is not Uncle Walter"): a change of who is in the picture, so it is his call on the person shown. `fha photoindex untag-person PHOTO p-… --dry-run` shows what comes off, then run it on his yes. Adding a right tag is `fha photoindex tag-person`.
+- A place's kind ("it is a cemetery, not a town"): `fha places set l-… --kind WORD --dry-run`, on his yes for the word.
+- The one line under a person's name (`summary:`): no tool writes it, by design (SPEC §9). It is his own words in the person's record. Say so, and never draft one for him; if he dictates it, show where it sits and let him enter it.
 - A guessed birth or death year with no record behind it: `fha person estimate p-… --birth DATE --death DATE`.
 
 Say in one line that the page will match once the records do. Do not write a fact into prose to make a page look right.
@@ -151,7 +154,7 @@ The dials are `page`, `paper`, `ink`, `accent`, `links`, `heading-font`, `body-f
 
 **Tier 2, a site setting.** Some looks are `site:` settings: the banner's focus and its featured portrait size (`hero.focus`, `hero.portrait_size`), the Charts fan (`fan_degrees`, `fan_generations`), the panels. Use `fha site set` (3c).
 
-**Tier 3, free CSS, last.** Only when no dial and no setting reaches it, and only on his yes to the exact rule. Rules go into `.fha/design/custom.css` below the dial block, which the verbs never touch, or into a file of their own in `.fha/design/css/` (any `.css` file there is linked after `custom.css`; `docs/CUSTOMIZING_SITE.md`). Point the rule at a published part name (`.section-life-map`, `body.page-person`; TOOLING §12, "Section names"), never at an inner class, because inner classes change between versions. Show the rule, and tell him this plainly: "A later update can rename or move a part, and then this rule quietly stops doing anything. The check after an update flags such rules. I will look at the page again after the next update." Offer to file a tool change instead when the same change is likely to suit everyone (3g).
+**Tier 3, free CSS, last.** Only when no dial and no setting reaches it, and only on his yes to the exact rule. Rules go into `.fha/design/custom.css` below the dial block, which the verbs never touch, or into a file of their own in `.fha/design/css/` (any `.css` file there is linked after `custom.css`; `docs/CUSTOMIZING_SITE.md`). Point the rule at a published part name (`.section-life-map`, `body.page-person`; TOOLING §12, "Section names"), never at an inner class, because inner classes change between versions. Show the rule, then write it and run `fha lint`. Lint warning W208 flags a rule in his own style files that matches no part the site publishes, so expect none for the rule you just wrote; if one appears, the part name is wrong, so fix the name before going on. Tell him plainly: "A later update can rename or move a part. `fha update-tools` runs the same check after an update and lists any rule that now matches nothing, and `fha lint` shows it any time." Offer to file a tool change instead when the same change is likely to suit everyone (3g).
 
 How long it takes: a look change builds nothing and the next `fha site` copies the new style file, so it is quick (seconds to a few minutes). A look change never leaves the folder NOT READY TO SHARE.
 
@@ -164,19 +167,19 @@ Words such as "Almost nothing is recorded about", a heading's name, the order of
 For each change that alters how a page looks (3b to 3f), take a picture first:
 
 ```
-fha site snapshot p-… --widths 390,1280     # before: phone width and desktop width
+fha site snapshot p-… --widths 390,1280 --out .cache/site-snapshots/before    # phone and desktop width
 ```
 
 Show him both. Apply the change on his yes, bring the site up to date, and take the same picture again:
 
 ```
 fha site                                    # a quick update; builds what the change reaches
-fha site snapshot p-… --widths 390,1280     # after
+fha site snapshot p-… --widths 390,1280 --out .cache/site-snapshots/after
 ```
 
 Show the after pictures beside the before ones and ask whether it is what he meant. For a colour or a font, look at dark screens too when the dial has a dark value. Check the part you changed first, then glance at the rest of the page.
 
-`fha site snapshot` takes pictures of a built page at the widths named. If this archive's tools do not have it yet (`fha site --help` does not list it), ask him to open the built page at his normal window width and at a narrow one, and go on with his say-so; say that the side by side is not available yet.
+`fha site snapshot` photographs a page that is already built, one picture per width. PAGE is anything `fha site trace` takes. The same page and width overwrite the same file, which is why before and after each get their own `--out` folder. Add `--dark` for the dark-screen picture when the change touches a colour, and `--site preview` to photograph the private preview instead of the shareable site. It uses the Chrome or Edge already on the machine. With none, it exits 3 with a message to install one: then ask him to open the built page at his normal window width and at a narrow one, say the side by side is not available on this machine, and go on with his say-so. Delete the `.cache/site-snapshots` folders when the change is settled.
 
 ### 5. Undo
 
@@ -194,7 +197,7 @@ Confirm no new warning: a misspelt setting or a part name the page does not have
 
 - Never edit a file under `generated/`. Never edit a built page.
 - No change to a claim, a date or a merge from here. Facts hand off.
-- Only the verbs above write. A skill does not type a line of YAML or CSS into a record, `fha.yaml` or the dial block by hand (_STANDARD.md §6). When a change has no verb, say so and offer to file a tool change.
+- Only the verbs above write. A skill does not type a line of YAML or CSS into a record, `fha.yaml` or the dial block by hand (_STANDARD.md §6). The one exception is a tier 3 free CSS rule below the dial block, on his yes to the exact rule. When a change has no verb, say so and offer to file a tool change.
 - One change per yes. Privacy levers get their own yes, each time, and are never inferred from a request to hide or remove something.
 - Hiding a part is a look choice. Say it hides nothing private, every time you offer it.
 - Run `fha site` and `fha site snapshot` only from the archive root. A quick build is seconds to minutes; a `--full` build on a large archive can take much longer, so offer it and let him choose when.
