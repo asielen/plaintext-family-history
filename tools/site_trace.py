@@ -1306,8 +1306,22 @@ def _claim_key_at(lines: list[str], n: int) -> str | None:
     return None
 
 
+def _left_off_headings(page: _Page, ptype: str) -> frozenset:
+    """The `## Headings` (lower case) of the parts this page does not show
+    (`site: hide:`, or nothing to show), less any heading a part it does show
+    is made from."""
+    shown = {s['name'] for s in page.sections}
+    heads: dict[str, set[str]] = {}
+    for name, entry in TRACE.get(ptype, {}).items():
+        for feed in entry.feeds:
+            if feed.kind == HEADING and feed.what != '*':
+                heads.setdefault(feed.what.lower(), set()).add(name)
+    return frozenset(h for h, names in heads.items() if not names & shown)
+
+
 def _search_file(files: _Files, rel: str, query: str, *, place: str | None = None,
-                 claim: str | None = None) -> dict | None:
+                 claim: str | None = None, under: str | None = None,
+                 skip: frozenset = frozenset()) -> dict | None:
     """Where in file `rel` the words are written: {'file', 'line',
     'heading' or 'field', and 'claim' or 'place' when the line is part of
     one}, or None. Lines the tools write (generated blocks, the tool notes,
@@ -1357,6 +1371,10 @@ def _search_file(files: _Files, rel: str, query: str, *, place: str | None = Non
                 continue                      # a person file's generated summary lines
         if claim and ((heading or '').lower() != 'claims' or _claim_at(lines, n) != claim):
             continue                          # only that claim's own lines
+        if under and (heading or '').lower() != under.lower():
+            continue                          # only the traced part's own `## Heading`
+        if heading and heading.lower() in skip:
+            continue                          # a part this page leaves off
         headings[n] = heading
         usable.append((n, line))
     hit = None
@@ -1741,10 +1759,29 @@ def _element_answer(found: dict, query: str | None, ctx: dict, files: _Files, co
             own += [x['file'] for x in f.get('files') or () if x.get('file')]
             if f.get('file'):
                 own.append(f['file'])
-        for rel, only in dict.fromkeys(scoped + [(r, None) for r in own + candidates]):
-            hit = _search_file(files, rel, query, place=place, claim=only)
-            if not hit:
-                continue
+        # The traced part's own `## Heading` in its file before anything
+        # else: the same sentence in the Biography and the Stories is the
+        # Story's when it is the Stories part being traced.
+        under = [(f['file'], None, f['heading']) for f in base['feeds']
+                 if f.get('kind') == HEADING and f.get('file') and f.get('heading')
+                 and f['heading'] != '*']
+        order = list(dict.fromkeys(under + [(r, c, None) for r, c in scoped]
+                                   + [(r, None, None) for r in own + candidates]))
+        # A part this page leaves off (`site: hide:`, or nothing to show) is
+        # not where words on it come from, while the words are found anywhere
+        # the page shows.
+        skip = _left_off_headings(page, ctx['type'])
+        found_at = None
+        for skipping in (skip, frozenset()):
+            for rel, only, head in order:
+                hit = _search_file(files, rel, query, place=place, claim=only, under=head,
+                                   skip=skipping if rel == ctx['main'] else frozenset())
+                if hit:
+                    found_at = (rel, hit)
+                    break
+            if found_at or not skipping:
+                break
+        for rel, hit in [found_at] if found_at else []:
             if hit.get('claim'):
                 claim = _one(conn, 'SELECT id, type, status, value, date_edtf, source_id FROM claims '
                              'WHERE id = ?', (hit['claim'],))

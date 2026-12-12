@@ -775,6 +775,50 @@ class TraceAuditTests(unittest.TestCase):
         self.assertTrue(any('Settled' in str(n['heading']) for n in notes), notes)
         self.assertLessEqual({'c-1b9d4e7a30', 'c-2d5g8j1k4m'}, named)
 
+    def _story_and_biography(self, name, *, hide_life_story):
+        """Thomas's file with one sentence in both its Biography and its
+        Stories, and a page that shows it in Stories (and, unless hidden,
+        a Life story with other words)."""
+        sentence = 'He walked the line to Plains Junction every spring.'
+        root = Path(self.tmp.name) / name
+        (root / '.cache').mkdir(parents=True)
+        shutil.copy(self.root / '.cache' / 'index.sqlite', root / '.cache' / 'index.sqlite')
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        rel = conn.execute('SELECT path FROM persons WHERE id = ?',
+                           (THOMAS,)).fetchone()[0].replace('\\', '/')
+        conn.close()
+        text = (self.root / rel).read_text(encoding='utf-8')
+        if hide_life_story:
+            text = text.replace('living: false\n', 'living: false\nsite:\n  hide: [life-story]\n', 1)
+        text = text.replace('## Biography\n', f'## Biography\n\n{sentence}\n', 1)
+        text = text.replace('## Stories\n', f'## Stories\n\n{sentence}\n', 1)
+        (root / rel).parent.mkdir(parents=True)
+        (root / rel).write_text(text, encoding='utf-8')
+        site_dir = Path(self.tmp.name) / f'{name}-site'
+        (site_dir / 'persons').mkdir(parents=True)
+        (site_dir / '.fha-site').write_text('', encoding='utf-8')
+        life = ('' if hide_life_story else
+                '<section id="life-story" class="section section-life-story">'
+                '<h2 class="section-heading">Life story</h2><p>Other words of his life.</p></section>')
+        (site_dir / 'persons' / f'{THOMAS}.html').write_text(
+            f'<html><body id="{THOMAS}" class="page page-person"><main>{life}'
+            '<section id="stories" class="section section-stories">'
+            f'<h2 class="section-heading">Stories</h2><p>{sentence}</p></section>'
+            '</main></body></html>', encoding='utf-8')
+        return self.st.trace(root, f'persons/{THOMAS}.html', sentence, out_dir=site_dir)['answer']
+
+    def test_words_in_a_hidden_biography_and_a_shown_story_are_the_storys(self):
+        answer = self._story_and_biography('hidden-bio', hide_life_story=True)
+        self.assertEqual(answer['section'], 'stories')
+        self.assertEqual(answer['feeds'][0].get('heading'), 'Stories', answer)
+        self.assertNotIn('biography', answer['edit'].lower())
+
+    def test_words_traced_in_the_stories_are_found_under_stories(self):
+        answer = self._story_and_biography('both-shown', hide_life_story=False)
+        self.assertEqual(answer['section'], 'stories')
+        self.assertEqual(answer['feeds'][0].get('heading'), 'Stories', answer)
+        self.assertNotIn('--section biography', answer['edit'])
+
     def test_options_between_the_page_and_the_words(self):
         code, out, err = _run('trace', f'persons/{THOMAS}.html', '--json', 'life-story',
                               '--root', str(self.root), '--out', str(self.out))
