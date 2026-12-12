@@ -450,6 +450,10 @@ _BLOCKS = frozenset({'p', 'li', 'dt', 'dd', 'td', 'th', 'figcaption', 'h1', 'h2'
 _BREAKS = _BLOCKS | {'div', 'section', 'aside', 'article', 'tr', 'ul', 'ol', 'dl', 'br',
                      'figure', 'header', 'footer', 'nav', 'table', 'details', 'main'}
 _RECORD_LINK = re.compile(r'(?:^|/)(?:sources|persons)/([ps]-[0-9a-z]+)\.html', re.I)
+# A link to another record's page: the words in it are that record's name.
+_LINK_TARGET = re.compile(r'(?:^|/)(persons|sources|places|events|stories)/([^/#?]+)\.html(?:[#?]|$)', re.I)
+_LINK_TYPES = {'persons': 'person', 'sources': 'source', 'places': 'place', 'events': 'event',
+               'stories': 'story'}
 _FN_SOURCE = re.compile(r'(?:^|/)sources/(s-[0-9a-z]+)\.html', re.I)
 
 
@@ -537,6 +541,9 @@ class _Page(HTMLParser):
             if m:
                 self.fn_source[ctx['fn']] = m.group(1)
         if tag == 'a' and not ctx.get('fn'):
+            target = _LINK_TARGET.search(href)
+            if target:
+                ctx['link'] = (_LINK_TYPES[target.group(1).lower()], target.group(2))
             m = _RECORD_LINK.search(href)
             area = ctx.get('part') or ctx.get('section')
             if m and area:
@@ -1140,6 +1147,8 @@ def _search_file(files: _Files, rel: str, query: str, *, place: str | None = Non
             continue
         if (is_yaml or n <= fm_end) and _key_at(rel, lines, n, fm_end).split('.')[0] in _TOOL_KEPT:
             continue
+        if (is_yaml or n <= fm_end) and _LINK_ONLY.match(line):
+            continue                          # a link to another record: its words are that record's
         if n > fm_end and not is_yaml:
             if 'GENERATED-BEGIN' in line:
                 generated = True
@@ -1194,6 +1203,8 @@ def _record_of_file(rel: str) -> str | None:
     return m.group(1).lower() if m else None
 
 
+_LINK_ONLY = re.compile(r'''^\s*(?:-\s*|[\w.-]+:\s*)?["']?\[\[[^\]]+\]\]["']?\s*,?\s*$''')
+_STORY_SET = ('title', 'summary', 'author', 'date', 'created', 'share', 'restricted')
 _PLACE_FLAGS = {'kind': '--kind WORD', 'alt_names': '--aka NAME', 'aka': '--aka NAME',
                 'history': '--history "PERIOD | HIERARCHY"', 'coords': '--coords "LAT, LON"'}
 
@@ -1223,8 +1234,11 @@ def _edit_for_hit(hit: dict, ctx: dict) -> str:
         return '`fha confirm discovery --list`, then `fha confirm discovery --edit N "new words"`'
     if rel.startswith('notes/narratives/'):
         name = Path(rel).stem
+        key = field.split('.')[0]
+        if key in _STORY_SET:
+            return f'fha story set {name} --{key} "..."'
         if field:
-            return f'fha story set {name} --{field.split(".")[-1]} "..."'
+            return f'edit the `{key}:` lines in {rel} (line {line})'
         return f'fha story edit {name} --text "..." (or `fha story edit-note {name} --old-text "..." --text "..."`)'
     rid = _record_of_file(rel)
     if rid and rid.startswith('p-'):
@@ -1259,6 +1273,8 @@ def _edit_for_hit(hit: dict, ctx: dict) -> str:
                     'Story: give all of it, with --dry-run first)')
         if (heading or '').lower() == 'notes':
             return f'fha event edit-note {rid} --section notes --old-text "..." --text "..."'
+        if field:
+            return f'edit the `{field.split(".")[0]}:` line in {rel} (line {line})'
         return near
     if rid and rid.startswith('l-') and heading:
         return f'edit {rel} under ## {heading} (the place-research skill drafts new words)'
@@ -1363,6 +1379,48 @@ def _part_answer(part: str, ctx: dict, files: _Files, conn) -> dict:
             'edit': _with_hidden(_format_edit(entry.edit, ctx), feeds, files, ctx['id'])}
 
 
+_RENAME = {
+    'person': 'fha person rename {id} "New Name" (add --keep-variant to keep the old one)',
+    'source': 'fha source set-title {id} "New title"',
+    'story': 'fha story set {id} --title "New title"',
+    'place': 'edit the `name:` line of {id} in places/places.yaml',
+    'event': 'edit the `title:` line in {file}',
+}
+
+
+def _linked_name(link: tuple[str, str], query: str, ctx: dict, files: _Files, conn):
+    """Words that sit wholly inside a link to another record are that
+    record's name or title, written in that record's file: (hit, edit) when
+    they are found there as written, else (None, (edit, feed)) naming the
+    linked record's name line all the same."""
+    ltype, lid = link
+    rec = record_files(Path(ctx['root']), conn, ltype, lid)
+    rels = ['places/places.yaml'] if ltype == 'place' else [r for r in (rec['main'],) if r]
+    lctx = dict(ctx, type=ltype, id=lid, main=rec['main'])
+    for rel in rels:
+        hit = _search_file(files, rel, query, place=lid if ltype == 'place' else None)
+        if hit and not hit.get('claim'):
+            hit.update(kind=FIELD if hit.get('field') else HEADING if hit.get('heading') else NOTE,
+                       what=hit.get('field') or hit.get('heading') or rel, how='exact',
+                       words=f'the name of the record this link goes to ({lid}), as written in its file')
+            return hit, _with_hidden(_edit_for_hit(hit, lctx), [hit], files, lid)
+    rel = rels[0] if rels else None
+    key = 'name' if ltype in ('person', 'place') else 'title'
+    line = None
+    if rel and ltype == 'place':
+        lines = files.lines(rel) or []
+        span = _place_entry(lines, lid)
+        if span:
+            line = next((n for n in range(span[0], span[1] + 1)
+                         if re.match(r'^\s*name\s*:', lines[n - 1])), span[0])
+    elif rel:
+        line, _f = _field_line(files, rel, [key])
+    feed = {'kind': FIELD, 'what': key, 'how': 'map', 'file': rel, 'field': key, 'line': line,
+            'words': f'the {key} of the record this link goes to ({lid})'}
+    edit = _RENAME[ltype].replace('{id}', lid).replace('{file}', rel or 'its file')
+    return None, (edit, feed)
+
+
 def _cited_sources(conn, refs: set[str], page: _Page, files: _Files) -> list[dict]:
     out = []
     for ref in sorted(refs, key=lambda r: int(r.split('-')[1]) if r.split('-')[1].isdigit() else 0):
@@ -1425,6 +1483,16 @@ def _element_answer(found: dict, query: str | None, ctx: dict, files: _Files, co
                               'words': f'the guessed `{fact}:` line, with no record behind it yet'})
                 edit = (f'fha person estimate {ctx["id"]} --{fact} DATE (a record that gives the '
                         'date is better: the process-source and review-claims skills)')
+    link = found.get('link')
+    if query and not exact and link and conn is not None:
+        hit, edit = _linked_name(link, query, ctx, files, conn)
+        if hit:
+            exact.append(hit)
+        else:
+            base['feeds'] = [edit[1]]
+            base['edit'] = edit[0]
+            edit = None
+            query = None                      # a name from the linked record, not words to search for
     if query and not exact and len(query) >= 6:
         place = ctx['id'] if ctx['type'] == 'place' else None
         own = [f['file'] for f in base['feeds'] if f.get('kind') == FIELD and f.get('file')]
@@ -1643,6 +1711,10 @@ def _trace(root, out_dir, rel, element, parsed, ptype, rid, conn, result) -> dic
     n = next((parsed.ctx_of[i] for i in range(at, min(spans[0][1], len(parsed.ctx_of)))
               if parsed.ctx_of[i] >= 0), -1)
     found = parsed.ctxs[n] if n >= 0 else {}
+    inside = {parsed.ctxs[i].get('link') for i in
+              (parsed.ctx_of[j] for j in range(at, min(spans[0][1], len(parsed.ctx_of)))) if i >= 0}
+    if len(inside) == 1 and None not in inside:
+        found = dict(found, link=inside.pop())
     others = len(spans) - 1
     answer = _element_answer(found, query, ctx, files, conn, parsed,
                              _candidates(ctx, conn, parsed, found, unit))
