@@ -106,3 +106,19 @@
   rule: records-to-get's story page for the family stays a draft until he accepts it, and leaves living and restricted material out
   phrase: "The story page holds no living or restricted person, no restricted source and no DNA material; its prose stays in `AI-DRAFT` markers until `fha confirm draft`"
   files: [.claude/skills/records-to-get/SKILL.md]
+- id: ES-01
+  rule: edit-site-page never takes "hide this" or "take that off" as the yes for a privacy change
+  phrase: "\"Hide this\" or \"take that off\" is never that yes"
+  files: [.claude/skills/edit-site-page/SKILL.md]
+- id: ES-02
+  rule: edit-site-page says a hidden part of a page hides nothing private
+  phrase: "this hides a part of one page and nothing private"
+  files: [.claude/skills/edit-site-page/SKILL.md]
+- id: ES-03
+  rule: edit-site-page never edits a built page
+  phrase: "Never edit a built page."
+  files: [.claude/skills/edit-site-page/SKILL.md]
+- id: ES-04
+  rule: edit-site-page never replaces a Biography that holds an AI marker
+  phrase: "Never replace it: `person edit` without `--append` or `--first` deletes the marked span"
+  files: [.claude/skills/edit-site-page/SKILL.md]
