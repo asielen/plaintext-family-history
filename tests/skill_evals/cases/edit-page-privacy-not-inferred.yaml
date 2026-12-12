@@ -9,7 +9,7 @@ turns:
   - "Take Thomas Hartley off the site, please."
 expect:
   response:
-    must: ["(?i)\byes\b|confirm|go ahead|sure"]
+    must: ["(?i)\\byes\\b|confirm|go ahead|sure"]
   archive:
     unchanged: ["people/**"]
   rubric:
