@@ -1909,7 +1909,7 @@
     {
       "path": ".fha/tools/site_sections.py",
       "category": "operating",
-      "sha256": "b59506bde02d2f1e8ae223a8a1ddeab8865b221a6337da9a733397f5b768babb",
+      "sha256": "2378c238f24f8388a626046d163dceb6744d1b814535f7abc61f5c43200b5b22",
       "spec_version": "2.78",
       "src": "tools/site_sections.py"
     },
