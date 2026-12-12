@@ -732,6 +732,49 @@ class TraceAuditTests(unittest.TestCase):
         self.assertEqual(answer['feeds'][0].get('field'), 'married_name', answer)
         self.assertIn('--field married_name', answer['edit'])
 
+    def _fact_note_claims(self, name, status):
+        """The 1850 census's birth claim for Thomas made 1820 (and given
+        `status`), against the 1880 census's about 1840: what the facts'
+        notes name, as the trace gives it and as the note itself links."""
+        root = Path(self.tmp.name) / name
+        shutil.copytree(self.root, root)
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        conn.execute("UPDATE claims SET date_edtf = '1820', date_min = '1820-01-01', "
+                     "date_max = '1820-12-31', status = ?, reviewed = '2026-06-12' "
+                     "WHERE id = 'c-2d5g8j1k4m'", (status,))
+        conn.commit()
+        conn.close()
+        import site_trace
+        conn = site_trace._open_index(root)
+        try:
+            view, _ev = site_trace._site_view(root, self.out, None, conn, 'person', THOMAS)
+            self.assertIsNotNone(view)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    named = view.trace_claims('person', THOMAS, 'fact-notes', self.out / 'persons')
+                    summary = view._person_summary(THOMAS, self.out / 'persons')
+                    view._footnotes, view._footnote_seq = {}, []
+                    notes = view._fact_notes(THOMAS, summary, self.out / 'persons')
+            finally:
+                view.close()
+        finally:
+            conn.close()
+        shown = set()
+        for note in notes:
+            for part in [note['heading'], *note['lines'], note['tail']]:
+                shown.update(re.findall(r'c-[0-9a-z]{10}', str(part)))
+        return set(named), shown, notes
+
+    def test_records_that_disagree_are_all_named_behind_the_note(self):
+        named, _shown, notes = self._fact_note_claims('disagree', 'accepted')
+        self.assertTrue(any('disagree' in str(n['heading']) for n in notes), notes)
+        self.assertLessEqual({'c-1b9d4e7a30', 'c-2d5g8j1k4m'}, named)
+
+    def test_a_settled_fact_names_what_its_note_shows(self):
+        named, _shown, notes = self._fact_note_claims('settled', 'disputed')
+        self.assertTrue(any('Settled' in str(n['heading']) for n in notes), notes)
+        self.assertLessEqual({'c-1b9d4e7a30', 'c-2d5g8j1k4m'}, named)
+
     def test_options_between_the_page_and_the_words(self):
         code, out, err = _run('trace', f'persons/{THOMAS}.html', '--json', 'life-story',
                               '--root', str(self.root), '--out', str(self.out))

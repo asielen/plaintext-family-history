@@ -16666,8 +16666,21 @@ class _SiteBuilder:
         if page == 'person':
             if part in ('key-facts', 'fact-notes', 'alt-names'):
                 summary = self._person_summary(rid, page_dir)
-                for row, fkey, _picked, found in self._fact_evidence(rid, summary):
-                    if part == 'fact-notes' and not _FACT_WORDS.get(found['level']):
+                for row, fkey, picked, found in self._fact_evidence(rid, summary):
+                    if part == 'fact-notes':
+                        # Every record the note names (`_fact_note_shows`):
+                        # each version, the mentions, the record or argument
+                        # it rests on and the versions set aside.
+                        if not _FACT_WORDS.get(found['level']):
+                            continue
+                        shows = self._fact_note_shows(picked, found)
+                        recs = [rec for v in shows['versions'] for rec in v]
+                        recs += shows['mentions'] + shows['rests_on'] + list(shows['set_aside'])
+                        ids += [rec['id'] for rec in recs if rec.get('id')]
+                        if shows['proof']:
+                            ids += [r['id'] for r in self.conn.execute(
+                                'SELECT id FROM claims WHERE source_id = ? AND type = ? '
+                                "AND status = 'accepted'", (shows['proof'], picked['type']))]
                         continue
                     if part == 'alt-names' and fkey not in ('birth', 'death'):
                         continue
@@ -16754,42 +16767,58 @@ class _SiteBuilder:
         set aside."""
         level = found['level']
         lines: list[str] = []
+        shows = self._fact_note_shows(picked, found)
         if level == CERTAINTY_DISAGREE:
-            records = [rec for v in found['versions'] for rec in v]
+            records = [rec for v in shows['versions'] for rec in v]
             pieces = len({fact_evidence_key(rec) for rec in records})
             head = 'Two records disagree.' if pieces == 2 else 'The records disagree.'
-            for version in found['versions']:
+            for version in shows['versions']:
                 lines.append(f'<span class="fact-version">{_escape(self._version_label(version))}'
                              f'</span>: {self._version_records(version, page_dir)}.')
-            if found['mentions']:
+            if shows['mentions']:
                 lines.append('Also mentioned, with no date or place: '
-                             f'{self._version_records(found["mentions"], page_dir)}.')
+                             f'{self._version_records(shows["mentions"], page_dir)}.')
             # What the Key facts row itself shows: the picked record's date
             # and place, not the fullest reading of its version.
             shown = self._version_label([picked], start=False)
             tail = (f'The page shows {_escape(shown)}. ' if shown else '') + 'Not settled yet.'
         else:
             when = _long_date(found['settled_on'])
-            proof = found['proof'] if found['proof'] in self.source_pages or (
-                self.linked and found['proof']) else ''
+            proof = shows['proof']
             if proof:
                 href = html.escape(_rel_href(self.sources_dir / _page_filename(proof), page_dir),
                                    quote=True)
                 by = f'<a href="{href}">a written argument</a>'
             else:
-                by = self._version_records([picked], page_dir)
+                by = self._version_records(shows['rests_on'], page_dir)
             aside = '; '.join(
                 f'{self._fact_note_title(rec)}: {_escape(self._version_label([rec]))}'
-                for rec in found['set_aside'])
+                for rec in shows['set_aside'])
             head = (f'Settled{" " + when if when else ""}, by {by}'
                     + (f' ({aside})' if aside else '') + '.')
-            n = len(found['set_aside'])
+            n = len(shows['set_aside'])
             tail = (f'<a href="#set-aside">See {"it" if n == 1 else "them"} under Records</a>, '
                     'with every record.') if n else ''
         return {'id': f'note-{ftype}', 'fact_id': f'fact-{ftype}', 'label': label,
                 'level': level, 'heading': self._markup(head),
                 'lines': [self._markup(line) for line in lines],
                 'tail': self._markup(tail) if tail else ''}
+
+    def _fact_note_shows(self, picked: dict, found: dict) -> dict:
+        """The records one fact's note names (see `_fact_note`), by where it
+        names them: {'versions' (each version's records, when they
+        disagree), 'mentions' (records with no date or place), 'rests_on'
+        (the record a settled fact rests on, when no written argument
+        settled it), 'proof' (that argument's source, or ''), 'set_aside'
+        (the versions set aside)}. `_fact_note` writes the note from it, and
+        `fha site trace` names the same records (`trace_claims`)."""
+        if found['level'] == CERTAINTY_DISAGREE:
+            return {'versions': found['versions'], 'mentions': found['mentions'] or [],
+                    'rests_on': [], 'proof': '', 'set_aside': []}
+        proof = found['proof'] if found['proof'] in self.source_pages or (
+            self.linked and found['proof']) else ''
+        return {'versions': [], 'mentions': [], 'rests_on': [] if proof else [picked],
+                'proof': proof, 'set_aside': found['set_aside']}
 
     def _version_label(self, version: list, start: bool = True) -> str:
         """What one version of a fact says, the long way: "3 March 1840,
