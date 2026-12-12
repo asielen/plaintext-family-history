@@ -242,6 +242,11 @@ class EachPartOfTheKeyTests(_NoopCase):
     def test_4_a_record_file_touched(self):
         _touch_later(self.root / THOMAS)
         self.reindex('inputs')
+        # A touched person record makes the catalog out of date; a quick
+        # build would then keep the last build's photo pages, which a full
+        # build on that catalog leaves out. The rescan changes nothing but
+        # the catalog's time.
+        write_photo_catalog(self.root)
         self.assert_carries_on()
 
     def test_4_a_note_added(self):

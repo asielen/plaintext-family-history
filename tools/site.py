@@ -9908,6 +9908,12 @@ class _SiteBuilder:
         # again (`site_shared.SharedPages`, made in `run`).
         self._shared_refs: set[str] | None = None
         self.shared_pages: site_shared.SharedPages | None = None
+        # A quick build with an out-of-date photo catalog keeps the last
+        # build's photo section (`_hold_photo_section`), and its decisions.
+        self._photos_held = False
+        self._held_photos_in_menu = False
+        self._held_photo_decisions: dict[str, dict] = {}
+        self._photos_left_out_warning: str | None = None
         # The photo catalog's size and time and a hash of its contents, read
         # as one pair (`site_changes.photo_catalog_state`), set by
         # `_site_payload` and kept in the journal's first line.
@@ -11954,11 +11960,73 @@ class _SiteBuilder:
             return
         if status == 'absent' and not self._photos_root_has_a_photo():
             return
-        self.messages.append(
+        self._photos_left_out_warning = (
             f'WARNING: {_PHOTO_CATALOG_TROUBLE[status]}, so this site was built without '
             'its photo section: no Photos page, no page for each photo, no galleries, and '
             'no row of photos on the people and place pages. Run `fha photoindex`, then '
             '`fha site` again, to put them back.')
+        self.messages.append(self._photos_left_out_warning)
+
+    def _hold_photo_section(self, plan) -> bool:
+        """A quick build with an out-of-date photo catalog keeps the photo
+        section the last build made: one edit and `fha index` make the
+        catalog out of date, and dropping every photo page then cost the
+        family their photos and a full second pass (every page "went"). The
+        photo pages, galleries and Photos page stay as they are, the menu
+        keeps Photos, and the build says once that they are from the last
+        catalog. Never with a privacy change waiting (`Plan.all_shared`), a
+        photo file or gallery input changed since the last build
+        (`Plan.outside_changed`: a mark taken off, a face named, a photo
+        deleted, which only a scan can tell), or a person's names or pages
+        changed (`Plan.people_changed`: the names decide which faces are of
+        a living person, and a person gone takes their gallery): a page
+        that may have to go is not kept. True when the section is held.
+
+        The next build that can read the catalog writes every photo page and
+        gallery again (this build keeps no fingerprints for them), and every
+        record page built meanwhile, which has no photos from the catalog
+        (`photos_held` on its record, `site_changes.plan_changed_build`)."""
+        if (plan is None or plan.resume or plan.all_shared or self.photos_status != 'stale'
+                or plan.people_changed
+                or any(key.startswith(('ph:', 'g:')) for key in plan.outside_changed)
+                or not (any(key.startswith(('ph:', 'g:')) for key in plan.units)
+                        or 'photos' in (plan.menu or {}))):
+            return False
+        self._photos_held = True
+        self._held_photos_in_menu = 'photos' in (plan.menu or {})
+        self._held_photo_decisions = dict(plan.photo_decisions)
+        said = self._photos_left_out_warning
+        self.messages = [m for m in self.messages if m != said]
+        self.messages.append(
+            'WARNING: the photo catalog is out of date, so the photo pages, the galleries '
+            'and the Photos page are left as the last build made them, not checked against '
+            'any tag or mark added since the last `fha photoindex`, and the pages built this '
+            'time show no photos from the catalog. Run `fha photoindex`, then `fha site` '
+            'again, to bring them up to date.')
+        return True
+
+    def _keep_held_photo_pages(self, plan) -> None:
+        """Every photo page and gallery the last build made, kept as it is
+        (`_hold_photo_section`): its files stay and its line is carried into
+        this build's journal."""
+        for key, rec in plan.units.items():
+            if key.startswith(('ph:', 'g:')):
+                self.shared_files.update(self.out_dir / rel for rel in rec.get('files') or [])
+                self.unit_log[key] = rec
+                self._journal_unit(key, rec)
+
+    def _keep_held_photos_index(self) -> None:
+        """The Photos page the last build made, kept (`_hold_photo_section`)."""
+        index = self.out_dir / 'photos.html'
+        if index.is_file():
+            self.shared_files.add(index)
+
+    def _photo_section_shown(self) -> bool:
+        """Does the site have its photo section (the Photos page, so the
+        menu's Photos item)? Held from the last build when the catalog is
+        out of date (`_hold_photo_section`), when the last build's menu had
+        Photos."""
+        return (self._photos_held and self._held_photos_in_menu) or bool(self._galleries())
 
     def _photos_root_has_a_photo(self) -> bool:
         """Does the photos root hold at least one photo `fha photoindex`
@@ -32314,7 +32382,7 @@ class _SiteBuilder:
                 # Whether stories.html has an Events section.
                 'has_events': bool(self.event_views),
                 # The "Photos" link: only when photos.html is built.
-                'has_photos': bool(self._galleries()),
+                'has_photos': self._photo_section_shown(),
                 # The "Charts" link: only when charts.html is built.
                 'has_charts': self._charts_page_built(),
                 # "How are two people related?" links: only when related.html
@@ -32418,6 +32486,8 @@ class _SiteBuilder:
             # This build's own site's words only (`_slot`).
             self.slots = site_slots.SlotTable(
                 site_slots.LINKED if self.linked else site_slots.SHARED)
+        # Before any page: the menu says whether the photo section is kept.
+        held = self._hold_photo_section(plan)
         self._stage('ready')
         # The owner's extra style sheets, linked on every page this build
         # writes (base.html reads `extra_css`).
@@ -32499,13 +32569,20 @@ class _SiteBuilder:
         self._shared_step('stories', self.build_story_pages)
         # After every strip, so each photo page can say where it appears.
         self._stage('photos')
-        # Which photo pages and galleries a quick build writes again
-        # (`site_shared`); a full build keeps their fingerprints for the next.
-        self.shared_pages = site_shared.SharedPages(self, plan, _encode_page_value)
-        self.shared_pages.start(self.photos_digest, plan.menu if plan is not None else None)
-        self._shared_step('photos', self.build_photo_pages)
-        self._stage('galleries')
-        self._shared_step('galleries', self.build_gallery_pages)
+        if held:
+            # Kept as the last build made them, with no fingerprints, so the
+            # next build that can read the catalog writes them all again.
+            self._keep_held_photo_pages(plan)
+            self._stage('galleries')
+            self._shared_step('galleries', self._keep_held_photos_index)
+        else:
+            # Which photo pages and galleries a quick build writes again
+            # (`site_shared`); a full build keeps their fingerprints for the next.
+            self.shared_pages = site_shared.SharedPages(self, plan, _encode_page_value)
+            self.shared_pages.start(self.photos_digest, plan.menu if plan is not None else None)
+            self._shared_step('photos', self.build_photo_pages)
+            self._stage('galleries')
+            self._shared_step('galleries', self.build_gallery_pages)
         self._stage('shared')
         if not self.linked:
             # One note per photo held only because a face's name is shared
@@ -32874,6 +32951,9 @@ class _SiteBuilder:
             }
             if 'swarm' in unit:
                 rec['swarm'] = unit['swarm']
+            if self._photos_held:
+                # Built with no photo catalog to read: no row of photos.
+                rec['photos_held'] = True
             self._photo_seen_on, self._face_name_notes = seen_on, notes
             self._face_name_placed, self._unmarked_left_out = placed, unmarked
             self._recordings_without_ffmpeg = recordings_before
@@ -33301,7 +33381,7 @@ class _SiteBuilder:
                     ('questions', self.show_questions and bool(self._shared_questions_cache)),
                     ('records_differ', bool(self._records_differ_cache)),
                     ('events', bool(self.event_views)),
-                    ('photos', bool(self._galleries())), ('charts', self._charts_page_built()),
+                    ('photos', self._photo_section_shown()), ('charts', self._charts_page_built()),
                     ('related', self._related_page_built()),
                     ('stories', self._stories_page_built()), ('whats_new', self.show_whats_new),
                     ('statistics', self.show_statistics),
@@ -33316,6 +33396,8 @@ class _SiteBuilder:
                 'after:story': flags(self._story_views()),
                 'after:photo': flags(self._photo_page_groups()),
                 'after:menu': menu,
+                # Kept as the last build made them (`_hold_photo_section`).
+                **self._held_photo_decisions,
             }
         aliases: dict[str, list] = {}
         for alias, cid, kind in self.conn.execute(

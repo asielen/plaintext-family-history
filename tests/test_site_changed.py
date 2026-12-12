@@ -1629,6 +1629,159 @@ class TestChangedBuildPhotoPagesLinked(TestChangedBuildPhotoPages):
         self.skipTest('the preview shows living people')
 
 
+class TestChangedBuildStalePhotoCatalog(_ArchiveCase):
+    """One edit and `fha index` leave the photo catalog out of date. The
+    quick build after that keeps the family's photo pages as the last build
+    made them, with no second pass over every page, and says so once; the
+    next quick build after `fha photoindex` brings them up to date."""
+
+    photos = True
+
+    def photo_section(self) -> dict[str, bytes]:
+        return {rel: data for rel, data in site_files(self.out).items()
+                if rel.startswith(('photos/', 'galleries/', 'data/gallery-'))
+                or rel == 'photos.html'}
+
+    def stale_quick_build(self, edit=None) -> dict:
+        """An edit (a biography line by default) caught up by `fha index`,
+        with no `fha photoindex` after, then a quick build."""
+        if edit is None:
+            self.edit(THOMAS, 'He spent most of his adult life',
+                      'He spent nearly all of his adult life')
+        else:
+            edit()
+        _quiet(index_mod.update_index, self.root, {}, changed=True)
+        catalog = self.root / '.cache' / 'photos.sqlite'
+        when = time.time() - 10_000
+        os.utime(catalog, (when, when))
+        self.assertEqual(_lib.photoindex_status(self.root, _lib.load_fha_yaml(self.root))[0],
+                         'stale')
+        result = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        return result
+
+    def held(self, result: dict) -> bool:
+        return any('left as the last build made them' in m for m in result['messages'])
+
+    def test_photo_pages_kept_with_no_second_pass(self) -> None:
+        before = self.photo_section()
+        self.assertTrue(any(rel.startswith('photos/') for rel in before))
+        result = self.stale_quick_build()
+        self.assert_targeted(result)
+        self.assertNotIn('a page many pages link to went', str(result.get('notes')))
+        self.assertEqual(self.photo_section(), before)
+        said = [m for m in result['messages'] if 'left as the last build made them' in m]
+        self.assertEqual(len(said), 1, result['messages'])
+        self.assertIn('`fha photoindex`', said[0])
+        self.assertFalse([m for m in result['messages'] if 'without its photo section' in m])
+        # The menu keeps Photos, on the pages rebuilt too.
+        self.assertIn(b'photos.html', site_files(self.out)['index.html'])
+        # Every picture a kept photo page shows is still there.
+        for rel, data in before.items():
+            if rel.endswith('.html'):
+                page_dir = (self.out / rel).parent
+                for src in re.findall(rb'src="([^"#?:]+)"', data):
+                    self.assertTrue((page_dir / src.decode('utf-8')).is_file(), (rel, src))
+
+    def test_photoindex_then_quick_build_brings_them_up_to_date(self) -> None:
+        self.stale_quick_build()
+        built = []
+        real = site._SiteBuilder.build_photo_page
+
+        def photo(builder, key):
+            built.append(key)
+            return real(builder, key)
+        with unittest.mock.patch.object(site._SiteBuilder, 'build_photo_page', photo):
+            result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertTrue(built, 'every photo page is written again from the catalog')
+        self.assertFalse(self.held(result))
+        self.assert_matches_full()
+
+    def test_two_stale_quick_builds_then_photoindex(self) -> None:
+        self.stale_quick_build()
+        before = self.photo_section()
+        result = self.stale_quick_build(lambda: self.edit(
+            THOMAS, 'He spent nearly all of his adult life', 'He spent almost all of his adult life'))
+        self.assert_targeted(result)
+        self.assertTrue(self.held(result))
+        self.assertEqual(self.photo_section(), before)
+        self.assert_targeted(self.changed_build())
+        self.assert_matches_full()
+
+    def test_a_privacy_change_is_never_held(self) -> None:
+        """Caleb marked living while the catalog is out of date: his photo
+        does not stay on the shared site from the last build."""
+        result = self.stale_quick_build(lambda: self.edit(CALEB, 'living: false', 'living: true'))
+        self.assertFalse(self.held(result))
+        self.assertEqual([rel for rel, data in self.photo_section().items()
+                          if b'Caleb Comstock Hartley' in data], [])
+
+    def test_a_changed_photo_file_is_never_held(self) -> None:
+        """A photo file changed since the last build (a mark taken off it, a
+        face named on it, the file replaced) may change what the shared site
+        may show of it, which only a scan can tell: its page is not kept."""
+        def touch_photo():
+            path = self.root / 'photos' / 'frances-hartley-winter.jpg'
+            with open(path, 'ab') as fh:
+                fh.write(b'\0')
+            _touch_later(path)
+        result = self.stale_quick_build(touch_photo)
+        self.assertFalse(self.held(result))
+
+    def test_a_person_renamed_is_never_held(self) -> None:
+        """A person's names decide which faces name a living person: a renamed
+        person keeps no photo page from the last build."""
+        result = self.stale_quick_build(lambda: self.edit(
+            CALEB, 'name: Caleb Comstock Hartley', 'name: Caleb C. Hartley'))
+        self.assertFalse(self.held(result))
+
+    def test_a_name_variant_added_is_never_held(self) -> None:
+        result = self.stale_quick_build(lambda: self.edit(
+            THOMAS, 'name_variants: [T. E. Hartley]', 'name_variants: [T. E. Hartley, Ted Hartley]'))
+        self.assertFalse(self.held(result))
+
+    def test_a_person_removed_is_never_held(self) -> None:
+        """Clara's record deleted: her gallery does not stay, linking a page
+        that is gone."""
+        self.assertIn('galleries/p-7g8h9jkamb.html', self.photo_section())
+        result = self.stale_quick_build(
+            lambda: (self.root / 'people/stubs/frost__clara_mabel_p-7g8h9jkamb.md').unlink())
+        self.assertFalse(self.held(result))
+        self.assertNotIn('galleries/p-7g8h9jkamb.html', self.photo_section())
+        self.assertFalse((self.out / 'persons' / 'p-7g8h9jkamb.html').exists())
+
+
+class TestHeldPhotoMenu(unittest.TestCase):
+    """A held photo section shows Photos in the menu only when the last
+    build's menu had it: a site whose photo pages had no Photos page never
+    gains a link to one."""
+
+    def shown(self, held: bool, in_menu: bool, galleries: dict) -> bool:
+        builder = site._SiteBuilder.__new__(site._SiteBuilder)
+        builder._photos_held = held
+        builder._held_photos_in_menu = in_menu
+        builder._galleries = lambda: galleries
+        return builder._photo_section_shown()
+
+    def test_held_without_photos_in_the_last_menu(self) -> None:
+        self.assertFalse(self.shown(True, False, {}))
+
+    def test_held_with_photos_in_the_last_menu(self) -> None:
+        self.assertTrue(self.shown(True, True, {}))
+
+    def test_not_held(self) -> None:
+        self.assertFalse(self.shown(False, False, {}))
+        self.assertTrue(self.shown(False, False, {'all': {}}))
+
+
+class TestChangedBuildStalePhotoCatalogLinked(TestChangedBuildStalePhotoCatalog):
+    linked = True
+
+    def test_a_privacy_change_is_never_held(self) -> None:
+        self.skipTest('the preview shows living people')
+
+
 _STATUS = re.compile(r'^(  status: )(accepted|suggested|rejected)$', re.M)
 _DATE = re.compile(r'^(  date: )(\d{4})', re.M)
 
