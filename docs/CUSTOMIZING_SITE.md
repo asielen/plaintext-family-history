@@ -10,6 +10,8 @@ The site is **built from your archive every time you run `fha site`.** The tool 
 
 To customize the site, change the **source**: the few plain files below that the tool reads. Change one, run `fha site`, and the new pages include your change every time.
 
+Not sure which file a part of a page comes from? Ask the site itself: `fha site trace persons/p-0f3a9c.html "a few words from the page"` names the file and line the words are written in (or the fact and the record behind it), and ends with the command or file to change. `fha site trace p-0f3a9c` on its own lists every part of that person's page and what each is made from. It only reads; it changes nothing.
+
 If you've already edited a page by hand and want to keep the change, see [Keeping a change you made to a page](#keeping-a-change-you-made-to-a-page) at the end.
 
 ## What you can change, and where
