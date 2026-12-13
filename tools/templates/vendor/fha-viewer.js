@@ -429,7 +429,7 @@
         }
       });
       if (chip) chip.textContent = chipText(label(at), at, count);
-      if (full) full.href = img().getAttribute('src');
+      if (full) full.href = img().getAttribute('data-full') || img().getAttribute('src');
       shape();
       setTools();
       var picture = img();

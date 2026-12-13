@@ -1103,6 +1103,16 @@ ul.pcards.home-lines { grid-template-columns: repeat(auto-fit, minmax(min(var(--
 .pcard-pic > img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .pcard-pic.is-charm { display: flex; align-items: center; justify-content: center; background: var(--surface); }
 .pcard-pic.is-charm > .pcard-charm { width: auto; height: 58%; object-fit: contain; }
+/* The owner's preview cannot draw a TIFF (or HEIC, or camera raw file) until
+   `fha site pictures` has saved a copy. Wherever it would draw that picture, in a
+   tile, a viewer or a figure, it draws the photograph charm a photo strip shows
+   for a photo it cannot read, centred on the page's own surface. */
+img[src$="symbols/page-photo.svg"]:not(.page-symbol):not(.pcard-charm) {
+  box-sizing: border-box; padding: 21%; object-fit: contain; background: var(--surface); }
+/* In the viewer the frame is as wide as its picture, and the charm has no size of its
+   own, so it is given a card's. */
+.ws-frame img[src$="symbols/page-photo.svg"]:not(.page-symbol):not(.pcard-charm) {
+  width: min(100cqw, 36rem); height: min(100cqh, 24rem); max-width: none; max-height: none; padding: 3rem; }
 /* "Whole picture": all of a tall letter or a panorama, on a soft ground. */
 .pcard.is-whole .pcard-pic { background: var(--surface); }
 .pcard.is-whole .pcard-pic > img:not(.pcard-charm) { object-fit: contain; }

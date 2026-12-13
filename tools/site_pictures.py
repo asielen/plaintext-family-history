@@ -65,7 +65,8 @@ def wanted(conn: sqlite3.Connection, archive_root: Path, fha_config: dict, *,
            full_px: int, thumb_px: int, scan_rank: Callable,
            hero_ref: str | None = None, hero_find: Callable[[str], Path | None] | None = None,
            hero_edge: Callable[[Path], int | None] | None = None,
-           source_thumbs: bool = True) -> list[Request]:
+           source_thumbs: bool = True,
+           photo_suffixes: frozenset | set | None = None) -> list[Request]:
     """Every web copy a page could ask for, whoever it shows, in a steady order.
 
     Each picture file a source lists (full size; the record's lead scan also
@@ -73,7 +74,11 @@ def wanted(conn: sqlite3.Connection, archive_root: Path, fha_config: dict, *,
     for strips and photo pages, small for gallery tiles) and the home banner
     (with its phone copy). Face crops and the other small special copies stay
     with the page build. A file that is not there is left out; a copy no page
-    ends up asking for costs only its place in the private cache."""
+    ends up asking for costs only its place in the private cache.
+
+    `photo_suffixes` are the kinds of catalog photo it tries (default
+    `image_suffixes`): the site adds camera raw files, whose copy is made
+    when Pillow can read the file and named in the warning when it cannot."""
     found: dict[tuple, Request] = {}
 
     def add(path: Path | None, px: int) -> None:
@@ -116,7 +121,7 @@ def wanted(conn: sqlite3.Connection, archive_root: Path, fha_config: dict, *,
         try:
             for r in photos.execute("SELECT path FROM photos WHERE path NOT LIKE 'MISSING:%' "
                                     'ORDER BY path'):
-                if Path(r['path']).suffix.lower() not in image_suffixes:
+                if Path(r['path']).suffix.lower() not in (photo_suffixes or image_suffixes):
                     continue
                 path = resolved(r['path'])
                 add(path, full_px)
