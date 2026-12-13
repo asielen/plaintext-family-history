@@ -311,6 +311,40 @@ class QuietStatisticsTests(unittest.TestCase):
         self.assertRegex(CSS, r'table\.stats-table\s*\{\s*width:\s*auto;\s*min-width:\s*min\(100%, 22rem\)')
 
 
+class PopupOpenButtonReadableTests(unittest.TestCase):
+    """On a photo's pop-up the "See the photo's page" button is a link that is
+    also a `ctl`. The later `a.ctl { color: var(--ink) }` used to win over its
+    own colour, so in the dark theme its words were light on light and
+    vanished."""
+
+    def _rule(self, selector: str) -> str:
+        return re.search(r'(?m)^' + re.escape(selector) + r'\s*\{([^}]*)\}', CSS).group(1)
+
+    def _decl(self, body: str, prop: str) -> str:
+        return re.search(r'(?:^|[;\s])' + prop + r':\s*([^;]+)', body).group(1).strip()
+
+    def test_its_colour_rule_outranks_the_plain_control_link(self):
+        # a.ctl is 1 class + 1 type; the button's rule must carry more.
+        self.assertRegex(CSS, r'(?m)^\.popup a\.popup-open\s*\{')
+        self.assertNotRegex(CSS, r'(?m)^a\.popup-open\s*\{')
+
+    def test_its_words_stand_out_in_light_and_dark(self):
+        body = self._rule('.popup a.popup-open')
+        fg = re.fullmatch(r'var\((--[\w-]+)\)', self._decl(body, 'color')).group(1)
+        bg = re.fullmatch(r'var\((--[\w-]+)\)', self._decl(body, 'background')).group(1)
+        # The pop-up sets its own table colours, whatever the page's theme.
+        table = re.search(r'\.ws, \.popup\s*\{([^}]*)\}', CSS).group(1)
+        for name in ('light', 'dark'):
+            with self.subTest(name):
+                ratio = _contrast(_token(table, fg, name), _token(table, bg, name))
+                self.assertGreaterEqual(ratio, 4.5, f'{name}: {ratio:.2f}')
+
+    def test_no_theme_gives_the_pop_up_other_table_colours(self):
+        for name, block in _themes().items():
+            for token in ('--table:', '--table-ink:'):
+                self.assertNotIn(token, block, name)
+
+
 class RecordNumbersDoNotOverlapTests(unittest.TestCase):
 
     @classmethod

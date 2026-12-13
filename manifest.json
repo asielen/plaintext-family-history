@@ -879,7 +879,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "803d644c0dec73caa7ee026173bbf59d749c5c6556d3c2336514863f69653d1b",
+      "sha256": "76c4cfa2dbeb2fb7474850e1ee02176783f25dc5cb825fb54f8b7ad4a46e533c",
       "spec_version": "2.79",
       "src": "design/styles.css"
     },
