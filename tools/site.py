@@ -902,7 +902,7 @@ def placeholder_picture(person_id: str, sex: str | None) -> str:
 
 # The drawn pictures a story with no photo of its own shows on its card
 # (design/placeholders/story-*.svg), in the hand of the person placeholders.
-_STORY_STANDINS = ('story-letters', 'story-book', 'story-lamp')
+_STORY_STANDINS = ('story-letters', 'story-book', 'story-lamp', 'story-trunk', 'story-watch', 'story-cup')
 
 
 def story_standin(slug: str, taken=()) -> str:
