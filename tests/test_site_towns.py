@@ -575,6 +575,70 @@ class ReviewFindings(unittest.TestCase):
         self.assertEqual(towns.town_of('l-0000000a06').place_id, 'l-0000000a06')
 
 
+class SecondReviewFindings(unittest.TestCase):
+    """The second PR review: a registered town named like a building, and a
+    region abroad compared by its country."""
+
+    def test_a_registered_town_named_like_a_building_is_found_in_words(self):
+        towns = site_towns.TownReader(dict([
+            *REGISTRY.items(),
+            _place('l-0000000b01', 'Pellham Church', 'Pellham Church, Kansas, USA', kind='town'),
+            _place('l-0000000b02', 'Rural Hall', 'Rural Hall, Forsyth County, North Carolina, USA',
+                   kind='town'),
+            _place('l-0000000b03', 'Stowbridge Mill', 'Stowbridge Mill, Breton County, Kansas, USA',
+                   kind='town'),
+            _place('l-0000000b04', 'Zion Chapel', 'Zion Chapel, Breton County, Kansas, USA',
+                   kind='church')]))
+        for text, want in (
+                ('Pellham Church, Kansas, USA', ('town', 'Pellham Church', 'l-0000000b01')),
+                ('Pellham Church, Kansas', ('town', 'Pellham Church', 'l-0000000b01')),
+                ('214 Elm St, Pellham Church, Kansas', ('town', 'Pellham Church', 'l-0000000b01')),
+                ('Rural Hall, Forsyth, North Carolina', ('town', 'Rural Hall', 'l-0000000b02')),
+                ('Oak Hill Cemetery, Stowbridge Mill, Breton County, Kansas',
+                 ('town', 'Stowbridge Mill', 'l-0000000b03')),
+                # Not reopened: a building that is no registered town, a
+                # registered church, and a town in another state.
+                ('Grange Hall, Lockwood, Kansas', ('town', 'Lockwood', None)),
+                ('Zion Chapel, Breton County, Kansas', ('state', 'Kansas', None)),
+                ('Pellham Church, Ohio', ('state', 'Ohio', None))):
+            with self.subTest(text=text):
+                town = towns.town_of(None, text)
+                self.assertEqual((town.level, town.name, town.place_id), want)
+        # Through its registered place the church is still no town.
+        self.assertEqual(towns.town_of('l-0000000b04', 'Zion Chapel, Breton County, Kansas').level,
+                         'state')
+
+    def test_a_claim_filed_under_a_region_abroad_takes_only_a_town_in_that_region(self):
+        towns = site_towns.TownReader(dict([
+            _place('l-0000000b05', 'Northmark', 'Northmark, Germany', kind='state')]))
+        for text, want in (('Quillan, Northmark, Germany', ('town', 'Quillan')),
+                           # No region written: the words do not contradict it.
+                           ('Quillan, Germany', ('town', 'Quillan')),
+                           ('Ashford, Southmark, Germany', ('state', 'Northmark')),
+                           ('Ashford, England', ('state', 'Northmark'))):
+            with self.subTest(text=text):
+                town = towns.town_of('l-0000000b05', text)
+                self.assertEqual((town.level, town.name), want)
+
+    def test_two_regions_of_one_country_keep_their_own_towns(self):
+        # Abroad a town's key is (town, country), so a registered town is
+        # matched only when the region the words give is its own.
+        towns = site_towns.TownReader(dict([
+            _place('l-0000000b06', 'Quillan', 'Quillan, Northmark, Germany', kind='town'),
+            _place('l-0000000b07', 'Ashford', 'Ashford, Kent, England', kind='town')]))
+        for text, lid in (('Quillan, Northmark, Germany', 'l-0000000b06'),
+                          ('Quillan, Germany', 'l-0000000b06'),
+                          ('Quillan, Southmark, Germany', None),
+                          ('Ashford, Kent, England', 'l-0000000b07'),
+                          ('Ashford, England', 'l-0000000b07'),
+                          ('Ashford, Kent, England, UK', 'l-0000000b07'),
+                          ('Ashford, England, United Kingdom', 'l-0000000b07')):
+            with self.subTest(text=text):
+                town = towns.town_of(None, text)
+                self.assertEqual((town.level, town.name, town.place_id),
+                                 ('town', text.split(',')[0], lid))
+
+
 class BothSitesShareTheReader(unittest.TestCase):
 
     def test_the_reader_made_on_first_use_is_not_watched(self):

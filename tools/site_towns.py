@@ -87,7 +87,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from _lib import (PLACE_KINDS, _CENSUS_STATE_NAMES, _names_a_county, fold_place_words,
                   normalize_id, place_part_key)
@@ -329,7 +329,8 @@ class _Reading:
     lead_weak: bool = False
 
 
-def _read(text: Any, skip_first: bool = False, lead_weak: bool = False) -> _Reading:
+def _read(text: Any, skip_first: bool = False, lead_weak: bool = False,
+          names_town: Callable[[str, str | None, str | None], bool] | None = None) -> _Reading:
     """Split a place text into what `TownReader` decides from. With
     `skip_first` the first part is the registered place itself (a cemetery
     registered by its hierarchy) and is never a town; with `lead_weak` too,
@@ -337,7 +338,11 @@ def _read(text: Any, skip_first: bool = False, lead_weak: bool = False) -> _Read
 
     A part after a township, with no town before it, is the county written
     without the word ("Franklin Township, Johnson, Indiana"): a township is
-    the town there."""
+    the town there.
+
+    `names_town(part, state, country)` says whether a part is a registered
+    town, and is asked before any filter, so a registered Falls Church or
+    Rural Hall is not dropped as a building."""
     raw = str(text or '')
     out = _Reading([], lead_weak=bool(skip_first and lead_weak))
     if ';' in raw:
@@ -364,6 +369,11 @@ def _read(text: Any, skip_first: bool = False, lead_weak: bool = False) -> _Read
     parts = [p.rstrip('.').strip() for p in parts]
     found: list[tuple[str, bool]] = []    # candidates in order, '' where a county stood
     for part in parts:
+        after_township = bool(out.township) and not any(name for name, _weak in found)
+        if (names_town is not None and not after_township
+                and names_town(part, out.state, out.country)):
+            found.append((part, False))
+            continue
         # A building or a county is one place even when its name has "and"
         # in it ("... Cemetery and Memorial Park", "City and County of ...");
         # a building first, so "County Hospital" is no county.
@@ -381,7 +391,7 @@ def _read(text: Any, skip_first: bool = False, lead_weak: bool = False) -> _Read
             continue
         if _fold(part) in ('', 'unknown'):
             continue
-        if out.township and not any(name for name, _weak in found):
+        if after_township:
             out.county = out.county or part
             found.append(('', False))
             continue
@@ -597,7 +607,7 @@ class TownReader:
         if kind in ('township', 'district'):
             # Its own name is read, not skipped, so the part after it is the
             # county ("Franklin Township, Johnson, Indiana").
-            reading = _read(text)
+            reading = _read(text, names_town=self._names_town)
             own = name or first
             if not self._finest(reading) and not (_ADDRESS_RE.search(own) or _WARD_RE.search(own)
                                                   or _BUILDING_RE.search(own)):
@@ -610,7 +620,7 @@ class TownReader:
                             town.country, lid)
             return town
         reading = _read(text, skip_first=names_itself and kind in _SUB_TOWN_KINDS,
-                        lead_weak=kind in _WEAK_KINDS)
+                        lead_weak=kind in _WEAK_KINDS, names_town=self._names_town)
         town = self._decide(reading, text, registered=True)
         if (town.level == 'town' and town.place_id is None and names_itself
                 and _fold(town.name) == _fold(name)):
@@ -629,7 +639,8 @@ class TownReader:
         memo = (text, ('weak' if weak else 'skip') if skip_first else '')
         if memo not in self._by_text:
             self._by_text[memo] = self._decide(
-                _read(text, skip_first=skip_first, lead_weak=weak), text, registered=False)
+                _read(text, skip_first=skip_first, lead_weak=weak, names_town=self._names_town),
+                text, registered=False)
         return self._by_text[memo]
 
     # ── deciding ─────────────────────────────────────────────────────────────
@@ -654,22 +665,36 @@ class TownReader:
             return None if reading.lead_weak else first
         return first
 
+    def _names_town(self, part: str, state: str | None, country: str | None) -> bool:
+        """Whether a part of a text is a registered town, in the state or
+        country the text gives (`_registered_match`), before any word filter
+        reads it: a registered Falls Church is a town, not a church."""
+        part = part.rstrip('.').strip()
+        return bool(part) and self._registered_match(
+            part, _Reading([], state=state, country=country)) is not None
+
     def _registered_match(self, name: str, reading: _Reading) -> Town | None:
         """The registered town a name means: by (name, region) when the text
         gives a state or country, else by name alone when exactly one
         registered town has it. A registered town whose hierarchy gives no
-        state is matched by name alone even when the text gives one."""
+        state is matched by name alone even when the text gives one. Abroad
+        the key holds only the country, so a region the words give must be
+        the town's own: Quillan in Northmark is not Quillan in Southmark."""
         if not self._lookup:
             return None
         key = _town_key(name, reading.state, reading.country)
+        known = None
         if key[1] and key in self._towns:
-            return self._towns[key]
-        keys = self._towns_by_name.get(key[0], set())
-        if len(keys) == 1:
-            only = next(iter(keys))
-            if not key[1] or not only[1]:
-                return self._towns.get(only)
-        return None
+            known = self._towns[key]
+        else:
+            keys = self._towns_by_name.get(key[0], set())
+            if len(keys) == 1:
+                only = next(iter(keys))
+                if not key[1] or not only[1]:
+                    known = self._towns.get(only)
+        if known is not None and not _same_region(reading.state, known.state):
+            return None
+        return known
 
     def _not_a_county(self, name: str, known: Town, reading: _Reading) -> bool:
         """Whether a lone later part naming the registered town `known` can
@@ -747,6 +772,16 @@ class TownReader:
         return Town('none', phrase, None, None, reading.county, None)
 
 
+def _same_region(mine: str | None, theirs: str | None) -> bool:
+    """Whether two states or regions, as written, can be one: either is
+    missing, they fold alike, or either is one of the United Kingdom's four
+    parts, which stand as the country (`_region`), so "Ashford, England"
+    and Ashford in Kent are one town."""
+    if not mine or not theirs or _fold(mine) == _fold(theirs):
+        return True
+    return _country_key(mine) in _UK_PARTS or _country_key(theirs) in _UK_PARTS
+
+
 def _country_group(key: str) -> str:
     """A folded country key with its other spellings made one: every way of
     writing the United States, and the United Kingdom with its four parts."""
@@ -759,14 +794,23 @@ def _country_group(key: str) -> str:
 
 def _inside(own: Town, coarse: Town) -> bool:
     """Whether the town the words name lies in the registry's state or
-    country: states compared for a state, countries for a country. A town
+    country: states (or regions abroad) compared by name for a state, and
+    countries for a country. A town
     whose words give a U.S. state or Canadian province and no country lies
     in the United States or Canada."""
+    mine = _country_group(_country_key(own.country))
+    theirs = _country_group(_country_key(coarse.country))
     if coarse.level == 'state':
-        return _region(own.state, own.country) == _region(coarse.state, coarse.country)
+        # The state or region by its own name, never the grouping key (which
+        # abroad is the country): Hamburg is not in Bavaria. Words that name
+        # no region ("Munich, Germany") do not contradict the registry, so
+        # the town in that country is taken.
+        if mine and theirs and mine != theirs:
+            return False
+        if own.state:
+            return _fold(own.state) == _fold(coarse.state)
+        return bool(mine) and mine == theirs
     if coarse.level == 'country':
-        mine = _country_group(_country_key(own.country))
-        theirs = _country_group(_country_key(coarse.country))
         if mine:
             return mine == theirs
         return bool(own.state) and theirs in ('us', 'canada')

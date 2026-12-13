@@ -1978,7 +1978,7 @@
     {
       "path": ".fha/tools/site_towns.py",
       "category": "operating",
-      "sha256": "11d447c730b485d69410a4a6018581e782252612b2a166d92cb9fe69523dedac",
+      "sha256": "cc547105d24e69fe0b47a7fa40e922e2cc081da7948111d5378cd2760dfb39a5",
       "spec_version": "2.79",
       "src": "tools/site_towns.py"
     },
@@ -2770,7 +2770,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "57f386a64c808bbbb0c28c55139208c13cea46af239da2fdd54f326acf45b085",
+      "sha256": "00001a69b1d945ed43084e9cb90b2ba21e28b96020ac93de23405efcb8839bd0",
       "spec_version": "2.79",
       "src": "TOOLING.md"
     },
