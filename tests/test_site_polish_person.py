@@ -618,7 +618,7 @@ class WideTreeTests(_Base):
 
     WIVES = ('p-w100000001', 'p-w200000002', 'p-w300000003')
 
-    def family(self, wives: int) -> str:
+    def family(self, wives: int, kids: int = 2) -> str:
         body = ('# Thomas\n\n## Friends & Family\n'
                 '- [[p-f000000001|Charley Layng]] - fellow member of the lodge\n')
         self._seed_person(TOM, 'Thomas Hartley', surname='Hartley', body=body)
@@ -634,7 +634,7 @@ class WideTreeTests(_Base):
                              roles={TOM: 'spouse', wife: 'spouse'})
             self._seed_rel(TOM, 'spouse', wife, claim_id=cid)
             self._seed_rel(wife, 'spouse', TOM, claim_id=cid)
-            for k in range(2):
+            for k in range(kids):
                 kid = f'p-k{i}{k}0000000'
                 self._seed_person(kid, f'Kid{i}{k} Hartley', surname='Hartley')
                 for parent in (TOM, wife):
@@ -644,7 +644,9 @@ class WideTreeTests(_Base):
         return self._read(f'persons/{TOM}.html')
 
     def test_three_marriages_put_friends_under_the_tree(self):
-        page = self.family(3)
+        # Since #773 three marriages stack beside the person, so it is the
+        # four children under the one beside him that make the tree wide.
+        page = self.family(3, kids=4)
         self.assertIn('Friends &amp; associates</h2>', page)
         self.assertIn('class="ptree"', page)
         self.assertNotIn('class="family-pair"', page)
