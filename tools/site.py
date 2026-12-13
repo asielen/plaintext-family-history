@@ -27293,19 +27293,25 @@ class _SiteBuilder:
                 for stay in self._place_stay_split(recs, key[1]):
                     out.append(self._place_stay_row(lid, stay, key[1], page_dir))
             else:
+                # A job is true of the years the person lived here, so its
+                # records split by stay as residences do; a membership can go
+                # on while someone lives elsewhere, so it keeps one row.
+                parts = (self._place_stay_split(recs, frozenset({key[1]}))
+                         if key[0] == 'job' else [recs])
                 words = self._place_named_words(key, page_dir)
-                lo, hi = self._stay_years(recs)
-                out.append({'rep': recs[0], 'rows': recs, 'words': words,
-                            'span': place_span_years(lo, hi) if lo != hi else ''})
+                for part in parts:
+                    lo, hi = self._stay_years(part)
+                    out.append({'rep': part[0], 'rows': part, 'words': words,
+                                'span': place_span_years(lo, hi) if lo != hi else ''})
         return out
 
     def _place_named_words(self, key: tuple, page_dir: Path) -> str:
         """The words of a job or membership row: "Amos Walter Hartley worked
-        as a miller", "... member of Fairview Masonic Lodge No. 12"."""
+        as a miller", "... was a member of Fairview Masonic Lodge No. 12"."""
         who = self._person_link(key[1], page_dir)
         if key[0] == 'job':
             return f'{who} worked as {_escape(site_milestones.with_article(key[3]))}'
-        return f'{who} member of {_escape(key[3])}'
+        return f'{who} was a member of {_escape(key[3])}'
 
     def _place_stay_row(self, lid: str, stay: list, who: frozenset, page_dir: Path) -> dict:
         """One stay as a row: "Amos Walter Hartley living here" (or at the

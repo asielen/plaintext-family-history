@@ -150,6 +150,10 @@ class _Town(unittest.TestCase):
             _source(root, _id('s', 2100 + n), f'Marsh residence {year}',
                     _claim(_id('c', 2100 + n), 'residence', 'Zed Marsh lived here', cls.zed, 'Zed Marsh',
                            year, where, 'subject'), [(cls.zed, 'Zed Marsh')], where, year)
+        for n, year in enumerate(('1850', '1890')):
+            _source(root, _id('s', 2150 + n), f'Marsh occupation {year}',
+                    _claim(_id('c', 2150 + n), 'occupation', 'farmer', cls.zed, 'Zed Marsh', year,
+                           millbrook, 'subject'), [(cls.zed, 'Zed Marsh')], millbrook, year)
         cls.gil, cls.hal = _id('p', 2110), _id('p', 2111)
         _person(root, cls.gil, 'Gil Ames')
         _person(root, cls.hal, 'Hal Ames')
@@ -305,12 +309,23 @@ class StaysMarriagesAndMemberships(_Town):
         # as the Who was here chart says ("1850 to 1860, 1890").
         mill = self.ids['places']['Millbrook']
         page = self.page(self.linked, mill)
-        rows = [r for r in self.rows(self.timeline(page)) if 'Zed Marsh' in r]
+        rows = [r for r in self.rows(self.timeline(page)) if 'Zed Marsh' in r and 'farmer' not in r]
         self.assertEqual(len(rows), 2, rows)
         self.assertIn('1850 to 1860', rows[0])
         self.assertIn('(2 records)', rows[0])
         self.assertNotIn('1850 to 1890', ''.join(rows))
         self.assertIn('1850 to 1860, 1890', page)
+
+    def test_a_job_is_split_by_stay_but_a_membership_is_not(self):
+        # Zed farmed in Millbrook in 1850 and 1890 and lived in Stowbridge
+        # between: two job rows, never "1850 to 1890".
+        mill = self.ids['places']['Millbrook']
+        rows = [r for r in self.rows(self.timeline(self.page(self.linked, mill)))
+                if 'Zed Marsh' in r and 'worked as a farmer' in r]
+        self.assertEqual(len(rows), 2, rows)
+        self.assertNotIn('1850 to 1890', ''.join(rows))
+        self.assertIn('1850', rows[0])
+        self.assertIn('1890', rows[1])
 
     def test_a_merged_row_sorts_under_the_decade_it_is_headed_by(self):
         # Gil's two deaths (1909/1910 and 5 January 1910) agree and make one
@@ -333,11 +348,11 @@ class StaysMarriagesAndMemberships(_Town):
 
     def test_a_membership_is_one_row_with_its_years(self):
         timeline = self.timeline(self.page(self.linked))
-        rows = [r for r in self.rows(timeline) if 'member of Stowbridge Grange No. 4' in r]
+        rows = [r for r in self.rows(timeline) if 'was a member of Stowbridge Grange No. 4' in r]
         self.assertEqual(len(rows), 1, rows)
         self.assertIn('(2 records)', rows[0])
         self.assertIn('1895 to 1905', rows[0])
-        self.assertIn('member of Stowbridge Grange', self.decade(timeline, '1890s'))
+        self.assertIn('was a member of Stowbridge Grange', self.decade(timeline, '1890s'))
 
 
 class EveryRecordIsStillTraced(_Town):
