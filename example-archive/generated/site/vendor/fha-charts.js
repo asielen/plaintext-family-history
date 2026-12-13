@@ -657,7 +657,7 @@
     function marriage(owner, sp) {
       var shown = state.dates && !isPrivate(data, sp[0], state) && !isPrivate(data, owner, state);
       // The year to order by, read out of the label whatever its words
-      // ("abt. 1872", "bef. 1872", "1871–1872" all sort as their first year).
+      // ("about 1872", "before 1872", "1871 to 1872" all sort as their first year).
       var y = /\d{4}/.exec(String(sp[1] || ''));
       return { key: sp[0], year: shown ? (sp[1] || '') : '', tie: sp[2] || '', when: y ? +y[0] : 0 };
     }
@@ -747,7 +747,7 @@
     function wed(owner, m, x, y) {
       // The double line from the person's box edge to the husband's or
       // wife's box, "m. 1898" over it.
-      var mark = marriageMark(x + bw, x + bw + mw, y + bh / 2, m.year ? 'm. ' + m.year : '',
+      var mark = marriageMark(x + bw, x + bw + mw, y + bh / 2, m.year ? 'm. ' + wordYears(m.year) : '',
         { weak: m.tie === 'w', guess: m.tie === 'h', sheet: owner === state.root && state.sheets ? state.sheets[m.key] : null });
       lines.push(mark.svg);
       box(m.key, x + bw + mw, y, 'chart-spouse', { weak: m.tie === 'w', guess: m.tie === 'h' });
@@ -797,8 +797,38 @@
    * caption, stepfam, sheet: {href, title}}; a box is {kind (shown, stub,
    * private, empty), name, url, years, me, step, stepfam, sex, hypothesis}.
    * `opts.width` is the room on the screen, `opts.step` false leaves the
-   * step-family out. */
-  var HG = { bw: 150, bh: 50, mw: 56, gap: 16, kgap: 24, up: 34, down: 34, drop: 12, rowGap: 24 };
+   * step-family out.
+   *
+   * A person married three times or more (#773): in one line a wife sat
+   * between two husbands, or a husband between two wives, and read as
+   * married to both. Then `model.stack` holds every marriage but the one in
+   * the line, each a marriage cell with its `spouse`, its `order` (its
+   * number in marriage order, shown before "m. 1881" when `numbered`) and
+   * its children, which are not drawn: the stack sits on the person's
+   * left, each husband or wife on a double line of their own from a short
+   * stem at the person's side, joined to the person and nobody else. One
+   * with children carries a "Show 2 children" link (`show`, the marriage's
+   * number) that draws the hourglass again from `model.swap[show]`, that
+   * marriage in the line (`opts.main`). */
+  var HG = { bw: 150, bh: 50, mw: 56, gap: 16, kgap: 24, up: 34, down: 34, drop: 12, rowGap: 24,
+             stem: 20, sw: 124, srow: 82, link: 18, sclear: 20 };
+
+  /* The hourglass to draw: the page's own, or the way `main` (a
+   * marriage's number) names in its `swap`. */
+  function hgModel(model, main) {
+    var way = main && model && model.swap ? model.swap[main] : null;
+    if (!way) return model || {};
+    var out = {};
+    Object.keys(model).forEach(function (k) { out[k] = model[k]; });
+    out.line = way.line; out.extra = way.extra; out.stack = way.stack;
+    return out;
+  }
+
+  /* The words over a marriage's double line: "m. 1881", and its number
+   * first ("2. m. 1881") when the stacked hourglass numbers its marriages. */
+  function hgWords(c) {
+    return c.short ? (c.numbered && c.order ? c.order + '. ' : '') + c.short : '';
+  }
 
   /* Paper: the width of a printed page's text in CSS pixels (A4 or Letter
    * with the site's 1.5cm margins), and the smallest the tree may be
@@ -833,11 +863,22 @@
    * page, without the step-family, and then with each marriage on its own
    * row; null when even that is too wide (the page then prints its plain
    * list). `note` says when the step-family was left off. */
-  function paperView(cfg, view, step) {
+  function paperView(cfg, view, step, main) {
     var fits = function (d) { return fitsPaper(d.svg); };
-    var full = personView(cfg, view, PRINT_WIDTH, step);
+    // Paper has no "Show" link: a stack hiding children prints with each
+    // marriage on its own row, every marriage's children under it.
+    var hidden = view === 'hourglass' && (hgModel(cfg.hourglass, main).stack || []).some(function (s) {
+      return (s.children || []).length;
+    });
+    if (hidden) {
+      var rows = personView(cfg, view, PRINT_WIDTH, step, true, main);
+      if (!fits(rows)) return null;
+      if (step && personView(cfg, view, PRINT_WIDTH, step, false, main).marks.step) rows.note = 'Step-family left off to fit the page.';
+      return rows;
+    }
+    var full = personView(cfg, view, PRINT_WIDTH, step, false, main);
     if (fits(full) || view !== 'hourglass') return fits(full) ? full : null;
-    var tries = [personView(cfg, view, PRINT_WIDTH, false), personView(cfg, view, PRINT_WIDTH, false, true)];
+    var tries = [personView(cfg, view, PRINT_WIDTH, false, false, main), personView(cfg, view, PRINT_WIDTH, false, true, main)];
     for (var i = 0; i < tries.length; i++) {
       if (!fits(tries[i])) continue;
       if (step && full.marks.step && !tries[i].marks.step) tries[i].note = 'Step-family left off to fit the page.';
@@ -975,6 +1016,9 @@
     (model.extra || []).forEach(function (c) {
       if (!c.stepfam && c.type === 'union' && c.kind === 'other') meKids = meKids.concat(c.children || []);
     });
+    // The stacked marriages, each in its place in marriage order.
+    (model.stack || []).forEach(function (s) { unions.push({ c: s, spouse: s.spouse }); });
+    if (model.stack) unions.sort(function (a, b) { return (a.c.order || 0) - (b.c.order || 0); });
     var trunk = 16, kidsLeft = trunk + HG.kgap;
     var top = parents.length ? HG.bh + HG.up : 0;
     var meCx = HG.bw / 2;
@@ -1001,13 +1045,14 @@
       var kids = u.c.children || [];
       var cols = kids.length ? colsFor(kids.length) : 0;
       var half = cols ? hgBlockWidth(cols) / 2 : 0;
-      var mw = Math.max(HG.mw, 2 * (kidsLeft + half - HG.bw));
+      // Room for the words over the line, "3. m. about 1909" the longest.
+      var mw = Math.max(HG.mw, 2 * (kidsLeft + half - HG.bw), hgWords(u.c).length * 5.8 + 14);
       var y = k === 0 ? top : maxY + HG.rowGap + 16;
       if (k > 0) {
         lines.push('<path class="chart-line" d="M' + trunk + ' ' + (y + HG.bh / 2) + 'H' + HG.bw + '"/>');
         trunkEnd = y + HG.bh / 2;
       }
-      var m = marriageMark(HG.bw, HG.bw + mw, y + HG.bh / 2, u.c.short || '', { title: u.c.label, sheet: u.c.sheet });
+      var m = marriageMark(HG.bw, HG.bw + mw, y + HG.bh / 2, hgWords(u.c), { title: u.c.label, sheet: u.c.sheet });
       lines.push(m.svg);
       if (u.spouse) items.push(hgBox(u.spouse, HG.bw + mw, y, marks));
       if (m.sheet) items.push(m.sheet);
@@ -1044,13 +1089,14 @@
   function hourglassSvg(model, opts, marks) {
     opts = opts || {};
     marks = marks || newMarks();
+    model = hgModel(model, opts.main);
     if (opts.stack) return hgStackedSvg(model, opts, marks);
     var showStep = opts.step !== false;
     var keep = function (c) { return showStep || !c.stepfam; };
     var cells = (model.line || []).filter(keep);
     var parents = model.parents || [];
     var out = { lines: [], items: [] };
-    var minX = Infinity, maxX = -Infinity, maxY = 0;
+    var minX = Infinity, maxX = -Infinity, maxY = 0, minY = 0;
     function span(l, r, b) { minX = Math.min(minX, l); maxX = Math.max(maxX, r); maxY = Math.max(maxY, b); }
 
     // The person's own children with no marriage recorded hang from the
@@ -1080,10 +1126,24 @@
     var kidsTop = lineY + HG.bh + HG.down;
     var x = 0, prevRight = -Infinity, meAt = null, meCentre = null;
     var pos = [];
+    // The stacked marriages (the person first in the line, at 0): rows
+    // centred on the person's, the top one kept under the parents' boxes so
+    // its words clear them. When the stack reaches down to the children,
+    // they keep to the right of its lines.
+    var stack = model.stack || [], sk = stack.length;
+    var stackTop = lineY - (sk - 1) / 2 * HG.srow;
+    if (parents.length) stackTop = Math.max(stackTop, HG.bh + HG.sclear);
+    var stackYs = stack.map(function (s, j) { return stackTop + j * HG.srow; });
+    var stackRight = -(HG.stem + HG.sw);
+    if (sk) {
+      var stackBottom = stackYs[sk - 1] + HG.bh + (stack[sk - 1].show ? HG.link : 0);
+      if (stackBottom > kidsTop - HG.drop - HG.gap) prevRight = -HG.stem;
+    }
     cells.forEach(function (c, i) {
       var p = { x: x, w: HG.bw };
       if (c.type === 'union') {
-        p.w = HG.mw;
+        // Room for its words over the line ("1. m. about 1909").
+        p.w = Math.max(HG.mw, hgWords(c).length * 5.8 + 14);
         var kids = c.children || [];
         if (kids.length) {
           p.cols = hgColumns(kids.length, opts.width, groups);
@@ -1108,6 +1168,8 @@
             // as the person does.
             before.w += 2 * room;
             x += 2 * room; p.x = x; centre += 2 * room;
+          } else if (room > 0) {
+            centre += room;    // clear of the stacked marriages
           }
           meCentre = centre;
           prevRight = centre + meHalf;
@@ -1148,7 +1210,7 @@
         return;
       }
       var cx = p.x + p.w / 2;
-      var m = marriageMark(p.x, p.x + p.w, lineY + HG.bh / 2, c.short || '',
+      var m = marriageMark(p.x, p.x + p.w, lineY + HG.bh / 2, hgWords(c),
         { dashed: c.stepfam, title: c.label, sheet: c.sheet });
       out.lines.push(m.svg);
       if (m.sheet) part.items.push({ svg: m.sheet });
@@ -1170,6 +1232,37 @@
     }
     hgReadingOrder(cells, parts, mine, out.items);
 
+    // The stack, read after the marriage beside the person: from the
+    // person's side a short stem to a line down the stack, and from that
+    // each marriage's own double line to its husband or wife.
+    if (sk) {
+      var meMid = lineY + HG.bh / 2;
+      var bus = meAt.x - HG.stem, boxR = meAt.x + stackRight, boxX = boxR - HG.bw;
+      out.lines.push('<path class="chart-line" d="M' + meAt.x + ' ' + meMid + 'H' + bus + '"/>');
+      var head = Math.min(meMid, stackYs[0] + HG.bh / 2), foot = Math.max(meMid, stackYs[sk - 1] + HG.bh / 2);
+      if (foot > head) out.lines.push('<path class="chart-line" d="M' + bus + ' ' + head + 'V' + foot + '"/>');
+      stack.forEach(function (s, j) {
+        var y = stackYs[j];
+        var m = marriageMark(boxR, bus, y + HG.bh / 2, hgWords(s), { title: s.label, sheet: s.sheet });
+        out.lines.push(m.svg);
+        out.items.push({ svg: hgBox(s.spouse, boxX, y, marks) });
+        if (m.sheet) out.items.push({ svg: m.sheet });
+        var bottom = y + HG.bh;
+        var n = (s.children || []).length;
+        if (s.show && n) {
+          var words = 'Show ' + n + (n === 1 ? ' child' : ' children');
+          var who = s.spouse && (s.spouse.kind === 'shown' || s.spouse.kind === 'stub') && s.spouse.name ? ', with ' + s.spouse.name : '';
+          out.items.push({ svg: '<a class="chart-swap" href="#" role="button" data-hg-main="' + esc(s.show) +
+            '" aria-label="' + esc(words + who) + '"><rect class="chart-swap-hit" x="' + boxX + '" y="' + (bottom + 1) +
+            '" width="' + HG.bw + '" height="' + HG.link + '"/><text x="' + (boxX + HG.bw / 2) + '" y="' + (bottom + 14) +
+            '" text-anchor="middle" font-size="11">' + esc(words) + '</text></a>' });
+          bottom += HG.link;
+        }
+        span(boxX, boxR, bottom);
+        minY = Math.min(minY, y);
+      });
+    }
+
     var y = maxY + 30;
     extra.forEach(function (c) {
       out.lines.push('<text class="chart-caption" x="' + meCx + '" y="' + y + '" text-anchor="middle" font-size="11">' +
@@ -1181,10 +1274,10 @@
 
     if (minX === Infinity) { minX = 0; maxX = HG.bw; }
     var pad = 12, top = 16;
-    var W = Math.ceil(maxX - minX + 2 * pad), H = Math.ceil(maxY + top + pad);
+    var W = Math.ceil(maxX - minX + 2 * pad), H = Math.ceil(maxY - minY + top + pad);
     return '<svg class="family-chart chart-hourglass" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H +
       '" role="group" aria-label="' + esc('Family tree of ' + (model.name || '') + ': parents, marriages and children') + '">' +
-      '<g transform="translate(' + (pad - minX) + ' ' + top + ')">' + out.lines.join('') +
+      '<g transform="translate(' + (pad - minX) + ' ' + (top - minY) + ')">' + out.lines.join('') +
       out.items.map(function (it) { return it.svg; }).join('') + '</g></svg>';
   }
 
@@ -1409,10 +1502,10 @@
   }
 
   /* One view of a person page's family tree, and what it drew. */
-  function personView(cfg, view, width, step, stack) {
+  function personView(cfg, view, width, step, stack, main) {
     var marks = newMarks();
     var data = { start: cfg.start, people: cfg.people || {} };
-    var svg = view === 'hourglass' ? hourglassSvg(cfg.hourglass || {}, { width: width, step: step, stack: stack }, marks)
+    var svg = view === 'hourglass' ? hourglassSvg(cfg.hourglass || {}, { width: width, step: step, stack: stack, main: main }, marks)
       : view === 'ancestors' ? pedigreeSvg(data, personState(cfg), marks, { words: true })
       : descendantsSvg(data, personState(cfg), marks);
     return { svg: svg, marks: marks, key: personKey(marks) };
@@ -1728,6 +1821,7 @@
     var stepBtn = root.querySelector('[data-ptree-step]');
     var view = cfg['default'];
     var step = true;
+    var main = null;     // the marriage a "Show" link put beside the person
     var drawnWidth = 0;
     var printing = false;
 
@@ -1752,7 +1846,7 @@
 
     function render() {
       drawnWidth = body.clientWidth || 900;
-      show(personView(cfg, view, drawnWidth, step));
+      show(personView(cfg, view, drawnWidth, step, false, main));
       // A desktop's sideways scrollbar under a drawing wider than its box
       // takes its height out of the box's padding, so the box stays the
       // height the page kept for it.
@@ -1774,7 +1868,7 @@
 
     function forPaper() {
       printing = true;
-      var drawn = paperView(cfg, view, step);
+      var drawn = paperView(cfg, view, step, main);
       if (drawn) {
         show(drawn);
         // One small line under the tree when the step-family had no room.
@@ -1795,6 +1889,33 @@
       b.addEventListener('click', function () { view = b.getAttribute('data-ptree-view'); free(); render(); });
     });
     if (stepBtn) stepBtn.addEventListener('click', function () { step = !step; free(); render(); });
+    // "Show 2 children" under a stacked husband or wife (a click, Enter or
+    // Space): their marriage swaps in beside the person, and the keyboard
+    // lands on the link that swaps the one it replaced back, or on the
+    // first such link when that marriage has none.
+    function swapTo(link) {
+      var was = (hgModel(cfg.hourglass, main).line || []).filter(function (c) {
+        return c.type === 'union' && c.order;
+      })[0];
+      main = link.getAttribute('data-hg-main');
+      free(); render();
+      var back = (was && body.querySelector('[data-hg-main="' + was.order + '"]')) ||
+        body.querySelector('[data-hg-main]');
+      if (back && back.focus) back.focus({ preventScroll: true });    // the person stays in view
+    }
+    function swapLink(e) { return e.target.closest ? e.target.closest('[data-hg-main]') : null; }
+    body.addEventListener('click', function (e) {
+      var link = swapLink(e);
+      if (!link) return;
+      e.preventDefault();
+      swapTo(link);
+    });
+    body.addEventListener('keydown', function (e) {
+      var link = swapLink(e);
+      if (!link || (e.key !== ' ' && e.key !== 'Spacebar')) return;
+      e.preventDefault();      // not a scroll of the page
+      swapTo(link);
+    });
     // The hourglass fits its rows of children to the screen: drawn again
     // when the screen's width changes by more than a little.
     var timer = null;
