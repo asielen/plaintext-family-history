@@ -345,7 +345,10 @@ class ChartReviewFixTests(_ChartsBase):
             self._spouses('p-aaaaaaaaaa', wife, low, claim_id=cid)
         self._run(linked=False)
         sp = self._data()['people']['p-aaaaaaaaaa']['sp']
-        self.assertEqual(sp, [['p-cccccccccc', 'bef. 1920'], ['p-bbbbbbbbbb', 'abt. 1850']])
+        # In the words the person page says a year in, and in the order it
+        # reads them: "before 1920" after "about 1850", though the index's
+        # earliest bound for it is year 1 (#773).
+        self.assertEqual(sp, [['p-bbbbbbbbbb', 'about 1850'], ['p-cccccccccc', 'before 1920']])
 
     def test_a_private_mother_sits_in_the_mothers_place(self):
         # Father not recorded, mother living: her card goes in the mother's
