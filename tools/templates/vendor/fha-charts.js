@@ -645,11 +645,13 @@
    * adopted or foster child is labelled so. Nothing is drawn under a
    * Private card.
    *
-   * Rows: {kind: 'person', key, depth, nature, mark, from, beside} and
+   * Rows: {kind: 'person', key, depth, nature, mark, from, knot, beside} and
    * {kind: 'wed', key (the husband, wife or other parent), depth, owner,
    * from, year, tie, unwed}; `from` is the row of the person whose line
-   * the row hangs from, `beside` the first union when it sits on the
-   * person's own row; `unwed` marks parents never recorded married. */
+   * the row hangs from, `knot` the row of the marriage a child hangs from
+   * (-1 for a child who hangs from the person's own box), `beside` the
+   * first union when it sits on the person's own row; `unwed` marks
+   * parents never recorded married. */
   function descendantRows(data, state) {
     var kids = childrenIndex(data);
     var rows = [];
@@ -661,11 +663,17 @@
       var y = /\d{4}/.exec(String(sp[1] || ''));
       return { key: sp[0], year: shown ? (sp[1] || '') : '', tie: sp[2] || '', when: y ? +y[0] : 0 };
     }
-    function walk(key, depth, nature, mark, from) {
+    function walk(key, depth, nature, mark, from, knot) {
       var row = { kind: 'person', key: key, depth: depth, nature: nature || '', mark: mark || '',
-                  from: from, beside: null };
+                  from: from, knot: knot == null ? -1 : knot, beside: null };
       var at = rows.length;
       rows.push(row);
+      // The line of a child of a couple starts at their knot: tell the
+      // marriage a child hangs from it.
+      if (row.knot >= 0) {
+        var union = rows[row.knot];
+        (union.kind === 'wed' ? union : union.beside).hang = true;
+      }
       if (isPrivate(data, key, state) || seen[key]) return row;
       seen[key] = true;
       var spouses = (data.people[key].sp || []).map(function (sp) { return marriage(key, sp); });
@@ -713,12 +721,12 @@
         });
       var first = 0;
       if (!direct.length && spouses.length) { row.beside = spouses[0]; first = 1; }
-      function under(list) { list.forEach(function (k) { walk(k[0], depth + 1, k[1], k[2], at); }); }
-      under(row.beside ? groups[0] : direct);
+      function under(list, knot) { list.forEach(function (k) { walk(k[0], depth + 1, k[1], k[2], at, knot); }); }
+      under(row.beside ? groups[0] : direct, row.beside ? at : -1);
       for (var i = first; i < spouses.length; i++) {
         rows.push({ kind: 'wed', key: spouses[i].key, depth: depth, owner: key, from: at,
                     year: spouses[i].year, tie: spouses[i].tie, unwed: !!spouses[i].unwed });
-        under(groups[i]);
+        under(groups[i], rows.length - 1);
       }
       return row;
     }
@@ -726,12 +734,23 @@
     return rows;
   }
 
-  var DESC = { bw: 200, bh: 36, rh: 48, ind: 40, mw: 56 };
+  // The columns of the Descendants chart. `mw` is the least a marriage line
+  // is long; its words (`cw` pixels a letter at 10.5 pixels, and a margin) lengthen every marriage line in the chart to the longest, so
+  // the husbands' and wives' boxes stay in one column and no words run into
+  // a box. `trunk` is the line down the left of a person's children and
+  // `rail` the marriage line that drops from his box to a later wife's row.
+  var DESC = { bw: 200, bh: 36, rh: 48, ind: 40, mw: 56, cw: 6.2, trunk: 24, rail: 11 };
 
   function descendantsSvg(data, state, marks) {
     var rows = descendantRows(data, state);
     var bw = DESC.bw, bh = DESC.bh, rh = DESC.rh, ind = DESC.ind, mw = DESC.mw;
     var lines = [], boxes = [], W = 0;
+    function words(m) { return m.year ? 'm. ' + wordYears(m.year) : ''; }
+    rows.forEach(function (row, i) {
+      row.x = 10 + row.depth * ind; row.y = 10 + i * rh;
+      var m = row.kind === 'wed' ? row : row.beside;
+      if (m) mw = Math.max(mw, Math.ceil(words(m).length * DESC.cw) + 10);
+    });
     function box(key, x, y, extra, flags, note) {
       var yrs = wordYears(yearsOf(data, key, state));
       var tags = nodeTags(data, key, state, extra, marks, flags);
@@ -746,26 +765,53 @@
     }
     function wed(owner, m, x, y) {
       // The double line from the person's box edge to the husband's or
-      // wife's box, "m. 1898" over it.
-      var mark = marriageMark(x + bw, x + bw + mw, y + bh / 2, m.year ? 'm. ' + wordYears(m.year) : '',
+      // wife's box, "m. 1898" over it. The children of the couple hang from
+      // its knot: the middle of the line, below it, along the gap under the
+      // row and over to the line down the left of the children.
+      var mark = marriageMark(x + bw, x + bw + mw, y + bh / 2, words(m),
         { weak: m.tie === 'w', guess: m.tie === 'h', sheet: owner === state.root && state.sheets ? state.sheets[m.key] : null });
       lines.push(mark.svg);
+      if (m.hang) {
+        lines.push('<path class="chart-line" d="M' + (x + bw + mw / 2) + ' ' + mark.below +
+          'V' + (y + bh + (rh - bh) / 2) + 'H' + (x + DESC.trunk) + '"/>');
+      }
       box(m.key, x + bw + mw, y, 'chart-spouse', { weak: m.tie === 'w', guess: m.tie === 'h' });
       if (mark.sheet) boxes.push(mark.sheet);
       W = Math.max(W, x + 2 * bw + mw + 10);
     }
+    // A later husband or wife has a row of her own, joined to the person by
+    // the marriage line alone: two lines drop from the left of his box, clear
+    // of his children's line, to each such row in turn and run along it to
+    // her box. The children's line never comes near.
+    var later = {};
+    rows.forEach(function (row, i) { if (row.kind === 'wed') (later[row.from] = later[row.from] || []).push(i); });
+    Object.keys(later).forEach(function (from) {
+      var p = rows[from], r = p.x + DESC.rail, xe = p.x + bw, inner = p.y + bh, outer = p.y + bh, last = later[from].length - 1;
+      // One path for each wife, drawn as her marriage is (a weak proof is
+      // dashed, a guess dotted), so a long line to a guessed wife never
+      // reads as a recorded one.
+      later[from].forEach(function (j, n) {
+        var w = rows[j], y = w.y + bh / 2;
+        var d = 'M' + (r + 1.5) + ' ' + inner + 'V' + (y - 1.5) + 'H' + xe;
+        d += 'M' + (r - 1.5) + ' ' + outer + 'V' + (y + 1.5);
+        d += n < last ? 'M' + (r + 1.5) + ' ' + (y + 1.5) + 'H' + xe : 'H' + xe;
+        lines.push('<path class="chart-marriage chart-marriage-rail' + (w.tie === 'w' ? ' chart-line-weak' : '') +
+          (w.tie === 'h' ? ' chart-line-guess' : '') + '" d="' + d + '"/>');
+        inner = outer = y + 1.5;
+      });
+    });
     rows.forEach(function (row, i) {
-      var x = 10 + row.depth * ind, y = 10 + i * rh;
-      row.x = x; row.y = y;
-      if (row.from >= 0) {
-        // From the line down the left of the person this row hangs from:
-        // to a child's box, or to a later marriage's double line.
-        var p = rows[row.from];
-        var tx = row.kind === 'wed' ? x + bw : x;
-        lines.push('<path class="chart-line' + (row.mark === 'w' ? ' chart-line-weak' : '') + (row.mark === 'h' ? ' chart-line-guess' : '') +
-          '" d="M' + (p.x + 16) + ' ' + (p.y + bh) + 'V' + (y + bh / 2) + 'H' + tx + '"/>');
-      }
+      var x = row.x, y = row.y;
       if (row.kind === 'wed') { wed(row.owner, row, x, y); return; }
+      if (row.from >= 0) {
+        // A child's line runs down the left of the person it hangs from to
+        // the child's box. It starts at the knot between the child's parents
+        // when both are on the chart (`wed` draws that far), else at the
+        // box of the one parent the chart has.
+        var p = rows[row.from], start = row.knot >= 0 ? rows[row.knot].y + bh + (rh - bh) / 2 : p.y + bh;
+        lines.push('<path class="chart-line' + (row.mark === 'w' ? ' chart-line-weak' : '') + (row.mark === 'h' ? ' chart-line-guess' : '') +
+          '" d="M' + (p.x + DESC.trunk) + ' ' + start + 'V' + (y + bh / 2) + 'H' + x + '"/>');
+      }
       var note = row.nature && !isPrivate(data, row.key, state) ? ' (' + (row.nature === 'adoptive' ? 'adopted' : row.nature) + ')' : '';
       box(row.key, x, y, row.depth === 0 ? 'chart-root' : '', { weak: row.mark === 'w', guess: row.mark === 'h' }, note);
       W = Math.max(W, x + bw + 10);
