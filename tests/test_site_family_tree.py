@@ -1017,6 +1017,46 @@ class SeveralMarriagesTests(_TreeBase):
         self.assertEqual(self._names(self._model()['line']),
                          ['Ann Cole', 'union:Dan Bell,Eve Bell', 'Arthur Bell', 'union:', 'Beth Dunn'])
 
+    def _later_undated_wife_with_a_son(self, *, his_own: bool):
+        # Married Ann in 1930; Beth later, on no dated record. Beth's son
+        # Finn was born in 1925: Arthur's own son, or, by a record calling
+        # the tie step, only his stepson.
+        self._seed_person(self.MAN, 'Arthur Bell', surname='Bell')
+        self._seed_person(self.ANN, 'Ann Cole', surname='Cole', sex='F')
+        self._seed_person(self.BETH, 'Beth Dunn', surname='Dunn', sex='F')
+        self._seed_person(self.FINN, 'Finn Dunn', surname='Dunn')
+        self._spouses(self.MAN, self.ANN, '1930-01-01')
+        self._spouses(self.MAN, self.BETH, None)
+        self._parent(self.FINN, self.BETH)
+        self._seed_source('s-1111111111', 'Register', source_type='vital-record')
+        self._seed_claim('c-1111111111', 's-1111111111', 'birth', 'Born', date_edtf='1925',
+                         persons=(self.FINN,), roles={self.FINN: 'child'})
+        if his_own:
+            self._parent(self.FINN, self.MAN)
+        else:
+            self._seed_claim('c-2222222222', 's-1111111111', 'relationship', 'His stepson',
+                             subtype='step', persons=(self.FINN, self.MAN),
+                             roles={self.FINN: 'child', self.MAN: 'parent'})
+            self._parent(self.FINN, self.MAN, claim_id='c-2222222222')
+        self._run(linked=False)
+        model = self._model()
+        sp = [t[0] for t in tree_data(self._page(self.MAN))['people'][self.MAN]['sp']]
+        return self._names(model['line']), sp
+
+    def test_a_stepchilds_birth_does_not_date_a_marriage(self):
+        # Codex on #797: Finn's 1925 birth put the later marriage first.
+        line, sp = self._later_undated_wife_with_a_son(his_own=False)
+        # Ann on his left, Beth (with her son's other family) on his right.
+        self.assertLess(line.index('Ann Cole'), line.index('Arthur Bell'))
+        self.assertLess(line.index('Arthur Bell'), line.index('Beth Dunn'))
+        self.assertEqual(sp, [self.ANN, self.BETH])
+
+    def test_the_couples_own_child_dates_an_undated_marriage(self):
+        line, sp = self._later_undated_wife_with_a_son(his_own=True)
+        self.assertLess(line.index('Beth Dunn'), line.index('Arthur Bell'))
+        self.assertLess(line.index('Arthur Bell'), line.index('Ann Cole'))
+        self.assertEqual(sp, [self.BETH, self.ANN])
+
     def test_an_unconfirmed_marriage_year_fits_its_line(self):
         # "m. about 1909 (unconfirmed)" ran into both boxes on Descendants.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')

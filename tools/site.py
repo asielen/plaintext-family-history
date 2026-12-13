@@ -20348,8 +20348,11 @@ class _SiteBuilder:
 
     def _couple_child_years(self, pid: str, spouse: str) -> list[int]:
         """The birth years the page shows for the children of `pid` and
-        `spouse`: children the records give both as parents, who are shown
-        in full (not left out, not a Private box)."""
+        `spouse`: children born to both, as the records this build may show
+        say (`_shown_parent_natures`), who are shown in full (not left out,
+        not a Private box). A stepchild, a foster child or an adopted child
+        says nothing about when the marriage began: a wife's son born
+        before she married would put her marriage first."""
         out = []
         for r in self.conn.execute(
                 "SELECT DISTINCT a.other_id FROM relationships a "
@@ -20357,6 +20360,9 @@ class _SiteBuilder:
                 "AND b.other_id = ? WHERE a.person_id = ? AND a.rel = 'child'", (spouse, pid)):
             kid = r['other_id']
             if kid in (pid, spouse) or self._tree_card_kind(kid) != 'shown':
+                continue
+            natures = self._shown_parent_natures(kid)
+            if any(p not in natures or natures[p] is not None for p in (pid, spouse)):
                 continue
             if self._withholds(lambda: not (self._has_public_tie(pid, 'child', kid)
                                             and self._has_public_tie(spouse, 'child', kid))):
@@ -28183,10 +28189,12 @@ class _SiteBuilder:
             if row:
                 people[keys[child]]['p'] = row
         # Each couple's children's birth years, for an undated marriage's
-        # place among the others (`_marriage_rank_of`).
+        # place among the others (`_marriage_rank_of`): children born to
+        # both ('' nature), as `_couple_child_years` counts them; never a
+        # stepchild, foster or adopted child.
         born_to: dict[frozenset, list[int]] = {}
         for person in people.values():
-            ps = [t[0] for t in person.get('p') or []]
+            ps = [t[0] for t in person.get('p') or [] if t[1] == '']
             if person.get('b'):
                 for i, x in enumerate(ps):
                     for y in ps[i + 1:]:
