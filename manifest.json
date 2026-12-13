@@ -879,7 +879,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "d924f3bc1e69c9c51d45b87341c34921e27eb687e0bad47a2ebbfbde0fba1bdb",
+      "sha256": "e31ca1009d742e87acf721f4d72ed3a90abb7992c0765b9693364326a59f97fb",
       "spec_version": "2.79",
       "src": "design/styles.css"
     },
@@ -1838,7 +1838,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "cfefa654bc9c9dad4258a570f1e25526d91536984ebadcacc5a46bb45cf9e4c9",
+      "sha256": "3ab2ac9d0fbf7db28a8f17fbc8ebb2c68c99ff5743cef06bd3b45b5f8200510d",
       "spec_version": "2.79",
       "src": "tools/site.py"
     },
@@ -1985,7 +1985,7 @@
     {
       "path": ".fha/tools/site_trace.py",
       "category": "operating",
-      "sha256": "2fe8d4349beb0250995412f9eff5319c81fa5ae5d6b55ae69d21c85fefe336e4",
+      "sha256": "633d32efad7b383caf2d980dec878ac1470ff0755c9afdeb027e44a6a33eb7c3",
       "spec_version": "2.79",
       "src": "tools/site_trace.py"
     },
@@ -2069,7 +2069,7 @@
     {
       "path": ".fha/tools/templates/_parts.html",
       "category": "operating",
-      "sha256": "6f415eb116b30faf0c18e191e5f9a72fd8a465670e6c451950e86f1cd7cbfd19",
+      "sha256": "5f4f923188a6091594a91a5f356bd8d6ece079842f13bd6b844805ca7c249281",
       "spec_version": "2.79",
       "src": "tools/templates/_parts.html"
     },
@@ -2258,7 +2258,7 @@
     {
       "path": ".fha/tools/templates/person.html",
       "category": "operating",
-      "sha256": "d2fd5d4e8997853cba9aede14dbca889d6f2fa3d3935149ad9c1cf927be31bc0",
+      "sha256": "b6854c557e4ee28d51553e9f7edb999c955cb2bec622486d24c2f6b3873d4782",
       "spec_version": "2.79",
       "src": "tools/templates/person.html"
     },
@@ -2770,7 +2770,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "490779c988538d061524757fb2e9954ac55e94975adac7b9585e6e048941001b",
+      "sha256": "fec6b9760c3d16bcf6b264b6decf82a9d1062d723d3081b15b741406e65a06bc",
       "spec_version": "2.79",
       "src": "TOOLING.md"
     },
