@@ -123,6 +123,11 @@ NOT_WATCHED = frozenset({
     # The menu and footer links each site shows, worked out once and
     # compared with the preview's (`_menu_links`).
     '_both_menu',
+    # Which town a place is in (`_town_of`): made on first use from index
+    # rows that are the same for both sites, and its answers depend only on
+    # what it is asked. What the family site may not name is checked where
+    # it is asked, and counted there.
+    '_town_reader',
 })
 
 
