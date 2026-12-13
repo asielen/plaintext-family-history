@@ -837,23 +837,44 @@
     {
       "path": ".fha/design/placeholders/story-book.svg",
       "category": "operating",
-      "sha256": "4f8425cec854d33c4c2a445354919dcbabcc514e37c44d6189dd62a83f0bd5b2",
+      "sha256": "6b13fcfcd5b980409911ac2f185733fa529a96372132e417718c3a13334804a4",
       "spec_version": "2.79",
       "src": "design/placeholders/story-book.svg"
     },
     {
+      "path": ".fha/design/placeholders/story-cup.svg",
+      "category": "operating",
+      "sha256": "21ca65ec5c6315b73e10ab6f55e684f977b3887632ff1d2224e8dcbced5693e5",
+      "spec_version": "2.79",
+      "src": "design/placeholders/story-cup.svg"
+    },
+    {
       "path": ".fha/design/placeholders/story-lamp.svg",
       "category": "operating",
-      "sha256": "e449ee3d4eebbef23d70e4f0e4ee604abca82e2e3468e7ca5f1bbe8294a19af9",
+      "sha256": "e8d2311fa1730f2edb82150245dbe1365324945c7df331e2f895c36487f9ce2d",
       "spec_version": "2.79",
       "src": "design/placeholders/story-lamp.svg"
     },
     {
       "path": ".fha/design/placeholders/story-letters.svg",
       "category": "operating",
-      "sha256": "0cae74f70f593ea22fea1bf11bc000955fe3abb685c20a87bc9c4c8f73cd596d",
+      "sha256": "a316664fbbe32e21bacc41a9c52e77f95f563a8a463004ce4ad6af052726cdbc",
       "spec_version": "2.79",
       "src": "design/placeholders/story-letters.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/story-trunk.svg",
+      "category": "operating",
+      "sha256": "dec4c6cf321b84fe5c3c3e19f59a6d0b507a3fa3c365dc4e3c0f3dddbeb77661",
+      "spec_version": "2.79",
+      "src": "design/placeholders/story-trunk.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/story-watch.svg",
+      "category": "operating",
+      "sha256": "c248f56956a5d790bd7fecf0af0a2cabd618b935c0bb3deabb3cc2a25889c317",
+      "spec_version": "2.79",
+      "src": "design/placeholders/story-watch.svg"
     },
     {
       "path": ".fha/design/placeholders/theatre-female.svg",
