@@ -692,6 +692,26 @@ class ThirdReviewFindings(unittest.TestCase):
         self.assertEqual(towns.town_of(None, 'At sea').level, 'none')
 
 
+class FourthReviewFindings(unittest.TestCase):
+
+    def test_a_park_abroad_before_its_registered_town_is_in_that_town(self):
+        # Abroad, the part before the country is a region only when it is
+        # not a registered town: "Riverside Park, Stowbridge, England" is in
+        # the registered Stowbridge, as it is with its county written.
+        towns = site_towns.TownReader(dict([
+            _place('l-0000000d01', 'Stowbridge', 'Stowbridge, Westshire, England', kind='town')]))
+        for text in ('Riverside Park, Stowbridge, England',
+                     'Riverside Park, Stowbridge, Westshire, England',
+                     'Stowbridge, England'):
+            with self.subTest(text=text):
+                town = towns.town_of(None, text)
+                self.assertEqual((town.level, town.name, town.place_id),
+                                 ('town', 'Stowbridge', 'l-0000000d01'))
+        # A town before a region that is no registered town is unchanged.
+        town = towns.town_of(None, 'Quillan, Northmark, England')
+        self.assertEqual((town.name, town.state, town.place_id), ('Quillan', 'Northmark', None))
+
+
 class BothSitesShareTheReader(unittest.TestCase):
 
     def test_the_reader_made_on_first_use_is_not_watched(self):

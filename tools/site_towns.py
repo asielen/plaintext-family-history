@@ -367,9 +367,12 @@ def _read(text: Any, skip_first: bool = False, lead_weak: bool = False,
             out.state = state
         elif (out.country and country not in _STATE_COUNTRIES and len(parts) >= 2
               and not _MULTI_RE.search(parts[-1])
-              and not all(_site_part(p) for p in parts[:-1])):
+              and not all(_site_part(p) for p in parts[:-1])
+              and not (names_town is not None and names_town(parts[-1], None, out.country))):
             # A region: Ile-de-France, Staffordshire. Not "France / London":
-            # that joins two places, and the loop below says so.
+            # that joins two places, and the loop below says so. Not a
+            # registered town either: "Riverside Park, Stowbridge, England"
+            # is in Stowbridge, as the registered-town rule reads it.
             out.state = parts.pop()
     # The dot mattered only to read "Pa." as a state.
     parts = [p.rstrip('.').strip() for p in parts]
