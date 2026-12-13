@@ -22,6 +22,7 @@ tests/test_site_rings_calendar.py does. GEDCOM and WikiTree tests index real
 record files. Temp fixtures only; example-archive style names.
 """
 
+import json
 import importlib.util
 import os
 import re
@@ -350,7 +351,10 @@ class SharedSiteTests(_SiteBase):
     def test_the_calendar_counts_the_kept_birth(self):
         self.seed()
         self.build()
-        self.assertIn('2 April 1885', self.page('index.html'))
+        # The panel's rows are drawn from the data file: the birth is in it.
+        text = self.page('data/calendar-data.js')
+        data = json.loads(text[len('window.FHA_CALENDAR = '):].rstrip().rstrip(';'))
+        self.assertIn(['04-02', 'birth', 1885], [e[:3] for e in data['events']])
 
     def test_the_family_tree_gains_no_tie_to_the_godparent(self):
         # A godparent is a descriptive role: keeping the birth adds no edge,

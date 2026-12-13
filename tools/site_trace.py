@@ -110,7 +110,7 @@ TRACE: dict[str, dict[str, Trace]] = {
         'this-week': _t(FACT_EDIT, Feed(CLAIMS, 'dated', 'accepted claims whose date falls this week')),
         'recently-added': _t(TOOLS_EDIT, Feed(TOOLS, 'created', 'the records added most lately')),
         'this-month': _t(FACT_EDIT + ' To turn the panel off: `fha site set calendar false`.',
-                         Feed(CLAIMS, 'dated', 'accepted claims whose date falls this month'),
+                         Feed(CLAIMS, 'dated', 'accepted claims dated to the day, shown for the week around today'),
                          Feed(SETTING, 'calendar', 'the calendar switch')),
         'home-discoveries': _t(
             '`fha confirm discovery --list`, then `fha confirm discovery --edit N "new words"`.',

@@ -55,7 +55,7 @@ SECTIONS: dict[str, dict[str, str]] = {
         'home-stories': 'The latest story and newspaper stories',
         'this-week': 'This week in the family (the workbench only)',
         'recently-added': 'What was added lately',
-        'this-month': 'This month in the family',
+        'this-month': 'This week in the family: the dates near today (the shared site; the workbench has this-week)',
         'home-discoveries': 'The latest discoveries',
         'people': 'Everyone, A to Z (the workbench only)',
     },

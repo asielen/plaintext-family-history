@@ -143,8 +143,11 @@ class SharedSiteTests(_BirthdayBase):
         start = home.find('class="section section-this-month family-calendar"')
         self.assertGreater(start, -1, 'the calendar panel was not built')
         panel = home[start:home.find('</section>', start)]
-        self.assertIn('Died:', panel)      # the dead are on it
         self.assert_no_birthday('calendar panel', panel)
+        # The dates themselves are in the data file the panel loads.
+        data = (self.out / 'data' / 'calendar-data.js').read_text(encoding='utf-8')
+        self.assertIn('"death"', data)      # the dead are on it
+        self.assert_no_birthday('calendar data', data)
 
 
 class ExportTests(_BirthdayBase):

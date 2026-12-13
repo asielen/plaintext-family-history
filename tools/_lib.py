@@ -13083,7 +13083,7 @@ SITE_SETTINGS: tuple[SiteSetting, ...] = (
     SiteSetting('completeness_rings', 'bool', 'off',
             'The "how well documented" ring (shown in the workbench, never on the shared site).'),
     SiteSetting('calendar', 'bool', 'off',
-            '"This month in the family" on the home page.'),
+            '"This week in the family" on the home page.'),
     SiteSetting('search', 'bool', 'on',
             'A search box on every page.'),
     SiteSetting('whats_new', 'bool', 'off',
@@ -33078,7 +33078,8 @@ def wall_line_html(ev: dict, person=None) -> str:
             f"{moved} ({ev['year']}){review}")
 
 
-def wall_month_html(year: int, entry: dict, person=None, day_list: bool = False) -> str:
+def wall_month_html(year: int, entry: dict, person=None, day_list: bool = False,
+                    anchor: str | None = None) -> str:
     """One month's grid, legend and lists as HTML. The family site's wall
     calendar calls this too, with `person` set, so both calendars lay a month
     out the same way.
@@ -33090,13 +33091,17 @@ def wall_month_html(year: int, entry: dict, person=None, day_list: bool = False)
     show the same lines twice. A month with no dated day is marked
     `wall-no-days` (and `wall-nothing` when nothing at all is on file), so
     the screen shows it as a line, not an empty grid; paper keeps every
-    month's grid, as a wall calendar should."""
+    month's grid, as a wall calendar should.
+
+    `anchor` (the family site): the month's heading carries it as its id,
+    so the home page can open the calendar at the current month."""
     month = entry['month']
     name = calendar.month_name[month]
     classes = 'wall-month-block'
     if day_list and not entry['days']:
         classes += ' wall-no-days' + ('' if entry['month_only'] else ' wall-nothing')
-    out = [f'<section class="{classes}">', f'<h2>{name} {year}</h2>',
+    heading_id = f' id="{anchor}"' if anchor else ''
+    out = [f'<section class="{classes}">', f'<h2{heading_id}>{name} {year}</h2>',
            '<table class="wall-month">', '<thead><tr>'
            + ''.join(f'<th>{d}</th>' for d in ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'))
            + '</tr></thead>', '<tbody>']

@@ -339,8 +339,10 @@ CODE MAP
           mentions, and stories.html, "Stories & events": the stories as
           picture cards (._story_picture, a drawn stand-in without one),
           the events and the short newspaper stories as rows
-      ._family_calendar        - site.calendar: every month's events for the
-                                 home page's "This month in the family"
+      ._family_calendar        - site.calendar: the year's dated events, once,
+                                 in data/calendar-data.js, for the script that
+                                 picks the week around today in "This week in
+                                 the family" (section this-month)
       ._calendar_event_is_shown - the site's own privacy rules, per event
       ._calendar_event_entry   - one calendar line, people linked
       .build_wall_calendar_page - site.calendar: calendar.html, the whole year
@@ -30655,12 +30657,6 @@ class _SiteBuilder:
             'graves_charm': self._symbol_href('page-graves', page_dir) if graves else None,
             'has_whats_new': self.show_whats_new,
             'statistics': self.show_statistics,
-            # The life mark beside each line of "This month in the family".
-            'cal_marks': {t: self._symbol_href(m, page_dir) for t, m in
-                          (('birth', 'mark-born'), ('baptism', 'mark-baptised'),
-                           ('marriage', 'mark-married'), ('death', 'mark-died'),
-                           ('burial', 'mark-buried'), ('immigration', 'mark-sailed'))}
-            if self.show_calendar and not self.workbench else {},
             # The workbench shows this week instead of the shared site's month
             # panel: it is the owner's daily view, as `fha report`'s is.
             'calendar': (self._family_calendar(page_dir)
@@ -30672,28 +30668,91 @@ class _SiteBuilder:
     # - family calendar (site.calendar) -
 
     def _family_calendar(self, page_dir: Path) -> dict:
-        """The home page's "This month in the family": every month's events,
-        from the shared engine (`_lib.family_calendar_events`, accepted claims
-        only), so the panel and `fha calendar` cannot disagree about whose
-        event a record is or which day it fell on.
+        """The home page's "This week in the family" (section `this-month`):
+        the year's dated events, once and small, for the script that shows the week around
+        today. The events come from the shared engine
+        (`_lib.family_calendar_events`, accepted claims only), so the panel,
+        the wall calendar page and `fha calendar` cannot disagree about
+        whose event a record is or which day it fell on.
 
-        The site is a snapshot, so all twelve months are rendered here and a
-        small script in the page shows the visitor's current month; without
-        the script the page shows the month it was built in, with every month
-        below it. Each event is checked against this site's own privacy rules
-        (`_calendar_event_is_shown`), not the engine's flags alone."""
-        try:
-            build_month = int(_today()[5:7])
-        except ValueError:
-            build_month = 1
-        months = []
+        The site is a snapshot and cannot know today, so the page writes no
+        month and no date as text: `vendor/fha-home.js` picks the week in
+        the browser from `data/calendar-data.js` (`window.FHA_CALENDAR`,
+        a script, so it loads from a USB stick), one short record per event,
+        `[month-day, kind, year, [who], where, [see]]` pointing into one list of people
+        (`[name, page address, direct line]`) and one of places (the town
+        a private address reads as, `_calendar_event_place`) and of event pages
+        (`_calendar_event_pages`: "see Hartley-Cole wedding"), and without script the panel
+        is its heading and its link to the calendar page. An event
+        known only to its month cannot sit in a week and is left to the
+        calendar page. Each event is checked against this site's own privacy
+        rules (`_calendar_event_is_shown`), not the engine's flags alone, so
+        what the page carries is what the calendar page may show.
+
+        "Direct line" is the home person's (or the anchor's) ancestors by the
+        family numbering (`_person_ancestor_number`), so the panel can put
+        them first without saying how anyone is related."""
+        anchor = self._kinship_anchor()
+        people: list[list] = []
+        slot_of: dict[str, int] = {}
+
+        def person_slot(pid: str) -> int:
+            """The person's one entry in the list every event points into:
+            `[name, page address or '', 1 for the direct line]`. A person has
+            a birth, a marriage, a death and a burial; the name and address
+            are written once, not once an event."""
+            if pid not in slot_of:
+                shown = str(self._person_link(pid, page_dir))
+                link = re.search(r'<a\b[^>]*\bhref="([^"]*)"', shown)
+                slot_of[pid] = len(people)
+                people.append([
+                    html.unescape(re.sub(r'<[^>]+>', '', shown)),
+                    html.unescape(link.group(1)) if link else '',
+                    1 if (pid == anchor or self._person_ancestor_number(pid) is not None) else 0])
+            return slot_of[pid]
+
+        places: list[str] = []
+        pages: list[list] = []
+
+        def see_slot(eid: str) -> int:
+            """An event page a line points to, `[name, address]`, written once."""
+            shown = str(self._event_link(eid, page_dir))
+            link = re.search(r'<a\b[^>]*\bhref="([^"]*)"', shown)
+            entry = [html.unescape(re.sub(r'<[^>]+>', '', shown)),
+                     html.unescape(link.group(1)) if link else '']
+            if entry not in pages:
+                pages.append(entry)
+            return pages.index(entry)
+
+        events = []
         for month in range(1, 13):
-            events = []
             for ev in family_calendar_events(self.conn, month=month):
-                if self._calendar_event_is_shown(ev):
-                    events.append(self._calendar_event_entry(ev, page_dir))
-            months.append({'num': month, 'name': _MONTH_NAMES[month - 1], 'events': events})
-        return {'months': months, 'current': months[build_month - 1]}
+                if ev['day'] is None or not self._calendar_event_is_shown(ev):
+                    continue
+                record = [f"{month:02d}-{ev['day']:02d}", ev['type'], ev['year'],
+                          [person_slot(p['id']) for p in ev['people']]]
+                place = self._calendar_event_place(ev)
+                if place:
+                    # The town, as the calendar page and the old panel said it;
+                    # written once however many events happen there.
+                    if place not in places:
+                        places.append(place)
+                    record.append(places.index(place))
+                # A wedding with a page of its own: "(see Hartley-Cole wedding)".
+                see = [see_slot(e) for e in self._calendar_event_pages(ev)]
+                if see:
+                    record += [None] * (5 - len(record)) + [see]
+                events.append(record)
+        if not events:
+            return {'count': 0}
+        marks = {t: self._symbol_href(m, page_dir) for t, m in
+                 (('birth', 'mark-born'), ('baptism', 'mark-baptised'),
+                  ('marriage', 'mark-married'), ('death', 'mark-died'),
+                  ('burial', 'mark-buried'), ('immigration', 'mark-sailed'))}
+        self._write_data_js('calendar-data.js', 'FHA_CALENDAR',
+                            {'marks': marks, 'people': people, 'places': places, 'pages': pages, 'events': events},
+                            'the home page cannot list the dates near today')
+        return {'count': len(events)}
 
     def build_wall_calendar_page(self) -> None:
         """Write calendar.html: a relative can see the whole year of family
@@ -30737,7 +30796,8 @@ class _SiteBuilder:
                                if self._calendar_event_is_shown(ev)]})
         self._write_page(self.out_dir / 'calendar.html', 'calendar.html', {
             'root_prefix': '.', 'year': year,
-            'months': [self._markup(wall_month_html(year, m, person, day_list=True))
+            'months': [self._markup(wall_month_html(year, m, person, day_list=True,
+                                                    anchor=f"m-{m['month']}"))
                        for m in months]})
 
     def _calendar_event_is_shown(self, ev: dict) -> bool:
@@ -30831,6 +30891,26 @@ class _SiteBuilder:
             alias_candidates=self._alias_candidates,
         )
 
+    def _calendar_event_pages(self, ev: dict) -> list:
+        """The event pages (ids) behind a calendar line, in order: only an
+        event the shared reader shows (SPEC §21a)."""
+        claims = {normalize_id(str(c)) for c in ev.get('claims') or ()}
+        return self._sorted_event_ids(e for e, v in self.event_views.items()
+                                      if claims & set(v.claims))
+
+    def _calendar_event_place(self, ev: dict) -> str | None:
+        """Where a calendar event happened, as this site may say it: a
+        private address reads as its town (`_shared_place`), and no place
+        reads as None."""
+        place = ev.get('place')
+        row = self.conn.execute('SELECT place_text, place_id FROM claims WHERE id = ?',
+                                (ev.get('place_claim'),)).fetchone() if place else None
+        if row is not None:
+            shown = self._shared_place(row['place_text'], row['place_id'])
+            if shown != (row['place_text'], row['place_id']):
+                place = self._place_label(*shown)   # a private address: its town
+        return place
+
     def _calendar_event_entry(self, ev: dict, page_dir: Path) -> dict:
         """One calendar line: the date in words, what happened, and who -
         each person linked to their page when this site has one, through the same `_person_link` every page uses."""
@@ -30839,20 +30919,12 @@ class _SiteBuilder:
                 else f"{month_name} {ev['year']}")
         people = ' and '.join(self._person_link(p['id'], page_dir) for p in ev['people'])
         text = f"{_escape(ev['word'])}: {people}"
-        place = ev.get('place')
-        row = self.conn.execute('SELECT place_text, place_id FROM claims WHERE id = ?',
-                                (ev.get('place_claim'),)).fetchone() if place else None
-        if row is not None:
-            shown = self._shared_place(row['place_text'], row['place_id'])
-            if shown != (row['place_text'], row['place_id']):
-                place = self._place_label(*shown)   # a private address: its town
+        place = self._calendar_event_place(ev)
         if place:
             text += f" - {_escape(place)}"
         # A wedding with a page of its own links it ("see Hartley-Cole
         # wedding"): only an event the shared reader shows (SPEC §21a).
-        claims = {normalize_id(str(c)) for c in ev.get('claims') or ()}
-        shown = self._sorted_event_ids(e for e, v in self.event_views.items()
-                                       if claims & set(v.claims))
+        shown = self._calendar_event_pages(ev)
         if shown:
             text += ' (see ' + ', '.join(self._event_link(e, page_dir) for e in shown) + ')'
         return {'date': date, 'html': self._markup(text), 'type': ev['type']}
