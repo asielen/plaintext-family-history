@@ -640,6 +640,7 @@ import site_both  # noqa: E402 - `fha site --both`: both sites in one run
 import site_shared  # noqa: E402 - shared pages written only when they change
 import site_noop  # noqa: E402 - the quick build that stops when nothing changed
 import site_sections  # noqa: E402 - the published names of every page and section
+import site_towns  # noqa: E402 - which town a place is in
 
 configure_utf8_stdout()
 
@@ -10187,6 +10188,8 @@ class _SiteBuilder:
         self._place_glance: dict[str, dict] = {}
         # `_person_place_spans`'s memo: (p-id, fold addresses) -> spans.
         self._place_spans_cache: dict[tuple[str, bool], list[dict]] = {}
+        # `_town_of`'s reader, made from the registry the first time a page asks.
+        self._town_reader: site_towns.TownReader | None = None
         # The claims that mark a stay on each person's strip, for their
         # places map (`_person_place_spans` with `homes`).
         self._stay_claims: dict[str, set] = {}
@@ -19244,6 +19247,56 @@ class _SiteBuilder:
         spans = place_spans(marks)
         self._place_spans_cache[memo_key] = spans
         return spans
+
+    def _town_of(self, place_id: str | None, place_text: str | None) -> site_towns.Town:
+        """Which town a claim's place is in, else its state, else its
+        country (TOOLING §12, "Towns: the roll-up rule"), so a relative sees
+        Millbrook and not the house, the ward and the hotel in it.
+
+        Pass the place as this build names it (`_shared_place`). Words alone
+        can still lead to a registered town a shared build holds back (its
+        name, or an alt name the claim never wrote): then the answer is the
+        public place above it, or else the words as written with no
+        registered town matched, and a `--both` build counts the miss. A
+        town held back only because nothing published is tied to it
+        (`PLACE_DERIVED`) is named by the claim's words, as the shared site
+        prints them, never linked.
+
+        The reader is made from the registry the first time it is asked,
+        once per build, and is the same for both sites. It reads the index's
+        `places` and `place_names` rows only, which the build record already
+        compares (`row:place`, `row:place_name`), so no file is noted. A
+        registry change does not yet rebuild the page of a person whose
+        claim has only words, though a renamed or newly registered town can
+        change what those words roll up to: the first page that uses this
+        must close that gap in `site_changes`."""
+        if self._town_reader is None:
+            alt: dict[str, list[str]] = {}
+            try:
+                for lid, name in self.conn.execute('SELECT place_id, alt_name FROM place_names'):
+                    alt.setdefault(lid, []).append(name)
+            except sqlite3.OperationalError:
+                pass   # an index from before alt names: each town has one name
+            self._town_reader = site_towns.TownReader(self.place_meta, alt)
+        reader = self._town_reader
+        town = reader.town_of(place_id, place_text)
+        held = town.place_id
+        if not held or not self._withholds(lambda: held in self.place_restrictions,
+                                           'restricted place'):
+            return town
+        restriction = self.place_restrictions.get(held)
+        if (getattr(restriction, 'reason', None) == PLACE_DERIVED and place_text
+                and str(place_text).strip()):
+            # Held back only because nothing published is tied to it: the
+            # shared site still prints the claim's words (`SharedPlaceNames`),
+            # so the town keeps its box by those words, with no link.
+            return reader.read_words(place_text)
+        public = self._public_place(held)
+        if public:
+            return reader.town_of(public)
+        if place_text and str(place_text).strip():
+            return reader.read_words(place_text)
+        return site_towns.coarser(town)
 
     def _family_events(self, pid: str) -> dict:
         """The family rows for one person's timeline, under this build's
