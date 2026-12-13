@@ -15,10 +15,13 @@ The rule (TOOLING §12, "Towns: the roll-up rule"):
 
   1. A registered place follows its `within:` links up (SPEC A.9: a house,
      a cemetery, a ward sits within the settlement that holds it) to the
-     first place whose `kind:` is `town`. Failing that, the first place on
-     the way up with no kind that holds other places is the town, since
-     only a settlement holds other places, unless its own name says it is
-     a farm, a building, a county, a state or a country. A `kind:` of county, state or country gives that level.
+     first place whose `kind:` is `town`. Failing that, the coarsest place
+     with no kind that holds other places, below the first county, state or
+     country on the way up (by kind, or with no kind by name), is the town, since only a settlement holds
+     other places, unless its own name says it is a farm, a building, a
+     county, a state or a country; a holder inside another (a church
+     holding its churchyard, inside the town) never is. A `kind:` of
+     county, state or country gives that level.
   2. Otherwise the place's `hierarchy:` text is read ("Town, County, State,
      Country"), and if it has none, its name.
   3. A claim with no registered place, or whose registered place gives
@@ -65,7 +68,7 @@ rows and `place_names` alt names, which the builder already loads
 (`row:place`, `row:place_name`), so it reads no file of its own and needs no
 `_note_external`. A registry change can change what a claim's words roll up
 to without touching the claim, so the build record also keeps every reading
-(`row:town`, `_SiteBuilder._town_readings`) and a quick build rebuilds the
+(`row:town`, `_SiteBuilder._town_decisions`) and a quick build rebuilds the
 people whose readings moved.
 
 The second half of the module is the place boxes beside a person's
@@ -88,6 +91,7 @@ Code map
     ._decide           a reading to a Town
   coarser              a town's state, else its country (a town a build may not name)
   bare_town            a lone name as a town, for the place boxes only
+                       (`TownReader.bare_town` asks the registry first)
   _could_be_town       whether a place's own name could be a town's
   helpers              _fold, _clean_part, _state_name, _country_name,
                        _region, _town_key, _field, _kind
@@ -542,6 +546,8 @@ class TownReader:
         # text naming one without the word County is not read as a town.
         self._counties: set[tuple[str, str]] = set()
         self._lookup = False
+        # Registered places by their names, for a lone name (`bare_town`).
+        self._by_bare_name: dict[str, set[str]] | None = None
         # The registry's own countries end a place too, by name or alt name,
         # so "Quillan, Westmarch" is read once Westmarch is registered.
         self._country_alias: dict[str, str] = {}
@@ -614,13 +620,36 @@ class TownReader:
         return self._decide(_read(str(place_text or '').strip(), countries=self._countries), str(place_text or ''),
                             registered=False, lookup=False)
 
+    def bare_town(self, place_text: Any) -> Town | None:
+        """A place written as one lone name, for the place boxes only. A name
+        the registry holds (its name or an alt name, a division word such as
+        "County" left out) reads as the registry says: "Breton" with Breton
+        County registered is that county, so no town, and a farm registered
+        within Fairview is Fairview. Several registered places of that name
+        that read differently say nothing, and a name the registry does not
+        hold is read as a town (`bare_town`, the module function)."""
+        text = str(place_text or '').strip()
+        key = place_part_key(text)
+        if key and ',' not in text:
+            if self._by_bare_name is None:
+                self._by_bare_name = {}
+                for lid, row in self._places.items():
+                    for name in [str(_field(row, 'name') or ''), *self._alt.get(lid, [])]:
+                        if name.strip():
+                            self._by_bare_name.setdefault(place_part_key(name), set()).add(lid)
+            answers = {self._registry_town(lid) for lid in self._by_bare_name.get(key, ())}
+            if len(answers) == 1:
+                return next(iter(answers))
+        return bare_town(text)
+
     # ── a registered place ───────────────────────────────────────────────────
 
     def _registry_town(self, lid: str) -> Town:
         """Rule 1 and 2 for one l-id: follow `within:` up to a `kind: town`
-        (or to the first place on the way that holds other places, says no
-        kind and whose name could be a town), else read the top place's `hierarchy:`, else its
-        name."""
+        (or to the coarsest place below any county, state or country that
+        holds other places, says no kind, sits in no other such place and
+        whose name could be a town), else read the top place's
+        `hierarchy:`, else its name."""
         if lid in self._by_place:
             return self._by_place[lid]
         chain, seen, cur = [], set(), lid
@@ -637,10 +666,20 @@ class TownReader:
         if answer is None:
             # A place other places sit within is a settlement (SPEC A.9),
             # unless its own name says it is a farm, a county or a state:
-            # the finest such place on the way up.
-            holder = next((step for step in chain
-                           if not _kind(self._places[step]) and step in self._holders
-                           and _could_be_town(_field(self._places[step], 'name'))), None)
+            # the coarsest such place below the first county, state or
+            # country on the way up. A holder inside another holder (a
+            # church holding its churchyard, inside the town) is never it.
+            below = []
+            for step in chain:
+                if _division(self._places[step]):
+                    break
+                below.append(step)
+            holders = [step for step in below
+                       if not _kind(self._places[step]) and step in self._holders]
+            holder = next((step for step in reversed(holders)
+                           if _could_be_town(_field(self._places[step], 'name'))
+                           and not (below.index(step) + 1 < len(below)
+                                    and below[below.index(step) + 1] in holders)), None)
             if holder is not None:
                 answer = self._registered_as_town(holder)
             else:
@@ -960,6 +999,17 @@ def coarser(town: Town) -> Town:
     return NO_PLACE
 
 
+def _division(row: Mapping[str, Any]) -> bool:
+    """Whether a registered place is a county, state or country: by its
+    `kind:`, or, with no kind, by its own name ("Kansas", "Cook County")."""
+    kind = _kind(row)
+    if kind:
+        return kind in ('county', 'state', 'country')
+    name = str(_field(row, 'name') or '').strip()
+    return bool(name) and bool(_country_name(name) or _state_name(name)
+                               or _names_a_county(name) or _COUNTY_OF_RE.search(name))
+
+
 def _could_be_town(name: Any) -> bool:
     """Whether a place's own name could be a town's: not an address, ward,
     building or farm, not a county, state or country. A place that holds
@@ -1068,15 +1118,17 @@ def town_boxes(marks: Iterable[Mark], death_year: int | None = None) -> list[Box
          nearest record before it in the same state (or country), else of
          the nearest after it; with neither it stands for its state or
          country (a stretch of life known no finer). The death counts only
-         in a town another record puts the person in too.
+         in a town the person's other records there would open, or where
+         they hold a home record (any date); a newspaper item or one visit
+         there does not count.
       2. Records in one town one after another are a run. A run that does
          not put the person there (`_establishes`: a residence, census,
          birth or death, or two records on different dates) is a visit,
          unless nothing comes before it: it goes, and the runs either side
          of it join when they are in one town. A run with a newspaper item
          in a town other records establish stays (`_held`): it keeps the
-         person there, but it never opens a town. A first run that does not
-         establish its town goes too, so the first box opens at the first
+         person there, but it never opens a town. Leading runs that do not
+         establish their towns go too, so the first box opens at the first
          town the records establish.
       3. A stay is judged from its first record to its last: a run of the
          town the person came from, between two runs of the new town, is
@@ -1089,7 +1141,10 @@ def town_boxes(marks: Iterable[Mark], death_year: int | None = None) -> list[Box
          residence in another state or country with no residence back in
          the old town inside it), and the boxes either side join when they
          are in one town. So does a stay held only by newspaper items, and
-         one at the end of the life.
+         one at the end of the life. A stay is measured from its opening
+         record (`_opening`), never from a newspaper item, to the first
+         record of the next stay. In 5 the next town begins at its opening
+         record.
       5. A first stay that is a birth alone opens its own box only when the
          next town begins two or more years later; otherwise the birth
          opens the next town's box.
@@ -1119,11 +1174,18 @@ def town_boxes(marks: Iterable[Mark], death_year: int | None = None) -> list[Box
                     key = marks[j].town.key
                     break
         keyed.append((key, m))
-    # The death opens a town only when another record puts the person there
-    # too: a death alone in the hospital town next door sits in the last box.
-    placed = {key for key, m in keyed if m.kind != DEATH}
-    if placed:
-        keyed = [(key, m) for key, m in keyed if m.kind != DEATH or key in placed]
+    # The death opens a town only when the person's other records there
+    # would open it, or hold a home record there: a death in the hospital
+    # town next door, with at most a visit or a newspaper item there, sits
+    # in the last box.
+    others: dict[tuple[str, str], list[Mark]] = {}
+    for key, m in keyed:
+        if m.kind != DEATH:
+            others.setdefault(key, []).append(m)
+    lived = {key for key, ms in others.items()
+             if _establishes({'marks': ms}) or {m.kind for m in ms} & {HOME, CENSUS}}
+    if others:
+        keyed = [(key, m) for key, m in keyed if m.kind != DEATH or key in lived]
 
     # 2. Runs of one town, and visits.
     runs: list[dict] = []
@@ -1141,8 +1203,8 @@ def town_boxes(marks: Iterable[Mark], death_year: int | None = None) -> list[Box
         del runs[i]
         if i < len(runs) and runs[i - 1]['key'] == runs[i]['key']:
             runs[i - 1]['marks'] += runs.pop(i)['marks']
-    if runs and not _establishes(runs[0]):
-        runs.pop(0)
+    while runs and not _establishes(runs[0]):
+        runs.pop(0)      # a visit or a newspaper item never opens the first box
     if not runs:
         return []
 
@@ -1181,7 +1243,7 @@ def town_boxes(marks: Iterable[Mark], death_year: int | None = None) -> list[Box
     # length later; otherwise it opens the next town's box (born in the
     # hospital town next door, home a year later).
     if (len(stays) > 1 and _kinds(stays[0]) <= {BIRTH}
-            and stays[1][0]['marks'][0].year - stays[0][0]['marks'][0].year < _MOVE_YEARS):
+            and _opening(stays[1]).year - _opening(stays[0]).year < _MOVE_YEARS):
         born = [m for run in stays.pop(0) for m in run['marks']]
         stays[0].insert(0, {'key': stays[0][0]['key'], 'marks': born})
 
@@ -1264,7 +1326,9 @@ def _too_short(stay: list[dict], after: list[dict], before: list[dict]) -> bool:
     no birth or death, and the next stay begins less than two years
     after it does (one year when it holds a residence in another state or
     country than the stay before it, and no residence back in the old town
-    falls inside it)."""
+    falls inside it). The stay starts at its opening record (`_opening`),
+    never at a newspaper item, and ends at the first record of the next,
+    a newspaper item too: the papers seeing him back home end a stay away."""
     kinds = _kinds(stay)
     if kinds & _ALWAYS_LONG_ENOUGH:
         return False
@@ -1273,7 +1337,7 @@ def _too_short(stay: list[dict], after: list[dict], before: list[dict]) -> bool:
     own = _kinds([run for run in stay if run['key'] == key])
     back_home = HOME in _kinds([run for run in stay if run['key'] != key])
     need = _MOVE_YEARS_AWAY if (HOME in own and away and not back_home) else _MOVE_YEARS
-    return after[0]['marks'][0].year - stay[0]['marks'][0].year < need
+    return after[0]['marks'][0].year - _opening(stay).year < need
 
 
 def _between(back: dict, again: dict, stay: list[dict]) -> bool:

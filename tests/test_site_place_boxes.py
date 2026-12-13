@@ -193,11 +193,13 @@ class TownBoxRuleTests(unittest.TestCase):
         self.assertEqual(boxes(marks, 1906), [('Stowbridge', 1886, 1906)])
 
     def test_a_death_in_another_town_closes_the_life_there(self):
-        # A death opens a town only when another record puts the person
-        # there too (any record, any date).
-        marks = [mark('1886-01-01', HOME, STOWBRIDGE), mark('1900-06-01', CENSUS, STOWBRIDGE),
-                 mark('1875-08-01', OTHER, MILLBROOK), mark('1906-02-11', DEATH, MILLBROOK)]
-        self.assertEqual(boxes(marks, 1906), [('Stowbridge', 1886, 1906), ('Millbrook', 1906, 1906)])
+        # A death opens a town when the person's other records there would
+        # open it, or hold a home record there (any date): he died back in
+        # the town he grew up in.
+        marks = [mark('1870-06-01', CENSUS, MILLBROOK), mark('1886-01-01', HOME, STOWBRIDGE),
+                 mark('1900-06-01', CENSUS, STOWBRIDGE), mark('1906-02-11', DEATH, MILLBROOK)]
+        self.assertEqual(boxes(marks, 1906), [('Millbrook', 1870, 1886), ('Stowbridge', 1886, 1906),
+                                              ('Millbrook', 1906, 1906)])
 
     def test_a_death_alone_in_the_hospital_town_opens_no_box(self):
         bergen = town('Bergen', 'Ohio')
@@ -251,6 +253,36 @@ class TownBoxRuleTests(unittest.TestCase):
                  mark('1890-01-01', NEWS, MILLBROOK), mark('1900-06-01', CENSUS, STOWBRIDGE),
                  mark('1925-01-01', NEWS, MILLBROOK)]
         self.assertEqual(boxes(marks), [('Millbrook', 1870, 1880), ('Stowbridge', 1880, None)])
+
+    def test_a_newspaper_item_never_lengthens_a_stay(self):
+        # The Stowbridge stay is the 1859 residence; the 1855 notice in the
+        # Stowbridge paper does not make it four years long. A year before
+        # the 1860 census at home, it is a visit.
+        marks = [mark('1850-06-01', CENSUS, MILLBROOK), mark('1855-01-01', NEWS, STOWBRIDGE),
+                 mark('1859-01-01', HOME, STOWBRIDGE), mark('1860-06-01', CENSUS, MILLBROOK),
+                 mark('1880-06-01', CENSUS, STOWBRIDGE)]
+        self.assertEqual(boxes(marks), [('Millbrook', 1850, 1880), ('Stowbridge', 1880, None)])
+
+    def test_a_newspaper_item_never_dates_the_next_town_after_a_birth(self):
+        # Born in Stowbridge; the Millbrook paper names him a year later,
+        # but the first Millbrook record of his own is the 1860 census.
+        marks = [mark('1850-03-01', BIRTH, STOWBRIDGE), mark('1851-01-01', NEWS, MILLBROOK),
+                 mark('1860-06-01', CENSUS, MILLBROOK)]
+        self.assertEqual(boxes(marks), [('Stowbridge', 1850, 1860), ('Millbrook', 1860, None)])
+
+    def test_the_first_box_never_opens_at_a_newspaper_item(self):
+        marks = [mark('1849-05-01', OTHER, STOWBRIDGE), mark('1852-01-01', NEWS, MILLBROOK),
+                 mark('1860-06-01', CENSUS, PELLHAM), mark('1870-06-01', CENSUS, MILLBROOK)]
+        self.assertEqual(boxes(marks), [('Pellham', 1860, 1870), ('Millbrook', 1870, None)])
+
+    def test_a_stray_record_does_not_let_a_death_open_a_town(self):
+        # A newspaper item or a single visit in the hospital town is not
+        # living there: the death sits in the home town's box.
+        for stray in (NEWS, OTHER):
+            with self.subTest(stray=stray):
+                marks = [mark('1900-06-01', CENSUS, MILLBROOK), mark('1905-01-01', stray, PELLHAM),
+                         mark('1910-04-15', CENSUS, MILLBROOK), mark('1920-02-01', DEATH, PELLHAM)]
+                self.assertEqual(boxes(marks, 1920), [('Millbrook', 1900, 1920)])
 
     def test_a_placeholder_year_is_left_out(self):
         marks = [mark('0001-01-01', HOME, PELLHAM), mark('1880-06-01', CENSUS, MILLBROOK)]

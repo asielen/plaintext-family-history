@@ -19052,8 +19052,9 @@ class _SiteBuilder:
             text, lid = self._shared_place(r['place_text'], r['place_id'])
             town = self._town_of(lid or None, text)
             if town.level == 'none' and not lid:
-                # "Madison" alone: a town for the boxes (`bare_town`).
-                town = site_towns.bare_town(text) or town
+                # "Madison" alone: a town for the boxes, as the registry
+                # reads that name when it holds it (`_lone_town`).
+                town = self._lone_town(text) or town
             if ctype in ('birth', 'death'):
                 kind = ctype
             elif ctype in _VITAL_LABELS or ctype == 'divorce':
@@ -19344,8 +19345,18 @@ class _SiteBuilder:
         name), so the build record keeps the town every claim's place reads
         as (`row:town`), and a quick build rebuilds the page of everyone
         whose records' town changed."""
+        return self._town_shared(self._towns().town_of(place_id, place_text), place_text)
+
+    def _lone_town(self, place_text: str | None) -> site_towns.Town | None:
+        """A lone name ("Madison") as the place boxes read it
+        (`TownReader.bare_town`: the registry's reading when it holds the
+        name), under the same shared-site line as `_town_of`."""
+        town = self._towns().bare_town(place_text)
+        return self._town_shared(town, place_text) if town is not None else None
+
+    def _town_shared(self, town: site_towns.Town, place_text: str | None) -> site_towns.Town:
+        """A town the reader gave, as this build may name it (`_town_of`)."""
         reader = self._towns()
-        town = reader.town_of(place_id, place_text)
         held = town.place_id
         if not held or not self._withholds(lambda: held in self.place_restrictions,
                                            'restricted place'):
@@ -34594,13 +34605,18 @@ class _SiteBuilder:
     def _town_decisions(self) -> dict[str, str]:
         """`site_decisions`' 'row:town': for each place a claim names, as
         "l-id|words", a short hash of the town the registry reads it as
-        (`TownReader.town_of`, before any shared-site fallback)."""
+        (`TownReader.town_of`, before any shared-site fallback; for a lone
+        name, also the registry's reading the place boxes use,
+        `TownReader.bare_town`)."""
         reader = self._towns()
         out: dict[str, str] = {}
         for lid, text in self.conn.execute(
                 "SELECT DISTINCT COALESCE(place_id, ''), COALESCE(place_text, '') FROM claims "
                 "WHERE COALESCE(place_id, '') != '' OR TRIM(COALESCE(place_text, '')) != ''"):
             town = reader.town_of(lid or None, text)
+            if town.level == 'none' and not lid:
+                # A lone name the place boxes read through the registry.
+                town = (town, reader.bare_town(text))
             out[f'{lid}|{text}'] = hashlib.sha256(repr(town).encode('utf-8')).hexdigest()[:12]
         return out
 

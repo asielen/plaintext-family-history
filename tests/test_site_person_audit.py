@@ -423,10 +423,11 @@ class BuiltProbeTests(_Base):
                           'Fairview 1900 to 1910'], boxes)
 
     def test_farms_with_no_town_do_not_split_the_town_box(self):
-        # Delta 2, round 3, the place probe: a hospital death makes
-        # Fairview a home. The farms name no town, so they neither open nor
-        # close a box: Fairview runs from the 1872 church service to the
-        # death, and the farm years before it sit outside every box.
+        # Delta 2, round 3, the place probe: two Fairview records and the
+        # hospital death make Fairview a home. The farms name no town, so
+        # they neither open nor close a box: Fairview runs from the 1872
+        # church service to the death, and the farm years before it sit
+        # outside every box.
         self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
         self._place('l-1111111111', 'Fairview', 'town')
         self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
@@ -435,7 +436,9 @@ class BuiltProbeTests(_Base):
                 ('c-0000000003', 'event', 'Attended a church service', '1872',
                  "St. Mark's Church, Fairview"),
                 ('c-0000000004', 'residence', 'Living at Hall Farm', '1873', 'Hall Farm'),
-                ('c-0000000005', 'residence', 'Living at Hall Farm', '1880', 'Hall Farm')]
+                ('c-0000000005', 'residence', 'Living at Hall Farm', '1880', 'Hall Farm'),
+                ('c-0000000007', 'event', 'Joined the Fairview lodge', '1885',
+                 'Masonic Hall, Fairview')]
         for cid, kind, value, year, place in rows:
             self._seed_claim(cid, 's-1111111111', kind, value, date_edtf=year,
                              place_text=place, persons=(self.P,))
@@ -443,7 +446,7 @@ class BuiltProbeTests(_Base):
                          place_text='Fairview Hospital, Fairview', persons=(self.P,),
                          roles={self.P: 'deceased'})
         self.conn.execute("UPDATE claims SET place_id = 'l-1111111111' "
-                          "WHERE id IN ('c-0000000003', 'c-0000000006')")
+                          "WHERE id IN ('c-0000000003', 'c-0000000006', 'c-0000000007')")
         self._run(linked=False)
         page = self._read(f'persons/{self.P}.html')
         self.assertEqual(dict(_facts(page))['Lived in'], 'Hartley Farm → Hall Farm → Fairview')

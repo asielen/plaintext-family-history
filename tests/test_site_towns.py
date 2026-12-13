@@ -765,6 +765,40 @@ class FifthReviewFindings(unittest.TestCase):
         self.assertEqual(towns.town_of('l-0000000e04', 'Quillan, Westmarch').level, 'country')
 
 
+class PlaceBoxReviewFindings(unittest.TestCase):
+
+    def test_a_church_holding_its_cemetery_inside_a_town_is_not_the_town(self):
+        # None of these has a kind: the church holds its cemetery, the town
+        # holds the church, the county holds the town. The town is Ashford,
+        # never the church.
+        towns = site_towns.TownReader(dict([
+            _place('l-0000000f01', 'Wayne County', 'Wayne County, Ohio, USA', kind='county'),
+            _place('l-0000000f02', 'Ashford', 'Ashford, Wayne County, Ohio, USA',
+                   within='l-0000000f01'),
+            _place('l-0000000f03', 'St. Mark', within='l-0000000f02'),
+            _place('l-0000000f04', 'St. Mark churchyard', within='l-0000000f03',
+                   kind='cemetery')]))
+        for lid in ('l-0000000f04', 'l-0000000f03', 'l-0000000f02'):
+            with self.subTest(lid=lid):
+                town = towns.town_of(lid)
+                self.assertEqual((town.level, town.name, town.place_id),
+                                 ('town', 'Ashford', 'l-0000000f02'))
+        # And the church's name is no registered town's.
+        self.assertIsNone(towns.town_of(None, 'St. Mark, Ohio').place_id)
+
+    def test_a_lone_name_the_registry_knows_reads_as_the_registry_says(self):
+        towns = site_towns.TownReader(dict([
+            *REGISTRY.items(),
+            _place('l-0000000f05', 'Breton County', 'Breton County, Kansas, USA', kind='county'),
+            _place('l-0000000f06', 'Greenacre', within='l-0000000001', kind='farm')]))
+        breton = towns.bare_town('Breton')
+        self.assertNotEqual(breton and breton.level, 'town')
+        farm = towns.bare_town('Greenacre')
+        self.assertEqual((farm.level, farm.name, farm.place_id), ('town', 'Fairview', 'l-0000000001'))
+        # A name the registry does not hold is still read as a town.
+        self.assertEqual(towns.bare_town('Madison').name, 'Madison')
+
+
 class BothSitesShareTheReader(unittest.TestCase):
 
     def test_the_reader_made_on_first_use_is_not_watched(self):
