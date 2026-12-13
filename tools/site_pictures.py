@@ -70,7 +70,8 @@ def wanted(conn: sqlite3.Connection, archive_root: Path, fha_config: dict, *,
            hero_edge: Callable[[Path], int | None] | None = None,
            source_thumbs: bool = True,
            photo_suffixes: frozenset | set | None = None,
-           chosen_refs: Callable[[], list[str]] | None = None) -> list[Request]:
+           chosen_refs: Callable[[], list[str]] | None = None,
+           chosen_find: Callable[[list[str]], dict[str, Path]] | None = None) -> list[Request]:
     """Every web copy a page could ask for, whoever it shows, in a steady order.
 
     Each picture file a source lists (full size; the record's lead scan also
@@ -79,7 +80,9 @@ def wanted(conn: sqlite3.Connection, archive_root: Path, fha_config: dict, *,
     (with its phone copy) and each picture the owner placed by its file name
     that is neither a source's file nor in the catalog (`chosen_refs`: a
     person's `profile_photo:`, a `![[...]]` picture in a page's writing; full
-    size and small, found as the banner is, by `hero_find`). Face crops and
+    size and small, found all at once by `chosen_find` the way the pages
+    look for them, so bare file names cost one walk of the photos folder
+    between them, never one each). Face crops and
     the other small special copies stay with the page build. A file that is
     not there is left out; a copy no page ends up asking for costs only its
     place in the private cache.
@@ -151,14 +154,16 @@ def wanted(conn: sqlite3.Connection, archive_root: Path, fha_config: dict, *,
         if edge:
             add(path, edge)
 
-    if chosen_refs is not None and hero_find is not None:
-        for ref in sorted(set(chosen_refs())):
+    if chosen_refs is not None and chosen_find is not None:
+        refs: set[str] = set()
+        for ref in chosen_refs():
             ref = ref.strip().replace('\\', '/')
             # An s- code is a source's file, listed above; a catalog photo too.
             if (not ref or _SOURCE_CODE.match(ref) or Path(ref).suffix.lower() not in kinds
                     or ref in catalogued or ref.rsplit('/', 1)[-1].lower() in catalogued):
                 continue
-            path = hero_find(ref)
+            refs.add(ref)
+        for path in chosen_find(sorted(refs)).values():
             add(path, full_px)
             add(path, thumb_px)
     return sorted(found.values(), key=lambda q: (str(q.src), q.max_px))

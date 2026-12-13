@@ -488,6 +488,115 @@ class ChosenPictureTests(unittest.TestCase):
             self.assertTrue(all(SAVED in s for s in drawn), drawn)
 
 
+def _set_portrait(root: Path, pid: str, ref: str) -> None:
+    person = next((root / 'people').glob(f'*_{pid}.md'))
+    text = person.read_text(encoding='utf-8')
+    person.write_text(text.replace('tier: curated\n', f'tier: curated\nprofile_photo: {ref}\n', 1),
+                      encoding='utf-8')
+
+
+def _tiff(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new('RGB', (60, 40), (90, 60, 30)).save(path, format='TIFF')
+
+
+@unittest.skipUnless(tg._PIL, 'Pillow not installed')
+class ChosenByNameTests(unittest.TestCase):
+    """A picture chosen by its bare file name is looked for as the page
+    build looks for it: one walk of the photos folder for all of them, and
+    never inside a folder `photos_ignore:` leaves out."""
+
+    def _archive(self, tmp: Path, add) -> Path:
+        root = tmp / 'archive'
+        root.mkdir()
+        real = tg.tep.build_fixture_archive
+
+        def with_files(r: Path) -> None:
+            real(r)
+            add(r)
+        with mock.patch.object(tg.tep, 'build_fixture_archive', with_files):
+            _archive(root)
+        return root
+
+    def _wanted(self, root: Path, refs: list[str], cfg: dict | None = None) -> tuple[list, int]:
+        cfg = cfg or tg.load_fha_yaml(root)
+        photos = (root / 'photos').resolve()
+        walks = []
+        real_walk = site_mod.os.walk
+
+        def counted(top, *a, **kw):
+            if Path(top).resolve() == photos:
+                walks.append(top)
+            return real_walk(top, *a, **kw)
+        conn = tg.sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
+        conn.row_factory = tg.sqlite3.Row
+        try:
+            kwargs = site_mod._wanted_kwargs(root, cfg, conn)
+            kwargs['chosen_refs'] = lambda: refs
+            with mock.patch.object(site_mod.os, 'walk', counted):
+                requests = site_mod.site_pictures.wanted(conn, root, cfg, **kwargs)
+        finally:
+            conn.close()
+        return requests, len(walks)
+
+    def test_two_bare_names_walk_the_photos_folder_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._archive(Path(tmp), lambda r: (_tiff(r / 'photos' / 'kept' / 'one.tif'),
+                                                       _tiff(r / 'photos' / 'kept' / 'two.tif')))
+            requests, walks = self._wanted(root, ['one.tif', 'two.tif'])
+            self.assertEqual(walks, 1)
+            names = {q.src.name for q in requests}
+            self.assertIn('one.tif', names)
+            self.assertIn('two.tif', names)
+
+    def test_a_bare_name_found_only_in_an_ignored_folder_is_not_asked_for(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._archive(Path(tmp), lambda r: _tiff(r / 'photos' / 'Flickr Export' / 'gone.tif'))
+            cfg = dict(tg.load_fha_yaml(root), photos_ignore=['Flickr Export'])
+            requests, _walks = self._wanted(root, ['gone.tif'], cfg)
+            self.assertNotIn('gone.tif', {q.src.name for q in requests})
+
+    def test_a_tiff_portrait_chosen_by_its_bare_name_shows_after_fha_site_pictures(self):
+        def add(r: Path) -> None:
+            _tiff(r / 'photos' / 'portraits' / 'bare.tif')
+            _set_portrait(r, tg.THOMAS, 'bare.tif')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._archive(Path(tmp), add)
+            with _settled():
+                _quiet(site_mod.run_pictures, root)
+            out = Path(tmp) / 'linked'
+            _quiet(site_mod.run_site, root, out, linked=True)
+            page = (out / 'persons' / site_mod._page_filename(tg.THOMAS)).read_text(encoding='utf-8')
+            src = re.search(r'<img class="person-portrait" src="([^"]*)"', page)
+            self.assertIsNotNone(src, 'no portrait on the page')
+            self.assertIn(SAVED, src.group(1))
+
+    def test_a_private_persons_tiff_portrait_leaves_the_family_site_as_it_was(self):
+        """`fha site pictures` saves a copy of a living person's chosen
+        portrait in the private cache; the family site still shows none."""
+        def add(r: Path) -> None:
+            _tiff(r / 'portraits' / 'livia.tif')
+            _set_portrait(r, tg.LIVIA, 'portraits/livia.tif')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._archive(Path(tmp), add)
+            before = Path(tmp) / 'before'
+            after = Path(tmp) / 'after'
+            with _settled():
+                _quiet(site_mod.run_site, root, before)
+                _quiet(site_mod.run_pictures, root)
+                _quiet(site_mod.run_site, root, after)
+            requests, _walks = self._wanted(root, ['portraits/livia.tif'])
+            self.assertIn('livia.tif', {q.src.name for q in requests})
+
+            def media(out: Path) -> dict:
+                folder = out / 'media'
+                return ({p.relative_to(folder).as_posix(): p.read_bytes()
+                         for p in folder.rglob('*') if p.is_file()} if folder.is_dir() else {})
+            self.assertEqual(media(after), media(before))
+            for page in after.rglob('*.html'):
+                self.assertNotIn('livia.tif', page.read_text(encoding='utf-8'), page)
+
+
 @unittest.skipUnless(tg._PIL, 'Pillow not installed')
 class UnreadablePictureTests(_Previews):
     def _unreadable(self, name, make=None):

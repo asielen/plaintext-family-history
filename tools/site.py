@@ -4501,41 +4501,124 @@ def _hero_picture_ref(fha_config: dict) -> str | None:
     return ref or None
 
 
-def _find_hero_picture(archive_root: Path, fha_config: dict, ref: str) -> Path | None:
-    """Where the banner's file is, for the Pictures step: the ways the page
-    build looks (`_resolve_asset_path`), without any privacy decision. A
-    miss only means the page build makes the banner itself."""
+def _photos_root_dir(archive_root: Path, fha_config: dict) -> Path | None:
+    """The photos root on disk, from fha.yaml's `roots: photos`, or None."""
     roots = fha_config.get('roots')
     photos_root = roots.get('photos') if isinstance(roots, dict) else None
-    candidates: list[Path] = []
+    if not photos_root:
+        return None
+    base = Path(photos_root)
+    return base if base.is_absolute() else archive_root / base
+
+
+def _photo_name_matches(archive_root: Path, fha_config: dict,
+                        names: list[str]) -> dict[str, list] | None:
+    """The photos under the photos root named by each bare file name in
+    `names`, as {name: [up to two matching paths, folders that would not
+    open]}, found in ONE walk of the photos root however many names are
+    asked, and never inside a folder `photos_ignore:` leaves out. None when
+    that setting cannot be read (the scan names it; the site declines to
+    guess rather than fail a build over a setting it only reads).
+
+    The page build's bare-name look (`_SiteBuilder._photo_name_walk`) and
+    the Pictures step's (`_find_chosen_pictures`) both come here, so `fha
+    site pictures` saves a copy of exactly the file the page will draw. A
+    name with no wildcard is matched by file name (case as the disk treats
+    it); one with `*`, `?` or `[` as `rglob` would match it."""
+    pr = _photos_root_dir(archive_root, fha_config)
+    out: dict[str, list] = {n: [[], []] for n in names}
+    if pr is None or not names:
+        return out
     try:
-        candidates.append(resolve_path(ref, fha_config, archive_root))
-    except Exception:  # noqa: BLE001
-        pass
-    candidates.append(archive_root / ref)
-    base = None
-    if photos_root:
-        base = Path(photos_root)
-        if not base.is_absolute():
-            base = archive_root / base
-        candidates += [base / ref, base / ref.rsplit('/', 1)[-1]]
-    for cand in candidates:
-        try:
-            if cand.is_file():
-                return cand
-        except OSError:
+        is_ignored = photos_ignore_matcher(photos_ignore_patterns(fha_config))
+    except RuntimeError:
+        return None
+    plain: dict[str, list[str]] = {}
+    patterns = []
+    for n in names:
+        if any(c in n for c in '*?['):
+            patterns.append(n)
+        else:
+            plain.setdefault(os.path.normcase(n), []).append(n)
+    matches: dict[str, list[Path]] = {n: [] for n in names}
+    unreadable: list[Path] = []
+    try:
+        if pr.is_dir():
+            for m in walk_files(pr, on_error=unreadable_dir_recorder(unreadable)):
+                hits = list(plain.get(os.path.normcase(m.name), []))
+                hits += [n for n in patterns if m.match(n)]
+                hits = [n for n in hits if len(matches[n]) < 2]
+                if not hits:
+                    continue
+                try:
+                    rel = m.relative_to(pr).as_posix()
+                except ValueError:  # pragma: no cover - walk result is under pr
+                    continue
+                if _under_ignored_path(rel, is_ignored) or not m.is_file():
+                    continue
+                for n in hits:
+                    matches[n].append(m)
+                if all(len(found) > 1 for found in matches.values()):
+                    break
+        # Only a folder this guess would have ANSWERED from can spoil the
+        # count: a shut folder inside an ignored export hides no candidate.
+        unreadable = [d for d in unreadable if not _under_ignored_dir(d, pr, is_ignored)]
+    except OSError:
+        return None
+    shut = sorted(str(d) for d in unreadable)
+    return {n: [sorted(str(m) for m in matches[n]), shut] for n in names}
+
+
+def _find_chosen_pictures(archive_root: Path, fha_config: dict,
+                          refs: list[str]) -> dict[str, Path]:
+    """Where the files of pictures placed by hand are (the banner, a chosen
+    portrait, a picture in the writing), for the Pictures step: looked for
+    the ways the page build looks for a path or file name
+    (`_SiteBuilder._resolve_asset_path`), with no privacy decision. A bare
+    file name that is not where it was written is looked for under the
+    photos root in one walk for all of them (`_photo_name_matches`), and
+    is found only when exactly one file outside `photos_ignore:` has that
+    name and no folder that would not open could hide another. A miss only
+    means the page build looks for itself. {ref: file} for those found."""
+    pr = _photos_root_dir(archive_root, fha_config)
+    found: dict[str, Path] = {}
+    bare: list[str] = []
+    for raw in refs:
+        ref = str(raw).strip().replace('\\', '/')
+        if not ref:
             continue
-    if base is not None and '/' not in ref and Path(ref).suffix.lower() in _IMAGE_SUFFIXES:
-        matches: list[Path] = []
+        candidates: list[Path] = []
         try:
-            for dirpath, _dirs, files in os.walk(base):
-                matches += [Path(dirpath) / f for f in files if f == ref]
-                if len(matches) > 1:
-                    return None
-        except OSError:
-            return None
-        return matches[0] if matches else None
-    return None
+            candidates.append(resolve_path(ref, fha_config, archive_root))
+        except Exception:  # noqa: BLE001
+            pass
+        candidates.append(archive_root / ref)
+        if pr is not None:
+            candidates += [pr / ref, pr / ref.rsplit('/', 1)[-1]]
+        for cand in candidates:
+            try:
+                if cand.is_file():
+                    found[raw] = cand
+                    break
+            except OSError:
+                continue
+        else:
+            if pr is not None and '/' not in ref and Path(ref).suffix.lower() in _IMAGE_SUFFIXES:
+                bare.append(raw)
+    if bare:
+        walked = _photo_name_matches(archive_root, fha_config, sorted(set(bare))) or {}
+        for raw in bare:
+            matches, shut = walked.get(raw) or ([], [])
+            if len(matches) == 1 and not shut:
+                found[raw] = Path(matches[0])
+    return found
+
+
+def _find_hero_picture(archive_root: Path, fha_config: dict, ref: str) -> Path | None:
+    """Where the banner's file is, for the Pictures step
+    (`_find_chosen_pictures`). A miss only means the page build makes the
+    banner itself."""
+    return _find_chosen_pictures(archive_root, fha_config, [ref]).get(ref)
 
 
 def _hand_placed_picture_refs(conn: sqlite3.Connection, archive_root: Path) -> list[str]:
@@ -4590,7 +4673,8 @@ def _wanted_kwargs(archive_root: Path, fha_config: dict, conn: sqlite3.Connectio
         scan_rank=_scan_rank, hero_ref=ref,
         hero_find=lambda r: _find_hero_picture(archive_root, fha_config, r),
         hero_edge=hero_edge,
-        chosen_refs=lambda: _hand_placed_picture_refs(conn, archive_root))
+        chosen_refs=lambda: _hand_placed_picture_refs(conn, archive_root),
+        chosen_find=lambda refs: _find_chosen_pictures(archive_root, fha_config, refs))
 
 
 class _PicturePool:
@@ -24369,59 +24453,10 @@ class _SiteBuilder:
         as [up to two matching paths, folders that would not open], or None
         when the root's `photos_ignore:` setting cannot be read. Kept in the
         build record (`photo_name_walks`) so a `--changed` build can walk
-        again and see whether a photo of that name came, went or moved."""
-        roots = self.fha_config.get('roots')
-        photos_root = roots.get('photos') if isinstance(roots, dict) else None
-        if not photos_root:
-            return [[], []]
-        pr = Path(photos_root)
-        if not pr.is_absolute():
-            pr = self.archive_root / pr
-        try:
-            is_ignored = photos_ignore_matcher(photos_ignore_patterns(self.fha_config))
-        except RuntimeError:
-            # A malformed photos_ignore: is the scan's error to report in
-            # plain words; the site just declines to guess rather than
-            # failing a whole build over a setting it only reads.
-            return None
-        unreadable: list[Path] = []
-        matches: list[Path] = []
-        try:
-            if pr.is_dir():
-                for m in walk_files(
-                        pr, on_error=unreadable_dir_recorder(unreadable)):
-                    # `PurePath.match` on a bare name is exactly what
-                    # `rglob(ref)` matched (same fnmatch rules, same
-                    # platform case-sensitivity), so a ref that happens to
-                    # carry a `*` or `?` still behaves as it always did.
-                    if not m.match(ref):
-                        continue
-                    try:
-                        rel = m.relative_to(pr).as_posix()
-                    except ValueError:  # pragma: no cover - walk result is under pr
-                        continue
-                    if _under_ignored_path(rel, is_ignored):
-                        continue
-                    if m.is_file():
-                        matches.append(m)
-                        if len(matches) > 1:
-                            break
-            # Only a folder this guess would have ANSWERED from can spoil
-            # the count. `unreadable` is collected over the whole photos
-            # root, but the loop above refuses every match under
-            # `photos_ignore:` anyway, so a shut folder inside a
-            # `Flickr Export` subtree cannot hide a second candidate: there
-            # are no candidates in there to hide. Dropping the hero photo
-            # over it is a refusal the guard has not earned - and
-            # `photos_ignore:` exists precisely to name bulk exports, which
-            # are exactly the things that sit on drives that come and go.
-            unreadable = [
-                d for d in unreadable
-                if not _under_ignored_dir(d, pr, is_ignored)
-            ]
-        except OSError:
-            return None
-        return [sorted(str(m) for m in matches), sorted(str(d) for d in unreadable)]
+        again and see whether a photo of that name came, went or moved. The
+        walk is `_photo_name_matches`, which the Pictures step shares."""
+        found = _photo_name_matches(self.archive_root, self.fha_config, [ref])
+        return None if found is None else found[ref]
 
     def _resolve_sid_image(self, ref: str) -> Path | None:
         """Resolve an `S-id` photo reference through the main index's
