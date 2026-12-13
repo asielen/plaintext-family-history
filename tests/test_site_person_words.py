@@ -174,21 +174,22 @@ class PersonPageWordsTests(_Base):
         self.assertRegex(glance, r'Daughter <a[^>]*>Ethel Hartley</a>, with <a[^>]*>Margaret Cole</a>')
         self.assertNotIn('daughter of Thomas', glance)
 
-    def test_an_undated_line_is_left_out_of_the_timeline_but_not_the_page(self):
-        # Plan A4: no undated line in the timeline, but no fact vanishes: an
-        # undated occupation is listed under it, with its record number.
+    def test_an_undated_line_is_left_off_the_page_outside_the_workbench(self):
+        # An undated occupation is not in the timeline and not listed under
+        # it either: the page has no "Also recorded, with no date" list.
         self._family()
         self._run(linked=False)
         page = self._read(f'persons/{TOM}.html')
-        tl = page[page.index('<div class="timeline">'):page.index('also-recorded-head')]
-        self.assertNotIn('Bookkeeper', tl)
+        self.assertNotIn('Bookkeeper', self._glance(page))
+        self.assertIn('Bookkeeper', page[page.index('id="records"'):])   # the Records list has it
+        self.assertNotIn('Also recorded', page)
+        self.assertNotIn('also-recorded', page)
         self.assertNotIn('<h3>Undated</h3>', page)
-        also = page[page.index('Also recorded, with no date'):]
-        also = also[:also.index('</ul>')]
-        self.assertIn('Bookkeeper', also)
-        self.assertIn('fn-ref', also)
-        # A family tie the family sentences already say is not listed again.
-        self.assertNotIn('Margaret Cole', also)
+        # The workbench still lists it, under "Undated", for its edit links.
+        self._run(linked=True, workbench=True)
+        page = self._read(f'persons/{TOM}.html')
+        self.assertIn('<h3>Undated</h3>', page)
+        self.assertIn('Bookkeeper', page[page.index('<h3>Undated</h3>'):])
 
     def test_status_tags_stay_home_and_six_tags_show(self):
         tags = ['brick-wall', 'priority', 'Railroad worker', 'Freemason', 'Odd Fellow',
@@ -224,7 +225,7 @@ class PersonPageWordsTests(_Base):
         self._run(linked=True, workbench=True)
         page = self._read(f'persons/{TOM}.html')
         self.assertIn('<h3>Undated</h3>', page)
-        self.assertIn('Bookkeeper', page)
+        self.assertIn('Bookkeeper', page[page.index('<h3>Undated</h3>'):])
 
     def test_key_facts_name_the_spouse_and_the_children(self):
         self._family()

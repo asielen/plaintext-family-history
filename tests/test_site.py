@@ -1301,13 +1301,15 @@ class PersonPageTests(_Base):
         self.assertIn('<h3>Undated</h3>', timeline_html)
         self.assertLess(timeline_html.index('Lived in Millbrook'), timeline_html.index('<h3>Undated</h3>'))
         self.assertLess(timeline_html.index('<h3>Undated</h3>'), timeline_html.index('Worked as a farmer'))
-        # The shared page keeps it out of the timeline and lists it under
-        # it, "Also recorded, with no date", with no Undated heading.
-        self._run(linked=True)
-        page = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertNotIn('<h3>Undated</h3>', page)
-        listed = page[page.index('Also recorded, with no date'):]
-        self.assertIn('Worked as a farmer', listed)
+        # The shared and linked pages carry no undated line at all: not in
+        # the timeline, and no "Also recorded, with no date" list under it.
+        for linked in (True, False):
+            self._run(linked=linked)
+            page = self._read('persons/p-aaaaaaaaaa.html')
+            self.assertNotIn('<h3>Undated</h3>', page)
+            self.assertNotIn('Also recorded', page)
+            self.assertNotIn('also-recorded', page)
+            self.assertNotIn('Worked as a farmer', page[:page.index('id="records"')])
 
     def test_timeline_collects_every_undated_entry_under_one_heading(self):
         # The other half of #128, and the one #129's heading made visible: a

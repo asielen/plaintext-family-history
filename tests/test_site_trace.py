@@ -459,6 +459,28 @@ class TraceAuditTests(unittest.TestCase):
         text = self.st.words(self._trace(f'persons/{THOMAS}.html', section))
         self.assertIn(f'and {len(everything) - 8} more (all of them with --json)', text)
 
+    def test_an_undated_line_is_not_traced_to_the_timeline(self):
+        # An undated line is not on the shared page's timeline (it is in
+        # Records), so the timeline part names none of those records.
+        louisa = 'p-nf819w33dy'
+        conn = self.st._open_index(self.root)
+        try:
+            undated = {r[0] for r in conn.execute(
+                "SELECT c.id FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id "
+                "WHERE cp.person_id = ? AND c.type = 'relationship' AND c.status = 'accepted' "
+                "AND (c.date_edtf IS NULL OR c.date_edtf = '') "
+                "AND c.value LIKE '%raised her stepson%'", (louisa,))}
+            self.assertTrue(undated)
+            site_view, _evidence = self.st._site_view(self.root, self.out, None, conn, 'person', louisa)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    ids = site_view.trace_claims('person', louisa, 'timeline', self.out / 'persons')
+            finally:
+                site_view.close()
+        finally:
+            conn.close()
+        self.assertEqual(undated & set(ids), set())
+
     def test_a_second_marriage_row_finds_its_claims(self):
         page = 'persons/p-nf819w33dy.html'
         parsed = self.st.read_page(self.out / page)

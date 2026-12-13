@@ -201,7 +201,7 @@
 
   {#- A section with nothing in it is left out, heading and all (#606): a
       page with no dated record and no place has no "Life at a glance". -#}
-  {%- set has_timeline = person.timeline or person.lived or person.undated or workbench %}
+  {%- set has_timeline = person.timeline or person.lived or workbench %}
   {% if has_timeline %}
   {{ section_open('timeline') }}
   <h2 class="section-heading">Life at a glance</h2>
@@ -221,9 +221,9 @@
       first, never repeating the page's own name or the line's own date
       (site.py `_composed_line`, `life_line_html`). Where the person was
       living runs down the left edge, each place beside the lines of its
-      years (`timeline_periods`). Undated lines are left out (the family
-      sentences at the top already say who the parents and children are),
-      except a tie those sentences never say. -#}
+      years (`timeline_periods`). Undated lines are left out of every build
+      but the workbench, which lists them under "Undated" for their edit
+      links; the page's Records list still has every record. -#}
   {%- macro tl_line(e) -%}
   {%- set cls = [] %}
   {%- if e.kind == 'context' %}{% set _ = cls.append('tl-context') %}
@@ -272,18 +272,6 @@
   </ul>
   {% endif %}
   {% if person.periods or (workbench and person.undated) %}</div>{% endif %}
-  {% if person.undated and not workbench %}
-  {#- Every other build: the undated facts the rest of the page does not
-      say (plan A4), in a plain list under the timeline, never in it. -#}
-  <h3 class="also-recorded-head">Also recorded, with no date</h3>
-  <ul class="also-recorded">
-    {%- for e in person.undated %}
-    <li>{% if e.type_word %}{{ e.type_word }}: {% endif %}{{ e.value }}{% if e.place_short and not e.place_redundant %} {{ e.place_prep }} {{ e.place_short }}{% endif %}{% if e.source_html %}&nbsp;{{ e.source_html }}{% endif %}
-      {%- if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif -%}
-    </li>
-    {%- endfor %}
-  </ul>
-  {% endif %}
   {#- One note under the timeline, saying only what the page shows. -#}
   {% if person.has_family_rows or person.has_ages or person.lived %}
   <p class="note glance-note{% if person.has_family_rows %} timeline-legend{% endif %}">

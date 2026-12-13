@@ -200,8 +200,22 @@ class WhatMakesAPageThinTests(_StubBase):
         self._run(linked=False)
         page = self._read(f'persons/{self.ADA}.html')
         self.assertNotIn('thin-invite', page)
-        # Her own line, verb first, under the timeline's undated list.
-        self.assertIn('Enslaved by Thomas Edward Hartley', _visible(page))
+        # Her own line, verb first, as a row at the end of Key facts.
+        facts = page[page.index('id="key-facts"'):page.index('</section>', page.index('id="key-facts"'))]
+        self.assertIn('Enslaved by Thomas Edward Hartley', _visible(facts))
+        self.assertNotIn('Also recorded', page)
+        self.assertNotIn('<h3>Undated</h3>', page)
+
+    def test_an_undated_occupation_is_not_a_key_fact(self):
+        self._ada()
+        self._seed_source('s-0000000023', 'Estate inventory', source_type='other',
+                          people=(self.ADA,))
+        self._seed_claim('c-0000000023', 's-0000000023', 'occupation', 'Bookkeeper',
+                         persons=(self.ADA,))
+        self._run(linked=False)
+        page = self._read(f'persons/{self.ADA}.html')
+        self.assertIn('thin-invite', page)
+        self.assertNotIn('Bookkeeper', _visible(page[:page.index('id="records"')]) if 'id="records"' in page else _visible(page))
 
     def test_a_newspaper_clipping_lifts_the_page(self):
         self._ada()

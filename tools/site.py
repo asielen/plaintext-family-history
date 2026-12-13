@@ -6484,10 +6484,11 @@ def _only_a_family_tie(entry: dict) -> bool:
     """True for a person-page timeline line that only records a family tie:
     an undated relationship claim with no drawn mark that ties the person to
     a relative the family sentences name (`family_tie`, set by
-    `_person_timeline`). It says what those sentences say, so it does not by
-    itself lift a page out of #606's thin page. Any other tie (enslaved by,
-    an employer, a word the family sentences do not read) is a fact the page
-    must keep."""
+    `_person_timeline`). It says what those sentences say, so the page has
+    no Key facts row for it. Any other undated tie (enslaved by, an
+    employer, a word the family sentences do not read) is a fact the page
+    must keep, and it is the one thing an undated line gets on a page
+    outside the workbench: a row at the end of Key facts (`_other_tie_rows`)."""
     return (entry.get('kind') == 'own' and entry.get('type') == 'relationship'
             and not entry.get('date') and not entry.get('mark')
             and bool(entry.get('family_tie')))
@@ -14900,20 +14901,15 @@ class _SiteBuilder:
          stories_entries, research_entries, research_items,
          question_items) = self._person_prose(row, page_dir)
         timeline = self._person_timeline(pid, page_dir, {r['audio_id'] for r in recordings})
-        # Undated lines leave the timeline (plan A4): the family sentences
-        # at the top already name the parents and children they carried.
-        # Any other undated fact (an occupation, "enslaved by", "raised her
-        # stepson Warren as her own") is found nowhere else on the page, so
-        # it is listed under the timeline. The workbench keeps every undated
-        # line, under "Undated", for its edit links.
+        # Undated lines leave the timeline (plan A4). Only the workbench keeps
+        # them, under "Undated", for their edit links; every other build
+        # leaves them off the page (the Records list still has each record).
         undated = [e for g in timeline if g['decade'] is None for e in g['entries']]
         timeline = [g for g in timeline if g['decade'] is not None]
+        tie_rows = []
         if not self.workbench:
-            # Outside the workbench an undated fact is not lost: it is listed
-            # under the timeline, "Also recorded, with no date", unless it is
-            # a family tie the family sentences already say in full.
-            undated = [e for e in undated
-                       if not _only_a_family_tie(e) or not e.get('composed')]
+            tie_rows = self._other_tie_rows(undated)
+            undated = []
         if self.timeline_record_pictures:
             # The trial (plan, decision 2): a line whose record has a scan
             # carries that scan's small picture, the one its Records row
@@ -14930,6 +14926,7 @@ class _SiteBuilder:
         at = next((i for i, r in enumerate(summary)
                    if r['label'] in (_VITAL_LABELS['death'], _VITAL_LABELS['burial'])), len(summary))
         summary[at:at] = self._family_fact_rows(pid, lived, page_dir)
+        summary.extend(tie_rows)
         # The stories and photographs the page shows (none takes a footnote).
         # The written stories as the Stories page's picture cards, and the
         # clippings as its record rows with the newspaper tag, so a
@@ -14953,15 +14950,14 @@ class _SiteBuilder:
         # tree, the records and one plain line saying so. Anything else the
         # page shows lifts it out: a biography, a story, a clipping, a
         # photograph, a recording, a place on the strip or a timeline line.
-        # The one line that does not is an undated tie to a relative the
-        # family sentences already name ("Ethel is a child of Thomas and
-        # Margaret"), which is all a tree brought in from another program
-        # gives most people. The workbench keeps every section for its
-        # editing links.
+        # A tie to a relative the family sentences already name ("Ethel is a
+        # child of Thomas and Margaret"), which is all a tree brought in
+        # from another program gives most people, does not lift it, and an
+        # undated line is not on the page outside the workbench, so it never
+        # does. The workbench keeps every section for its editing links.
         thin = not (biography_html or stories_html or lived or written_stories
                     or newspaper_stories or photos or related_photos or recordings
-                    or any(not _only_a_family_tie(e) for g in timeline for e in g['entries'])
-                    or any(not _only_a_family_tie(e) for e in undated))
+                    or any(g['entries'] for g in timeline) or tie_rows)
         short = thin and not self.workbench
         if short:
             timeline = []
@@ -16332,6 +16328,39 @@ class _SiteBuilder:
                 break
         return spouse, event
 
+    def _undated_entries(self, pid: str, page_dir: Path) -> list[dict]:
+        return [e for g in self._person_timeline(pid, page_dir) if g['decade'] is None
+                for e in g['entries']]
+
+    def _undated_claim_ids(self, pid: str, page_dir: Path) -> set[str]:
+        return {e['claim_id'] for e in self._undated_entries(pid, page_dir) if e.get('claim_id')}
+
+    def _other_tie_entries(self, pid: str, page_dir: Path) -> list[dict]:
+        """The undated ties that have a Key facts row (`_other_tie_rows`)."""
+        return [e for e in self._undated_entries(pid, page_dir)
+                if e.get('kind') == 'own' and e.get('type') == 'relationship'
+                and not _only_a_family_tie(e)]
+
+    def _other_tie_rows(self, undated: list[dict]) -> list[dict]:
+        """A Key facts row for each undated tie the family sentences do not
+        say ("Enslaved by Thomas Edward Hartley", "Employed by ..."), in the
+        words and with the record number the timeline's own line for it
+        has, so a person known only by such a tie keeps it on the page and
+        the same privacy rules apply to the other person named. Other
+        undated lines (an occupation, a residence) stay in Records."""
+        rows = []
+        for e in undated:
+            if e.get('kind') != 'own' or e.get('type') != 'relationship' or _only_a_family_tie(e):
+                continue
+            value = e['value']
+            if e.get('unconfirmed'):
+                value = self._markup(f'{value} <span class="claim-flag flag-unconfirmed">unconfirmed</span>')
+            rows.append({'label': 'Other ties', 'fact': 'other-ties' if not rows else '',
+                         'value': value, 'place': '', 'source_html': e['source_html'],
+                         'missing': False, 'provisional': False,
+                         'confidence': e.get('confidence') or '', 'claim_id': e['claim_id']})
+        return rows
+
     def _family_fact_rows(self, pid: str, lived: list[dict], page_dir: Path) -> list[dict]:
         """The Children and Lived in key facts (plan H): how many children
         and who, oldest first, each linked; and the places the records put
@@ -16666,6 +16695,8 @@ class _SiteBuilder:
         if page == 'person':
             if part in ('key-facts', 'fact-notes', 'alt-names'):
                 summary = self._person_summary(rid, page_dir)
+                if part == 'key-facts' and not self.workbench:
+                    ids += [e['claim_id'] for e in self._other_tie_entries(rid, page_dir)]
                 for row, fkey, picked, found in self._fact_evidence(rid, summary):
                     if part == 'fact-notes':
                         # Every record the note names (`_fact_note_shows`):
@@ -16688,6 +16719,11 @@ class _SiteBuilder:
             elif part == 'timeline':
                 picked = self._person_timeline_claims(rid)
                 ids = [r['id'] for r in picked['rows']]
+                if not self.workbench:
+                    # An undated line is not in the timeline outside the
+                    # workbench; the Key facts row of an other tie is.
+                    off = self._undated_claim_ids(rid, page_dir)
+                    ids = [i for i in ids if i not in off]
                 ids += [ev['claim_id'] for ev in picked['family']['events']]
                 ids += [cid for _eid, _role, view in picked['event_lines'] for cid in view.claims]
                 # The made-up "Living in ..." line of a home no other line
@@ -18209,6 +18245,7 @@ class _SiteBuilder:
             # The drawn mark for a birth, a marriage, a move and so on.
             'mark': self._symbol_href(mark, page_dir) if mark else None,
             'family_tie': family_tie,
+            'claim_id': r['id'],
             # The child a tie line is about, for `_fold_child_ties`.
             'child_tie': (self._child_tie(pid, r['id'])
                           if family_tie and composed is not None else None),
