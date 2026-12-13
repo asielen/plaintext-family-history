@@ -387,15 +387,15 @@ class SharedSiteTests(_SiteBase):
 
     def test_a_census_naming_a_living_grandson_stays_on_the_dead_heads_page(self):
         self.census()
-        # A census makes no timeline line of its own words: a stay no
-        # other line falls in reads "Living in Riverside" in 1940, and names
-        # no one else on the record.
+        # A census makes no timeline line of its own words: it keeps Calvin
+        # in his Riverside box, which runs from his 1910 wedding there to
+        # the 1940 census, and names no one else on the record.
         page = self.page(f'persons/{CALVIN}.html')
         timeline = page[page.index('<div class="timeline">'):]
         timeline = timeline[:timeline.index('</section>')]
-        line = next(li for li in re.findall(r'<li.*?</li>', timeline, re.S) if '1940' in li)
-        self.assertIn('Living in', line)
-        self.assertIn('Riverside', line)
+        box = re.search(r'<p class="tl-place[^"]*">.*?</p>', timeline, re.S).group(0)
+        self.assertIn('Riverside', box)
+        self.assertIn('1910 to 1940', box)
         self.assertNotIn('Pip', timeline)
         # Its source is cited by name and linked, not withheld.
         self.assertIn('s-8888888888.html', self.page(f'persons/{CALVIN}.html'))
