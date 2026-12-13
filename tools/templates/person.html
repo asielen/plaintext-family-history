@@ -280,6 +280,12 @@
     {%- if person.has_ages %}{% if person.has_family_rows %} {% endif %}The ages are {{ person.given }}'s, worked out from the recorded dates, so "5 or 6" means the records do not say which.{% endif %}
     {%- if person.has_boxes %}{% if person.has_family_rows or person.has_ages %} {% endif %}The towns with their years are where the records place {{ person.given }}, each from the first record there until the next town, worked out from censuses, residences and other dated records.{% endif %}</p>
   {% endif %}
+  {#- The way to every record in date order: the Records list below, already
+      oldest first; vendor/fha-records.js also clears its filters. The count
+      is that list's own, so the shared site counts what it shows. -#}
+  {%- if person.periods and person.records and person.records.rows | length > 1 %}{% set by_date = person.records.rows | length %}
+  <p class="records-by-date"><a href="#records" data-records-by-date>All {{ '{:,}'.format(by_date) }} records, by date</a></p>
+  {%- endif %}
   {% if has_timeline %}</section>{% endif %}
   {% if person.life_map %}
   {#- The map of the places in the life (#606), turned on with
