@@ -128,10 +128,18 @@ class SharedBuildTests(unittest.TestCase):
     def test_the_deceased_residents_claim_keeps_its_words_and_names_the_town(self):
         # The claim's wording is the owner's and prints as written; its
         # place is the restricted house, which shows as Fairview (SPEC 15).
+        # The timeline gives the fact in its own words, one row per fact
+        # (TOOLING §12, "Life at a glance: one row per fact"), and this
+        # home is already his Fairview box; the record's words are in
+        # Records, under what the record says, with the town as its place.
         page = (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
         line = next(ln for ln in page.splitlines() if '214 North 5th Street' in ln)
-        self.assertIn(f'214 North 5th Street, <a href="../places/{FAIRVIEW}.html">Fairview</a>', line)
-        self.assertNotIn(MARKED, line)
+        said = re.search(r'<li class="says-[^"]*">(?:(?!</li>).)*214 North 5th Street.*?</li>',
+                         line).group(0)
+        self.assertIn('lived at 214 North 5th Street from about 1885', said)
+        self.assertIn(f'<small><a href="../places/{FAIRVIEW}.html">Fairview</a></small>', said)
+        self.assertNotIn(MARKED, page)
+        self.assertNotIn('214 N 5th St', page)        # the house's registry name
         self.assertNotIn('Fairview, Kansas', line)   # the house's written place_text
 
     def test_fairview_lists_neither_address_and_labels_the_row_at_fairview(self):

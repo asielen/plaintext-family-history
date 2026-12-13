@@ -643,6 +643,7 @@ import site_shared  # noqa: E402 - shared pages written only when they change
 import site_noop  # noqa: E402 - the quick build that stops when nothing changed
 import site_sections  # noqa: E402 - the published names of every page and section
 import site_towns  # noqa: E402 - which town a place is in
+import site_milestones  # noqa: E402 - the timeline as one row per fact
 
 configure_utf8_stdout()
 
@@ -17504,14 +17505,14 @@ class _SiteBuilder:
                     ids += [rec['id'] for rec in self._fact_cited(found)]
             elif part == 'timeline':
                 picked = self._person_timeline_claims(rid)
-                ids = [r['id'] for r in picked['rows']]
-                if not self.workbench:
-                    # An undated line is not in the timeline outside the
-                    # workbench; the Key facts row of an other tie is.
-                    off = self._undated_claim_ids(rid, page_dir)
-                    ids = [i for i in ids if i not in off]
-                ids += [ev['claim_id'] for ev in picked['family']['events']]
-                ids += [cid for _eid, _role, view in picked['event_lines'] for cid in view.claims]
+                # Every record behind each row (one row stands for many,
+                # `_milestone_rows`); the workbench also lists its undated
+                # lines.
+                ids = [c for m in self._milestone_rows(rid, picked, page_dir)['rows']
+                       for c in m['claims']]
+                if self.workbench:
+                    ids += [e['claim_id'] for e in self._undated_entries(rid, page_dir)
+                            if e.get('claim_id')]
                 # The place boxes come from the records that put the person
                 # in each town (a census, a residence), and the made-up
                 # "Living in ..." line of a box no other line falls in cites
@@ -17558,6 +17559,33 @@ class _SiteBuilder:
         else:
             return None
         return list(dict.fromkeys(normalize_id(str(i)) for i in ids if i))
+
+    def trace_timeline_rows(self, rid: str, page_dir: Path) -> list[dict]:
+        """A person page's timeline row by row, for `fha site trace`: each
+        row's date and words as the page prints them, the rule that made it
+        (`site_milestones`' rule names) and every record behind it (its
+        claims, and the sources it counts: an event row counts the records
+        its event lists as well), then each row a drop step took off
+        (`left_off`: the step). Reads the same rows the page draws
+        (`_milestone_rows`)."""
+        rid = normalize_id(rid)
+        found = self._milestone_rows(rid, self._person_timeline_claims(rid), page_dir)
+
+        def plain(x) -> str:
+            return ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', str(x or ''))).split())
+
+        def one(m: dict, step: str | None) -> dict:
+            e = m['entry']
+            counted = m.get('event_claims') or [
+                {'id': c, 'source_id': self._claim_source(c)} for c in m['claims'] if c]
+            return {'date': plain(e.get('date')), 'words': plain(e.get('value') or e.get('sentence')),
+                    'rule': m['rule'],
+                    'claims': list(dict.fromkeys(normalize_id(str(c)) for c in m['claims'] if c)),
+                    'sources': list(dict.fromkeys(normalize_id(str(c['source_id']))
+                                                  for c in counted if c['source_id'])),
+                    'left_off': step}
+        return ([one(m, None) for m in found['rows']]
+                + [one(m, step) for m, step in found['dropped']])
 
     def _fact_evidence(self, pid: str, summary: list[dict]) -> list[tuple[dict, str, dict, dict]]:
         """For each Key facts row of `_person_summary` drawn from a record:
@@ -18770,29 +18798,24 @@ class _SiteBuilder:
         family, event_lines = picked['family'], picked['event_lines']
         own_birth, own_death = family['birth'], family['death']
 
-        # Own rows keep the SQL order; a family row goes after own rows on
-        # the same day, in source and claim id order, so two builds match.
-        # Each line goes by the year a reader sees, then its exact date, so
-        # "1899 (unconfirmed)" and "about 1899" sit among the other 1899
-        # lines, not before September 1898 where their widened earliest
-        # date would put them. Every shape goes by its earliest real year
-        # (`_shown_years`): a set or a "1895%" has only the year-1 stand-in
-        # for a widened date, which must never reach the key.
+        # The dated rows are the life in about twenty lines, one per fact
+        # (`_milestone_rows`, TOOLING §12 "Life at a glance: one row per
+        # fact"). The records with no date still make their lines here, for
+        # the workbench's Undated list and Key facts' "Other ties".
         order = _timeline_when
 
         items: list[tuple] = []
         for seq, r in enumerate(rows):
             key = order(r['date_edtf'], r['date_min'], r['date_max'])
-            items.append(((0 if key else 1, key, 0, (seq,)), r, None))
-        for ev in family['events']:
-            items.append(((0, order(ev['date_edtf'], ev['date_min'], ev['date_max']), 1,
-                           ev['sort_key'][3:]), None, ev))
+            if not key:
+                items.append(((1, key, 0, (seq,)), r, None))
         for seq, (eid, role, view) in enumerate(event_lines, start=len(rows)):
             date, lo, hi = self._event_date(view)
             key = order(date, lo, hi)
-            items.append(((0 if key else 1, key, 0, (seq,)), None,
-                          {'kind': 'event-record', 'eid': eid, 'role': role, 'view': view,
-                           'date_edtf': date, 'date_min': lo, 'date_max': hi}))
+            if not key:
+                items.append(((1, key, 0, (seq,)), None,
+                              {'kind': 'event-record', 'eid': eid, 'role': role, 'view': view,
+                               'date_edtf': date, 'date_min': lo, 'date_max': hi}))
         # Place-history context rows: when a place the person was recorded at
         # changed government between their first and last record there, the
         # timeline says so, marked as background about the place. A shared
@@ -18844,6 +18867,27 @@ class _SiteBuilder:
             groups.append({'decade': None if current == '\x00' else current, 'entries': entries})
         self._fold_child_ties(pid, groups, page_dir)
         groups = [g for g in groups if g['entries']]
+        # The dated rows: one per fact of the life, with the place-history
+        # rows among them by date (a context row after the others on its day).
+        dated = [(e['when'], 1, n, e) for g in groups if g['decade'] is not None
+                 for n, e in enumerate(g['entries'])]
+        dated += [(e['when'], 0, n, e) for n, e in
+                  enumerate(self._milestone_rows(pid, picked, page_dir, players)['entries'])]
+        dated.sort(key=lambda x: (str(x[0] or ''), x[1], x[2]))
+        by_decade: dict[str, list] = {}
+        unread = []      # a date no year can be read from files as undated
+        for _w, _k, _n, e in dated:
+            if e.get('year') is None:
+                unread.append(e)
+            else:
+                by_decade.setdefault(f'{int(e["year"]) // 10 * 10}s', []).append(e)
+        undated = [g for g in groups if g['decade'] is None]
+        if unread:
+            if undated:
+                undated[0]['entries'] = unread + undated[0]['entries']
+            else:
+                undated = [{'decade': None, 'entries': unread}]
+        groups = [{'decade': d, 'entries': es} for d, es in by_decade.items()] + undated
         if not self._for_preview():
             # Only the family site says one thing once: where it does, the
             # preview's timeline has a line more (`fha site --both`).
@@ -18910,13 +18954,855 @@ class _SiteBuilder:
         # One record of a house fire that names her and her daughter as
         # deceased is still her own death line as well.
         family_claims = {ev['claim_id'] for ev in family['events']}
-        rows = [r for r in rows
+        kept = [r for r in rows
                 if (r['id'] not in family_claims
                     and not self._repeats_family_event(r, family['events']))
                 or claim_is_own_vital(self.conn, pid, r['id'], r['type'],
                                       self._vital_subjects)]
-        return {'rows': rows, 'visited': visited_rows, 'family': family,
-                'event_lines': event_lines}
+        # The records a family row stands for besides its own (a second
+        # register of the daughter's birth): its "(2 records)" counts them.
+        repeats = [r for r in rows if r not in kept]
+        return {'rows': kept, 'visited': visited_rows, 'family': family,
+                'event_lines': event_lines, 'family_repeats': repeats}
+
+    # - the timeline as one row per fact (TOOLING §12, "Life at a glance") -
+
+    def _milestone_rows(self, pid: str, picked: dict, page_dir: Path,
+                        players: set[str] = frozenset()) -> dict:
+        """The person's dated timeline as the life in about twenty rows, one
+        per fact (TOOLING §12, "Life at a glance: one row per fact";
+        `site_milestones`): a row stands for every record of its fact and
+        says "(14 records)" in place of fourteen record numbers.
+
+        `picked` is `_person_timeline_claims`, so every record a row counts
+        or names has passed the build's filters: on the family site no
+        restricted claim, none withheld for a living person's sake, and no
+        relative it may not name. A record with no page on this site is
+        neither counted nor cited by number (`_milestone_cites`).
+
+        Which records make which row, in the rule's order: the person's
+        birth, baptism, each marriage, death, burial, immigration and
+        divorce (`_milestone_vitals`); a home row per place box
+        (`_milestone_homes`); one row per job, school and part of military
+        service (`_milestone_doings`); one per membership and per event
+        record of their own (`_milestone_belongings`); the family's births and deaths
+        (`_milestone_family`); every event record they are on. Undated
+        records make no row. Then the rows are sorted (`_milestone_order`)
+        and trimmed to `site_milestones.ROW_LIMIT` by its drop order
+        (`site_milestones.fit_rows`).
+
+        Returns {'entries' (the rows as timeline lines, with `year` and
+        `when`), 'rows' (each row's `rule`, `claims` and line), 'dropped'
+        ((row, step) for each row a drop step took), 'steps' (the drop
+        steps that ran)}. `fha site trace` reads the same answer
+        (`trace_timeline_rows`)."""
+        family = picked['family']
+        ctx = {'pid': pid, 'page_dir': page_dir, 'players': players,
+               'own_birth': family['birth'], 'own_death': family['death']}
+        born = family['birth']
+        years = (self._claim_years(born['date_edtf'], born.get('date_min'))
+                 if born and born.get('date_edtf') else None)
+        ctx['born_year'] = years[0] if years else None
+        rows: list[dict] = []
+        marriages = self._milestone_vitals(ctx, picked, rows)
+        self._milestone_doings(ctx, picked, rows)
+        self._milestone_belongings(ctx, picked, rows)
+        self._milestone_family(ctx, picked, marriages, rows)
+        self._milestone_homes(ctx, rows)
+        self._milestone_order(ctx, rows)
+        kept, steps, dropped = site_milestones.fit_rows(
+            rows, limit=site_milestones.ROW_LIMIT, fold_children=lambda rs: self._milestone_fold_children(ctx, rs))
+        kept.sort(key=lambda m: (m['when'], m.get('seq', 0)))
+        for m in kept:
+            m['entry']['year'] = m['year']
+            m['entry']['when'] = m['when']
+        return {'entries': [m['entry'] for m in kept], 'rows': kept, 'dropped': dropped,
+                'steps': steps}
+
+    def _milestone_when(self, ctx: dict, r) -> str:
+        """Where a record sorts as a row (`_timeline_when`), except that a span
+        of years that starts before the person's birth ("between 1830 and
+        1845" for a man born in 1838) sorts by its end."""
+        key = _timeline_when(r['date_edtf'], r['date_min'], r['date_max'])
+        years = self._claim_years(r['date_edtf'], r['date_min'])
+        born = ctx['born_year']
+        if key and years and born is not None and years[0] < born <= years[1]:
+            key = f'{years[1]:04d} {r["date_max"] or ""}'
+        return key
+
+    def _milestone_add(self, ctx: dict, rows: list, rule: str, r, words: str, claims: list,
+                       **extra) -> dict:
+        """One row from its representative record `r`: the line
+        `_timeline_entry` makes for `r` (its mark, age, flags and "listen"
+        link), with the row's own words, the date in words and the row's
+        records counted (`_milestone_cites`)."""
+        tmp: list[dict] = []
+        self._timeline_entry(ctx['pid'], r, None, tmp, ctx['page_dir'], ctx['own_birth'],
+                             ctx['own_death'], ctx['players'])
+        e = tmp[0]
+        cites, n = self._milestone_cites(r, claims, ctx['page_dir'])
+        if words is None:        # the record's own line, as the timeline wrote it
+            words = str(e.get('value') or e.get('sentence') or '')
+        e.update(value=self._markup(words), type_word='', composed=True, place_redundant=True,
+                 place_short='', family_tie=False, child_tie=None, same_as=None,
+                 value_key=None, title_name=False, source_html=cites,
+                 date=self._milestone_date_html(extra.get('date_raw', r['date_edtf'])))
+        when = extra.pop('when', None) or self._milestone_when(ctx, r) or ''
+        row = {'rule': rule, 'when': when, 'year': int(when[:4]) if when[:4].isdigit() else None,
+               'records': n, 'claims': [c['id'] for c in claims if c['id']], 'entry': e,
+               'seq': len(rows), **extra}
+        if row['year'] is not None:      # a date no year reads from makes no row
+            rows.append(row)
+        return row
+
+    def _milestone_cites(self, r, claims: list, page_dir: Path) -> tuple:
+        """(the citation, how many records) for a row standing for `claims`
+        (rows or dicts with `id` and `source_id`): one record's number when
+        one record the reader can open backs it, "(14 records)" for more,
+        counting each record once. A record with no page on this site (a
+        withheld source) is not counted, and a row resting only on such
+        records cites `r` as the timeline always has (the restricted
+        mark)."""
+        sids: list[str] = []
+        one = None
+        for c in claims:
+            sid = normalize_id(str(c['source_id'])) if c['source_id'] else None
+            if not sid or sid in sids:
+                continue
+            if self._withholds(lambda: sid not in self.source_pages, 'record without a page'):
+                continue
+            sids.append(sid)
+            one = one or c
+        if len(sids) >= 2:
+            return (self._markup(f'<span class="tl-count">'
+                                 f'{site_milestones.count_words(len(sids))}</span>'), len(sids))
+        c = one or r
+        if not c['source_id']:
+            return '', len(sids)
+        return self._markup(self._cite_claim(c['id'], c['source_id'], page_dir)), len(sids)
+
+    def _milestone_date_html(self, raw):
+        """A row's date in words on both sites (`_date_words_html`), with the
+        shapes a row words its own way (`site_milestones.milestone_date_words`:
+        "1858 or 1859", "between 1840 and 1852", "before 15 February 1871");
+        the stored form stays in the markup."""
+        raw = str(raw or '').strip()
+        if not raw:
+            return ''
+        words = site_milestones.milestone_date_words(raw)
+        if words is None:
+            shown = self._date_words_html(raw)
+            if raw.startswith('[..'):
+                shown = self._markup(str(shown).replace('>on or before ', '>before ', 1))
+            return shown
+        return self._markup(f'<span class="date-words" title="{html.escape(raw, quote=True)}">'
+                            f'{_escape(words)}</span>')
+
+    def _milestone_roles(self, cid) -> list[tuple[str, str]]:
+        """(person, role) for each person a claim names, in order."""
+        return [(normalize_id(str(x['person_id'])), str(x['role'] or '').strip().lower())
+                for x in self.conn.execute(
+                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                    'ORDER BY position', (cid,))]
+
+    def _milestone_about(self, pid: str, r) -> bool:
+        """Is the claim the person's own fact (`claim_subjects`, from its
+        roles), not one that names them beside its subject (the employer on
+        his clerk's job, the wife on her husband's discharge)?"""
+        return pid in claim_subjects(r['type'], claim_role_pairs(self._milestone_roles(r['id'])))
+
+    def _milestone_town(self, r) -> site_towns.Town:
+        """The town a record's place is in, as this build names it
+        (`_shared_place`, `_town_of`; a lone name as the place boxes read it)."""
+        text, lid = self._shared_place(r['place_text'], r['place_id'])
+        town = self._town_of(lid or None, text)
+        if town.level == 'none' and not lid:
+            town = self._lone_town(text) or town
+        return town
+
+    def _milestone_place(self, town: site_towns.Town, place_text, page_dir: Path) -> tuple:
+        """(prep, place HTML) for a row: the town, else the state, else the
+        country, the town linking its page when it has one; "at sea" for a
+        place on no land; ('', '') for none. A county, an address, a ward
+        or a hotel is never named: the town reader rolls them up."""
+        if town.level in ('town', 'state', 'country') and town.name:
+            name = _escape(town.name)
+            if town.level == 'town' and town.place_id and town.place_id in self.place_pages:
+                href = html.escape(_rel_href(self.places_dir / _page_filename(town.place_id),
+                                             page_dir), quote=True)
+                name = f'<a href="{href}">{name}</a>'
+            return 'in', name
+        if place_text and site_towns._AT_SEA_RE.search(str(place_text)):
+            return 'at', 'sea'
+        return '', ''
+
+    def _milestone_pick(self, group: list):
+        """The record a row shows: the accepted record Key facts shows
+        (`vital_pick_order`), else, in the preview, the best parked one."""
+        accepted = [r for r in group if r['status'] == 'accepted'] or list(group)
+        return min(accepted, key=self._vital_order(accepted))
+
+    def _milestone_agreeing(self, pick, group: list) -> list:
+        """The records of one fact that agree with the one a row shows, as
+        Key facts' notes read them (`fact_certainty`): records that disagree
+        stay in "Notes on the facts" and are not counted on the row."""
+        recs = [self._certainty_record(x) for x in group
+                if x['status'] == 'accepted' or x is pick]
+        mine = next((rec for rec in recs if rec['id'] == pick['id']), None)
+        if mine is None:
+            return [pick]
+        ids = {rec['id'] for rec in fact_certainty(self.conn, mine, recs, ())['agreeing']}
+        ids.add(pick['id'])
+        return [x for x in group if x['id'] in ids]
+
+    def _milestone_fact_town(self, pick, agree: list) -> site_towns.Town:
+        """The town a vital row names: the shown record's own when it names
+        one; otherwise the commonest town among the records that agree with
+        it, within the state (or country) the shown record names."""
+        town = self._milestone_town(pick)
+        if town.level == 'town':
+            return town
+        counts: dict = {}
+        for r in agree:
+            t = self._milestone_town(r)
+            if t.level != 'town':
+                continue
+            if town.level == 'state' and str(t.state or '').casefold() != town.name.casefold():
+                continue
+            if town.level == 'country' and str(t.country or '').casefold() != town.name.casefold():
+                continue
+            counts.setdefault(t.key, [0, t])[0] += 1
+        if not counts:
+            return town
+        return max(counts.values(), key=lambda x: x[0])[1]
+
+    def _milestone_spouses(self, pid: str, cid) -> frozenset:
+        """Whom a marriage or divorce record ties the person to: the other
+        people it names as husband, wife or one of the couple."""
+        return frozenset(p for p, role in self._milestone_roles(cid)
+                         if p != pid and role in _SPOUSE_ROLES)
+
+    def _milestone_vitals(self, ctx: dict, picked: dict, rows: list) -> dict:
+        """The rows of the person's own life events: birth, baptism, death
+        and burial one row each, each marriage and divorce one row each, and
+        an immigration. Each shows the record Key facts shows
+        (`_milestone_pick`) in the town its agreeing records give
+        (`_milestone_fact_town`), and counts the agreeing records.
+
+        A marriage is one row per husband or wife. A wedding's event record
+        is that marriage's row, counting the marriage's other records too. A
+        marriage record that names no husband or wife joins the marriage Key
+        facts folds it into (`_marriage_fold`, by `_marriage_records_meet`);
+        those that fit none, or more than one, make one "Married" row of
+        their own, as in Key facts.
+        Returns the marriages as {spouse key: [records]} for the family rows'
+        step-child test."""
+        pid, page_dir = ctx['pid'], ctx['page_dir']
+        own: dict[str, list] = {}
+        for r in picked['rows']:
+            if r['type'] in ('birth', 'baptism', 'marriage', 'divorce', 'death', 'burial') and \
+                    self._claim_is_own_vital(pid, r['id'], r['type']):
+                own.setdefault(r['type'], []).append(r)
+        for kind in ('birth', 'baptism', 'death', 'burial'):
+            group = own.get(kind) or []
+            if not group:
+                continue
+            pick = self._milestone_pick(group)
+            if not pick['date_edtf']:
+                continue
+            agree = self._milestone_agreeing(pick, group)
+            prep, place = self._milestone_place(self._milestone_fact_town(pick, agree),
+                                                pick['place_text'], page_dir)
+            self._milestone_add(ctx, rows, kind, pick,
+                                life_line_html(kind, place=place, prep=prep), agree)
+        # Immigration: only a record of the person's own arrival.
+        arrivals = []
+        for r in picked['rows']:
+            if r['type'] != 'immigration' or not r['date_edtf'] or \
+                    site_milestones.is_naturalization(r['value'], r['subtype']):
+                continue
+            people = self._milestone_roles(r['id'])
+            mine = {role for p, role in people if p == pid}
+            if all(p == pid for p, _role in people) or mine & {'immigrant', 'subject'}:
+                arrivals.append(r)
+        if arrivals:
+            pick = self._milestone_pick(arrivals)
+            prep, place = self._milestone_place(self._milestone_town(pick), pick['place_text'],
+                                                page_dir)
+            words = f'Arrived {prep} {place}' if place else 'Immigrated'
+            self._milestone_add(ctx, rows, site_milestones.IMMIGRATION, pick, words, arrivals)
+        # Each event record the person is on is one row, as it always was;
+        # a wedding's stands for that marriage.
+        weddings: dict[frozenset, dict] = {}
+        for eid, role, view in picked['event_lines']:
+            date, lo, hi = self._event_date(view)
+            if not _timeline_when(date, lo, hi):
+                continue
+            e = self._event_timeline_entry(pid, {'eid': eid, 'role': role, 'view': view,
+                                                 'date_edtf': date, 'date_min': lo,
+                                                 'date_max': hi},
+                                           page_dir, ctx['own_birth'], ctx['own_death'])
+            e['date'] = self._milestone_date_html(date)
+            when = self._milestone_when(ctx, {'date_edtf': date, 'date_min': lo, 'date_max': hi})
+            claims = [{'id': cid, 'source_id': self._claim_source(cid)} for cid in view.claims]
+            claims += [{'id': None, 'source_id': s} for s in view.sources]
+            row = {'rule': site_milestones.EVENT, 'when': when, 'year': int(when[:4]),
+                   'claims': list(view.claims), 'entry': e, 'seq': len(rows), 'event_claims': claims,
+                   'date_raw': date, 'date_min': lo, 'date_max': hi}
+            self._milestone_event_cites(row, [])
+            rows.append(row)
+            kind = str(view.kind or '').strip().lower()
+            if role == 'event' and kind in ('wedding', 'marriage'):
+                row['spouse_key'] = frozenset(s for s in view.subjects if s != pid)
+                row['marriage'] = True
+                weddings[row['spouse_key']] = row
+        # Marriages and divorces, one row per husband or wife.
+        groups: dict[frozenset, list] = {}
+        for r in own.get('marriage') or []:
+            groups.setdefault(self._milestone_spouses(pid, r['id']), []).append(r)
+        nameless = groups.pop(frozenset(), [])
+        keep = []
+        fold_to, read = self._milestone_key_facts_fold(pid)
+        for r in nameless:
+            rid = normalize_id(str(r['id']))
+            if rid in read:
+                # Key facts read this record: fold it as Key facts does.
+                hits = [fold_to[rid]] if rid in fold_to else []
+            else:
+                # A parked record the preview shows: the same rule.
+                hits = [k for k, g in groups.items()
+                        if any(self._marriage_records_meet(r, x) for x in g)]
+            if len(hits) == 1:
+                groups.setdefault(hits[0], []).append(r)
+                ctx.setdefault('folded', set()).add(r['id'])
+            else:
+                keep.append(r)
+        if keep:
+            # Fits no one marriage: a "Married" row of its own, as in Key
+            # facts, so a marriage known only from such records still shows.
+            groups[frozenset()] = keep
+        for key, group in groups.items():
+            if key in weddings:
+                wedding = weddings[key]
+                wedding['claims'] += [r['id'] for r in group]
+                self._milestone_event_cites(wedding, group)
+                continue
+            named = [r for r in group if r['id'] not in ctx.get('folded', ())] or group
+            pick = self._milestone_pick(named)
+            if not pick['date_edtf']:
+                continue
+            agree = self._milestone_agreeing(pick, named)
+            agree += [r for r in group if r not in named]
+            prep, place = self._milestone_place(self._milestone_fact_town(pick, agree),
+                                                pick['place_text'], page_dir)
+            partners = [self._person_link(next(iter(key)), page_dir)] if len(key) == 1 else []
+            row = self._milestone_add(ctx, rows, site_milestones.MARRIAGE, pick,
+                                      life_line_html('marriage', partners=partners, place=place,
+                                                     prep=prep), agree,
+                                      spouse_key=key, date_raw=pick['date_edtf'])
+            row['marriage'] = True
+        divorces: dict[frozenset, list] = {}
+        for r in own.get('divorce') or []:
+            divorces.setdefault(self._milestone_spouses(pid, r['id']), []).append(r)
+        for key, group in divorces.items():
+            pick = self._milestone_pick(group)
+            if not pick['date_edtf']:
+                continue
+            partners = [self._person_link(next(iter(key)), page_dir)] if len(key) == 1 else []
+            prep, place = self._milestone_place(self._milestone_town(pick), pick['place_text'],
+                                                page_dir)
+            self._milestone_add(ctx, rows, site_milestones.DIVORCE, pick,
+                                life_line_html('divorce', partners=partners, place=place,
+                                               prep=prep), group)
+        out = {k: list(g) for k, g in groups.items()}
+        for k, w in weddings.items():
+            out.setdefault(k, []).append({'date_min': w['date_min'], 'date_max': w['date_max']})
+        return out
+
+    def _milestone_event_cites(self, row: dict, extra: list) -> None:
+        """An event row's citation: the records the event page lists and the
+        records of the claims it gathers, with `extra` records of the same
+        marriage, as "(N records)" when there are several the reader can
+        open; the event line's own record numbers otherwise."""
+        row['event_claims'] = row['event_claims'] + [
+            {'id': r['id'], 'source_id': r['source_id']} for r in extra]
+        cites, n = self._milestone_cites({'id': None, 'source_id': None},
+                                         row['event_claims'], self.persons_dir)
+        row['records'] = n
+        if n >= 2:
+            row['entry']['source_html'] = cites
+
+    def _milestone_key_facts_fold(self, pid: str) -> tuple[dict, set]:
+        """Where Key facts puts each marriage record that names no husband
+        or wife (`_marriage_fold`): ({record id: the husband or wife of the
+        marriage it joins}, the ids of every marriage record Key facts
+        read), so the timeline and Key facts fold the same records."""
+        groups, folded = self._marriage_fold(pid)
+        fold_to: dict[str, frozenset] = {}
+        read: set[str] = set()
+        for g in groups:
+            named = [x for x in g if x['id'] not in folded]
+            key = self._milestone_spouses(pid, named[0]['id']) if named else frozenset()
+            for x in g:
+                read.add(normalize_id(str(x['id'])))
+                if x['id'] in folded and key:
+                    fold_to[normalize_id(str(x['id']))] = key
+        return fold_to, read
+
+    def _milestone_doings(self, ctx: dict, picked: dict, rows: list) -> None:
+        """Rows for what the person did: one per job, one per school, and
+        their military service.
+
+        A job (`site_milestones.job_phrase`, from the claim's words; one job
+        however spelled, `job_key`) is one row at its first record, "Worked
+        as a miller", in that record's town or the town of one of their
+        records within five years, counting every record of it. A job known
+        from one newspaper item alone makes no row, unless the item sums up
+        a career: its date spans more than one year, or it is an obituary
+        (`_milestone_obituary`). A school (high
+        school and above, `school_of`) is one row, a later degree from it
+        joining the row. Service is an enlistment row and a discharge row
+        with no place, or with neither one "Served in" row. Only the
+        person's own claims count (`_milestone_about`)."""
+        pid, page_dir = ctx['pid'], ctx['page_dir']
+        names = list(self._names_written(pid))
+        for n in list(names):
+            words = n.split()
+            if len(words) > 1:
+                names += [words[-1], words[0]]
+        jobs: dict[str, list] = {}
+        job_words: dict[str, str] = {}
+        schools: dict[str, list] = {}
+        service: dict[str, list] = {'enlisted': [], 'discharged': [], 'served': []}
+        for r in picked['rows']:
+            if r['type'] not in ('occupation', 'education', 'military') or not r['date_edtf'] \
+                    or not self._milestone_about(pid, r):
+                continue
+            value = self._value_words(_drop_type_lead(r['value'] or '', r['type']))
+            if r['type'] == 'occupation':
+                news = self._milestone_news(r)
+                job = site_milestones.job_phrase(value, names, sentences=not news)
+                if job:
+                    key = site_milestones.job_key(job)
+                    job_words.setdefault(key, job)
+                    jobs.setdefault(key, []).append((r, self._milestone_passing(pid, r)))
+            elif r['type'] == 'education':
+                info = site_milestones.school_of(value)
+                if info:
+                    schools.setdefault(info['school'].casefold(), []).append((r, info))
+            else:
+                kind = site_milestones.service_kind(value, r['subtype'])
+                if kind:
+                    service[kind].append(r)
+        for key, recs in jobs.items():
+            if len(recs) < 2 and all(passing for _r, passing in recs):
+                continue
+            job = job_words[key]
+            recs.sort(key=lambda x: self._milestone_when(ctx, x[0]))
+            first = recs[0][0]
+            prep, place = self._milestone_place(self._milestone_job_town(ctx, picked, first),
+                                                first['place_text'], page_dir)
+            words = (f'Worked as {_escape(site_milestones.with_article(job))}'
+                     + (f' {prep} {place}' if place else ''))
+            self._milestone_add(ctx, rows, site_milestones.WORK, first, words,
+                                [r for r, _passing in recs])
+        for _key, recs in schools.items():
+            recs.sort(key=lambda x: self._milestone_when(ctx, x[0]))
+            first, info = recs[0]
+            verb = 'Graduated from' if any(i['graduated'] for _r, i in recs) else 'Attended'
+            prep, place = self._milestone_place(self._milestone_town(first), first['place_text'],
+                                                page_dir)
+            words = f'{verb} {_escape(info["school"])}' + (f' {prep} {place}' if place else '')
+            said = {str(info['degree'] or '').casefold()}
+            if info['degree']:
+                words += f', {_escape(info["degree"])}'
+            for r, later in recs[1:]:
+                degree = str(later['degree'] or '')
+                if degree and degree.casefold() not in said:
+                    said.add(degree.casefold())
+                    years = self._claim_years(r['date_edtf'], r['date_min'])
+                    words += f'; {_escape(degree)}' + (f' {years[0]}' if years else '')
+            self._milestone_add(ctx, rows, site_milestones.SCHOOL, first, words,
+                                [r for r, _i in recs],
+                                rank=max(i['rank'] for _r, i in recs))
+        every = sorted(service['enlisted'] + service['discharged'] + service['served'],
+                       key=lambda r: self._milestone_when(ctx, r))
+        war = next((w for w in (site_milestones.war_name(f'{r["subtype"] or ""} {r["value"] or ""}')
+                                for r in every) if w), None)
+        for kind, words in (('enlisted', 'Enlisted' + (f' for the {war}' if war else '')),
+                            ('discharged', 'Discharged')):
+            recs = sorted(service[kind], key=lambda r: self._milestone_when(ctx, r))
+            if recs:
+                self._milestone_add(ctx, rows, site_milestones.SERVICE, recs[0], _escape(words),
+                                    recs)
+        if not service['enlisted'] and not service['discharged'] and service['served']:
+            recs = sorted(service['served'], key=lambda r: self._milestone_when(ctx, r))
+            words = f'Served in the {war}' if war else 'Served in the military'
+            self._milestone_add(ctx, rows, site_milestones.SERVICE, recs[0], _escape(words), recs)
+
+    def _milestone_belongings(self, ctx: dict, picked: dict, rows: list) -> None:
+        """A row for each organisation the person belonged to ("Member of
+        Fairview Masonic Lodge No. 12", a `member-of` tie on which they are
+        the member, `relationship_role_key`), at its first record, counting
+        every record of it; and one for each dated `event` claim of their
+        own that no event record gathers ("Hunting trip"), its words its
+        subtype, else the record's line as the timeline wrote it. A
+        newspaper item is a mention, not a milestone: its event claim makes
+        no row (it stays in Stories and Records; an event record it belongs
+        to is a row of its own), and a membership known only from newspaper
+        items makes none unless one sums it up, as for a job (an obituary,
+        or a date over more than one year, `_milestone_passing`). Other ties
+        make no row. These rows go first when a life is over twenty
+        (`site_milestones.fit_rows`)."""
+        pid, page_dir = ctx['pid'], ctx['page_dir']
+        names = list(self._names_written(pid))
+        orgs: dict[str, list] = {}
+        org_words: dict[str, str] = {}
+        for r in picked['rows']:
+            if not r['date_edtf']:
+                continue
+            if r['type'] == 'relationship':
+                pairs = claim_role_pairs(self._milestone_roles(r['id']))
+                if relationship_role_key(r['subtype'], pairs, pid) != 'member':
+                    continue
+                named = self.conn.execute('SELECT value_org FROM claims WHERE id = ?',
+                                          (r['id'],)).fetchone()
+                org = (str(named['value_org'] or '').strip() if named is not None else '') \
+                    or site_milestones.org_of(self._value_words(r['value']), names)
+                if org and not self._claim_unworded(r['id']):
+                    key = site_milestones.job_key(org)
+                    org_words.setdefault(key, org)
+                    orgs.setdefault(key, []).append(r)
+            elif r['type'] == 'event' and self._milestone_about(pid, r) \
+                    and not self._milestone_news(r):
+                kind = str(r['subtype'] or '').strip()
+                prep, place = self._milestone_place(self._milestone_town(r), r['place_text'],
+                                                    page_dir)
+                words = site_milestones.event_words(
+                    _escape(kind), f'{prep} {place}' if place else '',
+                    place if prep == 'in' else '') if kind else None
+                self._milestone_add(ctx, rows, site_milestones.OWN_EVENT, r, words, [r])
+        for key, recs in orgs.items():
+            if all(self._milestone_passing(pid, x) for x in recs):
+                continue
+            recs.sort(key=lambda x: self._milestone_when(ctx, x))
+            self._milestone_add(ctx, rows, site_milestones.MEMBERSHIP, recs[0],
+                                f'Member of {_escape(org_words[key])}', recs)
+
+    def _milestone_news(self, r) -> bool:
+        """Whether a claim's record is a newspaper item."""
+        src = self.source_meta.get(normalize_id(str(r['source_id'] or '')))
+        return str((src['source_type'] if src is not None else '') or '').strip().lower() \
+            == 'newspaper'
+
+    def _milestone_passing(self, pid: str, r) -> bool:
+        """Whether a claim is a passing newspaper mention: a newspaper item
+        that does not sum up a career (an obituary, `_milestone_obituary`,
+        or a date over more than one year)."""
+        if not self._milestone_news(r):
+            return False
+        years = self._claim_years(r['date_edtf'], r['date_min'])
+        return not ((years and years[1] > years[0]) or self._milestone_obituary(pid, r))
+
+    def _milestone_obituary(self, pid: str, r) -> bool:
+        """Whether a newspaper claim sits in the person's obituary: the
+        same item records the person's own accepted death. A title that says
+        "obituary" is not enough (it may be his wife's)."""
+        return any(self._claim_is_own_vital(pid, x['id'], 'death') for x in self.conn.execute(
+            "SELECT id FROM claims WHERE source_id = ? AND type = 'death' "
+            "AND status = 'accepted' AND COALESCE(negated, 0) = 0", (r['source_id'],)))
+
+    def _milestone_job_town(self, ctx: dict, picked: dict, first) -> site_towns.Town:
+        """The town a job row names: its first record's town, else the town
+        of the person's own record nearest it in time, within five years;
+        else the first record's state or country."""
+        town = self._milestone_town(first)
+        if town.level == 'town':
+            return town
+        years = self._claim_years(first['date_edtf'], first['date_min'])
+        if years is None:
+            return town
+        best = None
+        for r in picked['visited']:
+            ry = self._claim_years(r['date_edtf'], r['date_min'])
+            if ry is None or abs(ry[0] - years[0]) > 5:
+                continue
+            if not (self._milestone_about(ctx['pid'], r)
+                    or self._claim_is_own_vital(ctx['pid'], r['id'], r['type'])):
+                continue
+            t = self._milestone_town(r)
+            if t.level == 'town' and (best is None or abs(ry[0] - years[0]) < best[0]):
+                best = (abs(ry[0] - years[0]), t)
+        return best[1] if best else town
+
+    # Words for a relative that say only "a child" or "a parent": the row
+    # names the relative alone ("Edwin Hartley born"), never "Child".
+    _NEUTRAL_KIN = frozenset(('child', 'parent', 'spouse', 'partner', 'stepchild',
+                              'step-parent', 'stepparent', 'step-child'))
+
+    def _milestone_family(self, ctx: dict, picked: dict, marriages: dict, rows: list) -> None:
+        """The family rows: each child's birth and death, the death of a
+        husband or wife, and the deaths of the parents, one row each,
+        however many records, counting those that agree
+        (`_milestone_family_records`).
+        Brothers and sisters, and the marriages of children, siblings and
+        parents, make no row; nor does anything after the person's own
+        death, nor the birth of a stepchild born before the person married
+        their parent. A child who died within a year shares the birth row
+        ("and died soon after" when the death's date is vaguer than the
+        birth's, else "and died" with its date). The row names the relation
+        ("Son Edwin Hartley", "Wife", "Father"), or the relative alone where
+        the records give no sex."""
+        pid, page_dir = ctx['pid'], ctx['page_dir']
+        death = ctx['own_death']
+        until = str(death.get('date_max') or '') if death and death.get('date_edtf') else ''
+        events = []
+        for ev in picked['family']['events']:
+            kind, etype = ev['relation_kind'], ev['type']
+            if etype == 'marriage' or kind == 'sibling':
+                continue
+            if etype == 'birth' and kind != 'child':
+                continue
+            if etype in ('death', 'burial') and kind not in ('child', 'spouse', 'parent'):
+                continue
+            if until and str(ev['date_min'] or '') > until:
+                continue
+            if etype == 'birth' and str(ev['relation'] or '').startswith('step') and \
+                    self._milestone_born_before_marriage(ev, marriages):
+                continue
+            events.append(ev)
+        births = {ev['relative_id']: ev for ev in events if ev['type'] == 'birth'}
+        soon: dict[str, dict] = {}
+        for ev in events:
+            b = births.get(ev['relative_id'])
+            if ev['type'] in ('death', 'burial') and b is not None and \
+                    ev['relative_id'] not in soon and self._milestone_within_year(b, ev):
+                soon[ev['relative_id']] = ev
+        for ev in events:
+            if any(ev is d for d in soon.values()):
+                continue
+            e = self._family_entry(pid, ev, page_dir)
+            word = str(ev['relation'] or '').strip()
+            name = self._person_link(ev['relative_id'], page_dir)
+            who = name if word.lower() in self._NEUTRAL_KIN or not word else \
+                f'{_escape(_cap(word))} {name}'
+            prep, place = self._milestone_place(self._milestone_town(ev), ev['place_text'],
+                                                page_dir)
+            verb = ev['type'] if ev['type'] in _LIFE_VERBS else 'death'
+            sentence = life_line_html(verb, who=who, place=place, prep=prep)
+            claims = [{'id': ev['claim_id'], 'source_id': ev['source_id']}]
+            claims += [{'id': r['id'], 'source_id': r['source_id']}
+                       for r in self._milestone_family_records(ev, picked)]
+            died = soon.get(ev['relative_id']) if ev['type'] == 'birth' else None
+            if died is not None:
+                claims.append({'id': died['claim_id'], 'source_id': died['source_id']})
+                if self._milestone_vaguer(died, ev):
+                    sentence += ' and died soon after'
+                else:
+                    sentence += f' and died {self._milestone_date_html(died["date_edtf"])}'
+            cites, n = self._milestone_cites(ev, claims, page_dir) if len(claims) > 1 else \
+                (e['source_html'], 1)
+            e.update(sentence=self._markup(sentence), source_html=cites,
+                     date=self._milestone_date_html(ev['date_edtf']))
+            when = self._milestone_when(ctx, ev) or ''
+            if not when[:4].isdigit():
+                continue     # a date no year reads from makes no row
+            rows.append({'rule': site_milestones.FAMILY, 'when': when, 'year': int(when[:4]),
+                         'records': n, 'claims': [c['id'] for c in claims], 'entry': e,
+                         'seq': len(rows), 'child_birth': ev['type'] == 'birth',
+                         'relative_id': ev['relative_id']})
+
+    def _milestone_family_records(self, ev: dict, picked: dict) -> list:
+        """The page's other records of a relative's birth or death that agree
+        with the one its family row shows (`_milestone_agreeing`), so the row
+        counts them all. Only records the page holds are read, so a record
+        this build withholds is never counted."""
+        rid = ev['relative_id']
+        if not rid or not ev['claim_id']:
+            return []
+        group = [r for r in [*picked['rows'], *picked.get('family_repeats', ())]
+                 if r['type'] == ev['type'] and self._claim_is_own_vital(rid, r['id'], r['type'])]
+        if not any(r['id'] == ev['claim_id'] for r in group):
+            # The row's own record names this person in no role of the
+            # page's list (a register naming only the child): read it.
+            group += [r for r in self.conn.execute(
+                'SELECT id, date_edtf, date_min, date_max, type, subtype, value, place_id, '
+                'place_text, source_id, status, confidence, reviewed, anchor FROM claims '
+                'WHERE id = ?', (ev['claim_id'],))]
+        pick = next((r for r in group if r['id'] == ev['claim_id']), None)
+        if pick is None:
+            return []
+        return [r for r in self._milestone_agreeing(pick, group) if r['id'] != ev['claim_id']]
+
+    def _milestone_born_before_marriage(self, ev: dict, marriages: dict) -> bool:
+        """A stepchild's birth that came before the person married the
+        child's parent (the step tie is the marriage's, not the birth's)."""
+        parents = {normalize_id(str(x['other_id'])) for x in self.conn.execute(
+            "SELECT other_id FROM relationships WHERE person_id = ? AND rel = 'parent'",
+            (ev['relative_id'],))}
+        starts = [str(r['date_min']) for key, group in marriages.items() if key & parents
+                  for r in group if r['date_min'] and str(r['date_min']) > '0001-12-31']
+        born = str(ev['date_max'] or ev['date_min'] or '')
+        return bool(starts) and bool(born) and born < min(starts)
+
+    @staticmethod
+    def _milestone_within_year(birth: dict, death: dict) -> bool:
+        """A death no more than a year after the birth."""
+        try:
+            b = datetime.date.fromisoformat(str(birth['date_min'])[:10])
+            d = datetime.date.fromisoformat(str(death['date_min'])[:10])
+        except (TypeError, ValueError):
+            return False
+        return datetime.timedelta(0) <= d - b <= datetime.timedelta(days=366)
+
+    @staticmethod
+    def _milestone_vaguer(a: dict, b: dict) -> bool:
+        """Is `a`'s date known less closely than `b`'s (a wider range)?"""
+        def width(x):
+            try:
+                return (datetime.date.fromisoformat(str(x['date_max'])[:10])
+                        - datetime.date.fromisoformat(str(x['date_min'])[:10])).days
+            except (TypeError, ValueError):
+                return 10 ** 6
+        return width(a) > width(b)
+
+    def _milestone_homes(self, ctx: dict, rows: list) -> None:
+        """A home row for each place box (`_person_box_list`, TOOLING §12
+        "Place boxes"), the first time the person is recorded in a new town:
+        "Living in Millbrook", dated "by" the last year of the box's opening
+        record when that record spans three years or less, else "from" its
+        first year, counting the records that put the person there (the
+        residences and censuses, else the box's other records, a newspaper
+        item only when nothing else is there). A box opened by the person's
+        own birth, baptism, marriage or death gets no home row: that row
+        already names the town. `stay_years` is the box's length, for the
+        drop step for short stays; None for a box with no other row, which
+        would only get its "Living in" line back (`timeline_periods`)."""
+        pid, page_dir = ctx['pid'], ctx['page_dir']
+        boxes = self._person_box_list(pid, page_dir)
+        homes = []
+        for i, b in enumerate(boxes):
+            recs = self._milestone_box_records(b)
+            if not recs or recs[0]['type'] in ('birth', 'baptism', 'marriage', 'death'):
+                continue
+            news = [x for x in recs if str(x['source_type'] or '').strip().lower() == 'newspaper'
+                    and x['type'] != 'residence']
+            backing = ([x for x in recs if x['type'] in ('residence', 'census')
+                        or str(x['source_type'] or '').strip().lower() in ('census', 'directory')]
+                       or [x for x in recs if x not in news] or recs)
+            first = recs[0]
+            lo, hi = self._claim_years(first['date_edtf'], first['date_min'])
+            lo = max(lo, b['lo'] or lo)
+            hi = max(hi, lo)
+            date = f'by {hi}' if hi - lo <= 3 else f'from {lo}'
+            mark = timeline_mark('residence')
+            cites, n = self._milestone_cites(first, backing, page_dir)
+            # A box rests on accepted records only (`_person_box_list`), so
+            # a home row is never a parked one.
+            e = {
+                'date': self._markup(_escape(date)), 'type': 'residence', 'type_word': '',
+                'value': self._markup(f'Living in {b.get("short") or ""}'),
+                'place': '', 'place_redundant': True, 'place_short': '', 'place_prep': '',
+                'place_key': None, 'composed': True, 'source_html': cites,
+                'status': 'accepted', 'confidence': first['confidence'] or '',
+                'unconfirmed': False, 'parked': '',
+                'kind': 'own',
+                'age_text': self._own_age_text(pid, first, ctx['own_birth'], ctx['own_death']),
+                'listen': None,
+                'mark': self._symbol_href(mark, page_dir) if mark else None,
+                'family_tie': None, 'same_as': None, 'value_key': None, 'title_name': False,
+                'cites': [], 'claim_id': None,
+            }
+            when = str(b['start'])
+            row = {'rule': site_milestones.HOME, 'when': when, 'year': int(when[:4]),
+                   'records': n, 'claims': [x['id'] for x in backing], 'entry': e,
+                   # Before the rows of the same day: the town comes first.
+                   'seq': i - len(boxes) - len(rows),
+                   'stay_years': (b['hi'] - b['lo']) if b.get('hi') is not None else None,
+                   'box': i, 'next_start': str(boxes[i + 1]['start']) if i + 1 < len(boxes) else None}
+            rows.append(row)
+            homes.append(row)
+        for row in homes:
+            if row['stay_years'] is None:
+                continue
+            inside = [m for m in rows if m is not row and m['when'] >= row['when']
+                      and (row['next_start'] is None or m['when'] < row['next_start'])]
+            if not inside:
+                row['stay_years'] = None
+
+    def _milestone_box_records(self, box: dict) -> list:
+        """A place box's records (its `claims`), oldest first by the year each
+        names, with the type of the record each comes from."""
+        ids = [normalize_id(str(c)) for c in box.get('claims') or ()]
+        if not ids:
+            return []
+        found = []
+        for r in self.conn.execute(
+                "SELECT c.id, c.type, c.date_edtf, c.date_min, c.date_max, c.place_id, "
+                "c.place_text, c.source_id, c.confidence, s.source_type FROM claims c "
+                "LEFT JOIN sources s ON s.id = c.source_id "
+                f"WHERE c.id IN ({','.join('?' * len(ids))})", ids):
+            years = self._claim_years(r['date_edtf'], r['date_min'])
+            if years is not None:
+                found.append(((years[0], str(r['date_min'] or ''), r['id']), r))
+        return [r for _k, r in sorted(found, key=lambda x: x[0])]
+
+    def _milestone_order(self, ctx: dict, rows: list) -> None:
+        """Where a marriage dated only "before X" sorts: at X, unless X is the
+        death's date (or in the death's year, with no finer date) or falls
+        after the next marriage; then just after the marriage before it (and
+        after that husband's or wife's death when the page has it). Married
+        to Margaret in 1862 and Harriet in 1890, Jane "before 1900" follows
+        Margaret."""
+        marriages = sorted((m for m in rows if m.get('marriage')), key=lambda m: m['when'])
+        death = ctx['own_death']
+        died = str(death.get('date_edtf') or '').lstrip('[.').rstrip(']~?%') if death else ''
+        deaths = {m['relative_id']: m['when'] for m in rows
+                  if m['rule'] == site_milestones.FAMILY and not m.get('child_birth')}
+        for m in marriages:
+            raw = str(m.get('date_raw') or '')
+            if not raw.startswith('[..'):
+                continue
+            at = raw[3:].rstrip(']')
+            earlier = sorted((o for o in marriages if o is not m and o['when'] < m['when']),
+                             key=lambda o: o['when'])
+            at_death = bool(died) and (at == died or (len(at) == 4 and died[:4] == at))
+            if at_death and earlier:
+                prev = earlier[-1]
+            elif len(earlier) >= 2:
+                # X falls after the next marriage: this one came between.
+                prev = earlier[-2]
+            else:
+                continue
+            base = max([prev['when']] + [deaths[s] for s in prev.get('spouse_key') or ()
+                                         if s in deaths])
+            m['when'] = base + '\x7f'
+            m['year'] = int(base[:4])
+
+    def _milestone_fold_children(self, ctx: dict, rows: list) -> list:
+        """The last drop step: the children's births as one row, "Four
+        children born" dated "1872 to 1889", counting their records. Only the
+        children the page names are counted, so a living child the family
+        site leaves out is neither counted nor named."""
+        births = [m for m in rows if m.get('child_birth')]
+        if len(births) < 2:
+            return rows
+        births.sort(key=lambda m: m['when'])
+        first = births[0]
+        years = [m['year'] for m in births]
+        claims = [{'id': cid, 'source_id': self._claim_source(cid)}
+                  for m in births for cid in m['claims']]
+        cites, n = self._milestone_cites({'id': None, 'source_id': None}, claims, ctx['page_dir'])
+        e = dict(first['entry'])
+        date = str(min(years)) if min(years) == max(years) else place_span_years(min(years), max(years))
+        e.update(sentence=self._markup(
+                     f'{_cap(site_milestones.number_word(len(births)))} children born'),
+                 date=self._markup(_escape(date)), source_html=cites, age_text='',
+                 relative_id=None)
+        row = {'rule': site_milestones.CHILDREN, 'when': first['when'], 'year': first['year'],
+               'records': n, 'claims': [c['id'] for c in claims], 'entry': e,
+               'seq': first['seq']}
+        return [m for m in rows if not m.get('child_birth')] + [row]
 
     def _timeline_entry(self, pid: str, r, ev, entries: list, page_dir: Path,
                         own_birth, own_death, players) -> None:

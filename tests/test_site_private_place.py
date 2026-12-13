@@ -190,7 +190,11 @@ class SharedSitePagesTests(_Built):
 
     def test_timeline_lines_name_the_town(self) -> None:
         page = self.page(f'persons/{THOMAS}.html')
-        self.assertTown(page, 'Living in ')   # words and id: the id decides
+        # Married at the house (by id). His residence there (words and id:
+        # the id decides) makes no row of its own, the marriage having opened
+        # the Fairview box first (TOOLING §12, "Life at a glance"); the
+        # source page's claims name the town for it.
+        self.assertTown(page, 'Margaret Cole</a> in ')
         self.assertTown(page, 'Died in ')
         self.assertTown(page, 'Edith Hartley</a> born in ')   # his daughter's birth
         self.assertTown(page, 'Funeral</a> in ')   # an event line, on his own page
@@ -317,7 +321,9 @@ class WrittenWordsTests(unittest.TestCase):
             root = Path(tmp)
             build_archive(root, extra_claims=extra)
             files = build_site(root, root / '.cache' / 'site')
-        self.assertIn('Living at 9 Hidden Lane', files[f'persons/{MARGARET}.html'])
+        # A residence at no registered place makes no timeline row (TOOLING
+        # §12, "Life at a glance"); her Records print its words.
+        self.assertIn('<small>1900, 9 Hidden Lane</small>', files[f'persons/{MARGARET}.html'])
 
 
 class ExportTests(unittest.TestCase):

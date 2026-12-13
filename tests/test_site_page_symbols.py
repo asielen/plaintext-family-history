@@ -305,9 +305,9 @@ class SitePageTests(_Base):
         self.assertIsNotNone(born, timeline)
         self.assertEqual(born.group(1), '../assets/symbols/mark-born.svg')
         self.assertEqual(_symbol_size(timeline, 'tl-mark'), [(15, 15)])
-        # A relationship has no mark and keeps its plain bullet.
-        self.assertIn('<li><span class="tl-date">1880</span><span class="tl-what">Thomas is a son',
-                      timeline)
+        # A record of a family tie alone makes no row (TOOLING §12, "Life
+        # at a glance: one row per fact").
+        self.assertNotIn('Thomas is a son', timeline)
         self.assertEqual(len(_symbol_src(timeline, 'tl-mark')), 1)
 
     def test_a_residence_line_keeps_its_bullet(self):
@@ -318,8 +318,10 @@ class SitePageTests(_Base):
                          date_edtf='1885', place_text='Fairview', persons=(self.PID,))
         self._run()
         timeline = self._timeline_part(self._read(f'persons/{self.PID}.html'))
-        # Said short, verb first, without his name (plan A).
-        self.assertIn('<li><span class="tl-date">1885</span><span class="tl-what">Living in Fairview',
+        # Said short, verb first, without his name (plan A): the home row,
+        # "by" its first record's year (TOOLING §12, "Life at a glance: one
+        # row per fact").
+        self.assertIn('<li><span class="tl-date">by 1885</span><span class="tl-what">Living in Fairview',
                       timeline)
         self.assertNotIn('mark-moved', timeline)
 
@@ -419,8 +421,11 @@ class RolesMarkTests(_Person):
         self.assertNotIn('<svg', panel)
 
     def test_a_membership_and_a_job_tie_show_one_picture_on_the_timeline(self):
-        # The lodge line on his timeline carries the badge his Roles row
+        # The lodge line on his timeline carried the badge his Roles row
         # shows, and the railroad job the briefcase: one event, one picture.
+        # A tie record makes no timeline row now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so Roles alone shows them, each with
+        # its picture, and the timeline shows neither.
         self.thomas('roles')
         self._seed_claim('c-1000000003', REG, 'relationship', 'Member, Fairview Lodge No. 12',
                          persons=(THOMAS,), date_edtf='1882', subtype='member-of',
@@ -433,20 +438,13 @@ class RolesMarkTests(_Person):
                          roles={THOMAS: 'child'})
         self._run()
         page = self.page()
-        timeline = self._timeline_part(page)
-        mark = DECORATION.format(cls='tl-mark')
-        for stem, line in (('mark-joined', '<span class="tl-date">1882</span>'
-                                           '<span class="tl-what">Member, Fairview Lodge'),
-                           ('mark-worked', '<span class="tl-date">1870</span>'
-                                           '<span class="tl-what">Worked for the railroad')):
+        timeline = page[page.find('<div class="timeline">'):page.find('<section id="records"')]
+        for stem, words in (('mark-joined', 'Member, Fairview Lodge'),
+                            ('mark-worked', 'Worked for the railroad')):
             with self.subTest(stem):
-                found = re.search(r'<li class="tl-marked">' + mark + re.escape(line), timeline)
-                self.assertIsNotNone(found, timeline)
-                self.assertEqual(found.group(1), f'../assets/symbols/{stem}.svg')
                 self.assertIn(f'src="../assets/symbols/{stem}.svg"', _roles_panel(page))
-        # A family tie is no role and keeps its bullet.
-        self.assertIn('<li><span class="tl-date">1860</span><span class="tl-what">Son of the household',
-                      timeline)
+                self.assertNotIn(words, timeline)
+        self.assertNotIn('Son of the household', timeline)
 
 
 def _print_blocks(css: str) -> list[str]:

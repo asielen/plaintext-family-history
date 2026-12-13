@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.79",
-  "generated": "2026-12-12",
+  "generated": "2026-12-13",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -900,7 +900,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "3a597e6a012906a3960578264102bc7108de8c57ed1e0811a5e9a0d6955a33a8",
+      "sha256": "7648c0dff3b8051f9737215262f2fa083d5c5a11b992397b89dce491cf29583e",
       "spec_version": "2.79",
       "src": "design/styles.css"
     },
@@ -1859,7 +1859,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "f1e0ed26fe15c5518a3fb47d1e8eb73ebc4a3bf732781187addc5b4a520d4d5c",
+      "sha256": "56700b444916dac3eadb6ed5efa9cf9042899b70876220bb34e069996edbf53f",
       "spec_version": "2.79",
       "src": "tools/site.py"
     },
@@ -1934,6 +1934,13 @@
       "src": "tools/site_menu.py"
     },
     {
+      "path": ".fha/tools/site_milestones.py",
+      "category": "operating",
+      "sha256": "442247af7bae7cac5151b1b23f1ca6d07b6c8a502224abdb06247440e4bd8110",
+      "spec_version": "2.79",
+      "src": "tools/site_milestones.py"
+    },
+    {
       "path": ".fha/tools/site_noop.py",
       "category": "operating",
       "sha256": "5bc3376f32a512da33bcaed9cf76a4bbc4fd9863ab1642af33633fcaa12b3671",
@@ -2006,7 +2013,7 @@
     {
       "path": ".fha/tools/site_trace.py",
       "category": "operating",
-      "sha256": "7a890ab88a16faf11c33e5bfb1ba10d73093425d816d9965c70e1d993e0dc3a6",
+      "sha256": "c7fabedf501c1e3bdafb1256edcc2b38a3039c397fbfab6f45ce159a03c93675",
       "spec_version": "2.79",
       "src": "tools/site_trace.py"
     },
@@ -2279,7 +2286,7 @@
     {
       "path": ".fha/tools/templates/person.html",
       "category": "operating",
-      "sha256": "200d9acb5db41f43b8a9b7c9799208bd66bc72b12b2824b528e06572bb561d35",
+      "sha256": "3180188d16226c91da1e177a279eed326c968746bff04fb00dfe78ac72f40458",
       "spec_version": "2.79",
       "src": "tools/templates/person.html"
     },
@@ -2791,7 +2798,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "7fcced44f82fa06c9bc06ac1767c8d04ef859d1f2e2800792cb1ee38a25cb25f",
+      "sha256": "ef7f58a525877d590a1f805805538266913ed7245999356645150f0e323249dd",
       "spec_version": "2.79",
       "src": "TOOLING.md"
     },

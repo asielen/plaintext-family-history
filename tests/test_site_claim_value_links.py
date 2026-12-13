@@ -195,12 +195,14 @@ class SharedSiteTests(_Built):
         self.assertIsNone(ID_WORDS.search(words(text)), ID_WORDS.search(words(text)))
 
     def test_person_timeline(self) -> None:
+        # The timeline is one row per fact in its own words (TOOLING §12,
+        # "Life at a glance: one row per fact"): the job, not the record's
+        # words, so no link from a value reaches it. The record's words, links
+        # and all, are on the roles panel, the source page and the place page.
         page = self.page(f'persons/{THOMAS}.html')
         self.assertShared(page)
-        self.assertRegex(page, 'clerk for ' + link('persons', MARGARET, 'Margaret Cole'))
-        self.assertIn('hired hand for <span class="redacted">Living Person</span>', page)
-        self.assertRegex(page, 'Named in ' + link('sources', LETTER, 'the Cole letter'))
-        self.assertRegex(page, 'Moved to ' + link('places', FAIRVIEW, 'Fairview'))
+        self.assertRegex(page, 'Worked as a clerk in ' + link('places', FAIRVIEW, 'Fairview'))
+        self.assertRegex(page, 'Worked as a hired hand in ' + link('places', FAIRVIEW, 'Fairview'))
 
     def test_person_key_facts(self) -> None:
         page = self.page(f'persons/{THOMAS}.html')
@@ -233,6 +235,8 @@ class SharedSiteTests(_Built):
         self.assertShared(page)
         self.assertRegex(page, 'clerk for ' + link('persons', MARGARET, 'Margaret Cole'))
         self.assertIn('hired hand for <span class="redacted">Living Person</span>', page)
+        self.assertRegex(page, 'named in ' + link('sources', LETTER, 'the Cole letter'))
+        self.assertRegex(page, 'moved to ' + link('places', FAIRVIEW, 'Fairview'))
 
     def test_graves_list(self) -> None:
         page = self.page('graves.html')
@@ -241,10 +245,12 @@ class SharedSiteTests(_Built):
 
     def test_a_place_the_words_link_is_named_once(self) -> None:
         # "moved to [[l-…|Fairview]]" at Fairview: not "moved to Fairview at Fairview".
-        page = self.page(f'persons/{THOMAS}.html')
-        line = next(x for x in page.splitlines() if 'Moved to' in x)
+        # The place page prints the record's words (the person page's
+        # timeline gives the fact in its own words, TOOLING §12).
+        page = self.page(f'places/{FAIRVIEW}.html')
+        line = next(x for x in page.splitlines() if 'moved to' in x)
         self.assertEqual(words(line).count('Fairview'), 1, line)
-        self.assertRegex(line, 'Moved to ' + link('places', FAIRVIEW, 'Fairview'))
+        self.assertRegex(line, 'moved to ' + link('places', FAIRVIEW, 'Fairview'))
 
     def test_a_link_in_bold_is_withheld(self) -> None:
         for rel in (f'persons/{THOMAS}.html', f'sources/{BIBLE}.html'):
@@ -277,10 +283,10 @@ class LinkedPreviewTests(_Built):
     def test_person_timeline(self) -> None:
         page = self.page(f'persons/{THOMAS}.html')
         self.assertClean(without_edit_forms(page))
+        # One row per fact (TOOLING §12): the job in the timeline, the
+        # record's words with their links on the roles panel.
+        self.assertRegex(page, 'Worked as a hired hand in ' + link('places', FAIRVIEW, 'Fairview'))
         self.assertRegex(page, 'clerk for ' + link('persons', MARGARET, 'Margaret Cole'))
-        self.assertRegex(page, 'hired hand for ' + link('persons', IDA, 'Ida Wren'))
-        self.assertRegex(page, 'Named in ' + link('sources', LETTER, 'the Cole letter'))
-        self.assertRegex(page, 'Moved to ' + link('places', FAIRVIEW, 'Fairview'))
         self.assertRegex(page, '<span class="role-detail">hired hand for '
                          + link('persons', IDA, 'Ida Wren') + '</span>')
 

@@ -2671,6 +2671,9 @@ ul.tl li.tl-family { color: var(--ink-soft); font-style: italic; }
 ul.tl li.tl-family .tl-date { font-weight: 400; }
 ul.tl li.tl-context { color: var(--muted); font-size: var(--text-sm); font-style: italic; }
 ul.tl .tl-age { color: var(--muted); font-size: var(--text-xs); font-style: normal; white-space: nowrap; }
+/* "(14 records)": a row that stands for several records counts them in
+   place of their numbers. */
+ul.tl .tl-count { color: var(--muted); font-size: var(--text-xs); font-style: normal; white-space: nowrap; }
 ul.tl .tl-label { font-size: var(--text-xs); font-style: normal; font-weight: 700; margin-right: var(--space-1); }
 @media (max-width: 40rem) { ul.tl .tl-date { flex-basis: 100%; } }
 .glance-note { font-size: var(--text-xs); max-width: none; }

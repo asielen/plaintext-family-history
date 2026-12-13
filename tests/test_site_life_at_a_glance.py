@@ -55,10 +55,13 @@ class LifeAtAGlanceTests(_Base):
         timeline = page[page.index('<div class="timeline">'):]
         timeline = timeline[:timeline.index('</div>')]
         self.assertNotIn('1860 census', timeline)
-        self.assertIn('Elected Clerk of the District Court', timeline)
+        # One newspaper item about a job makes no row of its own (TOOLING
+        # §12, "Life at a glance: one row per fact"); it stays in Records.
+        self.assertNotIn('Clerk of the District Court', timeline)
+        self.assertIn('Living in Fairview', timeline)
         # The census and the residence make Madison a town he lived in. The
-        # clerk's notice in the paper never opens a town, so its line sits
-        # in the Madison box; the paper's 1880 residence opens Fairview.
+        # clerk's notice in the paper never opens a town, so it sits in the
+        # Madison box; the paper's 1880 residence opens Fairview.
         # Years in full.
         strip = self._strip(page)
         self.assertIn('Madison', strip)
@@ -104,11 +107,12 @@ class LifeAtAGlanceTests(_Base):
         page = self._read(f'persons/{TOM}.html')
         # A box is a town, from the first record there until the next town
         # begins: two censuses in one town and none elsewhere are one box,
-        # with one line citing both, dated by their years.
+        # with one home row dated "by" the first record's year (TOOLING §12,
+        # "Life at a glance: one row per fact"); the strip gives the years.
         self.assertEqual(page.count('Living in Madison'), 1)
         self.assertEqual(re.findall(r'<span class="tl-place-years">([^<]*)</span>', self._strip(page)),
                          ['1860 to 1881'])
-        self.assertIn('1860 to 1881</span><span class="tl-what">Living in Madison', page)
+        self.assertIn('by 1860</span><span class="tl-what">Living in Madison', page)
 
     def test_a_living_wifes_household_record_adds_nothing(self):
         # Their marriage record is hers too, and she is living: withheld for
@@ -201,7 +205,8 @@ class LifeAtAGlanceTests(_Base):
         self._claim('c-0000000002', 'census', 'Census', '1870', 'Madison')
         self._run(linked=False)
         page = self._read(f'persons/{TOM}.html')
-        self.assertIn('1860 to 1870</span><span class="tl-what">Living in Madison', page)
+        self.assertIn('by 1860</span><span class="tl-what">Living in Madison', page)
+        self.assertIn('1860 to 1870', self._strip(page))
         self.assertNotIn('Almost nothing is recorded', page)
         self.assertNotIn('No dated events recorded yet', page)
         # The stay is the one timeline line: no box, no family lines.

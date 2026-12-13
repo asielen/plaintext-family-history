@@ -6,8 +6,8 @@ Read on the example archive's shared site, as a relative reads it:
 - A family line's age is the page's person's, said so: "Terry was 53 or
   54" beside "Father Harold Lindqvist died", never "aged 53 or 54", which
   reads as Harold's age. A baby's age reads "under 2", not "not yet 2".
-- "Born to" only on a birth: a census naming Ethel's parents reads
-  "Daughter of Thomas Edward Hartley and Margaret A. Cole".
+- "Born to" only on a birth: a census naming Ethel's parents is her home
+  row, "Living in Fairview".
 - A line sits beside a place only when it happened there, and the places
   beside the timeline and under Lived in are homes, not a hunting trip, a
   degree or a cemetery.
@@ -104,9 +104,12 @@ class ExamplePagesTests(unittest.TestCase):
         father = self.line(TERRY, 'Father Harold Lindqvist died')
         self.assertEqual(father['age'], 'Terry was 53 or 54')
         self.assertNotIn('aged', father['what'])
-        mother = self.line(MARYANN, 'Mother Ida Mae Castle married Harold Lindqvist')
-        self.assertEqual(mother['age'], 'Mary was 11 or 12')
-        child = self.line(HAROLD, 'Child Terry Lindqvist born')
+        # A parent's second marriage is no row of the child's life (TOOLING
+        # §12, "Life at a glance: one row per fact"); her death is.
+        mother = self.line(MARYANN, 'Mother Ida Mae Castle died')
+        self.assertEqual(mother['age'], 'Mary was 56 or 57')
+        # A child of no known sex is named alone, never "Child".
+        child = self.line(HAROLD, 'Terry Lindqvist born')
         self.assertEqual(child['age'], 'Harold was 23 or 24')
 
     def test_no_family_line_anywhere_reads_aged(self):
@@ -116,10 +119,11 @@ class ExamplePagesTests(unittest.TestCase):
                     self.assertFalse(e['age'].startswith('aged'), (f.stem, e))
 
     def test_a_baby_is_under_2_not_not_yet_2(self):
-        page = self.page(JOAN)
-        self.assertNotIn('not yet', page)
-        self.assertEqual(self.line(JOAN, 'Sister Susan Lindqvist married Glenn Avery')['age'],
-                         'Joan was under 2')
+        # Joan's sister's wedding, when Joan was a baby, is no row of
+        # Joan's life now (TOOLING §12, "Life at a glance: one row per
+        # fact"); `age_phrase` keeps "under 2" (TiePhraseTests).
+        for f in sorted((self.out / 'persons').glob('p-*.html')):
+            self.assertNotIn('not yet', _timeline(f.read_text(encoding='utf-8')), f.stem)
 
     # 2. "Born to" only on a birth
 
@@ -127,7 +131,9 @@ class ExamplePagesTests(unittest.TestCase):
         for pid in (ETHEL, FRANCES):
             lines = [e['what'] for e in _lines(self.page(pid))]
             self.assertFalse(any(w.startswith('Born to') for w in lines), (pid, lines))
-            self.line(pid, 'Daughter of Thomas Edward Hartley and Margaret A. Cole')
+            # The census is her home row now, not a line of its own
+            # (TOOLING §12, "Life at a glance: one row per fact").
+            self.assertEqual(lines, ['Living in Fairview'], pid)
 
     # 4 and 5. The place strip and Lived in
 
@@ -186,14 +192,16 @@ class ExamplePagesTests(unittest.TestCase):
     # place the short way
 
     def test_a_kept_sentence_drops_the_name_and_the_date(self):
-        died = self.line(LOUISA, 'Died at her home in Fairview')
+        # A row says its fact the timeline's way (TOOLING §12, "Life at a
+        # glance: one row per fact"): verb first, no name, no date.
+        died = self.line(LOUISA, 'Died in Fairview')
         self.assertNotIn('1948', died['what'])
         self.assertNotIn('Louisa', died['what'])
-        degree = self.line(JAMES, 'BA History, Kansas State University')
+        degree = self.line(JAMES, 'Graduated from Kansas State University')
         self.assertNotIn('1977', degree['what'])
         self.line(JAMES, 'Funeral in Fairview')
-        hunt = self.line(THOMAS, 'Spent a week hunting on the Marsh Creek')
-        self.assertNotIn('Thomas', hunt['what'])
+        # A hunting trip is none of the life's facts: no row.
+        self.assertFalse([e for e in _lines(self.page(THOMAS)) if 'Marsh Creek' in e['what']])
         lodge = [e['what'] for e in _lines(self.page(CHARLEY))]
         self.assertFalse(any(w.startswith('Charley Layng') for w in lodge), lodge)
 
@@ -208,12 +216,18 @@ class ExamplePagesTests(unittest.TestCase):
                     self.assertNotIn(e['date'], e['what'], (f.stem, e))
 
     def test_a_kept_sentence_names_its_town_the_short_way(self):
-        clerk = self.line(THOMAS, 'Bookkeeper, Plains Junction Railroad')
-        self.assertEqual(clerk['what'], 'Bookkeeper, Plains Junction Railroad in Fairview')
-        # The school's name already says Fairview: no place is added.
-        teacher = self.line(JAMES, 'History teacher, then principal')
-        self.assertEqual(teacher['what'],
-                         'History teacher, then principal, Fairview Consolidated High School')
+        # The job word from "bookkeeper, Plains Junction Railroad", in its
+        # town the short way (TOOLING §12, "Life at a glance: one row per
+        # fact").
+        clerk = self.line(THOMAS, 'Worked as a bookkeeper')
+        self.assertEqual(clerk['what'], 'Worked as a bookkeeper in Fairview')
+        degree = self.line(JAMES, 'Graduated from Kansas State University')
+        self.assertEqual(degree['what'],
+                         'Graduated from Kansas State University in Manhattan, BA History')
+        # James's teaching is one newspaper item, but his obituary sums up a
+        # career of many years: a row (TOOLING §12, "Life at a glance").
+        self.assertEqual([e['what'] for e in _lines(self.page(JAMES)) if 'teacher' in e['what']],
+                         ['Worked as a history teacher in Fairview'])
 
     # 8. Married and Children
 
@@ -353,9 +367,10 @@ class BuiltProbeTests(_Base):
         self.assertEqual(len(boxes), 1, boxes)
         place, lines = boxes[0]
         self.assertTrue(place.startswith('Fairview') and '1870 to 1880' in place, place)
-        # The jobs inside the stay; the census lines are the box itself.
-        self.assertEqual([x[:36] for x in lines],
-                         ['1875 Clerk at the Topeka land office', '1876 Clerk'], boxes)
+        # The home row, then the one clerk job inside the stay, in its own
+        # town (TOOLING §12, "Life at a glance: one row per fact").
+        self.assertEqual(lines, ['by 1870 Living in Fairview', '1875 Worked as a clerk in Topeka'],
+                         boxes)
         self.assertFalse([p for p, _l in _boxes(page) if not p], _boxes(page))
 
     def test_a_hospital_named_inside_a_registered_town_is_the_town(self):
@@ -454,9 +469,10 @@ class BuiltProbeTests(_Base):
         # Each box runs until the next town begins.
         first = next((lines for p, lines in boxes if p.startswith('Fairview 1870 to 1890')), None)
         self.assertIsNotNone(first, boxes)
-        self.assertTrue(any(x.startswith('1875 Clerk at the Topeka land office') for x in first),
-                        boxes)
-        self.assertIn('1876 Clerk', first, boxes)
+        # One clerk job, one row (TOOLING §12, "Life at a glance: one row
+        # per fact").
+        self.assertIn('1875 Worked as a clerk in Topeka', first, boxes)
+        self.assertFalse([x for x in first if x.startswith('1876')], boxes)
         self.assertEqual([p for p, _l in boxes if p],
                          ['Easton 1850 to 1870', 'Fairview 1870 to 1890', 'Topeka 1890 to 1900',
                           'Fairview 1900 to 1910'], boxes)
@@ -489,7 +505,10 @@ class BuiltProbeTests(_Base):
         self._run(linked=False)
         page = self._read(f'persons/{self.P}.html')
         self.assertEqual(dict(_facts(page))['Lived in'], 'Fairview')
-        self.assertEqual([p for p, _l in _boxes(page)], ['', 'Fairview 1872 to 1900'],
+        # The farm years open no box and, a home with no town, make no row
+        # (TOOLING §12, "Life at a glance: one row per fact"), so nothing
+        # sits outside the box.
+        self.assertEqual([p for p, _l in _boxes(page)], ['Fairview 1872 to 1900'],
                          _boxes(page))
         self.assertFalse([p for p, _l in _boxes(page) if 'Farm' in p], _boxes(page))
 

@@ -1590,7 +1590,7 @@ def _section_answer(name: str, ctx: dict, files: _Files, conn, page: _Page | Non
     shown = next((s for s in (page.sections if page else ()) if s['name'] == name), None)
     ctx = dict(ctx, area=name)
     feeds = [_resolve_feed(f, ctx, files, conn) for f in entry.feeds] if entry else []
-    return {
+    out = {
         'section': name, 'about': about,
         'heading': shown['heading'] if shown else '',
         'on_page': shown is not None,
@@ -1602,6 +1602,10 @@ def _section_answer(name: str, ctx: dict, files: _Files, conn, page: _Page | Non
             f' To leave this part off this page: `fha site hide {ctx["id"]} {name}`.'
             if ctx['type'] in ('person', 'source', 'place') and ctx['id'] else ''),
     }
+    rows = _timeline_rows(ctx, name)
+    if rows is not None:
+        out['rows'] = rows
+    return out
 
 
 def _part_answer(part: str, ctx: dict, files: _Files, conn) -> dict:
@@ -1614,8 +1618,26 @@ def _part_answer(part: str, ctx: dict, files: _Files, conn) -> dict:
         row = _one(conn, 'SELECT path FROM persons WHERE id = ?', (people[0],))
         ctx = dict(ctx, main=_rel(row['path']) if row else None)
     feeds = [_resolve_feed(f, ctx, files, conn) for f in entry.feeds]
-    return {'section': None, 'part': part, 'about': label, 'how': 'map', 'feeds': feeds,
-            'edit': _with_hidden(_format_edit(entry.edit, ctx), feeds, files, ctx['id'])}
+    out = {'section': None, 'part': part, 'about': label, 'how': 'map', 'feeds': feeds,
+           'edit': _with_hidden(_format_edit(entry.edit, ctx), feeds, files, ctx['id'])}
+    rows = _timeline_rows(ctx, part)
+    if rows is not None:
+        out['rows'] = rows
+    return out
+
+
+def _timeline_rows(ctx: dict, part: str) -> list[dict] | None:
+    """A person page's timeline row by row, from the build's own code
+    (`_SiteBuilder.trace_timeline_rows`): each row's date, words, the rule
+    that made it and every record behind it, and the rows a drop step left
+    off. None for any other part, or with no builder to ask."""
+    site = ctx.get('site')
+    if part != 'timeline' or ctx.get('type') != 'person' or site is None or not ctx.get('id'):
+        return None
+    try:
+        return site.trace_timeline_rows(ctx['id'], Path(ctx['out_dir']) / _TYPE_DIRS['person'])
+    except (sqlite3.Error, OSError):    # an index or folder gone mid-trace: the
+        return None                     # trace still names the part's records
 
 
 _RENAME = {
@@ -2150,6 +2172,27 @@ def _feed_lines(feed: dict, main: str | None, brief: bool = False) -> list[str]:
     return lines
 
 
+def _row_lines(rows: list[dict]) -> list[str]:
+    """The timeline row by row (`_timeline_rows`): each row with the rule
+    that made it and its records, then the rows left off and why."""
+    lines = ['  Row by row (one row stands for every record of its fact):']
+    for r in rows:
+        if r.get('left_off'):
+            continue
+        n = len(r['claims'])
+        lines.append(f'    {r["date"]}: {r["words"]} ({r["rule"]}; {n} claim{"s" if n != 1 else ""})')
+        if r['claims']:
+            lines.append('      ' + ', '.join(r['claims']))
+        if r.get('sources'):
+            lines.append('      records: ' + ', '.join(r['sources']))
+    left = [r for r in rows if r.get('left_off')]
+    if left:
+        lines.append('  Left off to keep the timeline to twenty rows:')
+        for r in left:
+            lines.append(f'    {r["date"]}: {r["words"]} (the {r["left_off"]} step)')
+    return lines
+
+
 def _answer_lines(answer: dict, main: str | None, brief: bool = False) -> list[str]:
     title = answer.get('heading') or answer.get('about') or ''
     head = (f'{title} ({answer["section"]})' if answer.get('section') else title)
@@ -2172,6 +2215,8 @@ def _answer_lines(answer: dict, main: str | None, brief: bool = False) -> list[s
         lines.append(f'  The same words are in {n} more place{"s" if n != 1 else ""} on the page.')
     if not brief and answer.get('looks') and answer.get('section'):
         lines.append(f'  {answer["looks"]}')
+    if not brief and answer.get('rows') is not None:
+        lines += _row_lines(answer['rows'])
     lines.append(f'  To change it: {answer["edit"]}')
     return lines
 
