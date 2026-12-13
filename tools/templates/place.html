@@ -117,7 +117,7 @@
   {% endif %}
 
   {%- set menu = [] %}
-  {%- if place.who %}{% set _ = menu.append(('who-was-here', 'Who was here')) %}{% endif %}
+  {%- if place.who or place.visitors %}{% set _ = menu.append(('who-was-here', 'Who was here')) %}{% endif %}
   {%- if place.timeline %}{% set _ = menu.append(('timeline', 'Timeline')) %}{% endif %}
   {%- if place.history_html or place.biography_html or place.notes_html %}{% set _ = menu.append(('history', 'History')) %}{% endif %}
   {%- if place.stories_html or place.stories %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
@@ -125,15 +125,19 @@
   {%- if place.sources %}{% set _ = menu.append(('records', 'Sources')) %}{% endif %}
   {{ page_menu(menu) }}
 
-  {% if place.who %}
+  {% if place.who or place.visitors %}
   {#- One row per person on one year axis: a bar for the years the records
       place them here, a dot for a single record, the same marks and spans
       as their own page's "Where they lived" (TOOLING §12, the span rule).
       The years are also written at the end of each row, so the chart reads
-      the same without the drawing. -#}
+      the same without the drawing. Visitors (a visit, a trip, an event)
+      are one line of names after the chart's note, "Also here", the
+      first 12 and then "and N more"; a place with only visitors shows
+      the heading and that line alone. -#}
   {% set w = place.who %}
   {{ section_open('who-was-here', 'who-here') }}
-  <h2 class="section-heading">Who was here, when</h2>
+  <h2 class="section-heading">Who was here{% if w %}, when{% endif %}</h2>
+  {%- if w %}
   <div class="who-chart">
     {%- if w.axis %}
     <div class="who-row who-axis" aria-hidden="true"><span></span><span class="who-track">
@@ -147,7 +151,19 @@
     </details>
     {%- endif %}
   </div>
+  {%- endif %}
+  {%- if w %}
   <p class="note who-note">A bar is the years the records place someone here, coloured by family name; a dot is a single record.</p>
+  {%- endif %}
+  {%- if place.visitors %}
+  {%- set v = place.visitors %}
+  <div class="who-also">
+  <p>Also here: {{ v.shown }}{% if v.more %},{% else %}.{% endif %}</p>
+  {%- if v.more %}
+  <details class="who-more"><summary>and {{ v.more }} more</summary><p>{{ v.rest }}.</p></details>
+  {%- endif %}
+  </div>
+  {%- endif %}
   </section>
   {% endif %}
 

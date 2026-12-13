@@ -244,10 +244,12 @@ TRACE: dict[str, dict[str, Trace]] = {
         'elsewhere': _t('fha places set {id} --coords "LAT, LON"',
                         Feed(PLACES, 'coords', 'the place\'s `coords:` in places/places.yaml')),
         'who-was-here': _t(FACT_EDIT, Feed(CLAIMS, 'place', 'accepted claims at this place, or a '
-                                           'place inside it')),
+                                           'place inside it; the type and roles say who lived '
+                                           'here and who was a visitor ("Also here")')),
         'timeline': _t(
             FACT_EDIT + ' Names over time: `fha places set {id} --history "..."`.',
-            Feed(CLAIMS, 'place', 'accepted claims at this place'),
+            Feed(CLAIMS, 'place', 'accepted claims at this place, but a visitor\'s visit or '
+                 'undated record, which the "Also here" line names instead'),
             Feed(PLACES, 'history', 'the place\'s names over time in places/places.yaml')),
         'history': _t(
             'Edit {file} under ## Description or ## Biography (the place-research skill drafts new '
