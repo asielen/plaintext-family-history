@@ -184,9 +184,11 @@ class TimelineFamilyLinesTests(_Base):
                           "date_min = '1870-01-01' WHERE id = 'c-0000000003'")
         self._run(linked=False)
         lines = _lines(self._read(f'persons/{TOM}.html'))
-        tie = [x for x in lines if x.startswith('1870 Daughter')]
-        self.assertEqual(tie, ['1870 Daughter Ethel Hartley , with Margaret Cole Thomas was 29 or 30'],
-                         lines)
+        # A tie record alone makes no row now (TOOLING §12, "Life at a
+        # glance: one row per fact"); the family row that stays names his
+        # age, not hers.
+        self.assertFalse([x for x in lines if x.startswith('1870')], lines)
+        self.assertIn('1862 Daughter Ethel Hartley born in Millbrook Thomas was 21 or 22', lines)
         self.assertFalse(any('aged' in x for x in lines if 'Daughter' in x), lines)
 
     def test_a_child_born_and_tied_in_one_record_is_one_line(self):
@@ -197,7 +199,7 @@ class TimelineFamilyLinesTests(_Base):
         lines = _lines(self._read(f'persons/{TOM}.html'))
         ethel = [x for x in lines if 'Ethel' in x]
         self.assertEqual(len(ethel), 1, lines)
-        self.assertIn('Daughter Ethel Hartley born in Millbrook, with Margaret Cole', ethel[0])
+        self.assertIn('Daughter Ethel Hartley born in Millbrook', ethel[0])
 
     def test_a_child_born_in_two_records_is_still_one_line(self):
         # A second record that gives the same birth and the same tie folds
@@ -226,12 +228,12 @@ class TimelineFamilyLinesTests(_Base):
         ethel = [x for x in lines if 'Ethel' in x and not x.startswith('1870')
                  and 'Occupation' not in x and 'Relationship' not in x and 'Birth.' not in x]
         self.assertEqual(len(ethel), 1, lines)
-        self.assertIn('Daughter Ethel Hartley born in Millbrook, with Margaret Cole', ethel[0])
-        self.assertEqual(len([x for x in lines if x.startswith('1870 Daughter')]), 1, lines)
-        tl = page[page.index('<div class="timeline">'):]
-        line = next(li for li in re.findall(r'<li[^>]*>(.*?)</li>', tl, re.S)
-                    if 'Millbrook' in li)
-        self.assertEqual(len(set(re.findall(r'href="#fn-(\d+)"', line))), 2, line)
+        self.assertIn('Daughter Ethel Hartley born in Millbrook', ethel[0])
+        # The census tie alone makes no row now, and the birth row counts
+        # its two records (TOOLING §12, "Life at a glance: one row per
+        # fact").
+        self.assertFalse([x for x in lines if x.startswith('1870')], lines)
+        self.assertIn('(2 records)', ethel[0])
 
     def test_an_uncertain_year_sorts_by_its_year(self):
         # S3: "1899 (unconfirmed)" sorted above "September 1898", its
@@ -240,14 +242,16 @@ class TimelineFamilyLinesTests(_Base):
         self._seed_source(SRC, 'Records', source_type='other', people=(TOM,))
         self._seed_claim('c-0000000001', SRC, 'occupation', 'Clerk at the mill',
                          date_edtf='1899?', date_min='1898-01-01', persons=(TOM,))
-        self._seed_claim('c-0000000002', SRC, 'occupation', 'Hired at the depot',
+        # Each value gives a job word, so each is a row (TOOLING §12, "Life
+        # at a glance: one row per fact").
+        self._seed_claim('c-0000000002', SRC, 'occupation', 'Porter at the depot',
                          date_edtf='1898-09', date_min='1898-09-01', persons=(TOM,))
         self._seed_claim('c-0000000003', SRC, 'occupation', 'Foreman at the yard',
                          date_edtf='1899~', date_min='1898-01-01', persons=(TOM,))
         self._run(linked=False)
         lines = _lines(self._read(f'persons/{TOM}.html'))
         order = [next(i for i, x in enumerate(lines) if w in x)
-                 for w in ('depot', 'mill', 'yard')]
+                 for w in ('porter', 'clerk', 'foreman')]
         self.assertEqual(order, sorted(order), lines)
 
     def test_every_date_shape_sorts_by_its_earliest_year(self):
@@ -262,17 +266,23 @@ class TimelineFamilyLinesTests(_Base):
                   ('1896', 'seven'), ('189X', 'eight'), ('1888~', 'nine'),
                   ('1883?', 'ten'), ('1886/1887', 'eleven'), ('1893/..', 'twelve'),
                   ('../1891', 'thirteen'), ('[..1894]', 'fourteen'), ('1899-05', 'fifteen'))
+        # One job word each, so each is a row of its own (TOOLING §12, "Life
+        # at a glance: one row per fact").
+        jobs = dict(zip((w for _e, w in shapes),
+                        ('baker', 'barber', 'butcher', 'carpenter', 'clerk', 'cooper', 'draftsman',
+                         'editor', 'farmer', 'grocer', 'jeweler', 'mason', 'miller', 'painter',
+                         'tailor')))
         for n, (edtf, word) in enumerate(shapes, start=1):
             lo, _hi = edtf_bounds(edtf)
-            self._seed_claim(f'c-00000000{n:02d}', SRC, 'occupation', f'Worked {word}',
+            self._seed_claim(f'c-00000000{n:02d}', SRC, 'occupation', jobs[word],
                              date_edtf=edtf, date_min=lo, persons=(TOM,))
         self._run(linked=False)
         page = self._read(f'persons/{TOM}.html')
         lines = _lines(page)
         by_year = sorted(shapes, key=lambda s: int(re.findall(r'\d{3}[\dX]', s[0])[0]
                                                    .replace('X', '0')))
-        got = [next(i for i, x in enumerate(lines) if x.endswith(f'Worked {w}')
-                    or f'Worked {w} ' in x) for _e, w in by_year]
+        got = [next(i for i, x in enumerate(lines)
+                    if re.search(rf'Worked as (?:an? )?{jobs[w]}\b', x)) for _e, w in by_year]
         self.assertEqual(got, sorted(got), lines)
         # Nothing with a year is listed as undated, an open start included.
         self.assertNotIn('with no date', page)

@@ -705,9 +705,14 @@ class PersonPageTests(_Base):
         # Linked/workbench timelines keep parked claims - clearly marked
         # as unconfirmed (owner decision 2026-07-22).
         self._setup_thomas()
+        # A parked residence opens no town (place boxes read accepted
+        # records), so a parked job carries the flag here (TOOLING §12,
+        # "Life at a glance: one row per fact").
+        self.conn.execute("UPDATE claims SET type = 'occupation', value = 'farmer' "
+                          "WHERE id = 'c-3333333333'")
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Lived in Fairview', html)                 # parked present
+        self.assertIn('Worked as a farmer', html)                  # parked present
         self.assertIn('flag-unconfirmed', html)                  # ...and marked
         self.assertNotIn('Bookkeeper (unreviewed)', html)        # suggested excluded from timeline
         self.assertIn('<span class="tl-date">1840</span>', html)  # each line dated
@@ -778,7 +783,9 @@ class PersonPageTests(_Base):
         # pages (never standalone), so this exercises that surface.
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
-        self._seed_claim('c-1111111111', 's-1111111111', 'residence', 'Lived in Fairview',
+        # A parked job is a row of its own; a parked residence opens no
+        # town (TOOLING §12, "Life at a glance: one row per fact").
+        self._seed_claim('c-1111111111', 's-1111111111', 'occupation', 'farmer',
                          status='suggested', date_edtf='1900', reviewed='2026-08-20',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
@@ -789,7 +796,9 @@ class PersonPageTests(_Base):
         self.assertTrue(self._badge_legend_present(html))
 
     def test_badge_legend_appears_with_both_badges(self):
-        self._setup_thomas()   # already carries a parked claim
+        self._setup_thomas()   # already carries a parked claim, made a job here
+        self.conn.execute("UPDATE claims SET type = 'occupation', value = 'farmer' "
+                          "WHERE id = 'c-3333333333'")
         self._seed_claim('c-5555555555', 's-1111111111', 'occupation', 'Perhaps a miller',
                          status='accepted', confidence='low', date_edtf='1885',
                          persons=('p-aaaaaaaaaa',))
@@ -803,6 +812,9 @@ class PersonPageTests(_Base):
         self.assertEqual(html.count('class="note badge-legend-note"'), 1)
 
     def test_timeline_place_tag_omitted_when_sentence_already_states_it(self):
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
         # #127: the timeline was appending a bare "@ Place" tag even when the
         # claim's own sentence already named that place naturally moments
         # earlier ("moved to Millbrook to farm @ Millbrook"). Only append the
@@ -811,9 +823,9 @@ class PersonPageTests(_Base):
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Moved to Millbrook to farm', status='accepted',
-                         date_edtf='1900', place_text='Millbrook',
+                         date_edtf=None, place_text='Millbrook',
                          persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to Millbrook to farm', html)
         self.assertNotIn('@ Millbrook', html)
@@ -838,6 +850,9 @@ class PersonPageTests(_Base):
         self.assertNotIn('@ Lexington, Missouri', html)
 
     def test_timeline_place_tag_omitted_when_only_punctuation_differs(self):
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
         # #127 again, the shape the archive actually produces: the registry
         # writes "Millbrook, NY" and the sentence writes "Millbrook NY". The
         # place is the same one said twice, so the trailing mention still has
@@ -846,14 +861,17 @@ class PersonPageTests(_Base):
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Moved to Millbrook NY to farm', status='accepted',
-                         date_edtf='1900', place_text='Millbrook, NY',
+                         date_edtf=None, place_text='Millbrook, NY',
                          persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to Millbrook NY to farm', html)
         self.assertNotIn('at Millbrook, NY', html)
 
     def test_timeline_place_tag_omitted_when_sentence_states_only_the_leading_name(self):
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
         # #127 reopened (reopening comment example 1, paraphrased/genericized
         # per this project's convention of never using real family data in
         # test fixtures): PR #134's fix only changed the connector from "@"
@@ -879,9 +897,9 @@ class PersonPageTests(_Base):
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'event',
                          'The birth certificate was delivered at the Grange Hall '
-                         'in Millbrook', status='accepted', date_edtf='1900',
+                         'in Millbrook', status='accepted', date_edtf=None,
                          place_text='Millbrook, New York', persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('The birth certificate was delivered at the Grange Hall '
                       'in Millbrook, New York', html)     # remainder appended, not dropped
@@ -889,6 +907,9 @@ class PersonPageTests(_Base):
         self.assertEqual(html.count('Millbrook'), 1)      # named once, not doubled
 
     def test_timeline_place_tag_shows_remainder_for_unlinked_hierarchy_place(self):
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
         # Finding 1 (P1, #127 reopened round-3 review): a genealogist writes
         # "Moved to Millbrook to farm" for a claim whose actual place is
         # "Millbrook, Dutchess County, New York" - but most one-off
@@ -911,9 +932,9 @@ class PersonPageTests(_Base):
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Moved to Millbrook to farm', status='accepted',
-                         date_edtf='1900', place_text='Millbrook, Dutchess County, New York',
+                         date_edtf=None, place_text='Millbrook, Dutchess County, New York',
                          persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to Millbrook, Dutchess County, New York to farm', html)
         self.assertNotIn('Moved to Millbrook to farm, Dutchess County, New York', html)  # not appended past "to farm"
@@ -921,6 +942,9 @@ class PersonPageTests(_Base):
         self.assertEqual(html.count('Millbrook'), 1)      # named once, not doubled
 
     def test_timeline_place_tag_omitted_when_sentence_states_the_home_name(self):
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
         # #127 reopened (reopening comment example 2, paraphrased): a
         # sentence already naming "the family home" still grew a trailing
         # "at the family home, Cook County, Illinois" - the home named
@@ -938,10 +962,10 @@ class PersonPageTests(_Base):
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Resided at the family home as of the 1920 census, at age 79',
-                         status='accepted', date_edtf='1920',
+                         status='accepted', date_edtf=None,
                          place_text='the family home, Cook County, Illinois',
                          persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Resided at the family home, Cook County, Illinois as of the '
                       '1920 census, at age 79', html)             # remainder sits right after the mention
@@ -949,6 +973,9 @@ class PersonPageTests(_Base):
         self.assertEqual(html.count('the family home'), 1)       # named once, not doubled
 
     def test_timeline_place_tag_omitted_for_reordered_compound_place_list(self):
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
         # #127 reopened (reopening comment example 3, paraphrased): a
         # "traveled through" sentence already spells out both countries and
         # all their cities, but the trailing tag repeated the exact same
@@ -967,10 +994,10 @@ class PersonPageTests(_Base):
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'event',
                          'Traveled through Italy (Rome, Milan) and France (Paris, Lyon) '
-                         'in 1920', status='accepted', date_edtf='1920',
+                         'in 1920', status='accepted', date_edtf=None,
                          place_text='Italy and France (Rome, Milan, Paris, Lyon)',
                          persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         # The line's own year sits beside it, so the sentence drops it.
         self.assertIn('Traveled through Italy (Rome, Milan) and France (Paris, Lyon)', html)
@@ -1001,6 +1028,9 @@ class PersonPageTests(_Base):
         self.assertIn('Tobago', html)                   # never silently dropped
 
     def test_timeline_place_tag_not_omitted_when_and_conjoined_part_unmentioned(self):
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
         # Same root cause as the Trinidad/Tobago case above, on the exact
         # shape #127 reopened's own compound-list fix
         # (test_timeline_place_tag_omitted_for_reordered_compound_place_list,
@@ -1014,9 +1044,9 @@ class PersonPageTests(_Base):
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
         self._seed_claim('c-1111111111', 's-1111111111', 'event',
-                         'Traveled to Italy in 1920', status='accepted', date_edtf='1920',
+                         'Traveled to Italy in 1920', status='accepted', date_edtf=None,
                          place_text='Italy and France', persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Traveled to Italy', html)
         self.assertIn('in Italy and France', html)   # full tag still prints
@@ -1048,6 +1078,9 @@ class PersonPageTests(_Base):
         self.assertIn('in Trinidad and Tobago', html)   # full tag still prints, not suppressed
 
     def test_timeline_place_tag_omitted_for_oxford_comma_and_conjoined_mention(self):
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
         # Adversarial review, round 4 audit: an ordinary Oxford-style comma
         # before "and" ("Trinidad, and Tobago") already matched fine against
         # a BARE compound label with no trailing qualifier - the whole-label
@@ -1062,15 +1095,18 @@ class PersonPageTests(_Base):
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'immigration',
-                         'Born in Trinidad, and Tobago', status='accepted', date_edtf='1900',
+                         'Born in Trinidad, and Tobago', status='accepted', date_edtf=None,
                          place_text='Trinidad and Tobago, Caribbean', persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Born in Trinidad, and Tobago', html)
         self.assertNotIn('at Trinidad and Tobago, Caribbean', html)
         self.assertEqual(html.count('Trinidad'), 1)   # named once, not doubled
 
     def test_timeline_place_tag_not_omitted_when_leading_name_matches_an_unrelated_word(self):
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
         # #180 post-merge follow-up, finding 1 (P1, THE serious one): the
         # leading-component fallback above only ever tested whether the
         # place's leading name's WORDS occurred somewhere in the sentence -
@@ -1096,14 +1132,17 @@ class PersonPageTests(_Base):
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
         self._seed_claim('c-1111111111', 's-1111111111', 'event',
                          'Met George Washington while visiting', status='accepted',
-                         date_edtf='1900', place_text='Washington, D.C.',
+                         date_edtf=None, place_text='Washington, D.C.',
                          persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Met George Washington while visiting', html)
         self.assertIn('visiting in Washington', html)   # the place still prints - never silently suppressed
 
     def test_timeline_place_tag_still_omitted_when_leading_name_has_real_place_context(self):
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
         # Companion to the test above, pinning that finding 1's fix does not
         # over-tighten: a genuine place-indicating preposition right before
         # the same leading name still counts as a real mention, exactly as
@@ -1117,15 +1156,18 @@ class PersonPageTests(_Base):
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'event',
                          'Attended a ceremony in Washington while visiting',
-                         status='accepted', date_edtf='1900',
+                         status='accepted', date_edtf=None,
                          place_text='Washington, D.C.', persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Attended a ceremony in Washington, D.C. while visiting', html)
         self.assertNotIn('while visiting at Washington, D.C.', html)  # not a second, separate trailing tag
         self.assertEqual(html.count('Washington'), 1)
 
     def test_timeline_place_remainder_spliced_after_mention_not_after_a_later_place(self):
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
         # #180 post-merge follow-up, finding 2 (P1, the other serious one):
         # Codex's concrete, real failure - a claim's sentence names the
         # claim's own (unlinked) place and THEN a second, unrelated place
@@ -1147,15 +1189,18 @@ class PersonPageTests(_Base):
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'She moved from Millbrook to Boston', status='accepted',
-                         date_edtf='1900', place_text='Millbrook, Dutchess County, New York',
+                         date_edtf=None, place_text='Millbrook, Dutchess County, New York',
                          persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('She moved from Millbrook, Dutchess County, New York to Boston', html)
         self.assertNotIn('to Boston, Dutchess County, New York', html)  # never misattributed to Boston
         self.assertEqual(html.count('Millbrook'), 1)
 
     def test_timeline_place_remainder_keeps_a_genuine_parenthetical(self):
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
         # #180 post-merge follow-up, finding 3 (P2): the remainder used to
         # be built from the SAME blanket parenthetical-stripping regex that
         # keeps a coordinated compound's own elaboration list ("(Rome,
@@ -1171,15 +1216,18 @@ class PersonPageTests(_Base):
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
-                         'Moved to Millbrook', status='accepted', date_edtf='1900',
+                         'Moved to Millbrook', status='accepted', date_edtf=None,
                          place_text='Millbrook (formerly Oakville), Dutchess County, New York',
                          persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to Millbrook (formerly Oakville), Dutchess County, New York', html)
         self.assertEqual(html.count('Millbrook'), 1)   # named once, not doubled
 
     def test_timeline_place_text_internal_encoding_is_scrubbed_from_the_trailing_remainder(self):
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
         # Adversarial review, round 4 audit (#140's own concern, extended):
         # every OTHER reader-facing free-text field on this page already
         # runs through `_scrub_internal_encoding` before it can reach a
@@ -1193,10 +1241,10 @@ class PersonPageTests(_Base):
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Moved to Millbrook to farm', status='accepted',
-                         date_edtf='1900',
+                         date_edtf=None,
                          place_text='Millbrook (C-4kx9m2p7qr), Dutchess County, [..1900]',
                          persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Dutchess County, before 1900', html)
         self.assertNotIn('C-4kx9m2p7qr', html)
@@ -1260,13 +1308,15 @@ class PersonPageTests(_Base):
         # 1930s, 1940s, 1930s - exactly that shape.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
-        self._seed_claim('c-1111111111', 's-1111111111', 'residence', 'Lived in Millbrook',
+        # Three jobs, each a row (TOOLING §12, "Life at a glance: one row
+        # per fact").
+        self._seed_claim('c-1111111111', 's-1111111111', 'occupation', 'miller',
                          status='accepted', date_edtf='1930', date_min='1930-01-01',
                          persons=('p-aaaaaaaaaa',))
-        self._seed_claim('c-2222222222', 's-1111111111', 'occupation', 'Worked as a clerk',
+        self._seed_claim('c-2222222222', 's-1111111111', 'occupation', 'clerk',
                          status='accepted', date_edtf='1945', date_min='1945-01-01',
                          persons=('p-aaaaaaaaaa',))
-        self._seed_claim('c-3333333333', 's-1111111111', 'residence', 'Lived in Fairview',
+        self._seed_claim('c-3333333333', 's-1111111111', 'occupation', 'farmer',
                          status='accepted', date_edtf='193X', date_min='1950-01-01',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
@@ -1276,8 +1326,8 @@ class PersonPageTests(_Base):
         # The timeline has no decade headings now (plan A), but the order
         # still reads the shown date: both 1930s lines come before 1945.
         self.assertEqual(re.findall(r'<h3>([^<]*)</h3>', timeline_html), [])
-        self.assertLess(timeline_html.index('Lived in Millbrook'), timeline_html.index('Lived in Fairview'))
-        self.assertLess(timeline_html.index('Lived in Fairview'), timeline_html.index('Worked as a clerk'))
+        self.assertLess(timeline_html.index('Worked as a miller'), timeline_html.index('Worked as a farmer'))
+        self.assertLess(timeline_html.index('Worked as a farmer'), timeline_html.index('Worked as a clerk'))
 
     def test_timeline_undated_entries_get_their_own_heading(self):
         # #129: undated entries rendered directly beneath the most recent
@@ -1288,7 +1338,7 @@ class PersonPageTests(_Base):
         # its own explicit "Undated" heading.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
-        self._seed_claim('c-1111111111', 's-1111111111', 'residence', 'Lived in Millbrook',
+        self._seed_claim('c-1111111111', 's-1111111111', 'occupation', 'miller',
                          status='accepted', date_edtf='1930', persons=('p-aaaaaaaaaa',))
         self._seed_claim('c-2222222222', 's-1111111111', 'occupation', 'Worked as a farmer',
                          status='accepted', date_edtf=None, persons=('p-aaaaaaaaaa',))
@@ -1299,7 +1349,7 @@ class PersonPageTests(_Base):
         start = html.index('<div class="timeline">')
         timeline_html = html[start:]
         self.assertIn('<h3>Undated</h3>', timeline_html)
-        self.assertLess(timeline_html.index('Lived in Millbrook'), timeline_html.index('<h3>Undated</h3>'))
+        self.assertLess(timeline_html.index('Worked as a miller'), timeline_html.index('<h3>Undated</h3>'))
         self.assertLess(timeline_html.index('<h3>Undated</h3>'), timeline_html.index('Worked as a farmer'))
         # The shared and linked pages carry no undated line at all: not in
         # the timeline, and no "Also recorded, with no date" list under it.
@@ -1334,8 +1384,11 @@ class PersonPageTests(_Base):
         start = html.index('<div class="timeline">')
         timeline_html = html[start:html.find('<h2', start)]
         self.assertEqual(re.findall(r'<h3>([^<]*)</h3>', timeline_html), ['Undated'])
-        self.assertLess(timeline_html.index('<h3>Undated</h3>'),
-                        timeline_html.index('Unreadable date entry'))
+        # A job whose year reads from its widened date is a row by that
+        # year (TOOLING §12, "Life at a glance: one row per fact"); the
+        # claim with no date at all is in the one Undated group.
+        self.assertLess(timeline_html.index('Worked as an unreadable date entry'),
+                        timeline_html.index('<h3>Undated</h3>'))
         self.assertLess(timeline_html.index('<h3>Undated</h3>'),
                         timeline_html.index('No date at all'))
 
@@ -1347,13 +1400,15 @@ class PersonPageTests(_Base):
         # in.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
-        self._seed_claim('c-1111111111', 's-1111111111', 'note', 'June entry',
+        # Jobs, each a row (TOOLING §12, "Life at a glance: one row per
+        # fact"); a note makes none.
+        self._seed_claim('c-1111111111', 's-1111111111', 'occupation', 'grocer',
                          status='accepted', date_edtf='1923-06', date_min='1923-06-01',
                          persons=('p-aaaaaaaaaa',))
-        self._seed_claim('c-2222222222', 's-1111111111', 'note', 'January entry',
+        self._seed_claim('c-2222222222', 's-1111111111', 'occupation', 'baker',
                          status='accepted', date_edtf='1923-01', date_min='1923-01-01',
                          persons=('p-aaaaaaaaaa',))
-        self._seed_claim('c-3333333333', 's-1111111111', 'note', 'Interval entry',
+        self._seed_claim('c-3333333333', 's-1111111111', 'occupation', 'farmer',
                          status='accepted', date_edtf='1852/1883', date_min='1852-01-01',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
@@ -1361,8 +1416,8 @@ class PersonPageTests(_Base):
         start = html.index('<div class="timeline">')
         timeline_html = html[start:html.index('</div>', start)]
         self.assertEqual(re.findall(r'<h3>([^<]*)</h3>', timeline_html), [])
-        self.assertLess(timeline_html.index('Interval entry'), timeline_html.index('January entry'))
-        self.assertLess(timeline_html.index('January entry'), timeline_html.index('June entry'))
+        self.assertLess(timeline_html.index('Worked as a farmer'), timeline_html.index('Worked as a baker'))
+        self.assertLess(timeline_html.index('Worked as a baker'), timeline_html.index('Worked as a grocer'))
 
     def test_family_and_source_footnotes(self):
         self._setup_thomas()
@@ -5900,8 +5955,10 @@ class TimelinePlaceHistoryTests(_Base):
         self._seed((1856, 1875))
         self._run(linked=True)
         page = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertLess(page.index('>1856<'), page.index('From 1858'))
-        self.assertLess(page.index('From 1861'), page.index('>1875<'))
+        # The two residences are one home row, "by 1856" (TOOLING §12,
+        # "Life at a glance: one row per fact"); the changes follow it.
+        self.assertLess(page.index('>by 1856<'), page.index('From 1858'))
+        self.assertLess(page.index('From 1858'), page.index('From 1861'))
 
     def test_shared_site_shows_them_too_and_stays_the_same_build_to_build(self):
         # Place history names no people, so a shared page may carry it.
@@ -6145,7 +6202,12 @@ class PlacePageTests(_Base):
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   '<b>Lived</b> in Fairview & <i>farmed</i>',
                                   ('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
+        self.conn.execute("UPDATE claims SET date_edtf = NULL, date_min = NULL "
+                          "WHERE id = 'c-1111111111'")
+        self._run(linked=True, workbench=True)
         person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('&lt;b&gt;Lived&lt;/b&gt; in '
                       '<a href="../places/l-1111111111.html">Fairview</a> '
@@ -6162,7 +6224,12 @@ class PlacePageTests(_Base):
         self._seed_place('l-1111111111', 'Hampton')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   'Married at Southampton', ('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
+        self.conn.execute("UPDATE claims SET date_edtf = NULL, date_min = NULL "
+                          "WHERE id = 'c-1111111111'")
+        self._run(linked=True, workbench=True)
         person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Married at Southampton in '
                       '<a href="../places/l-1111111111.html">Hampton</a>', person_html)
@@ -6194,7 +6261,12 @@ class PlacePageTests(_Base):
         self._seed_place('l-1111111111', 'Millbrook, Dutchess County, New York')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   'Moved to Millbrook', ('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
+        self.conn.execute("UPDATE claims SET date_edtf = NULL, date_min = NULL "
+                          "WHERE id = 'c-1111111111'")
+        self._run(linked=True, workbench=True)
         person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to <a href="../places/l-1111111111.html">Millbrook</a>',
                       person_html)
@@ -6224,7 +6296,12 @@ class PlacePageTests(_Base):
         self._seed_place('l-1111111111', 'Washington, D.C.')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   'Met George Washington while visiting', ('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
+        self.conn.execute("UPDATE claims SET date_edtf = NULL, date_min = NULL "
+                          "WHERE id = 'c-1111111111'")
+        self._run(linked=True, workbench=True)
         person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Met George Washington while visiting in '
                       '<a href="../places/l-1111111111.html" title="Washington, D.C.">Washington</a>',
@@ -6249,7 +6326,12 @@ class PlacePageTests(_Base):
         self._seed_place('l-1111111111', 'Trinidad and Tobago, Caribbean')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   'Born in Trinidad and Tobago', ('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        # A record's own words reach a person page's timeline only as an
+        # undated line in the workbench now (TOOLING §12, "Life at a
+        # glance: one row per fact"), so the place wording is held there.
+        self.conn.execute("UPDATE claims SET date_edtf = NULL, date_min = NULL "
+                          "WHERE id = 'c-1111111111'")
+        self._run(linked=True, workbench=True)
         person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Born in <a href="../places/l-1111111111.html">Trinidad and Tobago</a>',
                       person_html)
@@ -14141,6 +14223,23 @@ class TimelineFamilyRowsTests(_Base):
         start = page.index('Life at a glance</h2>')
         return page[start:page.index('</div>', page.index('class="timeline"', start))]
 
+    def _family_events(self, *, linked=False):
+        """The family events her timeline reads (`_family_events`), as
+        (relation word, type, relative, other person), under the build's
+        privacy line. Brothers' and sisters' rows are no longer drawn
+        (TOOLING §12, "Life at a glance: one row per fact"), so who may be
+        named among them is held here."""
+        self._run(linked=linked)
+        conn = site.open_index_db(self.archive_root, site._REQUIRED_TABLES, strict=False)
+        try:
+            b = site._SiteBuilder(conn, self.archive_root, {}, self.out_dir, linked=linked)
+            with contextlib.redirect_stdout(io.StringIO()):
+                b.prepare()
+            return [(ev['relation'], ev['type'], ev['relative_id'], ev.get('other_id'))
+                    for ev in b._family_events(self.M)['events']]
+        finally:
+            conn.close()
+
     def test_parent_death_shows_with_age(self):
         self._family()
         tl = self._timeline()
@@ -14186,12 +14285,12 @@ class TimelineFamilyRowsTests(_Base):
                          date_edtf='1890-04-02', persons=[G, self.M],
                          roles={G: 'deceased', self.M: 'informant'})
         tl = self._timeline()
-        line = re.search(r'<li[^>]*>(?:<img[^>]*>)?<span class="tl-date"><time datetime="1890-04-02">2 April 1890</time></span>'
-                         r'<span class="tl-what">[^<]*Josiah Hartley died.*?</li>',
-                         tl, re.S).group(0)
-        self.assertNotIn('tl-age', line)
-        # Her own residence line still says how old she was.
-        self.assertRegex(tl, r'Lived in Fairview.*?aged 21 or 22')
+        # A record she only informed on is no row of her life now (TOOLING
+        # §12, "Life at a glance: one row per fact"), so no age of hers
+        # follows it; her own death row still says how old she was. (Her
+        # "lived in Fairview" names no place, so it makes no home row.)
+        self.assertNotIn('Josiah', tl)
+        self.assertRegex(tl, r'>Died.*?aged 51 or 52')
 
     def test_father_death_with_about_birth_gives_no_age(self):
         # Born "about 1871", father died 1870: he may have died before she
@@ -14213,8 +14312,9 @@ class TimelineFamilyRowsTests(_Base):
         self.assertNotIn('Brother <a', tl)
         self.assertNotIn('Benjamin', tl)
         self.assertNotIn('Living Person', tl)
-        # The private preview shows him.
-        self.assertIn('Brother <a', self._timeline(linked=True))
+        self.assertNotIn(self.B, [e[2] for e in self._family_events()])
+        # The private preview has him (a brother is no row of her timeline).
+        self.assertIn(('brother', 'birth', self.B, None), self._family_events(linked=True))
 
     def test_unknown_relative_gives_no_row(self):
         self._family()
@@ -14231,9 +14331,9 @@ class TimelineFamilyRowsTests(_Base):
         self._brother(born='1875')
         self._seed_claim('c-bd0000001', 's-5555555555', 'death', 'Benjamin died',
                          date_edtf='1950', persons=[self.B], roles={self.B: 'deceased'})
-        tl = self._timeline()
-        self.assertIn('Benjamin Hartley</a> born', tl)      # 1875, inside her life
-        self.assertNotIn('Benjamin Hartley</a> died', tl)        # 1950, after her last record
+        events = [(e[1], e[2]) for e in self._family_events()]
+        self.assertIn(('birth', self.B), events)        # 1875, inside her life
+        self.assertNotIn(('death', self.B), events)     # 1950, after her last record
 
     def test_restricted_claim_gives_no_row(self):
         self._family(father_claim_restricted=True)
@@ -14316,7 +14416,8 @@ class TimelineFamilyRowsTests(_Base):
         tl = self._timeline()
         self.assertNotIn('married', tl)
         self.assertNotIn('Ada', tl)
-        self.assertIn('Ada Moore', self._timeline(linked=True))
+        self.assertNotIn('p-w000000001', [e[3] for e in self._family_events()])
+        self.assertIn('p-w000000001', [e[3] for e in self._family_events(linked=True)])
 
     def test_sibling_marriage_to_deceased_person_shown(self):
         self._family()
@@ -14325,9 +14426,10 @@ class TimelineFamilyRowsTests(_Base):
         self._seed_claim('c-bm0000001', 's-5555555555', 'marriage', 'Benjamin married Ada',
                          date_edtf='1900', persons=[self.B, 'p-w000000001'],
                          roles={self.B: 'spouse', 'p-w000000001': 'spouse'})
-        self.assertRegex(self._timeline(),
-                         r'Brother <a [^>]*>Benjamin Hartley</a> married '
-                         r'<a [^>]*>Ada Moore</a>.*?<span class="tl-age">Margaret was 28 or 29</span>')
+        # The family events keep it; a brother's marriage is no row of her
+        # timeline (TOOLING §12, "Life at a glance: one row per fact").
+        self.assertIn(('brother', 'marriage', self.B, 'p-w000000001'), self._family_events())
+        self.assertNotIn('Ada Moore', self._timeline())
 
     def test_record_naming_a_living_witness_still_gives_the_row(self):
         # SPEC §21: a record about the dead that also names a living person
@@ -14346,15 +14448,18 @@ class TimelineFamilyRowsTests(_Base):
     def test_own_row_age(self):
         self._family()
         tl = self._timeline()
-        self.assertRegex(tl, r'Lived in Fairview.*?<span class="tl-age">aged 21 or 22</span>')
+        # Her residence names no place, so it makes no row (TOOLING §12,
+        # "Life at a glance: one row per fact"); her death row is her own.
+        self.assertRegex(tl, r'>Died.*?<span class="tl-age">aged 51 or 52</span>')
         own_birth = re.search(r'<li[^>]*>(?:<img[^>]*>)?<span class="tl-date">1871</span><span class="tl-what">Born.*?</li>', tl, re.S).group(0)
         self.assertNotIn('tl-age', own_birth)
 
     def test_half_sibling_word(self):
         self._family()
         self._brother()
-        tl = self._timeline()
-        self.assertIn('Brother <a', tl)       # his mother unrecorded: plain
+        # Brothers are no rows of her timeline now (TOOLING §12, "Life at a
+        # glance: one row per fact"); the word is in the family events.
+        self.assertIn(('brother', 'birth', self.B, None), self._family_events())  # his mother unrecorded: plain
         self._seed_person('p-mo00000001', 'Ann Cole', surname='Cole3', sex='F')
         self._seed_person('p-mo00000002', 'Sarah Lane', surname='Lane', sex='F')
         self._seed_claim('c-mrel00001', 's-3333333333', 'relationship', 'Ann is her mother',
@@ -14367,7 +14472,7 @@ class TimelineFamilyRowsTests(_Base):
                          roles={self.B: 'child', 'p-mo00000002': 'parent'})
         self._seed_rel(self.B, 'parent', 'p-mo00000002', claim_id='c-brel00002')
         self._seed_rel('p-mo00000002', 'child', self.B, claim_id='c-brel00002')
-        self.assertIn('Half-brother <a', self._timeline())
+        self.assertIn(('half-brother', 'birth', self.B, None), self._family_events())
 
     def test_by_request_relative_gives_no_row_anywhere_on_the_page(self):
         # A brother who asked to be left out (SPEC §19 by-request): no row,
@@ -14406,7 +14511,7 @@ class TimelineFamilyRowsTests(_Base):
         self._brother()
         self.conn.execute("UPDATE persons SET living = 'unknown' WHERE id = ?", (self.F,))
         tl = self._timeline()
-        self.assertIn('Brother <a', tl)
+        self.assertIn(('brother', 'birth', self.B, None), self._family_events())
         self.assertNotIn('Caleb', tl)
         self.assertNotIn('Living Person', tl)
 
@@ -14430,7 +14535,7 @@ class TimelineFamilyRowsTests(_Base):
         self._seed_rel(self.B, 'parent', 'p-mo00000002', claim_id='c-brel00002')
         self._seed_rel('p-mo00000002', 'child', self.B, claim_id='c-brel00002')
         tl = self._timeline()
-        self.assertIn('Half-brother <a', tl)
+        self.assertIn(('half-brother', 'birth', self.B, None), self._family_events())
         self.assertNotIn('Sarah', tl)
 
     def test_shared_death_record_stays_her_own_line(self):
@@ -14441,7 +14546,9 @@ class TimelineFamilyRowsTests(_Base):
                          date_edtf='1920', persons=[self.M, self.E],
                          roles={self.M: 'deceased', self.E: 'deceased'})
         tl = self._timeline()
-        self.assertIn('Both died in the fire', tl)
+        # Her row says it the timeline's way (TOOLING §12, "Life at a
+        # glance: one row per fact").
+        self.assertRegex(tl, r'<span class="tl-what">Died')
         self.assertRegex(tl, r'Daughter <a [^>]*>Ethel Cole</a> died')
 
     def test_unknown_sex_uses_name(self):

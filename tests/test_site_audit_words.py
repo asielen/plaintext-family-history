@@ -175,9 +175,12 @@ class ExampleSiteTests(unittest.TestCase):
     def test_timeline_lines_read_as_a_life_not_as_records(self):
         html = self.page(f'persons/{THOMAS_EA}.html')
         timeline = _words(_between(html, 'id="timeline"', 'class="note glance-note'))
-        self.assertIn('June 1880 Bookkeeper, Plains Junction Railroad', timeline)
+        # One row per fact, verb first (TOOLING §12, "Life at a glance: one
+        # row per fact"): the job word, and a span inside one year as its
+        # year.
+        self.assertIn('June 1880 Worked as a bookkeeper in Fairview', timeline)
         # His own wedding says whom he married (plan A).
-        self.assertIn('February or March 1871 Married Margaret A. Cole in Fairview', timeline)
+        self.assertIn('1871 Married Margaret A. Cole in Fairview', timeline)
         for machine in ('occupation:', 'relationship:', 'event:', 'birth:', 'residence:',
                         '(undated)', '1880-06'):
             self.assertNotIn(machine, timeline)

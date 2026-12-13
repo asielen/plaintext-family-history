@@ -217,9 +217,10 @@
   {% if person.has_place_history %}
   <p class="note">Lines marked Place history are background about the places, not records of the family.</p>
   {% endif %}
-  {#- Life at a glance (plan A): one short line per dated happening, verb
-      first, never repeating the page's own name or the line's own date
-      (site.py `_composed_line`, `life_line_html`). Undated lines are left out of every build
+  {#- Life at a glance: one row per fact of the life, at most twenty, verb
+      first, never repeating the page's own name or the row's own date, a
+      row backed by several records saying "(14 records)" in place of their
+      numbers (site.py `_milestone_rows`, `site_milestones`). Undated lines are left out of every build
       but the workbench, which lists them under "Undated" for their edit
       links; the page's Records list still has every record. The towns the
       person lived in box the lines down the left edge, one box a town,
@@ -276,7 +277,7 @@
   {#- One note under the timeline, saying only what the page shows. -#}
   {% if person.has_family_rows or person.has_ages or person.has_boxes %}
   <p class="note glance-note{% if person.has_family_rows %} timeline-legend{% endif %}">
-    {%- if person.has_family_rows %}The lighter lines are the family around {{ person.given }}: parents, brothers and sisters, husbands or wives, and children.{% endif %}
+    {%- if person.has_family_rows %}The lighter lines are the family around {{ person.given }}: parents, husbands or wives, and children.{% endif %}
     {%- if person.has_ages %}{% if person.has_family_rows %} {% endif %}The ages are {{ person.given }}'s, worked out from the recorded dates, so "5 or 6" means the records do not say which.{% endif %}
     {%- if person.has_boxes %}{% if person.has_family_rows or person.has_ages %} {% endif %}The towns with their years are where the records place {{ person.given }}, each from the first record there until the next town, worked out from censuses, residences and other dated records.{% endif %}</p>
   {% endif %}

@@ -512,9 +512,11 @@ class PersonPageTests(_Base):
         self.assertIn('Tell me about the farm.', self.person_page(ASKER))
 
     def test_a_timeline_fact_from_the_recording_has_a_listen_link(self):
-        # A dated fact: a family page leaves undated lines out (plan A).
+        # A dated fact that makes a timeline row: a family page leaves
+        # undated lines out (plan A), and a residence with no town makes no
+        # row (TOOLING §12, "Life at a glance: one row per fact"); a job does.
         self.source(claims=[{'id': 'c-aaaaaaaa01', 'persons': [GRANDPA], 'anchor': '00:14:32',
-                             'date': '1950'}])
+                             'date': '1950', 'type': 'occupation', 'value': 'farmer'}])
         self.build()
         html = self.person_page()
         self.assertIn(f'<a class="play-from" href="../sources/{SID}.html#play-rec-1-872" '

@@ -593,10 +593,13 @@ class SiteEventPageTests(_BuiltSite):
         self.assertNotIn(f'events/{E3}.html', self.files)
         self.assertNotIn(f'events/{E_FALLBACK}.html', self.files)
         thomas = self.page(f'persons/{THOMAS}.html')
-        # The letter's residence claim, on a withheld event, is its own line.
-        self.assertRegex(thomas, r'<time datetime="1910-04">April 1910</time></span>'
-                                 r'<span class="tl-what">Residence\b')
+        # The letter's residence claim, on a withheld event, falls back to
+        # an ordinary record: no event line, the letter still in his Records.
+        # A residence with no town makes no timeline row (TOOLING §12, "Life
+        # at a glance: one row per fact"), so the timeline has no line for it.
         self.assertNotIn(E_FALLBACK, thomas)
+        self.assertIn(f'href="../sources/{LETTER}.html"', thomas)
+        self.assertNotRegex(thomas, r'<span class="tl-what">[^<]*Visit')
 
     def test_08_group_event_names_only_the_dead(self) -> None:
         page = self.event_page(E8)

@@ -437,7 +437,11 @@ class TraceAuditTests(unittest.TestCase):
         self.assertIn('how-the-hartleys-came-to-fairview', answer['edit'])
 
     def test_json_keeps_every_claim(self):
-        got = self._trace(f'persons/{THOMAS}.html')
+        # Ida Mae Castle: her timeline stands on more than eight records.
+        # Thomas's rows stand on seven since a row is one fact (TOOLING §12,
+        # "Life at a glance: one row per fact"), too few to need "more".
+        ida = 'p-agg57k0gwy'
+        got = self._trace(f'persons/{ida}.html')
         feeds = [(a.get('section'), f) for a in got['sections'] for f in a['feeds']
                  if f.get('kind') == 'claims']
         self.assertTrue(feeds)
@@ -445,10 +449,10 @@ class TraceAuditTests(unittest.TestCase):
         # Every record the site's own code picks for the part (`trace_claims`).
         conn = self.st._open_index(self.root)
         try:
-            site_view, _evidence = self.st._site_view(self.root, self.out, None, conn, 'person', THOMAS)
+            site_view, _evidence = self.st._site_view(self.root, self.out, None, conn, 'person', ida)
             try:
                 with contextlib.redirect_stdout(io.StringIO()):
-                    picked = site_view.trace_claims('person', THOMAS, section, self.out / 'persons')
+                    picked = site_view.trace_claims('person', ida, section, self.out / 'persons')
             finally:
                 site_view.close()
         finally:
@@ -456,7 +460,7 @@ class TraceAuditTests(unittest.TestCase):
         everything = picked
         self.assertGreater(len(everything), 8)
         self.assertEqual(len(longest['claims']), len(everything))
-        text = self.st.words(self._trace(f'persons/{THOMAS}.html', section))
+        text = self.st.words(self._trace(f'persons/{ida}.html', section))
         self.assertIn(f'and {len(everything) - 8} more (all of them with --json)', text)
 
     def test_an_undated_line_is_not_traced_to_the_timeline(self):
@@ -877,9 +881,10 @@ class TraceAuditTests(unittest.TestCase):
         self.assertIn('only in Records', news[0].words)
 
     def test_a_home_known_only_from_a_census_names_that_census(self):
-        # A home on the place strip no other timeline line falls in gets a
-        # made-up "Living in ..." line citing the census that puts him there:
-        # the trace names that census behind the timeline too.
+        # A new town on the place strip gets a home row, "Living in ...",
+        # citing the census that puts him there (TOOLING §12, "Life at a
+        # glance: one row per fact"): the trace names that census behind the
+        # timeline too.
         root = Path(self.tmp.name) / 'census-home'
         shutil.copytree(self.root, root)
         conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
@@ -902,20 +907,15 @@ class TraceAuditTests(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):
                     named = view.trace_claims('person', THOMAS, 'timeline', self.out / 'persons')
                     page_dir = self.out / 'persons'
-                    groups = [g for g in view._person_timeline(THOMAS, page_dir)
-                              if g['decade'] is not None]
-                    periods = site.timeline_periods(
-                        [e for g in groups for e in g['entries']],
-                        view._person_box_list(THOMAS, page_dir),
-                        lambda h: view._home_line(THOMAS, h, page_dir))
+                    rows = view.trace_timeline_rows(THOMAS, page_dir)
             finally:
                 view.close()
         finally:
             conn.close()
-        lines = [e for p in periods for e in p['entries']
-                 if 'Living in' in str(e.get('value')) and 'Prairie Hollow' in str(e.get('value'))]
-        self.assertTrue(lines, periods)          # the page's line, citing the census's source
-        self.assertEqual([s for s, _c in lines[0]['cites']], ['s-4f5f215e60'])
+        lines = [r for r in rows if r['words'] == 'Living in Prairie Hollow']
+        self.assertTrue(lines, rows)          # the page's row, standing for the census
+        self.assertEqual(lines[0]['rule'], 'home')
+        self.assertIn('c-c3nsus1895', lines[0]['claims'])
         self.assertIn('c-c3nsus1895', named)
 
     def test_an_event_held_at_a_place_names_its_claims_behind_the_timeline(self):

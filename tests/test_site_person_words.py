@@ -155,7 +155,9 @@ class PersonPageWordsTests(_Base):
         glance = self._glance(self._read(f'persons/{TOM}.html'))
         self.assertIn('Born in Madison', glance)
         self.assertIn('Married <a', glance)
-        self.assertIn('Living at 214 North 5th Street, Fairview', glance)
+        # The 1885 address is in the town his marriage row already names:
+        # no home row (TOOLING §12, "Life at a glance: one row per fact").
+        self.assertNotIn('Living at', glance)
         self.assertNotIn('Thomas Hartley born', glance)
         self.assertNotIn('Thomas Hartley married', glance)
 
@@ -170,7 +172,10 @@ class PersonPageWordsTests(_Base):
         self._seed_rel(ETHEL, 'parent', MAG, claim_id='c-0000000005')
         self._run(linked=False)
         glance = self._glance(self._read(f'persons/{TOM}.html'))
-        self.assertRegex(glance, r'Daughter <a[^>]*>Ethel Hartley</a>, with <a[^>]*>Margaret Cole</a>')
+        # A record of the tie alone is no birth or death, so it makes no
+        # row (TOOLING §12, "Life at a glance: one row per fact"); the tie
+        # line's words are held by WordingTests.test_a_tie_line.
+        self.assertNotIn('Daughter', glance)
         self.assertNotIn('daughter of Thomas', glance)
 
     def test_an_undated_line_is_left_off_the_page_outside_the_workbench(self):

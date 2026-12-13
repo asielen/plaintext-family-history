@@ -596,7 +596,10 @@ class AboutThisRecordTests(unittest.TestCase):
 
 
 class OneLinePerEventPageTests(base._Base):
-    """The same rule on a built person page."""
+    """On a built person page every record of one fact is one row now
+    (TOOLING §12, "Life at a glance: one row per fact"): the row counts the
+    records that agree, those that differ go to "Notes on the facts", and a
+    record he only reported is no row of his life."""
 
     def setUp(self):
         super().setUp()
@@ -610,6 +613,8 @@ class OneLinePerEventPageTests(base._Base):
     def timeline(self) -> list[str]:
         self.build()
         html = (self.out / 'persons' / f'{base.THOMAS}.html').read_text(encoding='utf-8')
+        if '<div class="timeline">' not in html:
+            return []            # no row at all: the page has no timeline
         timeline = html.split('<div class="timeline">', 1)[1]
         timeline = timeline.split('</section>', 1)[0].split('<section id="records"', 1)[0]
         return re.findall(r'<li[^>]*>(.*?)</li>', timeline, re.S)
@@ -617,22 +622,17 @@ class OneLinePerEventPageTests(base._Base):
     def numbers(self, line: str) -> list[str]:
         return re.findall(r'class="fn-ref"><a[^>]*>(\d+)</a>', line)
 
-    def test_two_deaths_he_reported_stay_two_lines(self):
+    def test_two_deaths_he_reported_are_no_rows_of_his_life(self):
         self.person(base.MARGARET, 'Margaret Cole')
         self.person(base.JOSEFA, 'Josefa Hartley')
         self.source('s-aaaaaaaaaa', 'Death register', date='1918')
         for cid, dead in (('c-aaaaaaaaaa', base.MARGARET), ('c-bbbbbbbbbb', base.JOSEFA)):
             self.line(cid, 's-aaaaaaaaaa', 'death', '1918-10-12', [dead, base.THOMAS],
                       'died of influenza', 'Fairview', roles={dead: 'deceased', base.THOMAS: 'informant'})
-        lines = [x for x in self.timeline() if 'influenza' in x]
-        # One line per death, each citing the record; on a person page a
-        # number opens the record's row under Records (DESIGN "Source
-        # citations"), so both lines carry the same number.
-        self.assertEqual(len(lines), 2)
-        self.assertEqual([self.numbers(x) for x in lines], [['1'], ['1']])
-        self.assertTrue(all('href="#fn-1"' in x for x in lines))
+        # Deaths he only reported are no rows of his life.
+        self.assertEqual([x for x in self.timeline() if 'influenza' in x or 'died' in x], [])
 
-    def test_records_that_tell_it_differently_stay_two_lines(self):
+    def test_records_that_tell_it_differently_are_one_row(self):
         self.source('s-aaaaaaaaaa', 'Death certificate', date='1918')
         self.source('s-bbbbbbbbbb', 'Obituary', source_type='newspaper', date='1918')
         self.line('c-aaaaaaaaaa', 's-aaaaaaaaaa', 'death', '1918-10-12', [base.THOMAS],
@@ -640,10 +640,12 @@ class OneLinePerEventPageTests(base._Base):
         self.line('c-bbbbbbbbbb', 's-bbbbbbbbbb', 'death', '1918-10-12', [base.THOMAS],
                   'killed by a fall at the railroad depot', 'Fairview')
         lines = self.timeline()
-        self.assertEqual(len([x for x in lines if 'pneumonia' in x]), 1)
-        self.assertEqual(len([x for x in lines if 'railroad depot' in x]), 1)
+        # One death row, in the timeline's words; how each record tells it
+        # stays in Records and "Notes on the facts".
+        self.assertEqual(len([x for x in lines if '>Died' in x]), 1, lines)
+        self.assertFalse([x for x in lines if 'pneumonia' in x or 'railroad depot' in x])
 
-    def test_two_burial_places_at_one_place_id_stay_two_lines(self):
+    def test_two_burial_places_at_one_place_id_are_one_row(self):
         self.place('l-7c1a9f4e22', 'Fairview')
         self.source('s-aaaaaaaaaa', 'Cemetery register', date='1949')
         self.source('s-bbbbbbbbbb', 'Parish register', date='1949')
@@ -652,9 +654,7 @@ class OneLinePerEventPageTests(base._Base):
             self.line(cid, sid, 'burial', '1949-01-03', [base.THOMAS], 'Buried', where)
             self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', ('l-7c1a9f4e22', cid))
         lines = [x for x in self.timeline() if 'Buried' in x]
-        self.assertEqual(len(lines), 2)
-        self.assertTrue(any('Fairview Cemetery' in x for x in lines))
-        self.assertTrue(any('Churchyard' in x for x in lines))
+        self.assertEqual(len(lines), 1, lines)
 
     def test_two_claims_from_one_record_give_one_number(self):
         self.source('s-aaaaaaaaaa', 'Birth register', date='1840')
@@ -671,7 +671,7 @@ class OneLinePerEventPageTests(base._Base):
         self.line('c-bbbbbbbbbb', 's-bbbbbbbbbb', 'birth', '1840', [base.THOMAS], 'born in  New York', 'New York')
         lines = [x for x in self.timeline() if 'orn in' in x]
         self.assertEqual(len(lines), 1)
-        self.assertEqual(len(set(self.numbers(lines[0]))), 2)
+        self.assertIn('(2 records)', lines[0])
 
     # His name spelled two ways by two records (owner's decision).
 
@@ -688,29 +688,33 @@ class OneLinePerEventPageTests(base._Base):
         lines = self.two_births('Thomas Hartley born about 1840 in New York',
                                 'Thomas E. Hartley born about 1840 in New York')
         self.assertEqual(len(lines), 1)
-        self.assertEqual(self.numbers(lines[0]), ['1', '2'])
+        self.assertIn('(2 records)', lines[0])
         # The line is said short, without his name (plan A).
         self.assertIn('Born in New York', lines[0])
 
     def test_the_merged_line_shows_his_name_as_the_page_title_gives_it(self):
-        # A sentence that says more keeps its words, less his name and the
-        # date beside it (plan A1), so the two spellings make one line.
+        # The row says the birth the timeline's way, never a record's
+        # spelling of his name.
         lines = self.two_births('Thomas Hartley born about 1840 in New York, a twin',
                                 'Thomas Edward Hartley born about 1840 in New York, a twin')
         self.assertEqual(len(lines), 1)
-        self.assertEqual(self.numbers(lines[0]), ['1', '2'])
-        self.assertIn('Born in New York, a twin', lines[0])
+        self.assertIn('(2 records)', lines[0])
+        self.assertIn('Born in New York', lines[0])
         self.assertNotIn('Hartley born', lines[0])
 
-    def test_the_owners_preview_keeps_a_line_per_record(self):
+    def test_the_owners_preview_has_the_same_one_row(self):
+        # One render for both sites: the preview's timeline is the same
+        # summary (its Records list keeps every record).
         self.two_births('Thomas Hartley born about 1840 in New York',
                         'Thomas E. Hartley born about 1840 in New York')
         self.build(linked=True)
         html = (self.out / 'persons' / f'{base.THOMAS}.html').read_text(encoding='utf-8')
         html = html.split('<section id="records"', 1)[0]    # the timeline, not what each record says
-        self.assertEqual(len(re.findall(r'Born in New York', html)), 2)
+        self.assertEqual(len(re.findall(r'Born in New York', html)), 1)
 
-    def test_his_name_spelled_two_ways_with_anything_else_different_stays_two_lines(self):
+    def test_his_name_spelled_two_ways_with_anything_else_different_is_still_one_row(self):
+        # Whatever else differs, his birth is one row; the records that
+        # disagree with the one shown go to "Notes on the facts".
         first = 'Thomas Hartley born about 1840 in New York'
         cases = {
             'wording': dict(second='Thomas E. Hartley born about 1840 in New York City'),
@@ -727,9 +731,9 @@ class OneLinePerEventPageTests(base._Base):
                 self.tearDown()
                 self.setUp()
                 self.person(base.MARGARET, 'Margaret Cole')
-                self.assertEqual(len(self.two_births(first, **case)), 2)
+                self.assertEqual(len(self.two_births(first, **case)), 1)
 
-    def test_two_deaths_he_reported_with_his_name_spelled_two_ways_stay_two_lines(self):
+    def test_two_deaths_he_reported_with_his_name_spelled_two_ways_are_no_rows(self):
         self.person(base.MARGARET, 'Margaret Cole')
         self.person(base.JOSEFA, 'Josefa Hartley')
         self.source('s-aaaaaaaaaa', 'Death register', date='1918')
@@ -737,9 +741,9 @@ class OneLinePerEventPageTests(base._Base):
                                  ('c-bbbbbbbbbb', base.JOSEFA, 'Thomas E. Hartley reported a death')):
             self.line(cid, 's-aaaaaaaaaa', 'death', '1918-10-12', [dead, base.THOMAS],
                       words, 'Fairview', roles={dead: 'deceased', base.THOMAS: 'informant'})
-        self.assertEqual(len([x for x in self.timeline() if 'reported a death' in x.lower()]), 2)
+        self.assertEqual(len([x for x in self.timeline() if 'reported a death' in x.lower()]), 0)
 
-    def test_two_burials_in_one_town_with_his_name_spelled_two_ways_stay_two_lines(self):
+    def test_two_burials_in_one_town_with_his_name_spelled_two_ways_are_one_row(self):
         self.place('l-7c1a9f4e22', 'Fairview')
         self.source('s-aaaaaaaaaa', 'Cemetery register', date='1949')
         self.source('s-bbbbbbbbbb', 'Parish register', date='1949')
@@ -749,7 +753,7 @@ class OneLinePerEventPageTests(base._Base):
                  "St. Mark's Churchyard, Fairview, Kansas")):
             self.line(cid, sid, 'burial', '1949-01-03', [base.THOMAS], words, where)
             self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', ('l-7c1a9f4e22', cid))
-        self.assertEqual(len([x for x in self.timeline() if 'buried' in x.lower()]), 2)
+        self.assertEqual(len([x for x in self.timeline() if 'buried' in x.lower()]), 1)
 
 
 class ThomasBirthIsOneLineTests(unittest.TestCase):
@@ -762,7 +766,7 @@ class ThomasBirthIsOneLineTests(unittest.TestCase):
         lines = [x for x in re.findall(r'<li[^>]*>(.*?)</li>', timeline, re.S)
                  if 'Born in New York' in x]
         self.assertEqual(len(lines), 1)
-        self.assertEqual(re.findall(r'class="fn-ref"><a[^>]*>(\d+)</a>', lines[0]), ['1', '2'])
+        self.assertIn('(2 records)', lines[0])
 
 
 class BuiltStylesheetLeavesItsNotesOutTests(unittest.TestCase):
