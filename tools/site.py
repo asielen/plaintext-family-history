@@ -19478,8 +19478,9 @@ class _SiteBuilder:
                 kind = str(r['subtype'] or '').strip()
                 prep, place = self._milestone_place(self._milestone_town(r), r['place_text'],
                                                     page_dir)
-                words = (_escape(_cap(kind)) + (f' {prep} {place}' if place else '')) if kind \
-                    else None
+                words = site_milestones.event_words(
+                    _escape(kind), f'{prep} {place}' if place else '',
+                    place if prep == 'in' else '') if kind else None
                 self._milestone_add(ctx, rows, site_milestones.OWN_EVENT, r, words, [r])
         for key, recs in orgs.items():
             if all(self._milestone_passing(pid, x) for x in recs):
@@ -19504,16 +19505,12 @@ class _SiteBuilder:
         return not ((years and years[1] > years[0]) or self._milestone_obituary(pid, r))
 
     def _milestone_obituary(self, pid: str, r) -> bool:
-        """Whether a newspaper claim sits in the person's obituary: its
-        source's title calls it one, or the same item records the person's
-        own death."""
-        sid = normalize_id(str(r['source_id'] or ''))
-        src = self.source_meta.get(sid)
-        if src is not None and re.search(r'\bobituar', str(src['title'] or ''), re.IGNORECASE):
-            return True
+        """Whether a newspaper claim sits in the person's obituary: the
+        same item records the person's own accepted death. A title that says
+        "obituary" is not enough (it may be his wife's)."""
         return any(self._claim_is_own_vital(pid, x['id'], 'death') for x in self.conn.execute(
             "SELECT id FROM claims WHERE source_id = ? AND type = 'death' "
-            "AND COALESCE(negated, 0) = 0", (r['source_id'],)))
+            "AND status = 'accepted' AND COALESCE(negated, 0) = 0", (r['source_id'],)))
 
     def _milestone_job_town(self, ctx: dict, picked: dict, first) -> site_towns.Town:
         """The town a job row names: its first record's town, else the town
@@ -19752,25 +19749,31 @@ class _SiteBuilder:
 
     def _milestone_order(self, ctx: dict, rows: list) -> None:
         """Where a marriage dated only "before X" sorts: at X, unless X is the
-        death's date or falls after the next marriage; then just after the
-        marriage before it (and after that husband's or wife's death when
-        the page has it)."""
+        death's date (or in the death's year, with no finer date) or falls
+        after the next marriage; then just after the marriage before it (and
+        after that husband's or wife's death when the page has it). Married
+        to Margaret in 1862 and Harriet in 1890, Jane "before 1900" follows
+        Margaret."""
         marriages = sorted((m for m in rows if m.get('marriage')), key=lambda m: m['when'])
         death = ctx['own_death']
-        died = str(death.get('date_edtf') or '') if death else ''
+        died = str(death.get('date_edtf') or '').lstrip('[.').rstrip(']~?%') if death else ''
         deaths = {m['relative_id']: m['when'] for m in rows
                   if m['rule'] == site_milestones.FAMILY and not m.get('child_birth')}
-        for n, m in enumerate(marriages):
+        for m in marriages:
             raw = str(m.get('date_raw') or '')
             if not raw.startswith('[..'):
                 continue
             at = raw[3:].rstrip(']')
-            after_next = n + 1 < len(marriages) and m['when'] > marriages[n + 1]['when']
-            if not (died and at == died.lstrip('[.').rstrip(']')) and not after_next:
+            earlier = sorted((o for o in marriages if o is not m and o['when'] < m['when']),
+                             key=lambda o: o['when'])
+            at_death = bool(died) and (at == died or (len(at) == 4 and died[:4] == at))
+            if at_death and earlier:
+                prev = earlier[-1]
+            elif len(earlier) >= 2:
+                # X falls after the next marriage: this one came between.
+                prev = earlier[-2]
+            else:
                 continue
-            if n == 0:
-                continue
-            prev = marriages[n - 1]
             base = max([prev['when']] + [deaths[s] for s in prev.get('spouse_key') or ()
                                          if s in deaths])
             m['when'] = base + '\x7f'

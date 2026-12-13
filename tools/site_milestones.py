@@ -24,6 +24,7 @@ Code map
   job_phrase               the job an occupation claim gives ("bookkeeper")
   job_key, with_article    one job however spelled; "a miller"
   org_of                   the organisation a membership names
+  event_words              "Court case", "Visited Pellham"
   school_of                the school and degree an education claim gives
   service_kind, war_name   what a military claim says (enlisted, discharged)
   is_naturalization        an immigration claim that is a naturalization
@@ -92,7 +93,7 @@ _RELATION_WORDS = frozenset((
     'aunt', 'nephew', 'niece', 'cousin', 'grandfather', 'grandmother', 'grandson',
     'granddaughter', 'widow', 'widower', 'child', 'children', 'parents', 'parent', 'stepfather',
     'stepmother', 'son-in-law', 'daughter-in-law', 'father-in-law', 'mother-in-law',
-    'brother-in-law', 'sister-in-law', 'employer', 'master',
+    'brother-in-law', 'sister-in-law',
 ))
 _RELATION_OF_RE = re.compile(
     r'^(?:the\s+)?(?:son|daughter|wife|widow|widower|child|children|heir|relict|ward|'
@@ -139,11 +140,13 @@ def job_phrase(value: str | None, names=(), sentences: bool = True) -> str | Non
     ("husband"). With `sentences` (a record that is no newspaper item), a
     sentence still gives a job when it holds one word of a fixed list
     ("appointed postmaster of Stowbridge" gives "postmaster"), unless a
-    relation or another person's name comes before that word ("his father
-    was a farmer"). A census's words for no job ("at home", "scholar",
+    relation word is anywhere in the words ("farmer's wife"), the job word
+    is someone's ("farmer's"), or another person's name comes before it
+    ("boarded with Ezra Hartley, blacksmith"). A census's words for no job ("at home", "scholar",
     "keeping house", "retired") and a relation ("son of a miller") give
     none. The job is lower-cased at its start, so "Miller" and "miller" are
-    one job (`job_key` joins other spellings)."""
+    one job (`job_key` joins other spellings); an initialism keeps its
+    capitals ("US Marshal", "M.D.")."""
     text = ' '.join(str(value or '').split())
     own_words: set[str] = set()
     for name in names:
@@ -158,7 +161,9 @@ def job_phrase(value: str | None, names=(), sentences: bool = True) -> str | Non
     if any(plain == w or plain.startswith(w + ' ') for w in _NON_JOBS) or \
             'own means' in plain or _RELATION_OF_RE.match(text):
         return None
-    head = _JOB_END_RE.split(text, maxsplit=1)[0].strip(' .')
+    head = _JOB_END_RE.split(text, maxsplit=1)[0].strip(' ').lstrip('.')
+    if not re.search(r"\b(?:[A-Za-z]\.){2,}$", head):
+        head = head.rstrip(' .')  # "M.D." keeps its last stop
     words = head.split()
     if 1 <= len(words) <= 5:
         first = words[0].lower()
@@ -167,12 +172,21 @@ def job_phrase(value: str | None, names=(), sentences: bool = True) -> str | Non
                 and (not first.endswith('ed') or first in _JOB_ED_WORDS)
                 and not _SENTENCE_ANYWHERE & lowered and not _RELATION_WORDS & lowered
                 and all(re.fullmatch(r"[A-Za-z][A-Za-z'.&-]*", w) for w in words)):
-            return head[:1].lower() + head[1:]
+            return head if _initialism(head) else head[:1].lower() + head[1:]
     if sentences:
         m = _JOB_WORD_RE.search(text)
-        if m and not _about_someone_else(text[:m.start()], own_words):
+        if m and not _about_someone_else(text[:m.start()], own_words) \
+                and not _RELATION_WORDS & {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z-]*", text)} \
+                and not re.match(r"['’]s\b", text[m.end():]):
             return m.group(1).lower()
     return None
+
+
+def _initialism(words: str) -> bool:
+    """Whether words open with an initialism ("US Marshal", "M.D.",
+    "RN"): its second character a capital or a full stop."""
+    first = str(words or '').split()[0] if str(words or '').split() else ''
+    return len(first) > 1 and (first[1].isupper() or first[1] == '.')
 
 
 def _about_someone_else(before: str, own_words: set[str]) -> bool:
@@ -201,7 +215,9 @@ _AN_SILENT_H_RE = re.compile(r'(?:hour|honest|honor|honour|heir)', re.IGNORECASE
 def with_article(job: str) -> str:
     """The job as "Worked as" says it: "a miller", "an engineer"; no
     article before "the", a plural ("farm laborers") or a title-like name
-    ("clerk of the district court", "Justice of the Peace")."""
+    ("clerk of the district court", "Justice of the Peace"). An initialism
+    takes it by the sound of its first letter's name: "a US Marshal", "an
+    IRS agent", "an RN"."""
     job = str(job or '').strip()
     words = job.split()
     if not words:
@@ -211,8 +227,25 @@ def with_article(job: str) -> str:
     if (words[0].lower() in ('the', 'a', 'an') or ' of ' in f' {low} '
             or (last.endswith('s') and not last.endswith(('ss', 'us', 'is')))):
         return job
-    an = (low[0] in 'aeiou' and not _AN_EXCEPT_RE.match(low)) or bool(_AN_SILENT_H_RE.match(low))
+    if _initialism(job):
+        an = job[0].upper() in 'AEFHILMNORSX'
+    else:
+        an = (low[0] in 'aeiou' and not _AN_EXCEPT_RE.match(low)) or bool(_AN_SILENT_H_RE.match(low))
     return f'{"an" if an else "a"} {job}'
+
+
+# - the person's own events -
+
+def event_words(subtype: str, place: str = '', town: str = '') -> str:
+    """The words of a row for an `event` claim of the person's own, from
+    its subtype: hyphens read as spaces ("Court case", "Social security
+    application in Baltimore"), and a visit says where ("Visited Pellham";
+    `place` is the row's "in ..." words, `town` the town alone)."""
+    kind = ' '.join(str(subtype or '').replace('-', ' ').split())
+    if kind.lower() == 'visit':
+        return f'Visited {town}' if town else 'Visit'
+    kind = kind[:1].upper() + kind[1:]
+    return f'{kind} {place}' if place else kind
 
 
 # - memberships -

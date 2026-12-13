@@ -97,6 +97,22 @@ class JobWordTests(unittest.TestCase):
                       'child of a merchant'):
             self.assertIsNone(sm.job_phrase(words), words)
 
+    def test_a_relatives_job_is_no_job(self):
+        # A census's "farmer's wife" is the wife of a farmer, not a farmer.
+        for words in ("farmer's wife", "Butcher's son", "miller's widow", "wife, farmer",
+                      'a farmer, his wife'):
+            self.assertIsNone(sm.job_phrase(words), words)
+
+    def test_master_is_a_job_word(self):
+        for words in ('master mariner', 'harbor master', 'station master', 'master carpenter'):
+            self.assertEqual(sm.job_phrase(words), words)
+
+    def test_capitals_of_an_initialism_stay(self):
+        self.assertEqual(sm.job_phrase('US Marshal'), 'US Marshal')
+        self.assertEqual(sm.job_phrase('IRS agent'), 'IRS agent')
+        self.assertEqual(sm.job_phrase('M.D.'), 'M.D.')
+        self.assertEqual(sm.job_phrase('Miller'), 'miller')
+
     def test_a_sentence_about_someone_else_gives_no_job(self):
         # The fixed list reads a job only when no relation or other person
         # comes before it.
@@ -128,6 +144,19 @@ class JobWordTests(unittest.TestCase):
         self.assertEqual(sm.with_article('the town clerk'), 'the town clerk')
         self.assertEqual(sm.with_article('farm laborers'), 'farm laborers')
         self.assertEqual(sm.with_article('Justice of the Peace'), 'Justice of the Peace')
+        # An initialism takes its article by the sound of its first letter.
+        self.assertEqual(sm.with_article('US Marshal'), 'a US Marshal')
+        self.assertEqual(sm.with_article('IRS agent'), 'an IRS agent')
+        self.assertEqual(sm.with_article('RN'), 'an RN')
+        self.assertEqual(sm.with_article('M.D.'), 'an M.D.')
+
+    def test_event_words(self):
+        self.assertEqual(sm.event_words('court-case'), 'Court case')
+        self.assertEqual(sm.event_words('bar-mitzvah', 'in X'), 'Bar mitzvah in X')
+        self.assertEqual(sm.event_words('social-security-application', 'in Baltimore'),
+                         'Social security application in Baltimore')
+        self.assertEqual(sm.event_words('visit', 'in Pellham', 'Pellham'), 'Visited Pellham')
+        self.assertEqual(sm.event_words('visit'), 'Visit')
 
 
 class SchoolTests(unittest.TestCase):
@@ -472,15 +501,57 @@ class DoingRowTests(_Seeded):
         self.assertEqual(lines, ['14 March 1840 Born in Millbrook'])
 
     def test_a_membership_his_obituary_names_is_a_row(self):
+        # His obituary: the item records his own accepted death.
         self._thomas()
-        s = self._source(2, 'Obituary - Thomas Hartley, Millbrook Courier', kind='newspaper',
-                         people=(TOM,))
+        s = self._source(2, 'Millbrook Courier, 4 April 1912', kind='newspaper', people=(TOM,))
+        self._claim('c-0000000009', s, 'death', 'Thomas Hartley died', date_edtf='1912-04-01',
+                    place_text='Millbrook', persons=(TOM,), roles={TOM: 'deceased'})
         self._claim('c-0000000002', s, 'relationship',
                     'Thomas Hartley, member, Millbrook Grange', date_edtf='1912',
                     persons=(TOM,), roles={TOM: 'member'})
         self.conn.execute("UPDATE claims SET subtype = 'member-of' WHERE id = 'c-0000000002'")
         lines = self._page()
         self.assertIn('1912 Member of Millbrook Grange', lines)
+
+    def test_his_wifes_obituary_gives_him_no_job(self):
+        # "Obituary" in the title is not enough: the item records her death,
+        # not his, so his job in it is a passing mention.
+        self._thomas()
+        self._seed_person(MAG, 'Margaret Cole', surname='Cole', sex='F')
+        s = self._source(2, 'Obituary - Margaret Cole, Millbrook Courier', kind='newspaper',
+                         people=(TOM, MAG))
+        self._claim('c-0000000002', s, 'death', 'Margaret Cole died', date_edtf='1900-03-01',
+                    place_text='Millbrook', persons=(MAG,), roles={MAG: 'deceased'})
+        self._claim('c-0000000003', s, 'occupation', 'harness maker', date_edtf='1900',
+                    place_text='Millbrook', persons=(TOM,))
+        lines = self._page()
+        self.assertFalse([x for x in lines if 'Worked' in x], lines)
+
+    def test_a_job_in_his_parked_death_notice_is_no_row(self):
+        # The item's death claim is parked (reviewed, not accepted): not his
+        # obituary yet.
+        self._thomas()
+        s = self._source(2, 'Millbrook Courier, 3 April 1912', kind='newspaper', people=(TOM,))
+        self._claim('c-0000000002', s, 'death', 'Thomas Hartley died', date_edtf='1912-04-01',
+                    place_text='Millbrook', persons=(TOM,), roles={TOM: 'deceased'},
+                    status='suggested')
+        self._claim('c-0000000003', s, 'occupation', 'harness maker', date_edtf='1912',
+                    place_text='Millbrook', persons=(TOM,))
+        lines = self._page()
+        self.assertFalse([x for x in lines if 'Worked' in x], lines)
+
+    def test_event_rows_say_their_kind_in_words(self):
+        self._thomas()
+        s = self._source(2, 'Court docket', kind='court-record', people=(TOM,))
+        self._claim('c-0000000002', s, 'event', 'Hartley v. Dunn', date_edtf='1880',
+                    place_text='Millbrook', persons=(TOM,))
+        self._claim('c-0000000003', s, 'event', 'went to Stowbridge', date_edtf='1882',
+                    place_text='Stowbridge', persons=(TOM,))
+        self.conn.execute("UPDATE claims SET subtype = 'court-case' WHERE id = 'c-0000000002'")
+        self.conn.execute("UPDATE claims SET subtype = 'visit' WHERE id = 'c-0000000003'")
+        lines = self._page()
+        self.assertIn('1880 Court case in Millbrook', lines)
+        self.assertIn('1882 Visited Stowbridge', lines)
 
     def test_schools_join_a_later_degree(self):
         self._thomas()
@@ -598,6 +669,33 @@ class BeforeDateMarriageTests(_Seeded):
             '11 February 1906 Died')
         self.assertEqual((first < her_death, second), (True, her_death + 1), lines)
         self.assertLess(second, died)
+
+    def test_a_marriage_dated_before_his_death_year_follows_the_first_wife(self):
+        # "before 1906" beside a death of 11 February 1906: the death's date.
+        lines = self._two_wives('[..1906]', '1880-03-01', '1906-02-11',
+                                extra=(('c', 'grocer', '1890'),))
+        first, her_death, second, died = self._order(
+            lines, 'Married Margaret Cole', 'Wife Margaret Cole died', 'Married Jane Webb',
+            '11 February 1906 Died')
+        self.assertEqual((first < her_death, second), (True, her_death + 1), lines)
+
+    def test_a_marriage_dated_before_a_later_marriage_follows_the_first(self):
+        # Married Margaret 1862 and Harriet 5 May 1890; Jane only "before 1
+        # January 1900": her X falls after the next marriage, so she follows
+        # Margaret's marriage and death, before Harriet's.
+        self._seed_person(EZRA, 'Harriet Dunn', surname='Dunn', sex='F')
+        s = self._source(9, 'Second register', people=(TOM, EZRA))
+        self._claim('c-0000000009', s, 'marriage', 'Thomas Hartley and Harriet Dunn married',
+                    date_edtf='1890-05-05', place_text='Millbrook', persons=(TOM, EZRA),
+                    roles={TOM: 'spouse', EZRA: 'spouse'})
+        self._seed_rel(TOM, 'spouse', EZRA)
+        self._seed_rel(EZRA, 'spouse', TOM)
+        lines = self._two_wives('[..1900-01-01]', '1880-03-01', '1906-02-11')
+        first, her_death, second, third = self._order(
+            lines, 'Married Margaret Cole', 'Wife Margaret Cole died', 'Married Jane Webb',
+            'Married Harriet Dunn')
+        self.assertEqual((first < her_death, second, third), (True, her_death + 1, her_death + 2),
+                         lines)
 
     def test_a_marriage_dated_before_a_census_stays_at_the_census(self):
         # "Before 1 June 1880" from the 1880 census, long before his death
@@ -753,7 +851,7 @@ class BusyManTests(_Busy):
             '14 June 1870 Worked as a miller in Millbrook',
             '20 January 1871 Mother Lydia Fenwick died in Ashford',
             '19 May 1872 Daughter Nellie Hartley born in Millbrook',
-            '4 July 1875 Visit in Pellham',
+            '4 July 1875 Visited Pellham',
             '9 June 1880 Worked as a grocer in Millbrook',
             '5 October 1881 Married Harriet Dunn in Millbrook',
             'by 1886 Living in Stowbridge (5 records)',
@@ -859,7 +957,8 @@ def _expected_from_index(b, pid) -> dict:
             # a life with no death recorded may end before it.
             theirs = [d for d in own_of(conn, other, 'death', _OWN_DEATH_ROLES, shown)
                       if his_death and (edtf_bounds(d)[1] or '9999') < his_death]
-            want['spouses'][other] = (name, bool(theirs))
+            dates = want['spouses'].get(other, (name, False, set()))[2] | {date}
+            want['spouses'][other] = (name, bool(theirs), dates)
     return want
 
 
@@ -882,22 +981,35 @@ def _walk(case: unittest.TestCase, b, pids) -> int:
     trace`'s row list) hold a row for every fact `_expected_from_index`
     finds: "Born", "Died", and for each named husband or wife a "Married"
     row naming them and, when they died first, a row of that death naming
-    them. A nameless "Married" row never stands in for a named one. No
-    timeline is over twenty rows unless every drop step ran. Returns how
-    many people were walked."""
+    them. A nameless "Married" row never stands in for a named one. Each
+    Born and Died row carries the date words of the record Key facts picks
+    (`_person_picked_vitals`), and each Married row from a marriage record
+    the date words of one of that marriage's records (a wedding's event row
+    carries its event's date). No timeline is over twenty rows unless every
+    drop step ran. Returns how many people were walked."""
+    def words(raw) -> str:
+        return ' '.join(re.sub(r'<[^>]+>', ' ', str(b._milestone_date_html(raw))).split())
+
     walked = 0
     for pid in sorted(pids):
         found = b._milestone_rows(pid, b._person_timeline_claims(pid), b.persons_dir)
-        rows = [r['words'] for r in b.trace_timeline_rows(pid, b.persons_dir)
-                if not r['left_off']]
+        traced = [r for r in b.trace_timeline_rows(pid, b.persons_dir) if not r['left_off']]
+        rows = [r['words'] for r in traced]
         want = _expected_from_index(b, pid)
-        if want['born']:
-            case.assertTrue([w for w in rows if w.startswith('Born')], (pid, rows))
-        if want['died']:
-            case.assertTrue([w for w in rows if w.startswith('Died')], (pid, rows))
-        for name, died in want['spouses'].values():
-            case.assertTrue([w for w in rows if w.startswith('Married') and name in w],
-                            (pid, name, rows))
+        picked = b._person_picked_vitals(pid)
+        for word, kind in (('Born', 'birth'), ('Died', 'death')):
+            if not want[{'birth': 'born', 'death': 'died'}[kind]]:
+                continue
+            hits = [r for r in traced if r['words'].startswith(word)]
+            case.assertTrue(hits, (pid, rows))
+            if kind in picked and picked[kind]['date_edtf']:
+                case.assertEqual(hits[0]['date'], words(picked[kind]['date_edtf']),
+                                 (pid, kind, hits[0]))
+        for name, died, dates in want['spouses'].values():
+            hits = [r for r in traced if r['words'].startswith('Married') and name in r['words']]
+            case.assertTrue(hits, (pid, name, rows))
+            if hits[0]['rule'] == sm.MARRIAGE:
+                case.assertIn(hits[0]['date'], {words(d) for d in dates}, (pid, name, hits[0]))
             if died:
                 case.assertTrue([w for w in rows if name in w and ' died' in w and
                                  not w.startswith('Married')], (pid, name, rows))
@@ -908,12 +1020,13 @@ def _walk(case: unittest.TestCase, b, pids) -> int:
 
 
 class WalkTests(_Busy):
-    def test_every_person_in_the_busy_archive(self):
-        conn, b = _builder(self.root)
-        try:
-            self.assertGreater(_walk(self, b, b.person_pages), 10)
-        finally:
-            conn.close()
+    def test_every_person_in_the_busy_archive_on_both_sites(self):
+        for linked in (False, True):
+            conn, b = _builder(self.root, linked=linked)
+            try:
+                self.assertGreater(_walk(self, b, b.person_pages), 10, linked)
+            finally:
+                conn.close()
 
     def test_every_person_in_the_example_archive_on_both_sites(self):
         root = example_site._archive()

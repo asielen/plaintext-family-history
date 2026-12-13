@@ -461,7 +461,7 @@ class BusyManPageTests(unittest.TestCase):
                   ' '.join(re.sub(r'<[^>]+>', ' ', b).split()).split()[1]): l
                  for c, b, l in boxes}
         self.assertNotIn('Pellham', lines)
-        self.assertRegex(lines['Millbrook'], r'Visit in <a [^>]*>Pellham</a>')
+        self.assertRegex(lines['Millbrook'], r'Visited <a [^>]*>Pellham</a>')
         self.assertIn('Worked as a miller', lines['Millbrook'])
         self.assertNotIn('Buried', lines['Stowbridge'])
         self.assertIn('Buried', lines[''])
