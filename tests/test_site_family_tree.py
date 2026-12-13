@@ -467,7 +467,9 @@ class TwoMarriagesTests(_TreeBase):
                                           'Emily Penrose', 'Harold Lindqvist', 'Joan Lindqvist')]
         self.assertEqual(order, sorted(order))
         self.assertNotIn('Carl Lindqvist', svg)
-        self.assertEqual(len(re.findall(r'class="chart-marriage[ "]', svg)), 5)
+        # Five marriage lines (the rails that join a later husband to his wife's
+        # row are not marriages of their own).
+        self.assertEqual(len(re.findall(r'class="chart-marriage(?! chart-marriage-rail)[ "]', svg)), 5)
 
     def test_boxes_are_coloured_by_sex_and_a_private_box_is_not(self):
         self._family()
