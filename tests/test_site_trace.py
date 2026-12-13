@@ -643,9 +643,10 @@ class TraceAuditTests(unittest.TestCase):
                 self.assertIn('c-h0usec1a1m', claims)
 
     def test_a_visitors_record_is_behind_who_was_here_and_not_the_timeline(self):
-        # A visit to Fairview that only mentions Thomas is nobody's who
-        # lived there: the page gives it no timeline line, so the trace of
-        # the timeline does not name it; "Who was here" still reads it.
+        # Charley Layng's visit to Fairview, which mentions Thomas: Charley
+        # is on the "Also here" line, so the page gives the visit no
+        # timeline line and the trace of the timeline does not name it;
+        # "Who was here" still reads it.
         root = Path(self.tmp.name) / 'visit'
         shutil.copytree(self.root, root)
         conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
@@ -653,8 +654,9 @@ class TraceAuditTests(unittest.TestCase):
                      "date_min, date_max) VALUES ('c-v1s1tc1a1m', 's-4f5f215e60', 'event', 'visit', "
                      "'A traveller wrote that he had heard of Thomas', 'accepted', ?, '1881', "
                      "'1881-01-01', '1881-12-31')", (FAIRVIEW,))
-        conn.execute("INSERT INTO claim_persons (claim_id, person_id, role, position) VALUES "
-                     "('c-v1s1tc1a1m', ?, 'mentioned', 0)", (THOMAS,))
+        conn.executemany("INSERT INTO claim_persons (claim_id, person_id, role, position) VALUES "
+                         "('c-v1s1tc1a1m', ?, ?, ?)",
+                         [('p-ajnng40q36', 'subject', 0), (THOMAS, 'mentioned', 1)])
         conn.commit()
         conn.close()
         named = {}

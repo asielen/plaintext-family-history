@@ -16914,7 +16914,7 @@ class _SiteBuilder:
             ids = [c['id'] for c in claim_rows]
             if part == 'timeline':
                 # A visitor's record is on the "Also here" line, not here.
-                off = self._place_off_timeline(claim_rows, self._place_people(claim_rows, page_dir)[0])
+                off = self._place_off_timeline(claim_rows, *self._place_people(claim_rows, page_dir))
                 ids = [i for i in ids if normalize_id(str(i)) not in off]
                 # An event held here is one line, citing its member claims.
                 ids += [cid for eid in self._place_event_ids(scope)
@@ -24942,15 +24942,21 @@ class _SiteBuilder:
         return ([p for _k, p in people if p['pid'] in here],
                 [p for _k, p in people if p['pid'] not in here])
 
-    def _place_off_timeline(self, claim_rows: list, people: list[dict]) -> set[str]:
+    def _place_off_timeline(self, claim_rows: list, people: list[dict],
+                            visitors: list[dict]) -> set[str]:
         """The claims a place's timeline leaves off because the "Also here"
         line tells them: a visit (`_is_visit`) or an undated claim, about
-        nobody `people` lists as here. Anything else that happened at the
+        nobody `people` lists as here and only about people `visitors`
+        lists. A line whose people that line does not name (a record the
+        preview shows unaccepted, one a shared build shows without its
+        wording, a person with no page) keeps its line, so no record drops
+        off the page without its people showing. Anything else that happened at the
         place keeps its line whoever it is about (a funeral at the church,
         an arrival at the port, a reunion in the park), and so does a
         resident's own visit in his town. Read by the timeline and by `fha
         site trace`, so the two name the same records."""
         here = {p['pid'] for p in people}
+        named = {p['pid'] for p in visitors}
         off = set()
         for c in claim_rows:
             ctype = str(c['type'] or '').strip().lower()
@@ -24964,7 +24970,7 @@ class _SiteBuilder:
                     'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
                     'ORDER BY position', (c['id'],)))
             about = set(claim_subjects(c['type'], pairs)) - _only_mentioned(pairs)
-            if not about & here:
+            if about and about <= named and not about & here:
                 off.add(normalize_id(str(c['id'])))
         return off
 
@@ -25585,7 +25591,7 @@ class _SiteBuilder:
         people, visitors = self._place_people(claim_rows, page_dir)
         who = self._place_who_chart(lid, scope, people)
         timeline = self._place_timeline(lid, claim_rows, event_ids, page_dir,
-                                        self._place_off_timeline(claim_rows, people))
+                                        self._place_off_timeline(claim_rows, people, visitors))
 
         history_html = prose_html(description_rest) if description_rest else None
         biography_html = prose_html(sections['Biography']) if sections.get('Biography') else None

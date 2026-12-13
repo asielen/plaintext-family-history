@@ -128,11 +128,54 @@ def _add_stowbridge_guests(root: Path, ids: dict) -> dict:
     return {'guests': guests, **cids}
 
 
+def _add_parked_visit(root: Path, ids: dict) -> dict:
+    """Write Nell Ashby, who came to Pellham in 1880, on a record the owner
+    has looked at and not yet accepted (`status: suggested` with a
+    `reviewed:` day): the preview shows it, marked; the shared site does
+    not. Returns {'pid', 'claim'}."""
+    pid, sid, cid = _id('p', 950), _id('s', 950), _id('c', 950)
+    town = ids['places']['Pellham']
+    ids['people'][pid] = 'Nell Ashby'
+    (root / 'people' / 'connections' / f'ashby__nell_{pid}.md').write_text(
+        '\n'.join(['---', f'id: {pid}', 'name: Nell Ashby', 'sex: F', 'living: false',
+                   'tier: curated', '---', '# Nell Ashby', '']), encoding='utf-8')
+    text = '\n'.join([
+        '---', f'id: {sid}', 'title: "Pellham visitors list, 1880"', 'source_type: other',
+        "source_date: '1880'", 'source_class: original', 'citation: "Invented record."',
+        'people:', f'  - "[[{pid}|Nell Ashby]]"', 'places:', f'  - "[[{town}]]"',
+        'created: 2026-12-01', '---', '', '## Claims', '```yaml',
+        f'- id: {cid}', '  type: event', '  subtype: visit',
+        '  value: Nell Ashby came to Pellham for the harvest dance',
+        '  persons:', f'    - "[[{pid}|Nell Ashby]]"', '  date: 1880-09-18', f'  place: {town}',
+        '  status: suggested', '  reviewed: 2026-12-01', '  reviewed_by: human', '  confidence: medium',
+        '```', '', '## Notes', 'Invented for tests.', ''])
+    (root / 'sources' / 'other' / f'pellham-visitors-list_{sid}.md').write_text(text, encoding='utf-8')
+    # Frank took his granddaughter Alice to Pellham in 1950. When Alice is
+    # living the shared site shows this record without its words and names
+    # no one from it on "Also here", so its line must stay.
+    frank, alice = ids['grandson'], ids['visitors'][0]
+    sid2, cid2 = _id('s', 951), _id('c', 951)
+    text = '\n'.join([
+        '---', f'id: {sid2}', 'title: "Pellham Herald, 1950"', 'source_type: other',
+        "source_date: '1950'", 'source_class: original', 'citation: "Invented record."',
+        'people:', f'  - "[[{frank}|Frank Hartley]]"', f'  - "[[{alice}|Alice Hartley]]"',
+        'places:', f'  - "[[{town}]]"', 'created: 2026-12-01', '---', '', '## Claims', '```yaml',
+        f'- id: {cid2}', '  type: event', '  subtype: visit',
+        '  value: Frank Hartley brought his granddaughter Alice to see the old fairground',
+        '  persons:', f'    - "[[{frank}|Frank Hartley]]"', f'    - "[[{alice}|Alice Hartley]]"',
+        '  date: 1950-08-12', f'  place: {town}', '  status: accepted', '  reviewed: 2026-12-01',
+        '  reviewed_by: human', '  confidence: medium', '  roles:', f'    subject: [{frank}]',
+        f'    companion: [{alice}]', '```', '', '## Notes', 'Invented for tests.', ''])
+    (root / 'sources' / 'other' / f'pellham-herald-1950_{sid2}.md').write_text(text, encoding='utf-8')
+    return {'pid': pid, 'claim': cid, 'unworded': cid2}
+
+
 def _build(tmp: Path, name: str, *, living_visitors: bool, linked: bool) -> tuple[dict, Path]:
     root = tmp / name
     ids = busy_person.make_busy_archive(root, living_visitors=living_visitors)
     ids['claims'] = _add_frank_records(root, ids)
     ids['stowbridge'] = _add_stowbridge_guests(root, ids)
+    ids['parked'] = _add_parked_visit(root, ids)
     busy_person.build_busy_index(root)
     out = tmp / f'{name}-site'
     result = busy_person.build_busy_site(root, out, site, linked=linked)
@@ -327,6 +370,27 @@ class LivingVisitorTests(unittest.TestCase):
             for li in _lines(amos):
                 what = re.sub(r'<[^>]+>', '', li.split('class="tl-what">', 1)[-1]).strip()
                 self.assertNotRegex(what, r'^(?:in|at) ', out.name)
+
+    def test_a_visit_the_preview_shows_unaccepted_keeps_its_line(self):
+        # "Also here" names only people of accepted records, so a visit the
+        # owner has looked at and not yet accepted stays a timeline line in
+        # the preview rather than vanishing from the page.
+        lid = self.ids['places']['Pellham']
+        preview = (self.preview / 'places' / f'{lid}.html').read_text(encoding='utf-8')
+        nell = self.ids['parked']['pid']
+        self.assertNotIn(nell, _also_here(_section(preview, 'who-was-here')))
+        self.assertIn('harvest dance', _section(preview, 'timeline'))
+        shared = (self.shared / 'places' / f'{lid}.html').read_text(encoding='utf-8')
+        self.assertNotIn('harvest dance', shared)
+        self.assertNotIn(nell, shared)
+
+    def test_a_visit_the_shared_site_shows_unworded_keeps_its_line(self):
+        lid = self.ids['places']['Pellham']
+        shared = (self.shared / 'places' / f'{lid}.html').read_text(encoding='utf-8')
+        frank = self.ids['grandson']
+        self.assertNotIn(frank, _also_here(_section(shared, 'who-was-here')))
+        self.assertIn(f'{frank}.html', _section(shared, 'timeline'))
+        self.assertNotIn('granddaughter', shared)
 
     def test_the_preview_names_the_living_visitors_on_the_also_here_line(self):
         page = (self.preview / 'places' / f'{self.ids["places"]["Quillan"]}.html').read_text(encoding='utf-8')
