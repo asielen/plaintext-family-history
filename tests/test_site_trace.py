@@ -642,6 +642,29 @@ class TraceAuditTests(unittest.TestCase):
                 claims = {c['id'] for f in answer['feeds'] for c in f.get('claims') or []}
                 self.assertIn('c-h0usec1a1m', claims)
 
+    def test_a_visitors_record_is_behind_who_was_here_and_not_the_timeline(self):
+        # A visit to Fairview that only mentions Thomas is nobody's who
+        # lived there: the page gives it no timeline line, so the trace of
+        # the timeline does not name it; "Who was here" still reads it.
+        root = Path(self.tmp.name) / 'visit'
+        shutil.copytree(self.root, root)
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        conn.execute("INSERT INTO claims (id, source_id, type, subtype, value, status, place_id, date_edtf, "
+                     "date_min, date_max) VALUES ('c-v1s1tc1a1m', 's-4f5f215e60', 'event', 'visit', "
+                     "'A traveller wrote that he had heard of Thomas', 'accepted', ?, '1881', "
+                     "'1881-01-01', '1881-12-31')", (FAIRVIEW,))
+        conn.execute("INSERT INTO claim_persons (claim_id, person_id, role, position) VALUES "
+                     "('c-v1s1tc1a1m', ?, 'mentioned', 0)", (THOMAS,))
+        conn.commit()
+        conn.close()
+        named = {}
+        for section in ('who-was-here', 'timeline'):
+            answer = self.st.trace(root, f'places/{FAIRVIEW}.html', section, out_dir=self.out)['answer']
+            named[section] = {c['id'] for f in answer['feeds'] for c in f.get('claims') or []}
+        self.assertIn('c-v1s1tc1a1m', named['who-was-here'])
+        self.assertNotIn('c-v1s1tc1a1m', named['timeline'])
+        self.assertTrue(named['timeline'], 'the timeline still names its records')
+
     def test_an_extracted_text_attachment_is_what_the_record_reads(self):
         # The page shows a scan's extracted text as "What it reads": that
         # file is where its words are, as the site picks it.

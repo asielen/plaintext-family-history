@@ -7903,6 +7903,51 @@ _PLACE_TIE_WORDS = {'residence': 'lived', 'birth': 'born', 'marriage': 'married'
 # Ties that last (a stay, a job, a schooling), shown as one span of years;
 # every other tie is a day's event, shown by its own dates.
 _PLACE_STAY_TIES = frozenset({'lived', 'census', 'occupation', 'education', 'military'})
+# The kinds of record that make a person one of the people who were at a
+# place (TOOLING §12, "Place"): they lived, worked, studied or served there,
+# or were born, baptised, married, died or were buried there. Anyone else a
+# record at the place is about (a visit, a trip, an event, a note, an
+# arrival) is a visitor: named on the "Also here" line, given no timeline line.
+_PLACE_HERE_TYPES = frozenset({'residence', 'census', 'occupation', 'education', 'military',
+                               'birth', 'baptism', 'christening', 'marriage', 'death',
+                               'burial', 'cremation'})
+# The role a record gives a person it names without their being part of it
+# (the ancestors two descendants went looking for). Such a person is never
+# placed anywhere, or put "with" anyone, by that record.
+_MENTIONED_ROLE = 'mentioned'
+
+
+def _only_mentioned(pairs) -> set[str]:
+    """The people a claim names only as `mentioned`, from its (person, role)
+    pairs (`_lib.claim_role_pairs`). A person with any other role besides
+    is not one of them: every role a person carries counts (SPEC §8.3)."""
+    roles: dict[str, set[str]] = {}
+    for pid, role in pairs:
+        roles.setdefault(normalize_id(str(pid)), set()).add(str(role or '').strip().lower())
+    return {pid for pid, rs in roles.items() if rs == {_MENTIONED_ROLE}}
+
+
+# The `event` subtypes that mean someone came and went (SPEC §8.2 spells
+# `visit`, `trip` and `voyage`; a research visit is one too), and the same
+# words in a record's own sentence when it has no subtype.
+_VISIT_SUBTYPES = frozenset({'visit', 'trip', 'journey', 'voyage', 'holiday', 'tour',
+                             'research-visit'})
+_VISIT_WORDS_RE = re.compile(
+    r"\b(?:visit(?:s|ed|ing)?|trips?|journey(?:s|ed)?|voyages?|holidays?|tour(?:s|ed)?)\b",
+    re.IGNORECASE)
+
+
+def _is_visit(claim_type, subtype, value) -> bool:
+    """Is this record a visit: an `event` or `note` whose subtype is one of
+    `_VISIT_SUBTYPES` or, with no subtype written, whose own words say so
+    ("Hartley visited Pellham for the Fourth of July")? A place's
+    timeline leaves a visitor's visit to the "Also here" line."""
+    if str(claim_type or '').strip().lower() not in ('event', 'note'):
+        return False
+    sub = re.sub(r'[\s_]+', '-', str(subtype or '').strip().lower())
+    if sub:
+        return sub in _VISIT_SUBTYPES
+    return bool(_VISIT_WORDS_RE.search(str(value or '')))
 
 
 def _place_tie_when(word: str, spans: list) -> str:
@@ -7939,6 +7984,8 @@ def _place_tie_when(word: str, spans: list) -> str:
 
 # How many names a Key facts row on a place page lists before "and 6 more".
 _FACT_NAMES_MAX = 6
+# Names on a place page's "Also here" line before "and N more".
+_ALSO_HERE_MAX = 12
 # How many separate stretches the "Family here" row lists before it gives
 # the first and last year and "at several times" instead.
 _FAMILY_YEARS_MAX = 5
@@ -15657,8 +15704,10 @@ class _SiteBuilder:
             'SELECT person_id, role FROM claim_persons WHERE claim_id = ? ORDER BY position',
             (claim_id,)).fetchall()
         shown = set(self._shown_claim_people(claim_id))
-        about = [pid for pid in claim_subjects(claim_type, claim_role_pairs(
-            (r['person_id'], r['role']) for r in rows)) if pid in shown]
+        pairs = claim_role_pairs((r['person_id'], r['role']) for r in rows)
+        # Nor a person it only mentions (`_only_mentioned`).
+        shown -= _only_mentioned(pairs)
+        about = [pid for pid in claim_subjects(claim_type, pairs) if pid in shown]
         return ' and '.join(self._person_link(pid, page_dir) for pid in about)
 
     def _person_completeness(self, pid: str) -> dict | None:
@@ -16806,6 +16855,9 @@ class _SiteBuilder:
             scope, claim_rows = self._place_scope_claims(rid)
             ids = [c['id'] for c in claim_rows]
             if part == 'timeline':
+                # A visitor's record is on the "Also here" line, not here.
+                off = self._place_off_timeline(claim_rows, self._place_people(claim_rows, page_dir)[0])
+                ids = [i for i in ids if normalize_id(str(i)) not in off]
                 # An event held here is one line, citing its member claims.
                 ids += [cid for eid in self._place_event_ids(scope)
                         for cid in self.event_views[eid].claims]
@@ -18122,6 +18174,10 @@ class _SiteBuilder:
                     lambda r=r: (normalize_id(str(r['id'])) in self.restricted_claims
                                  or self._source_hard_restricted(r['source_id'])),
                     'restricted claim')]
+        # A record that only mentions the person (the ancestor two
+        # descendants went looking for) is not an event of their life: it
+        # makes no line and places them nowhere. It stays in their Records.
+        rows = [r for r in rows if pid not in self._mentioned_in(r['id'])]
         # A census is where the person lived, not an event in the life: it
         # feeds the place strip beside the timeline and makes no line
         # (TOOLING §12, "Where they lived").
@@ -18214,6 +18270,9 @@ class _SiteBuilder:
             value_html = self._markup(self._unworded_claim_html(r['id'], r['type'], page_dir))
             mention = None
             named_by_link = False
+        # Nobody the build may name is what the record is about: the line
+        # says what kind of record it is, never only "in Fairview".
+        wordless = not re.sub(r'<[^>]+>', '', str(value_html)).strip()
         if r['type'] == 'relationship':
             # A membership or a job tie takes the picture its Roles row
             # shows, read by the same rule.
@@ -18236,6 +18295,9 @@ class _SiteBuilder:
                     else self._composed_line(pid, r, place_text, place_id, page_dir,
                                              value_text, own_birth))
         type_word = _timeline_type_word(r['type'], bool(mark))
+        if composed is None and wordless:
+            value_html = self._markup(_escape(_cap(str(r['type'] or 'record').strip())))
+            type_word = ''
         if composed is not None:
             value_html = self._markup(composed)
             type_word = ''
@@ -18357,6 +18419,12 @@ class _SiteBuilder:
                     names.append(' '.join(words[:-1] + surname))
         return names
 
+    def _mentioned_in(self, claim_id) -> set[str]:
+        """The people a claim names only as `mentioned` (`_only_mentioned`)."""
+        return _only_mentioned(
+            (x['person_id'], x['role']) for x in self.conn.execute(
+                'SELECT person_id, role FROM claim_persons WHERE claim_id = ?', (claim_id,)))
+
     def _timeline_people(self, claim_id) -> tuple:
         """Who a timeline line is about, and in what role: two lines that
         read alike but are about other people (two deaths one man reported
@@ -18471,6 +18539,14 @@ class _SiteBuilder:
                 return None
             return life_line_html('marriage', partners=[link(partners[0])], place=place, prep=prep)
         if ctype == 'residence':
+            # A record that only mentions someone does not put them there,
+            # nor "with" the people it does (TOOLING §12, "Person"): his
+            # own line keeps the record's words, and no one else's line
+            # names him.
+            mentioned = _only_mentioned(people)
+            if pid in mentioned:
+                return None
+            others = [o for o in others if o not in mentioned]
             at = lived_at_words(value_text)
             if at is not None:
                 prep, where = at
@@ -24583,20 +24659,28 @@ class _SiteBuilder:
             return ''
         return self._markup(self.render_token(fmt_id_display(shown), page_dir))
 
-    def _place_people(self, claim_rows: list, page_dir: Path) -> list[dict]:
-        """"Who was here" on a place's page: each person an accepted claim the
-        page shows is about, with how they were tied to the place and when
+    def _place_people(self, claim_rows: list, page_dir: Path) -> tuple[list[dict], list[dict]]:
+        """"Who was here" on a place's page, as (the people who were here,
+        the visitors), each with how they were tied to the place and when
         ("lived 1900-1910, buried 1935") and the records that say so.
 
         A person counts only through a claim about them (`_lib.claim_subjects`),
-        so a witness at a wedding is not listed as married here. A shared build
-        names nobody living, unknown or restricted, and a claim it shows
-        without its wording adds no one. Oldest first, undated people last.
+        so a witness at a wedding is not listed as married here, and never
+        through a claim that names them only as `mentioned` (the ancestors a
+        research visit went looking for). A person is here when one of those
+        claims is a residence, census, occupation, education or military
+        record, or their own birth, baptism, marriage, death or burial
+        (`_PLACE_HERE_TYPES`); anyone else is a visitor, for the "Also here"
+        line, so a person with a home and a visit here is here, once. A
+        shared build names nobody living, unknown or restricted on either
+        list, and a claim it shows without its wording adds no one. Oldest
+        first, undated people last.
 
-        Returns [{'pid', 'html', 'ties'}]; `ties` names
-        each tie with its own dates, so two weddings read "married 1898,
-        1903" under the bar that spans them."""
+        Returns two lists of {'pid', 'html', 'ties'}; `ties` names each tie
+        with its own dates, so two weddings read "married 1898, 1903" under
+        the bar that spans them."""
         found: dict[str, dict] = {}
+        here: set[str] = set()
         for order, c in enumerate(claim_rows):
             if c['status'] != 'accepted':
                 continue
@@ -24606,13 +24690,16 @@ class _SiteBuilder:
                 (r['person_id'], r['role']) for r in self.conn.execute(
                     'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
                     'ORDER BY position', (c['id'],)))
-            about = set(claim_subjects(c['type'], pairs))
+            about = set(claim_subjects(c['type'], pairs)) - _only_mentioned(pairs)
             lo, hi = place_tie_years(c['date_edtf'], c['date_min'], c['date_max'])
             tie = _PLACE_TIE_WORDS.get(c['type'], c['type'] or 'record')
             sid = normalize_id(str(c['source_id'])) if c['source_id'] else None
+            stayed = str(c['type'] or '').strip().lower() in _PLACE_HERE_TYPES
             for pid in self._shown_claim_people(c['id']):
                 if pid not in about or pid not in self.person_meta:
                     continue
+                if stayed:
+                    here.add(pid)
                 entry = found.setdefault(pid, {'ties': {}, 'sources': []})
                 spans = entry['ties'].setdefault(tie, ([], order))[0]
                 if (lo, hi) not in spans:
@@ -24643,7 +24730,34 @@ class _SiteBuilder:
                 'ties': ties,
             }))
         people.sort(key=lambda kv: kv[0])
-        return [p for _k, p in people]
+        return ([p for _k, p in people if p['pid'] in here],
+                [p for _k, p in people if p['pid'] not in here])
+
+    def _place_off_timeline(self, claim_rows: list, people: list[dict]) -> set[str]:
+        """The claims a place's timeline leaves off because the "Also here"
+        line tells them: a visit (`_is_visit`) or an undated claim, about
+        nobody `people` lists as here. Anything else that happened at the
+        place keeps its line whoever it is about (a funeral at the church,
+        an arrival at the port, a reunion in the park), and so does a
+        resident's own visit in his town. Read by the timeline and by `fha
+        site trace`, so the two name the same records."""
+        here = {p['pid'] for p in people}
+        off = set()
+        for c in claim_rows:
+            ctype = str(c['type'] or '').strip().lower()
+            if ctype in _PLACE_HERE_TYPES:
+                continue
+            undated = not str(c['date_edtf'] or '').strip()
+            if not (undated or _is_visit(ctype, c['subtype'], c['value'])):
+                continue
+            pairs = claim_role_pairs(
+                (r['person_id'], r['role']) for r in self.conn.execute(
+                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                    'ORDER BY position', (c['id'],)))
+            about = set(claim_subjects(c['type'], pairs)) - _only_mentioned(pairs)
+            if not about & here:
+                off.add(normalize_id(str(c['id'])))
+        return off
 
     def _place_who_chart(self, lid: str, scope: list[str], people: list[dict]) -> dict | None:
         """"Who was here, when" on a place's page: one row per person of
@@ -24859,7 +24973,7 @@ class _SiteBuilder:
         marks = ','.join('?' * len(scope))
         claim_rows = self.conn.execute(
             "SELECT c.id, c.type, c.value, c.date_edtf, c.date_min, c.date_max, c.place_id, "
-            "c.place_text, c.source_id, c.status, c.confidence, c.reviewed, c.value_org "
+            "c.place_text, c.source_id, c.status, c.confidence, c.reviewed, c.value_org, c.subtype "
             "FROM claims c "
             f"WHERE c.place_id IN ({marks}) AND COALESCE(c.negated, 0) = 0 "
             f"{place_status_filter} {living_filter} "
@@ -24953,6 +25067,9 @@ class _SiteBuilder:
         def link(pid: str) -> str:
             return self._person_link(pid, page_dir)
 
+        # A person the record only mentions is not one of the people it
+        # tells of: never "living here" by it, never "with" anyone.
+        mentioned = _only_mentioned(people)
         at = str(self._row_place_html(c['place_id'], lid, page_dir) or '')
         shown_place = self._public_place(c['place_id']) if c['place_id'] else None
         prep = self._place_prep(shown_place) if at else 'in'
@@ -24980,11 +25097,12 @@ class _SiteBuilder:
                         and not record_says_more(plain, ctype, names=names, place=places)):
                     return life_line_html('marriage', who=link(couple[0]), partners=[link(couple[1])],
                                           place=at, prep=prep), True
-            elif ctype == 'residence' and shown and len(shown) == len({p for p, _r in people}):
+            elif (ctype == 'residence' and set(shown) - mentioned
+                  and len(shown) == len({p for p, _r in people})):
                 address = lived_at_words(plain)
                 said = f'{places} {address[1] if address else ""} household family'
                 if not record_says_more(plain, ctype, names=names, place=said):
-                    who = _and_list([link(p) for p in shown])
+                    who = _and_list([link(p) for p in shown if p not in mentioned])
                     if address is not None:
                         where = _escape(address[1])
                         if at and re.sub(r'<[^>]+>', '', at).lower() not in where.lower():
@@ -25039,7 +25157,8 @@ class _SiteBuilder:
                     value = value[:m.start()] + link(p) + value[m.end():]
                     break
             else:
-                rest.append(p)
+                if p not in mentioned:
+                    rest.append(p)
         if opened is None and rest:
             if lower_start:
                 value = value[:1].lower() + value[1:]
@@ -25091,7 +25210,7 @@ class _SiteBuilder:
         return self._sorted_event_ids(e for e, v in self.event_views.items() if v.place in in_scope)
 
     def _place_timeline(self, lid: str, claim_rows: list, event_ids: list[str],
-                        page_dir: Path) -> list[dict]:
+                        page_dir: Path, leave_off: set[str] = frozenset()) -> list[dict]:
         """"Timeline" on a place's page (plan W2): what happened there,
         oldest first, grouped by decade, in the person page's marked lines
         (`ul.tl`: the drawn mark, the date once, a short line). One line per
@@ -25106,7 +25225,9 @@ class _SiteBuilder:
         repeated, as on a person's timeline. That line cites the event's
         records and the record behind each member claim (a withheld one as
         the shared "Restricted" note), and is "low confidence" when every
-        member claim is. The place's dated names (`history:`) are lines of
+        member claim is. A claim in `leave_off` (`_place_off_timeline`: a
+        visitor's, which the "Also here" line tells) has no line. The
+        place's dated names (`history:`) are lines of
         their own marked `context`, which the page shows only when the
         reader turns on "Show town history"; a group holding only those is
         marked so it hides with them. Groups past the first
@@ -25119,7 +25240,7 @@ class _SiteBuilder:
                          for c in self.event_views[eid].claims}
         items: list[tuple] = []
         for c in claim_rows:
-            if normalize_id(str(c['id'])) in told_by_event:
+            if normalize_id(str(c['id'])) in told_by_event or normalize_id(str(c['id'])) in leave_off:
                 continue
             words, composed = self._place_claim_words(c, lid, page_dir)
             then = self._then_name(c, lid)
@@ -25198,7 +25319,8 @@ class _SiteBuilder:
         person page: the breadcrumb from `within:` and the hierarchy, "Place"
         and the name, the summary (the first paragraph of the place page's
         `## Description`, SPEC §9), Key facts beside the map, the page's
-        menu, then "Who was here, when" (`_place_who_chart`), the Timeline
+        menu, then "Who was here, when" (`_place_who_chart`, and the
+        visitors' "Also here" line under it), the Timeline
         (`_place_timeline`), History (the rest of the owner's prose and the
         registry's `notes:`), Stories, Photos and Sources, and the citation
         line. A section with nothing in it is left out.
@@ -25251,9 +25373,10 @@ class _SiteBuilder:
         # events the shared reader shows (SPEC §21a), naming only the people
         # it may name.
         event_ids = self._place_event_ids(scope)
-        people = self._place_people(claim_rows, page_dir)
+        people, visitors = self._place_people(claim_rows, page_dir)
         who = self._place_who_chart(lid, scope, people)
-        timeline = self._place_timeline(lid, claim_rows, event_ids, page_dir)
+        timeline = self._place_timeline(lid, claim_rows, event_ids, page_dir,
+                                        self._place_off_timeline(claim_rows, people))
 
         history_html = prose_html(description_rest) if description_rest else None
         biography_html = prose_html(sections['Biography']) if sections.get('Biography') else None
@@ -25322,7 +25445,7 @@ class _SiteBuilder:
         # What the Places index counts for this place, and which records the
         # Sources index finds under it: exactly the people and records this
         # page lists, so the two never disagree.
-        self._place_tally[lid] = ({p['pid'] for p in people}, set(listed))
+        self._place_tally[lid] = ({p['pid'] for p in people + visitors}, set(listed))
         # The Places list's row for this place: the years the chart draws
         # and the first photo the strip shows (its link taken up one folder,
         # since the list sits at the site's top).
@@ -25404,6 +25527,7 @@ class _SiteBuilder:
                 if restriction is not None else ''),
             'map_url': map_url, 'map_embed_url': self._map_embed_url(lat, lon),
             'facts': facts, 'who': who, 'timeline': timeline,
+            'visitors': self._place_also_here(visitors),
             'home_years': who['home_years'] if who else 0,
             'has_context': any(e['kind'] == 'context' for g in timeline for e in g['entries']),
             'history_html': history_html, 'biography_html': biography_html,
@@ -25431,6 +25555,26 @@ class _SiteBuilder:
         ctx['stories'] = self._story_links(self._stories_mentioning('places', lid), page_dir)
         self._write_page(self.places_dir / _page_filename(lid), 'place.html',
                          {'place': ctx, 'root_prefix': '..'})
+
+    def _place_also_here(self, visitors: list[dict]) -> dict | None:
+        """The "Also here" line of a place's page: the visitors' names,
+        linked, and nothing else, by surname then given name, so a reader
+        finds a name the way he would in an index. The first
+        `_ALSO_HERE_MAX` show; the rest wait under "and N more". None when
+        there are no visitors. Returns {'shown', 'rest', 'more'}: `shown`
+        joined with "and" when it is the whole list, else with commas."""
+        if not visitors:
+            return None
+
+        def key(p):
+            words = fold_accents(str(self.person_meta[p['pid']]['name'] or '')).lower().split()
+            return (words[-1:], words[:-1], p['pid'])
+
+        names = [str(p['html']) for p in sorted(visitors, key=key)]
+        shown, rest = names[:_ALSO_HERE_MAX], names[_ALSO_HERE_MAX:]
+        return {'shown': self._markup(', '.join(shown) if rest else _and_list(shown)),
+                'rest': self._markup(_and_list(rest)) if rest else '',
+                'more': len(rest)}
 
     def _on_family_map(self, lid: str) -> bool:
         """Does the family map (`_map_data`) put a pin on this place? Asked

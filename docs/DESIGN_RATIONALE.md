@@ -828,3 +828,15 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Keeping the band, with the sheet only touching it.** The band is still wider than the sheet on a wide screen, and two edges still fail to meet.
 - **Another drawing in the curtain's place.** The photo and the title are the welcome; anything over them competes with both.
 - **A fixed portrait box for the featured ancestor.** Any one shape cuts most pictures; the column's width is fixed and the height follows the picture.
+
+## 42. A place page names its visitors on one line
+
+**The rule.** A place page's "Who was here" draws a person in its chart when a record at the place is theirs and is a residence, census, occupation, education or military record, or their own birth, baptism, marriage, death or burial; anyone else a record there is about is named, by surname, on one "Also here" line after it. The timeline keeps a line for everything that happened at the place, whoever it is about, except a visitor's visit (an event or note whose subtype or words say visit, trip, journey, voyage, holiday or tour) and a visitor's undated record. A person a record names only as `mentioned` is placed nowhere by it, is never "with" anyone, and gets no line on their own timeline from it.
+
+**Why.** On a real archive two descendants who once searched a courthouse were listed among the people who lived in the town, and the timeline line said the ancestors they were looking for came along. The owner: "Visitors, also here is fine. Not on the timeline just as also here." The claim type and the roles already say which records are a life lived at the place, so the rule reads them and nothing else.
+
+**Rejected.**
+
+- **Deciding by how many records or how many years.** A family that went to the same church fair every summer is still visiting, and a man born in a town and gone the next year still began his life there; a count would need a threshold the owner would have to tune.
+- **Taking every visitor's record off the timeline.** A church would lose its funerals, a port its arrivals and a park its reunions: those happened there, whoever came.
+- **A separate "Visitors" section.** A second named section for a line of names adds a heading, a menu item and a section name to learn, for less than one line.
