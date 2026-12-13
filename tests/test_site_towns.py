@@ -712,6 +712,59 @@ class FourthReviewFindings(unittest.TestCase):
         self.assertEqual((town.name, town.state, town.place_id), ('Quillan', 'Northmark', None))
 
 
+class FifthReviewFindings(unittest.TestCase):
+
+    def test_a_registered_township_never_beats_the_town_before_it(self):
+        towns = site_towns.TownReader(dict([
+            _place('l-0000000e01', 'Pellham Township', 'Pellham Township, Breton County, Kansas, USA',
+                   kind='township'),
+            _place('l-0000000e02', 'Dry Fork', 'Dry Fork, Breton County, Kansas, USA',
+                   kind='district')]))
+        for text in ('Lockwood, Pellham Township, Breton County, Kansas, USA',
+                     'Lockwood, Pellham Twp., Breton County, Kansas',
+                     'Lockwood, Dry Fork, Breton County, Kansas, USA'):
+            with self.subTest(text=text):
+                town = towns.town_of(None, text)
+                self.assertEqual((town.level, town.name, town.place_id), ('town', 'Lockwood', None))
+        # With nothing finer, the registered township is the town.
+        town = towns.town_of(None, 'Pellham Township, Breton County, Kansas')
+        self.assertEqual(town.place_id, 'l-0000000e01')
+        town = towns.town_of(None, 'Riverside Park, Pellham Township, Breton County, Kansas')
+        self.assertEqual(town.place_id, 'l-0000000e01')
+
+    def test_any_country_ends_a_place(self):
+        towns = site_towns.TownReader({})
+        for text, country in (('Quillan, India', 'India'), ('Quillan, Japan', 'Japan'),
+                              ('Quillan, Brazil', 'Brazil'), ('Quillan, South Africa', 'South Africa'),
+                              ('Quillan, Czech Republic', 'Czech Republic'),
+                              ('Quillan, Austria-Hungary', 'Austria-Hungary'),
+                              ('Quillan, Russian Empire', 'Russian Empire'),
+                              ('Quillan, Ottoman Empire', 'Ottoman Empire'),
+                              ('Quillan, Northmark, Prussia', 'Prussia'),
+                              ('Quillan, Bohemia', 'Bohemia'), ('Quillan, USSR', 'USSR')):
+            with self.subTest(text=text):
+                town = towns.town_of(None, text)
+                self.assertEqual((town.level, town.name, town.country), ('town', 'Quillan', country))
+        # Georgia at the end is the U.S. state, as people in the U.S. write it.
+        self.assertEqual(towns.town_of(None, 'Quillan, Georgia').state, 'Georgia')
+
+    def test_a_registered_country_ends_a_place_and_takes_its_town(self):
+        towns = site_towns.TownReader(dict([
+            _place('l-0000000e03', 'Westmarch', 'Westmarch', kind='country'),
+            _place('l-0000000e04', 'India', 'India', kind='country')]),
+            {'l-0000000e03': ['Kingdom of Westmarch']})
+        for text in ('Quillan, Westmarch', 'Quillan, Kingdom of Westmarch'):
+            with self.subTest(text=text):
+                town = towns.town_of(None, text)
+                self.assertEqual((town.level, town.name, town.country),
+                                 ('town', 'Quillan', text.split(', ')[1]))
+                linked = towns.town_of('l-0000000e03', text)
+                self.assertEqual((linked.level, linked.name), ('town', 'Quillan'))
+        linked = towns.town_of('l-0000000e04', 'Quillan, India')
+        self.assertEqual((linked.level, linked.name), ('town', 'Quillan'))
+        self.assertEqual(towns.town_of('l-0000000e04', 'Quillan, Westmarch').level, 'country')
+
+
 class BothSitesShareTheReader(unittest.TestCase):
 
     def test_the_reader_made_on_first_use_is_not_watched(self):

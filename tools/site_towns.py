@@ -173,17 +173,45 @@ _OLD_ABBREVIATIONS = {
 _OLD_ABBREVIATIONS.update({code.lower(): name for code, name in _POSTAL.items()})
 
 # Countries as people write them at the end of a place, compared with their
-# spaces gone (`_country_key`). The U.S. and Canada have states; elsewhere
-# the part before the country is its region.
-_COUNTRIES = frozenset((
-    'usa', 'us', 'unitedstates', 'unitedstatesofamerica', 'america', 'canada',
-    'england', 'eng', 'wales', 'scotland', 'ireland', 'northernireland', 'uk', 'unitedkingdom',
-    'greatbritain', 'britain', 'gb', 'france', 'germany', 'deutschland', 'prussia', 'italy',
-    'italia', 'poland', 'sweden', 'sverige', 'norway', 'norge', 'denmark', 'finland', 'russia',
-    'mexico', 'netherlands', 'holland', 'belgium', 'switzerland', 'austria', 'hungary', 'spain',
-    'portugal', 'lithuania', 'latvia', 'ukraine', 'czechoslovakia', 'bohemia', 'vatican',
-    'australia', 'newzealand',
-))
+# spaces and punctuation gone (`_country_key`): today's countries, their
+# common short forms, and the older states and empires a record of the
+# family's time names. The U.S. and Canada have states; elsewhere the part
+# before the country is its region. Georgia is left out: at the end of a
+# place it is the U.S. state far more often than the country. A registered
+# `kind: country` place ends a place too (`TownReader`).
+_COUNTRY_NAMES = """
+usa | us | u.s. | u.s.a. | united states | united states of america | america | canada
+england | eng | wales | scotland | ireland | eire | northern ireland | uk | united kingdom
+great britain | britain | gb | isle of man | channel islands | jersey | guernsey
+france | germany | deutschland | italy | italia | spain | espana | portugal | netherlands
+holland | the netherlands | belgium | luxembourg | switzerland | schweiz | suisse | austria
+osterreich | liechtenstein | monaco | andorra | san marino | malta | vatican | vatican city
+denmark | danmark | sweden | sverige | norway | norge | finland | suomi | iceland
+poland | polska | czech republic | czechia | slovakia | hungary | magyarorszag | romania
+bulgaria | greece | albania | serbia | croatia | slovenia | bosnia | bosnia and herzegovina
+montenegro | macedonia | north macedonia | kosovo | moldova | ukraine | belarus | russia
+lithuania | latvia | estonia | armenia | azerbaijan | turkey | turkiye | cyprus
+israel | palestine | lebanon | syria | jordan | iraq | iran | saudi arabia | yemen | oman
+kuwait | qatar | bahrain | united arab emirates | uae | afghanistan | pakistan | india
+bangladesh | sri lanka | nepal | bhutan | myanmar | thailand | laos | cambodia | vietnam
+malaysia | singapore | indonesia | philippines | china | taiwan | hong kong | macau | japan
+korea | south korea | north korea | mongolia | kazakhstan | uzbekistan | turkmenistan
+kyrgyzstan | tajikistan | australia | new zealand | fiji | papua new guinea | samoa | tonga
+mexico | guatemala | belize | honduras | el salvador | nicaragua | costa rica | panama
+cuba | jamaica | haiti | dominican republic | puerto rico | bahamas | barbados | trinidad
+trinidad and tobago | bermuda | colombia | venezuela | ecuador | peru | bolivia | brazil
+chile | argentina | uruguay | paraguay | guyana | suriname | egypt | libya | tunisia
+algeria | morocco | sudan | ethiopia | eritrea | somalia | kenya | uganda | tanzania
+rwanda | congo | nigeria | ghana | liberia | sierra leone | senegal | cameroon | angola
+zambia | zimbabwe | mozambique | malawi | botswana | namibia | south africa | madagascar
+greenland | faroe islands
+prussia | bohemia | moravia | silesia | austria-hungary | austro-hungarian empire
+austrian empire | russian empire | ottoman empire | german empire | holy roman empire
+czechoslovakia | yugoslavia | soviet union | ussr | persia | siam | ceylon | burma
+east germany | west germany | east prussia | west prussia | kingdom of prussia
+"""
+_COUNTRIES = frozenset(''.join(fold_place_words(n))
+                       for n in re.split(r'[|\n]', _COUNTRY_NAMES) if n.strip())
 _STATE_COUNTRIES = frozenset(('usa', 'us', 'unitedstates', 'unitedstatesofamerica',
                               'america', 'canada'))
 # The United Kingdom's four parts: under "UK" the part is the region, so
@@ -313,8 +341,12 @@ def _state_name(part: str) -> str | None:
 _DIVISION_WORDS = frozenset(('colony', 'province', 'territory'))
 
 
-def _country_name(part: str) -> bool:
-    return _country_key(part) in _COUNTRIES
+def _country_name(part: str, registered: frozenset[str] = frozenset()) -> bool:
+    """Whether a part names a country: one of `_COUNTRY_NAMES`, or a place
+    the registry holds as `kind: country` (`registered`, keys as
+    `_country_key` gives them)."""
+    key = _country_key(part)
+    return key in _COUNTRIES or key in registered
 
 
 @dataclass
@@ -335,7 +367,8 @@ class _Reading:
 
 
 def _read(text: Any, skip_first: bool = False, lead_weak: bool = False,
-          names_town: Callable[[str, str | None, str | None], bool] | None = None) -> _Reading:
+          names_town: Callable[[str, str | None, str | None], bool] | None = None,
+          countries: frozenset[str] = frozenset()) -> _Reading:
     """Split a place text into what `TownReader` decides from. With
     `skip_first` the first part is the registered place itself (a cemetery
     registered by its hierarchy) and is never a town; with `lead_weak` too,
@@ -357,7 +390,7 @@ def _read(text: Any, skip_first: bool = False, lead_weak: bool = False,
     if skip_first and parts:
         parts = parts[1:]
     parts = [p for p in parts if p]
-    if parts and _country_name(parts[-1]):
+    if parts and _country_name(parts[-1], countries):
         out.country = parts.pop()
     country = _country_key(out.country)
     if parts:
@@ -492,12 +525,22 @@ class TownReader:
         # text naming one without the word County is not read as a town.
         self._counties: set[tuple[str, str]] = set()
         self._lookup = False
+        # The registry's own countries end a place too, by name or alt name,
+        # so "Quillan, Westmarch" is read once Westmarch is registered.
+        self._country_alias: dict[str, str] = {}
+        for lid, row in self._places.items():
+            if _kind(row) == 'country':
+                own = _country_key(str(_field(row, 'name') or ''))
+                for n in (str(_field(row, 'name') or ''), *self._alt.get(lid, [])):
+                    if n.strip() and own:
+                        self._country_alias.setdefault(_country_key(n), own)
+        self._countries = frozenset(self._country_alias)
         alts: dict[tuple[str, str], set[tuple[str, str]]] = {}
         by_key: dict[tuple[str, str], Town] = {}
         for lid in sorted(self._places):
             row = self._places[lid]
             if _kind(row) == 'county':
-                reading = _read(_field(row, 'hierarchy') or '')
+                reading = _read(_field(row, 'hierarchy') or '', countries=self._countries)
                 name = str(_field(row, 'name') or '')
                 self._counties.add(_town_key(place_part_key(name), reading.state, reading.country))
             town = self._registry_town(lid)
@@ -540,7 +583,7 @@ class TownReader:
                                   weak=_kind(self._places[lid]) in _WEAK_KINDS)
             if town.level == 'none':
                 return own if own.level != 'none' else town
-            if own.level == 'town' and _inside(own, town):
+            if own.level == 'town' and _inside(own, town, self._country_alias):
                 return own
             return town
         if text:
@@ -551,7 +594,7 @@ class TownReader:
         """The words alone, as written, with no registered town matched: no
         l-id, and no registered name the words did not write. For a shared
         build whose words named a place it may not show."""
-        return self._decide(_read(str(place_text or '').strip()), str(place_text or ''),
+        return self._decide(_read(str(place_text or '').strip(), countries=self._countries), str(place_text or ''),
                             registered=False, lookup=False)
 
     # ── a registered place ───────────────────────────────────────────────────
@@ -592,7 +635,7 @@ class TownReader:
         state and country read from its hierarchy."""
         row = self._places[lid]
         name = str(_field(row, 'name') or '').strip()
-        reading = _read(_field(row, 'hierarchy') or '')
+        reading = _read(_field(row, 'hierarchy') or '', countries=self._countries)
         return Town('town', name or lid, _town_key(name or lid, reading.state, reading.country),
                     reading.state, reading.county, reading.country, lid)
 
@@ -611,7 +654,7 @@ class TownReader:
         if kind in ('county', 'state', 'country'):
             # The kind says what the place is, whatever its words look like
             # ("Bavaria, Germany" is a state; "Cork" a county).
-            reading = _read(text, skip_first=names_itself)
+            reading = _read(text, skip_first=names_itself, countries=self._countries)
             own = name or first
             if kind == 'county':
                 reading.county = own
@@ -624,7 +667,7 @@ class TownReader:
         if kind in ('township', 'district'):
             # Its own name is read, not skipped, so the part after it is the
             # county ("Franklin Township, Johnson, Indiana").
-            reading = _read(text, names_town=self._names_town)
+            reading = _read(text, names_town=self._names_town, countries=self._countries)
             own = name or first
             if not self._finest(reading) and not (_ADDRESS_RE.search(own) or _WARD_RE.search(own)
                                                   or _BUILDING_RE.search(own)):
@@ -637,7 +680,8 @@ class TownReader:
                             town.country, lid)
             return town
         reading = _read(text, skip_first=names_itself and kind in _SUB_TOWN_KINDS,
-                        lead_weak=kind in _WEAK_KINDS, names_town=self._names_town)
+                        lead_weak=kind in _WEAK_KINDS, names_town=self._names_town,
+                        countries=self._countries)
         town = self._decide(reading, text, registered=True)
         if (town.level == 'town' and town.place_id is None and names_itself
                 and _fold(town.name) == _fold(name)):
@@ -656,7 +700,8 @@ class TownReader:
         memo = (text, ('weak' if weak else 'skip') if skip_first else '')
         if memo not in self._by_text:
             self._by_text[memo] = self._decide(
-                _read(text, skip_first=skip_first, lead_weak=weak, names_town=self._names_town),
+                _read(text, skip_first=skip_first, lead_weak=weak, names_town=self._names_town,
+                      countries=self._countries),
                 text, registered=False)
         return self._by_text[memo]
 
@@ -713,6 +758,13 @@ class TownReader:
             return None
         return known
 
+    def _is_division(self, known: Town) -> bool:
+        """Whether a registered town is a township or district, by its kind
+        or by the word in its name."""
+        row = self._places.get(known.place_id or '')
+        return bool(row is not None and _kind(row) in ('township', 'district')
+                    or _DIVISION_NAME_RE.search(known.name))
+
     def _not_a_county(self, name: str, known: Town, reading: _Reading) -> bool:
         """Whether a lone later part naming the registered town `known` can
         only be that town: its registry names its county, by another name
@@ -752,6 +804,10 @@ class TownReader:
                 if known is None:
                     continue
                 if i and not (weak_lead or followed or self._not_a_county(name, known, reading)):
+                    continue
+                if self._is_division(known) and any(not w for _n, w, _f in reading.candidates[:i]):
+                    # A registered township or district is the town only
+                    # when nothing finer comes before it.
                     continue
                 return Town('town', known.name, known.key, known.state or reading.state,
                             reading.county or known.county, known.country or reading.country,
@@ -809,14 +865,18 @@ def _country_group(key: str) -> str:
     return key
 
 
-def _inside(own: Town, coarse: Town) -> bool:
+def _inside(own: Town, coarse: Town, aliases: Mapping[str, str] | None = None) -> bool:
     """Whether the town the words name lies in the registry's state or
     country: states (or regions abroad) compared by name for a state, and
     countries for a country. A town whose words give a state or province
     and no country lies in that state's own country: Ontario is in Canada,
     Kansas in the United States, and a colony read as written in neither."""
-    mine = _country_group(_country_key(own.country))
-    theirs = _country_group(_country_key(coarse.country))
+    aliases = aliases or {}
+    mine = _country_key(own.country)
+    theirs = _country_key(coarse.country)
+    # A registered country's other names are that country.
+    mine = _country_group(aliases.get(mine, mine))
+    theirs = _country_group(aliases.get(theirs, theirs))
     if coarse.level == 'state':
         # The state or region by its own name, never the grouping key (which
         # abroad is the country): Hamburg is not in Bavaria. Words that name
