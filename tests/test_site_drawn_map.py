@@ -94,7 +94,7 @@ class DrawnMapTests(unittest.TestCase):
         self.assertIn('<svg', html)
         self.assertIn('aria-label="Fairview, 9 people"', html)
         self.assertIn('aria-label="Easton, 1 person"', html)
-        self.assertIn('1 place is not on the map.', html)
+        self.assertIn('1 place has no map position yet.', html)
         self.assertNotIn('<script', html)
         self.assertNotIn('http', html)
         self.assertEqual(str(_figures().drawn_map(site._drawn_map([]), 'x')).strip(), '')
@@ -240,7 +240,7 @@ class DrawnMapTests(unittest.TestCase):
         # Every name is its own link, and a name set off has a leader line,
         # so more names cost a little: still well under 10 KB.
         self.assertLess(len(html.encode('utf-8')), 9000)
-        self.assertIn('48 more places are not shown.', html)
+        self.assertIn('48 more places are left off to keep the map readable.', html)
         self.assertEqual(site._drawn_map(pins)['more'], 0)
 
     def test_nothing_to_draw_falls_back_to_the_named_list_and_still_counts(self):
@@ -249,8 +249,16 @@ class DrawnMapTests(unittest.TestCase):
         html = str(_figures().drawn_map(m, 'Places', fallback=fallback))
         self.assertIn('href="places/n.html"', html)
         self.assertIn('Nowhere', html)
-        self.assertIn('2 places are not on the map.', html)
+        self.assertIn('2 places have no map position yet.', html)
         self.assertNotIn('<svg', html)
+
+    def test_both_counts_read_as_one_plain_sentence(self):
+        pins = [dict(_pin(f'Place {i}', 39 + i * 0.01, -95 - i * 0.01, 1 + i), href=f'places/l-{i:010d}.html')
+                for i in range(20)] + [_pin('Nowhere', None, None, 1)]
+        html = str(_figures().drawn_map(site._drawn_map(pins, max_pins=12), 'Places'))
+        self.assertIn('1 place has no map position yet, and 8 more are left off to keep the map readable.', html)
+        self.assertNotIn('not shown', html)
+        self.assertNotIn('not on the map', html)
 
     def test_counts_carry_the_thousands_separator(self):
         m = site._drawn_map([_pin('Fairview', 39.56, -95.12, 1234)])
