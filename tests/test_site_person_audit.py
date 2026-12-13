@@ -142,11 +142,12 @@ class ExamplePagesTests(unittest.TestCase):
     def test_lived_in_is_homes(self):
         thomas = dict(_facts(self.page(THOMAS)))['Lived in']
         self.assertNotIn('Marsh Creek', thomas)
-        self.assertTrue(thomas.startswith('New York') and thomas.endswith('Fairview'), thomas)
+        # His birth in "New York" sits beside Easton, a town in it: Easton says it.
+        self.assertEqual(thomas, 'Easton → Fairview')
         james = dict(_facts(self.page(JAMES)))['Lived in']
         self.assertNotIn('Manhattan', james)
         self.assertNotIn('Cemetery', james)
-        self.assertEqual(james, 'Fairview → Topeka')
+        self.assertEqual(james, 'Fairview')
         strip = [p for p, _l in _boxes(self.page(THOMAS)) if p]
         self.assertFalse(any('Marsh Creek' in p for p in strip), strip)
 
@@ -266,7 +267,24 @@ class TiePhraseTests(unittest.TestCase):
 
 
 class BuiltProbeTests(_Base):
+
     """The auditor's own small archives."""
+
+    def _stays(self):
+        """The places the life map and stays rule read as homes
+        (`_person_places_lived`), oldest first, as plain words."""
+        import unittest.mock
+        seen = []
+        real = site._SiteBuilder._person_places_lived
+
+        def spy(builder, pid, page_dir):
+            out = real(builder, pid, page_dir)
+            if pid == self.P:
+                seen[:] = [str(x['short']) for x in out]
+            return out
+        with unittest.mock.patch.object(site._SiteBuilder, '_person_places_lived', spy):
+            self._run(linked=False)
+        return [re.sub(r'<[^>]+>', '', x) for x in seen]
 
     P = 'p-aaaaaaaaaa'
 
@@ -299,9 +317,19 @@ class BuiltProbeTests(_Base):
         self._seed_claim('c-0000000003', 's-1111111111', 'burial', 'Buried', date_edtf='1910',
                          place_text='Hilltop Cemetery', persons=(self.P,),
                          roles={self.P: 'deceased'})
+        # The stay rule the life map reads: the death town is a home.
+        self.assertEqual(self._stays(), ['Easton', 'Fairview'])
+
+    def test_key_facts_lived_in_names_the_towns_of_the_boxes_not_the_death_town(self):
+        self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
+        self._seed_claim('c-0000000001', 's-1111111111', 'birth', 'Born', date_edtf='1840',
+                         place_text='Easton', persons=(self.P,), roles={self.P: 'child'})
+        self._seed_claim('c-0000000002', 's-1111111111', 'death', 'Died', date_edtf='1910',
+                         place_text='Fairview', persons=(self.P,), roles={self.P: 'deceased'})
         self._run(linked=False)
         self.assertEqual(dict(_facts(self._read(f'persons/{self.P}.html')))['Lived in'],
-                         'Easton → Fairview')
+                         'Easton')
 
     def test_a_job_in_another_town_is_not_a_home(self):
         # Delta audit S1, the homes probe: censuses at Fairview in 1870 and
@@ -344,7 +372,7 @@ class BuiltProbeTests(_Base):
         self.conn.execute("UPDATE claims SET place_id = 'l-1111111111' WHERE id = 'c-0000000002'")
         self._run(linked=False)
         page = self._read(f'persons/{self.P}.html')
-        self.assertEqual(dict(_facts(page))['Lived in'], 'Easton → Fairview')
+        self.assertEqual(dict(_facts(page))['Lived in'], 'Easton')
         self.assertFalse([p for p, _l in _boxes(page) if 'Hospital' in p], _boxes(page))
 
     def test_a_registered_hospital_with_no_town_is_no_stay(self):
@@ -370,10 +398,21 @@ class BuiltProbeTests(_Base):
         self._seed_claim('c-0000000002', 's-1111111111', 'death', 'Died', date_edtf='1900',
                          place_text='Fairview Hospital, Fairview, Kansas',
                          persons=(self.P,), roles={self.P: 'deceased'})
+        self.assertEqual(self._stays(), ['Easton', 'Fairview'])
+        page = self._read(f'persons/{self.P}.html')
+        self.assertFalse([p for p, _l in _boxes(page) if 'Hospital' in p], _boxes(page))
+
+    def test_key_facts_lived_in_leaves_a_hospital_death_town_to_the_boxes(self):
+        self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
+        self._seed_claim('c-0000000001', 's-1111111111', 'census', 'Living in Easton',
+                         date_edtf='1880', place_text='Easton', persons=(self.P,))
+        self._seed_claim('c-0000000002', 's-1111111111', 'death', 'Died', date_edtf='1900',
+                         place_text='Fairview Hospital, Fairview, Kansas',
+                         persons=(self.P,), roles={self.P: 'deceased'})
         self._run(linked=False)
         page = self._read(f'persons/{self.P}.html')
-        self.assertEqual(dict(_facts(page))['Lived in'], 'Easton → Fairview')
-        self.assertFalse([p for p, _l in _boxes(page) if 'Hospital' in p], _boxes(page))
+        self.assertEqual(dict(_facts(page))['Lived in'], 'Easton')
 
     def test_a_hospital_with_no_town_is_no_stay(self):
         self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
@@ -449,7 +488,7 @@ class BuiltProbeTests(_Base):
                           "WHERE id IN ('c-0000000003', 'c-0000000006', 'c-0000000007')")
         self._run(linked=False)
         page = self._read(f'persons/{self.P}.html')
-        self.assertEqual(dict(_facts(page))['Lived in'], 'Hartley Farm → Hall Farm → Fairview')
+        self.assertEqual(dict(_facts(page))['Lived in'], 'Fairview')
         self.assertEqual([p for p, _l in _boxes(page)], ['', 'Fairview 1872 to 1900'],
                          _boxes(page))
         self.assertFalse([p for p, _l in _boxes(page) if 'Farm' in p], _boxes(page))

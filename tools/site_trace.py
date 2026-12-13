@@ -995,7 +995,7 @@ def _site_view(root: Path, out_dir: Path, head: dict | None, conn, ptype: str, r
             evidence = None
             if ptype == 'person' and rid:
                 summary = builder._person_summary(rid, Path(out_dir) / 'persons')
-                evidence = {fkey: [rec['id'] for rec in found['agreeing']]
+                evidence = {fkey: [rec['id'] for rec in builder._fact_cited(found)]
                             for _row, fkey, _picked, found in builder._fact_evidence(rid, summary)}
     except Exception:  # noqa: BLE001 - the trace still answers from the index
         return None, None
