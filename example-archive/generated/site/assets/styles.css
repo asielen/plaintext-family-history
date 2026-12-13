@@ -1759,6 +1759,11 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 .family-chart .chart-sheet-link path { fill: none; stroke: var(--ink); stroke-width: 1.1; }
 .family-chart .chart-sheet-link:hover .chart-sheet-ring, .family-chart .chart-sheet-link:focus-visible .chart-sheet-ring { stroke: var(--link); stroke-width: 2; }
 .family-chart .chart-sheet-link:focus { outline: none; }
+.family-chart .chart-swap text { fill: var(--link); text-decoration: underline; }
+.family-chart .chart-swap-hit { fill: transparent; stroke: none; pointer-events: all; }
+.family-chart .chart-swap:hover text { text-decoration-thickness: 2px; }
+.family-chart .chart-swap:focus { outline: none; }
+.family-chart .chart-swap:focus-visible .chart-swap-hit { stroke: var(--link); stroke-width: 2; }
 .family-chart a.chart-node:hover rect, .family-chart a.chart-node:focus-visible rect { stroke: var(--link); stroke-width: 2.5; }
 .family-chart a.chart-node:focus { outline: none; }
 .family-chart g.chart-node:not([role]) { cursor: default; }

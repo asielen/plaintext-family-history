@@ -5199,6 +5199,11 @@ def _age_at_death_text(dates: dict | None) -> str:
 # whole band does at its narrowest: 2 on a phone, 4 from 48rem, 5 from
 # 57rem and 6 from 68.125rem, where the sheet stops at 1052px.
 _HG_BOX_W, _HG_BOX_H, _HG_GAP, _HG_UP, _HG_DOWN, _HG_DROP, _HG_ROW_GAP = 150, 50, 16, 34, 34, 12, 24
+# The stacked marriages (`HG.stem`, `HG.sw`, `HG.srow`, `HG.link`): the stem
+# from the person's side, each marriage's line, the step from one stacked
+# row to the next, the "Show 2 children" link under a box, and the room kept
+# between the parents' boxes and the top of the stack.
+_HG_STEM, _HG_STACK_LINE, _HG_STACK_ROW, _HG_LINK, _HG_STACK_CLEAR = 20, 124, 82, 18, 20
 _PTREE_WIDTHS = (('phone', 350), ('mid', 700), ('wide', 900), ('widest', 1052))
 
 
@@ -5237,6 +5242,18 @@ def _hourglass_height(model: dict, width: int) -> int:
     if me_kids:
         max_y = max(max_y, kids_top + (rows(me_kids, _hg_columns(me_kids, width, groups)) - 1) * step
                     + _HG_BOX_H)
+    min_y = 0
+    stack = model.get('stack') or []
+    if stack:
+        top = line_y - (len(stack) - 1) / 2 * _HG_STACK_ROW
+        if parents:
+            top = max(top, _HG_BOX_H + _HG_STACK_CLEAR)
+        min_y = min(0, top)
+        for j, s in enumerate(stack):
+            bottom = top + j * _HG_STACK_ROW + _HG_BOX_H
+            if s.get('show') and s.get('children'):
+                bottom += _HG_LINK
+            max_y = max(max_y, bottom)
     y = max_y + 30
     for c in model.get('extra') or []:
         n = len(c.get('children') or [])
@@ -5245,7 +5262,7 @@ def _hourglass_height(model: dict, width: int) -> int:
         bottom = y + 10 + _HG_DROP + (rows(n, _hg_columns(n, width, 1)) - 1) * step + _HG_BOX_H
         max_y = max(max_y, bottom)
         y = bottom + 30
-    return math.ceil(max_y + 16 + 12)
+    return math.ceil(max_y - min_y + 16 + 12)
 
 
 # The room the Family section has on the widest screen when Friends &
@@ -5253,6 +5270,15 @@ def _hourglass_height(model: dict, width: int) -> int:
 # and the gap between).
 _PTREE_PAIRED_WIDTH = 720
 _HG_MARRIAGE_W, _HG_KIDS_GAP = 56, 24
+
+
+def _hg_marriage_width(cell: dict) -> float:
+    """How wide `hourglassSvg` draws a marriage's double line at least:
+    `HG.mw`, or room for its words over it (`hgWords`: "2. m. about 1909")."""
+    words = cell.get('short') or ''
+    if words and cell.get('numbered') and cell.get('order'):
+        words = f"{cell['order']}. {words}"
+    return max(_HG_MARRIAGE_W, len(words) * 5.8 + 14)
 
 
 def _hourglass_min_width(model: dict, width: int) -> int:
@@ -5267,7 +5293,7 @@ def _hourglass_min_width(model: dict, width: int) -> int:
     own = sum(len(c.get('children') or []) for c in unions if c.get('kind') != 'marriage')
     groups = len(marriages) + (1 if own else 0)
     boxes = sum(1 for c in line if c['type'] == 'box')
-    row = boxes * _HG_BOX_W + sum(_HG_MARRIAGE_W for c in unions if c.get('kind') == 'marriage')
+    row = boxes * _HG_BOX_W + sum(_hg_marriage_width(c) for c in unions if c.get('kind') == 'marriage')
 
     def block(n: int) -> int:
         cols = _hg_columns(n, width, groups)
@@ -5275,13 +5301,16 @@ def _hourglass_min_width(model: dict, width: int) -> int:
 
     blocks = [block(len(c['children'])) for c in marriages] + ([block(own)] if own else [])
     under = sum(blocks) + _HG_KIDS_GAP * max(0, len(blocks) - 1)
-    return max(row, under)
+    # The stacked marriages sit left of the person: a box and its line.
+    left = _HG_BOX_W + _HG_STACK_LINE + _HG_STEM if model.get('stack') else 0
+    return math.ceil(left + max(row, under))
 
 
 def _hourglass_key(model: dict) -> str:
     """`personKey` in vendor/fha-charts.js for the hourglass as the page
     opens: the line under it that names the kinds of box it draws."""
     boxes = list(model.get('parents') or [])
+    boxes += [s['spouse'] for s in model.get('stack') or []]    # not their children: not drawn
     for c in [*(model.get('line') or []), *(model.get('extra') or [])]:
         if c['type'] == 'box':
             boxes.append(c['box'])
@@ -5354,6 +5383,34 @@ def _plain_year(edtf) -> str:
     about = '~' in s or '%' in s
     unsure = '?' in s or '%' in s
     return f'{"about " if about else ""}{year}{" (unconfirmed)" if unsure else ""}'
+
+
+def _marriage_year_words(date_edtf: str | None, start: str) -> str:
+    """A marriage's year as the hourglass, Descendants and Key facts all say
+    it (#773): "1871", "about 1909", "before 1920", from the date of the
+    record behind the tie (`date_edtf`, '' when it has none, None when no
+    record stands behind the tie). `start` is the index's earliest bound
+    ("1909~" starts in 1908, "[..1920]" in 0001), only ever shown, as a bare
+    year, for a tie with no record to read. A chart has no room for "(unconfirmed)":
+    the year keeps "about", "before" and "after" and drops that."""
+    if date_edtf is None:
+        return _chart_bare_year(start or '')
+    return _plain_year(date_edtf).replace(' (unconfirmed)', '')
+
+
+def _marriage_rank_of(year_words: str, child_years) -> tuple[int, int] | None:
+    """Where a marriage falls among a person's marriages, for every place
+    that lists them (hourglass, Descendants, Family in brief): (year, 0) by
+    the year the page shows for it (`_marriage_year_words`; "before 1920"
+    counts as 1920), else (year, 1) by the birth year of the couple's eldest
+    child the page shows, so an undated marriage whose children were born
+    in the 1930s still comes before one dated 1948; None when neither is
+    known, and the caller keeps it after the others."""
+    m = re.search(r'\d{4}', year_words or '')
+    if m:
+        return (int(m.group()), 0)
+    years = [y for y in child_years if y]
+    return (min(years), 1) if years else None
 
 
 # A numbered record row on a page that is not a person's (an event, a
@@ -16082,7 +16139,8 @@ class _SiteBuilder:
             "SELECT r.other_id, r.claim_id, c.source_id, c.type, c.date_min, c.date_max, "
             "c.place_id, c.place_text FROM relationships r LEFT JOIN claims c ON c.id = r.claim_id "
             "WHERE r.person_id = ? AND r.rel = 'spouse' "
-            "ORDER BY r.date_start IS NULL, r.date_start, r.other_id", (pid,)).fetchall()
+            "ORDER BY NULLIF(r.date_start, '') IS NULL, r.date_start, r.other_id",
+            (pid,)).fetchall()
         for sp in spouses:
             srow = self.person_meta.get(sp['other_id'])
             if srow is None or not self._research_person_ok(sp['other_id'], deceased_only=True):
@@ -20233,27 +20291,80 @@ class _SiteBuilder:
         years = _plain_lifespan(self._vitals_cached(kid))
         return self._person_link(kid, page_dir) + (f' {_escape(_bracketed_years(years))}' if years else '')
 
+    def _dated_marriage_ties(self, pid: str, spouse: str) -> list:
+        """The spouse ties of `pid` and `spouse` that carry a date, from the
+        records this build may show, so a sealed marriage record never puts
+        a year or an order on the page. A record with no date is left out:
+        the index stores its date as '' (not NULL), and read as a date that
+        sorted before every year, blanked the marriage's year and flipped
+        two husbands when one record of each marriage gave no date."""
+        _person_ok, _claim_ok, edge_ok = self._family_filters()
+        return [r for r in self.conn.execute(
+            "SELECT claim_id, date_start FROM relationships WHERE person_id = ? "
+            "AND rel = 'spouse' AND other_id = ? AND COALESCE(date_start, '') != ''",
+            (pid, spouse))
+            if edge_ok is None or edge_ok(pid, 'spouse', spouse, r['claim_id'])]
+
     def _marriage_start(self, pid: str, spouse: str) -> str | None:
         """The earliest date the records give the marriage of `pid` and
         `spouse` (the `date_start` the index carries on the spouse tie), or
-        None when it is undated. Only a record this build may show dates
-        it, so a sealed marriage record never puts a year or an order on
-        the page."""
-        _person_ok, _claim_ok, edge_ok = self._family_filters()
-        dates = [r['date_start'] for r in self.conn.execute(
-            "SELECT claim_id, date_start FROM relationships WHERE person_id = ? "
-            "AND rel = 'spouse' AND other_id = ? AND date_start IS NOT NULL",
-            (pid, spouse))
-            if edge_ok is None or edge_ok(pid, 'spouse', spouse, r['claim_id'])]
+        None when no record of it gives a date (`_dated_marriage_ties`)."""
+        dates = [r['date_start'] for r in self._dated_marriage_ties(pid, spouse)]
         return min(dates) if dates else None
 
+    def _marriage_year(self, pid: str, spouse: str) -> str:
+        """The marriage of `pid` and `spouse` as a year in words ("1871",
+        "about 1909", "before 1920"): the date of the earliest dated record
+        of it this build may show (`_dated_marriage_ties`), as Descendants
+        and Key facts say it (`_marriage_year_words`); '' when no record of
+        it gives a date. A second wedding to the same husband does not move
+        the year: the first one is the marriage."""
+        rows = self._dated_marriage_ties(pid, spouse)
+        if not rows:
+            return ''
+        first = min(rows, key=lambda r: (r['date_start'], str(r['claim_id'] or '')))
+        date = None
+        if first['claim_id']:
+            found = self.conn.execute('SELECT date_edtf FROM claims WHERE id = ?',
+                                      (first['claim_id'],)).fetchone()
+            date = None if found is None else (found['date_edtf'] or '')
+        return _marriage_year_words(date, first['date_start'])
+
     def _marriage_order(self, pid: str, spouses: list[str]) -> list[str]:
-        """Spouses by the date of the marriage, undated last, then by id:
-        the order the family chart draws them."""
+        """Spouses in the order the family tree reads their marriages
+        (`_marriage_rank`), then by id."""
         def key(s: str):
-            d = self._marriage_start(pid, s)
-            return (d is None, d or '', s)
+            rank = self._marriage_rank(pid, s)
+            return (rank is None, rank or (0, 0), self._marriage_start(pid, s) or '', s)
         return sorted(spouses, key=key)
+
+    def _marriage_rank(self, pid: str, spouse: str) -> tuple[int, int] | None:
+        """Where the marriage of `pid` and `spouse` falls among their
+        marriages (`_marriage_rank_of`): by the year the page shows for it,
+        or, when no record of it gives a date, by the birth of the couple's
+        eldest child the page shows; None when neither is known."""
+        return _marriage_rank_of(self._marriage_year(pid, spouse),
+                                 self._couple_child_years(pid, spouse))
+
+    def _couple_child_years(self, pid: str, spouse: str) -> list[int]:
+        """The birth years the page shows for the children of `pid` and
+        `spouse`: children the records give both as parents, who are shown
+        in full (not left out, not a Private box)."""
+        out = []
+        for r in self.conn.execute(
+                "SELECT DISTINCT a.other_id FROM relationships a "
+                "JOIN relationships b ON b.person_id = a.other_id AND b.rel = 'parent' "
+                "AND b.other_id = ? WHERE a.person_id = ? AND a.rel = 'child'", (spouse, pid)):
+            kid = r['other_id']
+            if kid in (pid, spouse) or self._tree_card_kind(kid) != 'shown':
+                continue
+            if self._withholds(lambda: not (self._has_public_tie(pid, 'child', kid)
+                                            and self._has_public_tie(spouse, 'child', kid))):
+                continue
+            year = _chart_bare_year(str(self._vitals_cached(kid).get('birth') or ''))
+            if year:
+                out.append(int(year))
+        return out
 
     def _died_before(self, pid: str, when: str | None) -> bool:
         """True when the records date `pid`'s death surely before `when` (an
@@ -20585,6 +20696,10 @@ class _SiteBuilder:
           the right, the children of each marriage under it. The outermost
           husband's or wife's other marriage hangs off their far side, its
           children dashed under "Her stepchildren" (`_tree_step_families`).
+          With three marriages or more, one sits beside the person and the
+          others are stacked on the other side, each joined to the person
+          alone, a "Show" link swapping one with children into the line
+          (`_tree_hourglass_stacked`).
           Worked out here (`_tree_hourglass`), and drawn by the renderer.
         - Descendants: the Charts page's descendants chart, stopped at the
           grandchildren; offered only when it shows more than the
@@ -20644,9 +20759,7 @@ class _SiteBuilder:
             'start': pid, 'prefix': _rel_href(self.out_dir, page_dir).rstrip('/') + '/',
             'people': chart['people'] if chart else {},
             'default': default,
-            'hourglass': ({'name': me['name'], 'parents': hourglass['parents'],
-                           'line': hourglass['line'], 'extra': hourglass['extra']}
-                          if hourglass else None),
+            'hourglass': ({'name': me['name'], **hourglass} if hourglass else None),
             # The person's own marriages that have a family group sheet,
             # by husband's or wife's key, for the descendants' symbol.
             'sheets': {s: v for s, v in sheets.items()},
@@ -20654,7 +20767,8 @@ class _SiteBuilder:
         model = payload['hourglass']
         return {'views': views, 'default': default,
                 'stepfam': bool(hourglass) and any(
-                    c.get('stepfam') for c in [*hourglass['line'], *hourglass['extra']]),
+                    c.get('stepfam') for way in [hourglass, *(hourglass.get('swap') or {}).values()]
+                    for c in [*way['line'], *way['extra']]),
                 'data_json': self._site_json(payload),
                 # Until the drawing arrives (and with no script, and on paper
                 # before it arrives) the section shows the family as a plain
@@ -20848,6 +20962,9 @@ class _SiteBuilder:
         whose other parent is not shown ('other') the renderer hangs from
         the person.
 
+        With three marriages or more the line would set husbands or wives
+        side by side: `_tree_hourglass_stacked` lays those out instead.
+
         Returns {'parents', 'line', 'extra'}: the boxes and cells the
         renderer (`vendor/fha-charts.js` `hourglassSvg`) lays out; a cell
         or box marked `stepfam` is left out when the reader hides the
@@ -20893,6 +21010,41 @@ class _SiteBuilder:
         def spouse_cell(u: dict) -> dict:
             return {'type': 'box', 'box': u['spouse'], 'stepfam': False}
 
+        def under_line(u: dict) -> list:
+            # A husband's or wife's step-family with no place in the line:
+            # a row of its own under it, saying whose children they are.
+            out = []
+            for g in u['stepfam']:
+                if g['children']:
+                    kids = [dict(c['box'], step=True, stepfam=True) for c in g['children']]
+                    given = self._tree_given(u['spouse'])
+                    out.append({'type': 'union', 'kind': 'step', 'label': '',
+                                'children': kids,
+                                'caption': step_caption(len(kids))
+                                + (f', children of {given}' if given else ''),
+                                'stepfam': True})
+            return out
+
+        def groups() -> list:
+            # Children whose other parent is not shown, and stepchildren
+            # whose own parent is not among the marriages.
+            out = []
+            for u in unions:
+                if u['kind'] == 'other':
+                    kids = [c['box'] for c in u['children']]
+                    out.append({'type': 'union', 'kind': 'other', 'label': '', 'children': kids,
+                                'caption': f'{word} other children' if marriages else f'{word} children',
+                                'stepfam': False})
+                elif u['kind'] == 'step':
+                    kids = [dict(c['box'], stepfam=True) for c in u['children']]
+                    out.append({'type': 'union', 'kind': 'step', 'label': '', 'children': kids,
+                                'caption': step_caption(len(kids)), 'stepfam': True})
+            return out
+
+        if len(marriages) >= 3:
+            return self._tree_hourglass_stacked(me, parents, marriages, union_cell, spouse_cell,
+                                                step_cells, under_line, groups())
+
         if len(marriages) >= 2:
             first = marriages[0]
             line += step_cells(first['stepfam'], leftward=True)
@@ -20906,30 +21058,59 @@ class _SiteBuilder:
             if i == len(right) - 1:
                 line += step_cells(u['stepfam'], leftward=False)
             else:
-                for g in u['stepfam']:
-                    if g['children']:
-                        kids = [dict(c['box'], step=True, stepfam=True) for c in g['children']]
-                        given = self._tree_given(u['spouse'])
-                        extra.append({'type': 'union', 'kind': 'step', 'label': '',
-                                      'children': kids,
-                                      'caption': step_caption(len(kids))
-                                      + (f', children of {given}' if given else ''),
-                                      'stepfam': True})
-        for u in unions:
-            if u['kind'] == 'other':
-                kids = [c['box'] for c in u['children']]
-                cell = {'type': 'union', 'kind': 'other', 'label': '', 'children': kids,
-                        'caption': f'{word} other children' if marriages else f'{word} children',
-                        'stepfam': False}
-                if marriages:
-                    extra.append(cell)
-                else:
-                    line.append(cell)
-            elif u['kind'] == 'step':
-                kids = [dict(c['box'], stepfam=True) for c in u['children']]
-                extra.append({'type': 'union', 'kind': 'step', 'label': '', 'children': kids,
-                              'caption': step_caption(len(kids)), 'stepfam': True})
+                extra += under_line(u)
+        for cell in groups():
+            if cell['kind'] == 'other' and not marriages:
+                line.append(cell)
+            else:
+                extra.append(cell)
         return {'parents': parents, 'line': line, 'extra': extra}
+
+    @staticmethod
+    def _tree_hourglass_stacked(me: dict, parents: list, marriages: list, union_cell,
+                                spouse_cell, step_cells, under_line, groups: list) -> dict:
+        """The Hourglass view for a person married three times or more
+        (#773, the owner's layout A). In one line the later husbands or
+        wives sat side by side, so one seemed married to the next and their
+        children belonged to no one clearly. Here every husband or wife
+        joins the person and nobody else: one marriage sits right of the
+        person as a single marriage does, its children under it and the
+        husband's or wife's other family off the far side, and the others
+        are stacked on the person's left in marriage order (`stack`), each
+        with its number ("2. m. 1881" when the marriages are numbered) and
+        its own children, which the drawing leaves to a "Show" link.
+
+        The marriage beside the person is the earliest with children of the
+        person's own, else the first. When two or more have children,
+        `swap` holds the hourglass drawn each way, by the marriage's number
+        ("3"), and each stacked marriage with children names its way in
+        `show`; swapping reads nothing the page does not already carry.
+        Returns {'parents', 'line', 'extra', 'stack'} and maybe 'swap'."""
+        # A number goes on a marriage only when the family sentences' rule
+        # numbers them all ("first marriage" in the full words).
+        numbered = all(u['label'].endswith(' marriage') for u in marriages)
+        own = [i for i, u in enumerate(marriages) if u['children']]
+        shows = len(own) >= 2
+
+        def drawn(k: int) -> dict:
+            main = marriages[k]
+            line = [{'type': 'box', 'box': me, 'stepfam': False},
+                    dict(union_cell(main), order=k + 1, numbered=numbered),
+                    spouse_cell(main)] + step_cells(main['stepfam'], leftward=False)
+            stack, extra = [], []
+            for i, u in enumerate(marriages):
+                if i == k:
+                    continue
+                stack.append(dict(union_cell(u), order=i + 1, numbered=numbered,
+                                  spouse=u['spouse'],
+                                  show=str(i + 1) if shows and u['children'] else None))
+                extra += under_line(u)
+            return {'line': line, 'extra': extra + groups, 'stack': stack}
+
+        out = {'parents': parents, **drawn(own[0] if own else 0)}
+        if shows:
+            out['swap'] = {str(i + 1): drawn(i) for i in own}
+        return out
 
     def _by_life_entries(self, entries: list[dict]) -> list[dict]:
         """Tree entries (each with its `id`) oldest first, as `_by_life`
@@ -20970,7 +21151,7 @@ class _SiteBuilder:
         the marriages ('step'). Each child entry comes from
         `_tree_child_entry`; `stepfam` from `_tree_step_families`."""
         wings = self._build_family_wings(pid, page_dir, private_cards=True)
-        spouses = wings['spouses']
+        spouses = self._spouses_by_year(pid, wings['spouses'])
         spouse_ids = [s['id'] for s in spouses]
         shown_ids = [s['id'] for s in spouses if not s.get('private')]
         notes = self._marriage_notes(pid, spouse_ids, shown_ids)
@@ -21027,6 +21208,27 @@ class _SiteBuilder:
         if step:
             out.append({'spouse': None, 'label': '', 'children': step,
                         'kind': 'step', 'stepfam': []})
+        return out
+
+    def _spouses_by_year(self, pid: str, spouses: list[dict]) -> list[dict]:
+        """The husbands or wives in the order the family tree reads their
+        marriages (`_marriage_rank`): by the year the page shows for each,
+        so "m. about 1909" comes before "m. before 1920" though the index
+        sorts the second first (its earliest bound is year 1), and an
+        undated marriage by its eldest child's birth. Only those with a
+        place in that order move, among their own places; one with neither
+        a year nor a dated child, a Private one or a workbench guess keeps
+        the place `_build_family_wings` gave it."""
+        ranked = []
+        for i, s in enumerate(spouses):
+            if s.get('private') or s.get('hypothesis') or not s.get('id'):
+                continue
+            rank = self._marriage_rank(pid, s['id'])
+            if rank is not None:
+                ranked.append((rank, i))
+        out = list(spouses)
+        for at, (_rank, i) in zip(sorted(i for _r, i in ranked), sorted(ranked)):
+            out[at] = spouses[i]
         return out
 
     def _tree_step_families(self, pid: str, spouse: dict, mine: set, page_dir: Path,
@@ -21123,8 +21325,9 @@ class _SiteBuilder:
         out = {}
         for i, s in enumerate(shown_ids):
             parts = []
-            if dates.get(s):
-                parts.append(f'married {dates[s][:4]}')
+            year = self._marriage_year(pid, s) if dates.get(s) else ''
+            if year:
+                parts.append(f'married {year}')
             if numbered:
                 parts.append(f'{_ORDINAL_WORDS[i] if i < len(_ORDINAL_WORDS) else str(i + 1) + "th"} marriage')
             out[s] = ', '.join(parts)
@@ -27566,13 +27769,16 @@ class _SiteBuilder:
             # "first" must mean the earliest marriage, not the luck of id
             # ordering. `date_start` is the marriage claim's date carried onto
             # the relationship edge; undated marriages sort after dated ones,
-            # then by id for a stable draw order. Children keep plain id
+            # then by id for a stable draw order. An undated record is '' in
+            # the index, not NULL: read as a date, one undated record of a
+            # marriage put it before every dated one. Children keep plain id
             # order - their edges rarely carry dates and nothing downstream
             # reads meaning into their sequence.
             if rel == 'spouse':
-                query = ('SELECT other_id FROM relationships '
-                         'WHERE person_id = ? AND rel = ? GROUP BY other_id '
-                         'ORDER BY MIN(date_start) IS NULL, MIN(date_start), other_id')
+                query = ("SELECT other_id FROM relationships "
+                         "WHERE person_id = ? AND rel = ? GROUP BY other_id "
+                         "ORDER BY MIN(NULLIF(date_start, '')) IS NULL, "
+                         "MIN(NULLIF(date_start, '')), other_id")
             else:
                 query = ('SELECT DISTINCT other_id FROM relationships '
                          'WHERE person_id = ? AND rel = ? ORDER BY other_id')
@@ -27806,8 +28012,8 @@ class _SiteBuilder:
         nature is the tie's subtype ('' for a birth tie), mark 'w' for a tie
         resting on a low-confidence record, 'h' for an unsourced guess;
         place ('m' or 'f', a Private parent only) is the pedigree slot the
-        card fills; the marriage year is the record's (`_chart_year`:
-        "abt. 1850", "bef. 1920")."""
+        card fills; the marriage year is the record's, in the person page's
+        words (`_marriage_year_words`: "about 1850", "before 1920")."""
         if self._chart_cache is not None:
             return self._chart_cache or None
         self._chart_cache = self._chart_people_now() or {}
@@ -27828,16 +28034,16 @@ class _SiteBuilder:
 
         # child -> parent -> {'sub', 'conf', 'h'}; frozenset(a, b) ->
         # {'start' (the sort bound), 'label' (the year as the record means
-        # it, `_chart_year`), 'h' (an unsourced guess)}.
+        # it, `_marriage_year_words`), 'h' (an unsourced guess)}.
         parents: dict[str, dict[str, dict]] = {}
         marriages: dict[frozenset, dict] = {}
         claim_dates: dict[str, str] = {}
 
         def marriage_label(claim_id, start: str) -> str:
-            # The marriage year as the record means it: `date_start` is only
-            # the earliest bound ("1850~" starts in 1849, "[..1920]" in 0001).
-            # A tie with no claim behind it (written into a person's record)
-            # has only its own date to go by.
+            # The marriage year as the record means it, in the person page's
+            # words (`_marriage_year_words`): `date_start` is only the
+            # earliest bound. A tie with no claim behind it (written into a
+            # person's record) has only its own date to go by.
             row = None
             if claim_id:
                 if claim_id not in claim_dates:
@@ -27845,9 +28051,7 @@ class _SiteBuilder:
                                               (claim_id,)).fetchone()
                     claim_dates[claim_id] = None if found is None else (found['date_edtf'] or '')
                 row = claim_dates[claim_id]
-            if row is None:
-                return _chart_bare_year(start)
-            return _chart_year(row) if row else ''
+            return _marriage_year_words(row, start)
         for pid in sorted(self.person_meta):
             a = canon[pid]
             if kind(a) == 'omit':
@@ -27978,6 +28182,15 @@ class _SiteBuilder:
                 row.append(entry)
             if row:
                 people[keys[child]]['p'] = row
+        # Each couple's children's birth years, for an undated marriage's
+        # place among the others (`_marriage_rank_of`).
+        born_to: dict[frozenset, list[int]] = {}
+        for person in people.values():
+            ps = [t[0] for t in person.get('p') or []]
+            if person.get('b'):
+                for i, x in enumerate(ps):
+                    for y in ps[i + 1:]:
+                        born_to.setdefault(frozenset((x, y)), []).append(person['b'])
         spouse_rows: dict[str, list] = {}
         for key in sorted(marriages, key=sorted):
             a, b = sorted(key)
@@ -27992,13 +28205,15 @@ class _SiteBuilder:
             year = '' if private else m['label']
             start = '' if private else m['start']
             tail = ['h'] if m['h'] else []
-            spouse_rows.setdefault(a, []).append((start, [keys[b], year] + tail))
-            spouse_rows.setdefault(b, []).append((start, [keys[a], year] + tail))
+            rank = None if private else _marriage_rank_of(
+                year, born_to.get(frozenset((keys[a], keys[b])), []))
+            spouse_rows.setdefault(a, []).append((rank, start, [keys[b], year] + tail))
+            spouse_rows.setdefault(b, []).append((rank, start, [keys[a], year] + tail))
         for pid, rows in spouse_rows.items():
-            # Marriages in date order (by the record's earliest bound),
-            # undated last.
-            people[keys[pid]]['sp'] = [r for _s, r in sorted(
-                rows, key=lambda x: (x[0] == '', x[0], x[1][0]))]
+            # Marriages in the order the person page reads them
+            # (`_marriage_rank_of`), those with no year to go by last.
+            people[keys[pid]]['sp'] = [r for _k, _s, r in sorted(
+                rows, key=lambda x: (x[0] is None, x[0] or (0, 0), x[1] == '', x[1], x[2][0]))]
         start = self._kinship_anchor()
         start = canon.get(start) if start else None
         if start not in included or kind(start) != 'shown' or start not in self.person_pages:

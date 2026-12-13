@@ -553,18 +553,19 @@ class TwoMarriagesTests(_TreeBase):
             self.assertIn(name, hour)
 
     def test_later_marriages_say_whose_they_are(self):
-        # Three husbands: the label on the third marriage sits between
-        # husbands two and three, so it names whose marriage it is.
+        # Three husbands: each marriage's words name whose it is, and with
+        # three the later husbands are stacked, each joined to her alone
+        # (#773), never in a row where one stands between her and another.
         self._family()
         self._seed_person('p-1300000000', 'Otto Brandt', surname='Brandt')
         self._spouses(self.IDA, 'p-1300000000', '1955-01-01')
         self._run(linked=False)
-        hour = self._hour(self.IDA)
-        self.assertIn('married 1902, first marriage', hour)
-        self.assertIn('married 1917, her second marriage', hour)
-        self.assertIn('married 1955, her third marriage', hour)
-        self.assertLess(hour.index('Harold Lindqvist'), hour.index('her third marriage'))
-        self.assertLess(hour.index('her third marriage'), hour.index('Otto Brandt'))
+        model = tree_data(self._page(self.IDA))['hourglass']
+        self.assertIn('married 1902, first marriage', flat_hourglass(model))
+        self.assertEqual([(s['spouse']['name'], s['label']) for s in model['stack']],
+                         [('Harold Lindqvist', 'married 1917, her second marriage'),
+                          ('Otto Brandt', 'married 1955, her third marriage')])
+        self.assertNotIn('Otto Brandt', flat_hourglass(model))
 
     @unittest.skipUnless(HAS_NODE, 'node is not installed')
     def test_the_key_explains_only_boxes_that_show(self):
@@ -800,6 +801,484 @@ class TwoMarriagesTests(_TreeBase):
         self.assertEqual(order, sorted(order))
 
 
+def draw_main(page: str, main: str | None, width: int = 900) -> str:
+    """The hourglass drawn with the marriage `main` (its number in marriage
+    order, as a "Show" link names it) swapped beside the person."""
+    script = ('const C = require(process.argv[1]); const cfg = JSON.parse(process.argv[2]);'
+              'const r = C.personView(cfg, "hourglass", +process.argv[4], true, false, process.argv[3] || null);'
+              'process.stdout.write(r.svg);')
+    m = _DATA.search(page)
+    r = subprocess.run(['node', '-e', script, str(CHARTS_JS), m.group(1), main or '', str(width)],
+                       capture_output=True, text=True, encoding='utf-8')
+    if r.returncode:
+        raise AssertionError(r.stderr)
+    return r.stdout
+
+
+def _no_line_through_a_box(test, svg, why=''):
+    boxes = [tuple(map(float, b)) for b in re.findall(
+        r'<rect x="([\d.-]+)" y="([\d.-]+)" width="(\d+)" height="(\d+)"', svg)]
+    for x, y1, y2 in re.findall(r'class="chart-[a-z-]+[^"]*" d="M([\d.-]+) ([\d.-]+)V([\d.-]+)"', svg):
+        x, y1, y2 = float(x), float(y1), float(y2)
+        for bx, by, bw, bh in boxes:
+            test.assertFalse(bx < x < bx + bw and min(y1, y2) < by + 1 and max(y1, y2) > by + bh - 1,
+                             (why, x, y1, y2, bx, by))
+    for x1, y, x2 in re.findall(r'class="chart-[a-z-]+[^"]*" d="M([\d.-]+) ([\d.-]+)H([\d.-]+)"', svg):
+        x1, y, x2 = float(x1), float(y), float(x2)
+        for bx, by, bw, bh in boxes:
+            test.assertFalse(by < y < by + bh and min(x1, x2) < bx + 1 and max(x1, x2) > bx + bw - 1,
+                             (why, x1, y, x2, bx, by))
+
+
+class SeveralMarriagesTests(_TreeBase):
+    """#773 (3b): a man married three times read as if one wife had married
+    another, and it was unclear whose children were whose. Every wife now
+    joins him and nobody else: one marriage sits beside him with its
+    children under it, the others stack on his other side, numbered in
+    marriage order with their years, and a wife with children of her own
+    carries a link that swaps her marriage beside him."""
+
+    MAN, ANN, BETH, CORA, DORA = ('p-a000000000', 'p-a100000000', 'p-a200000000',
+                                  'p-a300000000', 'p-a400000000')
+    DAN, EVE, FINN, GUS = 'p-b000000000', 'p-b100000000', 'p-b200000000', 'p-b300000000'
+
+    def _wives(self, *, wives=3, kids_by_cora=False, beth_undated=False, dora_living=False):
+        self._seed_person(self.MAN, 'Arthur Bell', surname='Bell')
+        for pid, name, surname, date in ((self.ANN, 'Ann Cole', 'Cole', '1950-01-01'),
+                                         (self.BETH, 'Beth Dunn', 'Dunn',
+                                          None if beth_undated else '1960-01-01'),
+                                         (self.CORA, 'Cora Reed', 'Reed', '1970-01-01'))[:wives]:
+            self._seed_person(pid, name, surname=surname, sex='F')
+            self._spouses(self.MAN, pid, date)
+        for kid, name, mother in ((self.DAN, 'Dan Bell', self.ANN), (self.EVE, 'Eve Bell', self.ANN),
+                                  *(((self.FINN, 'Finn Bell', self.CORA),) if kids_by_cora else ())):
+            self._seed_person(kid, name, surname='Bell')
+            self._parent(kid, self.MAN)
+            self._parent(kid, mother)
+        if dora_living:
+            # A living wife known to be grown (born 1945) is a Private box;
+            # their living little boy is left out altogether.
+            self._seed_person(self.DORA, 'Living Dora', surname='Wells', sex='F', living='true')
+            self._seed_person(self.GUS, 'Living Gus', surname='Bell', living='true')
+            self._spouses(self.MAN, self.DORA, '1980-01-01')
+            self._parent(self.GUS, self.MAN)
+            self._parent(self.GUS, self.DORA)
+            for pid, date in ((self.DORA, '1945'), (self.GUS, '2019')):
+                self._seed_source('s-' + pid[2:], 'Birth', source_type='vital-record')
+                self._seed_claim('c-' + pid[2:], 's-' + pid[2:], 'birth', 'Born', date_edtf=date,
+                                 persons=(pid,), roles={pid: 'child'})
+
+    def _model(self, pid=None):
+        return tree_data(self._page(pid or self.MAN))['hourglass']
+
+    @staticmethod
+    def _names(cells):
+        return [c['box']['name'] if c['type'] == 'box' else
+                'union:' + ','.join(k['name'] for k in c['children']) for c in cells]
+
+    @staticmethod
+    def _stack(model):
+        return [(s['order'], s['spouse']['name'], s['short'], s['show']) for s in model.get('stack', [])]
+
+    def test_one_wife_draws_as_before(self):
+        self._wives(wives=1)
+        self._run(linked=False)
+        model = self._model()
+        self.assertEqual(set(model), {'name', 'parents', 'line', 'extra'})
+        self.assertEqual(self._names(model['line']), ['Arthur Bell', 'union:Dan Bell,Eve Bell', 'Ann Cole'])
+        union = model['line'][1]
+        self.assertEqual(set(union), {'type', 'kind', 'label', 'short', 'children', 'stepfam', 'sheet'})
+        self.assertEqual(union['short'], 'm. 1950')
+
+    def test_two_wives_keep_one_on_each_side(self):
+        self._wives(wives=2)
+        self._run(linked=False)
+        model = self._model()
+        self.assertNotIn('stack', model)
+        self.assertEqual(self._names(model['line']),
+                         ['Ann Cole', 'union:Dan Bell,Eve Bell', 'Arthur Bell', 'union:', 'Beth Dunn'])
+
+    def test_three_wives_children_by_one(self):
+        self._wives()
+        self._run(linked=False)
+        model = self._model()
+        # Beside him only the marriage with children, its children under it.
+        self.assertEqual(self._names(model['line']), ['Arthur Bell', 'union:Dan Bell,Eve Bell', 'Ann Cole'])
+        main = model['line'][1]
+        self.assertEqual((main['order'], main['numbered'], main['short']), (1, True, 'm. 1950'))
+        # The other two stacked on his other side, in marriage order, each
+        # joined to him alone; with no children of their own, no link.
+        self.assertEqual(self._stack(model), [(2, 'Beth Dunn', 'm. 1960', None),
+                                              (3, 'Cora Reed', 'm. 1970', None)])
+        self.assertTrue(all(s['numbered'] for s in model['stack']))
+        self.assertNotIn('swap', model)
+
+    def test_three_wives_children_by_two_can_swap(self):
+        self._wives(kids_by_cora=True)
+        self._run(linked=False)
+        model = self._model()
+        # The earliest marriage with children sits beside him.
+        self.assertEqual(self._names(model['line']), ['Arthur Bell', 'union:Dan Bell,Eve Bell', 'Ann Cole'])
+        # Cora has a child with him: her "Show" link names her marriage, 3.
+        self.assertEqual(self._stack(model), [(2, 'Beth Dunn', 'm. 1960', None),
+                                              (3, 'Cora Reed', 'm. 1970', '3')])
+        self.assertEqual([k['name'] for k in model['stack'][1]['children']], ['Finn Bell'])
+        # Each way the hourglass can be shown is in the page.
+        self.assertEqual(set(model['swap']), {'1', '3'})
+        cora = model['swap']['3']
+        self.assertEqual(self._names(cora['line']), ['Arthur Bell', 'union:Finn Bell', 'Cora Reed'])
+        self.assertEqual(self._stack(cora), [(1, 'Ann Cole', 'm. 1950', '1'), (2, 'Beth Dunn', 'm. 1960', None)])
+        self.assertEqual(model['swap']['1'], {'line': model['line'], 'extra': model['extra'],
+                                              'stack': model['stack']})
+        # Without script every marriage and its own children are listed.
+        tree = self._tree(self.MAN)
+        plain = re.sub(r'<[^>]+>', '', tree[tree.index('class="ptree-plain"'):tree.index('</ul>')])
+        for line in ('Married 1950, first marriage: Ann Cole.', 'Children: Dan Bell and Eve Bell.',
+                     'Married 1960, his second marriage: Beth Dunn.',
+                     'Married 1970, his third marriage: Cora Reed.', 'Child: Finn Bell.'):
+            self.assertIn(line, plain)
+
+    def test_an_undated_marriage_is_stacked_last_with_no_numbers(self):
+        self._wives(beth_undated=True)
+        self._run(linked=False)
+        model = self._model()
+        self.assertEqual(self._names(model['line']), ['Arthur Bell', 'union:Dan Bell,Eve Bell', 'Ann Cole'])
+        self.assertFalse(model['line'][1]['numbered'])
+        self.assertEqual(self._stack(model), [(2, 'Cora Reed', 'm. 1970', None), (3, 'Beth Dunn', '', None)])
+        self.assertFalse(any(s['numbered'] for s in model['stack']))
+
+    def test_a_withheld_wife_and_child_stay_withheld(self):
+        self._wives(dora_living=True)
+        self._run(linked=False)
+        tree = self._tree(self.MAN)
+        for leak in ('Living Dora', 'Living Gus', '1980', '1945', '2019', self.DORA, self.GUS):
+            self.assertNotIn(leak, tree)
+        model = self._model()
+        # Her box says "Private" and nothing else; her marriage has no year,
+        # and with one marriage not shown in full none is numbered.
+        self.assertEqual(self._stack(model)[-1], (4, 'Private', '', None))
+        self.assertEqual(model['stack'][-1]['spouse']['kind'], 'private')
+        self.assertEqual(model['stack'][-1]['children'], [])
+        self.assertFalse(any(s['numbered'] for s in model['stack']))
+        self.assertNotIn('swap', model)
+        self._run(linked=True)
+        tree = self._tree(self.MAN)
+        for name in ('Living Dora', 'Living Gus'):
+            self.assertIn(name, tree)
+
+    def test_a_marriage_year_reads_the_same_in_both_charts(self):
+        # "m. 1908" here, "m. abt. 1909" in Descendants and "1909~" in Key
+        # facts: the hourglass read the earliest bound the index sorts by.
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Second Wife', surname='Webb', sex='F')
+        self._seed_source('s-1111111111', 'Register', source_type='vital-record')
+        for cid, wife, date, low in (('c-1111111111', 'p-bbbbbbbbbb', '1909~', '1908-01-01'),
+                                     ('c-2222222222', 'p-cccccccccc', '[..1920]', '0001-01-01')):
+            self._seed_claim(cid, 's-1111111111', 'marriage', 'Married', date_edtf=date,
+                             persons=('p-aaaaaaaaaa', wife),
+                             roles={'p-aaaaaaaaaa': 'spouse', wife: 'spouse'})
+            self._spouses('p-aaaaaaaaaa', wife, low, claim_id=cid)
+        self._run(linked=False)
+        hour = self._hour('p-aaaaaaaaaa')
+        self.assertIn('short="m. about 1909"', hour)
+        self.assertIn('short="m. before 1920"', hour)
+        self.assertNotIn('1908', hour)
+        self.assertNotIn('0001', hour)
+        data = tree_data(self._page('p-aaaaaaaaaa'))
+        self.assertEqual(data['people']['p-aaaaaaaaaa']['sp'],
+                         [['p-bbbbbbbbbb', 'about 1909'], ['p-cccccccccc', 'before 1920']])
+        # Key facts says the date in the same words.
+        facts = self._page('p-aaaaaaaaaa')
+        self.assertIn('about 1909', facts)
+        if HAS_NODE:
+            svg = draw(self._page('p-aaaaaaaaaa'), 'descendants')['svg']
+            self.assertIn('>m. about 1909<', svg)
+            self.assertIn('>m. before 1920<', svg)
+
+    def test_two_marriages_read_first_to_second_left_to_right(self):
+        # The owner (#773): with two marriages the first husband or wife is
+        # on the person's left and the second on the right. "Before 1920"
+        # sorts first in the index (its earliest bound is year 1), but it is
+        # read as the later marriage, after "about 1909".
+        self.test_a_marriage_year_reads_the_same_in_both_charts()
+        model = tree_data(self._page('p-aaaaaaaaaa'))['hourglass']
+        self.assertEqual(self._names(model['line']),
+                         ['Margaret Cole', 'union:', 'Thomas Hartley', 'union:', 'Second Wife'])
+        self.assertEqual([c['label'] for c in model['line'] if c['type'] == 'union'],
+                         ['married about 1909, first marriage', 'married before 1920, his second marriage'])
+        tree = self._tree('p-aaaaaaaaaa')
+        plain = re.sub(r'<[^>]+>', '', tree[tree.index('class="ptree-plain"'):tree.index('</ul>')])
+        self.assertLess(plain.index('Margaret Cole'), plain.index('Second Wife'))
+
+    def test_an_undated_second_marriage_stays_on_the_right(self):
+        self._wives(wives=2, beth_undated=True)
+        self._run(linked=False)
+        self.assertEqual(self._names(self._model()['line']),
+                         ['Ann Cole', 'union:Dan Bell,Eve Bell', 'Arthur Bell', 'union:', 'Beth Dunn'])
+
+    def test_an_unconfirmed_marriage_year_fits_its_line(self):
+        # "m. about 1909 (unconfirmed)" ran into both boxes on Descendants.
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_source('s-1111111111', 'Register', source_type='vital-record')
+        self._seed_claim('c-1111111111', 's-1111111111', 'marriage', 'Married', date_edtf='1909%',
+                         persons=('p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                         roles={'p-aaaaaaaaaa': 'spouse', 'p-bbbbbbbbbb': 'spouse'})
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', '1908-01-01', claim_id='c-1111111111')
+        self._run(linked=False)
+        self.assertIn('short="m. about 1909"', self._hour('p-aaaaaaaaaa'))
+        data = tree_data(self._page('p-aaaaaaaaaa'))
+        self.assertEqual(data['people']['p-aaaaaaaaaa']['sp'], [['p-bbbbbbbbbb', 'about 1909']])
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_the_drawing_joins_every_wife_to_him_and_swaps_on_show(self):
+        self._wives(kids_by_cora=True)
+        self._run(linked=False)
+        page = self._page(self.MAN)
+        for width in (350, 900, 1200):
+            svg = draw_main(page, None, width)
+            at = {name: float(x) for name, x in re.findall(
+                r'aria-label="([A-Z][a-z]+ [A-Z][a-z]+)[^"]*"[^>]*><rect x="([\d.-]+)"', svg)}
+            me = float(re.search(r'aria-current="page"><rect x="([\d.-]+)"', svg).group(1))
+            # Ann beside him on one side, Beth and Cora stacked on the other.
+            self.assertGreater(at['Ann Cole'], me, width)
+            self.assertLess(at['Beth Dunn'], me, width)
+            self.assertLess(at['Cora Reed'], me, width)
+            self.assertIn('>1. m. 1950<', svg)
+            self.assertIn('>2. m. 1960<', svg)
+            self.assertIn('>3. m. 1970<', svg)
+            self.assertIn('Dan Bell', svg)
+            self.assertNotIn('Finn Bell', svg)
+            self.assertRegex(svg, r'<a class="chart-swap" href="#" role="button" data-hg-main="3" '
+                                  r'aria-label="Show 1 child, with Cora Reed">')
+            _no_line_through_a_box(self, svg, width)
+            swapped = draw_main(page, '3', width)
+            at = {name: float(x) for name, x in re.findall(
+                r'aria-label="([A-Z][a-z]+ [A-Z][a-z]+)[^"]*"[^>]*><rect x="([\d.-]+)"', swapped)}
+            self.assertGreater(at['Cora Reed'], me, width)
+            self.assertLess(at['Ann Cole'], me, width)
+            self.assertIn('Finn Bell', swapped)
+            self.assertNotIn('Dan Bell', swapped)
+            self.assertIn('data-hg-main="1"', swapped)
+            _no_line_through_a_box(self, swapped, width)
+        # Swapping is the page's own: a click on the link draws it again.
+        js = CHARTS_JS.read_text(encoding='utf-8')
+        tree = js[js.index('function personTree'):]
+        self.assertIn("closest('[data-hg-main]')", tree)
+        # A button is pressed with Space as well as Enter, and the keyboard
+        # lands on the link that swaps back.
+        self.assertIn("body.addEventListener('keydown'", tree)
+        self.assertIn("e.key !== ' '", tree)
+        self.assertIn("'[data-hg-main=\"' + was.order + '\"]'", tree)
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_the_room_is_kept_for_a_stacked_hourglass(self):
+        self._wives(kids_by_cora=True)
+        self._run(linked=False)
+        WhileTheTreeLoadsTests._room(self, [self.MAN])
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_paper_shows_every_marriages_children(self):
+        # Paper cannot press "Show": a stack hiding children prints with
+        # each marriage on its own row, all their children under them.
+        self._wives(kids_by_cora=True)
+        self._run(linked=False)
+        got = WhileTheTreeLoadsTests._paper(self, self.MAN)
+        self.assertIn('chart-stacked', got['svg'])
+        for name in ('Ann Cole', 'Beth Dunn', 'Cora Reed', 'Dan Bell', 'Eve Bell', 'Finn Bell'):
+            self.assertIn(f'aria-label="{name}', got['svg'])
+        self.assertNotIn('chart-swap', got['svg'])
+
+
+class BusyHourglassTests(unittest.TestCase):
+    """The busy-person archive's Amos Walter Hartley: three wives, children
+    by the first and the third."""
+
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        import busy_person
+        from test_site import site
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        root = Path(cls._tmp.name) / 'archive'
+        cls.ids = busy_person.make_busy_archive(root)
+        busy_person.build_busy_index(root)
+        cls.out = Path(cls._tmp.name) / 'site'
+        cls.result = busy_person.build_busy_site(root, cls.out, site, linked=False)
+
+    def test_amos_has_his_first_family_beside_him_and_can_show_the_third(self):
+        page = (self.out / 'persons' / f'{self.ids["man"]}.html').read_text(encoding='utf-8')
+        model = tree_data(page)['hourglass']
+        line = SeveralMarriagesTests._names(model['line'])
+        self.assertEqual(line[0], 'Amos Walter Hartley')
+        self.assertEqual(line[2], 'Sarah Ellen Cole')
+        self.assertEqual(sorted(line[1][len('union:'):].split(',')),
+                         ['Clara Hartley', 'Edwin Hartley', 'Nellie Hartley'])
+        self.assertEqual(SeveralMarriagesTests._stack(model),
+                         [(2, 'Harriet Dunn', 'm. 1881', None), (3, 'Nora Lindqvist', 'm. 1893', '3')])
+        self.assertEqual(SeveralMarriagesTests._names(model['swap']['3']['line'])[1:],
+                         ['union:Ruth Hartley', 'Nora Lindqvist'])
+
+
+def _make_twice_married(root: Path, *, first_dated: bool = True, early_husband: bool = False) -> dict:
+    """A woman married twice, as real records often have it (#773): each
+    marriage has dated records and one or two that give no date, and the
+    second husband was divorced and married again. The first marriage is
+    1948, its children born 1949 to 1956; the second 1962, a divorce in
+    1974 and a second wedding in 1978, one child born 1964. The second
+    husband's id sorts first. `first_dated=False` leaves every record of
+    the first marriage undated; `early_husband` adds a marriage before both,
+    with no date on any record of it and a son born 1944."""
+    import busy_person
+    from make_large_archive import _write
+    root.mkdir(parents=True)
+    b = busy_person._Builder(root)
+    _write(root / 'places' / 'places.yaml', '# none\n')
+    ids = {'wife': b.person('Louisa Denton', 'F'), 'second': b.person('Calvin Hartley', 'M'),
+           'first': b.person('Edwin Pryor', 'M')}
+    if early_husband:
+        ids['early'] = b.person('Abel Webb', 'M')
+    kids = [('Nora Pryor', 'F', 'first', '1949-03-02'), ('Rose Pryor', 'F', 'first', '1952-05-14'),
+            ('Warren Pryor', 'M', 'first', '1956-07-30'), ('Ada Hartley', 'F', 'second', '1964-02-11')]
+    if early_husband:
+        kids.append(('Amos Webb', 'M', 'early', '1944-10-05'))
+    n = [0]
+
+    def record(ctype, a, z, date=None, roles=None):
+        n[0] += 1
+        persons = [p for p in (a, z) if p]
+        b.source(f'r{n[0]}', 'vital-record', f'Record {n[0]}', '1990',
+                 [b.claim(ctype, ctype, persons, date=date, roles=roles or {'spouse': persons})], persons)
+
+    wife = ids['wife']
+    for date in (('1948', '1948-08-28', None) if first_dated else (None, None)):
+        record('marriage', wife, ids['first'], date)
+    for date in ('1962-09-01', '1962-09-01', None, '1978-07-29', None):
+        record('marriage', wife, ids['second'], date)
+    record('divorce', wife, ids['second'], '1974-10')
+    if early_husband:
+        record('marriage', wife, ids['early'])
+    for name, sex, father, born in kids:
+        kid = b.person(name, sex)
+        ids.setdefault('kids', []).append(kid)
+        n[0] += 1
+        b.source(f'r{n[0]}', 'vital-record', f'Birth {name}', born,
+                 [b.claim('birth', 'born', [kid, wife, ids[father]], date=born,
+                          roles={'child': kid, 'parent': [wife, ids[father]]})], [kid, wife, ids[father]])
+    for pid in b.people:
+        n[0] += 1
+        b.source(f'r{n[0]}', 'vital-record', f'Death {n[0]}', '2010',
+                 [b.claim('death', 'died', [pid], date='2010', roles={'deceased': pid})], [pid])
+    for pid, p in b.people.items():
+        _write(root / 'people' / 'connections' / f'person_{pid}.md',
+               f'---\nid: {pid}\nname: "{p["name"]}"\nsex: {p["sex"]}\nliving: false\n'
+               f'tier: curated\n---\n# {p["name"]}\n')
+    _write(root / 'fha.yaml', f'roots:\n  photos: photos\n  documents: documents\nroot_person: {wife}\n')
+    (root / 'photos').mkdir()
+    busy_person.build_busy_index(root)
+    return ids
+
+
+class UndatedMarriageRecordsTests(unittest.TestCase):
+    """#773: on the owner's site a woman married twice had her second
+    husband on her left, her first on her right, and no year on either
+    marriage. One record of each marriage gave no date; the index keeps
+    that as '' rather than nothing, and '' sorted before every year and
+    blanked the year. A marriage now reads by its earliest dated record,
+    and one with no dated record by its eldest child's birth."""
+
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        import busy_person
+        from test_site import site
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        cls.pages = {}
+        cls.ids = {}
+        for case, kw in (('both', {}), ('first-undated', {'first_dated': False}),
+                         ('three', {'early_husband': True})):
+            root = Path(cls._tmp.name) / case / 'archive'
+            cls.ids[case] = _make_twice_married(root, **kw)
+            out = Path(cls._tmp.name) / case / 'site'
+            busy_person.build_busy_site(root, out, site, linked=False)
+            cls.pages[case] = (out / 'persons' / f'{cls.ids[case]["wife"]}.html').read_text(encoding='utf-8')
+
+    @staticmethod
+    def _text(page: str) -> str:
+        return ' '.join(re.sub(r'<[^>]+>', ' ', page[:page.index('class="ptree-data"')]).split())
+
+    def _unions(self, case):
+        model = tree_data(self.pages[case])['hourglass']
+        return [(c['label'], c['short']) for c in model['line'] if c['type'] == 'union']
+
+    def test_first_husband_left_second_right_with_their_years(self):
+        model = tree_data(self.pages['both'])['hourglass']
+        self.assertEqual(SeveralMarriagesTests._names(model['line']),
+                         ['Edwin Pryor', 'union:Nora Pryor,Rose Pryor,Warren Pryor', 'Louisa Denton',
+                          'union:Ada Hartley', 'Calvin Hartley'])
+        # The second marriage's year is the first wedding to him, not 1978.
+        self.assertEqual(self._unions('both'), [('married 1948, first marriage', 'm. 1948'),
+                                                ('married 1962, her second marriage', 'm. 1962')])
+        self.assertNotIn('stack', model)
+
+    def test_the_plain_list_family_in_brief_and_key_facts_agree(self):
+        page = self.pages['both']
+        tree = page[page.index('class="ptree-plain"'):]
+        plain = ' '.join(re.sub(r'<[^>]+>', ' ', tree[:tree.index('</ul>')]).split())
+        self.assertLess(plain.index('Married 1948, first marriage: Edwin Pryor'),
+                        plain.index('Married 1962, her second marriage: Calvin Hartley'))
+        text = self._text(page)
+        self.assertIn('Wife of Edwin Pryor (first marriage) and Calvin Hartley (second marriage)', text)
+        self.assertRegex(text, r'Married Edwin Pryor , 28 August 1948 .*Married Calvin Hartley , 1 September 1962')
+
+    def test_descendants_reads_the_same_order_and_years(self):
+        data = tree_data(self.pages['both'])
+        ids = self.ids['both']
+        self.assertEqual(data['people'][ids['wife']]['sp'], [[ids['first'], '1948'], [ids['second'], '1962']])
+        if HAS_NODE:
+            svg = draw(self.pages['both'], 'descendants')['svg']
+            self.assertLess(svg.index('>m. 1948<'), svg.index('>m. 1962<'))
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_the_drawing_puts_the_first_husband_on_her_left(self):
+        svg = draw(self.pages['both'], 'hourglass')['svg']
+        at = {name: float(x) for name, x in re.findall(
+            r'aria-label="([A-Z][a-z]+ [A-Z][a-z]+)[^"]*"[^>]*><rect x="([\d.-]+)"', svg)}
+        me = float(re.search(r'aria-current="page"><rect x="([\d.-]+)"', svg).group(1))
+        self.assertLess(at['Edwin Pryor'], me)
+        self.assertGreater(at['Calvin Hartley'], me)
+        self.assertIn('>m. 1948<', svg)
+        self.assertIn('>m. 1962<', svg)
+
+    def test_an_undated_marriage_goes_by_its_eldest_childs_birth(self):
+        # No record of the first marriage gives a date, but its children
+        # were born from 1949: it still reads before the 1962 one, without
+        # a year or a number it cannot back.
+        model = tree_data(self.pages['first-undated'])['hourglass']
+        self.assertEqual(SeveralMarriagesTests._names(model['line'])[0], 'Edwin Pryor')
+        self.assertEqual(SeveralMarriagesTests._names(model['line'])[-1], 'Calvin Hartley')
+        self.assertEqual(self._unions('first-undated'), [('', ''), ('married 1962', 'm. 1962')])
+        ids = self.ids['first-undated']
+        self.assertEqual(tree_data(self.pages['first-undated'])['people'][ids['wife']]['sp'],
+                         [[ids['first'], ''], [ids['second'], '1962']])
+        self.assertIn('Wife of Edwin Pryor and Calvin Hartley', self._text(self.pages['first-undated']))
+
+    def test_three_marriages_keep_the_same_order(self):
+        model = tree_data(self.pages['three'])['hourglass']
+        ids = self.ids['three']
+        cells = [c for c in model['line'] if c['type'] == 'union'] + model['stack']
+        order = sorted(cells, key=lambda c: c['order'])
+        self.assertEqual([c['children'][0]['name'] if c['children'] else None for c in order],
+                         ['Amos Webb', 'Nora Pryor', 'Ada Hartley'])
+        self.assertEqual([c['short'] for c in order], ['', 'm. 1948', 'm. 1962'])
+        self.assertEqual([t[0] for t in tree_data(self.pages['three'])['people'][ids['wife']]['sp']],
+                         [ids['early'], ids['first'], ids['second']])
+        self.assertIn('Wife of Abel Webb , Edwin Pryor and Calvin Hartley', self._text(self.pages['three']))
+
+
 class WhileTheTreeLoadsTests(_TreeBase):
     """The audit of the drawn tree (Dec 2026): the Family section is never
     blank, nothing moves when the drawing arrives, it prints readably, and
@@ -927,7 +1406,7 @@ class WhileTheTreeLoadsTests(_TreeBase):
         tree = js[js.index('function personTree'):]
         self.assertEqual(tree.count("root.classList.add('ptree-free')"), 1)
         self.assertIn('function free()', tree)
-        self.assertEqual(len(re.findall(r'free\(\); render\(\)', tree)), 3)   # view, step-family, resize
+        self.assertEqual(len(re.findall(r'free\(\); render\(\)', tree)), 4)   # view, step-family, resize, Show
         # A desktop's sideways scrollbar under a drawing wider than its box
         # takes its height out of the box's padding, not out of the page.
         self.assertIn('var bar = body.offsetHeight - body.clientHeight;', tree)
@@ -969,7 +1448,7 @@ class WhileTheTreeLoadsTests(_TreeBase):
         tree = js[js.index('function personTree'):]
         self.assertIn("addEventListener('beforeprint', forPaper)", tree)
         self.assertIn("addEventListener('afterprint'", tree)
-        self.assertIn('paperView(cfg, view, step)', tree)
+        self.assertIn('paperView(cfg, view, step, main)', tree)
         self.assertIn('body.innerHTML = plain;', tree)
         got = json.loads(subprocess.run(
             ['node', '-e', 'const C = require(process.argv[1]);'
