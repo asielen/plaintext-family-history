@@ -18,6 +18,7 @@ and an end-to-end `fha packet` run checks what its `events.md` holds.
 
 from __future__ import annotations
 
+import json
 import dataclasses
 import importlib.util
 import itertools
@@ -141,7 +142,7 @@ def build_fixture_archive(root: Path) -> None:
 
     _source(root, NOTICE, 'Marriage notice', 'newspaper', [THOMAS, MARGARET],
             _claim(MARRIAGE, 'marriage', [THOMAS, MARGARET],
-                   f'{{spouse: [{THOMAS}, {MARGARET}]}}', '1871-02'))
+                   f'{{spouse: [{THOMAS}, {MARGARET}]}}', '1871-02-14'))
     _source(root, OBIT, 'Obituary', 'newspaper', [THOMAS],
             _claim(BURIAL, 'burial', [THOMAS], f'{{deceased: [{THOMAS}]}}', '1920-05'))
     # A photograph of Thomas with his living granddaughter (fixture 14).
@@ -695,7 +696,10 @@ class Fixture15WithheldLeavesNoTraceTests(_BuiltSite):
         # What's new lists the wedding, in the month its record was made.
         self.assertIn(f'New event: <a href="{href}">', self.page('whats-new.html'))
         # The calendar panel points from the marriage to its page.
-        self.assertIn(f'(see <a href="{href}">Hartley-Cole wedding</a>)', self.page('index.html'))
+        text = self.page('data/calendar-data.js')
+        data = json.loads(text[len('window.FHA_CALENDAR = '):].rstrip().rstrip(';'))
+        self.assertIn(['Hartley-Cole wedding', href], data['pages'])
+        self.assertTrue(any(len(e) > 5 for e in data['events']))
         # Fairview's page lists the wedding, not the withheld party there.
         place = self.page(f'places/{FAIRVIEW}.html')
         self.assertIn(f'../{href}', place)

@@ -1,6 +1,6 @@
 """
 test_site_rings_calendar.py - the optional `fha site` calendar panel (TOOLING
-§12), "This month in the family" on the home page (`site: calendar: true`),
+§12), "This week in the family" on the home page (`site: calendar: true`),
 and the old `site: completeness_rings` switch, which no longer puts a ring on
 the shared site (the workbench's ring is in test_workbench_rings_calendar.py). The calendar lists `_lib.family_calendar_events`
 (TOOLING §7b) after the site's own privacy rules (SPEC §19, §21) have dropped
@@ -12,6 +12,7 @@ tests/test_site.py does, so no full archive is needed. Temp fixtures only.
 """
 
 import importlib.util
+import json
 import os
 import re
 import sqlite3
@@ -44,6 +45,7 @@ LIVE = 'p-cccccccccc'     # living
 UNK = 'p-dddddddddd'      # living: unknown
 QUIET = 'p-eeeeeeeeee'    # deceased, restricted: by-request
 OTHER = 'p-ffffffffff'    # deceased, curated
+CONTROL = 'p-9999999999'  # deceased: dies on 3 March in the tests that leave an event off
 
 POLAND = 'l-aaaaaaaaaa'
 
@@ -242,55 +244,207 @@ class CalendarTests(_Base):
         self.source('s-1111111111', 'Birth register')
         self.claim('c-1111111111', 's-1111111111', 'birth', '1850-06-14', [ME])
         self.build()
-        self.assertNotIn('This month in the family', self.page('index.html'))
+        self.assertNotIn('This week in the family', self.page('index.html'))
 
-    def test_every_month_is_rendered_and_the_build_month_shows_first(self):
+    def data_file(self) -> Path:
+        return self.out / 'data' / 'calendar-data.js'
+
+    def calendar_data(self) -> dict:
+        """The year's dated events, from the data file the home page loads."""
+        self.assertTrue(self.data_file().exists(), 'no calendar data file was written')
+        text = self.data_file().read_text(encoding='utf-8')
+        self.assertTrue(text.startswith('window.FHA_CALENDAR = '), text[:40])
+        return json.loads(text[len('window.FHA_CALENDAR = '):].rstrip().rstrip(';'))
+
+    def assertNoDate(self, md: str) -> None:
+        """No event on `md` is in the data file (`control()` makes sure there is one)."""
+        days = [e[0] for e in self.calendar_data()['events']]
+        self.assertIn('03-03', days, 'the control event is missing, so this proves nothing')
+        self.assertNotIn(md, days)
+
+    def control(self) -> None:
+        """One open, dated event, so a test that expects another one left
+        off sees the data and not just a build with none."""
+        self.person(CONTROL, 'Cora Hartley')
+        self.source('s-9999999999', 'Death register')
+        self.claim('c-9999999999', 's-9999999999', 'death', '1900-03-03', [CONTROL])
+
+    def seed_year(self):
+        """Three dated events and one known only to its month."""
         self.person(ME, 'Ada Example')
+        self.person(DAD, 'Bert Example')
+        self.person(OTHER, 'Fern Example')
         self.source('s-1111111111', 'Birth register')
         self.claim('c-1111111111', 's-1111111111', 'birth', '1850-06-14', [ME])
-        self.config(BOTH_ON)
-        self.build(today='2026-06-15')
-        html = self.page('index.html')
-        for month in range(1, 13):
-            self.assertIn(f'id="cal-month-{month}"', html)
-        current = html.split('<div id="cal-current">', 1)[1].split('</div>', 1)[0]
-        self.assertIn('<h3>June</h3>', current)
-        self.assertIn('14 June 1850', current)
-        self.assertIn('Nothing on file for January yet.', html)
-        self.assertIn("new Date().getMonth()", html)
+        self.claim('c-2222222222', 's-1111111111', 'death', '1900-06-17', [DAD])
+        self.claim('c-3333333333', 's-1111111111', 'death', '1910-12-31', [OTHER])
+        self.claim('c-4444444444', 's-1111111111', 'birth', '1860-07', [OTHER])
 
-    def test_an_accepted_event_names_the_person_with_a_link(self):
-        self.person(ME, 'Ada Example')
-        self.source('s-1111111111', 'Birth register')
-        self.claim('c-1111111111', 's-1111111111', 'birth', '1850-06-14', [ME])
+    def test_the_home_page_does_not_carry_twelve_months_or_any_event_data(self):
+        self.seed_year()
         self.config(BOTH_ON)
         self.build()
-        self.assertIn(f'Born: <a href="persons/{ME}.html">Ada Example</a>',
-                      self.page('index.html'))
+        html = self.page('index.html')
+        for gone in ('cal-month-', 'cal-current', 'All months', 'Nothing on file for',
+                     'new Date().getMonth()', 'class="cal-all"', 'fha-calendar-data',
+                     'application/json" id="fha-calendar', '14 June', '<noscript'):
+            self.assertNotIn(gone, html)
+        self.assertIn('This week in the family', html)
+        self.assertIn('id="this-month"', html)
+        self.assertIn('section-this-month family-calendar', html)
+
+    def test_the_page_loads_the_data_before_the_script_that_reads_it(self):
+        self.seed_year()
+        self.config(BOTH_ON)
+        self.build()
+        html = self.page('index.html')
+        data = html.index('<script type="fha/lazy" data-src="data/calendar-data.js">')
+        home = html.index('<script type="fha/lazy" data-src="vendor/fha-home.js"')
+        self.assertLess(data, home)
+
+    def test_the_data_is_one_short_record_per_dated_event_and_no_more(self):
+        self.seed_year()
+        self.config(BOTH_ON)
+        self.build()
+        data = self.calendar_data()
+        by_day = {e[0]: e for e in data['events']}
+        # The month-only birth cannot sit in a week, so it is not carried.
+        self.assertEqual(sorted(by_day), ['06-14', '06-17', '12-31'])
+        md, kind, year, who = by_day['06-14']
+        self.assertEqual((kind, year), ('birth', 1850))
+        self.assertEqual(data['people'][who[0]], ['Ada Example', f'persons/{ME}.html', 0])
+        # No repeated markup in the data: names and addresses, nothing else.
+        text = self.data_file().read_text(encoding='utf-8')
+        self.assertNotIn('<a', text)
+        self.assertNotIn('u003c', text)
+        self.assertNotIn('14 June', text)
+        # Bounded: about 45 bytes an event and 70 a person.
+        self.assertLess(len(text), 900 + 60 * len(data['events']) + 70 * len(data['people']))
+
+    def test_the_data_is_bounded_by_the_events_not_the_months(self):
+        self.person(ME, 'Ada Example')
+        self.source('s-1111111111', 'Birth register')
+        for n in range(1, 61):
+            self.claim(f'c-{n:010d}', 's-1111111111', 'birth', f'18{n:02d}-03-{n % 28 + 1:02d}', [ME])
+        self.config(BOTH_ON)
+        self.build()
+        self.assertEqual(len(self.calendar_data()['events']), 60)
+        # One person, sixty events: the name and address are written once.
+        self.assertEqual(len(self.calendar_data()['people']), 1)
+        self.assertLess(len(self.data_file().read_text(encoding='utf-8')), 900 + 45 * 60)
+        self.assertLess(len(self.calendar_panel()), 900)
+
+    def test_the_linked_preview_writes_its_own_file_and_a_living_date_is_in_neither(self):
+        self.person(ME, 'Ada Example')
+        self.person(LIVE, 'Cleo Example', living='true')
+        self.source('s-1111111111', 'Birth register')
+        self.claim('c-1111111111', 's-1111111111', 'death', '1900-06-02', [ME])
+        self.claim('c-2222222222', 's-1111111111', 'birth', '1990-06-14', [LIVE])
+        self.config(BOTH_ON)
+        for linked in (False, True):
+            self.build(linked=linked)
+            self.assertEqual([e[0] for e in self.calendar_data()['events']], ['06-02'])
+            self.assertNotIn('Cleo', self.data_file().read_text(encoding='utf-8'))
+
+    def test_turned_off_or_with_no_dated_event_no_file_and_no_script_tags_are_written(self):
+        self.person(ME, 'Ada Example')
+        self.source('s-1111111111', 'Birth register')
+        self.claim('c-1111111111', 's-1111111111', 'birth', '1850-06', [ME])   # month only
+        self.config(BOTH_ON)
+        self.build()
+        self.assertFalse(self.data_file().exists())
+        html = self.page('index.html')
+        self.assertNotIn('calendar-data.js', html)
+        self.assertNotIn('.family-calendar', html)
+        self.assertNotIn('cal-week', html)
+        self.claim('c-2222222222', 's-1111111111', 'birth', '1850-06-14', [ME])
+        self.build()
+        self.assertTrue(self.data_file().exists())
+        self.config('')
+        self.build()
+        self.assertFalse(self.data_file().exists(), 'a file from the calendar being on was left behind')
+        self.assertNotIn('calendar-data.js', self.page('index.html'))
+
+    def test_the_people_in_the_direct_line_are_marked(self):
+        self.seed_year()
+        self.claim('c-5555555555', 's-1111111111', 'relationship', None, [DAD, ME],
+                   roles={DAD: 'parent', ME: 'child'})
+        for pid, rel, other in ((ME, 'parent', DAD), (DAD, 'child', ME)):
+            self.conn.execute('INSERT INTO relationships(person_id, rel, other_id, claim_id) '
+                              'VALUES (?,?,?,?)', (pid, rel, other, 'c-5555555555'))
+        self.config(f'root_person: {ME}\n' + BOTH_ON)
+        self.build()
+        data = self.calendar_data()
+        direct = {e[0]: max(data['people'][i][2] for i in e[3]) for e in data['events']}
+        self.assertEqual(direct, {'06-14': 1, '06-17': 1, '12-31': 0})
+
+    def test_the_panel_links_the_whole_calendar_and_names_no_date_without_script(self):
+        self.seed_year()
+        self.config(BOTH_ON)
+        self.build()
+        panel = self.calendar_panel()
+        self.assertIn('<a href="calendar.html" data-cal-link>The whole family calendar</a>', panel)
+        self.assertTrue((self.out / 'calendar.html').exists())
+        # A static page cannot know today: nothing in it reads as a date,
+        # and nothing in it says what a missing script would have shown.
+        self.assertNotRegex(panel, '[0-9]{4}')
+        self.assertNotIn('noscript', panel)
+        self.assertNotIn('data-cal-noscript', self.page('index.html'))
+        self.assertIn('fha-home.js', self.page('index.html'))
+
+    def test_the_calendar_page_has_an_anchor_for_each_month(self):
+        self.seed_year()
+        self.config(BOTH_ON)
+        self.build()
+        page = self.page('calendar.html')
+        for month in range(1, 13):
+            self.assertIn(f'<h2 id="m-{month}">', page)
+
+    def test_with_no_dated_event_the_panel_is_the_link_alone(self):
+        self.person(ME, 'Ada Example')
+        self.source('s-1111111111', 'Birth register')
+        self.claim('c-1111111111', 's-1111111111', 'birth', '1850-06', [ME])
+        self.config(BOTH_ON)
+        self.build()
+        panel = self.calendar_panel()
+        self.assertFalse(self.data_file().exists())
+        self.assertIn('The whole family calendar', panel)
+        self.assertNotIn('cal-week', panel)
+
+    def test_a_life_mark_is_named_for_each_kind_in_the_data(self):
+        self.seed_year()
+        self.config(BOTH_ON)
+        self.build()
+        marks = self.calendar_data()['marks']
+        self.assertEqual(sorted(marks), ['baptism', 'birth', 'burial', 'death',
+                                         'immigration', 'marriage'])
 
     def test_an_unreviewed_event_is_left_off(self):
         self.person(ME, 'Ada Example')
         self.source('s-1111111111', 'Birth register')
         self.claim('c-1111111111', 's-1111111111', 'birth', '1850-06-14', [ME],
                    status='suggested')
+        self.control()
         self.config(BOTH_ON)
         self.build()
-        self.assertNotIn('14 June 1850', self.page('index.html'))
+        self.assertNoDate('06-14')
 
     def test_a_living_persons_event_is_left_off_in_every_build(self):
+        self.person(ME, 'Ada Example')
         self.person(LIVE, 'Cleo Example', living='true')
         self.person(UNK, 'Dora Example', living='unknown')
         self.source('s-1111111111', 'Birth register')
+        self.claim('c-0000000000', 's-1111111111', 'death', '1900-06-02', [ME])
         self.claim('c-1111111111', 's-1111111111', 'birth', '1990-06-14', [LIVE])
         self.claim('c-2222222222', 's-1111111111', 'birth', '1991-06-20', [UNK])
         self.config(BOTH_ON)
         for linked in (False, True):
             self.build(linked=linked)
-            panel = self.calendar_panel()
-            self.assertNotIn('1990', panel)
-            self.assertNotIn('1991', panel)
-            self.assertNotIn('Cleo Example', panel)
-            self.assertNotIn('Dora Example', panel)
+            text = self.data_file().read_text(encoding='utf-8')
+            self.assertEqual([e[0] for e in self.calendar_data()['events']], ['06-02'])
+            for gone in ('1990', '1991', 'Cleo Example', 'Dora Example'):
+                self.assertNotIn(gone, text)
+                self.assertNotIn(gone, self.calendar_panel())
 
     def test_an_event_whose_record_also_names_a_living_person_is_kept(self):
         # Her son's birth record names her as the mother; the son is dead,
@@ -303,8 +457,8 @@ class CalendarTests(_Base):
                    roles={ME: 'child', LIVE: 'parent'})
         self.config(BOTH_ON)
         self.build()
-        panel = self.calendar_panel()
-        self.assertIn('14 June 1950', panel)
+        self.assertEqual([e[:3] for e in self.calendar_data()['events']],
+                         [['06-14', 'birth', 1950]])
         self.assertNotIn('Cleo Example', self.page('index.html'))
 
     def test_an_event_whose_record_names_a_by_request_person_is_left_off(self):
@@ -315,25 +469,28 @@ class CalendarTests(_Base):
         self.source('s-1111111111', 'Death register')
         self.claim('c-1111111111', 's-1111111111', 'death', '1930-06-14', [ME, QUIET],
                    roles={ME: 'deceased', QUIET: 'informant'})
+        self.control()
         self.config(BOTH_ON)
         self.build()
-        self.assertNotIn('14 June 1930', self.page('index.html'))
+        self.assertNoDate('06-14')
 
     def test_a_restricted_claims_event_is_left_off(self):
         self.person(ME, 'Ada Example')
         self.source('s-1111111111', 'Birth register', restricted_claims=('c-1111111111',))
         self.claim('c-1111111111', 's-1111111111', 'birth', '1850-06-14', [ME])
+        self.control()
         self.config(BOTH_ON)
         self.build()
-        self.assertNotIn('14 June 1850', self.page('index.html'))
+        self.assertNoDate('06-14')
 
     def test_a_restricted_sources_event_is_left_off(self):
         self.person(ME, 'Ada Example')
         self.source('s-1111111111', 'Adoption file', restricted=1)
         self.claim('c-1111111111', 's-1111111111', 'birth', '1850-06-14', [ME])
+        self.control()
         self.config(BOTH_ON)
         self.build()
-        self.assertNotIn('14 June 1850', self.page('index.html'))
+        self.assertNoDate('06-14')
 
     def test_one_private_copy_of_an_event_keeps_the_whole_event_off(self):
         # The same birth from an open register and a restricted file: a
@@ -343,19 +500,20 @@ class CalendarTests(_Base):
         self.claim('c-1111111111', 's-1111111111', 'birth', '1850-06-14', [ME])
         self.source('s-2222222222', 'Adoption file', restricted=1)
         self.claim('c-2222222222', 's-2222222222', 'birth', '1850-06-14', [ME])
+        self.control()
         self.config(BOTH_ON)
         self.build()
-        self.assertNotIn('14 June 1850', self.page('index.html'))
+        self.assertNoDate('06-14')
 
     def test_a_by_request_persons_event_is_left_off(self):
         self.person(QUIET, 'Edna Example', extra='restricted: by-request\n')
         self.source('s-1111111111', 'Death register')
         self.claim('c-1111111111', 's-1111111111', 'death', '1930-06-14', [QUIET])
+        self.control()
         self.config(BOTH_ON)
         self.build()
-        html = self.page('index.html')
-        self.assertNotIn('14 June 1930', html)
-        self.assertNotIn('Edna Example', html)
+        self.assertNoDate('06-14')
+        self.assertNotIn('Edna Example', self.page('index.html'))
 
     def test_a_stub_is_linked_like_anyone(self):
         self.person(ME, 'Ada Example')
@@ -364,10 +522,11 @@ class CalendarTests(_Base):
         self.claim('c-1111111111', 's-1111111111', 'marriage', '1875-06-01', [ME, OTHER])
         self.config(BOTH_ON)
         self.build()
-        html = self.page('index.html')
-        self.assertIn(f'<a href="persons/{ME}.html">Ada Example</a>', html)
-        self.assertIn(f'<a href="persons/{OTHER}.html">Fern Example</a>', html)
-        self.assertNotIn('stub-ref', html)
+        data = self.calendar_data()
+        self.assertEqual(sorted(p[:2] for p in data['people']),
+                         [['Ada Example', f'persons/{ME}.html'],
+                          ['Fern Example', f'persons/{OTHER}.html']])
+        self.assertEqual(len(data['events'][0][3]), 2)
 
 
 if __name__ == '__main__':

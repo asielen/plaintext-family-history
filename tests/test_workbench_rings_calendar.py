@@ -375,13 +375,15 @@ class WorkbenchWeekTests(_Base):
         self.config('site:\n  calendar: true\n')
         self.build(today='2026-06-15')
         html = self.page('index.html')
-        self.assertIn('This week in the family', html)
-        self.assertNotIn('This month in the family', html)
+        self.assertIn('id="this-week"', html)
+        self.assertNotIn('id="this-month"', html)
+        self.assertEqual(html.count('This week in the family'), 1)   # never the heading twice
         for linked in (False, True):
             self.build(workbench=False, linked=linked, today='2026-06-15')
             html = self.page('index.html')
-            self.assertNotIn('This week in the family', html)
-            self.assertIn('This month in the family', html)
+            self.assertNotIn('id="this-week"', html)
+            self.assertIn('id="this-month"', html)
+            self.assertEqual(html.count('This week in the family'), 1)
 
     def test_the_week_matches_fha_report(self):
         # The report's on-this-day section and the page read one helper.
