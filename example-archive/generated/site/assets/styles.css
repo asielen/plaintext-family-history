@@ -378,6 +378,7 @@ ul.home-recent .icon { flex: none; margin-top: 0.2em; color: var(--muted); }
 .home-foot .family-calendar-events li { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-1) 0; }
 .cal-mark { flex: none; width: 1.4rem; height: 1.4rem; }
 .home-foot .cal-date { display: block; color: var(--muted); font-size: var(--text-xs); }
+.home-foot .cal-today .cal-date { color: var(--ink); font-weight: 700; }
 ul.disc-cards { list-style: none; padding: 0; margin: 0 0 var(--space-5); display: grid; gap: var(--space-4); max-width: 52rem; }
 .disc-card { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: var(--space-4); align-items: start;
              border-top: 1px solid var(--rule); padding-top: var(--space-3); }
@@ -2494,8 +2495,6 @@ table.family-children th:nth-child(2) { width: 38%; }
   .sect-more, .pcards-strip > li:has(> .pcard.is-words) { display: none !important; }
   .who-axis { break-after: avoid; }
   .who-row { break-inside: avoid; }
-  .cal-all > summary { list-style: none; font-weight: 700; margin-top: var(--space-4); }
-  .cal-all > summary::-webkit-details-marker { display: none; }
   a { color: inherit; text-decoration: none; }
   details.chart > summary.chart-title::before { content: none; }
   .fha-tree-viewport, .fha-tree-viewport svg,

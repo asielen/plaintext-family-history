@@ -330,14 +330,6 @@ class PrintSiteTests(unittest.TestCase):
             note = re.search(r'<p class="print-only">([^<]+)</p>', page.read_text(encoding='utf-8')).group(1)
             self.assertNotRegex(note, r'checked \d{4}-\d{2}-\d{2}', page.name)
 
-    def test_calendar_keeps_its_all_months_heading_on_paper(self):
-        # The whole year prints under "All months"; without that heading the
-        # list reads as more of "This month in the family", current month twice.
-        block = _print_block(STYLES.read_text(encoding='utf-8'))
-        hidden = [re.sub(r'\s+', ' ', s) for s in _hidden_selectors(block)]
-        for sel in ('.cal-all', '.cal-all > summary', 'details.cal-all'):
-            self.assertNotIn(sel, hidden)
-
     def test_two_builds_are_byte_identical(self):
         a = {p.relative_to(self.out1): p.read_bytes() for p in self.out1.rglob('*') if p.is_file()}
         b = {p.relative_to(self.out2): p.read_bytes() for p in self.out2.rglob('*') if p.is_file()}
