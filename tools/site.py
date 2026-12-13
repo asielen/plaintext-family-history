@@ -5585,6 +5585,50 @@ def _marriage_year_words(date_edtf: str | None, start: str) -> str:
     return _plain_year(date_edtf).replace(' (unconfirmed)', '')
 
 
+# How many towns "Lived in" names before "and N more".
+_LIVED_TOWNS_SHOWN = 8
+
+# How many record numbers a Key facts line shows before "and N more".
+_FACT_CITES_SHOWN = 3
+
+# How far apart two marriage records' dates may be, in days, and still be one
+# marriage (`_SiteBuilder._marriage_fold`).
+_FOLD_DAYS = 2 * 365
+
+
+def _date_range(r) -> tuple[int, int] | None:
+    """The first and last day a record's date can mean, as day numbers, or
+    None for a date no one can place (none, or the index's widest window)."""
+    lo, hi = str(r['date_min'] or ''), str(r['date_max'] or '')
+    if not lo or not hi or (lo, hi) == ('0001-01-01', '9999-12-31'):
+        return None
+    try:
+        return datetime.date.fromisoformat(lo[:10]).toordinal(), datetime.date.fromisoformat(hi[:10]).toordinal()
+    except ValueError:
+        return None
+
+
+def _fold_range(r) -> tuple[int, int] | None:
+    """`_date_range`, except an open date ("before 1920", "after 1900") is
+    only the day it ends at, so it never reaches back over every earlier
+    marriage (`_SiteBuilder._marriage_records_meet`)."""
+    lo, hi = str(r['date_min'] or ''), str(r['date_max'] or '')
+    both = _date_range(r)
+    if both is None:
+        return None
+    if lo.startswith('0001-01-01'):
+        return both[1], both[1]
+    if hi.startswith('9999-12-31'):
+        return both[0], both[0]
+    return both
+
+
+def _date_is_loose(edtf: str) -> bool:
+    """An approximate, uncertain, open or ranged date: "1922~", "1906?",
+    "before 1920", "between 1920 and 1925"."""
+    return any(ch in edtf for ch in '~?%/[') or '..' in edtf or 'X' in edtf
+
+
 def _marriage_rank_of(year_words: str, child_years) -> tuple[int, int] | None:
     """Where a marriage falls among a person's marriages, for every place
     that lists them (hourglass, Descendants, Family in brief): (year, 0) by
@@ -16687,16 +16731,16 @@ class _SiteBuilder:
                 r = by_type[t]
                 row_out = {
                     'label': _VITAL_LABELS[t],
-                    # A vital claim WITH a date_edtf shows that date through
-                    # `_date_html`: in words on the shared site ("about
-                    # 1840", DESIGN_RATIONALE §35), as stored in the owner's
-                    # preview. Only the free-text FALLBACK, a vital claim
+                    # A vital claim WITH a date_edtf shows that date in words
+                    # on both sites ("about 1840", DESIGN_RATIONALE §35;
+                    # `_key_fact_when`), as the charts say it; the stored form
+                    # stays in the claim editor. Only the free-text FALLBACK, a vital claim
                     # with no date_edtf at all, can carry the raw internal
                     # encoding a reader was never meant to see, so only that
                     # branch is scrubbed (#144 finding 4).
                     # A record that also names a living person keeps its
                     # wording home (`_claim_unworded`): the date, or nothing.
-                    'value': self._vital_when(r),
+                    'value': self._key_fact_when(r),
                     'place': self._place_html(r['place_text'], r['place_id'], page_dir),
                     # The citation is the fact's note marker, set by
                     # `_fact_notes` once the rows the page keeps are known.
@@ -16797,14 +16841,110 @@ class _SiteBuilder:
     def _marriage_groups(self, pid: str) -> list[list]:
         """The person's accepted marriage records (`_person_vital_rows`), one
         list per marriage (records naming the same husband or wife), the
-        earliest marriage first, undated last."""
+        earliest marriage first, undated last. A record that names no
+        spouse sits in the marriage it matches (`_marriage_fold`)."""
+        return self._marriage_fold(pid)[0]
+
+    def _marriage_fold(self, pid: str) -> tuple[list[list], set]:
+        """(`_marriage_groups`, the ids of the records folded in): a
+        marriage record that names no husband or wife joins the one named
+        marriage it matches, so a pension affidavit or a census year does
+        not read as a second wedding beside the one it is about (#773, 2e).
+
+        It matches a named marriage when the two give the same date, or
+        when their dates, read as the ranges the index keeps ("about
+        1922", "before 1920", "between ..."), come within two years of each
+        other, and the places give no conflict: only two records that each
+        name a town (`_town_of`, so a house and its town agree) can
+        disagree on the place. A record that matches more than one named
+        marriage, or none, keeps its own group; so does a record with no
+        date. Only the records this build shows are read, so a sealed
+        record never joins a marriage."""
         groups: dict[frozenset, list] = {}
         for r in self._person_vital_rows(pid):
             if r['type'] == 'marriage':
                 groups.setdefault(self._spouse_key(pid, r['id']), []).append(r)
-        return sorted(groups.values(), key=lambda g: (
+        folded: set = set()
+        nameless = groups.pop(frozenset(), [])
+        if nameless:
+            named = list(groups.items())
+            moves: list[tuple] = []
+            keep = []
+            for r in nameless:
+                hits = [k for k, g in named if any(self._marriage_records_meet(r, n) for n in g)]
+                if len(hits) == 1:
+                    moves.append((hits[0], r))
+                else:
+                    keep.append(r)
+            for k, r in moves:
+                groups[k].append(r)
+                folded.add(r['id'])
+            if keep:
+                groups[frozenset()] = keep
+        ordered = sorted(groups.values(), key=lambda g: (
             min((str(r['date_min'] or '') for r in g if r['date_min']), default='9999'),
             min(str(r['id']) for r in g)))
+        return ordered, folded
+
+    def _marriage_records_meet(self, a, b) -> bool:
+        """Whether two marriage records may be one marriage (`_marriage_fold`):
+        the same date; or dates whose ranges overlap; or, when at least one
+        is approximate or open ("about", "between", "before", "after"),
+        dates within two years of each other. Two exact dates that differ
+        never meet. An open date ("before 1920") counts only at its known
+        end, so it does not meet every earlier marriage. And no conflict of
+        town: only two records that each name a town (`_town_of`, so a house
+        and its town agree) can disagree on the place."""
+        da, db = str(a['date_edtf'] or '').strip(), str(b['date_edtf'] or '').strip()
+        if not da or not db:
+            return False
+        if da != db:
+            ra, rb = _fold_range(a), _fold_range(b)
+            if ra is None or rb is None:
+                return False
+            if not (ra[0] <= rb[1] and rb[0] <= ra[1]):
+                if not (_date_is_loose(da) or _date_is_loose(db)):
+                    return False
+                if ra[0] > rb[1] + _FOLD_DAYS or rb[0] > ra[1] + _FOLD_DAYS:
+                    return False
+        return not self._marriage_towns_clash(a, b)
+
+    def _marriage_towns_clash(self, a, b) -> bool:
+        """Two records (rows or certainty dicts) name different towns."""
+        def town(r):
+            text, lid = self._shared_place(r['place_text'], r['place_id'])
+            return self._town_of(lid, text)
+        ta, tb = town(a), town(b)
+        return ta.level == 'town' and tb.level == 'town' and ta.key != tb.key
+
+    def _folded_says_no_more(self, rec, named: list) -> bool:
+        """A record folded into a marriage (`_marriage_fold`) that only says
+        less than a named record of it: its date range contains or overlaps
+        the named one's, and its place is none, the same town, or the state
+        or country the named town is in. It agrees with the marriage; it is
+        not a second version of it."""
+        ra = _date_range(rec)
+        for n in named:
+            rb = _date_range(n)
+            if ra is None or rb is None or not (ra[0] <= rb[1] and rb[0] <= ra[1]):
+                continue
+            tf = self._place_town(rec)
+            if tf.level == 'none' or not tf.name:
+                return True
+            tn = self._place_town(n)
+            if tf.level == 'town' and tn.level == 'town' and tf.key == tn.key:
+                return True
+            if tf.level == 'state' and tn.level == 'town' and                     str(tn.state or '').casefold() == tf.name.casefold():
+                return True
+            if tf.level == 'country' and tn.level == 'town' and                     str(tn.country or '').casefold() == tf.name.casefold():
+                return True
+        return False
+
+    def _place_town(self, r) -> site_towns.Town:
+        """The town (or state, or country) a record's place is in, as this
+        build names it."""
+        text, lid = self._shared_place(r['place_text'], r['place_id'])
+        return self._town_of(lid, text)
 
     def _marriage_rows(self, pid: str, base: dict, page_dir: Path) -> list[dict]:
         """One Married key fact per marriage (`_marriage_groups`), each
@@ -16813,12 +16953,17 @@ class _SiteBuilder:
         alone (`group_ids`), so a second marriage never reads as a version
         of the first."""
         rows = []
-        for n, group in enumerate(self._marriage_groups(pid)):
-            g = sorted(group, key=self._vital_order(group))[0]
-            row = dict(base, value=self._vital_when(g),
+        groups, folded = self._marriage_fold(pid)
+        for n, group in enumerate(groups):
+            # The record the row shows is one that names the spouse; a
+            # record folded in (`_marriage_fold`) only adds its number.
+            shows = [x for x in group if x['id'] not in folded] or group
+            g = sorted(shows, key=self._vital_order(shows))[0]
+            row = dict(base, value=self._key_fact_when(g),
                        place=self._place_html(g['place_text'], g['place_id'], page_dir),
                        confidence=g['confidence'] or '', vital=g,
                        group_ids=[x['id'] for x in group],
+                       folded_ids=[x['id'] for x in group if x['id'] in folded],
                        fact_key='marriage' if n == 0 else f'marriage-{n + 1}')
             row['spouse'], row['event'] = self._married_fact_parts(pid, g, page_dir)
             if self.workbench:
@@ -16828,6 +16973,16 @@ class _SiteBuilder:
                             'place_id_raw': fmt_id_display(g['place_id']) if g['place_id'] else ''})
             rows.append(row)
         return rows or [base]
+
+    def _key_fact_when(self, r) -> str:
+        """When a Key facts fact happened, in words on both sites, as the
+        family charts word a date ("28 February 1906", "about 1922",
+        "before 1920"): the owner's preview does not print "1922~" beside a
+        chart that says "about 1922", and Born, Died and Married read alike
+        (#773, 2e). The record's own words when it has no structured date
+        (`_vital_when`)."""
+        raw = str(r['date_edtf'] or '').strip()
+        return self._date_words_html(raw) if raw else self._vital_when(r)
 
     def _married_fact_parts(self, pid: str, r, page_dir: Path) -> tuple:
         """(spouse, event) for the Married key fact: the other person the
@@ -16939,21 +17094,68 @@ class _SiteBuilder:
             rows.append({'label': 'Children', 'fact': 'children',
                          'value': self._markup(f'{len(kids)} · {words}'),
                          'place': '', 'source_html': '', 'missing': False, 'provisional': False})
-        places: list = []
+        # Lived in names the towns of the place boxes beside the timeline
+        # (`_person_town_boxes`), in their order, so Key facts and the
+        # timeline never name different towns: a house, a ward or a street
+        # a record gives is the town it is in, and a visit is no stay.
+        # With no box (every place the records give is a state or a
+        # country) it reads the stays themselves (`_person_places_lived`),
+        # each as the town it is in (`_town_of`), else its state, then its
+        # country.
+        places: list[str] = []
+        boxes = self._person_town_boxes(pid)
+        if boxes:
+            last = None
+            for box in boxes:
+                key = box.town.key or box.town.name
+                if box.town.name and key != last:
+                    last = key
+                    places.append(self._town_html(box.town, page_dir))
+        stays: list[site_towns.Town] = []
+        for text, lid in ((s['raw'] for s in lived) if not places else ()):
+            town = self._town_of(lid, text)
+            if town.name and (not stays or (town.key or town.name) != (stays[-1].key or stays[-1].name)):
+                stays.append(town)
+        # A state or country stay is left out when the stay next to it is a
+        # town in it ("Kansas" beside Topeka): it adds nothing there. Between
+        # two towns elsewhere it stays, so the order of the moves reads true.
+        def within(coarse, other) -> bool:
+            if other.level != 'town':
+                return False
+            field = other.state if coarse.level == 'state' else other.country
+            return str(field or '').casefold() == coarse.name.casefold()
         last = None
-        for s in lived:
-            if s['key'] == last:
+        for i, town in enumerate(stays):
+            if town.level in ('state', 'country') and any(
+                    within(town, stays[j]) for j in (i - 1, i + 1) if 0 <= j < len(stays)):
                 continue
-            last = s['key']
-            if str(s['short']):
-                places.append(str(s['short']))
+            key = town.key or town.name
+            if not town.name or key == last:
+                continue
+            last = key
+            places.append(self._town_html(town, page_dir))
         if places:
             arrow = (' <span class="fact-arrow" aria-hidden="true">→</span>'
                      '<span class="visually-hidden">, then</span> ')
-            rows.append({'label': 'Lived in', 'fact': 'lived-in',
-                         'value': self._markup(arrow.join(places)),
+            value = arrow.join(places[:_LIVED_TOWNS_SHOWN])
+            if len(places) > _LIVED_TOWNS_SHOWN:
+                # The rest print (`.fn-extra`) but wait behind "and N more" on screen.
+                n = len(places) - _LIVED_TOWNS_SHOWN
+                value += (f'<span class="fn-extra">{arrow}{arrow.join(places[_LIVED_TOWNS_SHOWN:])}</span>'
+                          f' <a class="fn-more" href="#timeline" '
+                          f'aria-label="{n} more places, in Life at a glance">and {n} more</a>')
+            rows.append({'label': 'Lived in', 'fact': 'lived-in', 'value': self._markup(value),
                          'place': '', 'source_html': '', 'missing': False, 'provisional': False})
         return rows
+
+    def _town_html(self, town: site_towns.Town, page_dir: Path) -> str:
+        """A town by its name, linked to its page when it has one."""
+        name = _escape(_scrub_internal_encoding(town.name))
+        if town.place_id and town.place_id in self.place_pages:
+            href = html.escape(_rel_href(self.places_dir / _page_filename(town.place_id), page_dir),
+                               quote=True)
+            return f'<a href="{href}">{name}</a>'
+        return name
 
     def _vital_when(self, r: sqlite3.Row) -> str:
         """When a picked vital happened, as the summary box shows it: the
@@ -17191,13 +17393,16 @@ class _SiteBuilder:
         notes = []
         for row, fkey, picked, found in self._fact_evidence(pid, summary):
             row['fact'] = fkey
-            cites: list[str] = []
-            for rec in found['agreeing']:
+            cites: list[tuple] = []
+            for rec in self._fact_cited(found):
                 cite = self._cite_claim(rec['id'], rec['source_id'], page_dir)
-                if cite and cite not in cites:
-                    cites.append(cite)
-            html_out = '<sup class="fn-sep">,</sup>'.join(cites)
+                if cite and all(cite != c[0] for c in cites):
+                    held = self._withholds(lambda: normalize_id(str(rec['source_id'] or ''))
+                                           not in self.source_pages)
+                    cites.append((cite, held, rec.get('source_class') == 'derivative'))
             word = _FACT_WORDS.get(found['level'])
+            # A note lists the records only when they differ; a settled one names the one it rests on.
+            html_out = self._cite_line(cites, f'#note-{fkey}' if found['level'] == CERTAINTY_DISAGREE else '#records')
             if word:
                 note = self._fact_note(fkey, row['label'], picked, found, page_dir)
                 notes.append(note)
@@ -17207,8 +17412,34 @@ class _SiteBuilder:
         for row in summary:
             row.pop('vital', None)
             row.pop('group_ids', None)
+            row.pop('folded_ids', None)
             row.pop('fact_key', None)
         return notes
+
+    @staticmethod
+    def _cite_line(cites: list[tuple], more_href: str) -> str:
+        """The record numbers beside a Key fact: at most three, then "and 11
+        more" that opens `more_href`, where every record is (the fact's
+        note, or Records), so Born does not carry a line of fourteen
+        numbers (#773, 2e). Four or fewer all show, never "and 1 more". The
+        three are the ones an original gives before a derivative (an index,
+        an abstract), else the first in the page's order. `cites` is
+        [(html, held back on this site, from a derivative)]; a record this
+        site holds back is not counted, and past four it is left off the
+        line (it stays under Records as "Restricted"). A print shows the
+        numbers that fall in "and N more" too (`.fn-extra`)."""
+        sep = '<sup class="fn-sep">,</sup>'
+        shown = [c for c in cites if not c[1]]
+        if len(shown) <= _FACT_CITES_SHOWN + 1:
+            return sep.join(c[0] for c in cites)
+        order = {id(c): n for n, c in enumerate(shown)}
+        first = sorted(sorted(shown, key=lambda c: c[2])[:_FACT_CITES_SHOWN], key=lambda c: order[id(c)])
+        rest = [c for c in shown if c not in first]
+        n = len(rest)
+        return (sep.join(c[0] for c in first)
+                + '<span class="fn-extra">' + ''.join(sep + c[0] for c in rest) + '</span> '
+                + f'<a class="fn-more" href="{more_href}" aria-label="{n} more records, '
+                  f'listed in {"the note" if more_href != "#records" else "Records"}">and {n} more</a>')
 
     def trace_claims(self, page: str, rid: str, part: str, page_dir: Path) -> list[str] | None:
         """The records part `part` of page `rid` (of kind `page`) is drawn
@@ -17244,7 +17475,7 @@ class _SiteBuilder:
                         continue
                     if part == 'alt-names' and fkey not in ('birth', 'death'):
                         continue
-                    ids += [rec['id'] for rec in found['agreeing']]
+                    ids += [rec['id'] for rec in self._fact_cited(found)]
             elif part == 'timeline':
                 picked = self._person_timeline_claims(rid)
                 ids = [r['id'] for r in picked['rows']]
@@ -17340,8 +17571,33 @@ class _SiteBuilder:
             fkey = row.get('fact_key') or ftype
             picked = next((rec for rec in these if rec['id'] == picked_row['id']),
                           None) or self._certainty_record(picked_row)
-            out.append((row, fkey, picked, fact_certainty(self.conn, picked, these, aside)))
+            folded = set(row.get('folded_ids') or ())
+            quiet: list = []
+            if folded:
+                # A record folded into this marriage (`_marriage_fold`) that
+                # only says less ("June 1864, Ohio" beside "12 June 1864,
+                # Ashford") agrees with it and is cited, not weighed. One
+                # that says something else is held against its records as
+                # the same couple's, and may make a version of its own.
+                named = [rec for rec in these if rec['id'] not in folded]
+                quiet = [rec for rec in these if rec['id'] in folded
+                         and self._folded_says_no_more(rec, named)]
+                gone = {rec['id'] for rec in quiet}
+                these = [dict(rec, couple=picked.get('couple')) if rec['id'] in folded else rec
+                         for rec in these if rec['id'] not in gone]
+            found = fact_certainty(self.conn, picked, these, aside)
+            found['folded'] = quiet   # one that conflicts is in the note, not the row's numbers
+            out.append((row, fkey, picked, found))
         return out
+
+    @staticmethod
+    def _fact_cited(found: dict) -> list[dict]:
+        """The records one Key fact cites: those that agree on it, then any
+        record folded into its marriage (`_marriage_fold`) that only says less.
+        `_fact_notes` numbers them and `fha site trace` names the same."""
+        cited = list(found['agreeing'])
+        have = {rec['id'] for rec in cited}
+        return cited + [rec for rec in found.get('folded') or () if rec['id'] not in have]
 
     def _fact_note(self, ftype: str, label: str, picked: dict, found: dict,
                    page_dir: Path) -> dict:
@@ -19146,6 +19402,7 @@ class _SiteBuilder:
             out.append({'label': self._place_html(text, lid, page_dir),
                         'short': self._place_short_html(text, lid, page_dir),
                         'key': s['key'],
+                        'raw': s['label'],
                         'years': place_span_years(s['lo'], s['hi']),
                         'lo': s['lo'], 'hi': s['hi']})
         return out

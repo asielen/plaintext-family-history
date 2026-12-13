@@ -1320,6 +1320,55 @@ class TestChangedBuildLinked(_ArchiveCase):
                                r'</span>(<a [^>]*>)?Shawnee Town')
         self.assert_matches_full()
 
+    def _james_lives_in_topeka_words(self) -> None:
+        self.edit('sources/other/bradford-family-genealogy-notes_s-fc3456789d.md',
+                  '- value: Carol Anne Simmons and Alex',
+                  '- value: James Robert Bradford lived in Topeka, Kansas (1990)\n'
+                  '  id: c-fczz00005e\n  type: residence\n  persons:\n'
+                  '    - "[[p-2b3c4d5e6f|James Robert Bradford]]"\n  date: 1990\n'
+                  '  status: accepted\n  place_text: Topeka, Kansas\n\n'
+                  '- value: Carol Anne Simmons and Alex')
+        self.changed_build()
+
+    def test_lived_in_follows_a_registered_town_and_only_that_page_is_rebuilt(self) -> None:
+        """A town registered for the words James's record gives changes the
+        towns his Key facts name ("Lived in"), the same as the place boxes
+        beside his timeline, and a quick build rebuilds his page alone, not
+        every person's."""
+        self._james_lives_in_topeka_words()
+        self.edit('places/places.yaml', '- id: l-7c1a9f4e22\n',
+                  '- id: l-zz33333333\n  name: Shawnee Town\n  kind: town\n'
+                  '  hierarchy: Shawnee Town, Kansas, USA\n  alt_names: [Topeka]\n'
+                  '- id: l-7c1a9f4e22\n')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertEqual([k for k in result['rebuilt'] if k.startswith('p:')], ['p:p-2b3c4d5e6f'])
+        page = (self.out / 'persons' / 'p-2b3c4d5e6f.html').read_text(encoding='utf-8')
+        lived = re.search(r'<dt id="fact-lived-in">.*?</dt>\s*<dd>(.*?)</dd>', page, re.S).group(1)
+        self.assertRegex(lived, r'<a [^>]*>Shawnee Town</a>')   # linked: the town has a page
+        self.assert_matches_full()
+
+    def test_a_place_gaining_a_town_above_it_rebuilds_who_was_there_only(self) -> None:
+        """A place that gains `within:` a town reads as that town, so the
+        pages of the people whose records name it are rebuilt, and equal a
+        full build; a place's coordinates, which change no reading, rebuild
+        only the pages that name that place."""
+        self.edit('places/places.yaml', '  coords: [39.8, -95.6]\n', '  coords: [39.9, -95.6]\n')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        # Only the people whose records name that place, not every person.
+        everyone = len(list((self.out / 'persons').glob('*.html')))
+        people = [k for k in result['rebuilt'] if k.startswith('p:')]
+        self.assertLess(len(people), everyone // 2, (len(people), everyone))
+        self.assert_matches_full()
+        self.edit('places/places.yaml', '  name: Easton\n', '  name: Easton\n  within: l-7c1a9f4e22\n')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        people = [k for k in result['rebuilt'] if k.startswith('p:')]
+        self.assertIn('p:p-de957bcda1', people)
+        self.assertLess(len(people), 20, people)
+        self.assert_matches_full()
+
     def test_mode_switch_builds_everything(self) -> None:
         result = _quiet(site.run_site, self.root, self.out, linked=False, changed=True)
         self.assertIsNone(result['rebuilt'])

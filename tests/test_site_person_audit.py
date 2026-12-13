@@ -142,11 +142,12 @@ class ExamplePagesTests(unittest.TestCase):
     def test_lived_in_is_homes(self):
         thomas = dict(_facts(self.page(THOMAS)))['Lived in']
         self.assertNotIn('Marsh Creek', thomas)
-        self.assertTrue(thomas.startswith('New York') and thomas.endswith('Fairview'), thomas)
+        # His birth in "New York" sits beside Easton, a town in it: Easton says it.
+        self.assertEqual(thomas, 'Easton → Fairview')
         james = dict(_facts(self.page(JAMES)))['Lived in']
         self.assertNotIn('Manhattan', james)
         self.assertNotIn('Cemetery', james)
-        self.assertEqual(james, 'Fairview → Topeka')
+        self.assertEqual(james, 'Fairview')
         strip = [p for p, _l in _boxes(self.page(THOMAS)) if p]
         self.assertFalse(any('Marsh Creek' in p for p in strip), strip)
 
@@ -301,7 +302,7 @@ class BuiltProbeTests(_Base):
                          roles={self.P: 'deceased'})
         self._run(linked=False)
         self.assertEqual(dict(_facts(self._read(f'persons/{self.P}.html')))['Lived in'],
-                         'Easton → Fairview')
+                         'Easton')
 
     def test_a_job_in_another_town_is_not_a_home(self):
         # Delta audit S1, the homes probe: censuses at Fairview in 1870 and
@@ -344,7 +345,7 @@ class BuiltProbeTests(_Base):
         self.conn.execute("UPDATE claims SET place_id = 'l-1111111111' WHERE id = 'c-0000000002'")
         self._run(linked=False)
         page = self._read(f'persons/{self.P}.html')
-        self.assertEqual(dict(_facts(page))['Lived in'], 'Easton → Fairview')
+        self.assertEqual(dict(_facts(page))['Lived in'], 'Easton')
         self.assertFalse([p for p, _l in _boxes(page) if 'Hospital' in p], _boxes(page))
 
     def test_a_registered_hospital_with_no_town_is_no_stay(self):
@@ -372,7 +373,7 @@ class BuiltProbeTests(_Base):
                          persons=(self.P,), roles={self.P: 'deceased'})
         self._run(linked=False)
         page = self._read(f'persons/{self.P}.html')
-        self.assertEqual(dict(_facts(page))['Lived in'], 'Easton → Fairview')
+        self.assertEqual(dict(_facts(page))['Lived in'], 'Easton')
         self.assertFalse([p for p, _l in _boxes(page) if 'Hospital' in p], _boxes(page))
 
     def test_a_hospital_with_no_town_is_no_stay(self):
@@ -449,7 +450,7 @@ class BuiltProbeTests(_Base):
                           "WHERE id IN ('c-0000000003', 'c-0000000006', 'c-0000000007')")
         self._run(linked=False)
         page = self._read(f'persons/{self.P}.html')
-        self.assertEqual(dict(_facts(page))['Lived in'], 'Hartley Farm → Hall Farm → Fairview')
+        self.assertEqual(dict(_facts(page))['Lived in'], 'Fairview')
         self.assertEqual([p for p, _l in _boxes(page)], ['', 'Fairview 1872 to 1900'],
                          _boxes(page))
         self.assertFalse([p for p, _l in _boxes(page) if 'Farm' in p], _boxes(page))

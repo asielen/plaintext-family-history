@@ -2012,6 +2012,14 @@ ol.footnotes li:target { background: color-mix(in srgb, var(--accent) 10%, trans
   font-family: var(--font-sans); font-size: var(--text-sm); color: var(--ink-soft);
   text-decoration: underline dotted; text-underline-offset: 0.2em; white-space: nowrap; }
 .fact-word:hover, .fact-word[aria-expanded="true"] { color: var(--ink); text-decoration-style: solid; }
+/* A Key facts line that would run on shows a few record numbers (or towns) and
+   "and 11 more", a link to where all of them are. The rest wait in .fn-extra,
+   hidden on screen and shown on paper, where there is nothing to click. */
+.fn-more { display: inline-block; min-height: 24px; line-height: 24px; padding: 0 0.15em;
+  font-family: var(--font-sans); font-size: var(--text-sm); color: var(--ink-soft);
+  text-decoration: underline dotted; text-underline-offset: 0.2em; white-space: nowrap; }
+.fn-more:hover { color: var(--ink); text-decoration-style: solid; }
+.fn-extra { display: none; }
 ul.fact-notes { list-style: none; padding-left: 0; font-size: var(--text-sm); color: var(--ink-soft); }
 ul.fact-notes > li { padding: 0.4em 0; border-bottom: 1px solid var(--rule); }
 ul.fact-notes > li:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
@@ -3629,6 +3637,9 @@ table.family-children th:nth-child(2) { width: 38%; }
   figure, img, table tr, li, dl.summary > *, .ped-node, details.chart, .family-calendar-events li { break-inside: avoid; }
   .pedigree, .fan-chart, .ped-node { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .print-only { display: block !important; }
+  /* A Key facts line prints every record number and town, with no "and 11 more" to click. */
+  .fn-extra { display: inline; }
+  .fn-more { display: none; }
   .wall-month-block { break-after: page; break-inside: avoid; margin-bottom: 0; }
   .wall-month td { height: 4rem; }
   /* People list on paper: the open name flows across pages, buttons and chevrons
