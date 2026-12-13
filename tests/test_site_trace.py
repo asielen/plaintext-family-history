@@ -906,7 +906,7 @@ class TraceAuditTests(unittest.TestCase):
                               if g['decade'] is not None]
                     periods = site.timeline_periods(
                         [e for g in groups for e in g['entries']],
-                        view._person_places_lived(THOMAS, page_dir),
+                        view._person_box_list(THOMAS, page_dir),
                         lambda h: view._home_line(THOMAS, h, page_dir))
             finally:
                 view.close()

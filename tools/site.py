@@ -3407,6 +3407,20 @@ def _shown_years(date_edtf) -> tuple[int, int] | None:
     return (min(years), max(years)) if years else None
 
 
+def _timeline_when(date_edtf, date_min, date_max=None) -> str:
+    """Where a record sorts on a person's timeline: the year a reader sees
+    ("1899" for "about 1899", not the 1898 its widened earliest date gives),
+    then the exact earliest date ("1880 1880-06-09"); '' for no date. The
+    timeline orders its lines by this, and the place boxes open between two
+    lines by it (`timeline_periods`), so a box opens exactly where its first
+    record's line sits."""
+    years = _shown_years(date_edtf) or _shown_years(date_min) or _shown_years(date_max)
+    if years is None:
+        return ''
+    lo = str(date_min or '')
+    return f'{years[0]:04d} {lo if _shown_years(lo) else ""}'
+
+
 # ── Places ──────────────────────────────────────────────────────────────────
 
 # A place label's leading hierarchical component (#127 reopened) is bounded
@@ -7505,103 +7519,86 @@ def _same_town_words(written: str, registered: str) -> bool:
 _tag_slug = tag_slug   # a tag's page name (_lib: `fha person tag` reads it too)
 
 
-def timeline_periods(entries: list[dict], spans: list[dict], home_line=None) -> list[dict]:
-    """The timeline's lines beside where the person was living (decision
-    2). A box is a period of living somewhere (`spans`: the homes,
-    {'key', 'lo', 'hi', ...}, oldest first), not a claim that each line in
-    it happened there:
+def timeline_periods(entries: list[dict], boxes: list[dict], home_line=None) -> list[dict]:
+    """The timeline's lines laid into the place boxes beside them: the towns
+    the person lived in (`_SiteBuilder._person_town_boxes`, TOOLING §12
+    "Place boxes: the towns a person lived in"). A box is a stretch of
+    living in a town, from the first record there until the next town
+    begins (the last to the death), not a claim that each line in it
+    happened there:
 
-    - A line whose own place is one of the homes (`place_key`) sits in that
-      home's box when its year falls in the home's years, and outside every
-      box when it does not (a funeral in the old home town after the death
-      somewhere else).
-    - Any other line, one with no place or a place that is not a home (a
-      census naming her parents, a lodge roster, a week's hunting trip),
-      sits in the box of the home whose years hold it, and outside every
-      box when none does (a degree taken between two stays at home).
-    - A line at a place that is not a home, inside a stay's years (a
-      one-year job in another town), sits inside that stay's box and says
-      its own town. So does a line at a place that is a home only at
-      another time, when the stay runs on both sides of its year.
-    - Two stays at one home with a line between them that has no place
-      (or is at that home), and no other home or line at another place in
-      the years between, are one box over both (a degree elsewhere between
-      them keeps them two). With nothing between, the span rule's gap
-      stands: two stays, two boxes.
-    - No box is ever drawn empty, and no home is left out of the strip: a
-      home no line falls in gets one line of its own, from
-      `home_line(span)` (an entry with a `year`, or None to leave it off),
-      in its own box, so the strip names every home Lived in names.
+    - A line sits in the box whose stretch holds its date, whatever place
+      it names: a family row in another town, a day's visit, a newspaper
+      item, the burial in the old town's cemetery. Dates are compared by the
+      timeline's own sort key (`when`, "1880 1880-06-01"), so a box opens
+      between two lines of one year exactly where its first record sits.
+    - A line dated before the first box, or after the death that closes
+      the last (its `end`, else its year), sits outside every box.
+    - Each box is drawn once: the lines go down the page in the timeline's
+      order, and a line whose date would put it back in an earlier box (a
+      decade heading placed it later) stays in the box the lines have
+      reached.
+    - No box is ever drawn empty: a box no line falls in (a town known only
+      from censuses, which make no line) gets one line of its own from
+      `home_line(box)` (an entry with a `year` and `when`, or None to leave
+      the box off).
+    - A last box with no known end (`hi` None: no recorded death) runs to
+      its last line, or to the last year its own records reach (`last`).
 
-    `entries` carry a `year`, None for an undated line, which no period
-    holds. With no homes, one period holds every line.
+    `boxes` are dicts {'start' (the sort key of the box's first record),
+    'lo', 'hi', ...}, oldest first; the last may carry an 'end', the sort
+    key of the last day the death could be on. `entries` carry a `year`
+    (None for an undated line, which no period holds) and a `when`. With
+    no boxes, one period holds every dated line.
 
-    Returns [{'span': the span dict or None, 'lo', 'hi': the box's years
-    (None outside a home), 'entries': [...]}]."""
+    Returns [{'span': the box dict or None, 'lo', 'hi': the box's years
+    (None outside a box), 'entries': [...]}]."""
     dated = [e for e in entries if e.get('year') is not None]
-    if not spans:
+    if not boxes:
         return [{'span': None, 'lo': None, 'hi': None, 'entries': dated}] if dated else []
-    # One box over two stays at one home that nothing else comes between.
-    homes: list[dict] = []
-    for s in spans:
-        last = homes[-1] if homes else None
-        if (last is not None and last['key'] == s['key'] and not any(
-                e.get('place_key') is not None and e.get('place_key') != s['key']
-                and last['hi'] < e['year'] < s['lo'] for e in dated)
-                and any(e.get('place_key') in (None, s['key'])
-                        and last['hi'] < e['year'] < s['lo'] for e in dated)):
-            homes[-1] = dict(last, hi=max(last['hi'], s['hi']))
-            continue
-        homes.append(dict(s))
-    keys = {h['key'] for h in homes}
 
-    def home_of(e: dict) -> int | None:
-        pk = e.get('place_key')
-        y = e['year']
-        held = [i for i, h in enumerate(homes) if h['lo'] <= y <= h['hi']
-                and (pk not in keys or h['key'] == pk)]
-        if not held and pk in keys:
-            # A line at a place that is a home at another time (the 1875
-            # Topeka job, Topeka home from 1890) sits in a stay elsewhere
-            # only when that stay runs on both sides of it; at a stay's
-            # edge it stands outside (the funeral back home after a death).
-            held = [i for i, h in enumerate(homes) if h['lo'] < y < h['hi']]
-        return held[-1] if held else None
+    def when(e: dict) -> str:
+        return str(e.get('when') or f"{int(e['year']):04d}")
 
-    placed = [(e, home_of(e)) for e in dated]
-    used = {i for _e, i in placed if i is not None}
+    # Each line's box, as an index; -1 before the first box and len(boxes)
+    # after the death, so the indexes never go down the page.
+    hi, end = boxes[-1].get('hi'), boxes[-1].get('end')
+    after = len(boxes)
+    placed: list[tuple[dict, int]] = []
+    reached = -1
+    for e in dated:
+        if (when(e) > end) if end else (hi is not None and e['year'] > hi):
+            at = after
+        else:
+            at = max([-1] + [i for i, b in enumerate(boxes) if b['start'] <= when(e)])
+        reached = max(at, reached)
+        placed.append((e, reached))
     if home_line is not None:
-        for i, h in enumerate(homes):
+        used = {i for _e, i in placed}
+        for i, b in enumerate(boxes):
             if i in used:
                 continue
-            line = home_line(h)
+            line = home_line(b)
             if line is None or line.get('year') is None:
                 continue
-            at = next((n for n, (e, _i) in enumerate(placed) if e['year'] > line['year']),
-                      len(placed))
-            placed.insert(at, (line, i))
+            pos = next((n for n, (_e, j) in enumerate(placed) if j > i), len(placed))
+            placed.insert(pos, (line, i))
+    placed = [(e, i if 0 <= i < after else None) for e, i in placed]
     out: list[dict] = []
     for e, i in placed:
         if out and out[-1]['_i'] == i:
             out[-1]['entries'].append(e)
         else:
-            out.append({'_i': i, 'span': homes[i] if i is not None else None, 'entries': [e]})
-    # A home the lines leave and come back to (a line at another home
-    # between) is a box each time, each with the years of its own lines:
-    # the first from the home's first year, the last to its last.
-    boxes: dict[int, list[dict]] = {}
+            out.append({'_i': i, 'span': boxes[i] if i is not None else None, 'entries': [e]})
     for p in out:
-        if p['_i'] is not None:
-            boxes.setdefault(p['_i'], []).append(p)
-    for i, group in boxes.items():
-        h = homes[i]
-        for n, p in enumerate(group):
-            years = [e['year'] for e in p['entries']]
-            p['lo'] = h['lo'] if n == 0 else min(years)
-            p['hi'] = h['hi'] if n == len(group) - 1 else max(years)
-    for p in out:
-        if p.pop('_i') is None:
+        i = p.pop('_i')
+        if i is None:
             p['lo'] = p['hi'] = None
+            continue
+        b = boxes[i]
+        p['lo'] = b['lo']
+        p['hi'] = b['hi'] if b.get('hi') is not None else max(
+            [b['lo'], b.get('last') or 0] + [e['year'] for e in p['entries']])
     return out
 
 
@@ -7681,8 +7678,8 @@ def _set_aside_opening_name(text: str, names_by_person: dict[str, list[str]]
     return f'\x00{pid}\x00' + text[end:], pid, text[start:end]
 
 
-# The records that say where a person lived, and so open a stay in the
-# place strip and Lived in on their own (TOOLING §12). Records of any other
+# The records that say where a person lived, and so open a stay under
+# Lived in on their own (TOOLING §12). Records of any other
 # kind open one only when, at one place, they run over two or more years.
 _HOME_CLAIM_TYPES = frozenset(('residence', 'census', 'birth', 'death'))
 # The records that may place a person in a stay at all: the home records
@@ -7702,6 +7699,14 @@ def _is_home_record(claim_type, source_type) -> bool:
     censuses put him."""
     return (str(claim_type or '').strip().lower() in _STAY_CLAIM_TYPES
             or str(source_type or '').strip().lower() == 'directory')
+
+# Records that never put a person in a town for the place boxes beside the
+# timeline (TOOLING §12, "Place boxes"): a burial (the grave is often in the
+# old home town), a military record (a posting, not a home), and a name, a
+# tie or a note, which are not happenings at a place. A claim from a
+# newspaper other than a residence or the person's own birth, marriage or
+# death is a newspaper item (`site_towns.NEWS`).
+_NO_BOX_TYPES = frozenset(('burial', 'military', 'name', 'relationship', 'note'))
 
 # Buildings no one lives in (SPEC §12 place kinds, and the same words as
 # the last word of a name): a birth or death there counts for its town.
@@ -10344,6 +10349,9 @@ class _SiteBuilder:
         self._place_glance: dict[str, dict] = {}
         # `_person_place_spans`'s memo: (p-id, fold addresses) -> spans.
         self._place_spans_cache: dict[tuple[str, bool], list[dict]] = {}
+        # The place boxes beside each person's timeline, by p-id
+        # (`_person_town_boxes`).
+        self._town_boxes_cache: dict[str, list] = {}
         # `_town_of`'s reader, made from the registry the first time a page asks.
         self._town_reader: site_towns.TownReader | None = None
         # The claims that mark a stay on each person's strip, for their
@@ -15394,8 +15402,10 @@ class _SiteBuilder:
             for group in timeline:
                 for e in group['entries']:
                     e['record_thumb'] = self._timeline_record_thumb(e, page_dir, pictured)
-        # Where the person lived: the place strip beside the timeline.
+        # Where the person lived: the homes Key facts' "Lived in" names, and
+        # the towns that box the timeline (TOOLING §12, "Place boxes").
         lived = self._person_places_lived(pid, page_dir)
+        boxes = self._person_box_list(pid, page_dir)
         # Children and Lived in join Key facts after the marriage, before
         # the death (plan H).
         at = next((i for i, r in enumerate(summary)
@@ -15430,19 +15440,20 @@ class _SiteBuilder:
         # from another program gives most people, does not lift it, and an
         # undated line is not on the page outside the workbench, so it never
         # does. The workbench keeps every section for its editing links.
-        thin = not (biography_html or stories_html or lived or written_stories
+        thin = not (biography_html or stories_html or lived or boxes or written_stories
                     or newspaper_rows or photos or related_photos or recordings
                     or any(g['entries'] for g in timeline) or tie_rows)
         short = thin and not self.workbench
         if short:
             timeline = []
             undated = []
+            boxes = []
         periods = [{'place': p['span']['short'] if p['span'] else None,
                     'years': place_span_years(p['lo'], p['hi']) if p['span'] else '',
                     'lo': p['lo'],
                     'hi': p['hi'],
                     'entries': p['entries']}
-                   for p in self._person_periods(pid, timeline, lived, page_dir)]
+                   for p in self._person_periods(pid, timeline, boxes, page_dir)]
         # #130: whether this page shows the "low confidence" and/or
         # "unconfirmed" badges at all - person.html's own legend paragraph
         # only earns its place on a page that actually carries one of them
@@ -15516,6 +15527,7 @@ class _SiteBuilder:
             # The key this person has on the Charts page (data/chart-data.js).
             'chart_id': pid,
             'lived': lived,
+            'has_boxes': bool(boxes),
             'periods': periods,
             'undated': undated,
             'summary': summary,
@@ -17243,13 +17255,16 @@ class _SiteBuilder:
                     ids = [i for i in ids if i not in off]
                 ids += [ev['claim_id'] for ev in picked['family']['events']]
                 ids += [cid for _eid, _role, view in picked['event_lines'] for cid in view.claims]
-                # The made-up "Living in ..." line of a home no other line
-                # falls in cites records of its own (a census): those too,
-                # through the same periods the page draws.
+                # The place boxes come from the records that put the person
+                # in each town (a census, a residence), and the made-up
+                # "Living in ..." line of a box no other line falls in cites
+                # some of them: all of those too.
+                boxes = self._person_box_list(rid, page_dir)
+                ids += [c for b in boxes for c in b['claims']]
                 groups = self._person_timeline(rid, page_dir)
                 homes: list = []
                 self._person_periods(rid, [g for g in groups if g['decade'] is not None],
-                                     self._person_places_lived(rid, page_dir), page_dir, homes)
+                                     boxes, page_dir, homes)
                 ids += [r['id'] for r in homes]
             elif part == 'roles':
                 ids = [r['id'] for r, _key in self._person_role_claims(rid)]
@@ -18481,12 +18496,7 @@ class _SiteBuilder:
         # date would put them. Every shape goes by its earliest real year
         # (`_shown_years`): a set or a "1895%" has only the year-1 stand-in
         # for a widened date, which must never reach the key.
-        def order(edtf, lo, hi) -> str:
-            years = _shown_years(edtf) or _shown_years(lo) or _shown_years(hi)
-            if years is None:
-                return ''
-            lo = str(lo or '')
-            return f'{years[0]:04d} {lo if _shown_years(lo) else ""}'
+        order = _timeline_when
 
         items: list[tuple] = []
         for seq, r in enumerate(rows):
@@ -18522,20 +18532,21 @@ class _SiteBuilder:
             return (0, int(decade[:-1]))   # '1930s' -> 1930
 
         rows_with_decade = [((r, ev), _decade_header(
-                                (r or ev)['date_iso'] if isinstance(r, dict) else (r or ev)['date_edtf']))
-                            for _key, r, ev in items]
+                                (r or ev)['date_iso'] if isinstance(r, dict) else (r or ev)['date_edtf']),
+                             key[1])
+                            for key, r, ev in items]
         rows_with_decade.sort(key=lambda item: _decade_sort_key(item[1]))
 
         groups: list[dict] = []
         current: str | None = '\x00'   # sentinel distinct from None (undated)
         entries: list[dict] = []
-        for (r, ev), decade in rows_with_decade:
+        for (r, ev), decade, when in rows_with_decade:
             if decade != current:
                 if entries:
                     groups.append({'decade': None if current == '\x00' else current, 'entries': entries})
                 current = decade
                 entries = []
-            # The year the line falls in, for the place strip beside it.
+            # The year the line falls in, for the place box beside it.
             src = ev if ev is not None else r
             edtf = src['date_iso'] if isinstance(src, dict) and 'date_iso' in src else src['date_edtf']
             span = self._claim_years(edtf, None)
@@ -18544,6 +18555,9 @@ class _SiteBuilder:
             self._timeline_entry(pid, r, ev, entries, page_dir, own_birth, own_death, players)
             for e in entries[entries_before:]:
                 e['year'] = year
+                # Where the line sorts, for the place box it sits in
+                # (`timeline_periods`).
+                e['when'] = when
         if entries:
             groups.append({'decade': None if current == '\x00' else current, 'entries': entries})
         self._fold_child_ties(pid, groups, page_dir)
@@ -18594,7 +18608,7 @@ class _SiteBuilder:
         # makes no line and places them nowhere. It stays in their Records.
         rows = [r for r in rows if pid not in self._mentioned_in(r['id'])]
         # A census is where the person lived, not an event in the life: it
-        # feeds the place strip beside the timeline and makes no line
+        # feeds the place boxes beside the timeline and makes no line
         # (TOOLING §12, "Where they lived").
         visited_rows = rows      # a census still places the person for "Place history"
         rows = [r for r in rows if not self._is_census_line(r)]
@@ -19092,7 +19106,7 @@ class _SiteBuilder:
 
     def _is_census_line(self, r) -> bool:
         """A census claim, or a residence claim from a census record: where
-        the person was living, which the place strip shows, not an event the
+        the person was living, which the place boxes show, not an event the
         timeline tells."""
         if (r['type'] or '') == 'census':
             return True
@@ -19120,8 +19134,8 @@ class _SiteBuilder:
         return (lo[0], lo[0]) if lo else None
 
     def _person_places_lived(self, pid: str, page_dir: Path) -> list[dict]:
-        """Where the person lived, as the place strip beside the timeline and
-        the Lived in fact show it: the homes of `_person_place_spans`
+        """Where the person lived, as the Lived in fact and the life map show
+        it: the homes of `_person_place_spans`
         (`homes`), oldest first, each named the way the timeline names a
         place (a link only to a place with a page).
 
@@ -19136,57 +19150,57 @@ class _SiteBuilder:
                         'lo': s['lo'], 'hi': s['hi']})
         return out
 
-    def _person_periods(self, pid: str, timeline: list, lived: list, page_dir: Path,
+    def _person_periods(self, pid: str, timeline: list, boxes: list, page_dir: Path,
                         home_records: list | None = None) -> list[dict]:
-        """The person page's timeline cut into the homes of the place strip
-        (`timeline_periods`), a home no line falls in given its "Living in"
-        line (`_home_line`). When `home_records` is a list, the records those
-        made-up lines cite are added to it, so `fha site trace` names exactly
-        what the page cites."""
-        def home_line(h):
-            line = self._home_line(pid, h, page_dir)
+        """The person page's timeline laid into its place boxes, the towns
+        the person lived in (`_person_box_list`, `timeline_periods`), a box no
+        line falls in given its "Living in" line (`_home_line`). When
+        `home_records` is a list, the records those made-up lines cite are
+        added to it, so `fha site trace` names exactly what the page cites."""
+        def home_line(b):
+            line = self._home_line(pid, b, page_dir)
             if line is not None and home_records is not None:
-                home_records.extend(self._home_line_records(pid, h))
+                home_records.extend(self._home_line_records(pid, b))
             return line
-        return timeline_periods([e for g in timeline for e in g['entries']], lived, home_line)
+        return timeline_periods([e for g in timeline for e in g['entries']], boxes, home_line)
 
-    def _home_line_records(self, pid: str, home: dict) -> list:
-        """The records a made-up "Living in ..." line cites for `home` (see
-        `_home_line`): the residence and census records that put the person
-        there in its years, else the first record there; [] when the page may
-        show none. `_home_line` cites them, and `fha site trace` names them
-        (`trace_claims`)."""
-        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
+    def _home_line_records(self, pid: str, box: dict) -> list:
+        """The records a made-up "Living in ..." line cites for a place box
+        no other line falls in (see `_home_line`): of the records that put
+        the person in the box's town (`claims`, already filtered as the page
+        shows them), the residence and census records, else the first. A
+        record from a newspaper is cited only when nothing else is there, and
+        then only a residence it gives. [] when there are none. `_home_line`
+        cites them, and `fha site trace` names them (`trace_claims`)."""
+        ids = [normalize_id(str(c)) for c in box.get('claims') or ()]
+        if not ids:
+            return []
         rows = self.conn.execute(
-            "SELECT DISTINCT c.id, c.type, c.date_edtf, c.date_min, c.place_id, c.place_text, "
-            "c.source_id, c.confidence FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
-            "WHERE cp.person_id = ? AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
-            "AND c.date_edtf IS NOT NULL AND c.date_edtf != '' "
-            f"{living_filter} ORDER BY c.date_min, c.id", (pid,)).fetchall()
+            "SELECT c.id, c.type, c.date_edtf, c.date_min, c.place_id, c.place_text, "
+            "c.source_id, c.confidence, s.source_type FROM claims c "
+            "LEFT JOIN sources s ON s.id = c.source_id "
+            f"WHERE c.id IN ({','.join('?' * len(ids))})", ids).fetchall()
         found = []
         for r in rows:
-            if self._withholds(lambda: (normalize_id(str(r['id'])) in self.restricted_claims
-                                    or self._source_hard_restricted(r['source_id']))):
-                continue
             years = self._claim_years(r['date_edtf'], r['date_min'])
-            if (years is None or not home['lo'] <= years[0] <= home['hi']
-                    or self._strip_key(r['place_text'], r['place_id']) != home['key']):
-                continue
-            found.append((years[0], r))
-        if not found:
-            return []
+            if years is not None:
+                found.append(((years[0], str(r['date_min'] or ''), r['id']), r))
         # By the year each names, not the SQL's date_min: a set's stand-in
         # year-1 date_min would put it first.
-        found = [r for _y, r in sorted(found, key=lambda x: x[0])]
-        return [x for x in found if x['type'] in ('residence', 'census')] or found[:1]
+        found = [r for _k, r in sorted(found, key=lambda x: x[0])]
+        news = [x for x in found if str(x['source_type'] or '').strip().lower() == 'newspaper']
+        found = [x for x in found if x not in news]
+        return ([x for x in found if x['type'] in ('residence', 'census')] or found[:1]
+                or [x for x in news if x['type'] == 'residence'])
 
-    def _home_line(self, pid: str, home: dict, page_dir: Path) -> dict | None:
-        """The plain timeline line for a home no other line falls in, in the
-        timeline's own words: "1850 Living in Easton" with the record that
-        puts the person there (the earliest residence or census, else any
-        record), so the page never draws an empty box. None when no record
-        the page may show is found."""
-        homes = self._home_line_records(pid, home)
+    def _home_line(self, pid: str, box: dict, page_dir: Path) -> dict | None:
+        """The plain timeline line for a place box no other line falls in, in
+        the timeline's own words: "1850 Living in Easton" with the records
+        that put the person there (the residence and census records, else
+        the first record), so the page never draws an empty box. Several
+        records over several years are dated by their years ("1890 to
+        1900"). None when the box has no such record."""
+        homes = self._home_line_records(pid, box)
         if not homes:
             return None
         r = homes[0]
@@ -19198,14 +19212,13 @@ class _SiteBuilder:
                 cites.append((sid, self._cite_claim(x['id'], x['source_id'], page_dir)))
         cite = '<sup class="fn-sep">,</sup>'.join(c for _s, c in cites if c)
         mark = timeline_mark('residence')
-        # A stay over several years ("1860 to 1870", two censuses) is dated
-        # by its years; one record by its own date.
-        date = (self._date_html(r['date_edtf']) if home['lo'] == home['hi'] or len(homes) == 1
-                else self._markup(_escape(place_span_years(home['lo'], home['hi']))))
+        years = [self._claim_years(x['date_edtf'], x['date_min'])[0] for x in homes]
+        date = (self._date_html(r['date_edtf']) if min(years) == max(years) or len(homes) == 1
+                else self._markup(_escape(place_span_years(min(years), max(years)))))
         return {
-            'year': self._claim_years(r['date_edtf'], r['date_min'])[0],
+            'year': years[0], 'when': _timeline_when(r['date_edtf'], r['date_min']),
             'date': date, 'type': 'residence', 'type_word': '',
-            'value': self._markup(f'Living in {home.get("short") or ""}'),
+            'value': self._markup(f'Living in {box.get("short") or ""}'),
             'place': '', 'place_redundant': True, 'place_short': '', 'place_prep': '',
             'place_key': None, 'composed': True,
             'source_html': self._markup(cite), 'status': 'accepted',
@@ -19216,6 +19229,151 @@ class _SiteBuilder:
             'cites': cites,
         }
 
+    def _person_box_list(self, pid: str, page_dir: Path) -> list[dict]:
+        """The person page's place boxes (`_person_town_boxes`) as the page
+        draws them: each town's name, linked to its page when it has one, and
+        the box's years, with the sort key it opens at and the records that
+        put the person there.
+
+        Returns [{'key', 'short' (Markup), 'start', 'lo', 'hi' (None for an
+        open last box), 'claims'}]."""
+        out = []
+        for b in self._person_town_boxes(pid):
+            name = _escape(b.town.name)
+            lid = b.town.place_id
+            if lid and lid in self.place_pages:
+                href = html.escape(_rel_href(self.places_dir / _page_filename(lid), page_dir), quote=True)
+                name = f'<a href="{href}">{name}</a>'
+            out.append({'key': b.town.key, 'short': self._markup(name), 'start': b.start,
+                        'lo': b.lo, 'hi': b.hi, 'last': b.last, 'claims': list(b.claims)})
+        # The last box ends at the death: a line after it (the funeral a
+        # week later) sits outside every box.
+        died = self._family_events(pid).get('death') or {}
+        years = (self._claim_years(died['date_edtf'], died.get('date_min'))
+                 if died.get('date_edtf') else None)
+        if out and years and died.get('date_max'):
+            out[-1]['end'] = f'{years[1]:04d} {died["date_max"]}'
+        return out
+
+    def _town_boxes_of(self, pid: str) -> list:
+        """`_person_town_boxes` for one key of its memo, a p-id
+        (`site_both.MEMO_TWIN`)."""
+        return self._person_town_boxes(pid)
+
+    def _person_town_boxes(self, pid: str) -> list:
+        """The towns the person lived in, oldest first, each from the first
+        record that puts them there until the next town begins, the last to
+        the death (`site_towns.town_boxes`, TOOLING §12 "Place boxes: the
+        towns a person lived in"). These are the boxes beside the timeline.
+
+        A mark is an accepted, dated claim the page shows that is the
+        person's own and names a place, read as its town (`_town_of`, the
+        place as this build names it, `_shared_place`): on a shared build no
+        restricted claim, no claim on a withheld source and none withheld for
+        a living person's sake, so a box never names a town only a withheld
+        record gives. A burial, a military record (a posting), and a name,
+        tie or note give no mark; nor does someone else's record (her son's
+        birth, a job he was the employer on) or one that only mentions the
+        person. A census (or a residence from a census record) and a
+        residence or directory entry are home records, a residence from a
+        newspaper too; the person's own birth and death are kept apart
+        (`town_boxes` says when each opens a town), and their own marriage
+        counts as any record, whatever the source. Any other claim from a
+        newspaper is a newspaper item (a visit, a trip, a career an obituary
+        sums up): it never opens a town, but it keeps the person in a town
+        other records open. A span
+        of years that starts before the person's birth ("1830/1845" for a
+        man born in 1838) counts at its last year.
+
+        Memoized per build (`_town_boxes_cache`)."""
+        if pid in self._town_boxes_cache:
+            return self._town_boxes_cache[pid]
+        by_row = self._sql_filters_by_row()
+        living_filter = '' if self._for_preview() or by_row else _NO_REDACTED_PERSON_SQL
+        rows = self.conn.execute(
+            "SELECT DISTINCT c.id, c.type, c.date_edtf, c.date_min, c.date_max, c.place_id, "
+            "c.place_text, c.source_id, s.source_type FROM claim_persons cp "
+            "JOIN claims c ON cp.claim_id = c.id LEFT JOIN sources s ON s.id = c.source_id "
+            "WHERE cp.person_id = ? AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
+            "AND c.date_edtf IS NOT NULL AND c.date_edtf != '' "
+            "AND ((c.place_id IS NOT NULL AND c.place_id != '') "
+            "     OR (c.place_text IS NOT NULL AND TRIM(c.place_text) != '')) "
+            f"{living_filter} ORDER BY c.id", (pid,)).fetchall()
+        if by_row:
+            rows = [r for r in rows if not self._claim_withheld_here(r['id'])]
+        family = self._family_events(pid)
+        life = {k: (self._claim_years(family[k]['date_edtf'], family[k].get('date_min'))
+                    if family.get(k) and family[k].get('date_edtf') else None)
+                for k in ('birth', 'death')}
+        born = life['birth'][0] if life['birth'] else None
+        # The last day the death could be on: a record dated after it (the
+        # funeral notice, the estate sale) says nothing of where they lived.
+        died = family.get('death') or {}
+        died_by = str(died.get('date_max') or '') if died.get('date_edtf') else ''
+        marks = []
+        for r in rows:
+            if self._withholds(lambda: (normalize_id(str(r['id'])) in self.restricted_claims
+                                    or self._source_hard_restricted(r['source_id']))):
+                continue
+            ctype = str(r['type'] or '').strip().lower()
+            stype = str(r['source_type'] or '').strip().lower()
+            if ctype in _NO_BOX_TYPES:
+                continue
+            if died_by and str(r['date_min'] or '') > died_by:
+                continue   # after the death: the funeral, the estate sale
+            if ctype in _VITAL_LABELS or ctype == 'divorce':
+                if not claim_is_own_vital(self.conn, pid, r['id'], ctype, self._vital_subjects):
+                    continue
+            elif pid not in claim_subjects(ctype, claim_role_pairs(
+                    (p['person_id'], p['role']) for p in self.conn.execute(
+                        'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                        'ORDER BY position', (r['id'],)))):
+                continue
+            years = self._claim_years(r['date_edtf'], r['date_min'])
+            if years is None:
+                continue
+            year, reach = years
+            when = _timeline_when(r['date_edtf'], r['date_min'], r['date_max'])
+            if born is not None and year < born <= reach:
+                # "Between 1830 and 1845" for a man born in 1838 says 1845.
+                year, when = reach, f'{reach:04d} {r["date_max"] or ""}'
+            text, lid = self._shared_place(r['place_text'], r['place_id'])
+            town = self._town_of(lid or None, text)
+            if town.level == 'none' and not lid:
+                # "Madison" alone: a town for the boxes, as the registry
+                # reads that name when it holds it (`_lone_town`).
+                town = self._lone_town(text) or town
+            if ctype in ('birth', 'death'):
+                kind = ctype
+            elif ctype in _VITAL_LABELS or ctype == 'divorce':
+                kind = site_towns.OTHER
+            elif stype == 'newspaper' and ctype != 'residence':
+                kind = site_towns.NEWS       # a visit, a trip, a job in the paper
+            elif ctype == 'census' or stype == 'census':
+                kind = site_towns.CENSUS
+            elif ctype == 'residence' or stype == 'directory':
+                kind = site_towns.HOME
+            else:
+                kind = site_towns.OTHER
+            marks.append(site_towns.Mark(when, year, max(reach, year), kind, town,
+                                         normalize_id(str(r['id']))))
+        # A lone name joins the town of that name his other records place
+        # in a state, when they name just one.
+        full: dict[str, set] = {}
+        for m in marks:
+            if m.town.level == 'town' and m.town.key[1]:
+                full.setdefault(m.town.key[0], set()).add(m.town)
+        for n, m in enumerate(marks):
+            if m.town.level == 'town' and not m.town.key[1]:
+                same = full.get(m.town.key[0], set())
+                if len({t.key for t in same}) == 1:
+                    town = min(same, key=lambda t: (not t.place_id, t.place_id or '', t.name))
+                    marks[n] = site_towns.Mark(m.when, m.year, m.reach, m.kind, town, m.claim_id)
+        death = life['death'][1] if life['death'] else None
+        boxes = site_towns.town_boxes(marks, death)
+        self._town_boxes_cache[pid] = boxes
+        return boxes
+
     def _place_parent_ids(self) -> set[str]:
         """Every place another place sits within, worked out once a build
         (`site_both.TWIN_CHECKS` checks it against the preview's)."""
@@ -19225,7 +19383,7 @@ class _SiteBuilder:
         return self._place_parents
 
     def _strip_key(self, place_text, place_id) -> str | None:
-        """The key a timeline line's place has on the place strip, read as
+        """The key a timeline line's place has among the person's homes, read as
         `_person_place_spans` reads a record's: the place this build shows,
         an address as its town, a registered place by its id, else its words
         in lower case. None for no place."""
@@ -19260,7 +19418,7 @@ class _SiteBuilder:
     def _place_short_html(self, place_text, place_id, page_dir: Path):
         """A place by the first part of its name ("Easton" for "Easton,
         Washington County, New York"), linked to its page when it has one:
-        the place strip and the "Lived in" fact, where the whole name would
+        the place boxes and the "Lived in" fact, where the whole name would
         crowd the line."""
         label, short = self._place_short_words(place_text, place_id)
         place_text, place_id = self._shared_place(place_text, place_id)
@@ -19442,6 +19600,19 @@ class _SiteBuilder:
         self._place_spans_cache[memo_key] = spans
         return spans
 
+    def _towns(self) -> site_towns.TownReader:
+        """The town reader, made from the registry the first time it is
+        asked, once per build, and the same for both sites."""
+        if self._town_reader is None:
+            alt: dict[str, list[str]] = {}
+            try:
+                for lid, name in self.conn.execute('SELECT place_id, alt_name FROM place_names'):
+                    alt.setdefault(lid, []).append(name)
+            except sqlite3.OperationalError:
+                pass   # an index from before alt names: each town has one name
+            self._town_reader = site_towns.TownReader(self.place_meta, alt)
+        return self._town_reader
+
     def _town_of(self, place_id: str | None, place_text: str | None) -> site_towns.Town:
         """Which town a claim's place is in, else its state, else its
         country (TOOLING §12, "Towns: the roll-up rule"), so a relative sees
@@ -19456,24 +19627,24 @@ class _SiteBuilder:
         (`PLACE_DERIVED`) is named by the claim's words, as the shared site
         prints them, never linked.
 
-        The reader is made from the registry the first time it is asked,
-        once per build, and is the same for both sites. It reads the index's
-        `places` and `place_names` rows only, which the build record already
-        compares (`row:place`, `row:place_name`), so no file is noted. A
-        registry change does not yet rebuild the page of a person whose
-        claim has only words, though a renamed or newly registered town can
-        change what those words roll up to: the first page that uses this
-        must close that gap in `site_changes`."""
-        if self._town_reader is None:
-            alt: dict[str, list[str]] = {}
-            try:
-                for lid, name in self.conn.execute('SELECT place_id, alt_name FROM place_names'):
-                    alt.setdefault(lid, []).append(name)
-            except sqlite3.OperationalError:
-                pass   # an index from before alt names: each town has one name
-            self._town_reader = site_towns.TownReader(self.place_meta, alt)
-        reader = self._town_reader
-        town = reader.town_of(place_id, place_text)
+        The reader (`_towns`) reads the index's `places` and `place_names`
+        rows only, so no file is noted. A registry change can make a
+        claim's words a different town (a newly registered town, a new alt
+        name), so the build record keeps the town every claim's place reads
+        as (`row:town`), and a quick build rebuilds the page of everyone
+        whose records' town changed."""
+        return self._town_shared(self._towns().town_of(place_id, place_text), place_text)
+
+    def _lone_town(self, place_text: str | None) -> site_towns.Town | None:
+        """A lone name ("Madison") as the place boxes read it
+        (`TownReader.bare_town`: the registry's reading when it holds the
+        name), under the same shared-site line as `_town_of`."""
+        town = self._towns().bare_town(place_text)
+        return self._town_shared(town, place_text) if town is not None else None
+
+    def _town_shared(self, town: site_towns.Town, place_text: str | None) -> site_towns.Town:
+        """A town the reader gave, as this build may name it (`_town_of`)."""
+        reader = self._towns()
         held = town.place_id
         if not held or not self._withholds(lambda: held in self.place_restrictions,
                                            'restricted place'):
@@ -34742,6 +34913,11 @@ class _SiteBuilder:
             'row:person_variant': grouped('SELECT person_id, variant FROM person_variants'),
             'row:place_name': grouped('SELECT place_id, alt_name FROM place_names'),
             'row:place_history': grouped('SELECT * FROM place_history'),
+            # The town each claim's place reads as (the place boxes beside a
+            # person's timeline): a registry change can make the words "Easton,
+            # New York" a different town, so the page of everyone whose
+            # records say them is rebuilt (`site_changes.plan`).
+            'row:town': self._town_decisions(),
             'row:event': {k: h(v) for k, v in self.event_views.items()},
             'row:newspapers': {'list': h(list(self._public_newspapers()))},
             'alias': {k: v for k, v in aliases.items()},
@@ -34752,6 +34928,24 @@ class _SiteBuilder:
                                         and self._shown_row(self.person_meta[
                                             self._kinship_anchor()])['name']))},
         }
+
+    def _town_decisions(self) -> dict[str, str]:
+        """`site_decisions`' 'row:town': for each place a claim names, as
+        "l-id|words", a short hash of the town the registry reads it as
+        (`TownReader.town_of`, before any shared-site fallback; for a lone
+        name, also the registry's reading the place boxes use,
+        `TownReader.bare_town`)."""
+        reader = self._towns()
+        out: dict[str, str] = {}
+        for lid, text in self.conn.execute(
+                "SELECT DISTINCT COALESCE(place_id, ''), COALESCE(place_text, '') FROM claims "
+                "WHERE COALESCE(place_id, '') != '' OR TRIM(COALESCE(place_text, '')) != ''"):
+            town = reader.town_of(lid or None, text)
+            if town.level == 'none' and not lid:
+                # A lone name the place boxes read through the registry.
+                town = (town, reader.bare_town(text))
+            out[f'{lid}|{text}'] = hashlib.sha256(repr(town).encode('utf-8')).hexdigest()[:12]
+        return out
 
     def _gallery_decision(self, gallery: dict) -> str:
         """A gallery as `site_decisions('after')` keeps it: a short hash of

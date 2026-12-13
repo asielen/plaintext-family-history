@@ -550,6 +550,22 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                            ('row:place_name', places), ('row:place_history', places),
                            ('page:event', events), ('row:event', events)):
         into |= changed_in(category)
+    # A registry change that makes a claim's place a different town (a
+    # newly registered town, a new alt name) changes the place boxes on the
+    # page of everyone named on that claim, whatever the claim's own place
+    # id: those pages are rebuilt as they are. (A build record from before
+    # it kept towns compares nothing.)
+    moved = [key.split('|', 1) for key in changed_in('row:town')
+             if key in (decisions.get('row:town') or {})] if 'row:town' in old else []
+    if moved:
+        for lid, text in moved:
+            for (pid,) in builder.conn.execute(
+                    "SELECT DISTINCT cp.person_id FROM claims c "
+                    "JOIN claim_persons cp ON cp.claim_id = c.id "
+                    "WHERE COALESCE(c.place_id, '') = ? AND COALESCE(c.place_text, '') = ?",
+                    (lid, text)):
+                if pid in builder.person_pages:
+                    extra.add(f'p:{pid}')
     renamed = changed_in('alias')
     for rid in renamed:
         {'p': people, 's': sources, 'l': places, 'e': events}.get(rid[:1].lower(), set()).add(rid)

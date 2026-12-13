@@ -1295,6 +1295,31 @@ class TestChangedBuildLinked(_ArchiveCase):
         self.changed_build()
         self.assert_matches_full()
 
+    def test_a_town_registered_for_words_alone_rebuilds_their_page(self) -> None:
+        """James lived in "Topeka, Kansas", words with no registered place.
+        A town registered with Topeka as an old name makes those words that
+        town: the place box on his page names it after a quick build too,
+        though no record of his changed."""
+        self.edit('sources/other/bradford-family-genealogy-notes_s-fc3456789d.md',
+                  '- value: Carol Anne Simmons and Alex',
+                  '- value: James Robert Bradford lived in Topeka, Kansas (1990)\n'
+                  '  id: c-fczz00005e\n  type: residence\n  persons:\n'
+                  '    - "[[p-2b3c4d5e6f|James Robert Bradford]]"\n  date: 1990\n'
+                  '  status: accepted\n  place_text: Topeka, Kansas\n\n'
+                  '- value: Carol Anne Simmons and Alex')
+        self.changed_build()
+        self.edit('places/places.yaml', '- id: l-7c1a9f4e22\n',
+                  '- id: l-zz33333333\n  name: Shawnee Town\n  kind: town\n'
+                  '  hierarchy: Shawnee Town, Kansas, USA\n  alt_names: [Topeka]\n'
+                  '- id: l-7c1a9f4e22\n')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
+        page = (self.out / 'persons' / 'p-2b3c4d5e6f.html').read_text(encoding='utf-8')
+        self.assertRegex(page, r'class="tl-place[^"]*"><span><span class="visually-hidden">In '
+                               r'</span>(<a [^>]*>)?Shawnee Town')
+        self.assert_matches_full()
+
     def test_mode_switch_builds_everything(self) -> None:
         result = _quiet(site.run_site, self.root, self.out, linked=False, changed=True)
         self.assertIsNone(result['rebuilt'])

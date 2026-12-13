@@ -201,7 +201,7 @@
 
   {#- A section with nothing in it is left out, heading and all (#606): a
       page with no dated record and no place has no "Life at a glance". -#}
-  {%- set has_timeline = person.timeline or person.lived or workbench %}
+  {%- set has_timeline = person.timeline or person.periods or person.has_boxes or workbench %}
   {% if has_timeline %}
   {{ section_open('timeline') }}
   <h2 class="section-heading">Life at a glance</h2>
@@ -219,11 +219,12 @@
   {% endif %}
   {#- Life at a glance (plan A): one short line per dated happening, verb
       first, never repeating the page's own name or the line's own date
-      (site.py `_composed_line`, `life_line_html`). Where the person was
-      living runs down the left edge, each place beside the lines of its
-      years (`timeline_periods`). Undated lines are left out of every build
+      (site.py `_composed_line`, `life_line_html`). Undated lines are left out of every build
       but the workbench, which lists them under "Undated" for their edit
-      links; the page's Records list still has every record. -#}
+      links; the page's Records list still has every record. The towns the
+      person lived in box the lines down the left edge, one box a town,
+      each from the first record there until the next town begins
+      (`_person_town_boxes`, `timeline_periods`). -#}
   {%- macro tl_line(e) -%}
   {%- set cls = [] %}
   {%- if e.kind == 'context' %}{% set _ = cls.append('tl-context') %}
@@ -242,9 +243,9 @@
   {%- endmacro %}
   {% if person.periods or (workbench and person.undated) %}<div class="timeline">{% endif %}
   {% if person.periods %}
-  <div class="life-tl{% if not person.lived %} life-tl-plain{% endif %}">
+  <div class="life-tl{% if not person.has_boxes %} life-tl-plain{% endif %}">
     {% for p in person.periods %}
-    {%- if person.lived %}
+    {%- if person.has_boxes %}
     {%- if p.place %}
     <p class="tl-place{% if p.lo != p.hi %} tl-place-span{% endif %}"><span><span class="visually-hidden">In </span>{{ p.place }}<br><span class="tl-place-years">{{ p.years }}</span></span></p>
     {%- else %}
@@ -273,11 +274,11 @@
   {% endif %}
   {% if person.periods or (workbench and person.undated) %}</div>{% endif %}
   {#- One note under the timeline, saying only what the page shows. -#}
-  {% if person.has_family_rows or person.has_ages or person.lived %}
+  {% if person.has_family_rows or person.has_ages or person.has_boxes %}
   <p class="note glance-note{% if person.has_family_rows %} timeline-legend{% endif %}">
     {%- if person.has_family_rows %}The lighter lines are the family around {{ person.given }}: parents, brothers and sisters, husbands or wives, and children.{% endif %}
     {%- if person.has_ages %}{% if person.has_family_rows %} {% endif %}The ages are {{ person.given }}'s, worked out from the recorded dates, so "5 or 6" means the records do not say which.{% endif %}
-    {%- if person.lived %}{% if person.has_family_rows or person.has_ages %} {% endif %}The places with their years are where the records place {{ person.given }}, worked out from censuses and other dated records.{% endif %}</p>
+    {%- if person.has_boxes %}{% if person.has_family_rows or person.has_ages %} {% endif %}The towns with their years are where the records place {{ person.given }}, each from the first record there until the next town, worked out from censuses, residences and other dated records.{% endif %}</p>
   {% endif %}
   {% if has_timeline %}</section>{% endif %}
   {% if person.life_map %}

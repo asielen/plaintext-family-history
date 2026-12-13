@@ -135,11 +135,9 @@ class ExamplePagesTests(unittest.TestCase):
         boxes = _boxes(self.page(JAMES))
         places = [p for p, _lines_ in boxes if p]
         self.assertFalse(any(p.startswith('Fairview Cemetery') for p in places), boxes)
-        topeka = [lines for p, lines in boxes if p.startswith('Topeka')]
-        self.assertTrue(topeka and any('Died in Topeka' in x for x in topeka[0]), boxes)
-        for p, lines in boxes:
-            if p.startswith('Fairview'):
-                self.assertFalse(any('Topeka' in x for x in lines), boxes)
+        # The death alone in Topeka opens no box: its line sits in the last.
+        self.assertFalse([p for p, _l in boxes if p.startswith('Topeka')], boxes)
+        self.assertTrue(any('Died in Topeka' in x for x in boxes[0][1]), boxes)
 
     def test_lived_in_is_homes(self):
         thomas = dict(_facts(self.page(THOMAS)))['Lived in']
@@ -152,28 +150,36 @@ class ExamplePagesTests(unittest.TestCase):
         strip = [p for p, _l in _boxes(self.page(THOMAS)) if p]
         self.assertFalse(any('Marsh Creek' in p for p in strip), strip)
 
-    # Round 5: a stay is opened by a home record or by records over two or
-    # more years at one place; a line at that place next to it in time
-    # joins it.
+    # The place boxes are towns (TOOLING §12, "Place boxes"): each from the
+    # first record there until the next town begins.
     def test_thomas_wedding_opens_his_fairview_stay(self):
+        # Born "in New York" (the state) sits in Easton, the New York town
+        # of the 1850 census; the wedding and the 1880 census make Fairview
+        # a town he lived in, from the wedding.
         boxes = _boxes(self.page(THOMAS))
-        self.assertEqual([p for p, _l in boxes], ['New York 1840', 'Easton 1850', 'Fairview 1871 to 1885'], boxes)
-        self.assertTrue(any('Married' in x for x in boxes[2][1]), boxes)
-        self.assertTrue(any('Living in Easton' in x for x in boxes[1][1]), boxes)
+        self.assertEqual([p for p, _l in boxes], ['Easton 1840 to 1871', 'Fairview 1871 to 1885'],
+                         boxes)
+        self.assertTrue(any('Married' in x for x in boxes[1][1]), boxes)
+        self.assertTrue(any('Born in New York' in x for x in boxes[0][1]), boxes)
 
     def test_james_teaching_years_are_a_stay(self):
+        # The degree in Manhattan is a visit; the death alone in Topeka
+        # opens no town, so Fairview runs to the death; the funeral after
+        # the death sits outside.
         boxes = _boxes(self.page(JAMES))
-        self.assertEqual([p for p, _l in boxes],
-                         ['Fairview 1955', '', 'Fairview 1978 to 2012', 'Topeka 2015', ''], boxes)
-        self.assertTrue(any('Manhattan' in x for x in boxes[1][1]), boxes)
-        self.assertTrue(any('Funeral' in x for x in boxes[4][1]), boxes)
+        self.assertEqual([p for p, _l in boxes], ['Fairview 1955 to 2015', ''], boxes)
+        self.assertTrue(any('Manhattan' in x for x in boxes[0][1]), boxes)
+        self.assertTrue(any('Funeral' in x for x in boxes[1][1]), boxes)
 
     def test_louisa_weddings_sit_in_her_fairview_stay(self):
+        # Her 1895 wedding notice and her death notice are her own records,
+        # newspaper or not: with the 1903 wedding they make Fairview her
+        # town from 1895 to her death.
         boxes = _boxes(self.page(LOUISA))
-        fairview = [lines for p, lines in boxes if p.startswith('Fairview')]
-        self.assertTrue(fairview, boxes)
-        self.assertTrue(any('Married Edwin Pryor' in x for x in fairview[0]), boxes)
-        self.assertTrue(any('Married Calvin' in x for x in fairview[0]), boxes)
+        self.assertEqual([p for p, _l in boxes if p], ['Fairview 1895 to 1948'], boxes)
+        fairview = [lines for p, lines in boxes if p.startswith('Fairview')][0]
+        self.assertTrue(any('Married Edwin Pryor' in x for x in fairview), boxes)
+        self.assertTrue(any('Married Calvin' in x for x in fairview), boxes)
 
     # 6 and 7. A kept sentence drops the name and the date, and names its
     # place the short way
@@ -268,18 +274,19 @@ class BuiltProbeTests(_Base):
         self.conn.execute('INSERT INTO places(id, name, hierarchy, within, kind) VALUES (?,?,?,?,?)',
                           (lid, name, name, within, kind))
 
-    def test_a_wedding_far_from_home_sits_outside_the_home_box(self):
+    def test_a_wedding_far_from_home_opens_no_box(self):
         self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
         self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
         self._seed_claim('c-0000000001', 's-1111111111', 'residence', 'Living in Easton',
-                         date_edtf='1850', place_text='Easton', persons=(self.P,))
+                         date_edtf='1850', place_text='Easton, Kansas', persons=(self.P,))
         self._seed_claim('c-0000000002', 's-1111111111', 'marriage', 'Married', date_edtf='1871',
-                         place_text='Fairview', persons=(self.P,))
+                         place_text='Fairview, Kansas', persons=(self.P,))
         self._run(linked=False)
         boxes = _boxes(self._read(f'persons/{self.P}.html'))
         easton = [lines for p, lines in boxes if p.startswith('Easton')]
         self.assertTrue(easton, boxes)
-        self.assertFalse(any('Married' in x for x in easton[0]), boxes)
+        # One wedding away is a visit: its line sits in the box of its date.
+        self.assertTrue(any('Married' in x for x in easton[0]), boxes)
         self.assertFalse(any(p.startswith('Fairview') for p, _l in boxes), boxes)
 
     def test_the_death_town_is_a_home(self):
@@ -303,14 +310,14 @@ class BuiltProbeTests(_Base):
         self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
         self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
         self._seed_claim('c-0000000001', 's-1111111111', 'census', 'Living in Fairview',
-                         date_edtf='1870', place_text='Fairview', persons=(self.P,))
+                         date_edtf='1870', place_text='Fairview, Kansas', persons=(self.P,))
         self._seed_claim('c-0000000002', 's-1111111111', 'occupation',
                          'Clerk at the Topeka land office', date_edtf='1875',
-                         place_text='Topeka', persons=(self.P,))
+                         place_text='Topeka, Kansas', persons=(self.P,))
         self._seed_claim('c-0000000003', 's-1111111111', 'occupation', 'Clerk',
                          date_edtf='1876', persons=(self.P,))
         self._seed_claim('c-0000000004', 's-1111111111', 'census', 'Living in Fairview',
-                         date_edtf='1880', place_text='Fairview', persons=(self.P,))
+                         date_edtf='1880', place_text='Fairview, Kansas', persons=(self.P,))
         self._run(linked=False)
         page = self._read(f'persons/{self.P}.html')
         self.assertEqual(dict(_facts(page))['Lived in'], 'Fairview')
@@ -319,7 +326,8 @@ class BuiltProbeTests(_Base):
         place, lines = boxes[0]
         self.assertTrue(place.startswith('Fairview') and '1870 to 1880' in place, place)
         # The jobs inside the stay; the census lines are the box itself.
-        self.assertEqual(lines, ['1875 Clerk at the Topeka land office', '1876 Clerk'], boxes)
+        self.assertEqual([x[:36] for x in lines],
+                         ['1875 Clerk at the Topeka land office', '1876 Clerk'], boxes)
         self.assertFalse([p for p, _l in _boxes(page) if not p], _boxes(page))
 
     def test_a_hospital_named_inside_a_registered_town_is_the_town(self):
@@ -385,37 +393,41 @@ class BuiltProbeTests(_Base):
         # Fairview censuses, so it opens nothing and sits in the Fairview box.
         self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
         self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
-        rows = [('census', 'Living in Easton', '1850', 'Easton'),
-                ('census', 'Living in Fairview', '1870', 'Fairview'),
-                ('occupation', 'Clerk at the Topeka land office', '1875', 'Topeka'),
+        rows = [('census', 'Living in Easton', '1850', 'Easton, Kansas'),
+                ('census', 'Living in Fairview', '1870', 'Fairview, Kansas'),
+                ('occupation', 'Clerk at the Topeka land office', '1875', 'Topeka, Kansas'),
                 ('occupation', 'Clerk', '1876', None),
-                ('census', 'Living in Fairview', '1880', 'Fairview'),
-                ('residence', 'Living in Topeka', '1890', 'Topeka'),
-                ('residence', 'Living in Topeka', '1895', 'Topeka'),
-                ('residence', 'Living in Fairview', '1900', 'Fairview')]
+                ('census', 'Living in Fairview', '1880', 'Fairview, Kansas'),
+                ('residence', 'Living in Topeka', '1890', 'Topeka, Kansas'),
+                ('residence', 'Living in Topeka', '1895', 'Topeka, Kansas'),
+                ('residence', 'Living in Fairview', '1900', 'Fairview, Kansas')]
         for n, (kind, value, year, place) in enumerate(rows, 1):
             self._seed_claim(f'c-00000000{n:02d}', 's-1111111111', kind, value,
                              date_edtf=year, place_text=place, persons=(self.P,))
         self._seed_claim('c-0000000099', 's-1111111111', 'death', 'Died', date_edtf='1910',
-                         place_text='Fairview', persons=(self.P,), roles={self.P: 'deceased'})
+                         place_text='Fairview, Kansas', persons=(self.P,), roles={self.P: 'deceased'})
         self._run(linked=False)
         page = self._read(f'persons/{self.P}.html')
         self.assertEqual(dict(_facts(page))['Lived in'],
                          'Easton → Fairview → Topeka → Fairview')
         boxes = _boxes(page)
         self.assertFalse([p for p, _l in boxes if p.startswith('Topeka 1875')], boxes)
-        first = next((lines for p, lines in boxes if p.startswith('Fairview 1870 to 1880')), None)
+        # Each box runs until the next town begins.
+        first = next((lines for p, lines in boxes if p.startswith('Fairview 1870 to 1890')), None)
         self.assertIsNotNone(first, boxes)
-        self.assertIn('1875 Clerk at the Topeka land office', first, boxes)
+        self.assertTrue(any(x.startswith('1875 Clerk at the Topeka land office') for x in first),
+                        boxes)
         self.assertIn('1876 Clerk', first, boxes)
-        places = [p for p, _l in boxes if p]
-        self.assertIn('Topeka 1890 to 1895', places, boxes)
-        self.assertIn('Fairview 1900 to 1910', places, boxes)
+        self.assertEqual([p for p, _l in boxes if p],
+                         ['Easton 1850 to 1870', 'Fairview 1870 to 1890', 'Topeka 1890 to 1900',
+                          'Fairview 1900 to 1910'], boxes)
 
-    def test_a_church_service_in_a_home_town_opens_no_box_between_farms(self):
-        # Delta 2, round 3, the place probe: a hospital death makes
-        # Fairview a home, but one 1872 church service there sits between
-        # two farm stays and opens nothing.
+    def test_farms_with_no_town_do_not_split_the_town_box(self):
+        # Delta 2, round 3, the place probe: two Fairview records and the
+        # hospital death make Fairview a home. The farms name no town, so
+        # they neither open nor close a box: Fairview runs from the 1872
+        # church service to the death, and the farm years before it sit
+        # outside every box.
         self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
         self._place('l-1111111111', 'Fairview', 'town')
         self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
@@ -424,7 +436,9 @@ class BuiltProbeTests(_Base):
                 ('c-0000000003', 'event', 'Attended a church service', '1872',
                  "St. Mark's Church, Fairview"),
                 ('c-0000000004', 'residence', 'Living at Hall Farm', '1873', 'Hall Farm'),
-                ('c-0000000005', 'residence', 'Living at Hall Farm', '1880', 'Hall Farm')]
+                ('c-0000000005', 'residence', 'Living at Hall Farm', '1880', 'Hall Farm'),
+                ('c-0000000007', 'event', 'Joined the Fairview lodge', '1885',
+                 'Masonic Hall, Fairview')]
         for cid, kind, value, year, place in rows:
             self._seed_claim(cid, 's-1111111111', kind, value, date_edtf=year,
                              place_text=place, persons=(self.P,))
@@ -432,12 +446,13 @@ class BuiltProbeTests(_Base):
                          place_text='Fairview Hospital, Fairview', persons=(self.P,),
                          roles={self.P: 'deceased'})
         self.conn.execute("UPDATE claims SET place_id = 'l-1111111111' "
-                          "WHERE id IN ('c-0000000003', 'c-0000000006')")
+                          "WHERE id IN ('c-0000000003', 'c-0000000006', 'c-0000000007')")
         self._run(linked=False)
         page = self._read(f'persons/{self.P}.html')
         self.assertEqual(dict(_facts(page))['Lived in'], 'Hartley Farm → Hall Farm → Fairview')
-        self.assertFalse([p for p, _l in _boxes(page) if p.startswith('Fairview 1872')],
+        self.assertEqual([p for p, _l in _boxes(page)], ['', 'Fairview 1872 to 1900'],
                          _boxes(page))
+        self.assertFalse([p for p, _l in _boxes(page) if 'Farm' in p], _boxes(page))
 
     def test_records_over_two_years_at_a_place_open_a_stay(self):
         # Round 5 (a): two jobs at Topeka in different years are a stay there.
@@ -457,9 +472,9 @@ class BuiltProbeTests(_Base):
         self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
         for n, year in ((1, '1870'), (3, '1880')):
             self._seed_claim(f'c-000000000{n}', 's-1111111111', 'census', 'Living in Fairview',
-                             date_edtf=year, place_text='Fairview', persons=(self.P,))
+                             date_edtf=year, place_text='Fairview, Kansas', persons=(self.P,))
         self._seed_claim('c-0000000002', 's-1111111111', 'occupation', 'Clerk',
-                         date_edtf='1875', place_text='Topeka', persons=(self.P,))
+                         date_edtf='1875', place_text='Topeka, Kansas', persons=(self.P,))
         self._run(linked=False)
         boxes = [(p, lines) for p, lines in _boxes(self._read(f'persons/{self.P}.html')) if p]
         self.assertEqual(len(boxes), 1, boxes)
@@ -590,69 +605,15 @@ class PlaceWordsTests(unittest.TestCase):
         # (d) Thomas's 1850 Easton census makes no line of its own. The
         # final audit: the strip left Easton out while the place list under
         # it named it. Its line now sits in its own box, never an empty one.
-        spans = [{'key': 'a', 'lo': 1850, 'hi': 1850}, {'key': 'b', 'lo': 1860, 'hi': 1860}]
-        out = site.timeline_periods([], spans, lambda h: {'year': h['lo'], 'n': h['key']})
+        # (How lines fall into the town boxes: test_site_place_boxes.py.)
+        spans = [{'key': 'a', 'start': '1850', 'lo': 1850, 'hi': 1860},
+                 {'key': 'b', 'start': '1860', 'lo': 1860, 'hi': 1860}]
+        out = site.timeline_periods(
+            [], spans, lambda h: {'year': h['lo'], 'when': h['start'], 'n': h['key']})
         self.assertEqual([([e['n'] for e in p['entries']], (p['span'] or {}).get('key')) for p in out],
                          [(['a'], 'a'), (['b'], 'b')])
         self.assertEqual(site.timeline_periods([], spans), [])
 
-    def _boxes(self, entries, spans):
-        return [([e['n'] for e in p['entries']], p['lo'], p['hi'])
-                for p in site.timeline_periods(entries, spans)]
-
-    def test_a_line_with_no_place_sits_in_the_home_it_falls_in(self):
-        # (b) and (e): Ethel's one line, from the census naming her parents.
-        spans = [{'key': 'f', 'lo': 1880, 'hi': 1880}]
-        self.assertEqual(self._boxes([{'year': 1880, 'n': 1, 'place_key': None}], spans),
-                         [([1], 1880, 1880)])
-
-    def test_a_trip_during_a_stay_does_not_split_its_box(self):
-        # (c) Thomas: Fairview 1871 to 1885, with the 1880 census family
-        # lines, the 1882 lodge and the 1883 hunt inside.
-        spans = [{'key': 'f', 'lo': 1871, 'hi': 1885}]
-        entries = [{'year': 1871, 'n': 1, 'place_key': 'f'}, {'year': 1880, 'n': 2, 'place_key': None},
-                   {'year': 1883, 'n': 3, 'place_key': 'marsh creek'},
-                   {'year': 1885, 'n': 4, 'place_key': 'f'}]
-        self.assertEqual(self._boxes(entries, spans), [([1, 2, 3, 4], 1871, 1885)])
-
-    def test_two_stays_with_nothing_else_between_stay_two_boxes(self):
-        # Louisa: married in Fairview 1895 and 1903, died there in 1948,
-        # nothing recorded between: two stays, as the span rule draws them.
-        spans = [{'key': 'f', 'lo': 1895, 'hi': 1903}, {'key': 'f', 'lo': 1948, 'hi': 1948}]
-        entries = [{'year': 1895, 'n': 1, 'place_key': 'f'}, {'year': 1948, 'n': 2, 'place_key': 'f'}]
-        self.assertEqual(self._boxes(entries, spans), [([1], 1895, 1903), ([2], 1948, 1948)])
-
-    def test_a_line_between_two_stays_joins_them(self):
-        # (b), (c): a line with no place between two stays at one home.
-        spans = [{'key': 'f', 'lo': 1871, 'hi': 1875}, {'key': 'f', 'lo': 1900, 'hi': 1905}]
-        entries = [{'year': 1871, 'n': 1, 'place_key': 'f'}, {'year': 1890, 'n': 2, 'place_key': None},
-                   {'year': 1905, 'n': 3, 'place_key': 'f'}]
-        self.assertEqual(self._boxes(entries, spans), [([1, 2, 3], 1871, 1905)])
-
-    def test_a_line_at_another_place_keeps_two_stays_apart(self):
-        # (a) James: the 1977 Manhattan degree between Fairview in 1955 and
-        # 1978 to 2012 sits outside, and the Fairview funeral after the
-        # Topeka death sits outside the Topeka box. A line elsewhere INSIDE
-        # one stay's years stays inside it (the Topeka clerk probe).
-        spans = [{'key': 'f', 'lo': 1955, 'hi': 1955}, {'key': 'f', 'lo': 1978, 'hi': 2012},
-                 {'key': 't', 'lo': 2015, 'hi': 2015}]
-        entries = [{'year': 1955, 'n': 1, 'place_key': 'f'},
-                   {'year': 1977, 'n': 2, 'place_key': 'manhattan'},
-                   {'year': 1978, 'n': 3, 'place_key': None},
-                   {'year': 2015, 'n': 4, 'place_key': 't'},
-                   {'year': 2015, 'n': 5, 'place_key': 'f'}]
-        self.assertEqual(self._boxes(entries, spans),
-                         [([1], 1955, 1955), ([2], None, None), ([3], 1978, 2012),
-                          ([4], 2015, 2015), ([5], None, None)])
-
-    def test_another_home_between_keeps_two_stays_apart(self):
-        spans = [{'key': 'f', 'lo': 1955, 'hi': 1955}, {'key': 't', 'lo': 1965, 'hi': 1965},
-                 {'key': 'f', 'lo': 1978, 'hi': 2012}]
-        entries = [{'year': 1955, 'n': 1, 'place_key': 'f'},
-                   {'year': 1965, 'n': 2, 'place_key': 't'},
-                   {'year': 1990, 'n': 3, 'place_key': 'f'}]
-        self.assertEqual(self._boxes(entries, spans),
-                         [([1], 1955, 1955), ([2], 1965, 1965), ([3], 1978, 2012)])
 
 if __name__ == '__main__':
     unittest.main()

@@ -2623,24 +2623,32 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 .chart-tiles-print { display: none; }
 
 /* Life at a glance (plan A): short dated lines on a thin rail, each with a
-   hollow dot or its drawn mark; where the person was living runs down the
-   left edge as a strip of boxed places, each beside the lines of its years
-   (prototype .vt, .vseg). A span of years has a heavier box than a single
-   record, so the difference never rests on colour. */
-.life-tl { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-4);
+   hollow dot or its drawn mark; the towns the person lived in box the lines
+   down the left edge, each beside the lines of its years (TOOLING §12,
+   "Place boxes"). The town's name reads across, once per box, and stays in
+   view while its lines scroll past; a box is only as tall as its lines. A
+   box of several years has a heavier frame than a single record's, so the
+   difference never rests on colour. On a phone the name sits over its
+   lines. */
+.life-tl { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); column-gap: var(--space-4);
            margin: var(--space-3) 0 0; }
 .life-tl-plain { grid-template-columns: minmax(0, 1fr); }
-.tl-place { writing-mode: vertical-rl; transform: rotate(180deg); margin: -1px 0 0; max-width: none;
-            border: 1px solid var(--ink); padding: var(--space-2) var(--space-1); min-height: 5.5rem;
-            font-size: var(--text-xs); line-height: 1.3; text-align: center; background: var(--paper); }
+.tl-place { margin: -1px 0 0; max-width: none; border: 1px solid var(--ink);
+            padding: var(--space-1) var(--space-2); font-size: var(--text-xs); line-height: 1.3;
+            background: var(--paper); overflow-wrap: anywhere; }
+.tl-place > span { display: block; position: sticky; top: var(--space-2); }
 .tl-place-span { border-width: 2px; }
 .life-tl > .tl-place:nth-of-type(even) { background: var(--surface); }
-/* Sideways text draws a link's underline beside the letters: keep it on
-   the name's outer side, clear of the years. */
-.tl-place a { color: var(--ink); text-underline-position: right; }
+.tl-place a { color: var(--ink); }
 .tl-place-years { color: var(--muted); font-variant-numeric: tabular-nums; }
-/* Lines outside every stay: no box at all, so nothing reads as an empty place. */
+/* Lines outside every box: no frame at all, so nothing reads as an empty place. */
 .life-tl > .tl-place.tl-place-none { border-color: transparent; background: none; }
+@media (max-width: 40rem) {
+  .life-tl { grid-template-columns: minmax(0, 1fr); }
+  .tl-place > span { position: static; }
+  .life-tl > .tl-place { margin-top: var(--space-2); }
+  .life-tl > .tl-place.tl-place-none { padding: 0; }
+}
 ul.tl { list-style: none; margin: 0; padding: var(--space-1) 0; border-left: 3px solid var(--rule); max-width: none; }
 ul.tl li { position: relative; display: flex; flex-wrap: wrap; gap: 0 var(--space-4); align-items: baseline;
            margin: 0; padding: var(--space-1) 0 var(--space-1) var(--space-5); }
@@ -3588,12 +3596,12 @@ table.family-children th:nth-child(2) { width: 38%; }
      timeline runs on to the next sheet; a line is never split, and a place
      keeps with its first line. */
   .life-tl { display: block; }
-  .tl-place { writing-mode: horizontal-tb; transform: none; min-height: 0; border: 0;
-              padding: 0; margin: var(--space-3) 0 0; text-align: left; font-weight: 700;
-              break-after: avoid; }
+  .tl-place { border: 0; padding: 0; margin: var(--space-3) 0 0; font-weight: 700;
+              background: none; break-after: avoid; }
+  .tl-place > span { position: static; }
   /* Lines outside every stay open with a short rule and a gap, so on
      paper they never read as more lines of the place printed above. */
-  .life-tl > .tl-place.tl-place-none { height: 0; width: 6rem; min-height: 0;
+  .life-tl > .tl-place.tl-place-none { height: 0; width: 6rem;
                                        border: 0; border-top: 1px solid var(--rule); }
   ul.tl li { break-inside: avoid; }
   /* The rail and its bullets sit a little in from the paper's edge, so a

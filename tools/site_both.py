@@ -191,6 +191,7 @@ MEMO_TWIN = {
     '_picked_vitals_cache': '_person_picked_vitals',
     '_key_facts_cache': '_person_picked_vitals',
     '_place_spans_cache': '_place_spans_of',
+    '_town_boxes_cache': '_town_boxes_of',
 }
 
 

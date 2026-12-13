@@ -206,15 +206,11 @@ class SharedSitePagesTests(_Built):
         self.assertNotIn(PRIVATE, strip)
         self.assertNotIn(FARM_NAME, strip)
         self.assertRegex(strip, FAIRVIEW_LINK)
-        # 1866 to 1880 at the house and the town is one span; the death in
-        # 1901 is 21 years on, so it is a mark of its own (the span rule).
-        # A box is a stay: the 1872 tie (no place) sits inside the first,
-        # and the burial at the sealed farm (no place on the shared site)
-        # inside the second. Nothing falls in the 21 years between, so the
-        # two stays stay two boxes.
+        # The house and the town are one town, so 1866 to the 1901 death is
+        # one box (a box runs until the next town begins).
         self.assertEqual(re.findall(r'class="tl-place-years">([^<]+)<', strip),
-                         ['1866 to 1880', '1901'])
-        self.assertEqual(len(re.findall(FAIRVIEW_LINK, strip)), 2)
+                         ['1866 to 1901'])
+        self.assertEqual(len(re.findall(FAIRVIEW_LINK, strip)), 1)
 
     def test_a_link_in_the_biography_names_the_town(self) -> None:
         self.assertTown(self.page(f'persons/{THOMAS}.html'), 'He kept the house at ')

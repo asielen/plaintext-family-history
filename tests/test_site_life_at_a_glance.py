@@ -56,16 +56,14 @@ class LifeAtAGlanceTests(_Base):
         timeline = timeline[:timeline.index('</div>')]
         self.assertNotIn('1860 census', timeline)
         self.assertIn('Elected Clerk of the District Court', timeline)
-        # Two Madison records five years apart: one stay, with no line of
-        # its own, so it gets one line, in a box of its own: the strip names
-        # every home and never draws an empty box. Fairview 1874 and 1880:
-        # one box, round the clerk's line. Years in full.
-        self.assertIn('1860 to 1865</span><span class="tl-what">Living in Madison', timeline)
-        self.assertEqual(timeline.count('Living in Madison'), 1)
-        self.assertLess(timeline.index('Living in Madison'), timeline.index('Elected Clerk'))
+        # The census and the residence make Madison a town he lived in. The
+        # clerk's notice in the paper never opens a town, so its line sits
+        # in the Madison box; the paper's 1880 residence opens Fairview.
+        # Years in full.
         strip = self._strip(page)
         self.assertIn('Madison', strip)
-        self.assertIn('1874 to 1880', strip)
+        self.assertIn('1860 to 1880', strip)
+        self.assertIn('Fairview', strip)
         self.assertIn('Life at a glance</h2>', page)
 
     def test_a_census_still_places_the_person_for_place_history(self):
@@ -97,19 +95,20 @@ class LifeAtAGlanceTests(_Base):
         strip = self._strip(self._read(f'persons/{TOM}.html'))
         self.assertNotIn('1890', strip)
 
-    def test_twenty_one_years_apart_stay_two_marks(self):
+    def test_twenty_one_years_apart_in_one_town_is_one_box(self):
         self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
         self._seed_source('s-1111111111', 'Census', source_type='census', people=(TOM,))
-        self._claim('c-0000000001', 'census', 'Census', '1860', 'Madison')
-        self._claim('c-0000000002', 'census', 'Census', '1881', 'Madison')
+        self._claim('c-0000000001', 'census', 'Census', '1860', 'Madison, Wisconsin')
+        self._claim('c-0000000002', 'census', 'Census', '1881', 'Madison, Wisconsin')
         self._run(linked=False)
         page = self._read(f'persons/{TOM}.html')
-        # Two censuses alone are two lines, each in a box of its own year,
-        # never one stay drawn over the 21 years the records do not cover.
-        self.assertEqual(page.count('Living in Madison'), 2)
+        # A box is a town, from the first record there until the next town
+        # begins: two censuses in one town and none elsewhere are one box,
+        # with one line citing both, dated by their years.
+        self.assertEqual(page.count('Living in Madison'), 1)
         self.assertEqual(re.findall(r'<span class="tl-place-years">([^<]*)</span>', self._strip(page)),
-                         ['1860', '1881'])
-        self.assertNotIn('1860 to 1881', page)
+                         ['1860 to 1881'])
+        self.assertIn('1860 to 1881</span><span class="tl-what">Living in Madison', page)
 
     def test_a_living_wifes_household_record_adds_nothing(self):
         # Their marriage record is hers too, and she is living: withheld for
@@ -226,7 +225,7 @@ class LifeAtAGlanceTests(_Base):
         # The places sit beside the timeline on a wide screen, above it on a
         # phone and on paper (#707), so the note names them by what they are,
         # never by where they sit.
-        self.assertIn('The places with their years are where the records place', page)
+        self.assertIn('The towns with their years are where the records place', page)
         self.assertNotIn('beside the timeline', page)
         self.assertNotIn('above the timeline', page)
 
