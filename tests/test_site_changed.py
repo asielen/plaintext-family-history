@@ -455,6 +455,21 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.changed_build()
         self.assert_matches_full()
 
+    def test_a_changed_date_rewrites_the_home_pages_calendar_data(self) -> None:
+        """With the calendar on, the dates near today come from a data file
+        the home page loads; a corrected wedding day must reach it in a quick
+        build, and the quick build must match a full one."""
+        self.edit('fha.yaml', '  timeline_record_pictures: true', '  calendar: true\n  timeline_record_pictures: true')
+        self.changed_build()
+        data = self.out / 'data' / 'calendar-data.js'
+        self.assertIn('"04-22"', data.read_text(encoding='utf-8'))
+        self.edit(MARRIAGE_1898, 'date: 1898-04-22', 'date: 1898-04-23')
+        self.changed_build()
+        text = data.read_text(encoding='utf-8')
+        self.assertIn('"04-23"', text)
+        self.assertNotIn('"04-22"', text)
+        self.assert_matches_full()
+
     def test_a_stub_page_follows_a_quick_build(self) -> None:
         """Calvin is a stub with his own page; a corrected wedding date
         reaches it in a quick build, as it would a curated person's."""

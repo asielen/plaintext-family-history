@@ -320,7 +320,7 @@
     rings), `count_text` ("2 people") for the last column, and `story`
     ({'href', 'title'}: "Story: …" under its line). -#}
 {%- macro record_row(r, attrs=none) -%}
-<li class="rrow{% if not r.thumb and not r.tag %} no-pic{% endif %}"{% if r.id %} id="{{ r.id }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
+<li class="rrow{% if not r.thumb and not r.tag %} no-pic{% endif %}{% if r.rest %} np-rest{% endif %}"{% if r.id %} id="{{ r.id }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
   {%- if r.thumb or r.tag %}
   <span class="rrow-pic{% if not r.thumb %} is-tag{% endif %}" aria-hidden="true">
     {%- if r.thumb %}<img class="rrow-thumb" src="{{ r.thumb }}" alt="" width="48" height="48" loading="lazy">{% if r.tag %}<img class="rrow-badge" src="{{ r.tag }}" alt="" width="17" height="22" loading="lazy">{% endif %}

@@ -110,7 +110,7 @@ TRACE: dict[str, dict[str, Trace]] = {
         'this-week': _t(FACT_EDIT, Feed(CLAIMS, 'dated', 'accepted claims whose date falls this week')),
         'recently-added': _t(TOOLS_EDIT, Feed(TOOLS, 'created', 'the records added most lately')),
         'this-month': _t(FACT_EDIT + ' To turn the panel off: `fha site set calendar false`.',
-                         Feed(CLAIMS, 'dated', 'accepted claims whose date falls this month'),
+                         Feed(CLAIMS, 'dated', 'accepted claims dated to the day, shown for the week around today'),
                          Feed(SETTING, 'calendar', 'the calendar switch')),
         'home-discoveries': _t(
             '`fha confirm discovery --list`, then `fha confirm discovery --edit N "new words"`.',
@@ -157,7 +157,10 @@ TRACE: dict[str, dict[str, Trace]] = {
         'stories': _t(
             'fha person edit {id} --section stories --text "..."; a shared story: '
             '`fha story edit NAME --text "..."`.',
-            Feed(HEADING, 'Stories', 'the `## Stories` part of the person file'), _STORIES),
+            Feed(HEADING, 'Stories', 'the `## Stories` part of the person file'), _STORIES,
+            Feed(TOOLS, 'newspaper', 'the newspaper sources about this person; past ten, one with no '
+                 'transcript shows only in Records until it has one'),
+            ),
         'research-notes': _t(
             'fha person note {id} --section research --text "..." (or `fha person edit-note`)',
             Feed(HEADING, 'Research Notes', 'the `## Research Notes` part of the person file')),

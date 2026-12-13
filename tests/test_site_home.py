@@ -1167,5 +1167,102 @@ class HomeScriptTests(unittest.TestCase):
         self.assertEqual(out, ['Pick two different people', 'No one by that name', ''])
 
 
+    # - the family calendar's week (TOOLING 12, "This week in the family") -
+
+    @staticmethod
+    def _rec(md, kind='birth', year=1850, direct=0, who='Ada'):
+        """A test event: one person of its own, in or out of the direct line."""
+        return [md, kind, year, direct, who]
+
+    def _week(self, today, recs):
+        """The ordered `md` and `who` of what the panel would show on `today`."""
+        people = [[r[4], f'persons/{n}.html', r[3]] for n, r in enumerate(recs)]
+        events = [[r[0], r[1], r[2], [n]] for n, r in enumerate(recs)]
+        return self._run(
+            f'const t = new Date({today[0]}, {today[1] - 1}, {today[2]});'
+            f'const r = H.calendarWeek({json.dumps({"people": people, "events": events})}, t);'
+            f'const people = {json.dumps(people)};'
+            'console.log(JSON.stringify(r.map(x => x.event[0] + " " + people[x.event[3][0]][0]'
+            ' + (x.today ? " (today)" : ""))));')
+
+    def test_the_week_runs_from_three_days_before_to_seven_days_after_today(self):
+        recs = [self._rec(f'06-{d:02d}', who=f'd{d}') for d in range(8, 26)]
+        got = self._week((2026, 6, 15), recs)
+        # 12 to 22 June is the window; the cap of 8 keeps the nearest to today
+        # (15th), shown in calendar order.
+        self.assertEqual(got, [f'06-{d:02d} d{d}' + (' (today)' if d == 15 else '')
+                               for d in range(12, 20)])
+        self.assertEqual(self._week((2026, 6, 15), [self._rec('06-11'), self._rec('06-23')]), [])
+
+    def test_a_week_that_crosses_a_month_end_reads_in_calendar_order(self):
+        recs = [self._rec('07-02', who='b'), self._rec('06-29', who='a'),
+                self._rec('06-27', who='early'), self._rec('07-07', who='late'),
+                self._rec('07-08', who='after')]
+        self.assertEqual(self._week((2026, 6, 30), recs),
+                         ['06-27 early', '06-29 a', '07-02 b', '07-07 late'])
+
+    def test_a_week_that_crosses_the_new_year_reads_december_before_january(self):
+        recs = [self._rec('01-03', who='jan'), self._rec('12-30', who='dec'),
+                self._rec('12-28', who='before'), self._rec('01-08', who='later')]
+        self.assertEqual(self._week((2026, 12, 31), recs),
+                         ['12-28 before', '12-30 dec', '01-03 jan'])
+        # Early January looks back into December.
+        self.assertEqual(self._week((2027, 1, 2), recs), ['12-30 dec', '01-03 jan', '01-08 later'])
+
+    def test_29_february_counts_as_the_28th_in_a_year_without_one(self):
+        recs = [self._rec('02-29', who='leapday')]
+        self.assertEqual(self._week((2027, 2, 27), recs), ['02-29 leapday'])
+        self.assertEqual(self._week((2027, 3, 4), recs), [])   # past the 28th, gone
+        self.assertEqual(self._week((2028, 2, 27), recs), ['02-29 leapday'])
+        self.assertEqual(self._week((2028, 3, 4), recs), [])
+
+    def test_the_rows_are_shown_in_calendar_order_then_year_then_name(self):
+        recs = [self._rec('06-14', who='plain-early'),
+                self._rec('06-20', direct=1, who='line-late'),
+                self._rec('06-16', direct=1, year=1900, who='line-b'),
+                self._rec('06-16', direct=1, year=1850, who='line-z'),
+                self._rec('06-16', direct=1, year=1850, who='line-a')]
+        self.assertEqual(self._week((2026, 6, 15), recs),
+                         ['06-14 plain-early', '06-16 line-a', '06-16 line-z', '06-16 line-b',
+                          '06-20 line-late'])
+
+    def test_todays_events_come_first_then_the_direct_line_then_the_nearest(self):
+        # Seven fit besides the two of today: the cap picks by that rule
+        # (today, direct line, nearness), and the page then shows them by date.
+        recs = [self._rec('06-15', who='today-a'), self._rec('06-15', who='today-b')]
+        recs += [self._rec(f'06-{d}', direct=1, who=f'line{d}') for d in (17, 18, 19, 20, 21, 22)]
+        recs += [self._rec('06-16', who='near'), self._rec('06-12', who='far')]
+        got = self._week((2026, 6, 15), recs)
+        self.assertEqual(len(got), 8)
+        self.assertEqual(got[:2], ['06-15 today-a (today)', '06-15 today-b (today)'])
+        self.assertIn('06-22 line22', got)          # the direct line outranks nearness
+        self.assertNotIn('06-16 near', got)
+        self.assertNotIn('06-12 far', got)
+
+    def test_eight_direct_line_events_later_in_the_week_do_not_push_out_todays(self):
+        recs = [self._rec('06-15', who='today')]
+        recs += [self._rec(f'06-{d}', direct=1, who=f'line{d}') for d in range(16, 24)][:7]
+        recs += [self._rec('06-22', direct=1, who='line-extra'), self._rec('06-21', direct=1, who='x')]
+        got = self._week((2026, 6, 15), recs)
+        self.assertEqual(len(got), 8)
+        self.assertIn('06-15 today (today)', got)
+
+    def test_more_than_eight_events_today_are_cut_to_eight(self):
+        recs = [self._rec('06-15', who=f't{n}') for n in range(10)]
+        recs.append(self._rec('06-22', direct=1, who='line'))
+        got = self._week((2026, 6, 15), recs)
+        self.assertEqual(len(got), 8)
+        self.assertTrue(all(g.endswith('(today)') for g in got), got)
+
+    def test_nothing_in_the_window_is_an_empty_list(self):
+        self.assertEqual(self._week((2026, 6, 15), [self._rec('01-01')]), [])
+        self.assertEqual(self._week((2026, 6, 15), []), [])
+
+    def test_a_line_reads_date_year_kind_and_people(self):
+        out = self._run('console.log(JSON.stringify(['
+                        ' H.calendarDate("06-04", 1850), H.CALENDAR_WORDS.death]));')
+        self.assertEqual(out, ['4 June 1850', 'Died'])
+
+
 if __name__ == '__main__':
     unittest.main()
