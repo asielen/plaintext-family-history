@@ -27270,6 +27270,10 @@ class _SiteBuilder:
         for c in rows:
             key = self._place_fact_key(c)
             ident = key[:3] if key and key[0] in ('job', 'member') else key
+            # A record whose words link a person, a place or another record
+            # ("named in the Cole letter") keeps its own row, words and link.
+            if ident is not None and '[[' in str(c['value'] or ''):
+                ident = None
             if ident is None:
                 order.append([c])
             else:
