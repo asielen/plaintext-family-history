@@ -355,8 +355,11 @@ def _read(text: Any, skip_first: bool = False, lead_weak: bool = False) -> _Read
         if state and (not country or country in _STATE_COUNTRIES):
             parts.pop()
             out.state = state
-        elif out.country and country not in _STATE_COUNTRIES and len(parts) >= 2:
-            out.state = parts.pop()      # a region: Ile-de-France, Staffordshire
+        elif (out.country and country not in _STATE_COUNTRIES and len(parts) >= 2
+              and not _MULTI_RE.search(parts[-1])):
+            # A region: Ile-de-France, Staffordshire. Not "France / London":
+            # that joins two places, and the loop below says so.
+            out.state = parts.pop()
     # The dot mattered only to read "Pa." as a state.
     parts = [p.rstrip('.').strip() for p in parts]
     found: list[tuple[str, bool]] = []    # candidates in order, '' where a county stood
@@ -410,17 +413,21 @@ def _country_key(country: str | None) -> str:
 
 
 def _town_key(name: str, state: str | None, country: str | None) -> tuple[str, str]:
-    """A town's key. A township's or district's key leaves out the word
-    that says so, so "Franklin Township", "Franklin Twp." and "Dry Fork
-    Magisterial District" against "Dry Fork District" read as one place.
-    "St.", "Ste.", "Mt." and "Ft." are spelled out, so "St. Louis" and
-    "Saint Louis" are one town."""
-    words = fold_place_words(_DIVISION_NAME_RE.sub(' ', name)) or fold_place_words(name)
+    """A town's key. A township's or district's key writes the word that
+    says so one way, so "Franklin Township" and "Franklin Twp.", and "Dry
+    Fork Magisterial District" and "Dry Fork District", read as one place,
+    while "Franklin Township" and the town of Franklin stay two. "St.",
+    "Ste.", "Mt." and "Ft." are spelled out, so "St. Louis" and "Saint
+    Louis" are one town."""
+    named = _TOWNSHIP_NAME_RE.sub(' township ', _DISTRICT_NAME_RE.sub(' district ', name))
+    words = fold_place_words(named) or fold_place_words(name)
     folded = ' '.join(_SPELLED_OUT.get(w, w) for w in words)
     return (folded, _region(state, country))
 
 
 _SPELLED_OUT = {'st': 'saint', 'ste': 'sainte', 'mt': 'mount', 'ft': 'fort'}
+_TOWNSHIP_NAME_RE = re.compile(r"\b(?:civil\s+)?(?:township|twp)\b\.?", re.IGNORECASE)
+_DISTRICT_NAME_RE = re.compile(r"\b(?:(?:magisterial|civil)\s+)?district\b\.?", re.IGNORECASE)
 
 
 _DIVISION_NAME_RE = re.compile(r"\b(?:magisterial|civil)?\s*(?:township|twp|district)\b\.?",
@@ -506,8 +513,7 @@ class TownReader:
                                   weak=_kind(self._places[lid]) in _WEAK_KINDS)
             if town.level == 'none':
                 return own if own.level != 'none' else town
-            if own.level == 'town' and (_region(own.state, own.country)
-                                        == _region(town.state, town.country)):
+            if own.level == 'town' and _inside(own, town):
                 return own
             return town
         if text:
@@ -592,8 +598,12 @@ class TownReader:
             # Its own name is read, not skipped, so the part after it is the
             # county ("Franklin Township, Johnson, Indiana").
             reading = _read(text)
-            if not self._finest(reading):
-                reading.township = name or first
+            own = name or first
+            if not self._finest(reading) and not (_ADDRESS_RE.search(own) or _WARD_RE.search(own)
+                                                  or _BUILDING_RE.search(own)):
+                # Never a ward or a building: "Fourth Ward" is no town,
+                # whatever kind it is registered as.
+                reading.township = own
             town = self._decide(reading, text, registered=True)
             if town.level == 'town' and _fold(town.name) == _fold(name):
                 town = Town(town.level, town.name, town.key, town.state, town.county,
@@ -735,6 +745,32 @@ class TownReader:
             return Town('country', reading.country, ('', _country_key(reading.country)), None,
                         reading.county, reading.country)
         return Town('none', phrase, None, None, reading.county, None)
+
+
+def _country_group(key: str) -> str:
+    """A folded country key with its other spellings made one: every way of
+    writing the United States, and the United Kingdom with its four parts."""
+    if key in _STATE_COUNTRIES and key != 'canada':
+        return 'us'
+    if key in _UK or key in _UK_PARTS:
+        return 'uk'
+    return key
+
+
+def _inside(own: Town, coarse: Town) -> bool:
+    """Whether the town the words name lies in the registry's state or
+    country: states compared for a state, countries for a country. A town
+    whose words give a U.S. state or Canadian province and no country lies
+    in the United States or Canada."""
+    if coarse.level == 'state':
+        return _region(own.state, own.country) == _region(coarse.state, coarse.country)
+    if coarse.level == 'country':
+        mine = _country_group(_country_key(own.country))
+        theirs = _country_group(_country_key(coarse.country))
+        if mine:
+            return mine == theirs
+        return bool(own.state) and theirs in ('us', 'canada')
+    return False
 
 
 def coarser(town: Town) -> Town:

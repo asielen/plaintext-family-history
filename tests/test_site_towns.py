@@ -224,7 +224,7 @@ class PlaceText(unittest.TestCase):
     def test_township_is_a_town_only_when_nothing_finer_is_named(self):
         town = self.towns.town_of(None, 'Franklin Township, Newton County, Missouri')
         self.assertEqual((town.level, town.name, town.key),
-                         ('town', 'Franklin Township', ('franklin', 'missouri')))
+                         ('town', 'Franklin Township', ('franklin township', 'missouri')))
         town = self.towns.town_of(None, 'Lockwood, Franklin Township, Missouri')
         self.assertEqual(town.name, 'Lockwood')
 
@@ -518,6 +518,61 @@ class SecondAuditFindings(unittest.TestCase):
                            ('rural Lockwood, Kansas', 'Lockwood')):
             with self.subTest(text=text):
                 self.assertEqual(self.town(text)[:2], ('town', want))
+
+
+class ReviewFindings(unittest.TestCase):
+    """Shapes the PR review found that still gave a wrong place."""
+
+    def test_a_township_and_a_town_of_one_name_stay_two_places(self):
+        towns = site_towns.TownReader(dict([
+            _place('l-0000000a01', 'Quillan Township', 'Quillan Township, Breton County, Kansas, USA',
+                   kind='township'),
+            _place('l-0000000a02', 'Quillan', 'Quillan, Breton County, Kansas, USA', kind='town')]))
+        town = towns.town_of(None, 'Quillan, Kansas')
+        township = towns.town_of(None, 'Quillan Twp., Kansas')
+        self.assertEqual((town.name, town.place_id), ('Quillan', 'l-0000000a02'))
+        self.assertEqual(township.place_id, 'l-0000000a01')
+        self.assertNotEqual(town.key, township.key)
+        # One township written two ways is still one place.
+        self.assertEqual(township.key, towns.town_of(None, 'Quillan Township, Kansas').key)
+        self.assertEqual(towns.town_of('l-0000000a01').key, township.key)
+
+    def test_a_claim_linked_to_its_country_or_state_takes_the_town_its_words_name(self):
+        towns = site_towns.TownReader(dict([
+            *REGISTRY.items(),
+            _place('l-0000000a03', 'USA', 'USA', kind='country'),
+            _place('l-0000000a04', 'United Kingdom', 'United Kingdom', kind='country')]))
+        for lid, text, want in (
+                ('l-0000000a03', 'Fairview, Kansas, USA', ('town', 'Fairview', 'l-0000000001')),
+                ('l-0000000a03', 'Lockwood, Kansas', ('town', 'Lockwood', None)),
+                ('l-0000000a04', 'Ashford, England', ('town', 'Ashford', None)),
+                ('l-0000000008', 'Lockwood, Kansas, USA', ('town', 'Lockwood', None)),
+                # Words naming a town in another country or state do not.
+                ('l-0000000a03', 'Ashford, England', ('country', 'USA', None)),
+                ('l-0000000008', 'Lockwood, Ohio', ('state', 'Kansas', None))):
+            with self.subTest(lid=lid, text=text):
+                town = towns.town_of(lid, text)
+                self.assertEqual((town.level, town.name, town.place_id), want)
+
+    def test_two_places_abroad_name_no_town(self):
+        for text in ('Paris, France / London, England', 'Paris, France to London, England',
+                     'Paris, France and London, England', 'Paris, France or London, England'):
+            with self.subTest(text=text):
+                town = site_towns.TownReader({}).town_of(None, text)
+                self.assertEqual((town.level, town.name, town.key), ('none', text, None))
+
+    def test_a_ward_registered_as_a_district_is_no_town(self):
+        towns = site_towns.TownReader(dict([_place(
+            'l-0000000a05', 'Fourth Ward', 'Fourth Ward, Breton County, Kansas, USA',
+            kind='district')]))
+        town = towns.town_of('l-0000000a05')
+        self.assertEqual((town.level, town.name, town.place_id), ('state', 'Kansas', None))
+        self.assertEqual(towns.town_of(None, 'Fourth Ward, Breton County, Kansas, USA').level,
+                         'state')
+        # A district with a plain name is still the town when nothing finer is named.
+        towns = site_towns.TownReader(dict([_place(
+            'l-0000000a06', 'Dry Fork', 'Dry Fork, Breton County, Kansas, USA', kind='district')]))
+        self.assertEqual(towns.town_of('l-0000000a06').place_id, 'l-0000000a06')
 
 
 class BothSitesShareTheReader(unittest.TestCase):
