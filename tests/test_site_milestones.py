@@ -449,13 +449,38 @@ class DoingRowTests(_Seeded):
                         f'Thomas Hartley, member, Millbrook Masonic Lodge No. 12 ({year} roster)',
                         date_edtf=year, persons=(TOM,), roles={TOM: 'member'})
             self.conn.execute("UPDATE claims SET subtype = 'member-of' WHERE id = ?", (cid,))
-        s = self._source(3, 'Courier', kind='newspaper', people=(TOM,))
+        s = self._source(3, 'Hartley family letters', kind='letter', people=(TOM,))
         self._claim('c-0000000004', s, 'event', 'Thomas Hartley spent a week hunting',
                     date_edtf='1883-12', place_text='Millbrook', persons=(TOM,))
         self.conn.execute("UPDATE claims SET subtype = 'hunting trip' WHERE id = 'c-0000000004'")
         lines = self._page()
         self.assertIn('1882 Member of Millbrook Masonic Lodge No. 12 (2 records)', lines)
         self.assertIn('December 1883 Hunting trip in Millbrook', lines)
+
+    def test_a_newspaper_mention_is_no_milestone(self):
+        # A newspaper item's event ("lost a horse") or lone membership is
+        # a mention, not a milestone: it stays in Stories and Records.
+        self._thomas()
+        s = self._source(2, 'Courier', kind='newspaper', people=(TOM,))
+        self._claim('c-0000000002', s, 'event', 'Hartley lost a horse to the fever',
+                    date_edtf='1883-12', place_text='Millbrook', persons=(TOM,))
+        self._claim('c-0000000003', s, 'relationship',
+                    'Thomas Hartley, member, Millbrook Grange', date_edtf='1884',
+                    persons=(TOM,), roles={TOM: 'member'})
+        self.conn.execute("UPDATE claims SET subtype = 'member-of' WHERE id = 'c-0000000003'")
+        lines = self._page()
+        self.assertEqual(lines, ['14 March 1840 Born in Millbrook'])
+
+    def test_a_membership_his_obituary_names_is_a_row(self):
+        self._thomas()
+        s = self._source(2, 'Obituary - Thomas Hartley, Millbrook Courier', kind='newspaper',
+                         people=(TOM,))
+        self._claim('c-0000000002', s, 'relationship',
+                    'Thomas Hartley, member, Millbrook Grange', date_edtf='1912',
+                    persons=(TOM,), roles={TOM: 'member'})
+        self.conn.execute("UPDATE claims SET subtype = 'member-of' WHERE id = 'c-0000000002'")
+        lines = self._page()
+        self.assertIn('1912 Member of Millbrook Grange', lines)
 
     def test_schools_join_a_later_degree(self):
         self._thomas()
@@ -704,7 +729,7 @@ class _Busy(unittest.TestCase):
 
 
 class BusyManTests(_Busy):
-    """Amos Walter Hartley: seventy-eight timeline lines before, twenty now."""
+    """Amos Walter Hartley: seventy-eight timeline lines before, nineteen now."""
 
     @classmethod
     def setUpClass(cls):
@@ -713,11 +738,11 @@ class BusyManTests(_Busy):
         busy_person.build_busy_site(cls.root, cls.out, site, linked=False)
         cls.page = (cls.out / 'persons' / f'{cls.ids["man"]}.html').read_text(encoding='utf-8')
 
-    def test_his_life_in_twenty_rows(self):
-        # Eighteen rows of his life, and two of the 21 newspaper items about
-        # him (each an `event` claim of his own, one row each): those rows go
-        # first when a life is over twenty, the fewest records and the
-        # earliest first, so the last two fill the page to twenty.
+    def test_his_life_in_nineteen_rows(self):
+        # Word for word, each row with its town. His 21 newspaper items
+        # (`event` claims of his own) are mentions, not milestones: no row.
+        # His day in Pellham comes from the town's printed program, not a
+        # newspaper, so it is a row of his own events.
         self.assertEqual(_lines(self.page), [
             '14 March 1838 Born in Ashford (3 records)',
             '3 September 1862 Father Ezra Hartley died in Ashford',
@@ -728,6 +753,7 @@ class BusyManTests(_Busy):
             '14 June 1870 Worked as a miller in Millbrook',
             '20 January 1871 Mother Lydia Fenwick died in Ashford',
             '19 May 1872 Daughter Nellie Hartley born in Millbrook',
+            '4 July 1875 Visit in Pellham',
             '9 June 1880 Worked as a grocer in Millbrook',
             '5 October 1881 Married Harriet Dunn in Millbrook',
             'by 1886 Living in Stowbridge (5 records)',
@@ -735,18 +761,15 @@ class BusyManTests(_Busy):
             '1 June 1892 Worked as a postmaster in Stowbridge (2 records)',
             '20 April 1893 Married Nora Lindqvist in Stowbridge',
             '3 July 1895 Daughter Ruth Hartley born in Stowbridge',
-            '1 January 1902 A newspaper noted that Hartley lost a horse to the fever, a fine bay mare',
-            '15 November 1904 A newspaper noted that Hartley gave a supper for the lodge on the '
-            'anniversary',
             '11 February 1906 Died in Stowbridge (4 records)',
             '15 February 1906 Buried in Millbrook (3 records)',
         ])
 
     def test_no_newspaper_job_and_no_undated_record_makes_a_row(self):
-        # His one-off newspaper jobs (hauling, the ferry, the livery) make
-        # no row; his trip to Pellham, an event of his own, went first.
+        # His one-off newspaper jobs (hauling, the ferry, the livery) and
+        # newspaper mentions make no row.
         text = ' '.join(_lines(self.page))
-        for words in ('hauling', 'ferryman', 'livery', 'Pellham', 'Quillan'):
+        for words in ('newspaper', 'hauling', 'ferryman', 'livery', 'Quillan'):
             self.assertNotIn(words, text)
 
     def test_the_records_list_stays_complete(self):
@@ -758,7 +781,7 @@ class BusyManTests(_Busy):
         res = site_trace.trace(self.root, f'persons/{self.ids["man"]}.html', 'timeline',
                                out_dir=self.out)
         rows = [r for r in res['answer']['rows'] if not r['left_off']]
-        self.assertEqual(len(rows), 20)
+        self.assertEqual(len(rows), 19)
         born = rows[0]
         self.assertEqual((born['rule'], len(born['claims'])), ('birth', 3))
         wed = next(r for r in rows if 'Sarah' in r['words'])

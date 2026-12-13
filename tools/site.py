@@ -19380,19 +19380,12 @@ class _SiteBuilder:
                 continue
             value = self._value_words(_drop_type_lead(r['value'] or '', r['type']))
             if r['type'] == 'occupation':
-                src = self.source_meta.get(normalize_id(str(r['source_id'] or '')))
-                news = str((src['source_type'] if src is not None else '') or '').strip().lower() \
-                    == 'newspaper'
+                news = self._milestone_news(r)
                 job = site_milestones.job_phrase(value, names, sentences=not news)
                 if job:
                     key = site_milestones.job_key(job)
                     job_words.setdefault(key, job)
-                    # A career an obituary or a long-span item sums up counts
-                    # as a record of the job, not a passing mention.
-                    years = self._claim_years(r['date_edtf'], r['date_min'])
-                    passing = news and not ((years and years[1] > years[0])
-                                            or self._milestone_obituary(pid, r))
-                    jobs.setdefault(key, []).append((r, passing))
+                    jobs.setdefault(key, []).append((r, self._milestone_passing(pid, r)))
             elif r['type'] == 'education':
                 info = site_milestones.school_of(value)
                 if info:
@@ -19453,7 +19446,12 @@ class _SiteBuilder:
         the member, `relationship_role_key`), at its first record, counting
         every record of it; and one for each dated `event` claim of their
         own that no event record gathers ("Hunting trip"), its words its
-        subtype, else the record's line as the timeline wrote it. Other ties
+        subtype, else the record's line as the timeline wrote it. A
+        newspaper item is a mention, not a milestone: its event claim makes
+        no row (it stays in Stories and Records; an event record it belongs
+        to is a row of its own), and a membership known only from newspaper
+        items makes none unless one sums it up, as for a job (an obituary,
+        or a date over more than one year, `_milestone_passing`). Other ties
         make no row. These rows go first when a life is over twenty
         (`site_milestones.fit_rows`)."""
         pid, page_dir = ctx['pid'], ctx['page_dir']
@@ -19475,7 +19473,8 @@ class _SiteBuilder:
                     key = site_milestones.job_key(org)
                     org_words.setdefault(key, org)
                     orgs.setdefault(key, []).append(r)
-            elif r['type'] == 'event' and self._milestone_about(pid, r):
+            elif r['type'] == 'event' and self._milestone_about(pid, r) \
+                    and not self._milestone_news(r):
                 kind = str(r['subtype'] or '').strip()
                 prep, place = self._milestone_place(self._milestone_town(r), r['place_text'],
                                                     page_dir)
@@ -19483,9 +19482,26 @@ class _SiteBuilder:
                     else None
                 self._milestone_add(ctx, rows, site_milestones.OWN_EVENT, r, words, [r])
         for key, recs in orgs.items():
+            if all(self._milestone_passing(pid, x) for x in recs):
+                continue
             recs.sort(key=lambda x: self._milestone_when(ctx, x))
             self._milestone_add(ctx, rows, site_milestones.MEMBERSHIP, recs[0],
                                 f'Member of {_escape(org_words[key])}', recs)
+
+    def _milestone_news(self, r) -> bool:
+        """Whether a claim's record is a newspaper item."""
+        src = self.source_meta.get(normalize_id(str(r['source_id'] or '')))
+        return str((src['source_type'] if src is not None else '') or '').strip().lower() \
+            == 'newspaper'
+
+    def _milestone_passing(self, pid: str, r) -> bool:
+        """Whether a claim is a passing newspaper mention: a newspaper item
+        that does not sum up a career (an obituary, `_milestone_obituary`,
+        or a date over more than one year)."""
+        if not self._milestone_news(r):
+            return False
+        years = self._claim_years(r['date_edtf'], r['date_min'])
+        return not ((years and years[1] > years[0]) or self._milestone_obituary(pid, r))
 
     def _milestone_obituary(self, pid: str, r) -> bool:
         """Whether a newspaper claim sits in the person's obituary: its

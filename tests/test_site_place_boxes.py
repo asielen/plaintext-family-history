@@ -449,10 +449,10 @@ class BusyManPageTests(unittest.TestCase):
             self.assertNotIn(name, text)
 
     def test_the_visit_sits_inside_its_box_and_the_burial_after_the_last(self):
-        # The Pellham day opens no box of its own, and makes no row either
-        # (TOOLING §12, "Life at a glance: one row per fact": a one-day
-        # visit is none of the life's facts); the Millbrook box holds his
-        # work there. The burial in Millbrook's cemetery opens no Millbrook
+        # The Pellham day opens no box of its own. Its record is a town
+        # program, not a newspaper item, so it is a row of his own events
+        # (TOOLING §12, "Life at a glance: one row per fact"), inside the
+        # Millbrook box with his work there. The burial in Millbrook's cemetery opens no Millbrook
         # box: it comes after the death that closes the Stowbridge box, so
         # it sits outside every box.
         boxes = re.findall(r'<p class="tl-place([^"]*)"[^>]*>(.*?)</p>\s*<ul class="tl">(.*?)</ul>',
@@ -461,6 +461,7 @@ class BusyManPageTests(unittest.TestCase):
                   ' '.join(re.sub(r'<[^>]+>', ' ', b).split()).split()[1]): l
                  for c, b, l in boxes}
         self.assertNotIn('Pellham', lines)
+        self.assertRegex(lines['Millbrook'], r'Visit in <a [^>]*>Pellham</a>')
         self.assertIn('Worked as a miller', lines['Millbrook'])
         self.assertNotIn('Buried', lines['Stowbridge'])
         self.assertIn('Buried', lines[''])
