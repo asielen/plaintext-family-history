@@ -68,11 +68,13 @@
 {%- endmacro %}
 
 {%- macro dm_note(m) -%}
+{#- One plain sentence: how many places have no position to draw, and how
+    many more were left off so the map stays readable. -#}
 {%- if m.left_out or m.more %}
 <p class="dm-note">
-  {%- if m.left_out %}{{ '{:,}'.format(m.left_out) }} {{ 'place is' if m.left_out == 1 else 'places are' }} not on the map.{% endif %}
-  {%- if m.left_out and m.more %} {% endif %}
-  {%- if m.more %}{{ '{:,}'.format(m.more) }} more {{ 'place is' if m.more == 1 else 'places are' }} not shown.{% endif %}</p>
+  {%- if m.left_out %}{{ '{:,}'.format(m.left_out) }} {{ 'place has' if m.left_out == 1 else 'places have' }} no map position yet
+    {%- if m.more %}, and {{ '{:,}'.format(m.more) }} more {{ 'is' if m.more == 1 else 'are' }} left off to keep the map readable.{% else %}.{% endif %}
+  {%- else %}{{ '{:,}'.format(m.more) }} more {{ 'place is' if m.more == 1 else 'places are' }} left off to keep the map readable.{% endif %}</p>
 {%- endif -%}
 {%- endmacro %}
 

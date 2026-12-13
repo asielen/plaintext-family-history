@@ -98,7 +98,7 @@ TRACE: dict[str, dict[str, Trace]] = {
         'featured-article': _t(
             'Which story is picked: `fha site set featured_article_min_words N`. Its words: the '
             'newspaper source\'s transcript (the transcribe-source skill).',
-            Feed(TOOLS, 'newspaper', 'a newspaper source with a transcript, picked by the tools'),
+            Feed(TOOLS, 'newspaper', 'a newspaper source with a transcript, one story per person, picked by the tools'),
             Feed(SETTING, 'featured_article_min_words', 'how long a story must be to be picked')),
         'family-lines': _t(
             'A family name\'s words: edit notes/surnames/NAME.md. The cards follow the people.',
@@ -106,7 +106,7 @@ TRACE: dict[str, dict[str, Trace]] = {
             Feed(NOTE, 'notes/surnames/', 'the words for each family name, in notes/surnames/')),
         'other-ways': _t(TOOLS_EDIT, Feed(TOOLS, 'links', 'the map, time bar, charts and graves pages')),
         'home-stories': _t(_STORY_EDIT, _STORIES,
-                           Feed(TOOLS, 'newspaper', 'newspaper sources with a transcript')),
+                           Feed(TOOLS, 'newspaper', 'newspaper sources with a transcript, one per person')),
         'this-week': _t(FACT_EDIT, Feed(CLAIMS, 'dated', 'accepted claims whose date falls this week')),
         'recently-added': _t(TOOLS_EDIT, Feed(TOOLS, 'created', 'the records added most lately')),
         'this-month': _t(FACT_EDIT + ' To turn the panel off: `fha site set calendar false`.',

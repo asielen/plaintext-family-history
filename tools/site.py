@@ -4318,6 +4318,59 @@ def _opening_lines(text: str, limit: int) -> str:
     return ' '.join(words[:limit]).rstrip(',;:') + '…'
 
 
+# The line a transcriber's tool puts under its heading: that a program read
+# the picture and the picture is the evidence (or that `fha source extract`
+# copied the PDF's text). A short paragraph that says so, before any of the
+# article's own words, is the notice; the same words later in the article are
+# the article's.
+_TR_NOTICE_RE = re.compile(r'\s*(?:read and typed out from|machine-extracted from)', re.I)
+_TR_ID_TAG_RE = re.compile(r'[ \t]*\[[a-z]-[0-9a-z]{10}\]')
+
+
+def _article_words(text: str) -> str:
+    """A transcription's own words for the home card, without what the
+    transcriber added around them: its headings, its notice that an AI
+    pass read the picture, the page labels, rules and bracketed record
+    ids. The source page shows those as headings and page marks beside the
+    words (`_transcript_to_html`); the card quotes the article, so it
+    leaves them out, by the same tests of what is a heading or a page."""
+    kept: list[str] = []
+    paragraphs = re.split(r'\n[ \t]*\n', (text or '').replace('\r\n', '\n').replace('\r', '\n'))
+    for para in paragraphs:
+        if not kept and _TR_NOTICE_RE.match(para) and _word_count(para) <= 120:
+            continue
+        lines = []
+        for line in para.split('\n'):
+            lone = _TR_PAGE_LINE_RE.match(line)
+            if (_transcript_heading(line) or _TR_RULE_RE.match(line)
+                    or (lone and (_transcript_page_key(lone.group(1))
+                                  or _TR_ID_TAG_RE.fullmatch(f'[{lone.group(1)}]')))):
+                continue
+            lines.append(_TR_ID_TAG_RE.sub('', line))
+        if any(ln.strip() for ln in lines):
+            kept.append('\n'.join(lines))
+    return '\n\n'.join(kept)
+
+
+def _one_per_person(items: list[dict], *, fill: bool = True) -> list[dict]:
+    """`items` ranked so no one leads more than one pick: the first item of
+    each lead person (`lead`, the person it is mostly about, or None), in
+    their order, then, with `fill`, the items passed over, in their order,
+    so a list is never shorter than without the rule. An item with no lead
+    is its own person. Only the first few are shown, so a much-written-about
+    ancestor takes one slot and the rest go to others."""
+    seen: set = set()
+    firsts, rest = [], []
+    for item in items:
+        lead = item['lead']
+        if lead is not None and lead in seen:
+            rest.append(item)
+            continue
+        seen.add(lead)
+        firsts.append(item)
+    return firsts + rest if fill else firsts
+
+
 def _without_printed_headline(text: str, title: str) -> str:
     """A transcription without the headline the paper printed over it, so
     the home card does not show the article's title twice: the first line
@@ -26232,6 +26285,7 @@ class _SiteBuilder:
         # `created:`): only events the shared reader shows (SPEC §21a), so a
         # withheld one adds no line and no month.
         event_month = {eid: month_of(v.created) for eid, v in self.event_views.items()}
+        event_created = {eid: v.created for eid, v in self.event_views.items()}
         all_months = sorted(
             {m for m in (set(facts) | set(discoveries)
                          | {month_of(v) for v in first_seen.values()}
@@ -26266,6 +26320,15 @@ class _SiteBuilder:
                                for eid in self._sorted_event_ids(
                                    e for e, m in event_month.items() if m == key)],
                 'discoveries': discoveries.get(key, []),
+                # The days those new pages, records and events were added
+                # (their dates are day-precise; the month is a grouping), so
+                # the home page can tell a bulk import from a month of work.
+                'new_days': sorted(
+                    {str(d).strip()[:10] for d in (
+                        *(first_seen[pid] for pid in first_seen if month_of(first_seen[pid]) == key),
+                        *(source_first[sid] for sid in source_first if month_of(source_first[sid]) == key),
+                        *(event_created.get(e) for e, m in event_month.items() if m == key))
+                     if d}),
             })
         self._whats_new_cache = (months, len(all_months) > 12)
         return self._whats_new_cache
@@ -29100,6 +29163,69 @@ class _SiteBuilder:
             rows.append(row)
         return rows
 
+    def _home_newspaper_rows(self, page_dir: Path) -> list[dict]:
+        """The home page's "From the newspapers": the newest clippings that
+        have the article's words on file (an index entry, a title and a
+        date with no text, is left to the Stories page), one per person so
+        one much-written-about ancestor does not take every row."""
+        stories = self._newspaper_stories(page_dir)
+        rows = self._newspaper_rows(page_dir)
+        leads = self._clipping_leads([n['sid'] for n in stories])
+        picks = [dict(row, lead=leads.get(n['sid']))
+                 for n, row in zip(stories, rows) if self._source_texts(n['sid'])[0]]
+        picks = sorted(picks, key=lambda r: (r['year'] or '0000'), reverse=True)
+        picks = sorted(_one_per_person(picks)[:_HOME_STORIES],
+                       key=lambda r: (r['year'] or '0000'), reverse=True)
+        for r in picks:
+            del r['lead']
+        return picks
+
+    def _clipping_leads(self, sids) -> dict[str, int | None]:
+        """For each record, who it is mostly about, as a position in the
+        search file's people: the shown person who is the subject
+        (`claim_subjects`) of the most accepted claims the site shows on
+        it; ties go to the one named first; with no such claim, the first
+        of the record's `people:`. None when it names no one shown."""
+        people = self._search_entries()['people']
+        person_at = {_href_id(e['href']): i for i, e in enumerate(people)}
+
+        def at(pid):
+            meta = self.person_meta.get(pid)
+            return person_at.get(self._shown_row(meta)['id']) if meta is not None else None
+
+        status = self._status_sql("status = 'accepted'")
+        out: dict[str, int | None] = {}
+        for sid in sids:
+            counts: dict[int, int] = {}
+            for c in self.conn.execute(
+                    f'SELECT id, type, source_id, status FROM claims WHERE source_id = ? {status} '
+                    'ORDER BY id', (sid,)).fetchall():
+                if self._withholds(lambda: (
+                        not self._claim_row_is_publishable(c['id'], c['source_id'], c['status'])
+                        or self._claim_verdicts.get(c['id']) == CLAIM_WITHHELD)):
+                    continue
+                shown = self._shown_claim_people(c['id'])
+                pairs = claim_role_pairs(
+                    (r['person_id'], r['role']) for r in self.conn.execute(
+                        'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                        'ORDER BY position', (c['id'],)))
+                for pid in claim_subjects(c['type'], pairs):
+                    pos = at(pid) if pid in shown else None
+                    if pos is not None:
+                        counts[pos] = counts.get(pos, 0) + 1
+            if counts:
+                top = max(counts.values())
+                out[sid] = next(pos for pos, n in counts.items() if n == top)   # first named
+                continue
+            out[sid] = None
+            for r in self.conn.execute(
+                    'SELECT person_id FROM source_people WHERE source_id = ? ORDER BY rowid', (sid,)):
+                pos = at(r['person_id'])
+                if pos is not None:
+                    out[sid] = pos
+                    break
+        return out
+
     def build_stories_index(self) -> None:
         """`stories.html`, "Stories & events" (decision 15): the owner's
         written stories as picture cards (`_story_cards`), every event as a
@@ -29467,12 +29593,16 @@ class _SiteBuilder:
         out = []
         entries = self._search_entries()
         names = {_href_id(e['href']): _people_words(e, entries['people']) for e in entries['sources']}
+        leads = self._clipping_leads(self._public_newspapers())
         for sid in self._public_newspapers():
             row = self.source_meta[sid]
             transcript, _translation = self._source_texts(sid)
             if not transcript:
                 continue
-            words = _word_count(transcript['text'])
+            # The article's own words: the transcriber's heading, notice and
+            # page labels are not counted or quoted.
+            article = _article_words(transcript['text'])
+            words = _word_count(article)
             if words < self.featured_min_words:
                 continue
             thumb = self._record_thumb(sid, page_dir)
@@ -29489,14 +29619,18 @@ class _SiteBuilder:
                 # The paper it was printed in (`newspaper:`), else, on a
                 # record from before that field, its `repository:`.
                 'where': self._paper_or_holder(sid),
-                'opening': _opening_lines(_without_printed_headline(transcript['text'], row['title'] or ''),
+                'opening': _opening_lines(_without_printed_headline(article, row['title'] or ''),
                                           _FEATURED_OPENING_WORDS),
                 'words': words,
                 'sort': (str(row['date_min'] or '9999'), sid),
+                'lead': leads.get(sid),
             })
         out.sort(key=lambda a: a['sort'])
+        # One clipping per lead person, the oldest: a pick at random is
+        # not a slot to fill, so the others are not added back.
+        out = _one_per_person(out, fill=False)
         for a in out:
-            del a['sort']
+            del a['sort'], a['lead']
         return out
 
     def _paper_name(self, sid: str) -> str:
@@ -29524,10 +29658,12 @@ class _SiteBuilder:
         paper's name in `repository:`, so an archive full of them keeps
         showing it (SPEC §14). The source page shows the two apart."""
         paper = self._paper_name(sid)
-        if paper:
+        if paper and not is_placeholder_name(paper):
             return paper
         row = self.source_meta.get(sid)
-        return (self._plain_line(str(row['repository'] or '')) or '') if row is not None else ''
+        holder = (self._plain_line(str(row['repository'] or '')) or '') if row is not None else ''
+        # "unknown" or "none" says nothing: print nothing in its place.
+        return '' if is_placeholder_name(holder) else holder
 
     def _family_lines(self, page_dir: Path, used: set[str] | None = None) -> list[dict]:
         """"Start with a family line": the family names the site shows the
@@ -30021,8 +30157,7 @@ class _SiteBuilder:
             home_story['picture'] = {
                 'src': self._drawn_picture_href(story_standin(story_slugs[0], used_pictures), page_dir),
                 'drawn': True}
-        news_rows = self._newspaper_rows(page_dir)
-        news_rows = sorted(news_rows, key=lambda r: (r['year'] or '0000'), reverse=True)[:_HOME_STORIES]
+        news_rows = self._home_newspaper_rows(page_dir)
         # "Recently added" (T8): the newest records, people and events from
         # What's new's own months, behind its gates, so nothing here is
         # something the shared pages do not show. The month each was added
@@ -30036,6 +30171,11 @@ class _SiteBuilder:
                 for link in month[key]:
                     recent.append({'label': label, 'kind': kind, 'html': link,
                                    'when': month['label'] if self.show_whats_new else ''})
+        # A bulk import adds everything on one day; a list of one date tells
+        # the reader nothing about what is new, so it is left off. A new
+        # archive built over several days keeps its list.
+        if len({d for month in self._whats_new(page_dir)[0] for d in month['new_days']}) < 2:
+            recent = []
         recent = recent[:_HOME_RECENT]
         # The discoveries in the foot (T8), newest first, as cards (Z1).
         discovery_cards = self._discovery_cards(entries[-_HOME_DISCOVERIES:], page_dir)
