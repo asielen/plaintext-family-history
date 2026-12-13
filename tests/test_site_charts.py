@@ -443,8 +443,9 @@ class ChartDrawingTests(_ChartsBase):
         desc = drawn['desc_calvin']
         self.assertRegex(desc, r'chart-spouse chart-private[^>]*aria-label="Private"')
         self.assertIn('chart-private', desc)
-        # Nothing is drawn under the grown son's Private card.
-        self.assertEqual(desc.count('class="chart-line'), 1)
+        # Nothing is drawn under the grown son's Private card: the line from
+        # his parents' knot, and the one down to him, and no more.
+        self.assertEqual(desc.count('class="chart-line'), 2)
         self.assertIn('Private', drawn['sel_private'])
         self.assertNotIn('href', drawn['sel_private'])
         self.assertNotIn('data-chart-reroot', drawn['sel_private'])
@@ -621,6 +622,181 @@ class MarriageDrawingTests(unittest.TestCase):
                       'aria-label="Family group sheet: Calvin and Louisa">'
                       '<title>Family group sheet: Calvin and Louisa</title>', svg)
         self.assertIn('>m. 1898</text>', svg)
+
+
+def _paths(svg: str, kind: str) -> list[list[tuple[float, float]]]:
+    """Every `chart-<kind>` path of a drawing as lists of corner points,
+    one list per sub-path (a double line is two sub-paths)."""
+    out = []
+    for cls, d in re.findall(r'<path class="(chart-[a-z -]+)" d="([^"]+)"', svg):
+        if not cls.split()[0] == f'chart-{kind}' and not (kind == 'line' and cls.startswith('chart-line')):
+            continue
+        for sub in re.findall(r'M[^M]+', d):
+            x, y = map(float, re.match(r'M([\d.-]+) ([\d.-]+)', sub).groups())
+            pts = [(x, y)]
+            for cmd, n in re.findall(r'([HV])([\d.-]+)', sub):
+                x, y = (float(n), y) if cmd == 'H' else (x, float(n))
+                pts.append((x, y))
+            out.append(pts)
+    return out
+
+
+def _boxes(svg: str) -> dict[str, tuple[float, float]]:
+    """Every person's box: name -> (x, y), 200 wide and 36 tall."""
+    return {n: (float(x), float(y)) for n, x, y in re.findall(
+        r'aria-label="([^",]+)[^"]*"[^>]*><rect x="([\d.]+)" y="([\d.]+)"', svg)}
+
+
+def _no_stroke_through_a_box(test, svg, why=''):
+    """No line, single or double, crosses the inside of any person's box."""
+    rects = [tuple(map(float, b)) for b in re.findall(
+        r'<rect x="([\d.-]+)" y="([\d.-]+)" width="(\d+)" height="(\d+)"', svg)]
+    for kind in ('line', 'marriage'):
+        for pts in _paths(svg, kind):
+            for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+                for bx, by, bw, bh in rects:
+                    inside_x = max(min(x1, x2), bx + 1) < min(max(x1, x2), bx + bw - 1) \
+                        or (bx + 1 < x1 < bx + bw - 1 and x1 == x2)
+                    inside_y = max(min(y1, y2), by + 1) < min(max(y1, y2), by + bh - 1) \
+                        or (by + 1 < y1 < by + bh - 1 and y1 == y2)
+                    test.assertFalse(inside_x and inside_y, (why, (x1, y1), (x2, y2), (bx, by)))
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class DescendantsKnotTests(unittest.TestCase):
+    """The descendants chart of a man with several wives (#773, 3c): a
+    child's line drops from the knot between the child's father and mother,
+    so the chart says which wife was whose; a later wife is joined to him by
+    the marriage line alone, off the children's trunk, and a marriage's
+    words never run into a box."""
+
+    @staticmethod
+    def _people(wives, kids):
+        """Thomas with `wives` ([id, name, year words]) and `kids`
+        ([id, name, mother id or None])."""
+        people = {'p-a': {'n': 'Thomas Hartley', 'y': '1846–1913', 's': 'm',
+                          'sp': [[w[0], w[2]] for w in wives]}}
+        for pid, name, year in wives:
+            people[pid] = {'n': name, 'y': '', 's': 'f', 'sp': [['p-a', year]]}
+        for pid, name, mother in kids:
+            people[pid] = {'n': name, 'y': '', 's': 'm',
+                           'p': [['p-a', '', '']] + ([[mother, '', '']] if mother else [])}
+        return {'start': 'p-a', 'people': people}
+
+    def _svg(self, data):
+        return _node("out(C.draw(data, C.initialState(data, '#type=descendants')).svg)", data)
+
+    THREE = [['p-b', 'Margaret Cole', '1874'], ['p-c', 'Ida Brown', '1906'], ['p-d', 'Nellie Reed', 'about 1909']]
+
+    @staticmethod
+    def _starts(svg):
+        return {pts[0] for pts in _paths(svg, 'line')}
+
+    def test_a_childs_line_drops_from_the_knot_between_its_parents(self):
+        data = self._people(self.THREE, [['p-e', 'Robert Hartley', 'p-b'], ['p-f', 'Edith Hartley', 'p-b']])
+        svg = self._svg(data)
+        at = _boxes(svg)
+        man_x, man_y = at['Thomas Hartley']
+        # The marriage line to Margaret runs from his box to hers.
+        line = next(p for p in _paths(svg, 'marriage') if p[0][0] == man_x + 200 and p[0][1] < man_y + 18)
+        knot_x = (line[0][0] + line[1][0]) / 2
+        starts = self._starts(svg)
+        self.assertTrue(any(x == knot_x and y > line[0][1] for x, y in starts), (knot_x, starts))
+        # None starts at his box: his children are Margaret's too.
+        self.assertFalse(any(y == man_y + 36 for x, y in starts), starts)
+
+    def test_a_later_wife_is_off_the_childrens_trunk(self):
+        data = self._people(self.THREE, [['p-e', 'Robert Hartley', 'p-b'], ['p-f', 'Edith Hartley', 'p-b']])
+        svg = self._svg(data)
+        at = _boxes(svg)
+        for wife in ('Ida Brown', 'Nellie Reed'):
+            row_mid = at[wife][1] + 18
+            for pts in _paths(svg, 'line'):
+                for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+                    self.assertFalse(x1 == x2 and min(y1, y2) < row_mid < max(y1, y2),
+                                     (wife, 'a child line runs past her row', pts))
+        # Joined to him by a marriage line from his own box, and by nothing else.
+        man_x, man_y = at['Thomas Hartley']
+        rail = [p for p in _paths(svg, 'marriage') if p[0][1] == man_y + 36 or p[0][1] > man_y + 36 and p[0][0] < man_x + 40]
+        self.assertTrue(rail, 'no marriage line leaves his box')
+        _no_stroke_through_a_box(self, svg)
+
+    def test_children_by_two_marriages_hang_from_their_own_knots(self):
+        data = self._people(self.THREE, [['p-e', 'Robert Hartley', 'p-b'], ['p-f', 'Warren Hartley', 'p-d']])
+        svg = self._svg(data)
+        at = _boxes(svg)
+        starts = self._starts(svg)
+        for wife in ('Margaret Cole', 'Nellie Reed'):
+            wx, wy = at[wife]
+            mark = next(p for p in _paths(svg, 'marriage') if p[1][0] == wx and abs(p[0][1] - (wy + 16.5)) < 0.1)
+            knot_x = (mark[0][0] + mark[1][0]) / 2
+            self.assertTrue(any(x == knot_x and wy + 18 < y < wy + 36 for x, y in starts), (wife, starts))
+        _no_stroke_through_a_box(self, svg)
+
+    def test_no_line_through_a_box_with_every_kind_of_child(self):
+        data = self._people(self.THREE, [['p-e', 'Robert Hartley', 'p-b'], ['p-f', 'Warren Hartley', 'p-d'],
+                                         ['p-g', 'Abel Hartley', None]])
+        data['people']['p-h'] = {'n': 'Ned Hartley', 'y': '', 's': 'm', 'p': [['p-e', '', '']]}
+        _no_stroke_through_a_box(self, self._svg(data))
+
+    def test_a_marriages_words_never_run_into_a_box(self):
+        for words in ('1874', 'before 1930', 'about 1909', 'between 1905 and 1909 (about)'):
+            data = self._people([['p-b', 'Margaret Cole', words], ['p-c', 'Ida Brown', words]],
+                                [['p-e', 'Robert Hartley', 'p-b']])
+            svg = self._svg(data)
+            labels = re.findall(r'class="chart-marriage-label" x="([\d.]+)" y="([\d.]+)"[^>]*>([^<]+)<', svg)
+            self.assertEqual(len(labels), 2, words)
+            for x, y, text in labels:
+                # 6 pixels a letter is wider than this size's real average.
+                half = 6 * len(text) / 2
+                for bx, by in _boxes(svg).values():
+                    if by <= float(y) <= by + 36:
+                        self.assertFalse(float(x) - half < bx + 200 and bx < float(x) + half,
+                                         (words, text, x, bx))
+            _no_stroke_through_a_box(self, svg, words)
+
+    def test_a_weak_or_guessed_later_marriage_is_drawn_that_way_all_the_way_to_her(self):
+        data = self._people(self.THREE, [['p-e', 'Robert Hartley', 'p-b']])
+        data['people']['p-a']['sp'][1].append('w')
+        data['people']['p-a']['sp'][2].append('h')
+        for pid, mark in (('p-c', 'w'), ('p-d', 'h')):
+            data['people'][pid]['sp'][0].append(mark)
+        svg = self._svg(data)
+        rails = re.findall(r'<path class="(chart-marriage chart-marriage-rail[^"]*)"', svg)
+        self.assertEqual(rails, ['chart-marriage chart-marriage-rail chart-line-weak',
+                                 'chart-marriage chart-marriage-rail chart-line-guess'])
+
+    def test_a_daughter_with_two_husbands_under_a_man_with_three_wives(self):
+        data = self._people(self.THREE, [['p-e', 'Edith Hartley', 'p-b'], ['p-f', 'Warren Hartley', 'p-b'],
+                                         ['p-g', 'Ned Hartley', 'p-d']])
+        data['people']['p-e'].update({'s': 'f', 'sp': [['p-h', '1900'], ['p-i', 'about 1910']]})
+        data['people']['p-h'] = {'n': 'Carl Moss', 'y': '', 's': 'm', 'sp': [['p-e', '1900']]}
+        data['people']['p-i'] = {'n': 'Dan Pratt', 'y': '', 's': 'm', 'sp': [['p-e', 'about 1910']]}
+        data['people']['p-j'] = {'n': 'Alice Moss', 'y': '', 's': 'f', 'p': [['p-e', '', ''], ['p-h', '', '']]}
+        data['people']['p-k'] = {'n': 'Rose Pratt', 'y': '', 's': 'f', 'p': [['p-e', '', ''], ['p-i', '', '']]}
+        svg = self._svg(data)
+        _no_stroke_through_a_box(self, svg)
+        # No marriage line crosses a line running down the chart, and none
+        # of them runs through another marriage's row.
+        segs = [seg for kind in ('line', 'marriage') for pts in _paths(svg, kind)
+                for seg in zip(pts, pts[1:])]
+        eps = 0.01
+        for (hx1, hy), (hx2, hy2) in (s for s in segs if s[0][1] == s[1][1]):
+            for (vx, vy1), (vx2, vy2) in (s for s in segs if s[0][0] == s[1][0]):
+                self.assertFalse(min(hx1, hx2) + eps < vx < max(hx1, hx2) - eps
+                                 and min(vy1, vy2) + eps < hy < max(vy1, vy2) - eps,
+                                 ((hx1, hy), (hx2, hy2), (vx, vy1), (vx2, vy2)))
+
+    def test_one_marriage_keeps_its_look_and_the_child_starts_at_the_knot(self):
+        data = self._people([['p-b', 'Margaret Cole', '1874']], [['p-e', 'Robert Hartley', 'p-b']])
+        svg = self._svg(data)
+        at = _boxes(svg)
+        # Same columns as before: her box is one 56-pixel marriage line from his.
+        self.assertEqual(at['Margaret Cole'], (266.0, 10.0))
+        self.assertEqual(at['Robert Hartley'][0], 50.0)
+        knot = (10 + 200 + 28, 10 + 18 + 1.5)
+        self.assertIn(knot, [p[0] for p in _paths(svg, 'line')])
+        _no_stroke_through_a_box(self, svg)
 
 
 if __name__ == '__main__':

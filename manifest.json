@@ -2405,7 +2405,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-charts.js",
       "category": "operating",
-      "sha256": "f572b4c385a35328020ee312138c7e11cfdfc7f460d571be292a4f55470fad6b",
+      "sha256": "82d1229520ad348c77850ceacbebd92044ba0deda549a7ea1fb07199608bab86",
       "spec_version": "2.79",
       "src": "tools/templates/vendor/fha-charts.js"
     },
@@ -2770,7 +2770,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "ac6ebab3dc251d0779a78dde69f52bd7b9fdd5f66424979969899f51aedaabbe",
+      "sha256": "4f8e3f647e61a05d8d3a3846ed478759fad29705c4110b87a6242771290832a6",
       "spec_version": "2.79",
       "src": "TOOLING.md"
     },
