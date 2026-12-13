@@ -198,6 +198,25 @@
       }).observe(list, { childList: true });
     }
 
+    // The timeline's "All 208 records, by date" link lands on #records. With
+    // the shared list on the page it also shows every record, oldest first,
+    // from the first page: whatever order, filter, search or page the reader
+    // left there is cleared (the list's own address keys, "rec.sort=new"),
+    // so the Order control reads "Oldest first" (the list's default). With
+    // no list script the link stays the plain link it is, and the rows are
+    // already in date order.
+    var byDate = document.querySelector('a[data-records-by-date]');
+    if (byDate) byDate.addEventListener('click', function (ev) {
+      var F = window.FhaIndex;
+      if (!F || !F.clearNs || ev.defaultPrevented || ev.button ||
+          ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      ev.preventDefault();
+      // the list's own page size stays as she chose it
+      F.clearNs('rec', ['size']);
+      var target = document.getElementById('records');
+      if (target && target.scrollIntoView) target.scrollIntoView();
+    });
+
     // Paper gets every record, in date order.
     var printing = false;
     window.addEventListener('beforeprint', function () {

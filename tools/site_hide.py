@@ -235,6 +235,8 @@ def _cut_translation(page: str) -> tuple[str, int]:
 
 _PAIR = re.compile(r'[ \t]*<div class="notes-pair" id="research-notes">\s*</div>[ \t]*\n?')
 
+_BY_DATE = re.compile(r'[ \t]*<p class="records-by-date">.*?</p>[ \t]*\n?', re.S)
+
 _LINK = re.compile(r'<a\b[^>]*\bhref="#([^"]+)"[^>]*>(.*?)</a>', re.S)
 
 
@@ -250,6 +252,9 @@ def strip_hidden(page: str, names) -> str:
     for name in names:
         page, n = _cut(page, name)
         cut += n
+        if name == 'records':
+            # the timeline's "All 208 records, by date" line goes with them
+            page = _BY_DATE.sub('', page)
         if name == 'related' and _RELATED_MARK in page:
             # a source's Related sources are drawn into this mark once every
             # source page is built, so a hidden part leaves the mark empty

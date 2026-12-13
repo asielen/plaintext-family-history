@@ -425,6 +425,20 @@
     }
   }
 
+  /* Put one list back to its start: drop its address keys (order, filters,
+   * search, page) except the names in `keep` ("size"), as a new history
+   * entry, and leave every other list's keys alone. For a link elsewhere on
+   * the page that means "all of it, from the top". */
+  api.clearNs = function (ns, keep) {
+    var full = addressState();
+    var p = ns ? ns + '.' : '';
+    var out = {};
+    Object.keys(full).forEach(function (k) {
+      if (!p || k.indexOf(p) !== 0 || (keep || []).indexOf(k.slice(p.length)) >= 0) out[k] = full[k];
+    });
+    setState(out, false);
+  };
+
   /* A list's namespace: data-ns on its root, else on its filter bar. */
   function nsOf(root) {
     var bar = root.querySelector('[data-fbar]');
