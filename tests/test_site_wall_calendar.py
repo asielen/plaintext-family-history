@@ -50,7 +50,7 @@ class WallCalendarTests(_Base):
         self.seed_ada()
         self.config(ON)
         self.build()
-        self.assertIn('<a href="calendar.html">See the whole year as a wall calendar.</a>',
+        self.assertIn('<a href="calendar.html" data-cal-link>The whole family calendar</a>',
                       self.page('index.html'))
 
     def test_a_phone_gets_the_month_as_a_list_of_dated_lines(self):
@@ -80,7 +80,7 @@ class WallCalendarTests(_Base):
         html = self.page('calendar.html')
         self.assertIn('<title>Family calendar 2026', html)
         self.assertEqual(html.count('<table class="wall-month">'), 12)
-        self.assertIn('<h2>June 2026</h2>', html)
+        self.assertIn('<h2 id="m-6">June 2026</h2>', html)
         self.assertIn(f'b. <a href="persons/{ME}.html">Ada Example</a> (1850)', html)
         self.assertIn(f'd. <a href="persons/{OTHER}.html">Fern Example</a> (1921)', html)
         self.assertIn('Nothing on file for January yet.', html)

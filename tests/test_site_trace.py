@@ -866,6 +866,16 @@ class TraceAuditTests(unittest.TestCase):
         self.assertEqual(answer['feeds'][0].get('heading'), 'Stories', answer)
         self.assertNotIn('--section biography', answer['edit'])
 
+    def test_the_persons_stories_name_their_newspaper_sources_and_the_transcript_rule(self):
+        # Past ten, a clipping with no transcript is only in Records: the trace
+        # says so, so the owner knows the fix is a transcript.
+        feeds = self.st.TRACE['person']['stories'].feeds
+        news = [f for f in feeds if f.what == 'newspaper']
+        self.assertEqual(len(news), 1)
+        self.assertIn('newspaper sources about this person', news[0].words)
+        self.assertIn('no transcript', news[0].words)
+        self.assertIn('only in Records', news[0].words)
+
     def test_a_home_known_only_from_a_census_names_that_census(self):
         # A home on the place strip no other timeline line falls in gets a
         # made-up "Living in ..." line citing the census that puts him there:

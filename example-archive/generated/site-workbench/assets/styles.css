@@ -561,6 +561,7 @@ ul.home-recent .icon { flex: none; margin-top: 0.2em; color: var(--muted); }
 .home-foot .family-calendar-events li { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-1) 0; }
 .cal-mark { flex: none; width: 1.4rem; height: 1.4rem; }
 .home-foot .cal-date { display: block; color: var(--muted); font-size: var(--text-xs); }
+.home-foot .cal-today .cal-date { color: var(--ink); font-weight: 700; }
 /* A discovery as a card (Z1): the proving record's picture, the day, the
    headline, what was found and the links behind it. */
 ul.disc-cards { list-style: none; padding: 0; margin: 0 0 var(--space-5); display: grid; gap: var(--space-4); max-width: 52rem; }
@@ -2032,6 +2033,25 @@ dl.summary dt:target, dl.summary dt:target + dd { background: color-mix(in srgb,
 .rrows-person { margin-top: var(--space-3); }
 .rrows-person > li { scroll-margin-top: 10rem; }
 .rrow:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+/* Stories, past ten newspaper stories (#773): one list, eight rows in view
+   and the rest (.np-rest) hidden while the "Show all N" control beside it is
+   closed. The control is a <details>, so it works with no script; it and the
+   decade jump are the site's own .ctl. A browser without :has() shows the
+   whole list. Nothing hides a row on paper: every row prints. */
+.stories-fold { max-width: 60rem; }
+@media screen { .stories-fold:has(.stories-more:not([open])) .np-rest { display: none; } }
+.stories-more { margin-top: var(--space-3); }
+.stories-more > summary { cursor: pointer; list-style: none; width: fit-content; font-weight: 600; }
+.stories-more > summary::-webkit-details-marker { display: none; }
+.stories-more > summary:hover { border-color: var(--ink); }
+.stories-more > summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.stories-shut, .stories-more[open] .stories-open { display: none; }
+.stories-more[open] .stories-shut { display: inline; }
+.decade-jump { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-3) 0; }
+.decade-jump a.ctl { color: var(--ink); text-decoration: none; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.decade-jump a.ctl:hover { border-color: var(--ink); }
+.stories-fold .newspaper-stories > li { scroll-margin-top: 10rem; }
+@media print { .stories-more { display: none; } }
 .rrow > .set-aside-rows, .rrow > .says { grid-column: 1 / -1; }
 .rrow.is-restricted .rrow-main { color: var(--muted); }
 .rrow-says-btn { font: inherit; font-size: var(--text-sm); color: var(--ink-soft); background: none; cursor: pointer;
@@ -3586,9 +3606,6 @@ table.family-children th:nth-child(2) { width: 38%; }
   /* The year scale stays with the first person under it, and a person's row is never split. */
   .who-axis { break-after: avoid; }
   .who-row { break-inside: avoid; }
-  /* The whole year prints under its "All months" heading, without the arrow. */
-  .cal-all > summary { list-style: none; font-weight: 700; margin-top: var(--space-4); }
-  .cal-all > summary::-webkit-details-marker { display: none; }
   /* Link text prints as plain black text. */
   a { color: inherit; text-decoration: none; }
   details.chart > summary.chart-title::before { content: none; }

@@ -879,7 +879,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "1c91d34465bfaddcfab95dcdf848bde43e80e17e048ab26c6eac24971a200e24",
+      "sha256": "b12acbc57c50f1a32b821ebaa352e72418846a019cc7195827e361c32d7c0f85",
       "spec_version": "2.79",
       "src": "design/styles.css"
     },
@@ -1250,7 +1250,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "52e9498d7d2c53abd8da3e2eb03e0c949c5cd2df2d8c37e5a20f04eab27c1963",
+      "sha256": "94d233c01509edfbbfa2d18425b29f1b810e280ecaa16f2f33c9ef0b827ae808",
       "spec_version": "2.79",
       "src": "docs/DESIGN.md"
     },
@@ -1264,7 +1264,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "3f13166ecf96b4b8be771b926d6bc58b1f028ee317b47060d4673923e17ec760",
+      "sha256": "695c50cdd677061aeb86bec3bbae0e49fed665109b142fab1ff86c16dfe24971",
       "spec_version": "2.79",
       "src": "tools/_lib.py"
     },
@@ -1838,7 +1838,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "a09ab1e47283731dfae815c39dd821336eae1b9308c5a780de91c6e154af159f",
+      "sha256": "2d2ef48607617fa6d9f3dd393863f1ebf9f3a801fd7c3aaf4d6082f4bf72d21b",
       "spec_version": "2.79",
       "src": "tools/site.py"
     },
@@ -1936,7 +1936,7 @@
     {
       "path": ".fha/tools/site_sections.py",
       "category": "operating",
-      "sha256": "cfba161c9e809e388549ee8116b580dd196624880b7f5df1ac26866d4b247f80",
+      "sha256": "fabc33cfa320de047903cb1c177e8ddaa6d2a515cc24e8daf45fc90f6d8c6692",
       "spec_version": "2.79",
       "src": "tools/site_sections.py"
     },
@@ -1985,7 +1985,7 @@
     {
       "path": ".fha/tools/site_trace.py",
       "category": "operating",
-      "sha256": "9e9f2cb174d6076ab55100cb286b1166ad8e995df8cd91df030c79932a3cf68b",
+      "sha256": "96b004c9261022ac2a6c1b6263c1e6cea0f27274cb3a627e198fda107819e1e6",
       "spec_version": "2.79",
       "src": "tools/site_trace.py"
     },
@@ -2069,7 +2069,7 @@
     {
       "path": ".fha/tools/templates/_parts.html",
       "category": "operating",
-      "sha256": "6f415eb116b30faf0c18e191e5f9a72fd8a465670e6c451950e86f1cd7cbfd19",
+      "sha256": "5f4f923188a6091594a91a5f356bd8d6ece079842f13bd6b844805ca7c249281",
       "spec_version": "2.79",
       "src": "tools/templates/_parts.html"
     },
@@ -2209,7 +2209,7 @@
     {
       "path": ".fha/tools/templates/index.html",
       "category": "operating",
-      "sha256": "2320df3fe2aaf14d8826f3d5a2dd37916fd38e0b07422eb3d4f554415163cfbe",
+      "sha256": "46cef2a8173097282a30e2e31464482a44cd31b2addd02609f96a76ee885d7af",
       "spec_version": "2.79",
       "src": "tools/templates/index.html"
     },
@@ -2258,7 +2258,7 @@
     {
       "path": ".fha/tools/templates/person.html",
       "category": "operating",
-      "sha256": "8c9aa11f94cd78d58abfd628d8881d57edb5f85cf75063fcbaf7e8bb64b34b24",
+      "sha256": "d59508edec5dc9ecbdb5c57d1830ae0e483c5e0d1ffa45a843238a28c8c9bcb3",
       "spec_version": "2.79",
       "src": "tools/templates/person.html"
     },
@@ -2426,7 +2426,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-home.js",
       "category": "operating",
-      "sha256": "34100d30884ba7880fad168b627b31cb8798a05920bef71fb383554b493d742c",
+      "sha256": "2dabae56a8045710c3d825baa6a9f48d3f85d8367a7dc5f6ec44e57b62195b18",
       "spec_version": "2.79",
       "src": "tools/templates/vendor/fha-home.js"
     },
@@ -2715,7 +2715,7 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "753c621e2fccefdce0b1aa745b47e5148ce322d61a545fa145628cf8b3a36676",
+      "sha256": "48bdc57d339fa07320b3fe0f1fdaffe702f814d7f68cd608d6cd17719346a390",
       "spec_version": "2.79"
     },
     {
@@ -2770,7 +2770,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "a62e9b218ff58d8d927b52df11333c07695b73cee527c6f5f3a95c3bbf569aad",
+      "sha256": "802094706f29d8b4dfd371583647616f891c7af4c76e7bad3cca01c1fa8f14c8",
       "spec_version": "2.79",
       "src": "TOOLING.md"
     },

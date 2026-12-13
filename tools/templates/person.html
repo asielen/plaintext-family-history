@@ -366,10 +366,30 @@
   </ul>
   {%- endif %}
   {%- if person.newspaper_stories %}
-  {%- if both_kinds %}
-  <h3 id="newspaper-stories" class="section-subheading">Newspaper stories</h3>
+  {#- Past ten, a long list folds (#773): the heading says how many, eight
+      rows spread across the life stay in view, and "Show all N" opens the
+      whole list in place, with a jump to each decade. Written stories are
+      never folded. One list: the rows outside the eight carry np-rest, which
+      the stylesheet hides only while a <details> beside it is closed, so it
+      opens with no script and every row prints (design/styles.css). The Records list at the foot of the page is
+      untouched. -#}
+  {%- set fold = person.newspaper_fold %}
+  {%- if both_kinds or fold %}
+  <h3 id="newspaper-stories" class="section-subheading">{% if fold %}In the newspapers ({{ '{:,}'.format(fold.count) }}){% else %}Newspaper stories{% endif %}</h3>
   {%- endif %}
+  {%- if fold and fold.decades %}
+  <div class="stories-fold">
+    <ul class="rrows newspaper-stories">{% for r in person.newspaper_stories %}{{ parts.record_row(r) }}{% endfor %}</ul>
+    <details class="stories-more">
+      <summary class="ctl"><span class="stories-open">Show all {{ '{:,}'.format(fold.count) }}</span><span class="stories-shut">Show fewer</span></summary>
+      {%- if fold.decades | length > 1 %}
+      <nav class="decade-jump" aria-label="Jump to a decade">{% for d in fold.decades %}<a class="ctl" href="#{{ d.id }}">{{ d.label }}</a>{% endfor %}</nav>
+      {%- endif %}
+    </details>
+  </div>
+  {%- else %}
   <ul class="rrows newspaper-stories">{% for r in person.newspaper_stories %}{{ parts.record_row(r) }}{% endfor %}</ul>
+  {%- endif %}
   {%- endif %}
   {% if workbench %}
   <p><button class="btn btn-sm" data-wb-open="tpl-note" data-wb-args='{{ {"person_id": person.display_id} | tojson }}'>Add a story or note&hellip;</button>

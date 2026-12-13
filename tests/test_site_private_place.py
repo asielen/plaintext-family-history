@@ -242,11 +242,19 @@ class SharedSitePagesTests(_Built):
         self.assertNotIn(PRIVATE, page)
         self.assertIn('<small class="rrow-line">Funeral · Fairview</small>', page)
 
+    def calendar_data(self) -> dict:
+        text = self.page('data/calendar-data.js')
+        return json.loads(text[len('window.FHA_CALENDAR = '):].rstrip().rstrip(';'))
+
     def test_calendar_panel_names_the_town(self) -> None:
-        page = self.page('index.html')
-        self.assertNotIn(PRIVATE, page)
-        self.assertIn('Edith Hartley</a> - Fairview</span></li>', page)
-        self.assertIn('Margaret Cole</a> - Fairview</span></li>', page)    # married there
+        # The rows are drawn in the browser from data/calendar-data.js: the
+        # town is in the data, once, against the events that happened there.
+        self.assertNotIn(PRIVATE, self.page('index.html'))
+        data = self.calendar_data()
+        self.assertEqual(data['places'], ['Fairview'])
+        named = {data['people'][i][0] for e in data['events'] if len(e) > 4 for i in e[3]}
+        self.assertIn('Edith Hartley', named)
+        self.assertIn('Margaret Cole', named)    # married there
 
     def test_search_file_and_surname_page_say_born_in_the_town(self) -> None:
         entry = next(p for p in _search_people(self.page('data/search-data.js'))
@@ -269,8 +277,11 @@ class SharedSitePagesTests(_Built):
         # the number on the date's line): no place between them.
         self.assertRegex(page, r'Born</dt>\s*<dd><time datetime="1840-02-02">2 February 1840</time>'
                                r'(?: |&nbsp;)<sup class="fn-ref">')
-        self.assertIn(f'Buried: <a href="persons/{THOMAS}.html">Thomas Hartley</a></span></li>',
-                      self.page('index.html'))
+        data = self.calendar_data()
+        thomas = next(i for i, p in enumerate(data['people']) if p[0] == 'Thomas Hartley')
+        buried = [e for e in data['events'] if e[1] == 'burial' and thomas in e[3]]
+        self.assertEqual(len(buried), 1)
+        self.assertEqual(len(buried[0]), 4)       # no place on the row
 
     def test_no_file_of_the_shared_site_names_a_private_place(self) -> None:
         # Every page, list file, chart, family tree and map the build wrote.
