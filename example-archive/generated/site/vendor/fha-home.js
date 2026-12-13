@@ -15,8 +15,8 @@
  * "This week in the family": the build cannot know today, so it writes the
  * year's dated events once (data/calendar-data.js, window.FHA_CALENDAR:
  * {marks, people, events}; an event is [month-day "06-14", kind, year,
- * [who]] with `who` pointing into `people`, each [name, page address or "",
- * 1 for the home person's direct line]) and this script lists the ones in
+ * [who], where, [see]] with `who` pointing into `people`, each [name, page address or "",
+ * 1 for the home person's direct line], `where` into `places`, `see` into `pages`) and this script lists the ones in
  * the week around today: three days before to seven days after, at most
  * eight, chosen today's first, then the direct line, then the nearest to
  * today, and shown by date. It also points the calendar link at this month.
@@ -273,6 +273,20 @@
         }
       });
       if (!named) return;
+      var where = (parsed.places || [])[e[4]];
+      if (where) text.appendChild(document.createTextNode(' - ' + where));
+      var see = (e[5] || []).map(function (i) { return (parsed.pages || [])[i]; }).filter(Boolean);
+      if (see.length) {
+        text.appendChild(document.createTextNode(' (see '));
+        see.forEach(function (pg, n) {
+          if (n) text.appendChild(document.createTextNode(', '));
+          var a = document.createElement('a');
+          a.setAttribute('href', pg[1]);
+          a.textContent = pg[0];
+          text.appendChild(a);
+        });
+        text.appendChild(document.createTextNode(')'));
+      }
       li.appendChild(text);
       box.appendChild(li);
     });

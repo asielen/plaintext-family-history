@@ -30562,8 +30562,10 @@ class _SiteBuilder:
         month and no date as text: `vendor/fha-home.js` picks the week in
         the browser from `data/calendar-data.js` (`window.FHA_CALENDAR`,
         a script, so it loads from a USB stick), one short record per event,
-        `[month-day, kind, year, [who]]` pointing into one list of people
-        (`[name, page address, direct line]`), and without script the panel
+        `[month-day, kind, year, [who], where, [see]]` pointing into one list of people
+        (`[name, page address, direct line]`) and one of places (the town
+        a private address reads as, `_calendar_event_place`) and of event pages
+        (`_calendar_event_pages`: "see Hartley-Cole wedding"), and without script the panel
         is its heading and its link to the calendar page. An event
         known only to its month cannot sit in a week and is left to the
         calendar page. Each event is checked against this site's own privacy
@@ -30592,13 +30594,38 @@ class _SiteBuilder:
                     1 if (pid == anchor or self._person_ancestor_number(pid) is not None) else 0])
             return slot_of[pid]
 
+        places: list[str] = []
+        pages: list[list] = []
+
+        def see_slot(eid: str) -> int:
+            """An event page a line points to, `[name, address]`, written once."""
+            shown = str(self._event_link(eid, page_dir))
+            link = re.search(r'<a\b[^>]*\bhref="([^"]*)"', shown)
+            entry = [html.unescape(re.sub(r'<[^>]+>', '', shown)),
+                     html.unescape(link.group(1)) if link else '']
+            if entry not in pages:
+                pages.append(entry)
+            return pages.index(entry)
+
         events = []
         for month in range(1, 13):
             for ev in family_calendar_events(self.conn, month=month):
                 if ev['day'] is None or not self._calendar_event_is_shown(ev):
                     continue
-                events.append([f"{month:02d}-{ev['day']:02d}", ev['type'], ev['year'],
-                               [person_slot(p['id']) for p in ev['people']]])
+                record = [f"{month:02d}-{ev['day']:02d}", ev['type'], ev['year'],
+                          [person_slot(p['id']) for p in ev['people']]]
+                place = self._calendar_event_place(ev)
+                if place:
+                    # The town, as the calendar page and the old panel said it;
+                    # written once however many events happen there.
+                    if place not in places:
+                        places.append(place)
+                    record.append(places.index(place))
+                # A wedding with a page of its own: "(see Hartley-Cole wedding)".
+                see = [see_slot(e) for e in self._calendar_event_pages(ev)]
+                if see:
+                    record += [None] * (5 - len(record)) + [see]
+                events.append(record)
         if not events:
             return {'count': 0}
         marks = {t: self._symbol_href(m, page_dir) for t, m in
@@ -30606,7 +30633,7 @@ class _SiteBuilder:
                   ('marriage', 'mark-married'), ('death', 'mark-died'),
                   ('burial', 'mark-buried'), ('immigration', 'mark-sailed'))}
         self._write_data_js('calendar-data.js', 'FHA_CALENDAR',
-                            {'marks': marks, 'people': people, 'events': events},
+                            {'marks': marks, 'people': people, 'places': places, 'pages': pages, 'events': events},
                             'the home page cannot list the dates near today')
         return {'count': len(events)}
 
@@ -30747,6 +30774,26 @@ class _SiteBuilder:
             alias_candidates=self._alias_candidates,
         )
 
+    def _calendar_event_pages(self, ev: dict) -> list:
+        """The event pages (ids) behind a calendar line, in order: only an
+        event the shared reader shows (SPEC §21a)."""
+        claims = {normalize_id(str(c)) for c in ev.get('claims') or ()}
+        return self._sorted_event_ids(e for e, v in self.event_views.items()
+                                      if claims & set(v.claims))
+
+    def _calendar_event_place(self, ev: dict) -> str | None:
+        """Where a calendar event happened, as this site may say it: a
+        private address reads as its town (`_shared_place`), and no place
+        reads as None."""
+        place = ev.get('place')
+        row = self.conn.execute('SELECT place_text, place_id FROM claims WHERE id = ?',
+                                (ev.get('place_claim'),)).fetchone() if place else None
+        if row is not None:
+            shown = self._shared_place(row['place_text'], row['place_id'])
+            if shown != (row['place_text'], row['place_id']):
+                place = self._place_label(*shown)   # a private address: its town
+        return place
+
     def _calendar_event_entry(self, ev: dict, page_dir: Path) -> dict:
         """One calendar line: the date in words, what happened, and who -
         each person linked to their page when this site has one, through the same `_person_link` every page uses."""
@@ -30755,20 +30802,12 @@ class _SiteBuilder:
                 else f"{month_name} {ev['year']}")
         people = ' and '.join(self._person_link(p['id'], page_dir) for p in ev['people'])
         text = f"{_escape(ev['word'])}: {people}"
-        place = ev.get('place')
-        row = self.conn.execute('SELECT place_text, place_id FROM claims WHERE id = ?',
-                                (ev.get('place_claim'),)).fetchone() if place else None
-        if row is not None:
-            shown = self._shared_place(row['place_text'], row['place_id'])
-            if shown != (row['place_text'], row['place_id']):
-                place = self._place_label(*shown)   # a private address: its town
+        place = self._calendar_event_place(ev)
         if place:
             text += f" - {_escape(place)}"
         # A wedding with a page of its own links it ("see Hartley-Cole
         # wedding"): only an event the shared reader shows (SPEC §21a).
-        claims = {normalize_id(str(c)) for c in ev.get('claims') or ()}
-        shown = self._sorted_event_ids(e for e, v in self.event_views.items()
-                                       if claims & set(v.claims))
+        shown = self._calendar_event_pages(ev)
         if shown:
             text += ' (see ' + ', '.join(self._event_link(e, page_dir) for e in shown) + ')'
         return {'date': date, 'html': self._markup(text), 'type': ev['type']}
