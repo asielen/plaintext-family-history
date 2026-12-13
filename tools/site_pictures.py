@@ -19,6 +19,7 @@ module imports nothing from it. TOOLING §12, "Pictures first".
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from collections import deque
 from pathlib import Path
@@ -26,6 +27,8 @@ from typing import Callable, NamedTuple
 
 # The saved copies are always JPEG (`site.media_file_name`).
 SUFFIX = '.jpg'
+# A picture named by its source's code (`s-...`) is that source's file.
+_SOURCE_CODE = re.compile(r'(?i)^s-[0-9a-z]+$')
 
 
 class Request(NamedTuple):
@@ -65,16 +68,30 @@ def wanted(conn: sqlite3.Connection, archive_root: Path, fha_config: dict, *,
            full_px: int, thumb_px: int, scan_rank: Callable,
            hero_ref: str | None = None, hero_find: Callable[[str], Path | None] | None = None,
            hero_edge: Callable[[Path], int | None] | None = None,
-           source_thumbs: bool = True) -> list[Request]:
+           source_thumbs: bool = True,
+           photo_suffixes: frozenset | set | None = None,
+           chosen_refs: Callable[[], list[str]] | None = None,
+           chosen_find: Callable[[list[str]], dict[str, Path]] | None = None) -> list[Request]:
     """Every web copy a page could ask for, whoever it shows, in a steady order.
 
     Each picture file a source lists (full size; the record's lead scan also
     small, as the Sources list draws it), each photo in the catalog (full size
-    for strips and photo pages, small for gallery tiles) and the home banner
-    (with its phone copy). Face crops and the other small special copies stay
-    with the page build. A file that is not there is left out; a copy no page
-    ends up asking for costs only its place in the private cache."""
+    for strips and photo pages, small for gallery tiles), the home banner
+    (with its phone copy) and each picture the owner placed by its file name
+    that is neither a source's file nor in the catalog (`chosen_refs`: a
+    person's `profile_photo:`, a `![[...]]` picture in a page's writing; full
+    size and small, found all at once by `chosen_find` the way the pages
+    look for them, so bare file names cost one walk of the photos folder
+    between them, never one each). Face crops and
+    the other small special copies stay with the page build. A file that is
+    not there is left out; a copy no page ends up asking for costs only its
+    place in the private cache.
+
+    `photo_suffixes` are the kinds of catalog photo it tries (default
+    `image_suffixes`): the site adds camera raw files, whose copy is made
+    when Pillow can read the file and named in the warning when it cannot."""
     found: dict[tuple, Request] = {}
+    kinds = photo_suffixes or image_suffixes
 
     def add(path: Path | None, px: int) -> None:
         if path is None:
@@ -111,12 +128,16 @@ def wanted(conn: sqlite3.Connection, archive_root: Path, fha_config: dict, *,
             if n == 0 and source_thumbs:
                 add(path, thumb_px)
 
+    # The catalog's paths and file names: a reference to one of them is that
+    # catalog photo (as the site resolves it), already asked for below.
+    catalogued: set[str] = set()
     photos = _photos_conn(archive_root)
     if photos is not None:
         try:
             for r in photos.execute("SELECT path FROM photos WHERE path NOT LIKE 'MISSING:%' "
                                     'ORDER BY path'):
-                if Path(r['path']).suffix.lower() not in image_suffixes:
+                catalogued.update((r['path'], r['path'].rsplit('/', 1)[-1].lower()))
+                if Path(r['path']).suffix.lower() not in kinds:
                     continue
                 path = resolved(r['path'])
                 add(path, full_px)
@@ -132,6 +153,19 @@ def wanted(conn: sqlite3.Connection, archive_root: Path, fha_config: dict, *,
         edge = hero_edge(path) if path is not None and hero_edge is not None else None
         if edge:
             add(path, edge)
+
+    if chosen_refs is not None and chosen_find is not None:
+        refs: set[str] = set()
+        for ref in chosen_refs():
+            ref = ref.strip().replace('\\', '/')
+            # An s- code is a source's file, listed above; a catalog photo too.
+            if (not ref or _SOURCE_CODE.match(ref) or Path(ref).suffix.lower() not in kinds
+                    or ref in catalogued or ref.rsplit('/', 1)[-1].lower() in catalogued):
+                continue
+            refs.add(ref)
+        for path in chosen_find(sorted(refs)).values():
+            add(path, full_px)
+            add(path, thumb_px)
     return sorted(found.values(), key=lambda q: (str(q.src), q.max_px))
 
 

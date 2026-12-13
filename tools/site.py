@@ -670,6 +670,52 @@ _REQUIRED_TABLES = (
 
 _IMAGE_SUFFIXES = {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.heic', '.bmp', '.gif'}
 
+# Camera raw files. The photo catalog holds them (`PHOTO_EXTENSIONS`), but a
+# browser cannot draw one and Pillow can read only some (a DNG or NEF is a TIFF
+# inside). They are not in `_IMAGE_SUFFIXES`, so a source's file list still
+# links them as files; a catalog photo of this kind is a picture the browser
+# cannot draw, so the preview shows its saved copy or a stand-in.
+_CAMERA_RAW_SUFFIXES = frozenset({'.dng', '.nef', '.cr2', '.cr3', '.arw', '.orf', '.raf', '.rw2'})
+# The kinds of picture file a browser does not draw (Chrome, Firefox and Edge;
+# Safari alone draws TIFF and HEIC). JPEG, PNG, GIF, WebP and BMP are drawn
+# everywhere, so the preview links them as they are.
+_UNDRAWN_SUFFIXES = frozenset({'.tif', '.tiff', '.heic', '.heif'}) | _CAMERA_RAW_SUFFIXES
+# What `fha site pictures` tries to make a copy of for a catalog photo: every
+# picture kind, camera raw included (Pillow reads some and the rest are named).
+_PHOTO_SUFFIXES = frozenset(_IMAGE_SUFFIXES) | {'.heif'} | _CAMERA_RAW_SUFFIXES
+# Kinds Pillow never reads here (no HEIF reader is installed; these raw kinds
+# are not TIFF inside): the preview shows a stand-in and does not ask the owner
+# to run `fha site pictures` for them.
+_NEVER_READ_SUFFIXES = frozenset({'.heic', '.heif', '.cr3', '.raf', '.orf', '.rw2'})
+# A camera raw file Pillow opens as a TIFF gives its first picture, usually the
+# small embedded thumbnail (160 to 256 pixels). Under this many pixels on its
+# long side the preview treats the file as unreadable rather than show a
+# postage stamp as the photograph (the family site is left as it is).
+_RAW_MIN_LONG_SIDE = 400
+# The notes a page keeps for each picture the preview could not draw; the build
+# says them all once, with a count (`_say_pictures_waiting`).
+_WAITING_PICTURE_START = 'NOTE: the preview cannot draw '
+_WAITING_PICTURE_END = ' until `fha site pictures` saves a copy of it'
+_UNREADABLE_PICTURE_START = 'NOTE: the preview cannot read the picture '
+
+
+def _is_stand_in_href(href) -> bool:
+    """Is `href` the photograph charm the preview draws in place of a picture
+    it cannot draw yet (`_SiteBuilder._stand_in_href`)?"""
+    return str(href).endswith('symbols/page-photo.svg')
+
+
+def _photo_identity(entry: dict) -> str:
+    """Which photograph a photo strip entry (`_photo_entry`) is: its file,
+    the same on both sites. Never the link its tile draws, because in the
+    preview every picture a browser cannot draw yet draws one stand-in."""
+    return entry.get('path') or entry['href']
+
+
+def _browser_cannot_draw(path) -> bool:
+    """True for a picture file of a kind browsers do not draw (by suffix)."""
+    return Path(path).suffix.lower() in _UNDRAWN_SUFFIXES
+
 # A family recording plays in the browser when it is one of these (SPEC §19).
 # The type goes on the <source> tag so the browser need not guess.
 _AUDIO_TYPES = {'.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
@@ -4455,44 +4501,163 @@ def _hero_picture_ref(fha_config: dict) -> str | None:
     return ref or None
 
 
-def _find_hero_picture(archive_root: Path, fha_config: dict, ref: str) -> Path | None:
-    """Where the banner's file is, for the Pictures step: the ways the page
-    build looks (`_resolve_asset_path`), without any privacy decision. A
-    miss only means the page build makes the banner itself."""
+def _photos_root_dir(archive_root: Path, fha_config: dict) -> Path | None:
+    """The photos root on disk, from fha.yaml's `roots: photos`, or None."""
     roots = fha_config.get('roots')
     photos_root = roots.get('photos') if isinstance(roots, dict) else None
-    candidates: list[Path] = []
+    if not photos_root:
+        return None
+    base = Path(photos_root)
+    return base if base.is_absolute() else archive_root / base
+
+
+def _photo_name_matches(archive_root: Path, fha_config: dict,
+                        names: list[str]) -> dict[str, list] | None:
+    """The photos under the photos root named by each bare file name in
+    `names`, as {name: [up to two matching paths, folders that would not
+    open]}, found in ONE walk of the photos root however many names are
+    asked, and never inside a folder `photos_ignore:` leaves out. None when
+    that setting cannot be read (the scan names it; the site declines to
+    guess rather than fail a build over a setting it only reads).
+
+    The page build's bare-name look (`_SiteBuilder._photo_name_walk`) and
+    the Pictures step's (`_find_chosen_pictures`) both come here, so `fha
+    site pictures` saves a copy of exactly the file the page will draw. A
+    name with no wildcard is matched by file name (case as the disk treats
+    it); one with `*`, `?` or `[` as `rglob` would match it."""
+    pr = _photos_root_dir(archive_root, fha_config)
+    out: dict[str, list] = {n: [[], []] for n in names}
+    if pr is None or not names:
+        return out
     try:
-        candidates.append(resolve_path(ref, fha_config, archive_root))
-    except Exception:  # noqa: BLE001
-        pass
-    candidates.append(archive_root / ref)
-    base = None
-    if photos_root:
-        base = Path(photos_root)
-        if not base.is_absolute():
-            base = archive_root / base
-        candidates += [base / ref, base / ref.rsplit('/', 1)[-1]]
-    for cand in candidates:
-        try:
-            if cand.is_file():
-                return cand
-        except OSError:
+        is_ignored = photos_ignore_matcher(photos_ignore_patterns(fha_config))
+    except RuntimeError:
+        return None
+    plain: dict[str, list[str]] = {}
+    patterns = []
+    for n in names:
+        if any(c in n for c in '*?['):
+            patterns.append(n)
+        else:
+            plain.setdefault(os.path.normcase(n), []).append(n)
+    matches: dict[str, list[Path]] = {n: [] for n in names}
+    unreadable: list[Path] = []
+    try:
+        if pr.is_dir():
+            for m in walk_files(pr, on_error=unreadable_dir_recorder(unreadable)):
+                hits = list(plain.get(os.path.normcase(m.name), []))
+                hits += [n for n in patterns if m.match(n)]
+                hits = [n for n in hits if len(matches[n]) < 2]
+                if not hits:
+                    continue
+                try:
+                    rel = m.relative_to(pr).as_posix()
+                except ValueError:  # pragma: no cover - walk result is under pr
+                    continue
+                if _under_ignored_path(rel, is_ignored) or not m.is_file():
+                    continue
+                for n in hits:
+                    matches[n].append(m)
+                if all(len(found) > 1 for found in matches.values()):
+                    break
+        # Only a folder this guess would have ANSWERED from can spoil the
+        # count: a shut folder inside an ignored export hides no candidate.
+        unreadable = [d for d in unreadable if not _under_ignored_dir(d, pr, is_ignored)]
+    except OSError:
+        return None
+    shut = sorted(str(d) for d in unreadable)
+    return {n: [sorted(str(m) for m in matches[n]), shut] for n in names}
+
+
+def _find_chosen_pictures(archive_root: Path, fha_config: dict,
+                          refs: list[str]) -> dict[str, Path]:
+    """Where the files of pictures placed by hand are (the banner, a chosen
+    portrait, a picture in the writing), for the Pictures step: looked for
+    the ways the page build looks for a path or file name
+    (`_SiteBuilder._resolve_asset_path`), with no privacy decision. A bare
+    file name that is not where it was written is looked for under the
+    photos root in one walk for all of them (`_photo_name_matches`), and
+    is found only when exactly one file outside `photos_ignore:` has that
+    name and no folder that would not open could hide another. A miss only
+    means the page build looks for itself. {ref: file} for those found."""
+    pr = _photos_root_dir(archive_root, fha_config)
+    found: dict[str, Path] = {}
+    bare: list[str] = []
+    for raw in refs:
+        ref = str(raw).strip().replace('\\', '/')
+        if not ref:
             continue
-    if base is not None and '/' not in ref and Path(ref).suffix.lower() in _IMAGE_SUFFIXES:
-        matches: list[Path] = []
+        candidates: list[Path] = []
         try:
-            for dirpath, _dirs, files in os.walk(base):
-                matches += [Path(dirpath) / f for f in files if f == ref]
-                if len(matches) > 1:
-                    return None
-        except OSError:
-            return None
-        return matches[0] if matches else None
-    return None
+            candidates.append(resolve_path(ref, fha_config, archive_root))
+        except Exception:  # noqa: BLE001
+            pass
+        candidates.append(archive_root / ref)
+        if pr is not None:
+            candidates += [pr / ref, pr / ref.rsplit('/', 1)[-1]]
+        for cand in candidates:
+            try:
+                if cand.is_file():
+                    found[raw] = cand
+                    break
+            except OSError:
+                continue
+        else:
+            if pr is not None and '/' not in ref and Path(ref).suffix.lower() in _IMAGE_SUFFIXES:
+                bare.append(raw)
+    if bare:
+        walked = _photo_name_matches(archive_root, fha_config, sorted(set(bare))) or {}
+        for raw in bare:
+            matches, shut = walked.get(raw) or ([], [])
+            if len(matches) == 1 and not shut:
+                found[raw] = Path(matches[0])
+    return found
 
 
-def _wanted_kwargs(archive_root: Path, fha_config: dict) -> dict:
+def _find_hero_picture(archive_root: Path, fha_config: dict, ref: str) -> Path | None:
+    """Where the banner's file is, for the Pictures step
+    (`_find_chosen_pictures`). A miss only means the page build makes the
+    banner itself."""
+    return _find_chosen_pictures(archive_root, fha_config, [ref]).get(ref)
+
+
+def _hand_placed_picture_refs(conn: sqlite3.Connection, archive_root: Path) -> list[str]:
+    """The pictures the owner names by hand on the pages: each person's
+    `profile_photo:` and each `![[...]]` picture on a line of its own in a
+    record's writing (a life story, a story, an event's story, a place page,
+    the home page words), read from the words `fha index` keeps for search
+    (`notes_fts`). For `fha site pictures`, so a picture that is neither in
+    the photo catalog nor a source's file gets its saved copy too, and the
+    preview can draw a TIFF chosen that way. No privacy decision is made
+    here: nothing is published."""
+    refs: list[str] = []
+    try:
+        people = [r[0] for r in conn.execute('SELECT path FROM persons ORDER BY path')]
+    except sqlite3.DatabaseError:
+        people = []
+    for rel in people:
+        path = archive_root / rel
+        try:
+            if 'profile_photo' not in path.read_text(encoding='utf-8', errors='replace'):
+                continue
+            rec = read_record(path, on_decode_error=_ignore_decode_error)
+        except Exception:  # noqa: BLE001 - the page build names a file it cannot read
+            continue
+        ref = str((rec.get('meta') or {}).get('profile_photo') or '').strip()
+        if ref:
+            refs.append(ref)
+    try:
+        for (body,) in conn.execute("SELECT content FROM notes_fts WHERE content LIKE '%![[%'"):
+            for line in str(body or '').splitlines():
+                emb = _EMBED_RE.match(line)
+                if emb:
+                    refs.append(link_parts(emb.group(1))[0])
+    except sqlite3.DatabaseError:
+        pass
+    return refs
+
+
+def _wanted_kwargs(archive_root: Path, fha_config: dict, conn: sqlite3.Connection) -> dict:
     """What `site_pictures.wanted` needs from this module."""
     ref = _hero_picture_ref(fha_config)
 
@@ -4503,10 +4668,13 @@ def _wanted_kwargs(archive_root: Path, fha_config: dict) -> dict:
 
     return dict(
         resolve=lambda rel: resolve_path(rel, fha_config, archive_root),
-        image_suffixes=_IMAGE_SUFFIXES, full_px=_DERIVATIVE_MAX_PX, thumb_px=_THUMB_MAX_PX,
+        image_suffixes=_IMAGE_SUFFIXES, photo_suffixes=_PHOTO_SUFFIXES,
+        full_px=_DERIVATIVE_MAX_PX, thumb_px=_THUMB_MAX_PX,
         scan_rank=_scan_rank, hero_ref=ref,
         hero_find=lambda r: _find_hero_picture(archive_root, fha_config, r),
-        hero_edge=hero_edge)
+        hero_edge=hero_edge,
+        chosen_refs=lambda: _hand_placed_picture_refs(conn, archive_root),
+        chosen_find=lambda refs: _find_chosen_pictures(archive_root, fha_config, refs))
 
 
 class _PicturePool:
@@ -9968,6 +10136,8 @@ class _SiteBuilder:
         # (original, size limit) -> (the saved copy's note and picture, the
         # copy when it is saved, else None).
         self._preview_copies: dict[tuple[str, int], tuple[tuple[Path, ...], Path | None]] = {}
+        # Pictures a page without a record unit could not draw (`_note_picture_waiting`).
+        self._waiting_said: set[str] = set()
         # Making pictures side by side (#239, `_PicturePool`): the Pictures
         # step starts the helpers, and only when more than one is wanted.
         self._picture_setting_warning: str | None = None
@@ -12919,14 +13089,18 @@ class _SiteBuilder:
 
         if self._for_preview():
             href = self._asset_href(resolved, page_dir)
+            # The viewer draws a TIFF from its saved copy (or a stand-in);
+            # the link keeps the original.
             entry = {
                 'label': label, 'note': role_note,
                 'link_href': href,
-                'thumb_href': href if is_image else None,
+                'thumb_href': (self._preview_picture_href(resolved, page_dir)
+                               if is_image else None),
             }
             # The Files list draws the picture small; the scan viewer and
             # the link keep the original.
-            saved = self._preview_copy(resolved, _DERIVATIVE_MAX_PX) if is_image else None
+            saved = (self._preview_copy(resolved, _DERIVATIVE_MAX_PX)
+                     if is_image and not self._preview_undrawn(resolved) else None)
             if saved:
                 entry['small_href'] = self._asset_href(saved, page_dir)
             return entry
@@ -12987,6 +13161,111 @@ class _SiteBuilder:
             found = None
         self._preview_copies[memo_key] = (entry, found)
         return found
+
+    def _preview_undrawn(self, src: Path) -> bool:
+        """Does the preview have to draw something in place of `src`: a kind
+        a browser cannot draw, in a build that reads saved copies? (Not the
+        workbench, which keeps the originals.)"""
+        return self.preview_cache is not None and _browser_cannot_draw(src)
+
+    def _preview_unreadable(self, src: Path) -> bool:
+        """Is `src` a picture this tool cannot read, so no saved copy of it
+        will ever come: a kind Pillow does not open (`_NEVER_READ_SUFFIXES`),
+        a file an earlier `fha site pictures` could not make a copy of (its
+        `.failed` note, which the page counts among the files it read), or a
+        camera raw file whose first picture is only a small embedded
+        thumbnail (`_RAW_MIN_LONG_SIDE`: not shown as the photograph)."""
+        suffix = Path(src).suffix.lower()
+        if suffix in _NEVER_READ_SUFFIXES:
+            return True
+        cache = self.preview_cache
+        try:
+            fields = cache.entry_fields(src, os.stat(src), _DERIVATIVE_MAX_PX, site_pictures.SUFFIX)
+            key = cache.entry_key(fields)
+            self._note_external(cache.dir / f'{key}.failed')
+            if cache.failed_before(key, fields):
+                return True
+        except OSError:
+            return False
+        if suffix in _CAMERA_RAW_SUFFIXES:
+            size = _drawn_size(Path(src), 1 << 30, 1 << 30)
+            return bool(size) and max(size) < _RAW_MIN_LONG_SIDE
+        return False
+
+    def _note_picture_waiting(self, src: Path, unreadable: bool = False) -> None:
+        """The preview shows a stand-in for a picture a browser cannot draw.
+        Keep a note with the page that asked, once for each picture; the
+        build says them all together (`_say_pictures_waiting`), so the owner
+        learns once how many pictures need `fha site pictures` (or cannot be
+        read at all), not once per page. In `fha site --both` the page is the
+        preview's alone, so it counts as a page the two sites differ on."""
+        said = (self._unit.setdefault('waiting', set()) if self._unit is not None
+                else self._waiting_said)
+        shown = self._display_path(Path(src))
+        if self.slots is not None and self.slots.counting():
+            self.slots.count('picture waiting')
+        if (unreadable, shown) in said:
+            return
+        said.add((unreadable, shown))
+        self.messages.append(f'{_UNREADABLE_PICTURE_START}{shown}' if unreadable
+                             else f'{_WAITING_PICTURE_START}{shown}{_WAITING_PICTURE_END}')
+
+    def _preview_drawn(self, src: Path, small: int | None = None) -> Path | None:
+        """What the preview draws for `src` in a big view: the file itself
+        when a browser draws its kind (or this build has no saved copies to
+        read: the workbench, which keeps the originals), else the saved copy
+        (the small one first when `small` is given, then the large one), or
+        None when none can be had, which is noted for the build's one count
+        only then (`_note_picture_waiting`)."""
+        if not self._preview_undrawn(src):
+            return src
+        if self._preview_unreadable(src):
+            self._note_picture_waiting(src, unreadable=True)
+            return None
+        saved = self._preview_copy(src, small) if small is not None else None
+        saved = saved or self._preview_copy(src, _DERIVATIVE_MAX_PX)
+        if saved is None:
+            self._note_picture_waiting(src)
+        return saved
+
+    def _preview_small_copy(self, src: Path, max_px: int) -> Path | None:
+        """The saved copy a small view of `src` draws in the preview, or
+        None: for a kind a browser draws, the saved small copy (the caller
+        links the original without one); for a kind it cannot, the small
+        copy else the large one (`_preview_drawn`), and None means a
+        stand-in (`_preview_undrawn`)."""
+        if self._preview_undrawn(src):
+            return self._preview_drawn(src, small=max_px)
+        return self._preview_copy(src, max_px)
+
+    def _stand_in_href(self, page_dir: Path) -> str | None:
+        """The drawn photograph charm a photo strip shows for a photo it
+        cannot read (`_strip_from`), the preview's stand-in for a picture it
+        cannot draw yet. None when the tools' drawing is missing."""
+        return self._symbol_href('page-photo', page_dir)
+
+    def _preview_picture_href(self, src: Path, page_dir: Path, small: int | None = None, *,
+                              stand_in: bool = True) -> str | None:
+        """The address a page in the preview draws a big picture from: the
+        file or its saved copy (`_preview_drawn`), else the stand-in
+        (`_stand_in_href`) so no page shows a blank box. A portrait asks
+        `stand_in=False` and gets None, so its page shows the person's own
+        drawn picture. A page that links the original keeps
+        `_asset_href(src)` for that link."""
+        drawn = self._preview_drawn(src, small)
+        if drawn is not None:
+            return self._asset_href(drawn, page_dir)
+        if not stand_in:
+            return None
+        return self._stand_in_href(page_dir) or self._asset_href(src, page_dir)
+
+    def _preview_original_href(self, src: Path, page_dir: Path) -> str | None:
+        """The link that opens the original, for a big view that draws
+        something else in its place (a saved copy or the stand-in): None
+        when the page draws the original itself."""
+        if not self._preview_undrawn(src):
+            return None
+        return self._asset_href(src, page_dir)
 
     def _media_dest(self, alias_path: str, subdir: str) -> Path:
         """Collision-free derivative path under media/{subdir}.
@@ -13179,7 +13458,7 @@ class _SiteBuilder:
             return
         requests = site_pictures.wanted(
             self.conn, self.archive_root, self.fha_config,
-            **_wanted_kwargs(self.archive_root, self.fha_config))
+            **_wanted_kwargs(self.archive_root, self.fha_config, self.conn))
         self.status.expect('pictures', len(requests))
         self.pictures_result = site_pictures.fill(
             self.derivative_cache, requests, make_bytes=self._step_picture_bytes,
@@ -14328,7 +14607,10 @@ class _SiteBuilder:
             label = side or (f'Page {n}' if many else 'The record')
             alt = (f'{label} of {title}' if many else f'Scan of {title}') + (f', {kind}' if said else '')
             items.append({
-                'index': n, 'src': s['thumb_href'], 'label': label,
+                'index': n, 'src': s['thumb_href'],
+                # What the Full size button opens when the page draws a copy.
+                'full': s['link_href'] if s['link_href'] != s['thumb_href'] else None,
+                'label': label,
                 'alt': alt, 'size': size, 'caption': s['kind'] if said else '',
                 'thumb': self._photo_thumb(s['path'], page_dir) if many and s.get('path') else None,
             })
@@ -14586,7 +14868,9 @@ class _SiteBuilder:
                 return None
             # A link that leaves the site (the preview's scan or saved copy)
             # is made from the folder the page is opened from (`_asset_href`).
-            _kind, target = made
+            kind, target = made
+            if kind == 'standin':
+                return self._stand_in_href(page_dir) or self._asset_href(target, page_dir)
             return self._asset_href(target, page_dir)
         return self._slot(shared=lambda: href(False), linked=lambda: href(True))
 
@@ -14628,7 +14912,8 @@ class _SiteBuilder:
     def _make_record_thumb(self, sid: str, linked: bool) -> tuple | None:
         """('thumb', its small copy) on the family site, and in the linked
         preview (`linked`) when `fha site pictures` saved one
-        (`_preview_copy`), else ('file', the scan) in the linked preview; or
+        (`_preview_copy`), else ('file', the scan) in the linked preview, or
+        ('standin', the scan) for a kind a browser cannot draw; or
         None. A scan that cannot be read is passed over for the next, as the
         page's viewer passes over it; its warning is the source page's."""
         rows = self.conn.execute(
@@ -14648,8 +14933,10 @@ class _SiteBuilder:
             if not resolved.is_file():
                 continue
             if linked:
-                saved = self._preview_copy(resolved, _THUMB_MAX_PX)
-                return ('thumb', saved) if saved else ('file', resolved)
+                saved = self._preview_small_copy(resolved, _THUMB_MAX_PX)
+                if saved:
+                    return ('thumb', saved)
+                return ('standin', resolved) if self._preview_undrawn(resolved) else ('file', resolved)
             if not _PIL_AVAILABLE:
                 return None
             dest = self._media_dest(path, 'thumbs')
@@ -15200,6 +15487,7 @@ class _SiteBuilder:
         # family came from", "Who overlapped", the family explorer) are gone
         # from the page; a Charts page of its own is the place for charts.
         family_tree = self._person_family_tree(pid, page_dir)
+        portrait_href = self._profile_photo_href(pid, page_dir)
 
         ctx = {
             'display_id': fmt_id_display(pid), 'name': name,
@@ -15208,12 +15496,12 @@ class _SiteBuilder:
             'alt_names': alt_names,
             'tags': [{'text': t, 'href': self._tag_href(t, page_dir)}
                      for t in self._person_tags(pid)],
-            'portrait': self._profile_photo_href(pid, page_dir),
+            'portrait': portrait_href,
             'portrait_shape': self._person_portrait_shape(pid),
             'portrait_note': self._portrait_note(pid, page_dir),
-            # No portrait: one of the ready-drawn pictures in its place.
-            'placeholder': (None if self._profile_photo_file(pid) is not None
-                            else self._placeholder_href(pid, page_dir)),
+            # No portrait (or none the preview can draw yet): one of the
+            # ready-drawn pictures in its place.
+            'placeholder': (None if portrait_href else self._placeholder_href(pid, page_dir)),
             # The workbench keeps the strip for its "+ add" links; every
             # page says the family in sentences.
             'family_strip': (self._person_family_strip(pid, page_dir)
@@ -21738,8 +22026,10 @@ class _SiteBuilder:
         rows = self._related_photo_rows([pid])
         if not rows:
             return []
-        hrefs = {p['href'] for p in shown}
-        return [p for p in self._photo_strip(rows, page_dir) if p['href'] not in hrefs][:limit]
+        # By file, not by link: two photos may both draw the stand-in.
+        shown_files = {_photo_identity(p) for p in shown}
+        return [p for p in self._photo_strip(rows, page_dir)
+                if _photo_identity(p) not in shown_files][:limit]
 
     def _person_media_strip(self, pid: str, photos: list[dict], related: list[dict],
                             page_dir: Path) -> dict:
@@ -21785,15 +22075,11 @@ class _SiteBuilder:
         it, and the strip `caps`, so every tile keeps that line's room."""
         g = self._galleries().get(gid)
         in_gallery = set(g['keys']) if g else set()
-        # Each picture once, by its link. A link may be a slot, so which
-        # tiles are kept is worked out from each site's own links, and a
-        # page where the two sites would keep different tiles cannot be
-        # filled in for the other one (`_decided`).
-        def firsts(*hrefs) -> tuple:
-            seen: set = set()
-            return tuple(i for i, h in enumerate(hrefs) if not (h in seen or seen.add(h)))
-        kept = self._decided(firsts, *(p['href'] for p in photos))
-        tiles = [photos[i] for i in kept]
+        # Each picture once, by its file, which both sites share. Never by
+        # the link a tile draws: in the preview every picture a browser
+        # cannot draw yet draws the same stand-in.
+        seen: set = set()
+        tiles = [p for p in photos if not (_photo_identity(p) in seen or seen.add(_photo_identity(p)))]
         gallery = self._gallery_link(gid, page_dir)
         count = len(in_gallery)
         more = 0
@@ -21851,7 +22137,7 @@ class _SiteBuilder:
         focus = _crop_focus(ratio, drawn, self._face_boxes(p.get('path') or '')) if cropped else ''
         out = dict(p, box=box, cropped=cropped, focus=focus)
         if _small_copy_too_short(shape, _STRIP_ROW_PX):
-            out['href'] = p['full_href']
+            out['href'] = p.get('large_href') or p['full_href']
         return out
 
     def _face_boxes(self, path: str) -> list[tuple[float, float, float, float]]:
@@ -22337,8 +22623,12 @@ class _SiteBuilder:
             href = self._asset_href(resolved, page_dir)
             # The strip draws the small picture a gallery tile uses (the
             # original when none is saved); a click opens the original.
+            # A panorama's small copy is too short for the strip's row: it
+            # draws the large copy, which for a TIFF is the saved one.
             return {'href': self._photo_thumb(row['path'], page_dir) or href,
-                    'full_href': href, 'caption': caption, 'page_href': page,
+                    'full_href': href,
+                    'large_href': self._preview_picture_href(resolved, page_dir),
+                    'caption': caption, 'page_href': page,
                     'key': key, 'path': row['path'],
                     'shape': _drawn_size(resolved, 1 << 30, 1 << 30)}
         if not _PIL_AVAILABLE:
@@ -22544,8 +22834,12 @@ class _SiteBuilder:
 
     def _preview_href(self, resolved: Path, max_px: int, page_dir: Path) -> str:
         """The preview's link to a picture drawn small: the saved small
-        copy (`_preview_copy`), else the file itself."""
-        return self._asset_href(self._preview_copy(resolved, max_px) or resolved, page_dir)
+        copy (`_preview_copy`), else the file itself, and for a kind a
+        browser cannot draw the saved large copy, else the stand-in."""
+        saved = self._preview_small_copy(resolved, max_px)
+        if saved is None and self._preview_undrawn(resolved):
+            return self._stand_in_href(page_dir) or self._asset_href(resolved, page_dir)
+        return self._asset_href(saved or resolved, page_dir)
 
     def _face_centre(self, path: str) -> tuple[float, float] | None:
         """The middle of the faces marked on a photo (`_face_boxes`), as
@@ -22915,7 +23209,9 @@ class _SiteBuilder:
             if row is None:
                 continue
             thumb = self._photo_thumb(row['path'], page_dir)
-            if thumb:
+            # The preview's stand-in for a picture it cannot draw yet is not
+            # a photograph of the gallery.
+            if thumb and not self._decided(_is_stand_in_href, thumb):
                 found.append((row['path'], thumb))
             if len(found) >= 4:
                 break
@@ -23024,7 +23320,21 @@ class _SiteBuilder:
         if not resolved.is_file():
             return None
         return self._slot(shared=lambda: self._shared_version_href(path, resolved, page_dir),
-                          linked=lambda: self._asset_href(resolved, page_dir))
+                          linked=lambda: self._preview_picture_href(resolved, page_dir))
+
+    def _photo_version_original(self, path: str, page_dir: Path) -> str | None:
+        """The link that opens the original file of one version, when the
+        picture the page draws is not the file itself: in the preview, a
+        TIFF or camera raw file is drawn from its saved copy (or a
+        stand-in) and this keeps the link to the file. None on the family
+        site, which never links an original, and when the file is drawn as
+        it is."""
+        try:
+            resolved = resolve_path(path, self.fha_config, self.archive_root)
+        except Exception:  # noqa: BLE001 - an unresolvable row shows nothing
+            return None
+        return self._slot(shared=lambda: None,
+                          linked=lambda: self._preview_original_href(resolved, page_dir))
 
     def _shared_version_href(self, path: str, resolved: Path, page_dir: Path) -> str | None:
         """`_photo_version_href` on the family site: the stripped web copy."""
@@ -23428,10 +23738,15 @@ class _SiteBuilder:
             href = self._photo_version_href(r['path'], page_dir)
             if href is None:
                 continue
+            full = self._photo_version_original(r['path'], page_dir)
             label, what = _version_words(r['variant_role'], r['variant_copy'])
             loc = ', '.join(t for t in (' '.join(str(r[c] or '').split())
                                         for c in ('sublocation', 'city', 'state', 'country')) if t)
-            versions.append({'path': r['path'], 'href': href, 'label': label, 'what': what,
+            # The preview's stand-in for a picture it cannot draw yet: no
+            # face boxes are drawn over it.
+            versions.append({'path': r['path'], 'href': href, 'full': full,
+                             'standin': self._decided(_is_stand_in_href, href),
+                             'label': label, 'what': what,
                              'role': (r['variant_role'] or 'front').lower(),
                              'copy': r['variant_copy'], 'bytes': r['size'],
                              'comment': r['user_comment'],
@@ -23449,7 +23764,7 @@ class _SiteBuilder:
         face_count = 0
         for i, v in enumerate(versions, 1):
             v['index'] = i
-            v['faces'], u = self._photo_faces(v['path'], names)
+            v['faces'], u = ([], []) if v['standin'] else self._photo_faces(v['path'], names)
             for f in v['faces']:
                 if f['unknown']:   # numbered across the whole photo
                     f['face'] = f'v{i}-{f["face"]}'
@@ -23752,8 +24067,8 @@ class _SiteBuilder:
         items = []
         for v in versions:
             size = _picture_size(resolve_path(v['path'], self.fha_config, self.archive_root))
-            items.append({'index': v['index'], 'src': v['href'], 'label': v['label'],
-                          'what': v['what'], 'alt': f'{v["label"]}: {title}',
+            items.append({'index': v['index'], 'src': v['href'], 'full': v['full'],
+                          'label': v['label'], 'what': v['what'], 'alt': f'{v["label"]}: {title}',
                           'thumb': self._photo_thumb(v['path'], page_dir),
                           'faces': v['faces'], 'size': size,
                           # Names that would cover a face or one another
@@ -23959,10 +24274,16 @@ class _SiteBuilder:
     def _profile_photo_href(self, pid: str, page_dir: Path) -> str | None:
         """The link to a person's portrait (`_profile_photo_file`) from
         `page_dir`, each site's own, or None."""
-        def href(linked: bool) -> str | None:
+        def href(linked: bool, address) -> str | None:
             f = self._portrait_file(pid, linked)
-            return self._asset_href(f, page_dir) if f else None
-        return self._slot(shared=lambda: href(False), linked=lambda: href(True))
+            return address(f, page_dir) if f else None
+
+        def drawn(src: Path, page_dir: Path) -> str | None:
+            # A TIFF portrait: its saved copy, else none, so the page shows
+            # the person's own drawn picture.
+            return self._preview_picture_href(src, page_dir, stand_in=False)
+        return self._slot(shared=lambda: href(False, self._asset_href),
+                          linked=lambda: href(True, drawn))
 
     def _placeholder_href(self, pid: str, page_dir: Path) -> str | None:
         """Ida Mae Castle has no photo, so her page shows a ready-drawn
@@ -24033,10 +24354,16 @@ class _SiteBuilder:
                     return small, False
             return big, False
 
-        def href(linked: bool) -> str | None:
+        def href(linked: bool, address) -> str | None:
             found = self._memo(self._row_face_cache, (pid, linked), lambda: pick(linked))
-            return self._asset_href(found[0], page_dir) if found is not None else None
-        face = self._slot(shared=lambda: href(False), linked=lambda: href(True))
+            return address(found[0], page_dir) if found is not None else None
+
+        def small(src: Path, page_dir: Path) -> str | None:
+            # The preview draws a TIFF portrait small from its saved small
+            # copy; with none, the person's own drawn picture.
+            return self._preview_picture_href(src, page_dir, small=_THUMB_MAX_PX, stand_in=False)
+        face = self._slot(shared=lambda: href(False, self._asset_href),
+                          linked=lambda: href(True, small))
         if face is not None:
             return face, False
         return self._placeholder_href(pid, page_dir) or '', True
@@ -24126,59 +24453,10 @@ class _SiteBuilder:
         as [up to two matching paths, folders that would not open], or None
         when the root's `photos_ignore:` setting cannot be read. Kept in the
         build record (`photo_name_walks`) so a `--changed` build can walk
-        again and see whether a photo of that name came, went or moved."""
-        roots = self.fha_config.get('roots')
-        photos_root = roots.get('photos') if isinstance(roots, dict) else None
-        if not photos_root:
-            return [[], []]
-        pr = Path(photos_root)
-        if not pr.is_absolute():
-            pr = self.archive_root / pr
-        try:
-            is_ignored = photos_ignore_matcher(photos_ignore_patterns(self.fha_config))
-        except RuntimeError:
-            # A malformed photos_ignore: is the scan's error to report in
-            # plain words; the site just declines to guess rather than
-            # failing a whole build over a setting it only reads.
-            return None
-        unreadable: list[Path] = []
-        matches: list[Path] = []
-        try:
-            if pr.is_dir():
-                for m in walk_files(
-                        pr, on_error=unreadable_dir_recorder(unreadable)):
-                    # `PurePath.match` on a bare name is exactly what
-                    # `rglob(ref)` matched (same fnmatch rules, same
-                    # platform case-sensitivity), so a ref that happens to
-                    # carry a `*` or `?` still behaves as it always did.
-                    if not m.match(ref):
-                        continue
-                    try:
-                        rel = m.relative_to(pr).as_posix()
-                    except ValueError:  # pragma: no cover - walk result is under pr
-                        continue
-                    if _under_ignored_path(rel, is_ignored):
-                        continue
-                    if m.is_file():
-                        matches.append(m)
-                        if len(matches) > 1:
-                            break
-            # Only a folder this guess would have ANSWERED from can spoil
-            # the count. `unreadable` is collected over the whole photos
-            # root, but the loop above refuses every match under
-            # `photos_ignore:` anyway, so a shut folder inside a
-            # `Flickr Export` subtree cannot hide a second candidate: there
-            # are no candidates in there to hide. Dropping the hero photo
-            # over it is a refusal the guard has not earned - and
-            # `photos_ignore:` exists precisely to name bulk exports, which
-            # are exactly the things that sit on drives that come and go.
-            unreadable = [
-                d for d in unreadable
-                if not _under_ignored_dir(d, pr, is_ignored)
-            ]
-        except OSError:
-            return None
-        return [sorted(str(m) for m in matches), sorted(str(d) for d in unreadable)]
+        again and see whether a photo of that name came, went or moved. The
+        walk is `_photo_name_matches`, which the Pictures step shares."""
+        found = _photo_name_matches(self.archive_root, self.fha_config, [ref])
+        return None if found is None else found[ref]
 
     def _resolve_sid_image(self, ref: str) -> Path | None:
         """Resolve an `S-id` photo reference through the main index's
@@ -24819,7 +25097,8 @@ class _SiteBuilder:
         # Each site works its picture out apart (`_render_embed`), so the
         # site is asked without counting.
         if self._for_preview():
-            return {'src': self._asset_href(resolved, page_dir), 'width': None,
+            # A TIFF is drawn from its saved copy, or a stand-in.
+            return {'src': self._preview_picture_href(resolved, page_dir), 'width': None,
                     'height': None, 'phone': None}
         if not _PIL_AVAILABLE:
             return None
@@ -29492,8 +29771,12 @@ class _SiteBuilder:
                 if resolved is None:
                     continue
                 if self.linked:
-                    saved = self._preview_copy(resolved, _THUMB_MAX_PX)
-                    return ('thumb', saved, resolved) if saved else ('file', resolved, resolved)
+                    saved = self._preview_small_copy(resolved, _THUMB_MAX_PX)
+                    if saved:
+                        return ('thumb', saved, resolved)
+                    if self._preview_undrawn(resolved):
+                        continue   # the card's own drawn stand-in, below
+                    return ('file', resolved, resolved)
                 if not _PIL_AVAILABLE:
                     return None
                 dest = self._media_dest(self._display_path(resolved), 'thumbs')
@@ -29951,16 +30234,16 @@ class _SiteBuilder:
                     return ''
                 return self.render_token(tok, page_dir, disp)
             sentence = self._markup(_inline_html(summary, no_citations).strip())
+        portrait_href = self._profile_photo_href(chosen, page_dir)
         return {
             'name': name,
             'href': _rel_href(self.persons_dir / _page_filename(chosen), page_dir),
             'years': _plain_lifespan(self._vitals_cached(chosen)),
             'sentence': sentence,
-            'portrait': self._profile_photo_href(chosen, page_dir),
+            'portrait': portrait_href,
             'shape': self._portrait_shape(chosen),
             # No portrait: the drawn picture the person's own page shows.
-            'placeholder': (None if self._profile_photo_file(chosen) is not None
-                            else self._placeholder_href(chosen, page_dir)),
+            'placeholder': (None if portrait_href else self._placeholder_href(chosen, page_dir)),
         }
 
     def _shared_export_privacy(self) -> ExportPrivacy:
@@ -30189,6 +30472,8 @@ class _SiteBuilder:
         for key in keys:
             row = rows.get(key)
             href = self._photo_thumb(row['path'], page_dir) if row is not None else None
+            if href and self._decided(_is_stand_in_href, href):
+                continue   # not a photograph of the family
             origin = self._picture_origin(href, page_dir)
             if href and origin not in used:
                 used.add(origin)
@@ -33629,6 +33914,7 @@ class _SiteBuilder:
             self.messages = [m for m in self.messages
                              if not (m.startswith(_PICTURE_WARNING_STARTS)
                                      and (m in said or said.add(m)))]
+        self._say_pictures_waiting()
         if plan is not None:
             # Files of pages that are gone, or that a stopped build began and
             # this one did not finish the same way, are removed.
@@ -33641,6 +33927,47 @@ class _SiteBuilder:
         self._write_marker()
         timings.end()
         return self._page_count()
+
+    def _say_pictures_waiting(self) -> None:
+        """Say once, with a count, how many pictures the preview shows as a
+        stand-in because a browser cannot draw the file and no saved copy of
+        it exists (`_note_picture_waiting`): the owner runs `fha site
+        pictures` once and builds again. Pictures this tool can never read
+        (`_preview_unreadable`) are said on a line of their own, as a note
+        that asks for nothing, so running the command again is not asked
+        for ever. Every page that asked kept its own notes (a quick build
+        keeps those of the pages it did not rebuild), so this reads them all
+        and puts one line of each kind in their place."""
+        waiting: list[str] = []
+        unreadable: list[str] = []
+        kept: list[str] = []
+        for m in self.messages:
+            if m.startswith(_WAITING_PICTURE_START) and m.endswith(_WAITING_PICTURE_END):
+                name = m[len(_WAITING_PICTURE_START):-len(_WAITING_PICTURE_END)]
+                if name not in waiting:
+                    waiting.append(name)
+            elif m.startswith(_UNREADABLE_PICTURE_START):
+                name = m[len(_UNREADABLE_PICTURE_START):]
+                if name not in unreadable:
+                    unreadable.append(name)
+            else:
+                kept.append(m)
+        if not waiting and not unreadable:
+            return
+        if waiting:
+            n = len(waiting)
+            what = ('1 picture in the preview cannot be drawn yet' if n == 1
+                    else f'{n:,} pictures in the preview cannot be drawn yet')
+            kept.append(
+                f'WARNING: {what}. A browser cannot show a TIFF or a camera raw file, and no saved '
+                f'copy exists. Run `fha site pictures`, then build the preview again; it names any '
+                f'file it cannot read. The first is {sorted(waiting)[0]}.')
+        if unreadable:
+            n = len(unreadable)
+            what = ('1 picture cannot be read by this tool and shows a stand-in in the preview' if n == 1
+                    else f'{n:,} pictures cannot be read by this tool and show a stand-in in the preview')
+            kept.append(f'NOTE: {what}. The first is {sorted(unreadable)[0]}.')
+        self.messages = kept
 
     # - closest family first, and the early look (`site_order`) -
 
@@ -35814,7 +36141,7 @@ def run_pictures(archive_root: Path, *, progress=None) -> dict:
             messages.append(warning)
         cache = _DerivativeCache(archive_root, fha_config)
         requests = site_pictures.wanted(
-            conn, archive_root, fha_config, **_wanted_kwargs(archive_root, fha_config))
+            conn, archive_root, fha_config, **_wanted_kwargs(archive_root, fha_config, conn))
         failed: dict[str, str] = {}
 
         def make_bytes(src, max_px, suffix):
