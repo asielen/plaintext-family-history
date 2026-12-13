@@ -14,12 +14,17 @@
   <span class="who-years"><span class="who-when">{% if r.unknown %}here for a period; dates not yet known{% else %}{{ r.years }}{% endif %}</span>{% if r.ties %}<span class="who-ties">{{ r.ties }}</span>{% endif %}</span>
 </div>
 {%- endmacro %}
+{#- A decade of more than twelve rows shows six and folds the rest (#773, 3e):
+    one list, the rows past six carry tl-rest, which the stylesheet hides only
+    while the "Show all N" <details> after the list is closed, so it opens
+    with no script and every row prints. #}
 {%- macro tl_group(group) %}
-<div class="tl-group{% if group.context_only %} tl-group-context{% endif %}">
+<div class="tl-group{% if group.context_only %} tl-group-context{% endif %}{% if group.fold %} tl-fold{% endif %}">
   <h3>{{ group.decade or 'Undated' }}</h3>
   <ul class="tl">
     {%- for e in group.entries %}
     {%- set cls = [] %}
+    {%- if e.rest %}{% set _ = cls.append('tl-rest') %}{% endif %}
     {%- if e.kind == 'context' %}{% set _ = cls.append('tl-context') %}{% elif e.kind == 'event' %}{% set _ = cls.append('tl-event') %}{% endif %}
     {%- if e.mark %}{% set _ = cls.append('tl-marked') %}{% endif %}
     <li{% if cls %} class="{{ cls | join(' ') }}"{% endif %}>{% if e.mark %}<img class="tl-mark" src="{{ e.mark }}" width="15" height="15" alt="" aria-hidden="true">{% endif %}<span class="tl-date">{{ e.date }}</span><span class="tl-what">
@@ -28,6 +33,11 @@
     </span></li>
     {%- endfor %}
   </ul>
+  {%- if group.fold %}
+  <details class="stories-more">
+    <summary class="ctl"><span class="stories-open">Show all {{ '{:,}'.format(group.fold) }}</span><span class="stories-shut">Show fewer</span></summary>
+  </details>
+  {%- endif %}
 </div>
 {%- endmacro %}
 {#- A place's page, laid out like a person's (TOOLING §12, "Place"): the
@@ -177,17 +187,10 @@
   <input type="checkbox" class="tl-toggle" id="town-history"><label for="town-history" class="toggle tl-toggle-label"><span class="tl-show">Show town history</span><span class="tl-hide">Hide town history</span></label>
   {% endif %}
   {#- The person page's lines (plan W2): the drawn mark, the date once, a
-      short line naming who; past the first lines the rest wait under
-      "Show N more", so a busy town's page does not run on. -#}
-  {%- set later = place.timeline | selectattr('later') | list %}
+      short line naming who, one row per fact; a busy decade folds its rows
+      past the sixth under "Show all N" (tl_group). -#}
   <div class="timeline place-tl">
-    {%- for group in place.timeline if not group.later %}{{ tl_group(group) }}{% endfor %}
-    {%- if later %}
-    {%- set n = later | map(attribute='entries') | map('length') | sum %}
-    <details class="tl-more"><summary>Show {{ '{:,}'.format(n) }} more</summary>
-    {%- for group in later %}{{ tl_group(group) }}{% endfor %}
-    </details>
-    {%- endif %}
+    {%- for group in place.timeline %}{{ tl_group(group) }}{% endfor %}
   </div>
   </section>
   {% endif %}

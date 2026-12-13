@@ -3115,10 +3115,13 @@ a.ctl:hover { border-color: var(--ink); }
 .tl-toggle:checked + .toggle { border-color: var(--accent); font-weight: 700; }
 .tl-toggle:checked + .toggle::before { background: var(--accent); border-color: var(--accent); }
 .tl-toggle:focus-visible + .toggle { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-/* The rest of a long timeline, under "Show N more". */
-.tl-more > summary { cursor: pointer; padding: var(--space-2) 0; text-decoration: underline;
-                     text-decoration-color: var(--rule-strong); }
-@media print { .tl-more > summary { display: none; } }
+/* A busy decade of a place's Timeline (#773, 3e): more than twelve rows show
+   six, and the rest (.tl-rest) are hidden only while the "Show all N" control
+   after the list (the Stories fold's .stories-more) is closed. It is a
+   <details>, so it works with no script; a browser without :has() shows the
+   whole list. Nothing hides a row on paper: every row prints. */
+@media screen { .tl-fold:has(.stories-more:not([open])) .tl-rest { display: none; } }
+.tl-fold > .stories-more { margin-top: var(--space-2); }
 
 /* The family map's person picker: a face beside each name it offers. */
 .map-journey-picker { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-3) 0; }

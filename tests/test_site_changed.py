@@ -1369,6 +1369,55 @@ class TestChangedBuildLinked(_ArchiveCase):
         self.assertLess(len(people), 20, people)
         self.assert_matches_full()
 
+    def test_a_stay_row_on_a_place_page_follows_each_record_behind_it(self) -> None:
+        """A town's Timeline merges one household's records into a row, "living
+        here, 1990 to 1995 (2 records)". Editing any one of the records
+        rebuilds the town's page the way a full build writes it."""
+        def residence(cid: str, year: str) -> str:
+            return (f'- value: James Robert Bradford lived in Fairview ({year})\n'
+                    f'  id: {cid}\n  type: residence\n  persons:\n'
+                    '    - "[[p-2b3c4d5e6f|James Robert Bradford]]"\n'
+                    f'  date: {year}\n  place: l-7c1a9f4e22\n  status: accepted\n\n')
+        notes = 'sources/other/bradford-family-genealogy-notes_s-fc3456789d.md'
+        self.edit(notes, '- value: Carol Anne Simmons and Alex',
+                  residence('c-fczz00005e', '1990') + residence('c-fczz00005f', '1995')
+                  + '- value: Carol Anne Simmons and Alex')
+        self.changed_build()
+        page = (self.out / 'places' / 'l-7c1a9f4e22.html').read_text(encoding='utf-8')
+        self.assertIn('1990 to 1995', page)
+        self.assert_matches_full()
+        self.edit(notes, 'date: 1995\n  place: l-7c1a9f4e22', 'date: 2001\n  place: l-7c1a9f4e22')
+        self.changed_build()
+        page = (self.out / 'places' / 'l-7c1a9f4e22.html').read_text(encoding='utf-8')
+        self.assertIn('1990 to 2001', page)
+        self.assert_matches_full()
+
+    def test_a_record_in_another_town_changes_the_stay_split_here(self) -> None:
+        """James lived in Fairview in 1990 and 1995: one stay, "1990 to 1995".
+        Two residences in Easton between them make it two stays, so the
+        Fairview page changes though no Fairview record did, and a quick
+        build writes it as a full build does."""
+        def residence(cid: str, year: str, place: str) -> str:
+            return (f'- value: James Robert Bradford lived there ({year})\n'
+                    f'  id: {cid}\n  type: residence\n  persons:\n'
+                    '    - "[[p-2b3c4d5e6f|James Robert Bradford]]"\n'
+                    f'  date: {year}\n  place: {place}\n  status: accepted\n\n')
+        notes = 'sources/other/bradford-family-genealogy-notes_s-fc3456789d.md'
+        fairview, easton = 'l-7c1a9f4e22', 'l-hs0wwyd15z'
+        self.edit(notes, '- value: Carol Anne Simmons and Alex',
+                  residence('c-fczz00005e', '1990', fairview) + residence('c-fczz00005f', '1995', fairview)
+                  + '- value: Carol Anne Simmons and Alex')
+        self.changed_build()
+        page = (self.out / 'places' / f'{fairview}.html').read_text(encoding='utf-8')
+        self.assertIn('1990 to 1995', page)
+        self.edit(notes, '- value: Carol Anne Simmons and Alex',
+                  residence('c-fczz00005g', '1991', easton) + residence('c-fczz00005h', '1993', easton)
+                  + '- value: Carol Anne Simmons and Alex')
+        self.changed_build()
+        page = (self.out / 'places' / f'{fairview}.html').read_text(encoding='utf-8')
+        self.assertNotIn('1990 to 1995', page)
+        self.assert_matches_full()
+
     def test_mode_switch_builds_everything(self) -> None:
         result = _quiet(site.run_site, self.root, self.out, linked=False, changed=True)
         self.assertIsNone(result['rebuilt'])
