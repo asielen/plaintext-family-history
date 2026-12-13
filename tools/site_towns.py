@@ -243,6 +243,11 @@ _HEDGE_START_RE = re.compile(
     re.IGNORECASE)
 _RURAL_RE = re.compile(r"^\s*rural\s+(?!route\b)")
 _HEDGE_END_RE = re.compile(r"\s+(?:vicinity|area|environs)\.?\s*$", re.IGNORECASE)
+# A place that is no place on land ("At sea", "Lost at sea", "On board
+# ship", "En route"): read before any word is cleaned, so "at" is not
+# dropped as a hedge and "sea" left as a town.
+_AT_SEA_RE = re.compile(r"\b(?:at|on the)\s+(?:sea|the sea|the ocean)\b|\bon\s+board\b"
+                        r"|\ben\s+route\b|\bin\s+transit\b", re.IGNORECASE)
 # Words that join two places: the text names more than one, so no town.
 _MULTI_RE = re.compile(r"[;/]|\b(?:to|and|or|then|between)\b", re.IGNORECASE)
 
@@ -345,8 +350,8 @@ def _read(text: Any, skip_first: bool = False, lead_weak: bool = False,
     Rural Hall is not dropped as a building."""
     raw = str(text or '')
     out = _Reading([], lead_weak=bool(skip_first and lead_weak))
-    if ';' in raw:
-        out.several = True
+    if ';' in raw or _AT_SEA_RE.search(raw):
+        out.several = True     # more than one place, or none on land
         return out
     parts = [_clean_part(p) for p in raw.split(',')]
     if skip_first and parts:
@@ -361,7 +366,8 @@ def _read(text: Any, skip_first: bool = False, lead_weak: bool = False,
             parts.pop()
             out.state = state
         elif (out.country and country not in _STATE_COUNTRIES and len(parts) >= 2
-              and not _MULTI_RE.search(parts[-1])):
+              and not _MULTI_RE.search(parts[-1])
+              and not all(_site_part(p) for p in parts[:-1])):
             # A region: Ile-de-France, Staffordshire. Not "France / London":
             # that joins two places, and the loop below says so.
             out.state = parts.pop()
@@ -399,6 +405,14 @@ def _read(text: Any, skip_first: bool = False, lead_weak: bool = False,
     out.candidates = [(name, weak, i + 1 < len(found))
                       for i, (name, weak) in enumerate(found) if name]
     return out
+
+
+def _site_part(part: str) -> bool:
+    """Whether a part is a street address, a ward or a building: never the
+    town, and so, abroad, never the part before a region. "Oak Hill
+    Cemetery, Quillan, France" is in Quillan, not in a region of that
+    name."""
+    return bool(_ADDRESS_RE.search(part) or _WARD_RE.search(part) or _BUILDING_RE.search(part))
 
 
 def _region(state: str | None, country: str | None) -> str:
@@ -795,9 +809,9 @@ def _country_group(key: str) -> str:
 def _inside(own: Town, coarse: Town) -> bool:
     """Whether the town the words name lies in the registry's state or
     country: states (or regions abroad) compared by name for a state, and
-    countries for a country. A town
-    whose words give a U.S. state or Canadian province and no country lies
-    in the United States or Canada."""
+    countries for a country. A town whose words give a state or province
+    and no country lies in that state's own country: Ontario is in Canada,
+    Kansas in the United States, and a colony read as written in neither."""
     mine = _country_group(_country_key(own.country))
     theirs = _country_group(_country_key(coarse.country))
     if coarse.level == 'state':
@@ -813,8 +827,26 @@ def _inside(own: Town, coarse: Town) -> bool:
     if coarse.level == 'country':
         if mine:
             return mine == theirs
-        return bool(own.state) and theirs in ('us', 'canada')
+        return bool(own.state) and _state_country(own.state) == theirs
     return False
+
+
+# The Canadian provinces and territories as `_state_name` gives them.
+_CANADIAN = frozenset(_fold(n) for n in (
+    'Ontario', 'Quebec', 'Nova Scotia', 'New Brunswick', 'Manitoba', 'Saskatchewan', 'Alberta',
+    'British Columbia', 'Prince Edward Island', 'Newfoundland', 'Newfoundland and Labrador',
+    'Yukon', 'Northwest Territories', 'Nunavut'))
+_US_STATES = frozenset(_fold(n) for n in (*_STATES.values(), *_POSTAL.values())) - _CANADIAN
+
+
+def _state_country(state: str) -> str:
+    """The country a recognised state or province belongs to, as
+    `_country_group` names it: 'us', 'canada', or '' for a colony or
+    region read as written."""
+    folded = _fold(state)
+    if folded in _CANADIAN:
+        return 'canada'
+    return 'us' if folded in _US_STATES else ''
 
 
 def coarser(town: Town) -> Town:
@@ -834,7 +866,9 @@ def _could_be_town(name: Any) -> bool:
     others is a town only when its name passes (a family cemetery inside
     "Smith Farm" does not make the farm a town)."""
     name = str(name or '').strip()
-    if not name or _country_name(name) or _state_name(name):
+    if not name or _country_name(name) or _state_name(name) or _AT_SEA_RE.search(name):
+        return False
+    if _fold(name) in ('unknown', ''):
         return False
     return not (_ADDRESS_RE.search(name) or _WARD_RE.search(name) or _BUILDING_RE.search(name)
                 or _names_a_county(name) or _COUNTY_OF_RE.search(name)

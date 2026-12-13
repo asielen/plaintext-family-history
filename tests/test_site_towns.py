@@ -639,6 +639,59 @@ class SecondReviewFindings(unittest.TestCase):
                                  ('town', text.split(',')[0], lid))
 
 
+class ThirdReviewFindings(unittest.TestCase):
+    """The third PR review: a province under the wrong country, a site
+    abroad before its town, and a registered "At sea"."""
+
+    def test_a_state_or_province_is_inside_its_own_country_only(self):
+        towns = site_towns.TownReader(dict([
+            _place('l-0000000c01', 'USA', 'USA', kind='country'),
+            _place('l-0000000c02', 'Canada', 'Canada', kind='country')]))
+        for lid, text, want in (('l-0000000c01', 'Lockwood, Kansas', ('town', 'Lockwood')),
+                                ('l-0000000c01', 'Lockwood, Ontario', ('country', 'USA')),
+                                ('l-0000000c01', 'Lockwood, Upper Canada', ('country', 'USA')),
+                                ('l-0000000c02', 'Lockwood, Ontario', ('town', 'Lockwood')),
+                                ('l-0000000c02', 'Lockwood, N.S.', ('town', 'Lockwood')),
+                                ('l-0000000c02', 'Lockwood, Kansas', ('country', 'Canada')),
+                                ('l-0000000c02', 'Lockwood, Dakota Territory',
+                                 ('country', 'Canada'))):
+            with self.subTest(lid=lid, text=text):
+                town = towns.town_of(lid, text)
+                self.assertEqual((town.level, town.name), want)
+
+    def test_a_site_abroad_before_its_town_keeps_the_town(self):
+        registered = site_towns.TownReader(dict([
+            _place('l-0000000c03', 'Quillan', 'Quillan, France', kind='town')]))
+        for towns, lid in ((site_towns.TownReader({}), None), (registered, 'l-0000000c03')):
+            for text in ('Oak Hill Cemetery, Quillan, France', '12 Main Street, Quillan, France',
+                         'Fourth Ward, Quillan, France', 'Quillan, France'):
+                with self.subTest(text=text, registered=bool(lid)):
+                    town = towns.town_of(None, text)
+                    self.assertEqual((town.level, town.name, town.place_id, town.key),
+                                     ('town', 'Quillan', lid, ('quillan', 'france')))
+        # A town, its region and its country still read the region as region.
+        town = site_towns.TownReader({}).town_of(None, 'Quillan, Northmark, France')
+        self.assertEqual((town.level, town.name, town.state), ('town', 'Quillan', 'Northmark'))
+        town = site_towns.TownReader({}).town_of(
+            None, 'Oak Hill Cemetery, Quillan, Northmark, France')
+        self.assertEqual((town.name, town.state), ('Quillan', 'Northmark'))
+
+    def test_a_registered_at_sea_is_no_town(self):
+        towns = site_towns.TownReader(dict([
+            _place('l-0000000c04', 'At sea'),
+            _place('l-0000000c05', 'Lost at sea', 'Lost at sea'),
+            _place('l-0000000c06', 'Unknown'),
+            _place('l-0000000c07', 'A ship', within='l-0000000c04'),
+            _place('l-0000000c08', 'A grave', within='l-0000000c06')]))
+        for lid, words in (('l-0000000c04', 'At sea'), ('l-0000000c05', 'Lost at sea'),
+                           ('l-0000000c07', 'At sea')):
+            with self.subTest(lid=lid):
+                town = towns.town_of(lid)
+                self.assertEqual((town.level, town.name, town.place_id), ('none', words, None))
+        self.assertEqual(towns.town_of('l-0000000c08').level, 'none')
+        self.assertEqual(towns.town_of(None, 'At sea').level, 'none')
+
+
 class BothSitesShareTheReader(unittest.TestCase):
 
     def test_the_reader_made_on_first_use_is_not_watched(self):
