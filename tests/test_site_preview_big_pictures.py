@@ -395,6 +395,100 @@ class SmallViewTests(_Previews):
 
 
 @unittest.skipUnless(tg._PIL, 'Pillow not installed')
+class SeveralStandInsTests(_Previews):
+    """Two different photographs that both show the stand-in are still two
+    photographs: each keeps its tile, its link and its caption."""
+
+    def _entries(self, builder):
+        page_dir = builder.out_dir / 'persons'
+        rows = [{'path': 'photos/wedding.tif', 'caption': 'The wedding', 'group_id': WEDDING},
+                {'path': 'photos/barn.dng', 'caption': 'The barn', 'group_id': BARN}]
+        # No saved copy of either: both draw the stand-in.
+        with mock.patch.object(builder, '_preview_copy', return_value=None):
+            entries = [builder._photo_entry(r, page_dir) for r in rows]
+        self.assertEqual([e['href'] for e in entries][0], entries[1]['href'])
+        self.assertTrue(entries[0]['href'].endswith(WAITING), entries[0])
+        return entries, page_dir
+
+    def test_a_strip_keeps_every_photo_that_shows_the_stand_in(self):
+        builder = self._builder(self.root / '.cache' / 'd-out')
+        entries, page_dir = self._entries(builder)
+        strip = builder._strip_from([dict(e, label=e['caption']) for e in entries],
+                                    'p-nogallery', page_dir)
+        self.assertEqual([t['caption'] for t in strip['tiles']], ['The wedding', 'The barn'])
+        self.assertEqual([t['full_href'].rsplit('/', 1)[-1] for t in strip['tiles']],
+                         ['wedding.tif', 'barn.dng'])
+
+    def test_the_same_photo_twice_is_still_shown_once(self):
+        builder = self._builder(self.root / '.cache' / 'd-out')
+        entries, page_dir = self._entries(builder)
+        strip = builder._strip_from([dict(e, label='x') for e in entries + entries[:1]],
+                                    'p-nogallery', page_dir)
+        self.assertEqual(len(strip['tiles']), 2)
+
+    def test_connected_photos_are_not_taken_for_the_ones_already_shown(self):
+        builder = self._builder(self.root / '.cache' / 'd-out')
+        entries, page_dir = self._entries(builder)
+        with mock.patch.object(builder, '_related_photo_rows', return_value=['a row']), \
+                mock.patch.object(builder, '_photo_strip', return_value=[entries[1]]):
+            related = builder._person_related_photos(tg.THOMAS, page_dir, [entries[0]])
+        self.assertEqual([p['caption'] for p in related], ['The barn'])
+
+
+@unittest.skipUnless(tg._PIL, 'Pillow not installed')
+class ChosenPictureTests(unittest.TestCase):
+    """A picture the owner chose by its file, not through the photo
+    catalog or a source: `fha site pictures` saves its copy too, so the
+    preview draws it once the command has run."""
+
+    def _build(self, tmp: Path, add) -> Path:
+        root = tmp / 'archive'
+        root.mkdir()
+        real = tg.tep.build_fixture_archive
+
+        def with_choice(r: Path) -> None:
+            real(r)
+            (r / 'portraits').mkdir()
+            Image.new('RGB', (60, 40), (90, 60, 30)).save(r / 'portraits' / 'chosen.tif', format='TIFF')
+            add(r)
+        with mock.patch.object(tg.tep, 'build_fixture_archive', with_choice):
+            _archive(root)
+        with _settled():
+            _quiet(site_mod.run_pictures, root)
+        out = tmp / 'linked'
+        _quiet(site_mod.run_site, root, out, linked=True)
+        return out
+
+    def test_a_tiff_portrait_chosen_by_its_path_shows_after_fha_site_pictures(self):
+        def portrait(r: Path) -> None:
+            person = r / 'people' / f'hartley__thomas_{tg.THOMAS}.md'
+            text = person.read_text(encoding='utf-8')
+            person.write_text(text.replace('tier: curated\n',
+                                           'tier: curated\nprofile_photo: portraits/chosen.tif\n', 1),
+                              encoding='utf-8')
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._build(Path(tmp), portrait)
+            page = (out / 'persons' / site_mod._page_filename(tg.THOMAS)).read_text(encoding='utf-8')
+            src = re.search(r'<img class="person-portrait" src="([^"]*)"', page)
+            self.assertIsNotNone(src, 'no portrait on the page')
+            self.assertIn(SAVED, src.group(1))
+
+    def test_a_tiff_placed_in_a_story_by_its_path_shows_after_fha_site_pictures(self):
+        def story(r: Path) -> None:
+            event = r / 'events' / f'event_{tg.tep.E1}.md'
+            text = event.read_text(encoding='utf-8')
+            event.write_text(text.replace('## Story\n', '## Story\n![[portraits/chosen.tif|The day]]\n\n', 1),
+                             encoding='utf-8')
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._build(Path(tmp), story)
+            page = (out / 'events' / site_mod._page_filename(tg.tep.E1)).read_text(encoding='utf-8')
+            srcs = re.findall(r'<img [^>]*src="([^"]*)"', page)
+            drawn = [s for s in srcs if SAVED in s or s.endswith(WAITING) or 'chosen' in s]
+            self.assertTrue(drawn, srcs)
+            self.assertTrue(all(SAVED in s for s in drawn), drawn)
+
+
+@unittest.skipUnless(tg._PIL, 'Pillow not installed')
 class UnreadablePictureTests(_Previews):
     def _unreadable(self, name, make=None):
         builder = self._builder(self.root / '.cache' / 'u-out')

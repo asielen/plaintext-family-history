@@ -703,6 +703,13 @@ def _is_stand_in_href(href) -> bool:
     return str(href).endswith('symbols/page-photo.svg')
 
 
+def _photo_identity(entry: dict) -> str:
+    """Which photograph a photo strip entry (`_photo_entry`) is: its file,
+    the same on both sites. Never the link its tile draws, because in the
+    preview every picture a browser cannot draw yet draws one stand-in."""
+    return entry.get('path') or entry['href']
+
+
 def _browser_cannot_draw(path) -> bool:
     """True for a picture file of a kind browsers do not draw (by suffix)."""
     return Path(path).suffix.lower() in _UNDRAWN_SUFFIXES
@@ -4527,7 +4534,43 @@ def _find_hero_picture(archive_root: Path, fha_config: dict, ref: str) -> Path |
     return None
 
 
-def _wanted_kwargs(archive_root: Path, fha_config: dict) -> dict:
+def _hand_placed_picture_refs(conn: sqlite3.Connection, archive_root: Path) -> list[str]:
+    """The pictures the owner names by hand on the pages: each person's
+    `profile_photo:` and each `![[...]]` picture on a line of its own in a
+    record's writing (a life story, a story, an event's story, a place page,
+    the home page words), read from the words `fha index` keeps for search
+    (`notes_fts`). For `fha site pictures`, so a picture that is neither in
+    the photo catalog nor a source's file gets its saved copy too, and the
+    preview can draw a TIFF chosen that way. No privacy decision is made
+    here: nothing is published."""
+    refs: list[str] = []
+    try:
+        people = [r[0] for r in conn.execute('SELECT path FROM persons ORDER BY path')]
+    except sqlite3.DatabaseError:
+        people = []
+    for rel in people:
+        path = archive_root / rel
+        try:
+            if 'profile_photo' not in path.read_text(encoding='utf-8', errors='replace'):
+                continue
+            rec = read_record(path, on_decode_error=_ignore_decode_error)
+        except Exception:  # noqa: BLE001 - the page build names a file it cannot read
+            continue
+        ref = str((rec.get('meta') or {}).get('profile_photo') or '').strip()
+        if ref:
+            refs.append(ref)
+    try:
+        for (body,) in conn.execute("SELECT content FROM notes_fts WHERE content LIKE '%![[%'"):
+            for line in str(body or '').splitlines():
+                emb = _EMBED_RE.match(line)
+                if emb:
+                    refs.append(link_parts(emb.group(1))[0])
+    except sqlite3.DatabaseError:
+        pass
+    return refs
+
+
+def _wanted_kwargs(archive_root: Path, fha_config: dict, conn: sqlite3.Connection) -> dict:
     """What `site_pictures.wanted` needs from this module."""
     ref = _hero_picture_ref(fha_config)
 
@@ -4542,7 +4585,8 @@ def _wanted_kwargs(archive_root: Path, fha_config: dict) -> dict:
         full_px=_DERIVATIVE_MAX_PX, thumb_px=_THUMB_MAX_PX,
         scan_rank=_scan_rank, hero_ref=ref,
         hero_find=lambda r: _find_hero_picture(archive_root, fha_config, r),
-        hero_edge=hero_edge)
+        hero_edge=hero_edge,
+        chosen_refs=lambda: _hand_placed_picture_refs(conn, archive_root))
 
 
 class _PicturePool:
@@ -13302,7 +13346,7 @@ class _SiteBuilder:
             return
         requests = site_pictures.wanted(
             self.conn, self.archive_root, self.fha_config,
-            **_wanted_kwargs(self.archive_root, self.fha_config))
+            **_wanted_kwargs(self.archive_root, self.fha_config, self.conn))
         self.status.expect('pictures', len(requests))
         self.pictures_result = site_pictures.fill(
             self.derivative_cache, requests, make_bytes=self._step_picture_bytes,
@@ -21832,8 +21876,10 @@ class _SiteBuilder:
         rows = self._related_photo_rows([pid])
         if not rows:
             return []
-        hrefs = {p['href'] for p in shown}
-        return [p for p in self._photo_strip(rows, page_dir) if p['href'] not in hrefs][:limit]
+        # By file, not by link: two photos may both draw the stand-in.
+        shown_files = {_photo_identity(p) for p in shown}
+        return [p for p in self._photo_strip(rows, page_dir)
+                if _photo_identity(p) not in shown_files][:limit]
 
     def _person_media_strip(self, pid: str, photos: list[dict], related: list[dict],
                             page_dir: Path) -> dict:
@@ -21879,15 +21925,11 @@ class _SiteBuilder:
         it, and the strip `caps`, so every tile keeps that line's room."""
         g = self._galleries().get(gid)
         in_gallery = set(g['keys']) if g else set()
-        # Each picture once, by its link. A link may be a slot, so which
-        # tiles are kept is worked out from each site's own links, and a
-        # page where the two sites would keep different tiles cannot be
-        # filled in for the other one (`_decided`).
-        def firsts(*hrefs) -> tuple:
-            seen: set = set()
-            return tuple(i for i, h in enumerate(hrefs) if not (h in seen or seen.add(h)))
-        kept = self._decided(firsts, *(p['href'] for p in photos))
-        tiles = [photos[i] for i in kept]
+        # Each picture once, by its file, which both sites share. Never by
+        # the link a tile draws: in the preview every picture a browser
+        # cannot draw yet draws the same stand-in.
+        seen: set = set()
+        tiles = [p for p in photos if not (_photo_identity(p) in seen or seen.add(_photo_identity(p)))]
         gallery = self._gallery_link(gid, page_dir)
         count = len(in_gallery)
         more = 0
@@ -35928,7 +35970,7 @@ def run_pictures(archive_root: Path, *, progress=None) -> dict:
             messages.append(warning)
         cache = _DerivativeCache(archive_root, fha_config)
         requests = site_pictures.wanted(
-            conn, archive_root, fha_config, **_wanted_kwargs(archive_root, fha_config))
+            conn, archive_root, fha_config, **_wanted_kwargs(archive_root, fha_config, conn))
         failed: dict[str, str] = {}
 
         def make_bytes(src, max_px, suffix):
