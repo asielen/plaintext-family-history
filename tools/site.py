@@ -27224,17 +27224,27 @@ class _SiteBuilder:
         cut down to the records the page holds."""
         boxes = {p: self._person_town_boxes(p) for p in who}
         stays: dict[tuple, list] = {}
-        last = None
         for c in rows:
             cid = normalize_id(str(c['id']))
             key = tuple(next((i for i, b in enumerate(boxes[p])
                               if cid in {normalize_id(str(x)) for x in b.claims}), None)
                         for p in sorted(who))
-            if None in key and last is not None:
-                key = last
-            last = key
+            if None in key:
+                # In no box: it joins the stay whose years it falls inside,
+                # else it stands alone, never bridging a return years later.
+                year = self._claim_years(c['date_edtf'], c['date_min'])
+                key = next((k for k, held in stays.items()
+                            if None not in k and year is not None
+                            and self._stay_years(held)[0] <= year[0] <= self._stay_years(held)[1]),
+                           ('alone', cid))
             stays.setdefault(key, []).append(c)
         return list(stays.values())
+
+    def _stay_years(self, rows: list) -> tuple[int, int]:
+        """The first and last year of a run of dated records."""
+        years = [self._claim_years(r['date_edtf'], r['date_min']) for r in rows]
+        years = [y for y in years if y is not None]
+        return (min(y[0] for y in years), max(y[1] for y in years)) if years else (0, 0)
 
     def _place_row_groups(self, lid: str, rows: list, page_dir: Path) -> list[dict]:
         """A place's claims as the rows its timeline prints, one per fact
@@ -27284,7 +27294,9 @@ class _SiteBuilder:
                     out.append(self._place_stay_row(lid, stay, key[1], page_dir))
             else:
                 words = self._place_named_words(key, page_dir)
-                out.append({'rep': recs[0], 'rows': recs, 'words': words, 'span': ''})
+                lo, hi = self._stay_years(recs)
+                out.append({'rep': recs[0], 'rows': recs, 'words': words,
+                            'span': place_span_years(lo, hi) if lo != hi else ''})
         return out
 
     def _place_named_words(self, key: tuple, page_dir: Path) -> str:
@@ -27382,9 +27394,9 @@ class _SiteBuilder:
                 words += f' <span class="tl-then">(then called {_escape(then)})</span>'
             mark = timeline_mark(c['type'])
             many = len(grp['rows']) > 1
-            first = grp['rows'][0] if many else c
-            items.append((self._chronology_key(first['date_edtf'], first['date_min'],
-                                               first['date_max'], 1),
+            # Sorted by the record that heads the row, so its decade heading
+            # and its place among the rows always agree.
+            items.append((self._chronology_key(c['date_edtf'], c['date_min'], c['date_max'], 1),
                           c['date_edtf'], {
                 'kind': 'claim', 'html': self._markup(words), 'composed': composed,
                 'mark': self._symbol_href(mark, page_dir) if mark else None,

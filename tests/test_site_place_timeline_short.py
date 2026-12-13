@@ -68,6 +68,19 @@ def _claim(cid: str, ctype: str, value: str, pid: str, name: str, date: str, tow
             '  roles:', f'    {role}: {pid}', '']
 
 
+def _claim2(cid: str, ctype: str, value: str, who: list, date: str, town: str, roles: dict,
+            subtype: str = '') -> list[str]:
+    """A claim naming several people ([(pid, name)]); `roles` is {role: [pids]}."""
+    out = [f'- id: {cid}', f'  type: {ctype}']
+    if subtype:
+        out.append(f'  subtype: {subtype}')
+    out += [f'  value: {value}', '  persons:'] + [f'    - "[[{p}|{n}]]"' for p, n in who]
+    out += [f'  date: {date}', f'  place: {town}', '  status: accepted', '  reviewed: 2026-12-01',
+            '  reviewed_by: human', '  confidence: medium', '  roles:']
+    out += [f'    {role}: [{", ".join(pids)}]' for role, pids in roles.items()]
+    return out + ['']
+
+
 class _Town(unittest.TestCase):
     """The busy archive plus, at Stowbridge: Wilbur Tate's twelve death
     records (one of them on a photograph that lists a living person, so the
@@ -114,12 +127,56 @@ class _Town(unittest.TestCase):
             _source(cls.root, _id('s', 1000 + decade % 100 * 5), f'Voss births {decade}s', claims, people,
                     town, str(decade))
             cls.births[decade] = count
+        cls._more_people(town)
         busy_person.build_busy_index(cls.root)
         cls.shared = Path(cls._tmp.name) / 'shared'
         cls.linked = Path(cls._tmp.name) / 'linked'
         for out, linked in ((cls.shared, False), (cls.linked, True)):
             result = busy_person.build_busy_site(cls.root, out, site, linked=linked)
             assert result['status'] == 'ok', result.get('messages')
+
+    @classmethod
+    def _more_people(cls, town: str) -> None:
+        """Zed Marsh, who left Millbrook and came back; the Ames deaths whose
+        dates sit either side of a New Year; Wilbur and Ida's marriage (two
+        agreeing records and one that disagrees) and Wilbur's lodge; and a
+        1940s decade of twelve rows plus a living person's, which only the
+        owner's preview shows."""
+        root, millbrook = cls.root, cls.ids['places']['Millbrook']
+        cls.zed = _id('p', 2100)
+        _person(root, cls.zed, 'Zed Marsh')
+        for n, (year, where) in enumerate((('1850', millbrook), ('1860', millbrook), ('1870', town),
+                                           ('1880', town), ('1890', millbrook), ('1891', town))):
+            _source(root, _id('s', 2100 + n), f'Marsh residence {year}',
+                    _claim(_id('c', 2100 + n), 'residence', 'Zed Marsh lived here', cls.zed, 'Zed Marsh',
+                           year, where, 'subject'), [(cls.zed, 'Zed Marsh')], where, year)
+        cls.gil, cls.hal = _id('p', 2110), _id('p', 2111)
+        _person(root, cls.gil, 'Gil Ames')
+        _person(root, cls.hal, 'Hal Ames')
+        for n, (pid, name, date) in enumerate(((cls.gil, 'Gil Ames', '1909/1910'),
+                                               (cls.gil, 'Gil Ames', '1910-01-05'),
+                                               (cls.hal, 'Hal Ames', '1909-11-01'))):
+            _source(root, _id('s', 2110 + n), f'Ames death {n}',
+                    _claim(_id('c', 2110 + n), 'death', f'{name} died', pid, name, date, town, 'deceased'),
+                    [(pid, name)], town, '1910')
+        couple = [(cls.wilbur, 'Wilbur Tate'), (cls.ida, 'Ida Tate')]
+        for n, date in enumerate(('1890-05-01', '1890-05-01', '1893-06-01')):
+            _source(root, _id('s', 2120 + n), f'Tate marriage {n}',
+                    _claim2(_id('c', 2120 + n), 'marriage', 'Wilbur Tate and Ida Tate married', couple, date,
+                            town, {'spouse': [cls.wilbur, cls.ida]}), couple, town, '1890')
+        for n, year in enumerate(('1895', '1905')):
+            _source(root, _id('s', 2130 + n), f'Grange roll {year}',
+                    _claim2(_id('c', 2130 + n), 'relationship',
+                            'Wilbur Tate, member, Stowbridge Grange No. 4', couple[:1], year, town,
+                            {'member': [cls.wilbur]}, 'member-of'), couple[:1], town, year)
+        claims, people = [], []
+        for n in range(13):
+            pid, name = _id('p', 2200 + n), f'Baby{chr(97 + n)} Hale'
+            _person(root, pid, name, living=(n == 12))
+            people.append((pid, name))
+            claims += _claim(_id('c', 2200 + n), 'birth', f'{name} born', pid, name,
+                             f'194{n % 10}-0{1 + n % 9}-10', town, 'child')
+        _source(root, _id('s', 2200), 'Hale births 1940s', claims, people, town, '1940')
 
     def page(self, out: Path, lid: str | None = None) -> str:
         return (out / 'places' / f'{lid or self.town}.html').read_text(encoding='utf-8')
@@ -212,10 +269,16 @@ class BusyDecadesFold(_Town):
         self.assertNotIn('Show all', group)
 
     def test_the_fold_counts_only_rows_the_shared_site_shows(self):
-        # The same decade on the shared site holds the same 13 rows (no
-        # withheld record is among them), and says so.
-        group = self.decade(self.timeline(self.page(self.shared)), '1920s')
-        self.assertIn('Show all 13', group)
+        # The 1940s hold twelve rows and a thirteenth for a living person.
+        # The family site withholds that record: twelve rows, no control, and
+        # no name. The owner's preview has the thirteenth and folds it.
+        shared = self.decade(self.timeline(self.page(self.shared)), '1940s')
+        linked = self.decade(self.timeline(self.page(self.linked)), '1940s')
+        self.assertEqual(len(self.rows(shared)), 12)
+        self.assertNotIn('Show all', shared)
+        self.assertNotIn('Babem Hale', self.page(self.shared))
+        self.assertEqual(len(self.rows(linked)), 13)
+        self.assertIn('Show all 13', linked)
 
     def test_every_row_is_in_the_page_and_prints(self):
         # Nothing is hidden by markup, and the stylesheet hides a folded row
@@ -232,6 +295,49 @@ class BusyDecadesFold(_Town):
 
     def test_the_old_show_n_more_after_eighty_lines_is_gone(self):
         self.assertNotIn('tl-more', self.page(self.linked))
+
+
+class StaysMarriagesAndMemberships(_Town):
+
+    def test_a_return_after_years_away_is_a_second_stay(self):
+        # Zed lived in Millbrook 1850 and 1860, in Stowbridge 1870 and 1880,
+        # back in Millbrook 1890, then Stowbridge again: two Millbrook rows,
+        # as the Who was here chart says ("1850 to 1860, 1890").
+        mill = self.ids['places']['Millbrook']
+        page = self.page(self.linked, mill)
+        rows = [r for r in self.rows(self.timeline(page)) if 'Zed Marsh' in r]
+        self.assertEqual(len(rows), 2, rows)
+        self.assertIn('1850 to 1860', rows[0])
+        self.assertIn('(2 records)', rows[0])
+        self.assertNotIn('1850 to 1890', ''.join(rows))
+        self.assertIn('1850 to 1860, 1890', page)
+
+    def test_a_merged_row_sorts_under_the_decade_it_is_headed_by(self):
+        # Gil's two deaths (1909/1910 and 5 January 1910) agree and make one
+        # row; Hal died in November 1909. The decade headings never go back.
+        timeline = self.timeline(self.page(self.linked))
+        heads = re.findall(r'<h3>(\d{4})s</h3>', timeline)
+        self.assertEqual(heads, sorted(set(heads)), heads)
+        gil = self.about(timeline, 'Gil Ames', 'died')
+        self.assertEqual(len(gil), 1)
+        self.assertIn('(2 records)', gil[0])
+
+    def test_a_couples_marriage_is_one_row_and_a_different_date_is_another(self):
+        timeline = self.timeline(self.page(self.linked))
+        rows = [r for r in self.rows(timeline) if 'Wilbur Tate' in r and 'married' in r]
+        self.assertEqual(len(rows), 2, rows)
+        merged = [r for r in rows if '1890-05-01' in r]
+        self.assertEqual(len(merged), 1)
+        self.assertIn('(2 records)', merged[0])
+        self.assertNotIn('records)', [r for r in rows if '1893-06-01' in r][0])
+
+    def test_a_membership_is_one_row_with_its_years(self):
+        timeline = self.timeline(self.page(self.linked))
+        rows = [r for r in self.rows(timeline) if 'member of Stowbridge Grange No. 4' in r]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertIn('(2 records)', rows[0])
+        self.assertIn('1895 to 1905', rows[0])
+        self.assertIn('member of Stowbridge Grange', self.decade(timeline, '1890s'))
 
 
 class EveryRecordIsStillTraced(_Town):
