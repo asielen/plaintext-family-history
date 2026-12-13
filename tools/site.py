@@ -26967,9 +26967,12 @@ class _SiteBuilder:
     # birth, death or burial a record is.
     _PLACE_SPOUSE_ROLES = frozenset(('', 'subject', 'spouse', 'bride', 'groom', 'husband', 'wife'))
     _PLACE_VITAL_ROLES = frozenset(('', 'subject', 'child', 'deceased', 'principal', 'self'))
-    # Past this many lines a place's timeline folds the rest under "Show
-    # N more", so a busy town's page does not run on for screens.
-    _PLACE_TL_OPEN = 80
+    # A decade of a place's timeline with more than `_PLACE_TL_FOLD_AT` rows
+    # shows its first `_PLACE_TL_FOLD_SHOWN` and folds the rest under "Show
+    # all N", so a busy town's page does not run on for screens. Nothing is
+    # left off: the rows are merged (one per fact) and folded, never dropped.
+    _PLACE_TL_FOLD_AT = 12
+    _PLACE_TL_FOLD_SHOWN = 6
 
     def _place_words(self, lid: str) -> list[str]:
         """The words a record may name the page's own place by: its name,
@@ -27162,13 +27165,182 @@ class _SiteBuilder:
         in_scope = set(scope)
         return self._sorted_event_ids(e for e, v in self.event_views.items() if v.place in in_scope)
 
+    def _place_fact_key(self, c):
+        """What makes a claim the same fact as another on a place's timeline
+        (TOOLING §12, "Place", the Timeline), or None for a claim that stands
+        alone: a birth, baptism, death or burial of one person; one couple's
+        marriage; one person's job (`site_milestones.job_key`); one person's
+        membership of one organisation; or one household's residence and
+        census records, which `_place_row_groups` then splits by stay. Only an
+        accepted, dated claim with its wording and every person it is about
+        shown by this build; the person page's own rule for what counts as one
+        fact."""
+        if (c['status'] != 'accepted' or not str(c['date_edtf'] or '').strip()
+                or self._withholds(lambda: self._claim_unworded(c['id']))):
+            return None
+        ctype = str(c['type'] or '').strip().lower()
+        people = self._milestone_roles(c['id'])
+        shown = set(self._shown_claim_people(c['id']))
+        if ctype in ('birth', 'baptism', 'christening', 'death', 'burial', 'cremation'):
+            subjects = [p for p, role in people if role in self._PLACE_VITAL_ROLES]
+            return (('vital', ctype, subjects[0])
+                    if len(subjects) == 1 and subjects[0] in shown else None)
+        if ctype == 'marriage':
+            couple = [p for p, role in people if role in self._PLACE_SPOUSE_ROLES]
+            return (('marriage', frozenset(couple))
+                    if len(couple) == 2 and all(p in shown for p in couple) else None)
+        pairs = claim_role_pairs(people)
+        about = set(claim_subjects(c['type'], pairs)) - _only_mentioned(pairs)
+        if not about or not about <= shown or not all(p in self.person_meta for p in about):
+            return None
+        if ctype in ('residence', 'census'):
+            return ('stay', frozenset(about))
+        if len(about) != 1:
+            return None
+        pid = next(iter(about))
+        if ctype == 'occupation':
+            names = list(self._names_written(pid))
+            for n in list(names):
+                parts = n.split()
+                if len(parts) > 1:
+                    names += [parts[-1], parts[0]]
+            job = site_milestones.job_phrase(
+                self._value_words(_drop_type_lead(c['value'] or '', c['type'])), names,
+                sentences=not self._milestone_news(c))
+            return ('job', pid, site_milestones.job_key(job), job) if job else None
+        if ctype == 'relationship' and relationship_role_key(c['subtype'], pairs, pid) == 'member':
+            org = (str(c['value_org'] or '').strip()
+                   or site_milestones.org_of(self._value_words(c['value']), self._names_written(pid)))
+            return ('member', pid, site_milestones.job_key(org), org) if org else None
+        return None
+
+    def _place_stay_split(self, rows: list, who: frozenset) -> list[list]:
+        """One household's residence and census records here, split into
+        stays: records in the same place box of each person
+        (`_person_town_boxes`) are one stay, so someone who left for another
+        town and came back has two. A record in no box (one the boxes leave
+        out) is kept with the stay before it. A place that is a house or a
+        cemetery has no box of its own, so its stays are the town's boxes,
+        cut down to the records the page holds."""
+        boxes = {p: self._person_town_boxes(p) for p in who}
+        stays: dict[tuple, list] = {}
+        last = None
+        for c in rows:
+            cid = normalize_id(str(c['id']))
+            key = tuple(next((i for i, b in enumerate(boxes[p])
+                              if cid in {normalize_id(str(x)) for x in b.claims}), None)
+                        for p in sorted(who))
+            if None in key and last is not None:
+                key = last
+            last = key
+            stays.setdefault(key, []).append(c)
+        return list(stays.values())
+
+    def _place_row_groups(self, lid: str, rows: list, page_dir: Path) -> list[dict]:
+        """A place's claims as the rows its timeline prints, one per fact
+        (TOOLING §12, "Place", the Timeline): records of one fact are one row
+        that counts them, as a person's timeline does ("Life at a glance").
+        Read after the page's filters, so a record the build withholds is
+        never in a group.
+
+        Records of one birth, baptism, death or burial of one person agree
+        the way a person's Key facts reads them (`_milestone_agreeing`): the
+        record Key facts shows speaks for the row, and a record that
+        disagrees (another date) is a row of its own. A marriage is the
+        couple's; a job or a membership is the person's, however spelled; a
+        household's residence and census records are one row per stay
+        (`_place_stay_split`) dated by their first and last year.
+
+        Returns [{'rep': the claim the row shows, 'rows': every record behind
+        it, 'words': the row's own words, or None to word the record as
+        before, 'span': the years of a stay, or ''}] in the order the rows
+        were first met."""
+        found: dict = {}
+        order: list = []
+        for c in rows:
+            key = self._place_fact_key(c)
+            ident = key[:3] if key and key[0] in ('job', 'member') else key
+            if ident is None:
+                order.append([c])
+            else:
+                if ident not in found:
+                    found[ident] = []
+                    order.append(found[ident])
+                found[ident].append(c)
+        out: list[dict] = []
+        for recs in order:
+            key = self._place_fact_key(recs[0])
+            if len(recs) == 1 or key is None:
+                out += [{'rep': r, 'rows': [r], 'words': None, 'span': ''} for r in recs]
+            elif key[0] in ('vital', 'marriage'):
+                left = list(recs)
+                while left:
+                    pick = self._milestone_pick(left)
+                    agree = self._milestone_agreeing(pick, left)
+                    out.append({'rep': pick, 'rows': agree, 'words': None, 'span': ''})
+                    left = [r for r in left if r not in agree]
+            elif key[0] == 'stay':
+                for stay in self._place_stay_split(recs, key[1]):
+                    out.append(self._place_stay_row(lid, stay, key[1], page_dir))
+            else:
+                words = self._place_named_words(key, page_dir)
+                out.append({'rep': recs[0], 'rows': recs, 'words': words, 'span': ''})
+        return out
+
+    def _place_named_words(self, key: tuple, page_dir: Path) -> str:
+        """The words of a job or membership row: "Amos Walter Hartley worked
+        as a miller", "... member of Fairview Masonic Lodge No. 12"."""
+        who = self._person_link(key[1], page_dir)
+        if key[0] == 'job':
+            return f'{who} worked as {_escape(site_milestones.with_article(key[3]))}'
+        return f'{who} member of {_escape(key[3])}'
+
+    def _place_stay_row(self, lid: str, stay: list, who: frozenset, page_dir: Path) -> dict:
+        """One stay as a row: "Amos Walter Hartley living here" (or at the
+        one house the records name), dated by the first and last year of its
+        records. A stay of one record is that record, as it always was."""
+        if len(stay) == 1:
+            return {'rep': stay[0], 'rows': stay, 'words': None, 'span': ''}
+        years = [self._claim_years(r['date_edtf'], r['date_min']) for r in stay]
+        if any(y is None for y in years):
+            return {'rep': stay[0], 'rows': stay, 'words': None, 'span': ''}
+        lo, hi = min(y[0] for y in years), max(y[1] for y in years)
+        names = _and_list([self._person_link(p, page_dir) for p in
+                           dict.fromkeys(p for r in stay for p, _role in self._milestone_roles(r['id'])
+                                         if p in who)])
+        ats = {str(self._row_place_html(r['place_id'], lid, page_dir) or '') for r in stay}
+        at = next(iter(ats)) if len(ats) == 1 else ''
+        shown_place = self._public_place(stay[0]['place_id']) if stay[0]['place_id'] else None
+        if at:
+            words = life_line_html('residence', who=names, place=at, prep=self._place_prep(shown_place))
+        else:
+            words = life_line_html('residence', who=names) + ' here'
+        return {'rep': stay[0], 'rows': stay, 'words': words, 'span': place_span_years(lo, hi)}
+
+    def _place_row_cites(self, sids: list, page_dir: Path) -> str:
+        """The citation of a row standing for several records: one record's
+        number when one the reader can open backs it, "(14 records)" for
+        more, each record counted once. A record with no page on this site
+        (a withheld source) is not counted, and a row resting only on such
+        records cites the first as the timeline always has (the restricted
+        mark), as a person's row does (`_milestone_cites`)."""
+        seen = list(dict.fromkeys(normalize_id(str(s)) for s in sids if s))
+        shown = [s for s in seen
+                 if not self._withholds(lambda s=s: s not in self.source_pages, 'record without a page')]
+        if len(shown) >= 2:
+            return self._markup(f'<span class="tl-count">{site_milestones.count_words(len(shown))}</span>')
+        return self._markup('<sup class="fn-sep">,</sup>'.join(
+            c for c in (self._source_link(s, page_dir) for s in (shown or seen[:1])) if c))
+
     def _place_timeline(self, lid: str, claim_rows: list, event_ids: list[str],
                         page_dir: Path, leave_off: set[str] = frozenset()) -> list[dict]:
         """"Timeline" on a place's page (plan W2): what happened there,
         oldest first, grouped by decade, in the person page's marked lines
         (`ul.tl`: the drawn mark, the date once, a short line). One line per
-        claim the page shows (`_place_claim_words`) and one per event record
-        held here or at a place within it (`_place_event_words`), each with
+        fact the page shows (`_place_row_groups`: twelve records of one death
+        are one line saying "(12 records)", as on the person's page) and one
+        per event record held here or at a place within it
+        (`_place_event_words`), each with
         its sources as numbered footnotes into the page's Sources list (call
         it with the footnote registry open). The footnotes are numbered
         after the lines are sorted, so they count up in the order a reader
@@ -27183,28 +27355,41 @@ class _SiteBuilder:
         place's dated names (`history:`) are lines of
         their own marked `context`, which the page shows only when the
         reader turns on "Show town history"; a group holding only those is
-        marked so it hides with them. Groups past the first
-        `_PLACE_TL_OPEN` lines are marked `later`, for the page to fold.
+        marked so it hides with them. A decade with more than
+        `_PLACE_TL_FOLD_AT` rows has `fold` set to its row count and every
+        row past the first `_PLACE_TL_FOLD_SHOWN` marked `rest`, for the page
+        to fold; any other decade has `fold` 0.
 
-        Returns [{'decade', 'context_only', 'later', 'entries': [{'kind',
+        Returns [{'decade', 'context_only', 'fold', 'entries': [{'kind',
         'date', 'html', 'mark', 'composed', 'source_html', 'unconfirmed',
-        'parked', 'confidence'}]}]."""
+        'parked', 'confidence', 'rest'}]}]."""
         told_by_event = {normalize_id(str(c)) for eid in event_ids
                          for c in self.event_views[eid].claims}
         items: list[tuple] = []
-        for c in claim_rows:
-            if normalize_id(str(c['id'])) in told_by_event or normalize_id(str(c['id'])) in leave_off:
-                continue
-            words, composed = self._place_claim_words(c, lid, page_dir)
+        # One row per fact, grouped after the page's own filters, so a row
+        # never counts or names a record the build withholds.
+        shown_rows = [c for c in claim_rows
+                      if normalize_id(str(c['id'])) not in told_by_event
+                      and normalize_id(str(c['id'])) not in leave_off]
+        for grp in self._place_row_groups(lid, shown_rows, page_dir):
+            c = grp['rep']
+            if grp['words'] is not None:
+                words, composed = grp['words'], True
+            else:
+                words, composed = self._place_claim_words(c, lid, page_dir)
             then = self._then_name(c, lid)
             if then:
                 words += f' <span class="tl-then">(then called {_escape(then)})</span>'
             mark = timeline_mark(c['type'])
-            items.append((self._chronology_key(c['date_edtf'], c['date_min'], c['date_max'], 1),
+            many = len(grp['rows']) > 1
+            first = grp['rows'][0] if many else c
+            items.append((self._chronology_key(first['date_edtf'], first['date_min'],
+                                               first['date_max'], 1),
                           c['date_edtf'], {
                 'kind': 'claim', 'html': self._markup(words), 'composed': composed,
                 'mark': self._symbol_href(mark, page_dir) if mark else None,
-                'cites': [c['source_id']] if c['source_id'] else [],
+                'cites': [r['source_id'] for r in grp['rows'] if r['source_id']],
+                'many': many, 'span': grp['span'],
                 'unconfirmed': c['status'] == 'suggested', 'parked': c['reviewed'] or '',
                 'confidence': c['confidence'] or ''}))
         for eid in event_ids:
@@ -27241,18 +27426,29 @@ class _SiteBuilder:
             # A date the sort cannot read (lint names it) files with the
             # undated lines, under that heading, never under a decade out of order.
             decade = _decade_header(edtf) if key[0] == 0 else None
-            entry['date'] = self._date_html(edtf) if edtf else ''
-            # Numbers side by side read "4,5", as on a person page.
-            entry['source_html'] = self._markup('<sup class="fn-sep">,</sup>'.join(
-                c for c in (self._source_link(sid, page_dir) for sid in entry.pop('cites')) if c))
+            span = entry.pop('span', '')
+            entry['date'] = (self._markup(_escape(span)) if span
+                             else self._date_html(edtf) if edtf else '')
+            if entry.pop('many', False):
+                entry['source_html'] = self._place_row_cites(entry.pop('cites'), page_dir)
+            else:
+                # Numbers side by side read "4,5", as on a person page.
+                entry['source_html'] = self._markup('<sup class="fn-sep">,</sup>'.join(
+                    c for c in (self._source_link(sid, page_dir) for sid in entry.pop('cites')) if c))
             if not groups or groups[-1]['decade'] != decade:
                 groups.append({'decade': decade, 'entries': []})
             groups[-1]['entries'].append(entry)
-        before = 0
         for g in groups:
             g['context_only'] = all(e['kind'] == 'context' for e in g['entries'])
-            g['later'] = before >= self._PLACE_TL_OPEN
-            before += len(g['entries'])
+            # A busy decade shows its first rows and folds the rest (the
+            # town's own dated names are not rows and never fold).
+            rows = [e for e in g['entries'] if e['kind'] != 'context']
+            g['fold'] = len(rows) if len(rows) > self._PLACE_TL_FOLD_AT else 0
+            for e in g['entries']:
+                e['rest'] = False
+            if g['fold']:
+                for e in rows[self._PLACE_TL_FOLD_SHOWN:]:
+                    e['rest'] = True
         return groups
 
     @staticmethod

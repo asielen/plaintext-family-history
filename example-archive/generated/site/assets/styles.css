@@ -2159,9 +2159,8 @@ a.ctl:hover { border-color: var(--ink); }
 .tl-toggle:checked + .toggle { border-color: var(--accent); font-weight: 700; }
 .tl-toggle:checked + .toggle::before { background: var(--accent); border-color: var(--accent); }
 .tl-toggle:focus-visible + .toggle { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.tl-more > summary { cursor: pointer; padding: var(--space-2) 0; text-decoration: underline;
-                     text-decoration-color: var(--rule-strong); }
-@media print { .tl-more > summary { display: none; } }
+@media screen { .tl-fold:has(.stories-more:not([open])) .tl-rest { display: none; } }
+.tl-fold > .stories-more { margin-top: var(--space-2); }
 .map-journey-picker { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-3) 0; }
 .map-journey-label { font-weight: 700; font-size: var(--text-sm); }
 .map-journey-picker .ctl-picker { width: 18rem; }
