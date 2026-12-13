@@ -64,7 +64,7 @@ class _Home(base._Base):
 
     def _article(self, sid, title, text, *, date='1883-12-20', source_type='newspaper',
                  people=(), restricted=0, role='transcript', paper='Fairview Champion',
-                 scan=True):
+                 scan=True, repository='family scrapbook'):
         """A newspaper source with its transcription on disk, printed in
         `paper` (its `newspaper:`) and kept in a family scrapbook; with
         `scan`, the clipping's picture too, which a featured article needs."""
@@ -75,7 +75,7 @@ class _Home(base._Base):
                                        'repository: family scrapbook\n'
                                        f'newspaper: "{paper}"\n---\n\n## Claims\n'))
         self.conn.execute('UPDATE sources SET date_edtf = ?, date_min = ?, repository = ? '
-                          'WHERE id = ?', (date, date, 'family scrapbook', sid))
+                          'WHERE id = ?', (date, date, repository, sid))
         if text is not None:
             rel = f'documents/newspaper/{sid}.txt'
             path = self.archive_root / rel
@@ -247,6 +247,129 @@ class FeaturedArticleTests(_Home):
         self.assertIsNone(self.featured_data())
         self.assertNotIn('Show another', self.card())
 
+    def _opening(self) -> str:
+        m = re.search(r'<p class="featured-opening" data-f="opening">(.*?)</p>', self.card(), re.S)
+        return m.group(1) if m else ''
+
+    def test_the_opening_starts_at_the_articles_own_words(self):
+        # A typed-up record carries the transcriber's heading, its notice
+        # that a program read it, a bracketed id and page labels; none of
+        # that is the article.
+        text = ('# Transcript - Hunters return [s-1111111111]\n\n'
+                'Read and typed out from clipping.jpg by an AI pass. The image is the evidence of '
+                'record; this text is an index into it, not a substitute for it.\n\n'
+                '[Page 1]\n[s-1111111111]\n\n' + LONG_TEXT + '\n')
+        self._article('s-1111111111', 'Hunters return', text, people=(THOMAS,))
+        self._run()
+        opening = self._opening()
+        self.assertTrue(opening.startswith('The hunting party came home'), opening)
+        for stray in ('Transcript', 'AI pass', 'evidence', 's-1111111111', 'Page 1'):
+            self.assertNotIn(stray, opening)
+        # The word count is the article's, not the notice's.
+        self.assertIn('220 words', self.card())
+        self.assertTrue(self.featured_data() is None)
+
+    def test_a_heading_and_notice_do_not_make_a_short_notice_long_enough(self):
+        text = ('# Transcript (unreviewed AI reading)\n\nRead and typed out from clip.jpg by an AI pass. '
+                'The image is the evidence of record.\n\n' + _words(135))
+        self._article('s-1111111111', 'Header padded', text)
+        self._run()
+        self.assertNotIn('Header padded', self.card())
+
+    def test_a_notice_is_skipped_only_before_the_articles_own_words(self):
+        notice = 'Read and typed out from clip.jpg by an AI pass. The image is the evidence of record.'
+        article = 'The jury found the evidence of record plain and the deed void.'
+        self.assertEqual(site._article_words(f'# Transcript\n\n{notice}\n\n{article}'), article)
+        # The same words inside a short article are the article's own.
+        short = f'Court notice.\n\n{article}'
+        self.assertEqual(site._article_words(short), short)
+        # The text a PDF dump starts with is a notice too.
+        dump = ('# Extracted text - Hunters [s-1111111111]\n\nMachine-extracted from the embedded '
+                'text layer of clip.pdf by `fha source extract`. A derived working copy.\n\n' + article)
+        self.assertEqual(site._article_words(dump), article)
+
+    def test_a_clipping_with_no_paper_prints_nothing_in_its_place(self):
+        # A paper of "unknown", or none, and a holder that says "unknown" too.
+        self._article('s-1111111111', 'Unsigned one', LONG_TEXT, paper='unknown', repository='unknown')
+        self._run()
+        card = self.card()
+        self.assertNotIn('unknown', card.lower())
+        self.assertRegex(card, r'From the newspapers<span data-f="where"></span>')
+        self._article('s-2222222222', 'No paper at all', LONG_TEXT, paper=None, repository='',
+                      date='1884')
+        self._run()
+        self.assertNotIn('unknown', self.card().lower())
+        self.assertNotIn('None', self.card())
+
+    def test_a_placeholder_publisher_falls_back_to_the_holder(self):
+        self._article('s-1111111111', 'Kept in a scrapbook', LONG_TEXT, paper='unknown')
+        self._run()
+        self.assertIn('family scrapbook', self.card())
+
+    def test_the_featured_pool_has_no_more_than_one_clipping_per_lead_person(self):
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._article('s-1111111111', 'Thomas first', LONG_TEXT, date='1883', people=(THOMAS,))
+        self._article('s-2222222222', 'Thomas again', LONG_TEXT, date='1884', people=(THOMAS,))
+        self._article('s-3333333333', 'Thomas a third time', LONG_TEXT, date='1885', people=(THOMAS,))
+        self._article('s-4444444444', 'Caleb once', LONG_TEXT, date='1886', people=(CALEB,))
+        self._run()
+        self.assertEqual([a['title'] for a in self.featured_data()], ['Thomas first', 'Caleb once'])
+
+    def _news(self) -> str:
+        m = re.search(r'<div class="home-news">.*?</ul>', self.home(), re.S)
+        return m.group(0) if m else ''
+
+    def test_the_newspaper_rows_are_clippings_with_text(self):
+        # An index entry: a title and a date, no words of the article.
+        self._article('s-1111111111', 'Index entry only', None, date='1890', scan=False)
+        self._article('s-2222222222', 'A real clipping', _words(40), date='1885', people=(THOMAS,))
+        self._run()
+        news = self._news()
+        self.assertNotIn('Index entry only', news)
+        self.assertIn('A real clipping', news)
+        self.assertIn('Index entry only', self._read('stories.html'))   # the full list keeps it
+
+    def test_three_notices_naming_the_same_parents_still_fill_three_rows(self):
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        for n, year in enumerate(('1883', '1884', '1885'), 1):
+            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Wedding {n}', _words(40), date=year,
+                          people=(THOMAS, CALEB))
+        self._run()
+        news = self._news()
+        for n in (1, 2, 3):
+            self.assertIn(f'Wedding {n}', news)
+
+    def test_a_much_written_about_ancestor_takes_one_row_and_the_others_get_theirs(self):
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._seed_person(MARGARET, 'Margaret Hartley', surname='Hartley')
+        for n, year in enumerate(('1880', '1881', '1882', '1883', '1884'), 1):
+            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Thomas {n}', _words(40), date=year,
+                          people=(THOMAS,))
+        self._article('s-aaaaaaaaaa', 'Caleb once', _words(40), date='1870', people=(CALEB,))
+        self._article('s-bbbbbbbbbb', 'Margaret once', _words(40), date='1860', people=(MARGARET,))
+        self._run()
+        news = self._news()
+        self.assertEqual(len(re.findall(r'Thomas \d', news)), 1)
+        self.assertIn('Thomas 5', news)               # his newest
+        self.assertIn('Caleb once', news)
+        self.assertIn('Margaret once', news)
+        # Newest first, as the rows always read.
+        self.assertLess(news.index('Thomas 5'), news.index('Caleb once'))
+        self.assertLess(news.index('Caleb once'), news.index('Margaret once'))
+
+    def test_the_lead_person_is_the_subject_of_the_most_claims_not_everyone_named(self):
+        # Two notices naming Thomas first, but one is about Caleb (the claim's
+        # subject): their leads differ, so neither is ranked behind the other.
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._article('s-1111111111', 'About Thomas', LONG_TEXT, date='1883', people=(THOMAS, CALEB))
+        self._article('s-2222222222', 'About Caleb', LONG_TEXT, date='1884', people=(THOMAS, CALEB))
+        self._seed_claim('c-1111111111', 's-1111111111', 'residence', 'lived here',
+                         persons=(THOMAS, CALEB), roles={THOMAS: 'subject', CALEB: 'mentioned'})
+        self._seed_claim('c-2222222222', 's-2222222222', 'residence', 'lived there',
+                         persons=(THOMAS, CALEB), roles={THOMAS: 'mentioned', CALEB: 'subject'})
+        self._run()
+        self.assertEqual([a['title'] for a in self.featured_data()], ['About Thomas', 'About Caleb'])
+
 
 class FeaturedArticlePrivacyTests(_Home):
     """An article resting on a private record or naming a living, unknown or
@@ -270,7 +393,7 @@ class FeaturedArticlePrivacyTests(_Home):
 
     def test_living_restricted_and_by_request_articles_stay_out(self):
         self._seed_person('p-ffffffffff', 'Unknown Una', living='unknown', surname='Una')
-        self._article('s-2222222222', 'Names the living', LONG_TEXT, people=(THOMAS, LIVE))
+        self._article('s-2222222222', 'Names the living', LONG_TEXT, people=(LIVE,))
         self._article('s-3333333333', 'Restricted article', LONG_TEXT, restricted=1)
         self._article('s-4444444444', 'Names the sealed', LONG_TEXT, people=(SECRET,))
         self._article('s-5555555555', 'Unknown status article', LONG_TEXT,
@@ -282,14 +405,17 @@ class FeaturedArticlePrivacyTests(_Home):
     def test_an_article_kept_for_a_dead_mans_census_line_still_stays_out(self):
         # A record whose page is kept because a claim about the dead is shown
         # with the living son unnamed still prints the son's name in its words.
-        self._article('s-2222222222', 'Names the living', LONG_TEXT, people=(THOMAS, LIVE))
+        # (The dead father is not Thomas, so one-per-person cannot be what
+        # keeps the article out.)
+        self._seed_person(MARGARET, 'Margaret Hartley', surname='Hartley')
+        self._article('s-2222222222', 'Names the living', LONG_TEXT, people=(MARGARET, LIVE))
         self._seed_claim('c-2222222222', 's-2222222222', 'census', 'Household',
-                         persons=(THOMAS, LIVE), roles={THOMAS: 'head', LIVE: 'household_member'})
+                         persons=(MARGARET, LIVE), roles={MARGARET: 'head', LIVE: 'household_member'})
         self._run()
         self._check_only_open()
 
     def test_the_owners_preview_features_any_long_article(self):
-        self._article('s-2222222222', 'Names the living', LONG_TEXT, people=(THOMAS, LIVE))
+        self._article('s-2222222222', 'Names the living', LONG_TEXT, people=(LIVE,))
         self._run(linked=True)
         self.assertEqual(len(self.featured_data()), 2)
 
@@ -635,8 +761,28 @@ class HomeAuditTests(_Home):
         self._born(THOMAS, 1840)
         self._born(CALEB, 1810)
 
-    def test_recently_added_shows_no_month_unless_whats_new_is_on(self):
+    def _two_months(self):
+        """Claims accepted in April, one a week after the rest: two days, one month."""
         self.conn.execute("UPDATE claims SET reviewed = '2026-04-02'")
+        self.conn.execute("UPDATE claims SET reviewed = '2026-04-09' "
+                          "WHERE id = (SELECT MIN(id) FROM claims)")
+
+    def test_recently_added_is_left_off_when_everything_was_added_on_one_day(self):
+        # A whole archive arriving at once says nothing about what is new;
+        # an archive built over several days of one month keeps its list.
+        self.conn.execute("UPDATE claims SET reviewed = '2026-04-02'")
+        self._config()
+        self._run()
+        home = self.home()
+        self.assertNotIn('Recently added', home)
+        self.assertNotIn('home-recent', home)
+        self.assertNotIn('id="recently-added"', home)
+        self._two_months()
+        self._run()
+        self.assertIn('Recently added', self.home())
+
+    def test_recently_added_shows_no_month_unless_whats_new_is_on(self):
+        self._two_months()
         self._config()
         self._run()
         recent = re.search(r'<ul class="home-recent">.*?</ul>', self.home(), re.S)
