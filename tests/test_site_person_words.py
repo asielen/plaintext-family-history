@@ -78,22 +78,21 @@ class WordingTests(unittest.TestCase):
         self.assertIsNone(lived_at_words('Census household'))
 
     def test_periods_are_stays_at_a_home(self):
-        # A box is a period of living somewhere. A line at a home sits in
-        # its box within its years; a line with no place sits in the box
-        # whose years hold it; a home no line falls in gets one line
-        # (`home_line`) in a box of its own, never an empty box, so the strip
-        # names every home; an undated line is in no period.
-        entries = [{'year': 1840, 'n': 1, 'place_key': 'new york'},
-                   {'year': 1871, 'n': 2, 'place_key': 'fairview'},
-                   {'year': 1880, 'n': 3, 'place_key': None},
-                   {'year': 1885, 'n': 4, 'place_key': 'fairview'},
-                   {'year': 1890, 'n': 5, 'place_key': 'fairview'},
-                   {'year': None, 'n': 6, 'place_key': 'fairview'}]
-        spans = [{'key': 'easton', 'label': 'Easton', 'lo': 1850, 'hi': 1850},
-                 {'key': 'fairview', 'label': 'Fairview', 'lo': 1871, 'hi': 1885}]
+        # A box is a town the person lived in, from its first record until
+        # the next town begins. A line sits in the box whose stretch holds
+        # its date, whatever place it names; a box no line falls in gets one
+        # line (`home_line`), never an empty box; a line before the first
+        # box or after the last closes sits outside; an undated line is in
+        # no period. (More: test_site_place_boxes.py.)
+        entries = [{'year': 1840, 'n': 1}, {'year': 1871, 'n': 2},
+                   {'year': 1880, 'n': 3}, {'year': 1885, 'n': 4},
+                   {'year': 1890, 'n': 5}, {'year': None, 'n': 6}]
+        spans = [{'key': 'easton', 'label': 'Easton', 'start': '1850', 'lo': 1850, 'hi': 1871},
+                 {'key': 'fairview', 'label': 'Fairview', 'start': '1871', 'lo': 1871, 'hi': 1885}]
         got = [([e['n'] for e in p['entries']], p['span']['label'] if p['span'] else None)
                for p in timeline_periods(entries, spans,
-                                         lambda h: {'year': h['lo'], 'n': h['label']})]
+                                         lambda h: {'year': h['lo'], 'when': h['start'],
+                                                    'n': h['label']})]
         self.assertEqual(got, [([1], None), (['Easton'], 'Easton'), ([2, 3, 4], 'Fairview'), ([5], None)])
 
     def test_a_sentence_that_says_more_keeps_its_words(self):

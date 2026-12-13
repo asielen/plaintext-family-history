@@ -36750,7 +36750,7 @@ PLACE_SPAN_MAX_GAP = 20   # years two records at one place may stand apart and s
 
 def place_spans(marks: list[dict]) -> list[dict]:
     """Turn a person's dated places into the marks and spans a page draws:
-    the place strip beside a person's timeline, and any page that says who
+    a person's Lived in fact and life map, and any page that says who
     lived where and when. One rule, written in TOOLING §12 ("Where they
     lived"), so two pages never draw the same records two ways.
 

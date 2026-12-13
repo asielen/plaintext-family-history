@@ -135,8 +135,13 @@ TRACE: dict[str, dict[str, Trace]] = {
                  'the accepted claims that say what the person did'),
             Feed(FIELD, 'page_sections', 'the `page_sections:` line that turns the panel on')),
         'timeline': _t(
-            FACT_EDIT + ' Place names over time: `fha places set l-... --history "..."`.',
+            FACT_EDIT + ' Place names over time: `fha places set l-... --history "..."`.'
+            ' A box names the town the records put the person in: a wrong town is fixed'
+            " by the record's place, or by the place's `within:`, `kind:`, `hierarchy:`"
+            ' or `alt_names:` in places/places.yaml.',
             _CLAIMS_ANY,
+            Feed(PLACES, 'within,kind,hierarchy,alt_names',
+                 'which town each place is in, for the boxes beside the lines'),
             Feed(PLACES, 'history', 'the places\' names over time in places/places.yaml'),
             Feed(SETTING, 'timeline_record_pictures', 'whether record pictures show on it')),
         'life-map': _t(
