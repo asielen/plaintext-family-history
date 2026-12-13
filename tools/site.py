@@ -16731,16 +16731,16 @@ class _SiteBuilder:
                 r = by_type[t]
                 row_out = {
                     'label': _VITAL_LABELS[t],
-                    # A vital claim WITH a date_edtf shows that date in words
-                    # on both sites ("about 1840", DESIGN_RATIONALE §35;
-                    # `_key_fact_when`), as the charts say it; the stored form
-                    # stays in the claim editor. Only the free-text FALLBACK, a vital claim
+                    # A vital claim WITH a date_edtf shows that date through
+                    # `_date_html`: in words on the shared site ("about
+                    # 1840", DESIGN_RATIONALE §35), as stored in the owner's
+                    # preview. Only the free-text FALLBACK, a vital claim
                     # with no date_edtf at all, can carry the raw internal
                     # encoding a reader was never meant to see, so only that
                     # branch is scrubbed (#144 finding 4).
                     # A record that also names a living person keeps its
                     # wording home (`_claim_unworded`): the date, or nothing.
-                    'value': self._key_fact_when(r),
+                    'value': self._vital_when(r),
                     'place': self._place_html(r['place_text'], r['place_id'], page_dir),
                     # The citation is the fact's note marker, set by
                     # `_fact_notes` once the rows the page keeps are known.
@@ -16881,9 +16881,13 @@ class _SiteBuilder:
                 folded.add(r['id'])
             if keep:
                 groups[frozenset()] = keep
+        # Order by the named records only: a folded "before 1907" is stored
+        # from year 0001 and would pull its marriage ahead of an earlier one.
+        def named_of(g):
+            return [r for r in g if r['id'] not in folded] or g
         ordered = sorted(groups.values(), key=lambda g: (
-            min((str(r['date_min'] or '') for r in g if r['date_min']), default='9999'),
-            min(str(r['id']) for r in g)))
+            min((str(r['date_min'] or '') for r in named_of(g) if r['date_min']), default='9999'),
+            min(str(r['id']) for r in named_of(g))))
         return ordered, folded
 
     def _marriage_records_meet(self, a, b) -> bool:
@@ -16915,7 +16919,26 @@ class _SiteBuilder:
             text, lid = self._shared_place(r['place_text'], r['place_id'])
             return self._town_of(lid, text)
         ta, tb = town(a), town(b)
-        return ta.level == 'town' and tb.level == 'town' and ta.key != tb.key
+        if ta.level == 'town' and tb.level == 'town':
+            return ta.key != tb.key
+        # A coarser place clashes only when it names a different state or
+        # country than the other record's: "Ohio" beside a town in Kansas
+        # is another wedding; "Kansas" beside that town is the same one.
+        if ta.level == 'none' or tb.level == 'none':
+            return False
+        if ta.level == 'town':
+            ta, tb = tb, ta
+        # now ta is the coarser (or equal-level) one
+        def held(t, level):
+            return str((t.state if level == 'state' else t.country) or '').casefold()
+        if ta.level == tb.level == 'state':
+            return ta.name.casefold() != tb.name.casefold()
+        if ta.level == tb.level == 'country':
+            return ta.name.casefold() != tb.name.casefold()
+        if tb.level == 'town' and ta.level in ('state', 'country'):
+            seen = held(tb, ta.level)
+            return bool(seen) and seen != ta.name.casefold()
+        return False
 
     def _folded_says_no_more(self, rec, named: list) -> bool:
         """A record folded into a marriage (`_marriage_fold`) that only says
@@ -16959,7 +16982,7 @@ class _SiteBuilder:
             # record folded in (`_marriage_fold`) only adds its number.
             shows = [x for x in group if x['id'] not in folded] or group
             g = sorted(shows, key=self._vital_order(shows))[0]
-            row = dict(base, value=self._key_fact_when(g),
+            row = dict(base, value=self._vital_when(g),
                        place=self._place_html(g['place_text'], g['place_id'], page_dir),
                        confidence=g['confidence'] or '', vital=g,
                        group_ids=[x['id'] for x in group],
@@ -16973,16 +16996,6 @@ class _SiteBuilder:
                             'place_id_raw': fmt_id_display(g['place_id']) if g['place_id'] else ''})
             rows.append(row)
         return rows or [base]
-
-    def _key_fact_when(self, r) -> str:
-        """When a Key facts fact happened, in words on both sites, as the
-        family charts word a date ("28 February 1906", "about 1922",
-        "before 1920"): the owner's preview does not print "1922~" beside a
-        chart that says "about 1922", and Born, Died and Married read alike
-        (#773, 2e). The record's own words when it has no structured date
-        (`_vital_when`)."""
-        raw = str(r['date_edtf'] or '').strip()
-        return self._date_words_html(raw) if raw else self._vital_when(r)
 
     def _married_fact_parts(self, pid: str, r, page_dir: Path) -> tuple:
         """(spouse, event) for the Married key fact: the other person the
@@ -17432,12 +17445,25 @@ class _SiteBuilder:
         shown = [c for c in cites if not c[1]]
         if len(shown) <= _FACT_CITES_SHOWN + 1:
             return sep.join(c[0] for c in cites)
-        order = {id(c): n for n, c in enumerate(shown)}
-        first = sorted(sorted(shown, key=lambda c: c[2])[:_FACT_CITES_SHOWN], key=lambda c: order[id(c)])
-        rest = [c for c in shown if c not in first]
-        n = len(rest)
-        return (sep.join(c[0] for c in first)
-                + '<span class="fn-extra">' + ''.join(sep + c[0] for c in rest) + '</span> '
+        first = sorted(shown, key=lambda c: c[2])[:_FACT_CITES_SHOWN]
+        keep = {id(c) for c in first}
+        n = len(shown) - len(first)
+        # Every number stays in number order. On screen the ones beyond the
+        # first three are hidden (`.fn-extra`) with their comma; a print
+        # shows them in their place, so it never reads "4, 5, 6, 1, 2, 3".
+        out = []
+        seen = False
+        for c in shown:
+            visible = id(c) in keep
+            lead = sep if out else ''
+            if visible and seen and lead:
+                out.append(lead + c[0])
+            elif visible:
+                out.append(f'<span class="fn-extra">{lead}</span>' + c[0] if lead else c[0])
+            else:
+                out.append(f'<span class="fn-extra">{lead}{c[0]}</span>')
+            seen = seen or visible
+        return (''.join(out) + ' '
                 + f'<a class="fn-more" href="{more_href}" aria-label="{n} more records, '
                   f'listed in {"the note" if more_href != "#records" else "Records"}">and {n} more</a>')
 

@@ -145,12 +145,15 @@ class Archive:
         self.add_source(_claim(_id('c', self.n), 'residence', [THOMAS], f'{{subject: [{THOMAS}]}}',
                                date, f'  place_text: {words}\n'))
 
-    def marriage(self, date: str, *, spouse: str | None = MARGARET, place: str = '') -> str:
+    def marriage(self, date: str, *, spouse: str | None = MARGARET, place: str = '',
+                 words: str = '') -> str:
         self.n += 1
         cid = _id('c', self.n)
         who = [THOMAS, spouse] if spouse else [THOMAS]
         roles = f'{{spouse: [{", ".join(who)}]}}'
         extra = f'  place: "[[{place}]]"\n' if place else ''
+        if words:
+            extra += f'  place_text: {words}\n'
         return self.add_source(_claim(cid, 'marriage', who, roles, date, extra),
                                title=f'Marriage record {self.n}')
 
@@ -171,7 +174,7 @@ def _fact(page: str, key: str) -> str:
 
 def _shown_numbers(dd: str) -> list[str]:
     """The record numbers a reader sees on screen (not the ones only a print shows)."""
-    dd = re.sub(r'<span class="fn-extra">.*?</span>\s*(?=<a class="fn-more"|$)', '', dd, flags=re.S)
+    dd = re.sub(r'<span class="fn-extra">.*?</span>', '', dd, flags=re.S)
     return re.findall(r'<sup class="fn-ref"><a [^>]*>(\d+)</a></sup>', dd)
 
 
@@ -294,6 +297,12 @@ class SourceNumberCapTests(_Case):
         self.assertEqual(len(shown), 3)
         # The two originals are numbered 4 and 5 by the records' order; both lead.
         self.assertTrue({'4', '5'} <= set(shown), shown)
+        # A print shows every number, and in number order.
+        everything = _all_numbers(dd)
+        self.assertEqual(everything, sorted(everything, key=int))
+        self.assertEqual(len(everything), 5)
+        self.assertNotRegex(re.sub(r'<span class="fn-extra">.*?</span>', '', dd, flags=re.S),
+                            r'<sup class="fn-sep">,</sup><sup class="fn-sep">|^<sup class="fn-sep">')
 
 
 class LivedInTownsTests(_Case):
@@ -422,6 +431,32 @@ class SpouselessMarriageTests(_Case):
         self.assertNotIn('Ruth', shared[0])
         self.assertEqual(len(_all_numbers(shared[0])), 1)
 
+    def test_a_folded_open_date_does_not_reorder_the_marriages(self) -> None:
+        # "before 1907" is stored from year 0001; folded into the 1906
+        # marriage it must not pull that marriage ahead of the 1900 one.
+        self.arch.marriage('1906-02-28', spouse=RUTH)
+        self.arch.marriage('1900-05-01', spouse=MARGARET)
+        self.arch.marriage('[..1907]', spouse=None)
+        page = self.page()
+        rows = _rows(page, 'Married')
+        self.assertEqual(len(rows), 2)
+        self.assertIn('Margaret Cole', rows[0])
+        self.assertIn('Ruth Dunn', rows[1])
+        self.assertTrue(page.index('Margaret Cole') < page.index('Ruth Dunn'))
+        anchors = re.findall(r'<dt id="(fact-marriage[^"]*)">', page)
+        self.assertEqual(anchors[0], 'fact-marriage')
+        self.assertIn('Margaret Cole', _text(_fact(page, 'marriage')))
+
+    def test_a_different_state_keeps_its_own_row(self) -> None:
+        self.arch.marriage('1906-02-28', place=MILL)
+        self.arch.marriage('1906-02-28', spouse=None, words='Ohio')
+        self.assertEqual(len(self.married()), 2)
+
+    def test_the_state_of_the_named_town_does_not_clash(self) -> None:
+        self.arch.marriage('1906-02-28', place=MILL)
+        self.arch.marriage('1906-02-28', spouse=None, words='Kansas')
+        self.assertEqual(len(self.married()), 1)
+
     def test_it_matching_two_named_marriages_keeps_its_own_row(self) -> None:
         self.arch.marriage('1906-02-28', spouse=MARGARET)
         self.arch.marriage('1907-06-01', spouse=RUTH)
@@ -442,19 +477,21 @@ class SpouselessMarriageTests(_Case):
             '  status: accepted\n  reviewed: 2026-01-01\n')
         self.assertEqual(len(self.married()), 2)
 
-    def test_born_and_died_use_the_same_words_on_both_sites(self) -> None:
+    def test_born_is_worded_on_the_family_site_and_stored_in_the_preview(self) -> None:
         self.arch.birth('1840~')
-        for linked in (False, True):
-            dd = _text(_fact(self.page(linked=linked), 'birth'))
-            self.assertIn('about 1840', dd, linked)
-            self.assertNotIn('1840~', dd, linked)
+        dd = _text(_fact(self.page(linked=False), 'birth'))
+        self.assertIn('about 1840', dd)
+        self.assertNotIn('1840~', dd)
+        dd = _text(_fact(self.page(linked=True), 'birth'))
+        self.assertIn('1840~', dd)
 
-    def test_a_marriage_date_is_worded_as_the_charts_word_it(self) -> None:
+    def test_a_marriage_date_follows_the_same_rule_as_born_and_died(self) -> None:
         self.arch.marriage('1922~')
-        for linked in (False, True):
-            row = _text(_rows(self.page(linked=linked), 'Married')[0])
-            self.assertIn('about 1922', row, linked)
-            self.assertNotIn('1922~', row, linked)
+        row = _text(_rows(self.page(linked=False), 'Married')[0])
+        self.assertIn('about 1922', row)
+        self.assertNotIn('1922~', row)
+        row = _text(_rows(self.page(linked=True), 'Married')[0])
+        self.assertIn('1922~', row)
 
 
 class TraceStaysTruthfulTests(_Case):
