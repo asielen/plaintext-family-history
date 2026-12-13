@@ -157,7 +157,10 @@ TRACE: dict[str, dict[str, Trace]] = {
         'stories': _t(
             'fha person edit {id} --section stories --text "..."; a shared story: '
             '`fha story edit NAME --text "..."`.',
-            Feed(HEADING, 'Stories', 'the `## Stories` part of the person file'), _STORIES),
+            Feed(HEADING, 'Stories', 'the `## Stories` part of the person file'), _STORIES,
+            Feed(TOOLS, 'newspaper', 'the newspaper sources about this person; past ten, one with no '
+                 'transcript shows only in Records until it has one'),
+            ),
         'research-notes': _t(
             'fha person note {id} --section research --text "..." (or `fha person edit-note`)',
             Feed(HEADING, 'Research Notes', 'the `## Research Notes` part of the person file')),

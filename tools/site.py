@@ -977,6 +977,8 @@ _HOME_PLACES = 6
 _HOME_MAP_PINS = 12      # the home map draws the places with the most people
 _BIRTH_PERIOD_YEARS = 50
 _HOME_STORIES = 3        # newest short newspaper stories beside the home story card
+_STORIES_FOLD_PAST = 10  # a person with more newspaper stories than this gets the fold
+_STORIES_FOLD_SHOW = 8   # and sees this many until she opens the rest
 _HOME_RECENT = 6         # "Recently added" lines in the home page's foot
 _HOME_DISCOVERIES = 3    # discovery cards in the home page's foot
 
@@ -8990,6 +8992,30 @@ def media_file_name(alias_path: str) -> str:
 
 # A page's photo strip shows this many photos; the rest are in its gallery.
 _STRIP_MAX = 8
+
+
+def _pick_in_view(dated: list[bool], show: int = _STORIES_FOLD_SHOW) -> set[int]:
+    """Which positions of a date-ordered folded list stay in view. `dated`
+    says for each row whether it has a date. The eight are spread over the
+    dated rows (`_spread_picks`), so an undated row never takes the place of
+    a dated one; only when fewer than `show` rows are dated do undated rows
+    fill the rest, in their order."""
+    where = [i for i, d in enumerate(dated) if d]
+    if len(where) >= show:
+        return {where[j] for j in _spread_picks(len(where), show)}
+    return set(where) | set([i for i, d in enumerate(dated) if not d][:show - len(where)])
+
+
+def _spread_picks(count: int, show: int = _STORIES_FOLD_SHOW) -> list[int]:
+    """Which `show` of `count` date-ordered rows a folded list keeps in view:
+    evenly across the whole run, the first and the last included, so a long
+    life reads as a life and not as its newest or oldest years. Position j of
+    `show` is row round(j * (count - 1) / (show - 1)), halves up, in whole
+    numbers so two builds always pick alike. A list no longer than `show`
+    keeps every row."""
+    if count <= show:
+        return list(range(count))
+    return [(2 * j * (count - 1) + (show - 1)) // (2 * (show - 1)) for j in range(show)]
 # The person page's shared-records chart draws at most this many people,
 # the ones who share the most records; the rest are counted ("and 12 more").
 _SWARM_CAP = 60
@@ -15089,8 +15115,8 @@ class _SiteBuilder:
         # clippings as its record rows with the newspaper tag, so a
         # story looks the same wherever the reader meets it.
         written_stories = self._story_cards(self._stories_mentioning('people', pid), page_dir)
-        newspaper_stories = self._newspaper_rows(
-            page_dir, self._person_newspapers(pid, page_dir))
+        newspaper_rows = self._newspaper_rows(page_dir, self._person_newspapers(pid, page_dir))
+        newspaper_stories, newspaper_fold = self._fold_newspaper_rows(newspaper_rows)
         # Every photo of the person, and every photo placed in their life
         # story or stories, each once (plan B2).
         photos = self._photo_strip(self._person_photo_rows(pid) + self._embed_photo_rows(),
@@ -15113,7 +15139,7 @@ class _SiteBuilder:
         # undated line is not on the page outside the workbench, so it never
         # does. The workbench keeps every section for its editing links.
         thin = not (biography_html or stories_html or lived or written_stories
-                    or newspaper_stories or photos or related_photos or recordings
+                    or newspaper_rows or photos or related_photos or recordings
                     or any(g['entries'] for g in timeline) or tie_rows)
         short = thin and not self.workbench
         if short:
@@ -15226,6 +15252,9 @@ class _SiteBuilder:
             'written_stories': written_stories,
             # The newspaper clippings about this person (#606, "Stories").
             'newspaper_stories': newspaper_stories,
+            # Past ten of them, the fold: the count, the eight in view and the
+            # decades of the opened list (`_fold_newspaper_rows`); else None.
+            'newspaper_fold': newspaper_fold,
             # The roles panel beside Key facts and the map under the
             # timeline, when turned on and with something to show.
             'roles': roles,
@@ -15393,6 +15422,41 @@ class _SiteBuilder:
         if not chosen:
             return []
         return [a for a in self._newspaper_stories(page_dir, chosen) if a['sid'] in chosen]
+
+    def _fold_newspaper_rows(self, rows: list[dict]) -> tuple[list[dict], dict | None]:
+        """A person's newspaper rows as the Stories section shows them: (the
+        rows it lists, the fold or None). Ten or fewer, as they come. More
+        than ten, an index entry (a title and a date, no article words on
+        file) leaves Stories, since it stays in Records at the foot of the
+        page, unless that would leave nothing (then they all stay). What is
+        left is the count the heading gives. `fold` is {'count', 'decades'}
+        when more than eight remain: the rows are one list, the eight picked
+        by `_pick_in_view` left plain and every other row marked `rest`
+        (the stylesheet hides those only while the control is closed), and
+        `decades` the decades the list has, each with the id of its first
+        row (set on the rows). With eight or fewer left it is {'count'}
+        alone: shown whole, no control. The rows are already the ones this
+        build may show, so the count is theirs, and a shared build never
+        counts one it withholds."""
+        if len(rows) <= _STORIES_FOLD_PAST:
+            return rows, None
+        kept = [r for r in rows if self._source_texts(_href_id(r['href']))[0]] or rows
+        if len(kept) <= _STORIES_FOLD_SHOW:
+            return kept, {'count': len(kept)}
+        in_view = _pick_in_view([r['decade'] != 'undated' for r in kept])
+        decades: list[dict] = []
+        seen: dict[str, dict] = {}
+        for i, r in enumerate(kept):
+            if i not in in_view:
+                r['rest'] = True
+            d = r['decade']
+            if d not in seen:
+                seen[d] = {'label': 'Undated' if d == 'undated' else f'{d}s',
+                           'id': f'np-d{d}', 'count': 0}
+                decades.append(seen[d])
+                r['id'] = seen[d]['id']
+            seen[d]['count'] += 1
+        return kept, {'count': len(kept), 'decades': decades}
 
     def _person_newspaper_ids(self, pid: str) -> list[str]:
         """The ids of `_person_newspapers` by this build's own rules, sorted."""
