@@ -178,8 +178,8 @@ class StubPagesOnSharedBuildsTests(_StubBase):
 
 
 class WhatMakesAPageThinTests(_StubBase):
-    """Only an undated tie to a relative the family sentences name leaves a
-    page "almost nothing"; anything else the page shows is something known."""
+    """An undated tie leaves a page "almost nothing"; so does an undated
+    occupation. Anything else the page shows is something known."""
 
     ADA = 'p-htyn3mpg9g'    # Ada Jane Hartley, a stub
 
@@ -187,9 +187,10 @@ class WhatMakesAPageThinTests(_StubBase):
         self._family()
         self._seed_person(self.ADA, name, surname='Hartley', tier='stub', sex='F')
 
-    def test_an_undated_tie_that_is_not_family_stays_on_her_page(self):
-        # The family sentences never say "enslaved by"; on a thin page it
-        # would vanish, and it is the one thing known about her.
+    def test_an_undated_tie_that_is_not_family_stays_in_her_records(self):
+        # The family sentences never say "enslaved by". It is no Key facts
+        # row (the owner's call, 13 December 2026), but the record that
+        # holds it stays in Records (its words open from the row).
         self._ada()
         self._seed_source('s-0000000021', 'Estate inventory', source_type='other',
                           people=(self.ADA, TOM))
@@ -199,12 +200,19 @@ class WhatMakesAPageThinTests(_StubBase):
                          roles={self.ADA: 'enslaved', TOM: 'enslaver'})
         self._run(linked=False)
         page = self._read(f'persons/{self.ADA}.html')
-        self.assertNotIn('thin-invite', page)
-        # Her own line, verb first, as a row at the end of Key facts.
-        facts = page[page.index('id="key-facts"'):page.index('</section>', page.index('id="key-facts"'))]
-        self.assertIn('Enslaved by Thomas Edward Hartley', _visible(facts))
-        self.assertNotIn('Also recorded', page)
+        self.assertNotIn('Other ties', page)
+        self.assertNotIn('other-ties', page)
+        if 'id="key-facts"' in page:
+            facts = page[page.index('id="key-facts"'):page.index('</section>', page.index('id="key-facts"'))]
+            self.assertNotIn('Enslaved by', _visible(facts))
+        records = page[page.index('id="records"'):]
+        self.assertIn('Estate inventory', _visible(records))
+        self.assertIn('was enslaved by Thomas Edward Hartley', _visible(records))
         self.assertNotIn('<h3>Undated</h3>', page)
+        # The workbench still lists it under Undated, for its edit links.
+        self._run(linked=True, workbench=True)
+        bench = self._read(f'persons/{self.ADA}.html')
+        self.assertIn('enslaved by Thomas Edward Hartley', _visible(bench))
 
     def test_an_undated_occupation_is_not_a_key_fact(self):
         self._ada()
