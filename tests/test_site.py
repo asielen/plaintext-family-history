@@ -5873,10 +5873,10 @@ class FileOpeningLinkTargetTests(_Base):
         # by named template - the shape of the miss #122 reported.
         self._seed_a_page_of_every_kind()
         self._run(linked=True)
-        # (A link with the `download` attribute saves the file where the
-        # visitor is: it never replaces the page, so it needs no new tab.)
+        # (The viewer's Download link saves the file where the visitor is: it
+        # never replaces the page, so it needs no new tab. No other link is let off.)
         file_links = [(p, h, t) for p, h, t in self._site_anchors()
-                      if self._link_kind(h) == 'file' and not re.search(r'\sdownload[\s>=]', t)]
+                      if self._link_kind(h) == 'file' and 'data-viewer-download' not in t]
         self.assertTrue(file_links, 'the build emitted no file links to check')
         for page, href, tag in file_links:
             self.assertIn('target="_blank"', tag,
@@ -5905,7 +5905,7 @@ class FileOpeningLinkTargetTests(_Base):
                                  f'{page}: same-site link {href!r} opens a new tab')
             elif kind == 'file':
                 checked += 1
-                if re.search(r'\sdownload[\s>=]', tag):   # saves the file; the page stays put
+                if 'data-viewer-download' in tag:   # the viewer's own link saves the file; the page stays put
                     continue
                 self.assertIn('target="_blank"', tag, f'{page}: file link {href!r}')
                 self.assertIn('rel="noopener"', tag, f'{page}: file link {href!r}')

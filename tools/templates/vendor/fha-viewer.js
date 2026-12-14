@@ -224,8 +224,19 @@
     return places.some(function (p) { return p.clash > 0; });
   }
 
+  /* A file name for a download from words and an address: the words with
+   * what a file name cannot hold taken out, then the address's extension
+   * (".tif"); '' when the words say nothing. */
+  function downloadName(words, href) {
+    var base = String(words || '').replace(/[\\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ')
+      .replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 120).replace(/[\s.]+$/, '');
+    if (!base) return '';
+    var m = /\.([A-Za-z0-9]{1,5})$/.exec(String(href || '').split('#')[0].split('?')[0]);
+    return base + (m ? '.' + m[1].toLowerCase() : '');
+  }
+
   if (typeof module === 'object' && module.exports) {
-    module.exports = { nextZoom: nextZoom, clampZoom: clampZoom, owns: owns,
+    module.exports = { downloadName: downloadName, nextZoom: nextZoom, clampZoom: clampZoom, owns: owns,
                        placeLabels: placeLabels, crowded: crowded, arrowMove: arrowMove, turned: turned,
                        turnedRatio: turnedRatio, turnAll: turnAll, chipText: chipText,
                        hashFor: hashFor, readHash: readHash, STEPS: STEPS };
@@ -438,6 +449,7 @@
       });
       if (chip) chip.textContent = chipText(label(at), at, count);
       if (full) full.href = img().getAttribute('data-full') || img().getAttribute('src');
+      nameDownload();
       shape();
       setTools();
       var picture = img();
@@ -482,23 +494,45 @@
       if (z > 1) setZoom(z);
       layoutFaces();
     }
-    function setWide(on) {
+    // A phone's box is the window's width already (the button is hidden).
+    function phoneWidth() {
+      return !!(window.matchMedia && window.matchMedia('(max-width: 39.99rem)').matches);
+    }
+    function setWide(on, stay) {
       if (!wideButton || on === wide) return;
       wide = on;
       root.classList.toggle('is-wide', on);
+      // The source page's frame gives its columns up to one while the box is
+      // wide (a class, so a browser without :has() does the same).
+      var frameBox = root.closest ? root.closest('.source-frame') : null;
+      if (frameBox) frameBox.classList.toggle('has-wide-viewer', on);
       if (on) fitWide();
       else { root.style.removeProperty('--ws-w'); root.style.removeProperty('--ws-shift'); }
+      // Its name stays "Full width"; aria-pressed says it is on, and the
+      // tooltip says what pressing does (as the Face tags button does).
       wideButton.setAttribute('aria-pressed', on ? 'true' : 'false');
-      var words = on ? 'Back to normal width' : 'Make the viewer full width';
-      wideButton.setAttribute('aria-label', words);
-      wideButton.setAttribute('title', words);
+      wideButton.setAttribute('title', on ? 'Back to normal width' : 'Make the viewer full width');
       refit();
+      // The page moves around the box (the title and facts go above it on a
+      // source page), so the box is brought to the top of the window: the
+      // button just pressed, and the scan, stay in view.
+      if (!stay && root.scrollIntoView) root.scrollIntoView(true);
       // A scroll bar that came or went with the new height changes the width.
       if (on && window.requestAnimationFrame) {
         window.requestAnimationFrame(function () { if (wide) { fitWide(); refit(); } });
       }
     }
     if (wideButton) wideButton.addEventListener('click', function () { setWide(!wide); });
+
+    /* The download link names the file for what the page shows: the picture's
+     * own description ("Page 2 of Letter from Margaret"), with the served
+     * file's extension, so a family-site copy with a hashed name still saves
+     * as something a person can find. Nothing readable: the bare attribute. */
+    function nameDownload() {
+      if (!full) return;
+      var name = downloadName(img().getAttribute('alt'), full.getAttribute('href'));
+      if (name) full.setAttribute('download', name); else full.setAttribute('download', '');
+    }
 
     function rotate() {
       var z = zoom;
@@ -646,6 +680,7 @@
     window.addEventListener('resize', function () {
       clearTimeout(resizing);
       resizing = setTimeout(function () {
+        if (wide && phoneWidth()) setWide(false, true);
         if (wide) fitWide();
         if (zoom !== 1) setZoom(1);
         placeTurn();

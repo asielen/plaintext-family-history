@@ -65,6 +65,12 @@ class ViewerScriptTests(unittest.TestCase):
                                    'v.chipText("Page 1", 2, 5)]'),
                          ['Page 2 of 5', 'Back · 3 of 3', 'Page 1 · 2 of 5'])
 
+    def test_a_download_name_is_readable_with_the_files_own_extension(self):
+        self.assertEqual(self.node('[v.downloadName("Page 2 of Letter: from/Margaret", "../media/s-e/ab12.JPG?x=1"), '
+                                   'v.downloadName("  ..  ", "a.jpg"), v.downloadName("Clipping", "scan"), '
+                                   'v.downloadName("", "a.tif")]'),
+                         ['Page 2 of Letter from Margaret.jpg', '', 'Clipping', ''])
+
     def test_the_address_remembers_the_page_and_its_turn(self):
         self.assertEqual(self.node('[v.hashFor(1, 0), v.hashFor(2, 0), v.hashFor(3, 1), v.hashFor(1, 2), '
                                    'v.hashFor(2, 5)]'),
@@ -167,7 +173,7 @@ class RecordViewerPageTests(_Record):
         tools = page[page.index('class="ws-tools"'):page.index('</div>', page.index('class="ws-tools"'))]
         # Full width needs script, so it starts hidden, off, and says what pressing does.
         wide = re.search(r'<button [^>]*data-viewer-wide[^>]*>', tools).group(0)
-        for part in ('aria-pressed="false"', 'aria-label="Make the viewer full width"', ' hidden'):
+        for part in ('aria-pressed="false"', 'aria-label="Full width"', 'title="Make the viewer full width"', ' hidden'):
             self.assertIn(part, wide)
         # Download is a plain link with the download attribute to the first page's original.
         link = re.search(r'<a [^>]*data-viewer-download[^>]*>', tools).group(0)
@@ -442,6 +448,8 @@ class RecordFullWidthAndDownloadTests(_Record):
             stage = document.querySelector('[data-viewer-stage]'), root = document.documentElement;
         return {wide: ws.classList.contains('is-wide'), pressed: b.getAttribute('aria-pressed'),
                 label: b.getAttribute('aria-label'), title: b.getAttribute('title'),
+                btnTop: Math.round(b.getBoundingClientRect().top), wsTop: Math.round(r.top),
+                stageTop: Math.round(stage.getBoundingClientRect().top), stageBottom: Math.round(stage.getBoundingClientRect().bottom),
                 left: Math.round(r.left), width: Math.round(r.width), inner: root.clientWidth,
                 scrollW: root.scrollWidth, stageH: Math.round(stage.getBoundingClientRect().height),
                 innerH: innerHeight, zoomed: v.classList.contains('is-zoomed'),
@@ -474,7 +482,8 @@ class RecordFullWidthAndDownloadTests(_Record):
                 before = self.state(cdp)
                 self.assertFalse(before['wide'])
                 self.assertEqual(before['pressed'], 'false')
-                self.assertEqual(before['label'], 'Make the viewer full width')
+                self.assertEqual(before['label'], 'Full width')
+                self.assertEqual(before['title'], 'Make the viewer full width')
                 self.assertGreater(before['left'], 0)            # inside the page's column
                 self.assertLess(before['width'], before['inner'])
                 # Page 2, zoomed in and turned: all must survive the change.
@@ -490,7 +499,7 @@ class RecordFullWidthAndDownloadTests(_Record):
                              "document.documentElement.clientWidth", 20, 'the box to reach the window')
                 on = self.state(cdp)
                 self.assertEqual(on['pressed'], 'true')
-                self.assertEqual(on['label'], 'Back to normal width')
+                self.assertEqual(on['label'], 'Full width')      # the name stays; aria-pressed says it is on
                 self.assertEqual(on['title'], 'Back to normal width')
                 self.assertEqual(on['left'], 0)
                 self.assertEqual(on['width'], on['inner'])         # the window without its scroll bar
@@ -503,7 +512,8 @@ class RecordFullWidthAndDownloadTests(_Record):
                 off = self.state(cdp)
                 self.assertEqual((off['left'], off['width']), (before['left'], before['width']))
                 self.assertEqual(off['pressed'], 'false')
-                self.assertEqual(off['label'], 'Make the viewer full width')
+                self.assertEqual(off['label'], 'Full width')
+                self.assertEqual(off['title'], 'Make the viewer full width')
                 self.assertEqual((off['chip'], off['zoomed'], off['turned']), (kept['chip'], True, True))
 
     def test_escape_puts_the_box_back(self):
@@ -525,6 +535,51 @@ class RecordFullWidthAndDownloadTests(_Record):
         got = self.state(cdp)
         self.assertGreater(got['inner'], 1050)
         self.assertEqual((got['left'], got['width'], got['scrollW']), (0, got['inner'], got['inner']))
+
+    def test_the_button_and_the_scan_stay_in_view_when_the_page_moves_around_the_box(self):
+        # The title and facts go above the record when it widens, so the box
+        # is brought to the top of the window, each way, from the top of the
+        # page and from a page already scrolled to the viewer.
+        for scrolled in (False, True):
+            with self.subTest(scrolled=scrolled):
+                cdp = self.open(height=800)
+                if scrolled:
+                    cdp.value("document.querySelector('.ws').scrollIntoView(true)")
+                for turn in ('on', 'off'):
+                    self.press(cdp, '[data-viewer-wide]')
+                    cdp.wait_for(f"{'' if turn == 'on' else '!'}document.querySelector('.ws').classList.contains('is-wide')",
+                                 20, 'the width to change')
+                    got = self.state(cdp)
+                    shown = min(got['stageBottom'], got['innerH']) - max(got['stageTop'], 0)
+                    self.assertGreaterEqual(got['btnTop'], 0, (turn, got))
+                    self.assertLess(got['btnTop'], got['innerH'] - 40, (turn, got))
+                    self.assertGreaterEqual(shown, 0.6 * got['stageH'], (turn, got))
+
+    def test_the_wide_state_ends_when_the_window_narrows_to_a_phone(self):
+        cdp = self.open(width=1050)
+        self.press(cdp, '[data-viewer-wide]')
+        cdp.wait_for("document.querySelector('.ws').classList.contains('is-wide')", 20, 'full width')
+        cdp.send('Emulation.setDeviceMetricsOverride', width=500, height=900, deviceScaleFactor=1, mobile=False)
+        cdp.wait_for("!document.querySelector('.ws').classList.contains('is-wide')", 20, 'the state to end')
+        got = self.state(cdp)
+        self.assertEqual(got['pressed'], 'false')
+        self.assertEqual(got['title'], 'Make the viewer full width')
+
+    def test_the_wide_source_frame_is_marked_so_old_browsers_stack_it_too(self):
+        cdp = self.open()
+        frame = "document.querySelector('.source-frame').classList.contains('has-wide-viewer')"
+        self.assertFalse(cdp.value(frame))
+        self.press(cdp, '[data-viewer-wide]')
+        cdp.wait_for(frame, 20, 'the frame to be marked')
+        self.press(cdp, '[data-viewer-wide]')
+        cdp.wait_for('!' + frame, 20, 'the mark to go')
+
+    def test_the_download_is_named_for_the_page_in_view(self):
+        cdp = self.open()
+        link = "document.querySelector('[data-viewer-download]').getAttribute('download')"
+        self.assertEqual(cdp.value(link), 'Page 1 of Letter from Margaret.jpg')
+        self.press(cdp, '[data-viewer-step="1"]')
+        cdp.wait_for(f"{link} === 'Page 2 of Letter from Margaret.jpg'", 20, 'the name to follow page 2')
 
     def test_the_rest_of_the_page_keeps_its_order_around_the_wide_box(self):
         cdp = self.open()

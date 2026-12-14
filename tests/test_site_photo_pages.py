@@ -559,7 +559,7 @@ class PhotoWorkshopTests(_PhotoPages):
         html = self.photo_page('g-family')
         tools = html[html.index('class="ws-tools"'):html.index('</div>', html.index('class="ws-tools"'))]
         for name in ('Face tags', 'Rotate a quarter turn (R)', 'Zoom out', 'Zoom in', 'Fit to the frame',
-                     'Make the viewer full width', 'Download this picture'):
+                     'Full width', 'Download this picture'):
             self.assertIn(f'aria-label="{name}"', tools)
         self.assertEqual(tools.count('<svg class="icon'), 7)
         self.assertIn('aria-label="Previous version"', html)

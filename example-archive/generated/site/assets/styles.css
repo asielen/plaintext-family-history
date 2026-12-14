@@ -1014,9 +1014,9 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
   .ws.is-wide .ws-table .ws-stage { aspect-ratio: auto; height: 90vh; max-height: 90vh; }
 }
 @media screen and (min-width: 48rem) {
-  .source-frame.has-record:has(.ws.is-wide) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
-  .source-frame.has-record:has(.ws.is-wide) > * { grid-column: 1; grid-row: auto; }
-  .source-frame.has-record:has(.ws.is-wide) .record-hold { position: static; }
+  .source-frame.has-record.has-wide-viewer { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .source-frame.has-record.has-wide-viewer .source-head, .source-frame.has-record.has-wide-viewer .source-record, .source-frame.has-record.has-wide-viewer .source-facts, .source-frame.has-record.has-wide-viewer .source-reads { grid-column: 1; grid-row: auto; }
+  .source-frame.has-record.has-wide-viewer .record-hold { position: static; }
 }
 @media (max-width: 39.99rem) {
   .ws-tools [data-viewer-wide] { display: none !important; }

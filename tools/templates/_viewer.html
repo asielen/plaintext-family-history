@@ -36,7 +36,8 @@
 
     Two tools close the row. "Make the viewer full width" (script only)
     breaks the box out of the page's column to the window's width, in place
-    and back again, keeping the page in view, the zoom and the turn; Escape
+    and back again (named "Full width", pressed or not; its tooltip says what
+    pressing does), bringing the box to the top of the window and keeping the page in view, the zoom and the turn; Escape
     puts it back; it is left off on a phone, where the box is the width
     already. "Download this picture" is a plain link with `download` to the
     file in view (the original, else the picture drawn), so it works with no
@@ -74,7 +75,7 @@
     {{ parts.icon_button('zoom-out', 'Zoom out', data={'viewer-zoom': 'out'}, tone='dark', hidden=true) }}
     {{ parts.icon_button('zoom', 'Zoom in', data={'viewer-zoom': 'in'}, tone='dark', hidden=true) }}
     {{ parts.icon_button('fit', 'Fit to the frame', data={'viewer-zoom': 'fit'}, tone='dark', hidden=true) }}
-    {{ parts.icon_button('full-width', 'Make the viewer full width', pressed=false, data={'viewer-wide': ''}, tone='dark', hidden=true) }}
+    {{ parts.icon_button('full-width', 'Full width', title='Make the viewer full width', pressed=false, data={'viewer-wide': ''}, tone='dark', hidden=true) }}
     {{ parts.icon_button('download', 'Download this picture', tone='dark', href=items[0].full or items[0].src, download=true, data={'viewer-download': ''}) }}
   </div>
   {%- if items | length > 1 %}
