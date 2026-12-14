@@ -132,11 +132,14 @@ DESIGN RULES (why the code looks the way it does)
   'Margaret Hartley') sees its own about-to-be-removed old value as a
   case-insensitive "match", skips adding the correction, and the keyword
   vanishes entirely while the command still reports success.
-- **`merge` reuses `--more`'s naming and undo, through `_lib`.** A file
-  coming over from a merged source is named by the same SPEC §13 rule a
-  `fha process --more` attachment is (`_lib.attachment_base`), and its
-  keyword goes through the one keyword writer; the byte-exact undo copies
-  and the reverse-order undo runner are `_lib`'s too. They moved there from
+- **`merge` reuses `--more`'s placing and undo, through `_lib` (#819).** A
+  file coming over from a merged source goes where a `fha process --more`
+  page would (`_lib.documents_home_for_existing_source`, SPEC §12.1: the
+  keeper's own folder, made when the keeper was one flat file), keeps the
+  descriptive part of its own name in the SPEC §13 grammar with the
+  keeper's id, and says what it is (`_merged_file_role`); its keyword goes
+  through the one keyword writer; the byte-exact undo copies and the
+  reverse-order undo runner are `_lib`'s too. They moved there from
   process.py so this verb could share them (tools never import tools), and
   process.py keeps its old names as aliases.
 - **`merge` refuses before it writes.** Everything a write could fail on
@@ -195,7 +198,10 @@ CODE MAP
   _accepted_claim_people      - everyone named in a record's accepted claims
   _extend_frontmatter_list    - add items to one frontmatter list, as text
   _merge_claims_text          - copy the retiree's claim items into the keeper's
-  _plan_merge_files           - each retiree file: new name, keyword, entry
+  _merged_file_role / _placed_by_a_tool / _merged_file_slug - a moved file's
+                                role, whether it may move, its own name kept
+  _plan_merge_files           - each retiree file: new place and name, role,
+                                keyword, entry; the keeper's own first move
   _merge_notes_paragraph / _differing_fields - the dated Notes paragraph
   run_source_merge            - fold one source into another; returns a Result
   _emit / _cmd_source_note / _cmd_source_edit_note / _cmd_source_extract /
@@ -312,7 +318,16 @@ from _lib import (
     rename_link_writer,
     rename_links_message,
     safe_load_yaml,
-    yaml_inline,)
+    yaml_inline,
+    _strip_suffix_tail,
+    documents_home_for_existing_source,
+    DOCUMENTS_TYPE_FOLDERS,
+    listed_by_another_record,
+    make_folder_for,
+    rewrite_file_line,
+    same_dir,
+    TEXT_SEARCH_SUFFIXES,
+    TRANSCRIPT_TEXT_SUFFIXES,)
 
 configure_utf8_stdout()
 
@@ -2099,38 +2114,135 @@ def _source_ids_in(keywords: list[str]) -> list[tuple[str, str]]:
     return out
 
 
+def _alias_folder(alias: str) -> str:
+    """The folder part of a `files:` path, as the record writes it, with a
+    trailing slash (`documents/book/`), for saying where a file goes."""
+    return str(PurePosixPath(alias.replace('\\', '/')).parent) + '/'
+
+
+def _role_said(plan: dict) -> str:
+    """How the preview says what a moved file is on the keeper."""
+    how, role, copy = plan['how'], plan['role'], plan['copy']
+    copied = f', copy: {copy}' if copy else ''
+    if how == 'kept':
+        return f', keeping its role: {role}{copied}'
+    if how == 'text':
+        return (f', as role: transcript{copied} (a text file joining a source that holds '
+                'the document as a picture)')
+    if how == 'main-copy':
+        return f', as another copy of the main file{copied}, no role'
+    return ', with no role (see the warning below)'
+
+
+def _merged_file_role(entry: dict, src: Path, keeper_entries: list[dict]) -> tuple[str, str]:
+    """The role a file coming over in a merge takes on the keeper, and why.
+
+    Returns (role, how). `how` is what the preview says about it:
+      - 'kept': the retiree's entry already gave it a role, and that stands;
+      - 'text': a plain text file (`.md`, `.txt`) joining a source that
+        holds the document itself as a picture (a scan, a photo, a PDF: any
+        file that is not text) is the words of that document written out, a
+        `transcript` (SPEC §13 roles; the same file kinds `fha index` reads
+        as a transcript). A keeper of text files only gives no such sign;
+      - 'main-copy': the retiree's main file with no role is another copy of
+        the one document, listed by a copy letter and no role, as
+        `--more FILE primary:LABEL` lists one (SPEC §14);
+      - 'unknown': any other file with no role. Nothing says what it is, so
+        no role is guessed and the merge says so.
+    """
+    role = files_entry_role(entry)
+    if role:
+        return role, 'kept'
+    suffixes = {PurePosixPath(str(e.get('file') or '').replace('\\', '/')).suffix.lower()
+                for e in keeper_entries}
+    if (src.suffix.lower() in TRANSCRIPT_TEXT_SUFFIXES
+            and any(s and s not in TEXT_SEARCH_SUFFIXES for s in suffixes)):
+        return 'transcript', 'text'
+    if files_entry_is_main(entry):
+        return '', 'main-copy'
+    return '', 'unknown'
+
+
+_FOLDER_SID_RE = re.compile(r'_(s-[0-9a-hjkmnp-tv-z]{10})$', re.I)
+
+
+def _placed_by_a_tool(src: Path, documents_root: Path, retiree_sid: str) -> bool:
+    """Whether a retiree's documents-root file sits where a tool put it.
+
+    SPEC §12.1: only tool-placed files move. That is a file at the top of the
+    documents root, one directly inside a type folder (`documents/letter/`),
+    and one in the retiree's own source folder (`documents/book/{slug}_{s-id}/`).
+    A file in any other folder was arranged by hand and stays in it."""
+    parent = src.parent
+    if same_dir(parent, documents_root):
+        return True
+    if same_dir(parent.parent, documents_root):
+        return parent.name.lower() in DOCUMENTS_TYPE_FOLDERS
+    m = _FOLDER_SID_RE.search(parent.name)
+    return (m is not None and m.group(1).lower() == retiree_sid
+            and same_dir(parent.parent.parent, documents_root))
+
+
+def _merged_file_slug(src: Path, retired: frozenset[str], role: str, copy: str) -> str | None:
+    """The descriptive part of a retiree file's own name, or None when it has none.
+
+    `aunt-letter-pp317-318_s-….md` keeps `aunt-letter-pp317-318`, so a reading
+    of pages 317-318 is never renamed after the keeper's page 151. Either
+    source's id is cut out (the keeper's is added once, at the end), and so
+    is a `-{copy}-{role}` or `-{role}` tail the new name adds again."""
+    stem = without_retired_sid(src, retired).stem
+    for sid in retired:
+        stem = re.sub(rf'[-_]?{re.escape(sid)}', '', stem, flags=re.I)
+    if not re.search(r'[a-z0-9]', stem, re.I):
+        return None
+    own = slugify(stem)
+    return _strip_suffix_tail(own, '', role, copy or None) or own
+
+
 def _plan_merge_files(
     archive_root: Path, fha_config: dict, *, keeper_sid: str, retiree_sid: str,
-    keeper_meta: dict, keeper_path: Path, retiree_meta: dict, warnings: list[str],
-) -> list[dict]:
+    keeper_meta: dict, keeper_path: Path, keeper_text: str, retiree_meta: dict,
+    retiree_path: Path, warnings: list[str],
+) -> tuple[list[dict], dict | None]:
     """Work out, without writing, what happens to each of the retiree's files.
 
-    One plan entry per `files:` entry: where the file is (`src`), what it is
-    called afterwards (`dest`; the same for a photo), the keyword change, and
-    the keeper `files:` entry it becomes.
+    Returns (plans, first_move). One plan entry per `files:` entry: where the
+    file is (`src`), where it goes and what it is called (`dest`; the same
+    for a photo), the role it takes and why, the keyword change, and the
+    keeper `files:` entry it becomes. `first_move` is the keeper's own one
+    flat file moving into the keeper's new folder (SPEC §12.1), or None.
 
     The rules, all from SPEC §12.1/§13 and `fha process --more`:
-      - a documents-root file is renamed into the keeper's grammar,
-        `{slug}[-{copy}][-{role}]_{keeper}.{ext}`, by the same
-        `attachment_base` rule `--more` uses, beside where it is now; its
-        first name stays on record as `original_filename:` (the one it
-        already had, else the name it carries now);
-      - a photos-root file is never renamed;
+      - a documents-root file goes where `--more` would put a new page of the
+        keeper (`_lib.documents_home_for_existing_source`, the one rule both
+        verbs use): the keeper's own folder when it has one; when the keeper
+        is one flat file, a new folder with that file moved in beside it;
+        beside the keeper's documents when they sit in a folder the human
+        made. Only a file a tool placed moves (`_placed_by_a_tool`); one in a
+        folder the human made, or one another record lists too, stays put;
+      - it keeps the descriptive part of its own name with the keeper's id,
+        `{own name}[-{copy}][-{role}]_{keeper}.{ext}` (the keeper's slug only
+        when its own name is nothing but an id); its first name stays on
+        record as `original_filename:`;
+      - it keeps its role; a text file joining a source that holds the
+        document as a picture becomes `role: transcript`; otherwise no role is guessed
+        (`_merged_file_role`), and a role-less file that is not the
+        retiree's main file gets a warning saying how to give it one;
+      - a photos-root file is never renamed or moved;
       - a file that can hold an embedded keyword gets `SOURCE: {keeper}` in
         place of the retiree's; a file carrying a third source's keyword
         refuses the merge, since it belongs to that source;
       - the retiree's main file stops being the main file (the keeper's
         stays), and a file whose role (and copy label) the keeper already
-        has takes the next free copy letter, b, c, ..., so two scans of one
-        record never share a name or a role.
+        has, or whose name is already taken, takes the next free copy
+        letter, b, c, ... (SPEC §13), so two files never share a name.
 
     Raises `_MergeRefused` for anything that would stop the run part-way;
-    `warnings` collects what goes ahead with a caveat (a document whose
-    keyword cannot be read because exiftool is not installed).
+    `warnings` collects what goes ahead with a caveat.
     """
     entries = retiree_meta.get('files')
     if entries is None:
-        return []
+        return [], None
     if not isinstance(entries, list):
         raise _MergeRefused(
             f"{fmt_id_display(retiree_sid)}'s files: list could not be read as a list. "
@@ -2144,13 +2256,14 @@ def _plan_merge_files(
     listed = {_file_key(resolve_path(str(e.get('file') or ''), fha_config, archive_root))
               for e in keeper_entries if str(e.get('file') or '').strip()}
     seen: dict[str, str] = {}
-    used = {(files_entry_role(e), str(e.get('copy') or '').strip()) for e in keeper_entries}
-    planned_dests: set[str] = set()
     keeper_shown = fmt_id_display(keeper_sid)
+    documents_root = resolve_path('documents', fha_config, archive_root)
     # Either id at the end of a name is cut before the keeper's is added, so
     # a new name never carries the keeper's id twice.
     retired = frozenset({retiree_sid, keeper_sid})
-    plans: list[dict] = []
+
+    # ── First pass: what each entry is, refusing anything that cannot move ──
+    items: list[dict] = []
     for raw in entries:
         entry = _entry_as_dict(raw)
         alias = str(entry.get('file') or '').strip().replace('\\', '/')
@@ -2171,9 +2284,6 @@ def _plan_merge_files(
                 f'{alias}). Remove one of the two entries by hand, then run the merge again. '
                 'Nothing was written.')
         seen[key] = alias
-        role = files_entry_role(entry)
-        copy = str(entry.get('copy') or '').strip()
-        new_entry = {k: v for k, v in entry.items() if k != 'is_primary'}
         placeholder = str(entry.get('status') or '').strip().lower() == 'missing-fixture'
         if root_alias not in ('documents', 'photos'):
             raise _MergeRefused(
@@ -2187,6 +2297,39 @@ def _plan_merge_files(
                 f'{alias} is listed on {fmt_id_display(retiree_sid)} but is not on disk, '
                 'so it cannot be moved over. Run `fha reconcile` to find it, then run the '
                 'merge again. Nothing was written.', next_step='fha reconcile')
+        renamed = root_alias == 'documents' and not placeholder
+        # A file another record lists too belongs to none of them alone
+        # (SPEC §12.1): renaming or moving it would break that record's
+        # files: line, so it keeps its name and its place.
+        shared = renamed and listed_by_another_record(archive_root, alias, retiree_path)
+        items.append({'entry': entry, 'alias': alias, 'root': root_alias, 'src': src,
+                      'placeholder': placeholder, 'renamed': renamed and not shared,
+                      'shared': shared,
+                      'moves': (renamed and not shared
+                                and _placed_by_a_tool(src, documents_root, retiree_sid))})
+
+    # ── Where the documents go: the one rule `fha process --more` uses ──
+    home: Path | None = None
+    first_move = None
+    moving = sum(1 for it in items if it['moves'])
+    if moving:
+        home, first_move = documents_home_for_existing_source(
+            archive_root, fha_config, keeper_path, keeper_meta, keeper_text, keeper_sid,
+            adding=moving)
+
+    used = {(files_entry_role(e), str(e.get('copy') or '').strip()) for e in keeper_entries}
+    planned_dests: set[str] = set()
+    if first_move is not None:
+        planned_dests.add(_file_key(first_move['dest']))
+    plans: list[dict] = []
+    for it in items:
+        entry, alias, src, root_alias = it['entry'], it['alias'], it['src'], it['root']
+        placeholder = it['placeholder']
+        role, how = _merged_file_role(entry, src, keeper_entries)
+        copy = str(entry.get('copy') or '').strip()
+        new_entry = {k: v for k, v in entry.items() if k != 'is_primary'}
+        if role:
+            new_entry['role'] = role
 
         # Make the (role, copy) pair unique on the keeper: a second scan of the
         # same face takes the next copy letter, as SPEC §13 names copies.
@@ -2200,21 +2343,24 @@ def _plan_merge_files(
                     f'the keeper already has every copy letter in use for role '
                     f"'{role or 'main file'}', so {alias} has no name left. Nothing was written.")
         dest = src
-        if root_alias == 'documents' and not placeholder:
+        if it['renamed']:
+            folder = home if it['moves'] and home is not None else src.parent
             # The name SPEC §13 gives it on the keeper; when another file
             # already has that name, the next free copy letter.
             candidates = [copy] + [c for c in _MERGE_COPY_LETTERS
                                    if c != copy and not _taken(role, c)]
             for candidate in candidates:
-                base = attachment_base(without_retired_sid(src, retired), keeper_meta,
-                                       keeper_path, keeper_shown, role, candidate or None)
-                # The keeper's id is added once, at the end, and nowhere else.
-                base = re.sub(rf'[-_]?{re.escape(keeper_sid)}', '', base,
-                              flags=re.I).strip('-') or 'source'
+                base = _merged_file_slug(src, retired, role, candidate)
+                if base is None:
+                    base = attachment_base(without_retired_sid(src, retired), keeper_meta,
+                                           keeper_path, keeper_shown, role, candidate or None)
+                    # The keeper's id is added once, at the end, and nowhere else.
+                    base = re.sub(rf'[-_]?{re.escape(keeper_sid)}', '', base,
+                                  flags=re.I).strip('-') or 'source'
                 suffix = f'-{slugify(role)}' if role else ''
                 if candidate:
                     suffix = f'-{slugify(candidate)}{suffix}'
-                dest = src.with_name(f'{base}{suffix}_{keeper_shown}{src.suffix}')
+                dest = folder / f'{base}{suffix}_{keeper_shown}{src.suffix}'
                 clash = (_file_key(dest) in planned_dests
                          or (dest.exists() and _file_key(dest) != _file_key(src)))
                 if not clash:
@@ -2236,6 +2382,12 @@ def _plan_merge_files(
         new_entry['file'] = new_alias
         if dest != src and not str(entry.get('original_filename') or '').strip():
             new_entry['original_filename'] = src.name
+        if how == 'unknown':
+            warnings.append(
+                f'{new_alias} comes over with no role:, and the merge cannot tell what it is '
+                '(a back, a page, a transcript?), so it is listed without one. To give it one, '
+                f'add a line such as `role: page-2` under its file: entry in {keeper_path.name} '
+                '(SPEC §13 lists the roles), then run `fha lint`.')
 
         # The keyword: read now, so a refusal comes before any write.
         add: list[str] = []
@@ -2281,8 +2433,12 @@ def _plan_merge_files(
             'alias': alias, 'new_alias': new_alias, 'src': src, 'dest': dest,
             'root': root_alias, 'entry': _ordered_entry(new_entry),
             'add': add, 'remove': remove, 'placeholder': placeholder,
+            'role': role, 'copy': copy, 'how': how, 'shared': it['shared'],
+            'new_folder': dest.parent != src.parent and not same_dir(dest.parent, src.parent),
         })
-    return plans
+    if first_move is not None and not any(p['new_folder'] for p in plans):
+        first_move = None
+    return plans, first_move
 
 
 def _merge_notes_paragraph(
@@ -2561,8 +2717,10 @@ def run_source_merge(
     lists them (W107) for cleanup.
 
     What moves:
-      - files (see `_plan_merge_files`): documents renamed into the keeper's
-        grammar, photos never renamed, every embedded `SOURCE:` keyword
+      - files (see `_plan_merge_files`): documents moved into the keeper's
+        own folder (made, with the keeper's file moved in, when the keeper
+        was one flat file) under their own names in the keeper's grammar,
+        with a role; photos never renamed; every embedded `SOURCE:` keyword
         changed to the keeper's;
       - claims, ids unchanged, into the keeper's `## Claims`;
       - `## Notes`, `## Stories` and any other section, appended to the
@@ -2709,15 +2867,30 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
 
     # ── The files ──
     warnings: list[str] = []
-    plans = _plan_merge_files(
+    plans, first_move = _plan_merge_files(
         archive_root, fha_config, keeper_sid=keeper_sid, retiree_sid=retiree_sid,
-        keeper_meta=keeper_meta, keeper_path=keeper_path, retiree_meta=retiree_meta,
-        warnings=warnings)
+        keeper_meta=keeper_meta, keeper_path=keeper_path, keeper_text=keeper_text,
+        retiree_meta=retiree_meta, retiree_path=retiree_path, warnings=warnings)
 
     # ── The keeper's new text, built and checked before anything is written ──
     today = _merge_today()
     cr = '\r' if '\r\n' in keeper_text else ''
-    lines = keeper_text.split('\n')
+    # The keeper's own flat file moving into its new folder (SPEC §12.1) has
+    # its files: line pointed at the new place first; every check below then
+    # holds the result against that.
+    base_text, base_meta = keeper_text, keeper_meta
+    if first_move is not None:
+        base_text, hits = rewrite_file_line(keeper_text, first_move['old_alias'],
+                                            first_move['new_alias'])
+        base_meta = parse_frontmatter_strict(base_text) if hits == 1 else None
+        if base_meta is None:
+            raise _MergeRefused(
+                f"the files: line of {keeper_path.name}'s main file could not be pointed at "
+                'its new folder safely, so nothing was written. Run `fha lint --format-write` '
+                'to tidy it, then run the merge again.', exit_code=EXIT_FAILURE,
+                next_step='fha lint --format-write')
+    keeper_meta = base_meta
+    lines = base_text.split('\n')
     retiree_aliases = [retiree_shown, *_as_list(retiree_meta.get('aliases'))]
     additions = {
         'aliases': _union(_as_list(keeper_meta.get('aliases')), retiree_aliases, _link_key),
@@ -2734,7 +2907,11 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
             'source': retiree_shown,
             'title': str(retiree_meta.get('title') or ''),
             'date': today,
-            'files': [{'from': p['alias'], 'to': p['new_alias']} for p in plans],
+            # The keeper's own file, when it moved into the new folder, is
+            # listed too: an undo by hand reads every move here (SPEC §14).
+            'files': ([{'from': first_move['old_alias'], 'to': first_move['new_alias']}]
+                      if first_move is not None else [])
+                     + [{'from': p['alias'], 'to': p['new_alias']} for p in plans],
             'claims': [fmt_id_display(c) for c in retiree_cids],
         }],
     }
@@ -2803,7 +2980,7 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
             'merge again.', exit_code=EXIT_FAILURE, next_step='fha lint --format-write')
     # People, places and notes the merge adds link in the archive's link
     # form (SPEC §18); the claims block keeps the ID form.
-    new_text = convert_written_links(keeper_text, new_text,
+    new_text = convert_written_links(base_text, new_text,
                                      link_writer(archive_root, fha_config))
     # With links: obsidian, every link to the removed record and every claim
     # link to a claim that moves is pointed at the keeper's file across the
@@ -2824,27 +3001,63 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
                                       step=True)
 
     # ── The preview: the same lines for --dry-run and for the real run ──
-    result.data['files'] = [{'from': p['alias'], 'to': p['new_alias']} for p in plans]
+    result.data['files'] = [{'from': p['alias'], 'to': p['new_alias'],
+                             'role': p['role'] or None} for p in plans]
+    if first_move is not None:
+        result.data['folder_made'] = {'from': first_move['old_alias'],
+                                      'to': first_move['new_alias']}
     result.data['claims'] = [fmt_id_display(c) for c in retiree_cids]
+    # The retiree's own source folder, once every file in it has moved out,
+    # is removed (only ever an empty folder), so the drive shows no folder
+    # named for a record that is gone.
+    moving_out = {_file_key(p['src']) for p in plans if p['new_folder']}
+    emptied: list[tuple[Path, str]] = []
+    for folder, shown in {p['src'].parent: _alias_folder(p['alias'])
+                          for p in plans if p['new_folder']}.items():
+        m = _FOLDER_SID_RE.search(folder.name)
+        if m is None or m.group(1).lower() != retiree_sid:
+            continue
+        try:
+            inside = list(folder.iterdir())
+        except OSError:
+            continue
+        if all(child.is_file() and _file_key(child) in moving_out for child in inside):
+            emptied.append((folder, shown))
     # Future tense: the plan is said before anything is written, so a run
     # that fails part-way never shows a line claiming it was done.
     head = (f'[dry-run] Would merge {retiree_label} into {keeper_label}. The merge would:'
             if dry_run else
             f'Merging {retiree_label} into {keeper_label}. The merge will:')
     result.add('info', head)
+    if first_move is not None:
+        result.add('info', f'  make the folder {_alias_folder(first_move["new_alias"])} for the '
+                           f'files of {keeper_shown}, and move its own file '
+                           f'{first_move["old_alias"]} into it, name unchanged (a source with '
+                           'more than one file keeps them in its own folder)')
     for p in plans:
         keyword = (f', and set its SOURCE: keyword to {keeper_shown}'
                    if p['add'] or p['remove'] else '')
+        role = _role_said(p)
         if p['placeholder']:
             result.add('info', f'  list {p["alias"]} (a placeholder, not on disk) on '
-                               f'{keeper_shown}')
+                               f'{keeper_shown}{role}')
         elif p['dest'] != p['src']:
-            result.add('info', f'  rename {p["alias"]} to {p["dest"].name}{keyword}')
+            # The whole new path, as the record will list it, so a reader
+            # sees where the file goes and not only what it is called.
+            where = (f', out of {_alias_folder(p["alias"])} into '
+                     f'{_alias_folder(p["new_alias"])}' if p['new_folder']
+                     else ', in the same folder')
+            result.add('info', f'  move {p["alias"]} to {p["new_alias"]}{where}{role}{keyword}')
+        elif p['shared']:
+            result.add('info', f'  leave {p["alias"]} where it is, name unchanged (another '
+                               f'record lists it too){role}{keyword}')
         elif p['root'] == 'photos':
             result.add('info', f'  leave photo {p["alias"]} where it is (photos are never '
-                               f'renamed){keyword}')
+                               f'renamed){role}{keyword}')
         else:
-            result.add('info', f'  keep the name of {p["alias"]}{keyword}')
+            result.add('info', f'  keep the name of {p["alias"]}{role}{keyword}')
+    for _folder, shown in emptied:
+        result.add('info', f'  remove the folder {shown}, empty once its files have moved')
     if retiree_cids:
         result.add('info', f'  move {len(retiree_cids)} claim(s), ids unchanged: '
                            + ', '.join(fmt_id_display(c) for c in retiree_cids))
@@ -2899,13 +3112,26 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
             out.append(text)
         return out
 
+    def _move(src: Path, dest: Path) -> None:
+        # Nothing is ever overwritten: the plan found the name free, and a
+        # file that appeared there since stops the run (and the undo runs).
+        if dest.exists() and _file_key(dest) != _file_key(src):
+            raise RuntimeError(f'{dest.name} appeared in {dest.parent.name} while the merge '
+                               'ran, so the merge stopped rather than overwrite it')
+        if not dest.parent.is_dir():
+            make_folder_for(dest.parent, undo)
+        src.rename(dest)
+        undo.append((f'move {dest.name} back to {src.parent.name}' if dest.parent != src.parent
+                     else f'rename {dest.name} back to {src.name}',
+                     lambda s=src, d=dest: d.rename(s)))
+
     try:
+        if first_move is not None:
+            _move(first_move['src'], first_move['dest'])
         for p in plans:
             src, dest = p['src'], p['dest']
             if dest != src:
-                src.rename(dest)
-                undo.append((f'rename {dest.name} back to {src.name}',
-                             lambda s=src, d=dest: d.rename(s)))
+                _move(src, dest)
             if p['add'] or p['remove']:
                 if p['root'] == 'documents':
                     # A document is put back byte for byte (exiftool appends
@@ -2942,6 +3168,15 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
         retiree_path.unlink()
         undo.append((f'put {retiree_path.name} back',
                      lambda: write_text_exact_atomic(retiree_path, retiree_text)))
+        for folder, _shown in emptied:
+            # Only an empty folder goes: rmdir refuses one with anything in
+            # it, and a folder that cannot go is simply left.
+            try:
+                folder.rmdir()
+            except OSError:
+                continue
+            undo.append((f'make the folder {folder.name} again',
+                         lambda f=folder: f.mkdir(exist_ok=True)))
     except (KeyboardInterrupt, SystemExit):
         # Ctrl+C part-way is put back too: a merge stopped between files
         # would leave some files named for one source and some for the other.
@@ -2980,6 +3215,8 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
     links_line = rename_links_message(link_edits, dry_run=False, target=links_target)
     if links_line:
         result.add('info', links_line)
+    if first_move is not None:
+        result.note_changed(first_move['dest'])
     for p in plans:
         if p['dest'] != p['src'] or p['add'] or p['remove']:
             result.note_changed(p['dest'])
