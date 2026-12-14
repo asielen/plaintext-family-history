@@ -412,6 +412,41 @@ class ChartScriptTests(unittest.TestCase):
             out(M.descendantRows(data, s).map(r => [r.kind, r.key, r.beside ? r.beside.key : null]));""")
         self.assertEqual(rows, [['person', 'af', None], ['person', 'k', None]])
 
+    def test_the_family_sheets_name_the_couples_the_chart_draws(self):
+        # The family group pages (#751) read the chart's own rule for a
+        # couple never recorded married: from every start, the chart's
+        # unmarried couples are exactly the ones `_chart_unwed_unions` names.
+        people = {
+            'a': {'n': 'Josiah', 'sp': [['w', '1872', '']]}, 'r': {'n': 'Ruth'},
+            'w': {'n': 'Anna'}, 's': {'n': 'Step'}, 'af': {'n': 'Adoptive'},
+            'm1': {'n': 'One'}, 'm2': {'n': 'Two'}, 'x1': {'pv': 1},
+            'k1': {'n': 'Amos', 'p': [['a', '', ''], ['r', '', '']], 'b': 1866},
+            'k2': {'n': 'Henry', 'p': [['a', '', ''], ['w', '', '']], 'b': 1874},
+            'k3': {'n': 'Lone', 'p': [['a', '', ''], ['s', 'step', '']], 'b': 1880},
+            'k4': {'n': 'Adopted', 'p': [['af', 'adoptive', ''], ['m1', 'adoptive', ''],
+                                        ['m2', 'adoptive', '']], 'b': 1890},
+            'k5': {'n': 'Mixed', 'p': [['r', '', ''], ['m1', 'adoptive', '']], 'b': 1891},
+            'k6': {'n': 'Hidden', 'p': [['m2', '', ''], ['x1', '', '']], 'b': 1892},
+        }
+        js = node(CHARTS_JS, f"""
+            const data = {{people: {json.dumps(people)}}};
+            const got = {{}};
+            Object.keys(data.people).sort().forEach(function (root) {{
+              got[root] = M.descendantRows(data, {{root: root, gen: 2, dates: true, hide: false}})
+                .filter(r => r.kind === 'wed' && r.unwed || r.beside && r.beside.unwed)
+                .map(r => r.kind === 'wed' ? r.key : r.beside.key).sort();
+            }});
+            out(got);""")
+        kids: dict = {}
+        for key in sorted(people):
+            for t in people[key].get('p') or []:
+                kids.setdefault(t[0], []).append(key)
+        py = {root: sorted(site._chart_unwed_unions(people, root, kids.get(root, [])))
+              for root in sorted(people)}
+        self.assertEqual(py, js)
+        self.assertEqual(py['a'], ['r'])
+        self.assertEqual(py['m2'], ['x1'])
+
     def test_an_about_marriage_year_still_orders_the_families(self):
         # The first family's child was born in 1866; the marriage is dated
         # "abt. 1872", so the unmarried couple comes first.

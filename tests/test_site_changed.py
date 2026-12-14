@@ -594,17 +594,65 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_matches_full()
         self.assertFalse((self.out / 'sources' / 's-3m7k9n2p4q.html').exists())
 
-    def test_deleting_the_only_marriage_record_ends_its_family_page(self) -> None:
-        """Calvin and Harriet both have pages, so their marriage has a family
-        page; with its one record gone the page goes, and pages not rebuilt
-        could still link to it, so every page is built."""
+    def test_deleting_the_only_marriage_record_keeps_their_family_page_unmarried(self) -> None:
+        """Calvin and Harriet have a son together, so with their one marriage
+        record gone their family page stays at the same address, with no
+        marriage on it, as a full build makes it."""
         family = self.out / 'families' / 'p-8h9jkambne_p-fa7541e871.html'
-        self.assertTrue(family.is_file())
+        self.assertIn('Husband', family.read_text(encoding='utf-8'))
         (self.root / MARRIAGE_1898).unlink()
-        self.assert_full(self.changed_build())
+        self.changed_build()
         self.assert_matches_full()
         self.assertFalse((self.out / 'sources' / 's-fb2345678c.html').exists())
+        page = family.read_text(encoding='utf-8')
+        self.assertNotIn('Husband', page)
+        self.assertIn('Warren Calvin Hartley', page)
+
+    def test_two_parents_never_married_get_their_family_page_as_a_full_build_does(self) -> None:
+        """Warren and Clara are named together only as Edith's parents, with
+        no marriage on record: their family page goes when the record stops
+        naming Clara, comes back when it names her again, and the pages that
+        link it follow each time."""
+        notes = 'sources/other/bradford-family-genealogy-notes_s-fc3456789d.md'
+        family = self.out / 'families' / 'p-6f7g8h9jka_p-7g8h9jkamb.html'
+        self.assertTrue(family.is_file())
+        self.assertIn('families/p-6f7g8h9jka_p-7g8h9jkamb.html',
+                      (self.out / 'persons' / 'p-7g8h9jkamb.html').read_text(encoding='utf-8'))
+        self.edit(notes, '    - "[[p-7g8h9jkamb|Clara Mabel Frost]]"\n  status: accepted', '  status: accepted')
+        self.edit(notes, 'parent: [p-6f7g8h9jka, p-7g8h9jkamb]', 'parent: [p-6f7g8h9jka]')
+        self.changed_build()
+        self.assert_matches_full('Clara no longer named')
         self.assertFalse(family.exists())
+        self.edit(notes, '    - "[[p-6f7g8h9jka|Warren Calvin Hartley]]"\n  status: accepted',
+                  '    - "[[p-6f7g8h9jka|Warren Calvin Hartley]]"\n'
+                  '    - "[[p-7g8h9jkamb|Clara Mabel Frost]]"\n  status: accepted')
+        self.edit(notes, 'parent: [p-6f7g8h9jka]', 'parent: [p-6f7g8h9jka, p-7g8h9jkamb]')
+        self.changed_build()
+        self.assert_matches_full('Clara named again')
+        self.assertTrue(family.is_file())
+
+    def test_a_marriage_recorded_later_keeps_the_family_page_where_it_was(self) -> None:
+        """George and Edith's family page is at the same address before and
+        after a marriage record for them, and only then says married."""
+        family = self.out / 'families' / 'p-4d5e6f7g8h_p-5e6f7g8h9j.html'
+        self.assertNotIn('Husband', family.read_text(encoding='utf-8'))
+        self.write('sources/vital-record/bradford-hartley-marriage_s-fe7a7a7a7a.md',
+                   '---\nid: s-fe7a7a7a7a\ntitle: Bradford and Hartley marriage record\n'
+                   'source_type: vital-record\ncitation: "Marriage register."\n---\n\n'
+                   '## Claims\n```yaml\n'
+                   '- value: George Arthur Bradford married Edith Louise Hartley\n'
+                   '  id: c-fe7a7a7a7a\n  type: marriage\n  date: 1952-06-07\n'
+                   '  persons:\n    - "[[p-4d5e6f7g8h|George Arthur Bradford]]"\n'
+                   '    - "[[p-5e6f7g8h9j|Edith Louise Hartley]]"\n'
+                   '  status: accepted\n  reviewed: 2026-06-14\n  reviewed_by: human\n'
+                   '  roles:\n    spouse: [p-4d5e6f7g8h, p-5e6f7g8h9j]\n```\n')
+        self.changed_build()
+        self.assert_matches_full()
+        page = family.read_text(encoding='utf-8')
+        self.assertIn('Husband', page)
+        self.assertIn('m. 1952', page)
+        self.assertEqual(len(list((self.out / 'families').glob('p-4d5e6f7g8h_*'))), 1)
+
     def test_source_file_renamed(self) -> None:
         old = self.root / MARRIAGE_1898
         old.rename(old.with_name('calvin-harriet-marriage_s-fb2345678c.md'))
