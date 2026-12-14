@@ -621,6 +621,24 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assertNotIn('Husband', page)
         self.assertIn('Warren Calvin Hartley', page)
 
+    def test_a_marriage_set_back_to_suggested_rebuilds_the_family_page_with_nothing_waiting(self) -> None:
+        """Calvin and Harriet's one marriage claim goes back to suggested: their
+        family page stays, now with no marriage on it, and the quick build
+        makes every page a full build would with nothing left waiting, so the
+        folder is ready to share at once."""
+        family = self.out / 'families' / 'p-8h9jkambne_p-fa7541e871.html'
+        self.edit(MARRIAGE_1898, 'status: accepted', 'status: suggested')
+        self.changed_build()
+        self.assertEqual(self.pending(), [])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        self.assert_matches_full()
+        self.assertNotIn('Husband', family.read_text(encoding='utf-8'))
+        self.edit(MARRIAGE_1898, 'status: suggested', 'status: accepted')
+        self.changed_build()
+        self.assertEqual(self.pending(), [])
+        self.assert_matches_full('accepted again')
+        self.assertIn('Husband', family.read_text(encoding='utf-8'))
+
     def test_two_parents_never_married_get_their_family_page_as_a_full_build_does(self) -> None:
         """Warren and Clara are named together only as Edith's parents, with
         no marriage on record: their family page goes when the record stops

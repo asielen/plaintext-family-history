@@ -22427,11 +22427,13 @@ class _SiteBuilder:
         return couples
 
     def _family_flags(self) -> dict[str, str]:
-        """The family pages as the build's journal records them: '1' for a
-        married couple's, 'u' for two parents never recorded married, so a
-        quick build sees a page that turns from one to the other and
-        rebuilds the couple's pages."""
-        return {k: '1' if v[2] else 'u' for k, v in self._family_pages().items()}
+        """The family pages as the build's journal records them, '1' each,
+        married or not. A marriage record set back to suggested keeps the
+        sheet at the same address, so no page gains or loses a link to it,
+        and every page whose words change shows that record and is rebuilt
+        with it: the folder stays ready to share. Recording married or not
+        here would log the couple for a full rebuild that changes nothing."""
+        return {k: '1' for k in self._family_pages()}
 
     def _family_roles(self, a: str, b: str) -> tuple[tuple[str, str], tuple[str, str]]:
         """The order a family group page names a couple in, and the word
