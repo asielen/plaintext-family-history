@@ -454,6 +454,51 @@ class TranscriptionTests(_SourcePage):
                     self.assertIn('Dear sister.', shared_page, what)
                     self.assertEqual(self.damage_warnings(shared), [], what)
 
+    def test_a_marker_missing_its_arrow_never_runs_into_a_private_fence(self):
+        # The opening or closing line lost its "-->": it must not run on to the
+        # next "-->" (a private fence's), or the fenced text prints on the
+        # shared site. Withheld whole, with one warning.
+        private = '<!-- private -->Aunt owes us money.<!-- /private -->'
+        forms = {
+            'opening without its arrow, then a fence':
+                f'<!-- AI-DRAFT 2026 model - transcript\nDear sister.\n{private}\nMore words.\n',
+            'closing without its arrow, then a fence':
+                f'{self.OPEN}\nDear sister.\n<!-- /AI-DRAFT\n{private}',
+            'opening without its arrow, then a closing line':
+                '<!-- AI-DRAFT 2026 model - transcript\nDear sister.\n<!-- /AI-DRAFT -->\n',
+            'opening without its arrow, then a page marker':
+                '<!-- AI-DRAFT 2026 model - transcript\nDear sister.\n<!-- page 2 -->\nMore words.\n',
+            'a pair on each page, page one without its arrow':
+                f'<!-- AI-DRAFT 2026 model\n[Page 1]\nDear sister.\n<!-- /AI-DRAFT -->\n\n'
+                f'{self.OPEN}\n[Page 2]\nMore words.\n<!-- /AI-DRAFT -->\n',
+        }
+        self.seed_letter()
+        rel = 'documents/letters/letter-transcript_s-eeeeeeeeee.md'
+        for what, text in forms.items():
+            with self.subTest(what):
+                self.conn.execute('DELETE FROM source_files')
+                self.file('s-eeeeeeeeee', rel, 'transcript', text=text)
+                shared, shared_page, linked, linked_page = self.both_sites()
+                for page in (shared_page, linked_page):
+                    for words in ('Aunt owes', 'Dear sister.', 'More words.'):
+                        self.assertNotIn(words, page, what)
+                self.assertEqual(len(self.damage_warnings(shared)), 1, what)
+
+    def test_the_note_sits_inside_the_text_it_belongs_to(self):
+        # fha-source.js hides a text's box when the other text is chosen, so a
+        # note outside the box would stay above the wrong one.
+        self.put_transcript(f'Dear sister.\n\n{self.OPEN}\n')
+        self.file('s-eeeeeeeeee', 'documents/letters/letter-translation_s-eeeeeeeeee.md', 'translation',
+                  text='Liebe Schwester.\n')
+        _s, shared_page, _l, _lp = self.both_sites()
+        box = re.search(r'<div class="transcript" data-text-body="transcript"[^>]*>(.*?)</div>',
+                        shared_page, re.S).group(1)
+        self.assertTrue(box.startswith('<p class="note unchecked-note">'), box[:80])
+        translation = re.search(r'<div class="transcript" data-text-body="translation-text"[^>]*>(.*?)</div>',
+                                shared_page, re.S).group(1)
+        self.assertNotIn('unchecked-note', translation)
+        self.assertEqual(shared_page.count('unchecked-note'), 1)
+
     def test_a_damaged_marker_is_still_left_off_with_the_build_warning(self):
         self.seed_letter()
         rel = 'documents/letters/letter-transcript_s-eeeeeeeeee.md'

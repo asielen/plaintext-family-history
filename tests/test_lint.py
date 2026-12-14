@@ -2723,6 +2723,50 @@ class TranscriptDraftMarkerTests(unittest.TestCase):
         result = lint.run_lint(self.root, {})
         self.assertIn('W209', [m.code for m in result.messages])
 
+    def test_a_marker_missing_its_arrow_is_reported_not_run_on_into_a_fence(self) -> None:
+        private = '<!-- private -->Aunt owes us money.<!-- /private -->'
+        found = self._lint(f'<!-- AI-DRAFT 2026 model - transcript\nThomas.\n{private}\nMore.\n')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertIn('line 1', found[0].message)
+        self.assertIn('missing its closing', found[0].message)
+        found = self._lint(f'{self.OPEN}\nThomas.\n<!-- /AI-DRAFT\n{private}')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertIn('line 3', found[0].message)
+        self.assertIn('missing its closing', found[0].message)
+        self.assertNotIn('closes nothing', found[0].message)
+
+    def test_an_opening_missing_its_arrow_before_a_closing_line_is_reported(self) -> None:
+        for text in ('<!-- AI-DRAFT 2026 model - transcript\nThomas.\n<!-- /AI-DRAFT -->\n',
+                     '<!-- AI-DRAFT 2026 model\nThomas.\n<!-- page 2 -->\nMore.\n'):
+            found = self._lint(text)
+            self.assertEqual(len(found), 1, text)
+            self.assertIn('line 1', found[0].message)
+            self.assertIn('missing its closing', found[0].message)
+
+    def test_a_comment_that_only_mentions_the_word_is_not_called_a_marker_problem_in_visible_text(self) -> None:
+        found = self._lint('Thomas.\n<!-- not an AI-DRAFT -->\n')
+        self.assertEqual(len(found), 1)
+        self.assertNotIn('outside a comment', found[0].message)
+        self.assertIn('not a marker', found[0].message)
+        self.assertIn('<!-- AI-DRAFT', found[0].message)
+        self.assertIn('<!-- /AI-DRAFT -->', found[0].message)
+
+    def test_a_stray_arrow_after_a_marker_is_reported(self) -> None:
+        found = self._lint('<!-- AI-DRAFT 2026 a --> b -->\nThomas.\n')
+        self.assertEqual(len(found), 1)
+        self.assertIn('line 1', found[0].message)
+        self.assertIn('-->', found[0].message)
+        self.assertEqual(self._lint(f'{self.OPEN}<!-- private -->x<!-- /private -->\nThomas.\n'), [])
+
+    def test_twenty_thousand_unclosed_markers_are_read_in_seconds(self) -> None:
+        import time
+        from _lib import check_transcript_markers
+        text = '<!-- AI-DRAFT 2026 model - transcript\n' * 20000
+        started = time.monotonic()
+        marks = check_transcript_markers(text)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertIsNotNone(marks.problem)
+
     def test_lint_and_the_site_agree_on_what_is_damaged(self) -> None:
         # One function decides, so no text is damaged to one and fine to the other.
         from _lib import transcript_words_for_publication

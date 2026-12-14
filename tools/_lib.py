@@ -20835,7 +20835,14 @@ def source_text_files(files) -> dict[str, str]:
 # attaches one) all call it, so they cannot disagree about which files the
 # site leaves off.
 
-_AI_CLOSER_RE = re.compile(r'<!--\s*/\s*AI-(?:DRAFT|ACCEPTED)\b.*?-->', re.S)
+# A well-formed marker line holds no `<!--` of its own. A marker that lost its
+# `-->` therefore stops matching at the next comment instead of running on to
+# that comment's arrow (a `<!-- private -->` fence's, say, which would hide
+# the fence from the privacy cut and print the fenced words); the lost arrow
+# shows up as a marker word left over, which is damaged. The stop also keeps
+# a file of thousands of broken markers linear to read.
+_T_OPEN_RE = re.compile(r'<!--\s*AI-(DRAFT|ACCEPTED)\b(?:(?!<!--|-->).)*-->', re.S)
+_T_CLOSE_RE = re.compile(r'<!--\s*/\s*AI-(?:DRAFT|ACCEPTED)\b(?:(?!<!--|-->).)*-->', re.S)
 
 
 def _paired_closer_spans(text: str) -> list[tuple[int, int]]:
@@ -20845,16 +20852,11 @@ def _paired_closer_spans(text: str) -> list[tuple[int, int]]:
     that no other closing line has taken; one with no opening to take is not
     in the list, and the caller finds it damaged."""
     tokens = sorted(
-        [(m.start(), m.end(), True) for rx in (_AI_DRAFT_MARK_RE, _AI_ACCEPTED_MARK_RE)
-         for m in rx.finditer(text)]
-        + [(m.start(), m.end(), False) for m in _AI_CLOSER_RE.finditer(text)])
+        [(m.start(), m.end(), True) for m in _T_OPEN_RE.finditer(text)]
+        + [(m.start(), m.end(), False) for m in _T_CLOSE_RE.finditer(text)])
     open_count = 0
     out: list[tuple[int, int]] = []
-    last_end = 0
     for start, end, is_open in tokens:
-        if start < last_end:
-            continue           # inside a comment already read
-        last_end = end
         if is_open:
             open_count += 1
         elif open_count:
@@ -20902,50 +20904,75 @@ def check_transcript_markers(text: str) -> TranscriptMarkers:
     Well formed: no marker at all; a `<!-- AI-ACCEPTED ... -->`; the one-line
     `<!-- AI-DRAFT ... -->` after (or before) the words; an opening marker with
     a closing `<!-- /AI-DRAFT -->` (or `/AI-ACCEPTED`) after the words, spaces
-    or a note in the closing line allowed. Damaged: a marker word left over
-    once every well-formed marker line is taken out - the words AI-DRAFT in
-    visible text, an opening comment that never reaches its `-->`, a closing
-    line with no opening above it that is still open. `problem` says which,
+    or a note in the closing line allowed. A marker holds no `<!--` of its own.
+    Damaged: a marker word left over once every well-formed marker line is
+    taken out (the words AI-DRAFT in visible text or in some other comment, an
+    opening or closing line missing its `-->`, a closing line with nothing to
+    close), or a stray `-->` after a marker on its line. `problem` says which,
     and the fix, in words an owner can act on."""
     text = text or ''
     if 'AI-DRAFT' not in text and 'AI-ACCEPTED' not in text:
         return TranscriptMarkers(text, None, None, False, False)
     closers = _paired_closer_spans(text)
-    marks = [m.span() for rx in (_AI_DRAFT_MARK_RE, _AI_ACCEPTED_MARK_RE)
-             for m in rx.finditer(text)]
-    unchecked = _AI_DRAFT_MARK_RE.search(text) is not None
+    opens = [m for m in _T_OPEN_RE.finditer(text)]
+    marks = [m.span() for m in opens]
+    unchecked = any(m.group(1) == 'DRAFT' for m in opens)
     base = _blank_out(text, closers + marks)
     found = re.search(r'AI-(?:DRAFT|ACCEPTED)', base)
-    plain_parts: list[str] = []
-    pos = 0
-    for start, end in sorted(closers + marks):
-        plain_parts.append(text[pos:start])
-        pos = max(pos, end)
-    plain_parts.append(text[pos:])
-    plain = ''.join(plain_parts)
-    if found is None:
-        return TranscriptMarkers(plain, None, None, bool(closers), unchecked)
+    where = found.start() if found else None
+    stray = None
+    for _start, end in sorted(closers + marks):
+        eol = text.find('\n', end)
+        rest = text[end:eol if eol != -1 else len(text)]
+        if '-->' in re.sub(r'<!--(?:(?!-->).)*-->', '', rest):
+            stray = end
+            break
+    if where is None and stray is None:
+        plain_parts: list[str] = []
+        pos = 0
+        for start, end in sorted(closers + marks):
+            plain_parts.append(text[pos:start])
+            pos = max(pos, end)
+        plain_parts.append(text[pos:])
+        return TranscriptMarkers(''.join(plain_parts), None, None, bool(closers), unchecked)
 
-    # Name the first marker word left over, by the line it is on in the file
+    # Name the first place something is wrong, by the line it is on in the file
     # as written (the well-formed parts are blanked, not removed, so every
     # offset is the original's).
-    where = found.start()
-    word = found.group(0)
-    line = text.count('\n', 0, where) + 1
-    tail = base[base.rfind('\n', 0, where) + 1:where]
-    if re.search(r'<!--\s*/\s*$', tail):
-        sentence = (f'line {line}: a closing "<!-- /{word} -->" line closes nothing: each '
-                    'closing line closes the nearest opening marker above it, and this one has '
-                    'none left. Delete it, or add the opening "<!-- AI-DRAFT ... -->" line '
-                    'above the words it closes.')
-    elif re.search(r'<!--\s*$', tail):
-        sentence = (f'line {line}: the marker "<!-- {word}" is never closed with "-->". '
-                    'Add " -->" at the end of that marker.')
+    if where is None or (stray is not None and stray < where):
+        line = text.count('\n', 0, stray) + 1
+        sentence = (f'line {line}: there is a stray "-->" after the marker on this line. '
+                    'Delete it.')
     else:
-        sentence = (f'line {line}: the words {word} stand in the text, outside a comment '
-                    'marker. Delete them, or write them as a marker: '
-                    '"<!-- AI-DRAFT 2026-12-01 model - note -->".')
-    return TranscriptMarkers(plain, f'{sentence} {_TRANSCRIPT_LEFT_OFF}', line,
+        word = found.group(0)
+        line = text.count('\n', 0, where) + 1
+        tail = base[base.rfind('\n', 0, where) + 1:where]
+        close_at, open_at = text.find('-->', where), text.find('<!--', where)
+        arrow_ahead = close_at != -1 and (open_at == -1 or close_at < open_at)
+        if re.search(r'<!--\s*/\s*$', tail):
+            if arrow_ahead:
+                sentence = (f'line {line}: a closing "<!-- /{word} -->" line closes nothing: '
+                            'each closing line closes the nearest opening marker above it, and '
+                            'this one has none left. Delete it, or add the opening '
+                            '"<!-- AI-DRAFT ... -->" line above the words it closes.')
+            else:
+                sentence = (f'line {line}: the closing marker line "<!-- /{word}" is missing '
+                            'its closing "-->". Add "-->" at the end of that line.')
+        elif re.search(r'<!--\s*$', tail):
+            sentence = (f'line {line}: the opening marker line "<!-- {word}" is missing its '
+                        'closing "-->". Add " -->" at the end of that line.')
+        elif '<!--' in tail:
+            sentence = (f'line {line}: the words {word} stand inside a comment that is not a '
+                        'marker the tools know. A marker starts its comment with the word, as '
+                        'one line "<!-- AI-DRAFT 2026-12-01 model - note -->", or as an opening '
+                        'line closed by "<!-- /AI-DRAFT -->" below the words. Delete the words, '
+                        'or rewrite the comment as one of those.')
+        else:
+            sentence = (f'line {line}: the words {word} stand in the text, outside any comment. '
+                        'Delete them, or write them as a marker: one line '
+                        '"<!-- AI-DRAFT 2026-12-01 model - note -->", or an opening line closed '
+                        'by "<!-- /AI-DRAFT -->" below the words.')
+    return TranscriptMarkers('', f'{sentence} {_TRANSCRIPT_LEFT_OFF}', line,
                              bool(closers), unchecked)
 
 
@@ -20953,14 +20980,17 @@ def transcript_words_for_publication(text: str, *, drop_private: bool) -> tuple[
     """The words of a transcript a page may print, and what was found.
 
     `(kept, markers)`: `kept` is the words with every marker line taken out
-    and, when `drop_private`, the `<!-- private -->` fences cut. A draft marker
-    cuts nothing here: `markers.unchecked` says the page must label the words
-    as not yet checked. `kept` is empty, with `markers.problem` set, when a
-    marker is damaged."""
+    and, when `drop_private`, the `<!-- private -->` fences cut. The fences are
+    judged on the text as written, before the marker lines come out (SPEC
+    section 16c: drafts and fences are judged together), so a marker line can
+    never hide a fence from the cut. A draft marker cuts nothing here:
+    `markers.unchecked` says the page must label the words as not yet checked.
+    `kept` is empty, with `markers.problem` set, when a marker is damaged."""
     marks = check_transcript_markers(text)
     if marks.problem is not None:
         return '', marks
-    return apply_private_fence(marks.text, drop=drop_private), marks
+    fenced = apply_private_fence(text or '', drop=drop_private)
+    return _T_CLOSE_RE.sub('', _T_OPEN_RE.sub('', fenced)), marks
 
 
 def transcript_review_state(text: str) -> str:

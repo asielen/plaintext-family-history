@@ -7,9 +7,7 @@
 {#- A transcription or translation, formatted from the record's own words
     (`_transcript_to_html`), in the record's language and its direction. -#}
 {% macro text_block(t, lang, dir, which) -%}
-{% if t.unchecked %}<p class="note unchecked-note">{% if which == 'transcript' %}A computer read this from the image. No one has checked it against the original yet.{% else %}A computer wrote this translation. No one has checked it yet.{% endif %}</p>
-{% endif -%}
-<div class="transcript" data-text-body="{{ which }}"{% if lang %} lang="{{ lang }}"{% endif %}{% if dir %} dir="{{ dir }}"{% endif %}>{{ t.html }}</div>
+<div class="transcript" data-text-body="{{ which }}"{% if lang %} lang="{{ lang }}"{% endif %}{% if dir %} dir="{{ dir }}"{% endif %}>{% if t.unchecked %}<p class="note unchecked-note">{% if which == 'transcript' %}A computer read this from the image. No one has checked it against the original yet.{% else %}A computer wrote this translation. No one has checked it yet.{% endif %}</p>{% endif %}{{ t.html }}</div>
 {%- endmacro %}
 {#- The two sections that sit beside the scan when the record has one (and
     under the frame otherwise, or when the table has more columns than the
