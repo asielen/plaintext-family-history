@@ -293,6 +293,120 @@ class PrivateFenceTests(unittest.TestCase):
         self.assertIn('Kept two.', out)
         self.assertNotIn('private', out)
 
+    # #827: a fence line that lost its `-->`. Read as an ordinary comment, the
+    # opening line printed the fenced words on the shared site.
+    BROKEN = 'words\n<!-- private\na line meant to stay home\n<!-- /private -->\nafter'
+
+    def test_an_opening_line_missing_its_arrow_hides_everything_after_it(self):
+        self.assertEqual(_lib.apply_private_fence(self.BROKEN, drop=True), 'words\n')
+        out, problem = _lib.withhold_private_and_drafts(self.BROKEN, drop_private=True)
+        self.assertIsNone(problem)
+        self.assertEqual(out, 'words\n')
+
+    def test_the_preview_keeps_the_words_and_drops_the_broken_line(self):
+        out = _lib.apply_private_fence(self.BROKEN, drop=False)
+        self.assertIn('a line meant to stay home', out)
+        self.assertIn('after', out)
+        self.assertNotIn('<!--', out)
+
+    def test_a_broken_opener_inside_a_fence_hides_to_the_end_too(self):
+        t = 'A\n<!-- private -->\nx\n<!-- private\ny\n<!-- /private -->\n<!-- /private -->\nTAIL'
+        self.assertEqual(_lib.apply_private_fence(t, drop=True), 'A\n')
+
+    def test_a_closing_line_missing_its_arrow_hides_to_the_end(self):
+        t = 'A\n<!-- private -->\nSECRET\n<!-- /private\nTAIL'
+        self.assertEqual(_lib.apply_private_fence(t, drop=True), 'A\n')
+
+    def test_a_broken_closing_line_with_no_fence_open_hides_nothing(self):
+        t = 'Kept one.\n<!-- /private\nKept two.'
+        out = _lib.apply_private_fence(t, drop=True)
+        self.assertIn('Kept one.', out)
+        self.assertIn('Kept two.', out)
+        self.assertNotIn('<!--', out)
+
+    def test_well_formed_forms_and_other_comments_are_unchanged(self):
+        for t in ('A\n<!-- private\n-->\nSECRET\n<!-- /private -->\nB',
+                  'A\n<!--private-->SECRET<!--/private-->B'):
+            with self.subTest(text=t):
+                self.assertNotIn('SECRET', _lib.apply_private_fence(t, drop=True))
+                self.assertEqual(_lib.private_fence_problems(t), [])
+        for t in ('A <!-- private: ask Rose --> B', 'A <!-- keep this private --> B',
+                  'He was a private in the 15th Kansas.', 'A <!-- privately held --> B',
+                  'Public.\n<!-- private -->\nnever closed'):
+            with self.subTest(text=t):
+                if 'never closed' not in t:
+                    self.assertEqual(_lib.apply_private_fence(t, drop=True), t)
+                self.assertEqual(_lib.private_fence_problems(t), [])
+
+    def test_problems_name_the_line_and_the_fix(self):
+        found = _lib.private_fence_problems(self.BROKEN)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0][0], 2)
+        self.assertIn('Add " -->" at the end of that line', found[0][1])
+        found = _lib.private_fence_problems('A\n<!-- private -->\nB\n<!-- /private\nC')
+        self.assertEqual([n for n, _s in found], [4])
+        self.assertIn('missing', found[0][1])
+
+    def test_a_closer_with_no_opener_is_a_problem_but_hides_nothing(self):
+        t = 'Kept one.\n\n<!-- /private -->\nKept two.'
+        self.assertIn('Kept one.', _lib.apply_private_fence(t, drop=True))
+        found = _lib.private_fence_problems(t)
+        self.assertEqual([n for n, _s in found], [3])
+        self.assertIn('closes no fence', found[0][1])
+        self.assertEqual(_lib.private_fence_problems(
+            'A\n<!-- private -->\nB\n<!-- /private -->\n<!-- /private -->\n'), [(5, found[0][1])])
+
+    def test_a_comment_that_reaches_its_arrow_is_an_ordinary_comment(self):
+        # A note to himself that starts with the word and closes a line or two
+        # later hides nothing: blanking the rest of a long person file for it
+        # would be the opposite mistake.
+        for t in ('<!-- private\nnote to self\n-->\nafter',
+                  '<!-- private: remember\nthe deed\n-->\nafter',
+                  '<!-- private-collection\nx\n-->\nafter'):
+            with self.subTest(text=t):
+                self.assertIn('after', _lib.apply_private_fence(t, drop=True))
+                self.assertEqual(_lib.withhold_private_and_drafts(t, drop_private=True)[0], t)
+                self.assertEqual(_lib.private_fence_problems(t), [])
+
+    def test_an_opener_that_runs_into_the_next_comment_on_one_line_hides_the_rest(self):
+        t = 'words <!-- private SECRET <!-- /private --> after'
+        self.assertEqual(_lib.apply_private_fence(t, drop=True), 'words ')
+        self.assertEqual([n for n, _s in _lib.private_fence_problems(t)], [1])
+
+    def test_an_opener_missing_only_its_last_character_still_hides(self):
+        for t in ('A\n<!-- private --\nSECRET\n<!-- /private -->\nB',
+                  'A\n<!-- private -- >\nSECRET\n<!-- /private -->\nB'):
+            with self.subTest(text=t):
+                self.assertEqual(_lib.apply_private_fence(t, drop=True), 'A\n')
+
+    def test_many_broken_openers_on_one_line_are_read_quickly(self):
+        import time
+        t = 'x ' + '<!-- private a ' * 20000
+        started = time.perf_counter()
+        _lib.apply_private_fence(t, drop=True)
+        _lib.private_fence_problems(t)
+        _lib.withhold_private_and_drafts(t, drop_private=True)
+        self.assertLess(time.perf_counter() - started, 2.0)
+
+    def test_many_markers_are_counted_into_lines_quickly(self):
+        import time
+        t = '<!-- /private -->\nword\n' * 20000
+        started = time.perf_counter()
+        found = _lib.private_fence_problems(t)
+        self.assertLess(time.perf_counter() - started, 2.0)
+        self.assertEqual(found[-1][0], 39999)
+
+    def test_a_new_section_is_not_slipped_in_below_a_broken_opener(self):
+        # Everything after the broken line is hidden from shared copies, so a
+        # section added there would be too: refuse, as for an open fence.
+        lines = ['## Biography\n', 'x\n', '<!-- private\n', 'y\n', '<!-- /private -->\n',
+                 '## Friends & Family\n']
+        with self.assertRaises(ValueError):
+            _lib.ensure_section_in_order(lines, 0, 'Open Questions', '\n')
+        ok = ['## Biography\n', '<!-- private -->\n', 'y\n', '<!-- /private -->\n',
+              '## Friends & Family\n']
+        self.assertTrue(_lib.ensure_section_in_order(ok, 0, 'Open Questions', '\n')[1])
+
     def test_count_counts_outer_fences_and_skips_the_ignored_example(self):
         t = ('<!-- private -->\nA\n<!-- private -->\nB\n<!-- /private -->\n<!-- /private -->\n'
              '<!-- private -->\n  The   example.\n<!-- /private -->\n')

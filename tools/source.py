@@ -266,6 +266,7 @@ from _lib import (
     SOURCE_FRONTMATTER_KEY_ORDER,
     scan_person_merge_survivors,
     private_fence_spans,
+    private_fence_tokens,
     take_undo_copy,
     without_retired_sid,
     yaml_inline,
@@ -2545,17 +2546,17 @@ def _without_purpose_block(preamble: list[str]) -> list[str]:
     return _trimmed(out[:-1])
 
 
-_PRIVATE_TOKEN_RE = re.compile(r'<!--\s*(/?)\s*private\s*-->', re.I)
-
-
 def _open_fence_depth(text: str) -> int:
     """How many `<!-- private -->` openers are still open at the end of
     `text`, counted as `_lib.private_fence_spans` counts them (a closer with
-    no opener is ignored)."""
+    no opener is ignored). A closer missing its `-->` closes nothing; an
+    opener missing its `-->` hides to the end wherever it lands, as in its
+    own record, and lint W210 names it."""
     depth = 0
-    for m in _PRIVATE_TOKEN_RE.finditer(text):
-        if m.group(1):
-            depth = max(depth - 1, 0)
+    for _s, _e, closes, broken in private_fence_tokens(text):
+        if closes:
+            if not broken:
+                depth = max(depth - 1, 0)
         else:
             depth += 1
     return depth

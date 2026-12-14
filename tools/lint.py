@@ -203,6 +203,7 @@ from _lib import (
     EVENT_SUBJECT_KINDS,
     SUBJECTS_NONE,
     apply_private_fence,
+    private_fence_problems,
     edtf_bounds, edtf_bounds_strict,
     file_entry_is_searched_copy,
     file_entry_is_page_copy,
@@ -437,7 +438,9 @@ configure_utf8_stdout()
 #                                   archive holds no words for (no transcript)
 #    _check_transcript_markers   - W209: a transcript's draft marker the family site would
 #                                   read as damaged and leave the whole transcription off for
-#    _check_evidence_paths       - W137: a claim/prose cites a photos- or documents-
+#    _check_private_fences       - W210: a private fence line missing its `-->`, or a
+#                                   closing fence line with no fence open (#827)
+#    _check_evidence_paths      - W137: a claim/prose cites a photos- or documents-
 #                                   root file by path that no source owns (#249)
 #    _check_died_but_living      - W136: an accepted death/burial for a person still
 #                                   treated as living (living: unknown or true)
@@ -1503,6 +1506,18 @@ def _body_line_offset(rec: dict) -> int:
     return fm.count('\n') + 3 if fm else 0
 
 
+def _check_private_fences(text: str, path: Path, findings: list[Finding],
+                          line_offset: int = 0) -> None:
+    """W210: a private fence line the shared site cannot read as written (#827).
+    A fence opening line missing its `-->` hides everything after it on every
+    shared copy, and a closing line with no fence open above it means the
+    words he meant to fence show; either way he learns of it here, while the
+    file is fresh, not from the built site. The reading is
+    `_lib.private_fence_problems`, on the same grammar the site cuts with."""
+    for line, sentence in private_fence_problems(text):
+        findings.append(Finding('W', 'W210', path, f'line {line + line_offset}: {sentence}'))
+
+
 def _collect_token_refs(text: str, path: Path, registry: Registry,
                         line_offset: int = 0) -> None:
     """Index citation tokens in text.
@@ -1738,6 +1753,11 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
     for event in read_events(archive_root, on_error=on_error,
                              on_decode_error=on_decode_error):
         registry.events.append(event)
+        if '<!--' in (event.body or ''):
+            # The event's file as written, so the line is the file's own.
+            event_text = read_text_or_report(event.path, on_decode_error=on_decode_error)
+            if event_text is not None:
+                _check_private_fences(event_text, event.path, findings)
         eid = event.id if id_type_of(event.id) == 'E' else ''
         if not eid:
             parsed = parse_filename(event.path)
@@ -1757,6 +1777,7 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
             if registry.record_texts is not None:
                 registry.record_texts[str(path)] = (text,)
             _collect_token_refs(text, path, registry)
+            _check_private_fences(text, path, findings)
             # Collect H-ids from notes
             for m in ID_RE.finditer(text):
                 if m.group(1).upper() == 'H':
@@ -1771,6 +1792,7 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
             continue
         registry.place_pages.append((path, text))
         _collect_token_refs('\n'.join(place_page_prose_lines(text)), path, registry)
+        _check_private_fences(text, path, findings)
 
     # W146: one h-id written on two working answers. SPEC §7: an h-id is
     # never reused - with two, `fha find` and the report show only one guess
@@ -2051,6 +2073,7 @@ def _process_person_file(path: Path, registry: Registry,
 
     # Collect token refs from body
     _collect_token_refs(rec['body'], path, registry, line_offset=_body_line_offset(rec))
+    _check_private_fences(rec['body'], path, findings, line_offset=_body_line_offset(rec))
 
     # merged_into: the survivor id counts as a known record (W107 resolves through it)
     merged_into = normalize_id(str(meta.get('merged_into', '')))
@@ -2859,6 +2882,7 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
 
     # Collect token refs
     _collect_token_refs(rec['body'], path, registry, line_offset=_body_line_offset(rec))
+    _check_private_fences(rec['body'], path, findings, line_offset=_body_line_offset(rec))
 
 
 # ── Bracket and Ahnentafel checks (W103, W110, W119, W120, W127) ─────────────
@@ -7514,7 +7538,9 @@ def _check_untranscribed_evidence(
 def _check_transcript_markers(registry: Registry, findings: list[Finding]) -> None:
     """W209: read the files a source page prints the words of (the same ones
     the site reads: `_lib.source_text_files`) and report each whose draft
-    marker is damaged, with the file and the line."""
+    marker is damaged, with the file and the line. W210 too: a broken
+    private fence in a transcript, read the same way as in a record."""
+    records = {_path_key(p) for p in registry.source_paths.values()}
     for sid, meta in sorted(registry.source_meta.items()):
         rows = [{'path': str(f.get('file', '')), 'role': str(f.get('role', '') or '')}
                 for f in (meta.get('files') or []) if isinstance(f, dict) and f.get('file')]
@@ -7524,11 +7550,14 @@ def _check_transcript_markers(registry: Registry, findings: list[Finding]) -> No
                     encoding='utf-8')
             except (OSError, UnicodeDecodeError, ValueError):
                 continue     # missing or unreadable is E011's to say, not this check's
+            path = resolve_path(rel, registry.fha_config, registry.archive_root)
             marks = check_transcript_markers(text)
             if marks.problem is not None:
-                path = resolve_path(rel, registry.fha_config, registry.archive_root)
                 findings.append(Finding('W', 'W209', path,
                     f'{fmt_id_display(sid)}, {marks.problem}'))
+            if _path_key(path) not in records:
+                records.add(_path_key(path))     # one report for a file two sources list
+                _check_private_fences(text, path, findings)
 
 
 # ── W137: evidence pointed at by folder path, not by its source ID (#249) ────
