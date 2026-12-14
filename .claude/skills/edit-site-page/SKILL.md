@@ -166,7 +166,7 @@ How long it takes: a look change builds nothing and the next `fha site` copies t
 
 ### 3g. The tools' own wording or layout
 
-Words such as "Almost nothing is recorded about", a heading's name, the order of the parts, the menu and its order, and the order of photos in a strip belong to the tools. They have no setting. Say so in one plain sentence, and log it first in `TOOL_ISSUES.md` at the archive root (AGENTS.md, "When a tool is wrong"). Filing it upstream is a separate step: propose it, file only on his explicit yes, search the project's open and closed issues for a duplicate first, and replace every real name and path with example ones (Thomas Hartley, `people/…`). What goes in the issue is what he saw, what he would prefer, and the kind of page, never the page itself. Do not patch the HTML, and do not hide a part to work around wording.
+Words such as "Print this page", a heading's name, the order of the parts, the menu and its order, and the order of photos in a strip belong to the tools. They have no setting. Say so in one plain sentence, and log it first in `TOOL_ISSUES.md` at the archive root (AGENTS.md, "When a tool is wrong"). Filing it upstream is a separate step: propose it, file only on his explicit yes, search the project's open and closed issues for a duplicate first, and replace every real name and path with example ones (Thomas Hartley, `people/…`). What goes in the issue is what he saw, what he would prefer, and the kind of page, never the page itself. Do not patch the HTML, and do not hide a part to work around wording.
 
 ### 4. Show before and after
 

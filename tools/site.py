@@ -1909,6 +1909,20 @@ def _html_text(text: str):
 _ALLOWED_LINK_SCHEMES = ('http', 'https', 'mailto')
 
 
+def _download_name(words, href) -> str:
+    """A file name for a Download link: `words` (the record's title) with what
+    a file name cannot hold taken out, then the served file's own extension.
+    Empty when the words say nothing, so the link keeps the bare `download`
+    and the browser uses the file's own name. Same rule as `downloadName` in
+    vendor/fha-viewer.js, which names the picture viewer's Download."""
+    base = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', ' ', str(words or ''))
+    base = re.sub(r'\s+', ' ', base).strip(' .')[:120].rstrip(' .')
+    if not base:
+        return ''
+    m = re.search(r'\.([A-Za-z0-9]{1,5})$', str(href or '').split('#')[0].split('?')[0])
+    return base + ('.' + m.group(1).lower() if m else '')
+
+
 def _safe_link_href(raw_url: str) -> str | None:
     """Escaped href for a markdown link, or None when its scheme is not allowed.
 
@@ -5352,7 +5366,7 @@ def _fan_years(dates: dict | None) -> str:
 
 
 def _invite_name(name: str) -> str:
-    """The name the thin page's line uses: the given name with any quote
+    """The name a short sentence about one person uses: the given name with any quote
     marks around a nickname taken off, or the whole name when the given name
     is a placeholder ("Unknown", "Infant") or missing, or "this person" when
     the record has no usable name at all."""
@@ -10739,6 +10753,7 @@ class _SiteBuilder:
             )
             self.env.globals['extra_css'] = []
             site_sections.install(self.env)
+            self.env.filters['download_name'] = _download_name
         else:  # pragma: no cover - guarded earlier in run_site
             self.env = None
         # The owner's extra style sheets (`site_css`), read when the build
@@ -15460,7 +15475,7 @@ class _SiteBuilder:
         strip = self._person_media_strip(pid, photos, related_photos, page_dir)
         # A page with almost nothing on it (#606's thin page: a name and a
         # relationship) shows the header, the family sentences, the family
-        # tree, the records and one plain line saying so. Anything else the
+        # tree and the records, with no filler line. Anything else the
         # page shows lifts it out: a biography, a story, a clipping, a
         # photograph, a recording, a place on the strip or a timeline line.
         # A tie to a relative the family sentences already name ("Ethel is a
