@@ -1534,6 +1534,19 @@ class TestChangedBuildLinkedPrivacy(_ArchiveCase):
         self.full_build()
         self.assert_matches_full()
 
+    def test_a_deleted_living_person_leaves_nothing_waiting(self) -> None:
+        """Amy Tillman, living, deleted: her page goes at once, and nothing
+        is left to say the preview is out of date."""
+        (self.root / 'people/stubs/tillman__amy_p-c3erm9dtf3.md').unlink()
+        self.assert_preview_up_to_date(self.changed_build())
+        self.assertFalse((self.out / 'persons' / 'p-c3erm9dtf3.html').exists())
+
+    def test_a_restricted_record_deleted_leaves_nothing_waiting(self) -> None:
+        self.edit(LODGE_ROSTER, '\n---\n', '\nrestricted: true\n---\n')
+        self.changed_build()
+        (self.root / LODGE_ROSTER).unlink()
+        self.assert_preview_up_to_date(self.changed_build())
+
 
 EASTON = 'l-hs0wwyd15z'
 
@@ -1550,6 +1563,22 @@ class TestChangedBuildLinkedPrivacyWithPhotos(_ArchiveCase):
         self.assert_targeted(result)
         self.assertEqual(self.pending(), [])
         self.assert_matches_full()
+
+    def test_a_quick_build_with_nothing_to_do_still_says_so(self) -> None:
+        """After an fha.yaml change, a quick build that finds nothing to
+        rebuild (it stops at once, `site_noop`) still says the preview waits;
+        a full build clears it. With the photo catalog, as only a build with
+        a current catalog can stop at once."""
+        self.edit('fha.yaml', 'archive_name: The Hartley Family Archive',
+                  'archive_name: The Hartley and Bradford Archive')
+        self.changed_build()
+        again = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
+        self.assertTrue(again.get('up_to_date'), again['notes'])
+        self.assertIn(site_changes.PREVIEW_WAITING, again['notes'])
+        self.full_build()
+        again = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
+        self.assertTrue(again.get('up_to_date'), again['notes'])
+        self.assertNotIn(site_changes.PREVIEW_WAITING, again['notes'])
 
     def test_marked_living_while_the_catalog_is_out_of_date(self) -> None:
         """Caleb marked living and `fha index` run, but not `fha photoindex`:

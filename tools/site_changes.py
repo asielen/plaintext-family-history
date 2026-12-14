@@ -835,8 +835,10 @@ def _preview_privacy_seeds(builder, private: set[str], people: set[str], sources
     `sources`, so every page that shows them is rebuilt as for an edit of
     their file (`_expand`); a place's own page and the places inside it
     (a restricted place's note names the place it inherits from) and a
-    claim's record, people and place go into `extra`. Returns the ids it
-    could not place, which wait for the full build as before.
+    claim's record, people and place go into `extra`. A record or claim
+    that is gone needs nothing here: the change that removed it rebuilds
+    the pages that showed it. Returns the ids it could not place, which
+    wait for the full build as before.
 
     `private` holds plain ids: `site_decisions` keys every `privacy:`
     category by the record it is about."""
@@ -853,20 +855,27 @@ def _preview_privacy_seeds(builder, private: set[str], people: set[str], sources
             if f'l:{one}' not in extra:
                 extra.add(f'l:{one}')
                 stack.extend(inside.get(one, ()))
+    metas = {'p-': builder.person_meta, 's-': builder.source_meta, 'l-': builder.place_meta}
     for rid in private:
         one = normalize_id(str(rid))
         kind = one[:2]
-        if kind == 'p-' and one in builder.person_meta:
+        if kind in metas and one not in metas[kind]:
+            # The record is gone: its page went with it, and the pages that
+            # showed it are rebuilt through the `page:*` and `row:*`
+            # decisions. Nothing is left to say about it.
+            continue
+        if kind == 'p-':
             people.add(one)
-        elif kind == 's-' and one in builder.source_meta:
+        elif kind == 's-':
             sources.add(one)
-        elif kind == 'l-' and one in builder.place_meta:
+        elif kind == 'l-':
             place_and_below(one)
         elif kind == 'c-':
             row = builder.conn.execute('SELECT source_id, place_id FROM claims WHERE id = ?',
                                        (rid,)).fetchone()
             if row is None:
-                left.add(rid)
+                # A claim no longer in the index: its record file changed,
+                # which rebuilds every page that showed it.
                 continue
             extra.add(f's:{normalize_id(str(row[0]))}')
             up, seen = row[1], set()
