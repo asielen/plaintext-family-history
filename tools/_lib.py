@@ -21121,15 +21121,32 @@ def source_text_files(files) -> dict[str, str]:
 # attaches one) all call it, so they cannot disagree about which files the
 # site leaves off.
 
-# A well-formed marker is ONE line, `<!--` to `-->`, and holds no `<!--` of its
-# own (the tools write one line; a marker split over two is damaged). A marker that lost its
-# `-->` therefore stops matching at the next comment instead of running on to
-# that comment's arrow (a `<!-- private -->` fence's, say, which would hide
-# the fence from the privacy cut and print the fenced words); the lost arrow
-# shows up as a marker word left over, which is damaged. The stop also keeps
-# a file of thousands of broken markers linear to read.
-_T_OPEN_RE = re.compile(r'<!--[ \t]*AI-(DRAFT|ACCEPTED)\b(?:(?!<!--|-->).)*-->')
-_T_CLOSE_RE = re.compile(r'<!--[ \t]*/[ \t]*AI-(?:DRAFT|ACCEPTED)\b(?:(?!<!--|-->).)*-->')
+# A well-formed marker is one comment, `<!--` to `-->`, that holds no `<!--` of
+# its own, usually on one line. It may span lines (the grammar `fha confirm
+# draft` flips), and then its `-->` must END its line. A marker that lost its
+# `-->` therefore stops at the next comment instead of running on to that
+# comment's arrow (a `<!-- private -->` fence's, which would hide the fence
+# from the privacy cut and print the fenced words), and one that runs on to an
+# ordinary `-->` in the words, with more text after it on that line, is
+# refused too; either leaves a marker word over, which is damaged. The stop
+# also keeps a file of thousands of broken markers linear to read. Residual: a
+# broken opener whose next transcript line ends in a bare `-->` reads as a
+# marker spanning lines.
+_T_OPEN_RE = re.compile(r'<!--\s*AI-(DRAFT|ACCEPTED)\b(?:(?!<!--|-->).)*-->', re.S)
+_T_CLOSE_RE = re.compile(r'<!--\s*/\s*AI-(?:DRAFT|ACCEPTED)\b(?:(?!<!--|-->).)*-->', re.S)
+
+
+def _marker_matches(rx: re.Pattern, text: str) -> list[re.Match]:
+    """The well-formed marker comments of one kind in `text`: a match that
+    spans lines counts only when its `-->` ends its line."""
+    out = []
+    for m in rx.finditer(text):
+        if '\n' in m.group(0):
+            eol = text.find('\n', m.end())
+            if text[m.end():eol if eol != -1 else len(text)].strip():
+                continue
+        out.append(m)
+    return out
 
 
 def _paired_closer_spans(text: str) -> list[tuple[int, int]]:
@@ -21139,8 +21156,8 @@ def _paired_closer_spans(text: str) -> list[tuple[int, int]]:
     that no other closing line has taken; one with no opening to take is not
     in the list, and the caller finds it damaged."""
     tokens = sorted(
-        [(m.start(), m.end(), True) for m in _T_OPEN_RE.finditer(text)]
-        + [(m.start(), m.end(), False) for m in _T_CLOSE_RE.finditer(text)])
+        [(m.start(), m.end(), True) for m in _marker_matches(_T_OPEN_RE, text)]
+        + [(m.start(), m.end(), False) for m in _marker_matches(_T_CLOSE_RE, text)])
     open_count = 0
     out: list[tuple[int, int]] = []
     for start, end, is_open in tokens:
@@ -21201,7 +21218,7 @@ def check_transcript_markers(text: str) -> TranscriptMarkers:
     if 'AI-DRAFT' not in text and 'AI-ACCEPTED' not in text:
         return TranscriptMarkers(text, None, None, False, False)
     closers = _paired_closer_spans(text)
-    opens = [m for m in _T_OPEN_RE.finditer(text)]
+    opens = _marker_matches(_T_OPEN_RE, text)
     marks = [m.span() for m in opens]
     unchecked = any(m.group(1) == 'DRAFT' for m in opens)
     base = _blank_out(text, closers + marks)
@@ -21233,10 +21250,19 @@ def check_transcript_markers(text: str) -> TranscriptMarkers:
     else:
         word = found.group(0)
         line = text.count('\n', 0, where) + 1
-        tail = base[base.rfind('\n', 0, where) + 1:where]
+        # The comment's own start: the `<!--` just before the word, even when
+        # a newline sits between them.
+        tail = base[max(0, where - 200):where]
+        opener_at = re.search(r'<!--\s*/?\s*$', tail)
+        if opener_at:
+            where_line = where - (len(tail) - opener_at.start())
+            line = text.count('\n', 0, where_line) + 1
+            tail = tail[opener_at.start():]
+        else:
+            tail = base[base.rfind('\n', 0, where) + 1:where]
         eol = text.find('\n', where)
         arrow_ahead = '-->' in text[where:eol if eol != -1 else len(text)]
-        if re.search(r'<!--[ \t]*/[ \t]*$', tail):
+        if re.search(r'<!--\s*/\s*$', tail):
             if arrow_ahead:
                 sentence = (f'line {line}: a closing "<!-- /{word} -->" line closes nothing: '
                             'each closing line closes the nearest opening marker above it, and '
@@ -21245,7 +21271,7 @@ def check_transcript_markers(text: str) -> TranscriptMarkers:
             else:
                 sentence = (f'line {line}: the closing marker line "<!-- /{word}" is missing '
                             'its closing "-->". Add "-->" at the end of that line.')
-        elif re.search(r'<!--[ \t]*$', tail):
+        elif re.search(r'<!--\s*$', tail):
             sentence = (f'line {line}: the opening marker line "<!-- {word}" is missing its '
                         'closing "-->". Add " -->" at the end of that line.')
         elif '<!--' in tail:
@@ -21277,7 +21303,15 @@ def transcript_words_for_publication(text: str, *, drop_private: bool) -> tuple[
     if marks.problem is not None:
         return '', marks
     fenced = apply_private_fence(text or '', drop=drop_private)
-    return _T_CLOSE_RE.sub('', _T_OPEN_RE.sub('', fenced)), marks
+    spans = sorted(m.span() for rx in (_T_OPEN_RE, _T_CLOSE_RE)
+                   for m in _marker_matches(rx, fenced))
+    parts: list[str] = []
+    pos = 0
+    for start, end in spans:
+        parts.append(fenced[pos:start])
+        pos = max(pos, end)
+    parts.append(fenced[pos:])
+    return ''.join(parts), marks
 
 
 def transcript_review_state(text: str) -> str:

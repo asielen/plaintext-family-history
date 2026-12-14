@@ -2755,8 +2755,7 @@ class TranscriptDraftMarkerTests(unittest.TestCase):
         from _lib import transcript_words_for_publication
         for text, line in (
                 ('<!-- AI-DRAFT x\nDear Ma --> see over\nlove\n', 1),
-                (f'{self.OPEN}\nwords\n<!-- /AI-DRAFT\nmore --> x\n', 3),
-                ('<!-- AI-DRAFT 2026-12-01\nmodel -->\nThomas.\n', 1)):   # a split marker
+                (f'{self.OPEN}\nwords\n<!-- /AI-DRAFT\nmore --> x\n', 3)):
             with self.subTest(text=text):
                 found = self._lint(text)
                 self.assertEqual(len(found), 1, text)
@@ -2765,6 +2764,17 @@ class TranscriptDraftMarkerTests(unittest.TestCase):
                 kept, marks = transcript_words_for_publication(text, drop_private=True)
                 self.assertEqual(kept, '')
                 self.assertIsNotNone(marks.problem)
+
+    def test_a_marker_split_over_lines_is_well_formed_when_its_arrow_ends_the_line(self) -> None:
+        from _lib import check_transcript_markers, transcript_words_for_publication
+        for text in ('<!--\n  AI-DRAFT 2026-08-16 some-model\n  transcript of probate.jpg\n-->\nThomas.\n',
+                     '<!-- AI-DRAFT 2026-12-01\nmodel -->\nThomas.\n',
+                     '<!-- AI-DRAFT 2026-12-01 m -->\nThomas.\n<!-- /AI-DRAFT\n  end -->\n'):
+            with self.subTest(text=text):
+                self.assertEqual(self._lint(text), [])
+                kept, marks = transcript_words_for_publication(text, drop_private=True)
+                self.assertTrue(marks.unchecked)
+                self.assertEqual(kept.strip(), 'Thomas.')
 
     def test_an_innocent_arrow_in_the_words_still_prints_untouched(self) -> None:
         from _lib import transcript_words_for_publication

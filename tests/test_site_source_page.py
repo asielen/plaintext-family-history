@@ -484,6 +484,18 @@ class TranscriptionTests(_SourcePage):
                         self.assertNotIn(words, page, what)
                 self.assertEqual(len(self.damage_warnings(shared)), 1, what)
 
+    def test_a_marker_split_over_lines_shows_with_the_note_and_no_marker_text(self):
+        # A marker comment may span lines when its "-->" ends the line.
+        self.put_transcript('Dear sister.\n\n<!--\n  AI-DRAFT 2026-08-16 some-model\n'
+                            '  transcript of letter.jpg, pages 1-1\n-->\n')
+        shared, shared_page, linked, linked_page = self.both_sites()
+        for page in (shared_page, linked_page):
+            self.assertIn('Dear sister.', page)
+            self.assertIn(self.NOTE, page)
+            self.assertNotIn('AI-DRAFT', page)
+            self.assertNotIn('some-model', page)
+        self.assertEqual(self.damage_warnings(shared), [])
+
     def test_the_note_sits_inside_the_text_it_belongs_to(self):
         # fha-source.js hides a text's box when the other text is chosen, so a
         # note outside the box would stay above the wrong one.
