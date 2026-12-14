@@ -21389,29 +21389,74 @@ def transcript_text_is_unchecked(text: str) -> bool:
 # in the one order that cannot leak.
 #
 # A marker is `<!-- private -->` or `<!-- /private -->`, spaces (even a line
-# break) allowed inside. A marker line that lost its `-->` (`<!-- private` with
-# no `-->` after it on its line) is a marker too, a broken one: read as an
-# ordinary comment, it printed the fenced words and the broken line on the
-# shared site (#827). A broken opener, or a broken closer inside a fence, hides
-# everything after it, as an opener never closed does (SPEC section 16c). A
-# comment that only starts with the word and closes on its own line
-# (`<!-- private: ask Rose -->`) is an ordinary comment, as it always was.
-_PRIVATE_MARK_RE = re.compile(
-    r'<!--\s*/?\s*private\s*-->|<!--[ \t]*/?[ \t]*private\b(?![^\n]*-->)', re.I)
-# The same markers with the slash captured: group 1 for a well-formed marker,
-# group 2 for a broken one (group 1 is then None).
-_PRIVATE_TOKEN_RE = re.compile(
-    r'<!--\s*(/?)\s*private\s*-->|<!--[ \t]*(/?)[ \t]*private\b(?![^\n]*-->)', re.I)
+# break) allowed inside. A marker that lost its `-->` is a marker too, a broken
+# one: read as an ordinary comment, it printed the fenced words and the broken
+# line on the shared site (#827). Broken means `<!-- private` or
+# `<!-- /private`, the word followed by a space, a line end or `--`, whose
+# comment meets the next `<!--`, or the end of the text, before any `-->`. A
+# broken opener, or a broken closer inside a fence, hides everything after it,
+# as an opener never closed does (SPEC section 16c). A comment that starts
+# with the word and reaches its own `-->` first, on one line or several
+# (`<!-- private: ask Rose -->`, `<!-- private\nnote to self\n-->`), is an
+# ordinary comment, as it always was; so is `<!-- private-collection ... -->`.
+_PRIVATE_WELL_FORMED_RE = re.compile(r'<!--\s*(/?)\s*private\s*-->', re.I)
+_PRIVATE_WORD_RE = re.compile(r'<!--\s*(/?)\s*private(?=\s|--|$)', re.I)
 
 
 def private_fence_tokens(text: str) -> Iterator[tuple[int, int, bool, bool]]:
     """Each fence marker in `text` as `(start, end, closes, broken)`: `closes`
-    for a `/private` marker, `broken` for one missing its `-->`. The one
-    reading of the marker grammar; `private_fence_spans` and every check that
-    counts fences call it."""
-    for m in _PRIVATE_TOKEN_RE.finditer(text):
-        broken = m.group(1) is None
-        yield m.start(), m.end(), bool(m.group(2) if broken else m.group(1)), broken
+    for a `/private` marker, `broken` for one missing its `-->` (its span is
+    the `<!-- private` part). The one reading of the marker grammar;
+    `private_fence_spans` and every check that counts fences call it.
+
+    One pass over the comment starts, with the `-->` positions looked up by
+    bisection, so a page holding thousands of broken markers on one line
+    reads in linear time rather than rescanning the line for each."""
+    if '<!--' not in text or 'rivate' not in text.lower():
+        return
+    starts = [m.start() for m in re.finditer('<!--', text)]
+    arrows = [m.start() for m in re.finditer('-->', text)]
+    pos = 0
+    for k, start in enumerate(starts):
+        if start < pos:
+            continue
+        m = _PRIVATE_WELL_FORMED_RE.match(text, start)
+        if m:
+            yield start, m.end(), bool(m.group(1)), False
+            pos = m.end()
+            continue
+        w = _PRIVATE_WORD_RE.match(text, start)
+        if not w:
+            continue
+        next_open = starts[k + 1] if k + 1 < len(starts) else len(text)
+        a = bisect.bisect_left(arrows, w.end())
+        if a < len(arrows) and arrows[a] < next_open:
+            continue        # an ordinary comment that reaches its own `-->`
+        yield start, w.end(), bool(w.group(1)), True
+        pos = w.end()
+
+
+class _PrivateMarks:
+    """`_PRIVATE_MARK_RE`: the fence markers, well formed or broken, read by
+    `private_fence_tokens`, with the two regex methods the callers use."""
+
+    def search(self, text: str) -> bool:
+        return next(iter(private_fence_tokens(text)), None) is not None
+
+    def sub(self, repl: str, text: str) -> str:
+        out: list[str] = []
+        pos = 0
+        for start, end, _closes, _broken in private_fence_tokens(text):
+            out.append(text[pos:start])
+            out.append(repl)
+            pos = end
+        if not out:
+            return text
+        out.append(text[pos:])
+        return ''.join(out)
+
+
+_PRIVATE_MARK_RE = _PrivateMarks()
 
 
 def private_fence_spans(text: str) -> list[tuple[int, int]]:
@@ -21462,8 +21507,10 @@ def private_fence_problems(text: str) -> list[tuple[int, str]]:
         return []
     out: list[tuple[int, str]] = []
     depth = 0
+    line, counted_to = 1, 0     # lines counted once, forward, not per marker
     for t_start, _t_end, closes, broken in private_fence_tokens(text):
-        line = text.count('\n', 0, t_start) + 1
+        line += text.count('\n', counted_to, t_start)
+        counted_to = t_start
         if broken and not closes:
             out.append((line, 'the private fence line "<!-- private" is missing its closing '
                         '"-->", so the family site hides everything after it. Add " -->" at '
