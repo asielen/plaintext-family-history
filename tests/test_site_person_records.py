@@ -38,6 +38,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import test_site_search as base  # noqa: E402  (its fixture helpers)
 import test_site_indexes as idx  # noqa: E402  (where Chrome is)
+from _cdp import dump_dom        # noqa: E402  (one Chrome for the whole run)
 
 site = base.site
 THOMAS = base.THOMAS
@@ -440,16 +441,15 @@ class RecordsInChromeTests(_Records):
     def probe(self, slow_list=False, anchor='') -> dict:
         import html as _html
         import json
-        import subprocess
         page = self.out / 'persons' / f'{THOMAS}.html'
         text = page.read_text(encoding='utf-8').replace('</body>', self.PROBE)
         if slow_list:
             text = text.replace('</head>', self.SLOW_LIST, 1)
         page.write_text(text, encoding='utf-8')
-        r = subprocess.run([idx.CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                            '--window-size=1440,900', '--virtual-time-budget=4000', '--dump-dom', page.as_uri() + anchor],
-                           capture_output=True, text=True, encoding='utf-8', timeout=120)
-        m = re.search(r'data-out="([^"]*)"', r.stdout)
+        # Real time, until the probe has written its answer (it waits for the list's
+        # own drawn mark): not a fixed budget that a slow machine could outrun.
+        dom = dump_dom(idx.CHROME, page.as_uri() + anchor, 4000, 1440, 900, 60, "document.body.hasAttribute('data-out')")
+        m = re.search(r'data-out="([^"]*)"', dom)
         self.assertIsNotNone(m, 'the probe did not finish')
         return json.loads(_html.unescape(m.group(1)))
 
