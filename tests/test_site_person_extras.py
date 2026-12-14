@@ -430,6 +430,117 @@ class LifeMapTests(_Person):
         self.assertIsNone(_map_json(self.page()))
 
 
+PELLHAM = 'l-dddddddddd'         # a town Thomas visited and never lived in
+
+
+def _family_map_stops(page: str) -> list:
+    m = re.search(r'id="fha-map-data"[^>]*>(.*?)</script>', page, re.S)
+    return json.loads(m.group(1))['journeys'][0]['stops']
+
+
+class LifeMapRangeTests(_Person):
+    """A range is printed as a range, and a trip is not a record of residence
+    (#816). A relative reading Thomas's page and the family map must never
+    meet "1991 Recorded in Pellham" for an event the record dates
+    "1989/1993": nobody recorded 1991, and he never lived there.
+
+    Where the records are accepted claims at linked places, the family map
+    names each move in the timeline's words with its years. A claim from
+    the lodge roster (source type 'other') is an event, not a home."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.thomas('map')
+        self.conn.execute('INSERT INTO places(id, name, hierarchy, lat, lon) VALUES (?,?,?,?,?)',
+                          (PELLHAM, 'Pellham', 'Pellham, Italy', 41.9, 12.5))
+        self.at('c-2000000001', REG, 'residence', 'Lived in Easton', '1850', EASTON)
+        self.at('c-2000000002', REG, 'residence', 'Lived in Fairview', '1880', FAIRVIEW)
+
+    def away(self, edtf, ctype='event', value='A trip to Pellham', place=PELLHAM, **kw):
+        lo, hi = _lib.edtf_bounds(edtf)
+        self._seed_claim('c-2000000009', LODGE, ctype, value, persons=(THOMAS,),
+                         date_edtf=edtf, date_min=lo, **kw)
+        self.conn.execute('UPDATE claims SET place_id = ?, date_max = ? WHERE id = ?',
+                          (place, hi, 'c-2000000009'))
+
+    def stops(self, **run):
+        self._run(**run)
+        return _family_map_stops(self._read('map.html'))
+
+    def test_a_range_is_printed_as_the_years_it_states(self):
+        self.away('1989/1993')
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                stops = self.stops(linked=linked)
+                trip = stops[-1]
+                self.assertEqual((trip['year_from'], trip['year_to']), (1989, 1993))
+                self.assertNotIn('years', trip)   # the two ends already read "1989 to 1993"
+                moves = self._read('map.html')
+                self.assertIn('1989 to 1993 Visited Pellham', moves)
+                self.assertNotIn('1991', moves)
+                self.assertNotIn('1991', self.page())
+                self.assertNotIn('Recorded', moves)
+
+    def test_a_trip_reads_as_a_visit_and_a_home_keeps_its_words(self):
+        self.away('1989/1993')
+        stops = self.stops()
+        self.assertEqual([s['words'] for s in stops],
+                         ['Living in Easton', 'Living in Fairview', 'Visited Pellham'])
+
+    def test_an_event_with_its_own_kind_uses_the_timelines_words(self):
+        self.away('1989/1993', subtype='hunting-trip')
+        self.assertEqual(self.stops()[-1]['words'], 'Hunting trip in Pellham')
+
+    def test_a_note_at_a_town_he_lived_in_is_still_recorded_there(self):
+        self.away('1885', ctype='note', value='Noted at the mill', place=FAIRVIEW)
+        stops = self.stops()
+        self.assertEqual(stops[1]['words'], 'Living in Fairview')   # one stop with the census year, still a stay
+        self.assertNotIn('Visited', json.dumps(stops))
+
+    def test_a_note_at_a_town_he_never_lived_in_is_a_visit(self):
+        self.away('1885', ctype='note', value='Noted in a letter')
+        self.assertEqual(self.stops()[-1]['words'], 'Visited Pellham')
+
+    def test_about_and_unsure_dates_keep_their_words(self):
+        for edtf, words, year in (('1990~', 'about 1990', 1990), ('1990?', '1990 (unconfirmed)', 1990),
+                                  ('[..1906]', 'before 1906', 1906)):
+            with self.subTest(edtf=edtf):
+                self.conn.execute("DELETE FROM claim_persons WHERE claim_id = 'c-2000000009'")
+                self.conn.execute("DELETE FROM claims WHERE id = 'c-2000000009'")
+                self.away(edtf)
+                trip = self.stops()[-1]
+                self.assertEqual(trip['years'], words)
+                self.assertEqual((trip['year_from'], trip['year_to']), (year, year))
+
+    def test_an_open_range_keeps_its_words(self):
+        self.away('1989/..')
+        trip = self.stops()[-1]
+        self.assertEqual(trip['year_from'], 1989)
+        self.assertEqual(trip['years'], _lib_words('1989/..'))
+        self.assertNotIn('1991', self._read('map.html'))
+
+    def test_a_range_sorts_at_its_start(self):
+        # 1989/1993 starts before the 1990 census, whose middle year is later.
+        self.at('c-2000000003', REG, 'residence', 'Lived in Fairview', '1990', FAIRVIEW)
+        self.away('1989/1993')
+        stops = self.stops()
+        self.assertEqual([s['place'] for s in stops], [EASTON, FAIRVIEW, PELLHAM, FAIRVIEW])
+
+    def test_a_residence_span_on_the_page_map_is_its_years(self):
+        self.away('1913/1919', ctype='residence', value='Lived in Pellham')
+        self._run()
+        data = _map_json(self.page())
+        self.assertEqual((data['stops'][-1]['year_from'], data['stops'][-1]['year_to']), (1913, 1919))
+        self.assertIn('Pellham</a>, 1913 to 1919', self.page())
+        self.assertNotIn('1916', self.page())
+        self.assertNotIn('1916', self._read('map.html'))
+
+
+def _lib_words(edtf: str) -> str:
+    import site as _site_module  # noqa: F401  (tools/site.py, not the stdlib module)
+    return base.site._humanize_edtf(edtf)
+
+
 class StoriesSplitTests(_Person):
     def story(self) -> None:
         folder = self.archive_root / 'notes' / 'narratives'

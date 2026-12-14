@@ -204,7 +204,7 @@ CODE MAP
     _rel_href                  - relative href from a page dir to a target file
     _page_filename             - id → 'p-xxx.html' / 's-xxx.html'
     _json_for_script           - JSON serialized safe for inline <script> embedding
-    _journey_when              - a family-map stop's year and sort key: the middle of its date
+    _journey_span              - a journey stop's years as the record states them, and its sort key
     _journey_years             - the map's year slider ends, from the stops
     _journey_note              - the map's "Not on the lines: ..." sentence
 
@@ -7100,21 +7100,28 @@ def _swarm_counts_text(sources: int, photos: int) -> str:
     return ', '.join(parts)
 
 
-def _journey_when(date_edtf, date_min, date_max) -> tuple[int, int] | None:
-    """When a record puts someone at a stop on the family map's journey
-    line: (the year the stop is labelled with, a finer sort key), or None
-    when the record gives no usable date.
+def _journey_span(date_edtf, date_min, date_max) -> dict | None:
+    """When a record puts someone at a stop on a journey line (the family
+    map's, and the map on a person's page): the years the record itself
+    states, the order it sorts in, and the words that print them; None when
+    the record gives no usable date.
 
-    A stop sits at the middle of its date. "About 1840" (`1840~`) is indexed
-    as 1839 to 1841 (`edtf_bounds` widens it both ways), so reading its first
-    day would label it 1839 and could put a burial "about 1901" ahead of a
-    death on 30 December 1900. The year is the middle of the two bounds'
-    years, rounding up (`186X` reads 1865, `1870/1880` 1875), and the sort
-    key is the middle day, so labels never run backwards along a line. An
-    open-ended date reads its one known bound (`[..1895]` 1895, `[1883..]`
-    1883). Bounds are today's (Gregorian) calendar, which `date:` always is
-    (SPEC §11). No date, an unreadable one (the index's 0001 to 9999 for both
-    bounds), or a range written backwards gives None: counted, not drawn."""
+    Returns {'year_from', 'year_to', 'key', 'plain', 'edtf', 'min', 'max'}.
+    The years are the ones the date names (`_SiteBuilder._claim_years`): a
+    span "1989/1993" is 1989 to 1993, never its middle year 1991, and
+    "about 1840" (`1840~`) is 1840; an open-ended date reads its one known
+    bound (`[..1895]` 1895); a decade "186X", which names no year, reads
+    from its first year to its last. `plain` is true for a date that is
+    only a year, a month or a day, which a stop prints as its year; any
+    other date prints in the timeline's words (`_stop_years`).
+
+    The sort key puts a span at its start, so "1989/1993" sorts with 1989;
+    any other date goes by the middle of its two bounds, so a burial "about
+    1901" (indexed 1900 to 1902) never sorts ahead of a death on 30
+    December 1900. Bounds are today's (Gregorian) calendar, which `date:`
+    always is (SPEC §11). No date, an unreadable one (the index's 0001 to
+    9999 for both bounds), or a range written backwards gives None:
+    counted, not drawn."""
     if not date_edtf or not date_min or not date_max:
         return None
     try:
@@ -7124,13 +7131,23 @@ def _journey_when(date_edtf, date_min, date_max) -> tuple[int, int] | None:
         return None
     if lo is None and hi is None:
         return None
-    if lo is None:
-        return hi.year, 2 * hi.toordinal()
-    if hi is None:
-        return lo.year, 2 * lo.toordinal()
-    if lo > hi:
+    if lo is not None and hi is not None and lo > hi:
         return None
-    return (lo.year + hi.year + 1) // 2, lo.toordinal() + hi.toordinal()
+    edtf = str(date_edtf).strip()
+    named = _SiteBuilder._claim_years(edtf, date_min)
+    if named and re.search(r'\d{4}', edtf):
+        year_from, year_to = named
+    else:                                  # "186X" names no year: its bounds' years
+        year_from, year_to = (lo or hi).year, (hi or lo).year
+    if lo is None or hi is None:
+        key = 2 * (lo or hi).toordinal()
+    elif year_from != year_to and not re.search(r'[~?%]|\.\.', edtf):
+        key = 2 * lo.toordinal()                                  # a span sorts at its start
+    else:
+        key = lo.toordinal() + hi.toordinal()
+    return {'year_from': year_from, 'year_to': year_to, 'key': key,
+            'plain': bool(_PLAIN_DATE_RE.fullmatch(edtf)), 'edtf': edtf,
+            'min': date_min, 'max': date_max}
 
 
 def _role_years_words(dates: list[tuple[str, str, str]]) -> str:
@@ -8054,12 +8071,14 @@ def _journey_stops(entries) -> tuple[list[dict], list, list]:
     """One person's stops, from their records in the timeline's order, each
     with the pin it lands on (None for a place with no map position): the
     family map's journeys and the person page's map read them alike.
-    Records are ordered by `_journey_when` (the middle of the date), equal
-    dates keeping the timeline's order, and records in a row at one pin are
-    one stop from its first year to its last.
+    Records are ordered by the year they state (`_journey_span`), a span
+    "1989/1993" at its start, equal dates keeping the timeline's order, and
+    records in a row at one pin are one stop from its first year to its
+    last.
 
-    Returns (stops [{'place', 'year_from', 'year_to', 'what'}], the ids of
-    the records with no usable date, the ids of those with no pin)."""
+    Returns (stops [{'place', 'year_from', 'year_to', 'what', 'subtypes',
+    and 'years' when the dates read in words, not as bare years}], the ids
+    of the records with no usable date, the ids of those with no pin)."""
     dated = []
     undated: list = []
     unplaced: list = []
@@ -8067,21 +8086,57 @@ def _journey_stops(entries) -> tuple[list[dict], list, list]:
         if lid is None:
             unplaced.append(c['id'])
             continue
-        when = _journey_when(c['date_edtf'], c['date_min'], c['date_max'])
-        if when is None:
+        span = _journey_span(c['date_edtf'], c['date_min'], c['date_max'])
+        if span is None:
             undated.append(c['id'])
             continue
-        dated.append((when, lid, c['type']))
-    dated.sort(key=lambda d: d[0])   # stable: equal dates keep the timeline's order
+        subtype = str(c['subtype'] or '').strip() if 'subtype' in c.keys() else ''
+        dated.append((span, lid, c['type'], subtype))
+    dated.sort(key=lambda d: (d[0]['year_from'], d[0]['key']))   # stable: equal dates keep the timeline's order
     stops: list[dict] = []
-    for (year, _key), lid, ctype in dated:
+    spans: list[list[dict]] = []
+    for span, lid, ctype, subtype in dated:
         if stops and stops[-1]['place'] == lid:
-            stops[-1]['year_to'] = year
+            stops[-1]['year_to'] = max(stops[-1]['year_to'], span['year_to'])
+            spans[-1].append(span)
             if ctype not in stops[-1]['what']:
                 stops[-1]['what'].append(ctype)
+            if subtype and ctype == 'event' and subtype not in stops[-1]['subtypes']:
+                stops[-1]['subtypes'].append(subtype)
             continue
-        stops.append({'place': lid, 'year_from': year, 'year_to': year, 'what': [ctype]})
+        stops.append({'place': lid, 'year_from': span['year_from'], 'year_to': span['year_to'],
+                      'what': [ctype],
+                      'subtypes': [subtype] if subtype and ctype == 'event' else []})
+        spans.append([span])
+    for stop, group in zip(stops, spans):
+        if not stop['subtypes']:
+            del stop['subtypes']
+        words = _stop_years_words(group)
+        if words != _stop_years(stop):
+            stop['years'] = words
     return stops, undated, unplaced
+
+
+def _stop_years(stop: dict) -> str:
+    """A stop's years as a line prints them: its own words when its dates
+    are not plain years ("1989 to 1993", "about 1840"), else the year, or
+    "1870 to 1900" for records in a row there. Never a year the records
+    do not state."""
+    if stop.get('years'):
+        return str(stop['years'])
+    if stop['year_from'] == stop['year_to']:
+        return str(stop['year_from'])
+    return f'{stop["year_from"]} to {stop["year_to"]}'
+
+
+def _stop_years_words(group: list[dict]) -> str:
+    """The years of the records that make one stop, in the timeline's words
+    (`_role_years_words`): a date that is only a year, month or day counts
+    as its year, so a stop of plain dates reads as it always has ("1870 to
+    1900"), while a span, an approximate or uncertain date and an open range
+    keep their words ("1989 to 1993", "about 1840", "1989 or later")."""
+    return _role_years_words([
+        (sp['min'], sp['max'], sp['edtf'][:4] if sp['plain'] else sp['edtf']) for sp in group])
 
 
 def _journey_years(journeys: list[dict]) -> list[int] | None:
@@ -15954,7 +16009,7 @@ class _SiteBuilder:
         trace` names the same records (`trace_claims`)."""
         hidden_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
-            "SELECT DISTINCT c.id, c.type, c.place_id, c.source_id, c.date_edtf, c.date_min, "
+            "SELECT DISTINCT c.id, c.type, c.subtype, c.place_id, c.source_id, c.date_edtf, c.date_min, "
             "c.date_max, s.source_type FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
             "LEFT JOIN sources s ON s.id = c.source_id "
             "WHERE cp.person_id = ? AND c.place_id IS NOT NULL AND c.place_id != '' "
@@ -16017,9 +16072,9 @@ class _SiteBuilder:
         for n, stop in enumerate(stops, 1):
             lid = stop['place']
             listed.append({'n': n, 'html': self._place_html(None, lid, page_dir),
-                           'years': (str(stop['year_from']) if stop['year_from'] == stop['year_to']
-                                     else f'{stop["year_from"]} to {stop["year_to"]}')})
-        payload = {'version': 1, 'places': places, 'stops': stops}
+                           'years': _stop_years(stop)})
+        payload = {'version': 1, 'places': places,
+                   'stops': [{k: v for k, v in stop.items() if k != 'subtypes'} for stop in stops]}
         return {'json': self._site_json(payload), 'stops': listed}
 
     def _person_recordings(self, pid: str, page_dir: Path) -> list[dict]:
@@ -18146,7 +18201,7 @@ class _SiteBuilder:
         self._map_done = True
         hidden_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
-            "SELECT c.id, c.type, c.place_id, c.source_id, c.date_edtf, c.date_min, "
+            "SELECT c.id, c.type, c.subtype, c.place_id, c.source_id, c.date_edtf, c.date_min, "
             "c.date_max FROM claims c "
             "WHERE c.place_id IS NOT NULL AND c.place_id != '' "
             "AND COALESCE(c.negated, 0) = 0 AND c.status = 'accepted' "
@@ -18250,8 +18305,8 @@ class _SiteBuilder:
         timeline's order, each with the pin it lands on. A record at a place
         with no map position on its `within:` chain counts in `unplaced`, one
         with no usable date in `undated`; neither is drawn. The rest are
-        stops, ordered by `_journey_when` (the middle of the date) with the
-        timeline's order breaking ties, and records in a row at one pin are
+        stops, ordered by the year each states (`_journey_span`, a span at
+        its start) with the timeline's order breaking ties, and records in a row at one pin are
         one stop from its first year to its last. Two stops or more make a
         journey; one stop draws no line.
 
@@ -18268,8 +18323,10 @@ class _SiteBuilder:
             unplaced_ids.update(unplaced_rows)
             if len(stops) < 2:
                 continue
+            homes = {b.town.key for b in self._person_town_boxes(pid)}
             for stop in stops:
-                stop['words'] = self._stop_words(stop)
+                stop['words'] = self._stop_words(stop, homes)
+                stop.pop('subtypes', None)
             name = self.person_meta[pid]['name'] or fmt_id_display(pid)
             # The face the person picker shows beside the name (plan W6):
             # their page's portrait, else its drawn picture.
@@ -18285,14 +18342,33 @@ class _SiteBuilder:
         return {'journeys': [j for _k, j in journeys], 'undated_total': len(undated_ids),
                 'unplaced_total': len(unplaced_ids)}
 
-    def _stop_words(self, stop: dict) -> str:
+    def _stop_words(self, stop: dict, homes: frozenset | set = frozenset()) -> str:
         """One stop of a journey in the timeline's own words, without its
         date: "Living in Halifax", "Born in Springfield", "Buried at Fairview
         Cemetery" (the verbs of `_STOP_VERBS`, the place the way a timeline
         line names it, with the right "in" or "at"); never the archive's
-        type word ("Halifax, 1828, residence")."""
+        type word ("Halifax, 1828, residence").
+
+        A record of no kind with a verb of its own (an event, a note) at a
+        town the person never lived in is a visit, as the timeline words it
+        (`site_milestones.event_words`: "Visited Rome", "Hunting trip in
+        Rome"), never "Recorded in", which reads like a census entry.
+        `homes` is the keys of the towns the person lived in, their place
+        boxes (`_person_town_boxes`); with none known, nothing says the
+        place is away, and the stop keeps "Recorded in"."""
         kinds = stop.get('what') or []
-        verb = next((_STOP_VERBS[k] for k in _STOP_ORDER if k in kinds), 'Recorded in')
+        verb = next((_STOP_VERBS[k] for k in _STOP_ORDER if k in kinds), None)
+        lid = stop['place']
+        place = self._place_short_words(None, lid)[1] or self.place_names.get(lid) or fmt_id_display(lid)
+        if verb is None:
+            if homes and self._town_of(lid, None).key not in homes:
+                subtypes = stop.get('subtypes') or []
+                kind = subtypes[0] if len(subtypes) == 1 and kinds == ['event'] else ''
+                if kind and kind.lower().replace('-', ' ') != 'visit':
+                    prep = self._place_prep(lid)
+                    return site_milestones.event_words(kind, f'{prep} {place}')
+                return f'Visited {place}'
+            verb = 'Recorded in'
         # An event verb says what happened on one date. A stop that runs over
         # years, or holds more than one kind of record (a wedding, then
         # fourteen years of census records), is a stay
@@ -18302,8 +18378,6 @@ class _SiteBuilder:
             stay = next((_STOP_VERBS[k] for k in ('residence', 'census', 'military', 'education', 'occupation')
                          if k in kinds), None)
             verb = stay or 'In'
-        lid = stop['place']
-        place = self._place_short_words(None, lid)[1] or self.place_names.get(lid) or fmt_id_display(lid)
         if verb == 'In':
             return f'{self._place_prep(lid).capitalize()} {place}'
         if verb.endswith(' to'):
@@ -18329,8 +18403,8 @@ class _SiteBuilder:
                 words = _humanize_edtf(edtf)
                 if words:
                     return words
-            when = _journey_when(row['date_edtf'], row['date_min'], row['date_max'])
-            return str(when[0]) if when else ''
+            span = _journey_span(row['date_edtf'], row['date_min'], row['date_max'])
+            return str(span['year_from']) if span else ''
 
         born, died = year('birth'), year('death')
         if born and died:
@@ -18408,9 +18482,7 @@ class _SiteBuilder:
         # Each journey in words, for a reader with no script and for paper.
         moves = [{'name': j['name'], 'href': j['href'], 'life': j['life'],
                   'stops': ' → '.join(
-                      f"{s['year_from']}"
-                      + (f" to {s['year_to']}" if s['year_to'] != s['year_from'] else '')
-                      + f" {s.get('words') or names.get(s['place'], '')}"
+                      f"{_stop_years(s)} {s.get('words') or names.get(s['place'], '')}"
                       for s in j['stops'])}
                  for j in data['journeys']]
         self._write_page(self.out_dir / 'map.html', 'map.html', {

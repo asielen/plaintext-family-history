@@ -142,8 +142,12 @@
                                : plural(place.events, 'event');
   }
 
-  /* A stop's years: "1840", or "1870 to 1900" for several records in a row there. */
+  /* A stop's years: "1840", or "1870 to 1900" for several records in a row
+   * there. A date that is a span or only roughly known comes with its own
+   * words ("1989 to 1993", "about 1840"), which are printed as written: a
+   * year the records do not state is never printed. */
   function stopYears(stop) {
+    if (stop.years) return String(stop.years);
     return stop.year_from === stop.year_to
       ? String(stop.year_from) : stop.year_from + ' to ' + stop.year_to;
   }
