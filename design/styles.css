@@ -2737,7 +2737,6 @@ dl.friends-list dd { color: var(--muted); font-size: var(--text-sm); }
 .notes-pair li { margin: var(--space-1) 0; }
 .notes-questions { background: var(--surface); padding: var(--space-4) var(--space-5); }
 .notes-more { margin: var(--space-3) 0 0; font-size: var(--text-sm); }
-.thin-invite { background: var(--surface); padding: var(--space-4) var(--space-5); max-width: var(--measure-prose); }
 .page-menu { display: flex; flex-wrap: wrap; gap: 0 var(--space-5); margin: var(--space-6) 0 0;
              padding: var(--space-2) 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
              font-family: var(--font-serif); }

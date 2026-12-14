@@ -207,6 +207,7 @@ class LifeAtAGlanceTests(_Base):
         page = self._read(f'persons/{TOM}.html')
         self.assertIn('by 1860</span><span class="tl-what">Living in Madison', page)
         self.assertIn('1860 to 1870', self._strip(page))
+        self.assertIn('Life at a glance', page)
         self.assertNotIn('Almost nothing is recorded', page)
         self.assertNotIn('No dated events recorded yet', page)
         # The stay is the one timeline line: no box, no family lines.

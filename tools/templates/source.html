@@ -88,7 +88,7 @@
       {% if f.thumb_href %}
       <a href="{{ f.link_href }}" target="_blank" rel="noopener"><img class="thumb" src="{{ f.small_href or f.thumb_href }}"{% if f.tile_size %} width="{{ f.tile_size[0] }}" height="{{ f.tile_size[1] }}"{% endif %} alt="{{ source.title }}{% if f.kind %} ({{ f.kind | lower }}){% endif %}" loading="lazy"></a>
       <span>{{ f.label }}</span>
-      <a class="full-size-link" href="{{ f.link_href }}" target="_blank" rel="noopener">full size</a>
+      {% set save_as = source.title | download_name(f.link_href) %}<a class="full-size-link" href="{{ f.link_href }}" download{% if save_as %}="{{ save_as }}"{% endif %} data-download-file>Download</a>
       {% elif f.link_href %}<a href="{{ f.link_href }}" target="_blank" rel="noopener">{{ f.label }}</a>
       {% else %}{{ f.label }}{% endif %}
       {% if f.note %}<span class="note">{{ f.note }}</span>{% endif %}

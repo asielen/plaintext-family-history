@@ -204,7 +204,7 @@ CODE MAP
     _rel_href                  - relative href from a page dir to a target file
     _page_filename             - id → 'p-xxx.html' / 's-xxx.html'
     _json_for_script           - JSON serialized safe for inline <script> embedding
-    _journey_when              - a family-map stop's year and sort key: the middle of its date
+    _journey_span              - a journey stop's years as the record states them, and its sort key
     _journey_years             - the map's year slider ends, from the stops
     _journey_note              - the map's "Not on the lines: ..." sentence
 
@@ -815,6 +815,19 @@ _PHOTO_CATALOG_TROUBLE = {
     'unreadable': 'the photo catalog could not be read',
     'old-schema': 'the photo catalog was built by an older version of the tools',
 }
+
+# The words both of `_SiteBuilder._warn_living_photo_check_unavailable`'s
+# warnings share ("... so the photos published in this site were checked
+# only against ..." / "... were NOT checked ...").
+_UNCHECKED_PHOTO_WORDS = 'so the photos published in this site were'
+
+
+def _is_unchecked_photo_warning(message: str) -> bool:
+    """Is `message` the warning that a page's pictures were checked against
+    an out-of-date photo catalog, or none? Kept with the page that first
+    published one and said again while that page is read back; dropped once
+    a quick build can read the catalog (`_build_unit`)."""
+    return _UNCHECKED_PHOTO_WORDS in str(message)
 
 # The largest edge (px) a standalone derivative is resized to (TOOLING §12).
 _DERIVATIVE_MAX_PX = 1200
@@ -1909,6 +1922,20 @@ def _html_text(text: str):
 # Schemes a markdown link in prose may carry. Anything else scheme-bearing
 # (javascript:, data:, vbscript:, file:, ...) renders as plain text.
 _ALLOWED_LINK_SCHEMES = ('http', 'https', 'mailto')
+
+
+def _download_name(words, href) -> str:
+    """A file name for a Download link: `words` (the record's title) with what
+    a file name cannot hold taken out, then the served file's own extension.
+    Empty when the words say nothing, so the link keeps the bare `download`
+    and the browser uses the file's own name. Same rule as `downloadName` in
+    vendor/fha-viewer.js, which names the picture viewer's Download."""
+    base = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', ' ', str(words or ''))
+    base = re.sub(r'\s+', ' ', base).strip(' .')[:120].rstrip(' .')
+    if not base:
+        return ''
+    m = re.search(r'\.([A-Za-z0-9]{1,5})$', str(href or '').split('#')[0].split('?')[0])
+    return base + ('.' + m.group(1).lower() if m else '')
 
 
 def _safe_link_href(raw_url: str) -> str | None:
@@ -5354,7 +5381,7 @@ def _fan_years(dates: dict | None) -> str:
 
 
 def _invite_name(name: str) -> str:
-    """The name the thin page's line uses: the given name with any quote
+    """The name a short sentence about one person uses: the given name with any quote
     marks around a nickname taken off, or the whole name when the given name
     is a placeholder ("Unknown", "Infant") or missing, or "this person" when
     the record has no usable name at all."""
@@ -7088,21 +7115,31 @@ def _swarm_counts_text(sources: int, photos: int) -> str:
     return ', '.join(parts)
 
 
-def _journey_when(date_edtf, date_min, date_max) -> tuple[int, int] | None:
-    """When a record puts someone at a stop on the family map's journey
-    line: (the year the stop is labelled with, a finer sort key), or None
-    when the record gives no usable date.
+def _journey_span(date_edtf, date_min, date_max) -> dict | None:
+    """When a record puts someone at a stop on a journey line (the family
+    map's, and the map on a person's page): the years the record itself
+    states, the order it sorts in, and the words that print them; None when
+    the record gives no usable date.
 
-    A stop sits at the middle of its date. "About 1840" (`1840~`) is indexed
-    as 1839 to 1841 (`edtf_bounds` widens it both ways), so reading its first
-    day would label it 1839 and could put a burial "about 1901" ahead of a
-    death on 30 December 1900. The year is the middle of the two bounds'
-    years, rounding up (`186X` reads 1865, `1870/1880` 1875), and the sort
-    key is the middle day, so labels never run backwards along a line. An
-    open-ended date reads its one known bound (`[..1895]` 1895, `[1883..]`
-    1883). Bounds are today's (Gregorian) calendar, which `date:` always is
-    (SPEC §11). No date, an unreadable one (the index's 0001 to 9999 for both
-    bounds), or a range written backwards gives None: counted, not drawn."""
+    Returns {'year_from', 'year_to', 'order', 'plain', 'edtf', 'min', 'max'}.
+    The years are the ones the date names (`_SiteBuilder._claim_years`): a
+    span "1989/1993" is 1989 to 1993, never its middle year 1991, and
+    "about 1840" (`1840~`) is 1840; an open-ended date reads its one known
+    bound (`[..1895]` 1895); a decade "186X", which names no year, reads
+    from its first year to its last. `plain` is true for a date that is
+    only a year, a month or a day, which a stop prints as its year; any
+    other date prints in the timeline's words (`_stop_years`).
+
+    The order is still the middle of the date's two bounds, never its first
+    day: the year of the middle (rounding up), then the middle day, so a
+    burial "about 1901" (indexed 1900 to 1902) never sorts ahead of a death
+    on 30 December 1900, and a marriage in February 1881 stays ahead of a
+    residence "1881/1895" that began before it. Only the years a stop
+    prints are the ones the date states. An open-ended date orders at its
+    one known bound. Bounds are today's (Gregorian) calendar, which `date:`
+    always is (SPEC §11). No date, an unreadable one (the index's 0001 to
+    9999 for both bounds), or a range written backwards gives None:
+    counted, not drawn."""
     if not date_edtf or not date_min or not date_max:
         return None
     try:
@@ -7112,13 +7149,22 @@ def _journey_when(date_edtf, date_min, date_max) -> tuple[int, int] | None:
         return None
     if lo is None and hi is None:
         return None
-    if lo is None:
-        return hi.year, 2 * hi.toordinal()
-    if hi is None:
-        return lo.year, 2 * lo.toordinal()
-    if lo > hi:
+    if lo is not None and hi is not None and lo > hi:
         return None
-    return (lo.year + hi.year + 1) // 2, lo.toordinal() + hi.toordinal()
+    edtf = str(date_edtf).strip()
+    named = _SiteBuilder._claim_years(edtf, date_min)
+    if named and re.search(r'\d{4}', edtf):
+        year_from, year_to = named
+    else:                                  # "186X" names no year: its bounds' years
+        year_from, year_to = (lo or hi).year, (hi or lo).year
+    if lo is None or hi is None:
+        known = lo or hi
+        order = (known.year, 2 * known.toordinal())
+    else:
+        order = ((lo.year + hi.year + 1) // 2, lo.toordinal() + hi.toordinal())
+    return {'year_from': year_from, 'year_to': year_to, 'order': order,
+            'plain': bool(_PLAIN_DATE_RE.fullmatch(edtf)), 'edtf': edtf,
+            'min': date_min, 'max': date_max}
 
 
 def _role_years_words(dates: list[tuple[str, str, str]]) -> str:
@@ -8022,12 +8068,15 @@ def _journey_stops(entries) -> tuple[list[dict], list, list]:
     """One person's stops, from their records in the timeline's order, each
     with the pin it lands on (None for a place with no map position): the
     family map's journeys and the person page's map read them alike.
-    Records are ordered by `_journey_when` (the middle of the date), equal
-    dates keeping the timeline's order, and records in a row at one pin are
-    one stop from its first year to its last.
+    Records are ordered by the middle of their date (`_journey_span`),
+    equal dates keeping the timeline's order, and records in a row at one
+    pin are one stop from its first year to its last.
 
-    Returns (stops [{'place', 'year_from', 'year_to', 'what'}], the ids of
-    the records with no usable date, the ids of those with no pin)."""
+    Returns (stops [{'place', 'year_from', 'year_to', 'what', 'years' when
+    the dates read in words, not as bare years, and the private 'records',
+    'visit' and 'subtypes' that `_stop_words` reads (`_PRIVATE_STOP_KEYS`,
+    taken off before the page)}], the ids
+    of the records with no usable date, the ids of those with no pin)."""
     dated = []
     undated: list = []
     unplaced: list = []
@@ -8035,21 +8084,81 @@ def _journey_stops(entries) -> tuple[list[dict], list, list]:
         if lid is None:
             unplaced.append(c['id'])
             continue
-        when = _journey_when(c['date_edtf'], c['date_min'], c['date_max'])
-        if when is None:
+        span = _journey_span(c['date_edtf'], c['date_min'], c['date_max'])
+        if span is None:
             undated.append(c['id'])
             continue
-        dated.append((when, lid, c['type']))
-    dated.sort(key=lambda d: d[0])   # stable: equal dates keep the timeline's order
+        subtype = str(c['subtype'] or '').strip() if 'subtype' in c.keys() else ''
+        # An event the person is only mentioned on is no trip of theirs.
+        visit = c['type'] == 'event' and not ('mentioned' in c.keys() and c['mentioned'])
+        dated.append((span, lid, c['type'], subtype, visit))
+    dated.sort(key=lambda d: d[0]['order'])   # stable: equal dates keep the timeline's order
     stops: list[dict] = []
-    for (year, _key), lid, ctype in dated:
+    spans: list[list[dict]] = []
+    for span, lid, ctype, subtype, visit in dated:
         if stops and stops[-1]['place'] == lid:
-            stops[-1]['year_to'] = year
+            stops[-1]['year_from'] = min(stops[-1]['year_from'], span['year_from'])
+            stops[-1]['year_to'] = max(stops[-1]['year_to'], span['year_to'])
+            spans[-1].append(span)
             if ctype not in stops[-1]['what']:
                 stops[-1]['what'].append(ctype)
+            stops[-1]['records'] += 1
+            stops[-1]['visit'] = stops[-1]['visit'] or visit
+            if subtype and visit and subtype not in stops[-1]['subtypes']:
+                stops[-1]['subtypes'].append(subtype)
             continue
-        stops.append({'place': lid, 'year_from': year, 'year_to': year, 'what': [ctype]})
+        stops.append({'place': lid, 'year_from': span['year_from'], 'year_to': span['year_to'],
+                      'what': [ctype], 'records': 1, 'visit': visit,
+                      'subtypes': [subtype] if subtype and visit else []})
+        spans.append([span])
+    for stop, group in zip(stops, spans):
+        words = _stop_years_words(group)
+        if words != _stop_years(stop):
+            stop['years'] = words
     return stops, undated, unplaced
+
+
+# What `_journey_stops` keeps on a stop for `_stop_words` and never ships.
+_PRIVATE_STOP_KEYS = ('records', 'visit', 'subtypes')
+
+
+def _public_stop(stop: dict) -> dict:
+    """A stop as the page's data carries it."""
+    return {k: v for k, v in stop.items() if k not in _PRIVATE_STOP_KEYS}
+
+
+def _stop_years(stop: dict) -> str:
+    """A stop's years as a line prints them: its own words when its dates
+    are not plain years ("1989 to 1993", "about 1840"), else the year, or
+    "1870 to 1900" for records in a row there. Never a year the records
+    do not state."""
+    if stop.get('years'):
+        return str(stop['years'])
+    if stop['year_from'] == stop['year_to']:
+        return str(stop['year_from'])
+    return f'{stop["year_from"]} to {stop["year_to"]}'
+
+
+def _year_only(edtf: str) -> str:
+    """A date cut back to its years, words kept: "1871-02/1871-03" is 1871,
+    "1885-06~" is "1885~", "[..1906-05]" is "[..1906]"."""
+    cut = re.sub(r'(\d{4})-\d{2}(?:-\d{2})?', r'\1', edtf)
+    same = re.fullmatch(r'(\d{4}[~?%]*)/\1', cut)
+    return same.group(1) if same else cut
+
+
+def _stop_years_words(group: list[dict]) -> str:
+    """The years of the records that make one stop, in the timeline's words
+    (`_role_years_words`). One record keeps its own date words: a plain
+    date is its year, and a span, an approximate or uncertain date and an
+    open range read "1989 to 1993", "about 1840", "1989 or later". A stop
+    merged from several records prints years at each end only ("1871 to
+    about 1885"), keeping words such as "about" and "before"."""
+    if len(group) == 1:
+        sp = group[0]
+        return _role_years_words([(sp['min'], sp['max'], sp['edtf'][:4] if sp['plain'] else sp['edtf'])])
+    return _role_years_words([
+        (sp['min'], sp['max'], _year_only(sp['edtf'])) for sp in group])
 
 
 def _journey_years(journeys: list[dict]) -> list[int] | None:
@@ -10721,6 +10830,7 @@ class _SiteBuilder:
             )
             self.env.globals['extra_css'] = []
             site_sections.install(self.env)
+            self.env.filters['download_name'] = _download_name
         else:  # pragma: no cover - guarded earlier in run_site
             self.env = None
         # The owner's extra style sheets (`site_css`), read when the build
@@ -14382,6 +14492,8 @@ class _SiteBuilder:
                                           | {_posix_rel(f, self.out_dir) for f in unit['files']})
                     rec['reads'] = sorted(set(rec['reads']) | unit['reads'])
                     rec['walks'] = sorted(set(rec['walks']) | unit['walks'])
+                    if 'no_catalog' in rec and unit.get('asked'):
+                        rec['no_catalog'] = sorted(set(rec['no_catalog']) | unit['asked'])
                 rows_html = site_sections.label_sections(
                     self._filled(tmpl.render(rows=rows).strip(), path.name))
                 self._put_text(path, text.replace(marker, rows_html, 1))
@@ -14434,6 +14546,7 @@ class _SiteBuilder:
     def _photo_of_source_key(self, sid: str) -> str | None:
         """The photo group whose page is the record `sid`, or None
         (`_source_photo_href`)."""
+        self._ask_catalog(sid)
         if self.__dict__.get('_photo_of_source') is None:
             found: dict[str, str] = {}
             pages = self._photo_page_groups()
@@ -15445,7 +15558,7 @@ class _SiteBuilder:
         strip = self._person_media_strip(pid, photos, related_photos, page_dir)
         # A page with almost nothing on it (#606's thin page: a name and a
         # relationship) shows the header, the family sentences, the family
-        # tree, the records and one plain line saying so. Anything else the
+        # tree and the records, with no filler line. Anything else the
         # page shows lifts it out: a biography, a story, a clipping, a
         # photograph, a recording, a place on the strip or a timeline line.
         # A tie to a relative the family sentences already name ("Ethel is a
@@ -15924,7 +16037,7 @@ class _SiteBuilder:
         trace` names the same records (`trace_claims`)."""
         hidden_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
-            "SELECT DISTINCT c.id, c.type, c.place_id, c.source_id, c.date_edtf, c.date_min, "
+            "SELECT DISTINCT c.id, c.type, c.subtype, c.place_id, c.source_id, c.date_edtf, c.date_min, "
             "c.date_max, s.source_type FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
             "LEFT JOIN sources s ON s.id = c.source_id "
             "WHERE cp.person_id = ? AND c.place_id IS NOT NULL AND c.place_id != '' "
@@ -15948,7 +16061,7 @@ class _SiteBuilder:
             if pid not in claim_subjects(c['type'], pairs):
                 continue
             coords = self._place_coords(c['place_id'])
-            entries.append((c, coords[2] if coords else None))
+            entries.append((dict(c, mentioned=pid in _only_mentioned(pairs)), coords[2] if coords else None))
         return entries
 
     def _person_map(self, pid: str, page_dir: Path) -> dict | None:
@@ -15987,9 +16100,9 @@ class _SiteBuilder:
         for n, stop in enumerate(stops, 1):
             lid = stop['place']
             listed.append({'n': n, 'html': self._place_html(None, lid, page_dir),
-                           'years': (str(stop['year_from']) if stop['year_from'] == stop['year_to']
-                                     else f'{stop["year_from"]} to {stop["year_to"]}')})
-        payload = {'version': 1, 'places': places, 'stops': stops}
+                           'years': _stop_years(stop)})
+        payload = {'version': 1, 'places': places,
+                   'stops': [_public_stop(stop) for stop in stops]}
         return {'json': self._site_json(payload), 'stops': listed}
 
     def _person_recordings(self, pid: str, page_dir: Path) -> list[dict]:
@@ -18116,7 +18229,7 @@ class _SiteBuilder:
         self._map_done = True
         hidden_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
-            "SELECT c.id, c.type, c.place_id, c.source_id, c.date_edtf, c.date_min, "
+            "SELECT c.id, c.type, c.subtype, c.place_id, c.source_id, c.date_edtf, c.date_min, "
             "c.date_max FROM claims c "
             "WHERE c.place_id IS NOT NULL AND c.place_id != '' "
             "AND COALESCE(c.negated, 0) = 0 AND c.status = 'accepted' "
@@ -18146,7 +18259,8 @@ class _SiteBuilder:
             coords = self._place_coords(c['place_id'])
             for pid in dict.fromkeys(placed):
                 if self._map_traveller(pid):
-                    lives.setdefault(pid, []).append((c, coords[2] if coords else None))
+                    lives.setdefault(pid, []).append(
+                        (dict(c, mentioned=pid in _only_mentioned(pairs)), coords[2] if coords else None))
             if coords is None:
                 # Listed under the first place a shared build may show, so a
                 # restricted address is never named in the list (SPEC §15).
@@ -18220,7 +18334,7 @@ class _SiteBuilder:
         timeline's order, each with the pin it lands on. A record at a place
         with no map position on its `within:` chain counts in `unplaced`, one
         with no usable date in `undated`; neither is drawn. The rest are
-        stops, ordered by `_journey_when` (the middle of the date) with the
+        stops, ordered by the middle of each date (`_journey_span`) with the
         timeline's order breaking ties, and records in a row at one pin are
         one stop from its first year to its last. Two stops or more make a
         journey; one stop draws no line.
@@ -18238,8 +18352,12 @@ class _SiteBuilder:
             unplaced_ids.update(unplaced_rows)
             if len(stops) < 2:
                 continue
+            homes = {b.town.key for b in self._person_town_boxes(pid)}
             for stop in stops:
-                stop['words'] = self._stop_words(stop)
+                stop['words'] = self._stop_words(stop, homes)
+            for stop in stops:
+                for key in _PRIVATE_STOP_KEYS:
+                    stop.pop(key, None)
             name = self.person_meta[pid]['name'] or fmt_id_display(pid)
             # The face the person picker shows beside the name (plan W6):
             # their page's portrait, else its drawn picture.
@@ -18255,25 +18373,50 @@ class _SiteBuilder:
         return {'journeys': [j for _k, j in journeys], 'undated_total': len(undated_ids),
                 'unplaced_total': len(unplaced_ids)}
 
-    def _stop_words(self, stop: dict) -> str:
+    def _stop_words(self, stop: dict, homes: frozenset | set = frozenset()) -> str:
         """One stop of a journey in the timeline's own words, without its
         date: "Living in Halifax", "Born in Springfield", "Buried at Fairview
         Cemetery" (the verbs of `_STOP_VERBS`, the place the way a timeline
         line names it, with the right "in" or "at"); never the archive's
-        type word ("Halifax, 1828, residence")."""
+        type word ("Halifax, 1828, residence").
+
+        An `event` claim (one that names the person as more than mentioned)
+        at a town the person never lived in is a visit, as the timeline
+        words it (`site_milestones.event_words`: "Visited Rome", "Hunting
+        trip in Rome"). Any other record with no verb of its own (a note, a
+        name, a tie, or an event the person is only mentioned on) at such a
+        town reads "In Rome": nothing says they went. Neither reads
+        "Recorded in", which sounds like a census entry; that stays for a
+        town they lived in.
+        `homes` is the keys of the towns the person lived in, their place
+        boxes (`_person_town_boxes`); with none known, nothing says the
+        place is away, and the stop keeps "Recorded in"."""
         kinds = stop.get('what') or []
-        verb = next((_STOP_VERBS[k] for k in _STOP_ORDER if k in kinds), 'Recorded in')
-        # An event verb says what happened on one date. A stop that runs over
-        # years, or holds more than one kind of record (a wedding, then
-        # fourteen years of census records), is a stay
-        # if the records say the person lived, served, studied or worked
-        # there, and otherwise only "in": never "Married in" for a span.
-        if stop.get('year_from') != stop.get('year_to') or len(kinds) > 1:
+        verb = next((_STOP_VERBS[k] for k in _STOP_ORDER if k in kinds), None)
+        lid = stop['place']
+        place = self._place_short_words(None, lid)[1] or self.place_names.get(lid) or fmt_id_display(lid)
+        if verb is None:
+            away = bool(homes) and self._town_of(lid, None).key not in homes
+            if away and stop.get('visit'):
+                subtypes = stop.get('subtypes') or []
+                kind = subtypes[0] if len(subtypes) == 1 else ''
+                if kind and kind.lower().replace('-', ' ') != 'visit':
+                    return site_milestones.event_words(kind, f'{self._place_prep(lid)} {place}')
+                return f'Visited {place}'
+            if away:
+                return f'{self._place_prep(lid).capitalize()} {place}'
+            verb = 'Recorded in'
+        # An event verb says what happened on one date. A stop merged from
+        # several records that run over years, or hold more than one kind of
+        # record (a wedding, then fourteen years of census records), is a
+        # stay if the records say the person lived, served, studied or
+        # worked there, and otherwise only "in": never "Married in" for a
+        # span. One record dated as a span (a birth "1838/1840") keeps its
+        # own verb.
+        if stop.get('records', 1) > 1 and (stop.get('year_from') != stop.get('year_to') or len(kinds) > 1):
             stay = next((_STOP_VERBS[k] for k in ('residence', 'census', 'military', 'education', 'occupation')
                          if k in kinds), None)
             verb = stay or 'In'
-        lid = stop['place']
-        place = self._place_short_words(None, lid)[1] or self.place_names.get(lid) or fmt_id_display(lid)
         if verb == 'In':
             return f'{self._place_prep(lid).capitalize()} {place}'
         if verb.endswith(' to'):
@@ -18299,8 +18442,8 @@ class _SiteBuilder:
                 words = _humanize_edtf(edtf)
                 if words:
                     return words
-            when = _journey_when(row['date_edtf'], row['date_min'], row['date_max'])
-            return str(when[0]) if when else ''
+            span = _journey_span(row['date_edtf'], row['date_min'], row['date_max'])
+            return str(span['year_from']) if span else ''
 
         born, died = year('birth'), year('death')
         if born and died:
@@ -18378,9 +18521,7 @@ class _SiteBuilder:
         # Each journey in words, for a reader with no script and for paper.
         moves = [{'name': j['name'], 'href': j['href'], 'life': j['life'],
                   'stops': ' → '.join(
-                      f"{s['year_from']}"
-                      + (f" to {s['year_to']}" if s['year_to'] != s['year_from'] else '')
-                      + f" {s.get('words') or names.get(s['place'], '')}"
+                      f"{_stop_years(s)} {s.get('words') or names.get(s['place'], '')}"
                       for s in j['stops'])}
                  for j in data['journeys']]
         self._write_page(self.out_dir / 'map.html', 'map.html', {
@@ -21477,6 +21618,24 @@ class _SiteBuilder:
                    for r in self._tree_relationship_rows(a, rel) if r['other_id'] == b)
 
     def _is_living_tagged_photo(self, alias_path: str) -> bool:
+        """`_living_tagged_photo_check`, and a picture the out-of-date
+        catalog holds back noted with the page (`_note_held_picture`)."""
+        held = self._living_tagged_photo_check(alias_path)
+        if held:
+            self._note_held_picture(alias_path)
+        return held
+
+    def _note_held_picture(self, path: str) -> None:
+        """A picture held back while the photo catalog could not answer in
+        full (out of date, missing or unreadable): the page notes it
+        (`_ask_catalog`), and the first build that can read the catalog
+        builds the page again, since the fresh tags may let it through
+        (`site_changes.photos_back`). A page that held nothing back leaves
+        no trace of a picture it did not show."""
+        if self.photos_conn is None:
+            self._ask_catalog(f'{site_changes.CATALOG_HELD}{path}')
+
+    def _living_tagged_photo_check(self, alias_path: str) -> bool:
         """Return True when any person tagged to this photo in the catalog is living/unknown.
 
         Source-page image derivatives must skip photos co-tagged to living persons
@@ -23245,6 +23404,7 @@ class _SiteBuilder:
         """The catalog rows of the photos `pid` is in (`photo_people`),
         present files only; the person strip and gallery both read them."""
         if self.photos_conn is None:
+            self._ask_catalog(pid)
             return []
         try:
             return self.photos_conn.execute(
@@ -23279,6 +23439,7 @@ class _SiteBuilder:
         so the strip can pick its primary. Present files only."""
         wanted = {normalize_id(str(t)) for t in targets if t}
         if self.photos_conn is None or not wanted:
+            self._ask_catalog(*wanted)
             return []
         by_key = self._catalog_rows_by_key()
         index = self._related_photo_keys()
@@ -23459,6 +23620,11 @@ class _SiteBuilder:
         (`_photo_strip_keep`), so a photo taken on the farm with a living
         grandchild in it stays off the shared page."""
         if self.photos_conn is None:
+            if self._unit is not None:
+                # The places and records whose photos the page would show.
+                if scope is None:
+                    scope, claim_rows = self._place_scope_claims(lid)
+                self._ask_catalog(lid, *scope, *self._place_photo_sources(scope, claim_rows))
             return []
         if scope is None:
             scope, claim_rows = self._place_scope_claims(lid)
@@ -23493,6 +23659,8 @@ class _SiteBuilder:
         pictures (as the event reader lists them) and the photos marked
         `RELATED: e-…` for it."""
         view = self.event_views.get(eid)
+        if view is not None and self.photos_conn is None:
+            self._ask_catalog(eid, *(f'path:{path}' for _sid, path in view.photos))
         if view is None or self.photos_conn is None:
             return []
         rows = []
@@ -23538,6 +23706,49 @@ class _SiteBuilder:
                     pass
             self._photo_marks_cache = marks
         return self._photo_marks_cache
+
+    def _catalog_ties(self) -> set[str]:
+        """Every record the fresh catalog ties a photo to, in the words a
+        page asks with (`_ask_catalog`): the people in its photos (merged-away
+        ids as their survivors too), the sources its photos are, the people,
+        events and places a `RELATED:` names, and each photo's path
+        (`path:` and the path). A page built without the catalog that asked
+        about none of these shows what a full build shows
+        (`site_changes.photos_back`). Raises sqlite3.DatabaseError when the
+        catalog cannot be read."""
+        conn = self.photos_conn
+        out: set[str] = set()
+        for (ref,) in conn.execute('SELECT DISTINCT person_ref FROM photo_people'):
+            if ref:
+                out.add(normalize_id(str(ref)))
+                out.add(normalize_id(self._merge_survivor(normalize_id(str(ref)))))
+        for path, sid in conn.execute('SELECT path, source_id FROM photos'):
+            if sid:
+                out.add(normalize_id(str(sid)))
+            if path:
+                out.add(normalize_id(f'path:{_live_alias(path)}'))
+                out.add(normalize_id(f'path:{path}'))
+                out.add(site_changes.catalog_name_key(_live_alias(path)))
+        for m in self._photo_marks().values():
+            out |= {normalize_id(str(t)) for t in m['related']}
+        return out
+
+    def _catalog_files(self) -> set[str]:
+        """The files the fresh catalog holds, as a page's build record lists
+        what it read (`reads`: absolute, case folded where the disk folds
+        it), so a picture a page published or weighed while the catalog was
+        out of date is checked again (`site_changes.photos_back`). Raises
+        sqlite3.DatabaseError when the catalog cannot be read."""
+        out: set[str] = set()
+        for (path,) in self.photos_conn.execute('SELECT path FROM photos'):
+            if not path:
+                continue
+            try:
+                found = resolve_path(_live_alias(path), self.fha_config, self.archive_root)
+            except Exception:  # noqa: BLE001 (an unresolvable row names no file)
+                continue
+            out.add(os.path.normcase(os.path.abspath(found)))
+        return out
 
     def _group_may_ship(self, row) -> bool:
         """May a shared build show this photo at all, before the privacy
@@ -23625,8 +23836,13 @@ class _SiteBuilder:
 
     def _path_group_withheld(self, alias_path: str) -> bool:
         """`_group_withheld` for a file a source page lists, by its path: its
-        group in the catalog when the catalog knows it."""
-        return self._group_withheld(self._path_group_key(alias_path))
+        group in the catalog when the catalog knows it. Held back while the
+        catalog cannot answer in full, the page notes it
+        (`_note_held_picture`)."""
+        held = self._group_withheld(self._path_group_key(alias_path))
+        if held:
+            self._note_held_picture(alias_path)
+        return held
 
     def _path_group_key(self, alias_path: str) -> str:
         """The photo group a file belongs to in the fresh or the out-of-date
@@ -25459,8 +25675,11 @@ class _SiteBuilder:
         with none of those, nothing is shown and nothing is said. Of the
         photos that name her, the group's primary comes first, then the
         biggest face, then the path."""
-        if self.photos_conn is None or linked or not _PIL_AVAILABLE:
+        if linked or not _PIL_AVAILABLE:
             return None   # a linked preview makes no pictures (TOOLING §12)
+        if self.photos_conn is None:
+            self._ask_catalog(pid)
+            return None
         meta = self.person_meta.get(pid)
         if meta is None or self._person_is_redacted(meta):
             return None
@@ -26172,6 +26391,13 @@ class _SiteBuilder:
         its `is_primary` flag, so ranking on primary alone would hand back a
         file that cannot be read while a good sibling sat behind it."""
         if self.photos_conn is None:
+            # A record's photo by its S-id: the catalog may pick another of
+            # its files than the record's own list does. Any other reference
+            # by its file name, which is how the catalog finds a moved file.
+            if re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
+                self._ask_catalog(ref.strip())
+            elif ref.strip():
+                self._ask_catalog(site_changes.catalog_name_key(ref))
             return None
         r = ref.strip().replace('\\', '/')
 
@@ -28880,6 +29106,7 @@ class _SiteBuilder:
         (`_photo_strip_keep`), so a shared build counts no photo it holds
         back, and none showing a living or private person."""
         if self.photos_conn is None:
+            self._ask_catalog(pid)
             return {}
         counts: dict[str, int] = {}
         for r in self._photo_strip_keep(self._person_photo_rows(pid), count_unmarked=False):
@@ -35653,19 +35880,32 @@ class _SiteBuilder:
         except OSError:
             self.external_reads[key] = None
 
+    def _ask_catalog(self, *ids) -> None:
+        """The page being built (`_unit`) asked the photo catalog about these
+        records (the photos they are in or tied to, a face cut from one, the
+        photo that is a record) while it could not answer: the catalog is
+        out of date, missing or unreadable, so the page shows none of it. Its
+        build record keeps them (`no_catalog`), so the first quick build that
+        can read the catalog rebuilds exactly the pages that asked about a
+        record the catalog now has photos for (`site_changes.photos_back`)."""
+        if self._unit is None or self.photos_conn is not None:
+            return
+        self._unit.setdefault('asked', set()).update(
+            normalize_id(str(i)) for i in ids if i)
+
     def _memo(self, cache: dict, key: str, compute):
         """`cache[key]`, worked out by `compute()` the first time. A value
         reused on a later page (a person's portrait on every relative's
         tree, a source's transcript) counts the files the first page wrote
-        and read for it as that later page's too, so a `--changed` build
-        that rebuilds only one of them still keeps the picture, and still
-        sees a change to the file."""
+        and read for it, and the records it asked the photo catalog about,
+        as that later page's too, so a `--changed` build that rebuilds only
+        one of them still keeps the picture, and still sees a change to the
+        file or the catalog."""
         token = (id(cache), key)
         if key in cache:
             effects = self._memo_effects.get(token)
             if effects and self._unit is not None:
-                for name in ('files', 'reads', 'walks'):
-                    self._unit[name].update(effects[name])
+                self._add_effects(self._unit, effects)
             return cache[key]
         outer = self._unit
         self._unit = {'files': set(), 'reads': set(), 'walks': set()}
@@ -35675,11 +35915,18 @@ class _SiteBuilder:
             effects, self._unit = self._unit, outer
             self._memo_effects[token] = effects
             if outer is not None:
-                for name in ('files', 'reads', 'walks'):
-                    outer[name].update(effects[name])
+                self._add_effects(outer, effects)
             else:
                 self.shared_files.update(effects['files'])
         return cache[key]
+
+    @staticmethod
+    def _add_effects(unit: dict, effects: dict) -> None:
+        """Count what a memo's value wrote, read and asked as `unit`'s too."""
+        for name in ('files', 'reads', 'walks'):
+            unit[name].update(effects[name])
+        if effects.get('asked'):
+            unit.setdefault('asked', set()).update(effects['asked'])
 
     def _build_unit(self, key: str, build, arg: str, plan) -> None:
         """Build one record's page (`key` is 's:'/'p:'/'l:'/'e:' and its
@@ -35699,6 +35946,14 @@ class _SiteBuilder:
         self._check_stop()
         if plan is not None and key not in plan.rebuild:
             rec = plan.previous_unit(key)
+            if 'no_catalog' in rec and getattr(plan, 'photos_back', None) is not None:
+                # Built while the catalog was out of date, and not changed by
+                # the catalog now (`site_changes.photos_back`): its warning
+                # that its pictures went unchecked against current tags no
+                # longer holds, and a full build would not give it.
+                rec = {**{k: v for k, v in rec.items() if k != 'no_catalog'},
+                       'messages': [m for m in rec['messages']
+                                    if not _is_unchecked_photo_warning(m)]}
             self._replay_unit(key, rec)
             if not plan.resume:
                 # A quick build's journal lists every page of the folder; a
@@ -35762,6 +36017,11 @@ class _SiteBuilder:
             if self._photos_held:
                 # Built with no photo catalog to read: no row of photos.
                 rec['photos_held'] = True
+            if self.photos_conn is None:
+                # Built without a catalog that can answer: what the page
+                # asked it about (`_ask_catalog`), and, by being here, that
+                # its pictures were checked against no current tags.
+                rec['no_catalog'] = sorted(unit.get('asked', ()))
             self._photo_seen_on, self._face_name_notes = seen_on, notes
             self._face_name_placed, self._unmarked_left_out = placed, unmarked
             self._recordings_without_ffmpeg = recordings_before
@@ -36681,6 +36941,7 @@ def _site_payload(
         staged = staging is not None and (plan is None or resume)
         if plan is None or resume:
             status.set_kind('full build')
+            _say_photos_left_out(builder, announce, status)
         if staged:
             if plan is None:
                 refused = _clear_staging(archive_root, out_dir, staging)     # a fresh start
@@ -36773,7 +37034,7 @@ def _site_payload(
                                     f'{patched_css} page{"s" if patched_css != 1 else ""} '
                                     f'without rebuilding them.')
                 menu_keys = site_menu.changed_keys(manifest, after)
-                came, went = site_changes.after_changes(manifest, after, menu_keys)
+                came, went = site_changes.after_changes(manifest, after, menu_keys, plan)
                 waiting = site_changes.privacy_waiting(archive_root, out_dir, plan.deferred)
                 every_page = bool(went and not waiting)
                 if menu_keys and not every_page:
@@ -36878,9 +37139,13 @@ def _site_payload(
             how = (f'Rebuilt {len(plan.rebuild)} of {records} record pages'
                    + (f', {written} of {photos} photo and gallery pages' if photos else '')
                    + ' and the lists; the rest were already up to date.')
+            back_note = site_changes.photos_back_note(plan)
+        else:
+            back_note = None
         return {'status': 'ok', 'messages': builder.messages, 'out_dir': out_dir, 'pages': pages,
                 'notes': (builder.place_notes + builder.question_notes + builder.cache_notes
-                          + ([how] if how else []) + ([menu_note] if menu_note else [])
+                          + ([how] if how else []) + ([back_note] if back_note else [])
+                          + ([menu_note] if menu_note else [])
                           + ([css_note] if css_note else [])
                           + waiting_notes),
                 'rebuilt': None if plan is None or resume else sorted(plan.rebuild),
@@ -37032,6 +37297,26 @@ def _up_to_date_payload(archive_root: Path, out_dir: Path, key: dict, *, mode: s
             'pages': key.get('pages') or 0,
             'notes': notes, 'rebuilt': [], 'deferred': [], 'skipped': [], 'swapped': True,
             'up_to_date': line}
+
+
+def _say_photos_left_out(builder: _SiteBuilder, announce, status) -> None:
+    """A full build is about to run without its photos (the photo catalog
+    is out of date, or missing or unreadable): say so now, naming `fha
+    photoindex`, so the owner can stop it and catalog the photos first
+    rather than find out at the end of a long build. The build goes on
+    either way, and the warning at the end still says it
+    (`_warn_photo_pages_left_out`). On a drawn view the sentence stays on
+    its last line while the build runs; otherwise it is printed."""
+    if not builder._photos_left_out_warning:
+        return
+    reason = _PHOTO_CATALOG_TROUBLE.get(builder.photos_status, 'the photo catalog cannot be used')
+    text = (f'{reason[:1].upper()}{reason[1:]}, so this build leaves out the photos: no Photos '
+            'page, no page for each photo, no galleries, and no row of photos on the people '
+            'and place pages. It carries on without them. To build with them, stop it '
+            '(Ctrl+C, or `fha site --stop`), run `fha photoindex`, then run `fha site` again.')
+    status.attention(site_status.PHOTOS_LEFT_OUT, text)
+    if announce is not None:
+        announce(text)
 
 
 def _resume_plan(builder: _SiteBuilder, journal, inputs: dict, *, mode: str, tools: str,
@@ -37831,8 +38116,9 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
 
     def announce(text: str) -> None:
         # Where a stopped build is carried on from, said as it starts. On a
-        # drawn view it waits for the end summary, among the notes.
-        if not screen and not getattr(args, 'quiet', False):
+        # drawn view it waits for the end summary, among the notes. Said
+        # once in a run (`--both` builds two sites that may say the same).
+        if not screen and not getattr(args, 'quiet', False) and text not in announced:
             print(text, file=sys.stderr)
             announced.add(text)   # said once: not again among the notes at the end
     try:
