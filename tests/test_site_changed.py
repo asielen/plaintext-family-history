@@ -710,6 +710,20 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_targeted(result)
         self.assertIn('s:s-ge9ac9h64p', result['rebuilt'])
         self.assert_matches_full()
+
+    def test_transcript_draft_marker_fixed_after_a_changed_build(self) -> None:
+        """A transcript's draft marker damaged, then closed properly, then
+        paired: each quick build agrees with a full one."""
+        rel = ('documents/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p/'
+               '1883-hunters-return-fairview_s-ge9ac9h64p.txt')
+        words = (self.root / rel).read_text(encoding='utf-8')
+        opening = '<!-- AI-DRAFT 2026-12-01 some-model - read from the scan -->'
+        for text in (f'{words}\nUnchecked AI-DRAFT reading.\n',
+                     f'{opening}\n{words}\n<!-- /AI-DRAFT -->\n'):
+            self.write(rel, text)
+            self.assert_targeted(self.changed_build())
+            self.assert_matches_full()
+
     def test_site_folder_edited_by_hand_builds_everything(self) -> None:
         page = self.out / 'index.html'
         page.write_text(page.read_text(encoding='utf-8') + '<!-- mine -->', encoding='utf-8')

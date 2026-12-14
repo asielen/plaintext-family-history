@@ -188,7 +188,7 @@
     {
       "path": ".agents/skills/transcribe-source/SKILL.md",
       "category": "operating",
-      "sha256": "c71a1643e63265aaa09373df81ce29397fd49f348d3b10a83a66ce1ff3bef683",
+      "sha256": "5f595a54918b0bf958fc069949bfaaf73393a435e38ade58bf12b4da5f673275",
       "spec_version": "2.79",
       "src": ".claude/skills/transcribe-source/SKILL.md"
     },
@@ -202,7 +202,7 @@
     {
       "path": ".agents/skills/write-biography/SKILL.md",
       "category": "operating",
-      "sha256": "8bdd908c649701ddd77543d4d018c618de6b97ad3fc09423f98ca6931b64a33e",
+      "sha256": "cd25cee6331a2455e2b3a1d24ea87bd7dcb527f90e91bd7b20d214e72ccb7be4",
       "spec_version": "2.79",
       "src": ".claude/skills/write-biography/SKILL.md"
     },
@@ -372,7 +372,7 @@
     {
       "path": ".claude/skills/transcribe-source/SKILL.md",
       "category": "operating",
-      "sha256": "c71a1643e63265aaa09373df81ce29397fd49f348d3b10a83a66ce1ff3bef683",
+      "sha256": "5f595a54918b0bf958fc069949bfaaf73393a435e38ade58bf12b4da5f673275",
       "spec_version": "2.79"
     },
     {
@@ -384,7 +384,7 @@
     {
       "path": ".claude/skills/write-biography/SKILL.md",
       "category": "operating",
-      "sha256": "8bdd908c649701ddd77543d4d018c618de6b97ad3fc09423f98ca6931b64a33e",
+      "sha256": "cd25cee6331a2455e2b3a1d24ea87bd7dcb527f90e91bd7b20d214e72ccb7be4",
       "spec_version": "2.79"
     },
     {
@@ -1285,7 +1285,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "695c50cdd677061aeb86bec3bbae0e49fed665109b142fab1ff86c16dfe24971",
+      "sha256": "fb783103efea2d9689eb45b5c9f04b77b76a5bf39ac317c5ab452293cc6980b4",
       "spec_version": "2.79",
       "src": "tools/_lib.py"
     },
@@ -1544,7 +1544,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "5bcc95b909c2f4899972dd6fa166893216948ff971010e0ea67fed4c664dfbaa",
+      "sha256": "1588b669fab33bf9d9dce7e798a3e38c4347f32f632c0d5297ee2923617a836e",
       "spec_version": "2.79",
       "src": "tools/lint.py"
     },
@@ -1600,7 +1600,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "268b1f0608200328a7fb1690bf1b2e27081595b6258ca260480977f3bedf883b",
+      "sha256": "4e308ea4695b1d97628fd9f7dfee757d63dec9ac9a07d879f0491054c0a55249",
       "spec_version": "2.79",
       "src": "tools/process.py"
     },
@@ -1859,7 +1859,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "ccc5402875578590cdcb12bd3c51f5f998bda6eab104a18266b3f1429d12dcf4",
+      "sha256": "0ca0398e21e4258a34eb4b72f92a106cb78558785bd21fc3e7a2a2a79d1c24e9",
       "spec_version": "2.79",
       "src": "tools/site.py"
     },
@@ -2798,7 +2798,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "e62a13ca117c93e120bf259ffeeccc26f72768fead5ccc132772915f7da88b51",
+      "sha256": "3cdda3f1e417de715dcd997892a54be54aa9b6ee772d787f60bec76e98705fd0",
       "spec_version": "2.79",
       "src": "TOOLING.md"
     },

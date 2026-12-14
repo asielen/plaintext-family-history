@@ -599,6 +599,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 picture? unreviewed | verified | unmarked | damaged
 #    transcript_text_is_unchecked - that state collapsed to the one question a
 #                                 consumer asks (damaged counts as unchecked)
+#    check_transcript_markers, transcript_words_for_publication - the ONE judge of a
+#                                 transcript's draft marker (one line, or an opening and a
+#                                 closing line, are well formed); site, lint W209, process --more
+#    source_text_files         - which attached files a source page prints the words of
 #    GENERATED_PREFIX, is_generated_text, is_generated_file - GENERATED-header ownership test
 #    generated_marker_date, generated_text_differs - the date in a GENERATED marker
 #                                 means "last changed": a rewrite differing only there is skipped
@@ -20826,7 +20830,7 @@ def transcript_review_state(text: str) -> str:
     file unreviewed, because the marker sits at the END of the span it covers
     and a file carrying both has an unchecked span in it somewhere.
     """
-    body = text or ''
+    body = _unpair_draft_markers(text or '')[0]
     has_draft_word = 'AI-DRAFT' in body
     has_accepted_word = 'AI-ACCEPTED' in body
     if not has_draft_word and not has_accepted_word:
@@ -20840,6 +20844,175 @@ def transcript_review_state(text: str) -> str:
     if _AI_DRAFT_MARK_RE.search(body):
         return TRANSCRIPT_UNREVIEWED
     return TRANSCRIPT_VERIFIED
+
+
+def source_text_files(files) -> dict[str, str]:
+    """The attached files whose words a source page shows, from its
+    `source_files` rows in their order: {'transcript': path, 'translation':
+    path}, each slot only when there is one. A transcript or transcription
+    comes first, then extracted text, then a typed record with no role (an
+    obituary kept as a text file is the record's own words, SPEC §6).
+    `_read_source_texts` reads them, and `fha site trace` names them."""
+    wanted = {'transcript': 0, 'transcription': 0, 'extracted-text': 1, '': 2,
+              'translation': 0}
+    best: dict[str, tuple[int, str]] = {}
+    for f in files:
+        role = (f['role'] or '').strip().lower()
+        if role not in wanted or Path(f['path'] or '').suffix.lower() not in TRANSCRIPT_TEXT_SUFFIXES:
+            continue
+        slot = 'translation' if role == 'translation' else 'transcript'
+        if slot not in best or wanted[role] < best[slot][0]:
+            best[slot] = (wanted[role], f['path'])
+    return {slot: rel for slot, (_rank, rel) in best.items()}
+
+
+# ── A transcript's draft marker: the one reading of it ──────────────────────
+# A transcript companion is written two ways. The transcribe-source skill's
+# own form is one `<!-- AI-DRAFT … -->` line after the words. The other, the
+# one a person or an agent reaches for without being told, is a pair: an
+# opening line above the words and `<!-- /AI-DRAFT -->` below them. The tools
+# used to read only the first, so a pair came out as "damaged" and the site
+# left the whole transcription off its page, with nothing saying so until the
+# site was built (#818). Reading is liberal: both forms are well formed. What
+# the tools write is still the one-line form.
+#
+# `check_transcript_markers` is the ONE place that decides "damaged" for a
+# transcript. The family site (what to print and the warning), `fha lint`
+# (W209) and `fha process --more` (the line it prints when it attaches one)
+# all call it, so they cannot disagree about which files the site leaves off.
+
+_AI_DRAFT_CLOSER_RE = re.compile(r'<!--\s*/\s*AI-DRAFT\s*-->')
+
+
+def _unpair_draft_markers(text: str) -> tuple[str, list[tuple[int, int]]]:
+    """`text` with the paired form made into the one-opening form, and the
+    `[start, end)` spans (offsets into `text`) that were taken out; empty when
+    the text holds no pair.
+
+    A closing `<!-- /AI-DRAFT -->` pairs with the nearest opening marker
+    above it that no closer has taken; the closer goes. An opening that was
+    paired goes too unless it is the first marker in the file: a transcript
+    with a pair on each page is one unreviewed reading, and an opening kept
+    for every page would cut the page above it (a marker covers the text up
+    to it, SPEC section 16c). A closer with no opening to take stays in the
+    text, where the caller finds it damaged."""
+    tokens = sorted(
+        [(m.start(), m.end(), True) for m in _AI_DRAFT_MARK_RE.finditer(text)]
+        + [(m.start(), m.end(), False) for m in _AI_DRAFT_CLOSER_RE.finditer(text)])
+    stack: list[tuple[int, int]] = []
+    paired: list[tuple[int, int]] = []
+    last_end = 0
+    for start, end, is_open in tokens:
+        if start < last_end:
+            continue           # inside a comment already read
+        last_end = end
+        if is_open:
+            stack.append((start, end))
+        elif stack:
+            paired.append(stack.pop())
+            paired.append((start, end))
+    if not paired:
+        return text, []
+    first_open = min(start for start, _end, is_open in tokens if is_open)
+    removed = sorted((s, e) for s, e in paired if s != first_open)
+    out: list[str] = []
+    pos = 0
+    for start, end in removed:
+        out.append(text[pos:start])
+        pos = end
+    out.append(text[pos:])
+    return ''.join(out), removed
+
+
+class TranscriptMarkers(NamedTuple):
+    """What `check_transcript_markers` found. `text` is the transcript with
+    a paired marker made into the one-opening form (what to read the words
+    from); `problem` is None when the markers are well formed, else one plain
+    sentence for the owner that starts with the line (`line 4: ...`);
+    `line` is that line, counted from 1; `paired` says the file used the
+    opening-and-closing form."""
+    text: str
+    problem: str | None
+    line: int | None
+    paired: bool
+
+
+def _blank_out(text: str, spans: list[tuple[int, int]]) -> str:
+    """`text` with each span's characters replaced by spaces (newlines kept),
+    so an offset or a line number in the result is the same in `text`."""
+    out = list(text)
+    for start, end in spans:
+        for i in range(start, end):
+            if out[i] != '\n':
+                out[i] = ' '
+    return ''.join(out)
+
+
+_TRANSCRIPT_LEFT_OFF = ('Until then the family site leaves this whole transcription off the '
+                        "record's page.")
+
+
+def check_transcript_markers(text: str) -> TranscriptMarkers:
+    """Will the family site read this transcript's draft markers, or leave the
+    whole transcription off as damaged? The only judge of that, for the site,
+    `fha lint` (W209) and `fha process --more`.
+
+    Well formed: no marker at all; a `<!-- AI-ACCEPTED ... -->`; the one-line
+    `<!-- AI-DRAFT ... -->` after (or before) the words; an opening and a
+    closing `<!-- /AI-DRAFT -->` around them. Damaged is exactly what
+    `strip_unaccepted_drafts` calls damaged once a paired closer is taken out:
+    the words AI-DRAFT in visible text, an opening comment that never reaches
+    its `-->`, a closing line with no opening above it. `problem` says which,
+    and the fix, in words an owner can act on."""
+    text = text or ''
+    if 'AI-DRAFT' not in text and 'AI-ACCEPTED' not in text:
+        return TranscriptMarkers(text, None, None, False)
+    plain, removed = _unpair_draft_markers(text)
+    paired = bool(removed)
+    if strip_unaccepted_drafts(plain)[1] is None:
+        return TranscriptMarkers(plain, None, None, paired)
+
+    # Name the first place a marker word stands outside a complete marker, by
+    # the line it is on in the file as written: the paired parts are blanked
+    # (not removed) so every offset is the original's.
+    base = _blank_out(text, removed)
+    cuts = _draft_cuts(base) if 'AI-DRAFT' in base else []
+    visible = _blank_out(base, [m.span() for rx in (_AI_DRAFT_MARK_RE, _AI_ACCEPTED_MARK_RE)
+                                for m in rx.finditer(base)])
+    found = [m for m in re.finditer(r'AI-(?:DRAFT|ACCEPTED)', visible)
+             if not any(cs <= m.start() < ce for cs, ce in cuts)]
+    where = found[0].start() if found else max(text.find('AI-DRAFT'), 0)
+    word = text[where:where + 8] if text[where:where + 8] == 'AI-DRAFT' else 'AI-ACCEPTED'
+    line = text.count('\n', 0, where) + 1
+    tail = base[base.rfind('\n', 0, where) + 1:where]
+    if re.search(r'<!--\s*/\s*$', tail):
+        sentence = (f'line {line}: a closing "<!-- /{word} -->" line has no opening '
+                    f'"<!-- {word} ... -->" above it. Delete that closing line, or put the '
+                    'opening marker above the words it closes.')
+    elif re.search(r'<!--\s*$', tail):
+        sentence = (f'line {line}: the marker "<!-- {word}" is never closed with "-->". '
+                    'Add " -->" at the end of that marker.')
+    else:
+        sentence = (f'line {line}: the words {word} stand in the text, outside a comment '
+                    'marker. Delete them, or write them as a marker: '
+                    '"<!-- AI-DRAFT 2026-12-01 model - note -->".')
+    return TranscriptMarkers(plain, f'{sentence} {_TRANSCRIPT_LEFT_OFF}', line, paired)
+
+
+def transcript_words_for_publication(text: str, *, drop_private: bool) -> tuple[str, TranscriptMarkers]:
+    """The words of a transcript a page may print, and what was found.
+
+    `(kept, markers)`: `kept` is the text with its draft markers and, when
+    `drop_private`, its private fences cut (`withhold_private_and_drafts`,
+    run on the paired form made one-opening); it is empty, with
+    `markers.problem` set, when a marker is damaged."""
+    marks = check_transcript_markers(text)
+    if marks.problem is not None:
+        return '', marks
+    kept, problem = withhold_private_and_drafts(marks.text, drop_private=drop_private)
+    if problem is not None:        # not reachable while both read the same text
+        return '', marks._replace(problem=f'{problem} {_TRANSCRIPT_LEFT_OFF}')
+    return kept, marks
 
 
 def transcript_text_is_unchecked(text: str) -> bool:

@@ -211,6 +211,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     EXIT_CLEAN,
+    TRANSCRIPT_TEXT_SUFFIXES,
+    check_transcript_markers,
     FILENAME_SOURCE_ID_RE,
     print_index_after_write,
     attachment_base,
@@ -4979,6 +4981,28 @@ def _outside_roots_message(
             "the archive's folders. Move it into the inbox first, then run this again.")
 
 
+def _transcript_marker_note(more_file: Path, role: str | None, shown: str) -> str:
+    """The one line `--more` prints when the file it attaches is a transcript
+    whose draft marker the family site would read as damaged ("" otherwise).
+
+    The site leaves such a transcription off its page whole, and until now
+    nothing said so before the site was built (#818). `fha lint` says the same
+    thing as W209; both ask `_lib.check_transcript_markers`, so they agree."""
+    if (role or '').strip().lower() not in ('transcript', 'transcription', 'translation',
+                                            'extracted-text'):
+        return ''
+    if more_file.suffix.lower() not in TRANSCRIPT_TEXT_SUFFIXES:
+        return ''
+    try:
+        marks = check_transcript_markers(more_file.read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError):
+        return ''
+    if marks.problem is None:
+        return ''
+    return (f'WARNING: the draft marker in {shown} is damaged, {marks.problem} '
+            'Fix the file, then run `fha lint` to check it.')
+
+
 def _attach_more_engine(
     archive_root: Path,
     fha_config: dict,
@@ -5424,6 +5448,7 @@ def _attach_more_engine(
     more_dest_display = (new_name if new_path.parent == more_file.parent
                          else _rel(new_path, archive_root))
     takes_keyword = _document_takes_keyword(new_path)
+    marker_note = _transcript_marker_note(more_file, file_role, more_dest_display)
 
     if dry_run:
         if takes_keyword:
@@ -5456,6 +5481,8 @@ def _attach_more_engine(
                       '(required for the attached DNA file).')
         print(f'[dry-run] Would add files: entry ({role_said}) to '
               f'{_rel(record_path, archive_root)}')
+        if marker_note:
+            print(marker_note)
         return EXIT_CLEAN
 
     undo: list = []
@@ -5563,6 +5590,8 @@ def _attach_more_engine(
         print(f'Set restricted: dna on {_rel(record_path, archive_root)} '
               '(required for the attached DNA file).')
     print(f'Added files: entry ({role_said}) to {_rel(record_path, archive_root)}')
+    if marker_note:
+        print(marker_note)
     return EXIT_CLEAN
 
 

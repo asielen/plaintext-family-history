@@ -438,6 +438,8 @@ from _lib import (
     vital_subjects,
     PLACE_SPAN_MAX_GAP,
     TRANSCRIPT_TEXT_SUFFIXES,  # the typed-text kinds a record's words are read from
+    source_text_files,  # which attached files a source page prints the words of
+    transcript_words_for_publication,  # a transcript's words, its draft markers read
     format_size,
     read_page_sections,        # SPEC §9 `page_sections:` (the map, the roles panel)
     external_profile_links,    # SPEC A.7: the "Elsewhere" links
@@ -8016,26 +8018,6 @@ _STOP_ORDER = ('birth', 'baptism', 'marriage', 'divorce', 'death', 'burial', 'im
                'residence', 'census', 'military', 'education', 'occupation')
 
 
-def source_text_files(files) -> dict[str, str]:
-    """The attached files whose words a source page shows, from its
-    `source_files` rows in their order: {'transcript': path, 'translation':
-    path}, each slot only when there is one. A transcript or transcription
-    comes first, then extracted text, then a typed record with no role (an
-    obituary kept as a text file is the record's own words, SPEC §6).
-    `_read_source_texts` reads them, and `fha site trace` names them."""
-    wanted = {'transcript': 0, 'transcription': 0, 'extracted-text': 1, '': 2,
-              'translation': 0}
-    best: dict[str, tuple[int, str]] = {}
-    for f in files:
-        role = (f['role'] or '').strip().lower()
-        if role not in wanted or Path(f['path'] or '').suffix.lower() not in TRANSCRIPT_TEXT_SUFFIXES:
-            continue
-        slot = 'translation' if role == 'translation' else 'transcript'
-        if slot not in best or wanted[role] < best[slot][0]:
-            best[slot] = (wanted[role], f['path'])
-    return {slot: rel for slot, (_rank, rel) in best.items()}
-
-
 def _journey_stops(entries) -> tuple[list[dict], list, list]:
     """One person's stops, from their records in the timeline's order, each
     with the pin it lands on (None for a place with no map position): the
@@ -14753,8 +14735,9 @@ class _SiteBuilder:
                 text = path.read_text(encoding='utf-8')
             except (OSError, UnicodeDecodeError, ValueError):
                 continue   # missing on disk or unreadable: the Files list says so
-            kept, problem = withhold_private_and_drafts(text, drop_private=self._drop_private(text))
-            if problem is not None:
+            kept, marks = transcript_words_for_publication(
+                text, drop_private=self._drop_private(text))
+            if marks.problem is not None:
                 self.messages.append(
                     f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove the '
                     'draft, then rebuild. Until then its words are not shown on the record\'s page.')

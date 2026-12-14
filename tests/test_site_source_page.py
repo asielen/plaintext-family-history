@@ -301,6 +301,93 @@ class TranscriptionTests(_SourcePage):
         self.assertNotIn('wheat', page)
         self.assertNotIn('AI-DRAFT', page)
 
+    OPEN = '<!-- AI-DRAFT 2026-12-01 some-model - transcript of letter.jpg; not yet checked -->'
+
+    def put_transcript(self, text):
+        self.seed_letter()
+        self.file('s-eeeeeeeeee', 'documents/letters/letter-transcript_s-eeeeeeeeee.md', 'transcript',
+                  text=text)
+
+    @staticmethod
+    def damage_warnings(res):
+        return [m for m in res['messages'] if 'draft marker' in m and 'damaged' in m]
+
+    def test_a_transcript_with_a_closing_draft_line_shows_on_both_sites(self):
+        # The natural way to write a paired marker: an opening line, the
+        # words, a closing line. It used to read as damaged and the whole
+        # transcription was left off the page.
+        self.put_transcript(f'{self.OPEN}\nDear sister, the wheat is in.\n<!-- /AI-DRAFT -->\n')
+        shared = self.build()
+        linked_dir = self.root / 'linked'
+        linked = self.build(linked=True, out=linked_dir)
+        for page in (self.page('s-eeeeeeeeee'), self.page('s-eeeeeeeeee', out=linked_dir)):
+            self.assertIn('Dear sister, the wheat is in.', page)
+            self.assertNotIn('AI-DRAFT', page)
+            self.assertNotIn('&lt;!--', page)
+        self.assertEqual(self.damage_warnings(shared) + self.damage_warnings(linked), [])
+
+    def test_the_closing_line_is_not_left_in_the_words(self):
+        self.put_transcript(f'{self.OPEN}\nDear sister.\n\nThe wheat is in.\n<!-- /AI-DRAFT -->\n')
+        self.build()
+        page = self.page('s-eeeeeeeeee')
+        self.assertIn('Dear sister.', page)
+        self.assertIn('The wheat is in.', page)
+        self.assertNotIn('/AI-DRAFT', page)
+
+    def test_a_transcript_with_one_opening_marker_reads_as_before(self):
+        self.put_transcript(f'{self.OPEN}\nDear sister, the wheat is in.\n')
+        res = self.build()
+        self.assertIn('Dear sister, the wheat is in.', self.page('s-eeeeeeeeee'))
+        self.assertEqual(self.damage_warnings(res), [])
+
+    def test_each_page_of_a_transcript_may_carry_its_own_pair(self):
+        self.put_transcript(f'{self.OPEN}\n[Page 1]\nFirst words.\n<!-- /AI-DRAFT -->\n\n'
+                            f'{self.OPEN}\n[Page 2]\nSecond words.\n<!-- /AI-DRAFT -->\n')
+        res = self.build()
+        page = self.page('s-eeeeeeeeee')
+        self.assertIn('First words.', page)
+        self.assertIn('Second words.', page)
+        self.assertEqual(self.damage_warnings(res), [])
+
+    def test_a_private_fence_in_a_paired_transcript_is_still_cut_on_the_shared_site(self):
+        self.put_transcript(f'{self.OPEN}\nDear sister.\n<!-- private -->Aunt owes us money.'
+                            '<!-- /private -->\n<!-- /AI-DRAFT -->\n')
+        self.build()
+        linked_dir = self.root / 'linked'
+        self.build(linked=True, out=linked_dir)
+        self.assertIn('Dear sister.', self.page('s-eeeeeeeeee'))
+        self.assertNotIn('owes us money', self.page('s-eeeeeeeeee'))
+        self.assertIn('owes us money', self.page('s-eeeeeeeeee', out=linked_dir))
+
+    def test_the_words_of_a_recording_that_may_not_play_stay_home_in_the_paired_form_too(self):
+        self.seed_letter()
+        self.file('s-eeeeeeeeee', 'documents/interviews/talk_s-eeeeeeeeee.mp3', 'recording')
+        self.file('s-eeeeeeeeee', 'documents/interviews/talk-transcript_s-eeeeeeeeee.md', 'transcript',
+                  text=f'{self.OPEN}\nWe moved to Fairview.\n<!-- /AI-DRAFT -->\n')
+        self.build()
+        self.assertNotIn('We moved to Fairview', self.page('s-eeeeeeeeee'))
+        out = self.root / 'linked'
+        self.build(linked=True, out=out)
+        self.assertIn('We moved to Fairview', self.page('s-eeeeeeeeee', out=out))
+
+    def test_a_damaged_marker_is_still_left_off_with_the_build_warning(self):
+        self.seed_letter()
+        rel = 'documents/letters/letter-transcript_s-eeeeeeeeee.md'
+        for what, text in (
+                ('words in visible text', 'Dear sister.\nUnchecked AI-DRAFT reading.\n'),
+                ('a closing line with no opening', 'Dear sister.\n<!-- /AI-DRAFT -->\n'),
+                ('an opening that never closes', '<!-- AI-DRAFT 2026-12-01 m\nDear sister.\n'),
+                ('a second closing line', f'{self.OPEN}\nDear sister.\n<!-- /AI-DRAFT -->\n'
+                                          '<!-- /AI-DRAFT -->\n')):
+            with self.subTest(what):
+                self.conn.execute('DELETE FROM source_files')
+                self.file('s-eeeeeeeeee', rel, 'transcript', text=text)
+                res = self.build()
+                self.assertNotIn('Dear sister.', self.page('s-eeeeeeeeee'))
+                warns = self.damage_warnings(res)
+                self.assertEqual(len(warns), 1, res['messages'])
+                self.assertIn(rel, warns[0])
+
     def test_a_translation_shows_under_its_own_heading_and_the_language_is_marked(self):
         self.seed_letter()
         path = self.root / 'sources/letter/src_s-eeeeeeeeee.md'

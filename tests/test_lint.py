@@ -36,6 +36,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -2630,6 +2631,95 @@ Twenty-two pages, all picture.
 _IMAGE = (f'documents/charts/harkness-chart_{_W124_SID}.jpg', 'front')
 _TRANSCRIPT = (f'documents/charts/harkness-chart-transcript_{_W124_SID}.md',
                'transcript')
+
+
+class TranscriptDraftMarkerTests(unittest.TestCase):
+    """W209: a draft marker in a transcript the family site will treat as
+    damaged. The site leaves that whole transcript off the record's page and
+    only the site build said so, long after the file was written."""
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        (self.root / 'fha.yaml').write_text(
+            'roots:\n  documents: documents\n', encoding='utf-8')
+        (self.root / 'people').mkdir()
+        (self.root / 'sources' / 'other').mkdir(parents=True)
+
+    def _lint(self, text: str, role: str = 'transcript') -> list:
+        path, _role = _TRANSCRIPT
+        (self.root / 'sources' / 'other'
+         / f'harkness-chart_{_W124_SID.lower()}.md').write_text(
+            _W124_SOURCE.format(
+                sid=_W124_SID, status='accepted',
+                files=f'\n  - file: {path}\n    role: {role}'), encoding='utf-8')
+        on_disk = self.root / path
+        on_disk.parent.mkdir(parents=True, exist_ok=True)
+        on_disk.write_bytes(text.encode('utf-8'))
+        findings, _ = lint._run_lint_core(self.root, {})
+        return [f for f in findings if f.code == 'W209']
+
+    OPEN = '<!-- AI-DRAFT 2026-12-01 some-model - read from the scan -->'
+
+    def test_the_form_in_the_issue_is_clean(self) -> None:
+        self.assertEqual(self._lint(f'{self.OPEN}\nRose Harkness.\n<!-- /AI-DRAFT -->\n'), [])
+
+    def test_the_end_of_file_form_is_clean(self) -> None:
+        self.assertEqual(self._lint(f'Rose Harkness.\n\n{self.OPEN}\n'), [])
+
+    def test_an_accepted_or_unmarked_transcript_is_clean(self) -> None:
+        self.assertEqual(self._lint('Rose.\n<!-- AI-ACCEPTED 2026-12-01 m (accepted 2026-12-02) -->\n'), [])
+        self.assertEqual(self._lint('Rose Harkness.\n'), [])
+
+    def test_the_words_in_visible_text_are_reported_with_file_and_line(self) -> None:
+        found = self._lint('Rose Harkness.\nUnchecked AI-DRAFT reading.\n')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertEqual(found[0].severity, 'W')
+        self.assertIn('harkness-chart-transcript_', found[0].path)
+        self.assertIn('line 2', found[0].message)
+        self.assertIn('off the record', found[0].message)
+        self.assertIn('Delete', found[0].message)    # the fix, in plain words
+
+    def test_a_closing_line_with_no_opening_is_reported(self) -> None:
+        found = self._lint('Rose Harkness.\n\n<!-- /AI-DRAFT -->\n')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertIn('line 3', found[0].message)
+        self.assertIn('closing', found[0].message)
+
+    def test_an_opening_marker_that_never_closes_is_reported(self) -> None:
+        found = self._lint('<!-- AI-DRAFT 2026-12-01 some-model\nRose Harkness.\n')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertIn('line 1', found[0].message)
+        self.assertIn('-->', found[0].message)
+
+    def test_a_second_closing_line_is_reported(self) -> None:
+        found = self._lint(f'{self.OPEN}\nRose.\n<!-- /AI-DRAFT -->\n<!-- /AI-DRAFT -->\n')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertIn('line 4', found[0].message)
+
+    def test_it_reads_the_same_files_the_site_reads(self) -> None:
+        # A photo's caption file or a role the site never prints is not read.
+        self.assertEqual(self._lint('Rose AI-DRAFT.\n', role='front'), [])
+        self.assertEqual(len(self._lint('Rose AI-DRAFT.\n', role='translation')), 1)
+        self.assertEqual(len(self._lint('Rose AI-DRAFT.\n', role='extracted-text')), 1)
+
+    def test_it_is_a_warning_that_moves_the_run_off_exit_0(self) -> None:
+        self._lint('Rose AI-DRAFT.\n')
+        result = lint.run_lint(self.root, {})
+        self.assertIn('W209', [m.code for m in result.messages])
+
+    def test_lint_and_the_site_agree_on_what_is_damaged(self) -> None:
+        # One function decides, so no text is damaged to one and fine to the other.
+        from _lib import check_transcript_markers, withhold_private_and_drafts
+        for text in (
+                'Rose AI-DRAFT.\n', '<!-- /AI-DRAFT -->\n', '<!-- AI-DRAFT x\nRose.\n',
+                f'{self.OPEN}\nRose.\n<!-- /AI-DRAFT -->\n', f'Rose.\n{self.OPEN}\n',
+                'Rose.\n<!-- AI-ACCEPTED x -->\n', 'Rose.\n'):
+            with self.subTest(text=text):
+                marks = check_transcript_markers(text)
+                _kept, problem = withhold_private_and_drafts(marks.text, drop_private=True)
+                self.assertEqual(marks.problem is not None, problem is not None)
+                self.assertEqual(bool(self._lint(text)), marks.problem is not None)
 
 
 class UntranscribedEvidenceTests(unittest.TestCase):
