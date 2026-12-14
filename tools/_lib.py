@@ -20835,14 +20835,15 @@ def source_text_files(files) -> dict[str, str]:
 # attaches one) all call it, so they cannot disagree about which files the
 # site leaves off.
 
-# A well-formed marker line holds no `<!--` of its own. A marker that lost its
+# A well-formed marker is ONE line, `<!--` to `-->`, and holds no `<!--` of its
+# own (the tools write one line; a marker split over two is damaged). A marker that lost its
 # `-->` therefore stops matching at the next comment instead of running on to
 # that comment's arrow (a `<!-- private -->` fence's, say, which would hide
 # the fence from the privacy cut and print the fenced words); the lost arrow
 # shows up as a marker word left over, which is damaged. The stop also keeps
 # a file of thousands of broken markers linear to read.
-_T_OPEN_RE = re.compile(r'<!--\s*AI-(DRAFT|ACCEPTED)\b(?:(?!<!--|-->).)*-->', re.S)
-_T_CLOSE_RE = re.compile(r'<!--\s*/\s*AI-(?:DRAFT|ACCEPTED)\b(?:(?!<!--|-->).)*-->', re.S)
+_T_OPEN_RE = re.compile(r'<!--[ \t]*AI-(DRAFT|ACCEPTED)\b(?:(?!<!--|-->).)*-->')
+_T_CLOSE_RE = re.compile(r'<!--[ \t]*/[ \t]*AI-(?:DRAFT|ACCEPTED)\b(?:(?!<!--|-->).)*-->')
 
 
 def _paired_closer_spans(text: str) -> list[tuple[int, int]]:
@@ -20947,9 +20948,9 @@ def check_transcript_markers(text: str) -> TranscriptMarkers:
         word = found.group(0)
         line = text.count('\n', 0, where) + 1
         tail = base[base.rfind('\n', 0, where) + 1:where]
-        close_at, open_at = text.find('-->', where), text.find('<!--', where)
-        arrow_ahead = close_at != -1 and (open_at == -1 or close_at < open_at)
-        if re.search(r'<!--\s*/\s*$', tail):
+        eol = text.find('\n', where)
+        arrow_ahead = '-->' in text[where:eol if eol != -1 else len(text)]
+        if re.search(r'<!--[ \t]*/[ \t]*$', tail):
             if arrow_ahead:
                 sentence = (f'line {line}: a closing "<!-- /{word} -->" line closes nothing: '
                             'each closing line closes the nearest opening marker above it, and '
@@ -20958,7 +20959,7 @@ def check_transcript_markers(text: str) -> TranscriptMarkers:
             else:
                 sentence = (f'line {line}: the closing marker line "<!-- /{word}" is missing '
                             'its closing "-->". Add "-->" at the end of that line.')
-        elif re.search(r'<!--\s*$', tail):
+        elif re.search(r'<!--[ \t]*$', tail):
             sentence = (f'line {line}: the opening marker line "<!-- {word}" is missing its '
                         'closing "-->". Add " -->" at the end of that line.')
         elif '<!--' in tail:

@@ -2751,6 +2751,29 @@ class TranscriptDraftMarkerTests(unittest.TestCase):
         self.assertIn('<!-- AI-DRAFT', found[0].message)
         self.assertIn('<!-- /AI-DRAFT -->', found[0].message)
 
+    def test_a_marker_is_one_line_so_an_ordinary_arrow_later_is_not_its_end(self) -> None:
+        from _lib import transcript_words_for_publication
+        for text, line in (
+                ('<!-- AI-DRAFT x\nDear Ma --> see over\nlove\n', 1),
+                (f'{self.OPEN}\nwords\n<!-- /AI-DRAFT\nmore --> x\n', 3),
+                ('<!-- AI-DRAFT 2026-12-01\nmodel -->\nThomas.\n', 1)):   # a split marker
+            with self.subTest(text=text):
+                found = self._lint(text)
+                self.assertEqual(len(found), 1, text)
+                self.assertIn(f'line {line}', found[0].message)
+                self.assertIn('missing its closing', found[0].message)
+                kept, marks = transcript_words_for_publication(text, drop_private=True)
+                self.assertEqual(kept, '')
+                self.assertIsNotNone(marks.problem)
+
+    def test_an_innocent_arrow_in_the_words_still_prints_untouched(self) -> None:
+        from _lib import transcript_words_for_publication
+        for text in (f'{self.OPEN}\nGo --> over the page\n', 'Go --> over the page\n'):
+            kept, marks = transcript_words_for_publication(text, drop_private=True)
+            self.assertIsNone(marks.problem, text)
+            self.assertIn('Go --> over the page', kept)
+            self.assertEqual(self._lint(text), [])
+
     def test_a_stray_arrow_after_a_marker_is_reported(self) -> None:
         found = self._lint('<!-- AI-DRAFT 2026 a --> b -->\nThomas.\n')
         self.assertEqual(len(found), 1)
