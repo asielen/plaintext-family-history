@@ -631,6 +631,30 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_matches_full('Clara named again')
         self.assertTrue(family.is_file())
 
+    def test_two_parents_whose_only_child_is_held_back_lose_their_page(self) -> None:
+        """Edith is Warren and Clara's only child together: held back by
+        request, her page and their family page go at once and no page links
+        either. Like any person held back, she goes into the pending-rebuild
+        log as a privacy entry, and the pages it names wait for the full
+        build (other people's chart data renumbers its Private cards); the
+        full build brings both pages back once she is shown again."""
+        edith = 'people/stubs/hartley__edith_louise_p-5e6f7g8h9j.md'
+        family = self.out / 'families' / 'p-6f7g8h9jka_p-7g8h9jkamb.html'
+        self.assertTrue(family.is_file())
+        self.edit(edith, 'living: false', 'living: false\nrestricted: by-request')
+        # A privacy change: logged for the full build, as for any person
+        # held back; her parents' family page goes at once all the same.
+        self.assert_privacy_waiting(self.changed_build(), 'p-5e6f7g8h9j',
+                                    exact_for=['p-5e6f7g8h9j'])
+        self.assertFalse(family.exists())
+        for page in self.out.rglob('*.html'):
+            self.assertNotIn('p-6f7g8h9jka_p-7g8h9jkamb', page.read_text(encoding='utf-8'), page)
+        self.edit(edith, 'living: false\nrestricted: by-request', 'living: false')
+        self.changed_build()
+        self.full_build()
+        self.assert_matches_full('Edith shown again')
+        self.assertTrue(family.is_file())
+
     def test_a_marriage_recorded_later_keeps_the_family_page_where_it_was(self) -> None:
         """George and Edith's family page is at the same address before and
         after a marriage record for them, and only then says married."""

@@ -418,7 +418,7 @@ class ChartScriptTests(unittest.TestCase):
         # unmarried couples are exactly the ones `_chart_unwed_unions` names.
         people = {
             'a': {'n': 'Josiah', 'sp': [['w', '1872', '']]}, 'r': {'n': 'Ruth'},
-            'w': {'n': 'Anna'}, 's': {'n': 'Step'}, 'af': {'n': 'Adoptive'},
+            'w': {'n': 'Anna', 'sp': [['a', '1872', '']]}, 's': {'n': 'Step'}, 'af': {'n': 'Adoptive'},
             'm1': {'n': 'One'}, 'm2': {'n': 'Two'}, 'x1': {'pv': 1},
             'k1': {'n': 'Amos', 'p': [['a', '', ''], ['r', '', '']], 'b': 1866},
             'k2': {'n': 'Henry', 'p': [['a', '', ''], ['w', '', '']], 'b': 1874},
@@ -427,6 +427,11 @@ class ChartScriptTests(unittest.TestCase):
                                         ['m2', 'adoptive', '']], 'b': 1890},
             'k5': {'n': 'Mixed', 'p': [['r', '', ''], ['m1', 'adoptive', '']], 'b': 1891},
             'k6': {'n': 'Hidden', 'p': [['m2', '', ''], ['x1', '', '']], 'b': 1892},
+            'f1': {'n': 'Foster one'}, 'f2': {'n': 'Foster two'},
+            'k7': {'n': 'Fostered', 'p': [['f1', 'foster', ''], ['f2', 'foster', '']], 'b': 1893},
+            'g1': {'n': 'Guardian'}, 'k8': {'n': 'Ward', 'p': [['f1', 'guardian', ''],
+                                                              ['g1', 'guardian', '']], 'b': 1894},
+            'k9': {'n': 'Kept home', 'p': [['g1', '', ''], ['w', '', '']], 'pv': 1},
         }
         js = node(CHARTS_JS, f"""
             const data = {{people: {json.dumps(people)}}};
@@ -446,6 +451,18 @@ class ChartScriptTests(unittest.TestCase):
         self.assertEqual(py, js)
         self.assertEqual(py['a'], ['r'])
         self.assertEqual(py['m2'], ['x1'])
+        self.assertEqual(py['f1'], ['f2', 'g1'])
+        # The pages are the chart's couples less those with no child the
+        # page can show by birth or adoption: the foster and guardian
+        # couples and the one whose only child is a Private card.
+        sheets = {root: sorted(o for o, cs in site._chart_unwed_unions(
+                      people, root, kids.get(root, [])).items()
+                      if any(site._unwed_sheet_child(people, c, root, o) for c in cs))
+                  for root in sorted(people)}
+        self.assertEqual(sheets['a'], ['r'])
+        for root in ('f1', 'f2', 'g1', 'w'):
+            self.assertEqual(sheets[root], [], root)
+        self.assertEqual(py['g1'], ['f1', 'w'])
 
     def test_an_about_marriage_year_still_orders_the_families(self):
         # The first family's child was born in 1866; the marriage is dated

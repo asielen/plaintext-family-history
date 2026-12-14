@@ -86,6 +86,8 @@ class FamilyGroupTests(_Base):
         self.assertRegex(page, r'Harriet Webb</a> <a class="fgs-down" href="p-cccccccccc_p-jjjjjjjjjj.html"'
                                r'[^>]*><svg[^>]*>.*?</svg>Family sheet</a>')
         self.assertIn('Last updated 4 March 2026.', page)
+        # Only married children: the column stays "Married".
+        self.assertIn('<th>Married</th></tr></thead>', page)
 
     def test_married_shows_the_rings_the_person_pages_show(self):
         # The marriage's own page draws "Married" with the two rings his and
@@ -440,11 +442,14 @@ class CoParentSheetTests(_Base):
             page = self._read(f'persons/{pid}.html')
             plain = page[page.index('class="ptree-plain"'):page.index('</ul>', page.index('class="ptree-plain"'))]
             with self.subTest(pid):
-                self.assertRegex(plain, r'<li>Other parent: <a href="p-[ab]{10}\.html">[^<]+</a>\. '
-                                        r'Child: <a href="p-cccccccccc\.html">Calvin Hartley</a>\.'
+                # In the sheet's own words, never "Other parent", which
+                # reads as another parent of the person.
+                self.assertRegex(plain, r'<li>Child with <a href="p-[ab]{10}\.html">[^<]+</a>: '
+                                        r'<a href="p-cccccccccc\.html">Calvin Hartley</a>\.'
                                         r' <a class="ptree-sheet" href="\.\./families/'
                                         r'p-aaaaaaaaaa_p-bbbbbbbbbb\.html"')
-                self.assertNotIn('arried', plain.split('Other parent', 1)[1].split('</li>', 1)[0])
+                self.assertNotIn('Other parent', plain)
+                self.assertNotIn('arried', plain.split('Child with', 1)[1].split('</li>', 1)[0])
                 # The Descendants view, which draws the two of them
                 # together, is offered and carries the sheet for their union.
                 self.assertIn('data-ptree-view="descendants"', page)
@@ -486,6 +491,71 @@ class CoParentSheetTests(_Base):
         self.assertRegex(page, r'<td class="fgs-married fgs-unwed"><span class="fgs-spouse">Children with '
                                r'<a href="\.\./persons/p-ffffffffff\.html">Louisa Denton</a> '
                                r'<a class="fgs-down" href="p-cccccccccc_p-ffffffffff\.html"')
+        # "Married" over "Children with Louisa Denton" would say Calvin
+        # married her: the column is "Family".
+        self.assertIn('<th>Family</th></tr></thead>', page)
+        self.assertNotIn('<th>Married</th>', page)
+
+    def _foster_pair(self, *, adopted_child=False):
+        """Ada and Harriet, never recorded married, foster Calvin; with
+        `adopted_child`, the two also adopted Edwin."""
+        self._seed_person('p-aaaaaaaaaa', 'Ada Hartley', surname='Hartley', sex='F')
+        self._seed_person('p-bbbbbbbbbb', 'Harriet Webb', surname='Webb', sex='F')
+        self._seed_person('p-cccccccccc', 'Calvin Hartley', surname='Hartley')
+        self._seed_source('s-2222222222', 'Court file', source_type='court')
+        self._seed_claim('c-2222222222', 's-2222222222', 'relationship', 'Foster son',
+                         subtype='foster',
+                         persons=('p-cccccccccc', 'p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                         roles={'p-cccccccccc': 'child', 'p-aaaaaaaaaa': 'parent',
+                                'p-bbbbbbbbbb': 'parent'})
+        for par in ('p-aaaaaaaaaa', 'p-bbbbbbbbbb'):
+            self._parent('p-cccccccccc', par, claim_id='c-2222222222')
+        if adopted_child:
+            self._seed_person('p-gggggggggg', 'Edwin Pryor', surname='Pryor')
+            self._seed_claim('c-3333333333', 's-2222222222', 'relationship', 'Adopted son',
+                             subtype='adoptive',
+                             persons=('p-gggggggggg', 'p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                             roles={'p-gggggggggg': 'child', 'p-aaaaaaaaaa': 'parent',
+                                    'p-bbbbbbbbbb': 'parent'})
+            for par in ('p-aaaaaaaaaa', 'p-bbbbbbbbbb'):
+                self._parent('p-gggggggggg', par, claim_id='c-3333333333')
+
+    def test_two_foster_parents_get_no_sheet_and_no_link(self):
+        # "Mother" and "Mother" over a foster child read as his birth
+        # parents: the chart still draws the couple, with no sheet.
+        self._foster_pair()
+        self._run(linked=False)
+        self.assertFalse((self.out_dir / PAGE).exists())
+        for pid in ('p-aaaaaaaaaa', 'p-bbbbbbbbbb'):
+            self.assertNotIn('p-aaaaaaaaaa_p-bbbbbbbbbb', self._read(f'persons/{pid}.html'))
+
+    def test_a_foster_pair_who_also_adopted_a_child_gets_a_sheet(self):
+        # Edwin, adopted by both, gives them a sheet; the foster son is on
+        # it too, marked so.
+        self._foster_pair(adopted_child=True)
+        self._run(linked=False)
+        page = self._read(PAGE)
+        self.assertIn('Edwin Pryor', page)
+        self.assertIn('(adopted)', page)
+        self.assertIn('(foster)', page)
+
+    def test_a_pair_whose_only_child_is_living_gets_no_sheet_on_the_shared_site(self):
+        # Thomas and Margaret's one child together may still be living: a
+        # page of theirs would hold no child and say they had one.
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Living Daughter', surname='Hartley', sex='F',
+                          living='true')
+        self._born('p-cccccccccc', '1950')
+        self._parent('p-cccccccccc', 'p-aaaaaaaaaa')
+        self._parent('p-cccccccccc', 'p-bbbbbbbbbb')
+        self._run(linked=False)
+        self.assertFalse((self.out_dir / PAGE).exists())
+        for page in (self.out_dir / 'persons').glob('*.html'):
+            self.assertNotIn('p-aaaaaaaaaa_p-bbbbbbbbbb', page.read_text(encoding='utf-8'))
+        # The owner's preview shows the daughter, and so the sheet.
+        self._run(linked=True)
+        self.assertIn('Living Daughter', self._read(PAGE))
 
     def test_a_living_parent_gets_no_sheet_and_no_link(self):
         self._parents()

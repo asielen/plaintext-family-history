@@ -4417,6 +4417,22 @@ def _chart_unwed_unions(people: dict, key: str, children: list[str]) -> dict[str
     return out
 
 
+def _unwed_sheet_child(people: dict, child: str, a: str, b: str) -> bool:
+    """Does `child`, drawn under `a` and `b` as a couple never recorded
+    married (`_chart_unwed_unions`), give the two a family group page? Only
+    a child the page can show (not a Private card), tied to both by birth or
+    by adoption, on ties the records hold (not a workbench guess, 'h'). The
+    chart still draws a foster or guardian couple, but "Father" and "Mother"
+    over a foster child would read as the birth parents, so such a couple
+    has no page."""
+    person = people.get(child) or {}
+    if person.get('pv'):
+        return False
+    ties = {t[0]: t for t in person.get('p') or [] if t[0] in (a, b)}
+    return len(ties) == 2 and all(
+        (t[1] or '') in ('', 'adoptive') and t[2] != 'h' for t in ties.values())
+
+
 def _word_count(text: str) -> int:
     """How many words a transcription holds: runs of letters or digits, so
     a line of dashes or a lone punctuation mark is not a word."""
@@ -10492,7 +10508,11 @@ class _SiteBuilder:
         self.fan_degrees, self.fan_generations, fan_warnings = _fan_settings(site_cfg)
         self._switch_warnings += fan_warnings
         # The couples with a family group page (`_family_pages`), once per build.
-        self._family_cache: dict[str, tuple[str, str]] | None = None
+        self._family_cache: dict[str, tuple[str, str, bool]] | None = None
+        # The same pages by person (`_family_pages_of_here`), and the cache
+        # that index was made from, so a cache set anew is indexed anew.
+        self._family_by_person: dict[str, list] = {}
+        self._family_by_person_of: dict | None = None
         # The Charts page's data (`_chart_people`), once per build, and who
         # each person in it is a parent of (`_chart_children`).
         self._chart_cache: dict | None = None
@@ -22377,10 +22397,10 @@ class _SiteBuilder:
                         continue
                     if key not in self.person_pages and other not in self.person_pages:
                         continue
-                    # A workbench guess at either parent ('h') is not a
-                    # couple the records show, as a guessed marriage is not.
-                    if not any(all(t[2] != 'h' for t in people[c].get('p') or []
-                                   if t[0] in (key, other)) for c in children):
+                    # A sheet needs a child of both it can show, by birth
+                    # or adoption, on recorded ties (`_unwed_sheet_child`).
+                    if not any(_unwed_sheet_child(people, c, key, other)
+                               and self._tree_card_kind(c) == 'shown' for c in children):
                         continue
                     a, b = sorted((key, other))
                     couples.setdefault(f'{a}_{b}', (*self._family_roles(a, b)[0], False))
@@ -22436,8 +22456,18 @@ class _SiteBuilder:
         return self._twin_checked('_family_pages_of_here', pid)
 
     def _family_pages_of_here(self, pid: str) -> list[tuple[str, tuple[str, str, bool]]]:
-        """`_family_pages_of` by this build's own rules."""
-        return [(k, tuple(v)) for k, v in self._family_pages().items() if pid in v[:2]]
+        """`_family_pages_of` by this build's own rules, read from an index
+        by person made once per family list (asked for every person page and
+        every child row)."""
+        pages = self._family_pages()
+        if self._family_by_person_of is not pages:
+            index: dict[str, list] = {}
+            for k, v in pages.items():
+                for who in v[:2]:
+                    index.setdefault(who, []).append((k, tuple(v)))
+            self._family_by_person = index
+            self._family_by_person_of = pages
+        return list(self._family_by_person.get(pid, []))
 
     def _family_href(self, a: str, b: str, page_dir: Path) -> str | None:
         """The link to the family group page of `a` and `b`, from `page_dir`,
@@ -22686,6 +22716,11 @@ class _SiteBuilder:
                            'marriage': (self._couple_marriage(husband, wife, page_dir) if married
                                         else {'when': '', 'place': '', 'event': None, 'year': ''}),
                            'children': children, 'private': private,
+                           # "Family" over the column when a child's family
+                           # there is with someone never recorded married to
+                           # them: "Married" over it would say they married.
+                           'family_column': any(m.get('unwed') for c in children
+                                                for m in c['married']),
                            'child_count': len(children) + private, 'chart_href': chart_href,
                            'updated': _long_date(self._family_updated(husband, wife))},
             })
@@ -22815,8 +22850,9 @@ class _SiteBuilder:
                             'children': kids, 'sheet': sheets.get(u.get('spouse_id'))})
             elif u['kind'] == 'other' and kids:
                 # Children with a parent never recorded married to the
-                # person, when the two have a family group sheet: that parent
-                # once ("Other parent"), their children and the sheet.
+                # person, when the two have a family group sheet, in the
+                # sheet's own words: "Child with George Arthur Bradford:
+                # James Robert Bradford", and the sheet.
                 withs: dict = {}
                 rest = []
                 for c in u['children']:
@@ -22828,9 +22864,9 @@ class _SiteBuilder:
                         rest.append(c['box'])
                 for o, boxes in withs.items():
                     box = node(dict(self._tree_card_entry(o, page_dir), id=o))
-                    out.append({'label': 'Other parent',
-                                'people': [box] if box and box['kind'] != 'empty' else [],
-                                'children': boxes, 'sheet': sheets[o]})
+                    out.append({'label': 'Child with' if len(boxes) == 1 else 'Children with',
+                                'with': box if box and box['kind'] != 'empty' else None,
+                                'people': boxes, 'children': [], 'sheet': sheets[o]})
                 if rest:
                     out.append({'label': 'Children' if len(rest) > 1 else 'Child',
                                 'people': rest, 'children': [], 'sheet': None})

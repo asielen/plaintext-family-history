@@ -77,7 +77,7 @@
   <h2 class="section-heading">Children</h2>
   <div class="table-scroll">
   <table class="claims family-children">
-    <thead><tr><th>No.</th><th>Name</th>{% if lived %}<th class="date-cell">Lived</th>{% endif %}<th>Married</th></tr></thead>
+    <thead><tr><th>No.</th><th>Name</th>{% if lived %}<th class="date-cell">Lived</th>{% endif %}<th>{{ 'Family' if f.family_column else 'Married' }}</th></tr></thead>
     <tbody>
     {%- for c in f.children %}
       <tr><td>{{ loop.index }}</td>
