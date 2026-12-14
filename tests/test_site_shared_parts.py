@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import test_site_indexes as idx   # noqa: E402  (its fixture helpers)
+from _cdp import dump_dom         # noqa: E402  (one Chrome for the whole run)
 
 base = idx.base
 site = base.site
@@ -579,13 +580,9 @@ class InPageListTests(unittest.TestCase):
     def dom(self, hash_='', steps='', width=None):
         page = fixture_page(self.dir, PROBE.replace('STEPS', '[' + steps + ']') if steps else '')
         url = page.as_uri() + (('#' + hash_) if hash_ else '')
-        args = [idx.CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                '--virtual-time-budget=4000']
-        if width:
-            args.append(f'--window-size={width},900')
-        r = __import__('subprocess').run(args + ['--dump-dom', url], capture_output=True, text=True,
-                                         encoding='utf-8', timeout=120)
-        return r.stdout
+        # A fresh tab of the shared browser for each load, so each address opens
+        # as a page that has never seen another.
+        return dump_dom(idx.CHROME, url, 4000, *((width, 900) if width else (800, 600)))
 
     def out(self, dom):
         import html as _html
@@ -615,12 +612,13 @@ class InPageListTests(unittest.TestCase):
         self.assertEqual(self.ids(dom), [f'rec-{i}' for i in range(40, 50)])
         dom = self.dom('sort=new')
         self.assertEqual(self.ids(dom)[:2], ['rec-60', 'rec-59'])
-        dom = self.dom('person=p-2')
+        # One load answers both: the rows the address picks, and (the probe
+        # only reads) the name the picker shows for it.
+        dom = self.dom('person=p-2', 'function () { done(rec("[data-picker]").value); }')
         self.assertEqual(self.ids(dom)[:3], ['rec-1', 'rec-4', 'rec-7'])
         self.assertIn('of 20 records (filtered from 60)', dom)
         # The picker shows whom the address names.
-        out = self.out(self.dom('person=p-2', 'function () { done(rec("[data-picker]").value); }'))
-        self.assertEqual(out, 'Margaret Cole')
+        self.assertEqual(self.out(dom), 'Margaret Cole')
 
     def test_the_picker_suggests_the_pages_own_people_and_chooses_one(self):
         out = self.out(self.dom('', '''

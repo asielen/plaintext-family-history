@@ -72,11 +72,9 @@
   <noscript><style>.print-page { display: none; }</style></noscript>
   <p class="print-page"><button type="button" class="print-button" data-fha-print><span class="print-button-label">{{ icon('print') }}Print this page</span></button></p>
 
-  {% if person.thin and not workbench %}
-  {#- A page with almost nothing on it still looks deliberate (#606). It
-      says so plainly and asks nothing: asks belong on the Questions page. -#}
-  <p class="thin-invite">Almost nothing is recorded about {{ person.given }} yet.</p>
-  {% endif %}
+  {# A page with almost nothing on it (#606) shows just what there is: the
+     header, the family and the records. It carries no line about how little
+     that is, and asks nothing: asks belong on the Questions page. #}
 
   {%- macro elsewhere_and_burial() %}
   {%- if person.elsewhere %}

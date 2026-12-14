@@ -142,9 +142,9 @@ class PhotoPageTests(_Previews):
         full = _data(tag, 'data-full')
         self.assertEqual((self.linked / 'photos' / full).resolve(),
                          (self.root / 'photos' / 'wedding.tif').resolve())
-        # The full-size button before any script runs opens the original.
-        self.assertRegex(text, r'data-viewer-full[^>]*href="[^"]*wedding\.tif"|'
-                               r'href="[^"]*wedding\.tif"[^>]*data-viewer-full')
+        # The download button before any script runs saves the original.
+        self.assertRegex(text, r'data-viewer-download[^>]*href="[^"]*wedding\.tif"|'
+                               r'href="[^"]*wedding\.tif"[^>]*data-viewer-download')
 
     def test_a_tiff_without_a_saved_copy_shows_the_stand_in_and_links_the_original(self):
         tag = _img_tags(self._page_of(self.bare, WEDDING))[0]

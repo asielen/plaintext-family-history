@@ -261,7 +261,9 @@ class StoriesFoldTests(_Fold):
         self.assertEqual(len(self.rows(part)), 11)
         self.assertEqual(len(self.shown(part)), 8)
         self.assertIn('Show all 11', part)
-        self.assertNotIn('Almost nothing is recorded', self.page())
+        page = self.page()
+        self.assertIn('In the newspapers (11)', page)
+        self.assertNotIn('Almost nothing is recorded', page)
 
     def test_undated_clippings_never_take_a_place_among_the_eight(self):
         self.thomas()

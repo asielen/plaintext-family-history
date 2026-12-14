@@ -130,11 +130,12 @@
     toggle; `data` adds data- attributes ({'zoom': 'in'}); `tone='dark'`
     is for a button over a photo; `hidden` hides it until a script shows
     it. With `href` it is a link drawn the same way, for a tool that opens
-    a file (the picture at full size), and works without script. -#}
-{%- macro icon_button(name, label, pressed=none, data=none, tone=none, href=none, hidden=false, new_tab=false) -%}
-{%- if href %}<a class="ib{% if tone %} ib-{{ tone }}{% endif %}" href="{{ href }}" aria-label="{{ label }}" title="{{ label }}"{% if new_tab %} target="_blank" rel="noopener"{% endif %}
+    a file, and works without script; with `download` as well, it saves the
+    file instead of opening it (the viewer's "Download this picture"). -#}
+{%- macro icon_button(name, label, pressed=none, data=none, tone=none, href=none, hidden=false, download=false, title=none) -%}
+{%- if href %}<a class="ib{% if tone %} ib-{{ tone }}{% endif %}" href="{{ href }}" aria-label="{{ label }}" title="{{ title or label }}"{% if download %} download{% endif %}
   {%- if data %}{% for k, v in data.items() %} data-{{ k }}="{{ v }}"{% endfor %}{% endif %}{% if hidden %} hidden{% endif %}>{{ icon(name) }}</a>
-{%- else %}<button type="button" class="ib{% if tone %} ib-{{ tone }}{% endif %}" aria-label="{{ label }}" title="{{ label }}"
+{%- else %}<button type="button" class="ib{% if tone %} ib-{{ tone }}{% endif %}" aria-label="{{ label }}" title="{{ title or label }}"
   {%- if pressed is not none %} aria-pressed="{{ 'true' if pressed else 'false' }}"{% endif %}
   {%- if data %}{% for k, v in data.items() %} data-{{ k }}="{{ v }}"{% endfor %}{% endif %}{% if hidden %} hidden{% endif %}>{{ icon(name) }}</button>
 {%- endif %}

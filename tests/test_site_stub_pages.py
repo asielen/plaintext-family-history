@@ -122,8 +122,9 @@ class StubPagesOnSharedBuildsTests(_StubBase):
         self._family()
         self._run(linked=False)
         page = self._read(f'persons/{ETHEL}.html')
-        self.assertIn('class="thin-invite"', page)
-        self.assertIn('Almost nothing is recorded about Ethel yet', page)
+        # No line about how little there is: the page just shows what it has.
+        self.assertNotIn('Almost nothing is recorded', page)
+        self.assertNotIn('thin-invite', page)
         # The family sentences, linked; the record that names her.
         self.assertIn('Daughter of', _visible(page))
         self.assertIn(f'href="{TOM}.html"', page)
@@ -134,6 +135,12 @@ class StubPagesOnSharedBuildsTests(_StubBase):
         self.assertNotIn('Life at a glance', page)
         self.assertNotIn('No dated events recorded yet', page)
         self.assertIn('class="section section-family family-tree"', page)
+        # The owner's linked preview shows the same thin page, also without it.
+        self._run(linked=True)
+        preview = self._read(f'persons/{ETHEL}.html')
+        self.assertNotIn('Life at a glance', preview)
+        self.assertNotIn('Almost nothing is recorded', preview)
+        self.assertNotIn('thin-invite', preview)
 
     def test_the_word_stub_never_reaches_a_reader(self):
         self._family()
@@ -156,7 +163,7 @@ class StubPagesOnSharedBuildsTests(_StubBase):
         self.assertIn('Key facts', page)
         self.assertIn('Life at a glance', page)
 
-    def test_the_thin_line_says_what_is_known_and_asks_nothing(self):
+    def test_the_thin_page_asks_nothing(self):
         # A person page presents; asks belong on the Questions page, even
         # with a contact address set.
         self._family()
@@ -164,8 +171,8 @@ class StubPagesOnSharedBuildsTests(_StubBase):
             'site:\n  contact_email: keeper@example.com\n', encoding='utf-8')
         self._run(linked=False)
         page = self._read(f'persons/{ETHEL}.html')
-        line = re.search(r'<p class="thin-invite">(.*?)</p>', page, re.S).group(1)
-        self.assertEqual(line.strip(), 'Almost nothing is recorded about Ethel yet.')
+        self.assertNotIn('Life at a glance', page)
+        self.assertNotIn('Almost nothing is recorded', page)
         self.assertNotIn('mailto:', page)
         self.assertNotIn('Tell me what you know', page)
 
@@ -178,8 +185,8 @@ class StubPagesOnSharedBuildsTests(_StubBase):
 
 
 class WhatMakesAPageThinTests(_StubBase):
-    """Only an undated tie to a relative the family sentences name leaves a
-    page "almost nothing"; anything else the page shows is something known."""
+    """An undated tie leaves a page "almost nothing"; so does an undated
+    occupation. Anything else the page shows is something known."""
 
     ADA = 'p-htyn3mpg9g'    # Ada Jane Hartley, a stub
 
@@ -187,9 +194,10 @@ class WhatMakesAPageThinTests(_StubBase):
         self._family()
         self._seed_person(self.ADA, name, surname='Hartley', tier='stub', sex='F')
 
-    def test_an_undated_tie_that_is_not_family_stays_on_her_page(self):
-        # The family sentences never say "enslaved by"; on a thin page it
-        # would vanish, and it is the one thing known about her.
+    def test_an_undated_tie_that_is_not_family_stays_in_her_records(self):
+        # The family sentences never say "enslaved by". It is no Key facts
+        # row (the owner's call, 13 December 2026), but the record that
+        # holds it stays in Records (its words open from the row).
         self._ada()
         self._seed_source('s-0000000021', 'Estate inventory', source_type='other',
                           people=(self.ADA, TOM))
@@ -199,12 +207,19 @@ class WhatMakesAPageThinTests(_StubBase):
                          roles={self.ADA: 'enslaved', TOM: 'enslaver'})
         self._run(linked=False)
         page = self._read(f'persons/{self.ADA}.html')
-        self.assertNotIn('thin-invite', page)
-        # Her own line, verb first, as a row at the end of Key facts.
-        facts = page[page.index('id="key-facts"'):page.index('</section>', page.index('id="key-facts"'))]
-        self.assertIn('Enslaved by Thomas Edward Hartley', _visible(facts))
-        self.assertNotIn('Also recorded', page)
+        self.assertNotIn('Other ties', page)
+        self.assertNotIn('other-ties', page)
+        if 'id="key-facts"' in page:
+            facts = page[page.index('id="key-facts"'):page.index('</section>', page.index('id="key-facts"'))]
+            self.assertNotIn('Enslaved by', _visible(facts))
+        records = page[page.index('id="records"'):]
+        self.assertIn('Estate inventory', _visible(records))
+        self.assertIn('was enslaved by Thomas Edward Hartley', _visible(records))
         self.assertNotIn('<h3>Undated</h3>', page)
+        # The workbench still lists it under Undated, for its edit links.
+        self._run(linked=True, workbench=True)
+        bench = self._read(f'persons/{self.ADA}.html')
+        self.assertIn('enslaved by Thomas Edward Hartley', _visible(bench))
 
     def test_an_undated_occupation_is_not_a_key_fact(self):
         self._ada()
@@ -214,7 +229,7 @@ class WhatMakesAPageThinTests(_StubBase):
                          persons=(self.ADA,))
         self._run(linked=False)
         page = self._read(f'persons/{self.ADA}.html')
-        self.assertIn('thin-invite', page)
+        self.assertNotIn('Life at a glance', page)
         self.assertNotIn('Bookkeeper', _visible(page[:page.index('id="records"')]) if 'id="records"' in page else _visible(page))
 
     def test_a_newspaper_clipping_lifts_the_page(self):
@@ -227,12 +242,12 @@ class WhatMakesAPageThinTests(_StubBase):
             self.skipTest('the clipping is not on the page in this fixture')
         self.assertNotIn('thin-invite', page)
 
-    def test_a_person_with_no_name_reads_this_person(self):
+    def test_a_person_with_no_name_gets_the_thin_page_without_a_line_about_it(self):
         self._ada(name='')
         self._run(linked=False)
         page = self._read(f'persons/{self.ADA}.html')
-        line = re.search(r'<p class="thin-invite">(.*?)</p>', page, re.S).group(1)
-        self.assertEqual(line.strip(), 'Almost nothing is recorded about this person yet.')
+        self.assertNotIn('Life at a glance', page)
+        self.assertNotIn('Almost nothing is recorded', page)
 
 
 class PrivateStubsStayHomeTests(_StubBase):

@@ -38,6 +38,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import test_site_search as base   # noqa: E402  (its fixture helpers)
+from _cdp import dump_dom         # noqa: E402  (one Chrome for the whole run)
 
 site = base.site
 INDEX_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-index.js'
@@ -562,10 +563,7 @@ class CodexFixTests(_Indexes):
 
     def chrome_dom(self, rel: str) -> str:
         url = (self.out / rel.split('#')[0]).as_uri() + ('#' + rel.split('#')[1] if '#' in rel else '')
-        r = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                            '--virtual-time-budget=3000', '--dump-dom', url],
-                           capture_output=True, text=True, encoding='utf-8', timeout=120)
-        return r.stdout
+        return dump_dom(CHROME, url, 3000)
 
 
 class PathNotNameTests(_Indexes):

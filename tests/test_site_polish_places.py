@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import test_site_place_page as pp   # noqa: E402  (loads tools/site.py by path)
-from example_site import example_site   # noqa: E402
+from example_site import edited_site, example_copy, example_site, quick_build   # noqa: E402
 
 site = pp.site
 FAIRVIEW = pp.FAIRVIEW
@@ -240,64 +240,63 @@ class GravestoneRecord(unittest.TestCase):
 
     def test_the_burials_own_gravestone_scan_shows_and_a_certificate_does_not(self):
         from PIL import Image
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pp._copy_example(Path(tmp))
-            death_dates = {'p-gq00000001': '1917-03-02', 'p-gq00000003': '1917'}
+        root, out = example_copy(site)
+        self.addCleanup(shutil.rmtree, root.parent, True)
+        death_dates = {'p-gq00000001': '1917-03-02', 'p-gq00000003': '1917'}
 
-            def death_claim(pid, name, when):
-                return (f"- value: {name} died {when}\n  id: c-gq1{pid[-1]}00000000\n"
-                        f"  place: {FAIRVIEW}\n  type: death\n  persons:\n    - \"[[{pid}|{name}]]\"\n"
-                        f"  date: '{when}'\n  status: accepted\n  reviewed: 2026-12-02\n  reviewed_by: human\n"
-                        f"  confidence: high\n  roles:\n    deceased: {pid}\n  information: primary\n"
-                        f"  evidence: direct\n")
-            for pid, name, sid, title, role in (
-                    ('p-gq00000001', 'Walter Quill', 's-gq00000001', 'Gravestone of Walter Quill, Fairview Cemetery', 'front'),
-                    ('p-gq00000002', 'Henry Penhal', 's-gq00000002', 'Burial certificate for Henry Penhal', 'front'),
-                    ('p-gq00000003', 'Ruth Penhal', 's-gq00000003', 'Interment card, Forest Lawn Memorial Park', 'front'),
-                    ('p-gq00000004', 'Mary Penhal', 's-gq00000004', 'Find a Grave page for Mary Penhal', 'grave-1'),
-                    ('p-gq00000005', 'Thomas Graves', 's-gq00000005', 'Will of Thomas Graves', 'front'),
-                    ('p-gq00000006', 'Ada Penhal', 's-gq00000006', 'Graves County deed for Ada Penhal', 'front')):
-                (root / 'people' / 'stubs').mkdir(parents=True, exist_ok=True)
-                (root / 'people' / 'stubs' / f'{name.lower().replace(" ", "_")}_{pid}.md').write_text(
-                    f'---\nid: {pid}\naliases: [{pid}, {name}]\nname: {name}\nsex: M\nliving: false\n'
-                    f'created: 2026-12-01\n---\n\n# {name}\n', encoding='utf-8')
-                img = f'documents/other/{sid}/{sid}.jpg'
-                (root / img).parent.mkdir(parents=True, exist_ok=True)
-                Image.new('RGB', (300, 400), (150, 150, 140)).save(root / img)
-                (root / 'sources' / 'other' / f'{sid}.md').write_text(
-                    f"---\nid: {sid}\naliases: [{sid}]\ntitle: {title}\nsource_type: other\n"
-                    f"source_date: '1917'\nsource_class: original\ncitation: Test.\nfiles:\n"
-                    f"  - file: {img}\n    role: {role}\n    is_primary: true\ncreated: 2026-12-02\n---\n\n"
-                    f"## Claims\n```yaml\n- value: {name} buried 1917\n  id: c-gq0000000{pid[-1]}\n"
-                    f"  place: {FAIRVIEW}\n  type: burial\n  persons:\n    - \"[[{pid}|{name}]]\"\n"
-                    f"  date: '1917'\n  status: accepted\n  reviewed: 2026-12-02\n  reviewed_by: human\n"
+        def death_claim(pid, name, when):
+            return (f"- value: {name} died {when}\n  id: c-gq1{pid[-1]}00000000\n"
+                    f"  place: {FAIRVIEW}\n  type: death\n  persons:\n    - \"[[{pid}|{name}]]\"\n"
+                    f"  date: '{when}'\n  status: accepted\n  reviewed: 2026-12-02\n  reviewed_by: human\n"
                     f"  confidence: high\n  roles:\n    deceased: {pid}\n  information: primary\n"
-                    f"  evidence: direct\n"
-                    + (death_claim(pid, name, death_dates[pid]) if pid in death_dates else '')
-                    + "```\n", encoding='utf-8')
-            out = Path(tmp) / 'site'
-            pp._build(root, out, linked=False)
-            page = _read(out, 'graves.html')
+                    f"  evidence: direct\n")
+        for pid, name, sid, title, role in (
+                ('p-gq00000001', 'Walter Quill', 's-gq00000001', 'Gravestone of Walter Quill, Fairview Cemetery', 'front'),
+                ('p-gq00000002', 'Henry Penhal', 's-gq00000002', 'Burial certificate for Henry Penhal', 'front'),
+                ('p-gq00000003', 'Ruth Penhal', 's-gq00000003', 'Interment card, Forest Lawn Memorial Park', 'front'),
+                ('p-gq00000004', 'Mary Penhal', 's-gq00000004', 'Find a Grave page for Mary Penhal', 'grave-1'),
+                ('p-gq00000005', 'Thomas Graves', 's-gq00000005', 'Will of Thomas Graves', 'front'),
+                ('p-gq00000006', 'Ada Penhal', 's-gq00000006', 'Graves County deed for Ada Penhal', 'front')):
+            (root / 'people' / 'stubs').mkdir(parents=True, exist_ok=True)
+            (root / 'people' / 'stubs' / f'{name.lower().replace(" ", "_")}_{pid}.md').write_text(
+                f'---\nid: {pid}\naliases: [{pid}, {name}]\nname: {name}\nsex: M\nliving: false\n'
+                f'created: 2026-12-01\n---\n\n# {name}\n', encoding='utf-8')
+            img = f'documents/other/{sid}/{sid}.jpg'
+            (root / img).parent.mkdir(parents=True, exist_ok=True)
+            Image.new('RGB', (300, 400), (150, 150, 140)).save(root / img)
+            (root / 'sources' / 'other' / f'{sid}.md').write_text(
+                f"---\nid: {sid}\naliases: [{sid}]\ntitle: {title}\nsource_type: other\n"
+                f"source_date: '1917'\nsource_class: original\ncitation: Test.\nfiles:\n"
+                f"  - file: {img}\n    role: {role}\n    is_primary: true\ncreated: 2026-12-02\n---\n\n"
+                f"## Claims\n```yaml\n- value: {name} buried 1917\n  id: c-gq0000000{pid[-1]}\n"
+                f"  place: {FAIRVIEW}\n  type: burial\n  persons:\n    - \"[[{pid}|{name}]]\"\n"
+                f"  date: '1917'\n  status: accepted\n  reviewed: 2026-12-02\n  reviewed_by: human\n"
+                f"  confidence: high\n  roles:\n    deceased: {pid}\n  information: primary\n"
+                f"  evidence: direct\n"
+                + (death_claim(pid, name, death_dates[pid]) if pid in death_dates else '')
+                + "```\n", encoding='utf-8')
+        quick_build(site, root, out)
+        page = _read(out, 'graves.html')
 
-            def row_img(name):
-                m = re.search(rf'<img src="([^"]+)"[^>]*>(?:(?!</li>).)*?{name}', page, re.S)
-                return m.group(1) if m else ''
-            self.assertIn('media/thumbs/', row_img('Walter Quill'))
-            self.assertIn('mark-buried', row_img('Henry Penhal'))
-            # the year is said once: a whole date then "that year", or one year for both
-            def text(name):
-                li = re.search(rf'<li(?:(?!</li>).)*?{name}(?:(?!</li>).)*', page, re.S).group(0)
-                return re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', li))
-            self.assertIn('died 2 March 1917', text('Walter Quill'))
-            self.assertIn('buried that year', text('Walter Quill'))
-            self.assertIn('died and buried 1917', text('Ruth Penhal'))
-            # a register of a memorial park is not a picture of a grave
-            self.assertIn('mark-buried', row_img('Ruth Penhal'))
-            # a surname or a county is not a grave
-            self.assertIn('mark-buried', row_img('Thomas Graves'))
-            self.assertIn('mark-buried', row_img('Ada Penhal'))
-            # a captured memorial's own grave file still counts
-            self.assertIn('media/thumbs/', row_img('Mary Penhal'))
+        def row_img(name):
+            m = re.search(rf'<img src="([^"]+)"[^>]*>(?:(?!</li>).)*?{name}', page, re.S)
+            return m.group(1) if m else ''
+        self.assertIn('media/thumbs/', row_img('Walter Quill'))
+        self.assertIn('mark-buried', row_img('Henry Penhal'))
+        # the year is said once: a whole date then "that year", or one year for both
+        def text(name):
+            li = re.search(rf'<li(?:(?!</li>).)*?{name}(?:(?!</li>).)*', page, re.S).group(0)
+            return re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', li))
+        self.assertIn('died 2 March 1917', text('Walter Quill'))
+        self.assertIn('buried that year', text('Walter Quill'))
+        self.assertIn('died and buried 1917', text('Ruth Penhal'))
+        # a register of a memorial park is not a picture of a grave
+        self.assertIn('mark-buried', row_img('Ruth Penhal'))
+        # a surname or a county is not a grave
+        self.assertIn('mark-buried', row_img('Thomas Graves'))
+        self.assertIn('mark-buried', row_img('Ada Penhal'))
+        # a captured memorial's own grave file still counts
+        self.assertIn('media/thumbs/', row_img('Mary Penhal'))
 
 
 class MapLabelPlacer(unittest.TestCase):
@@ -471,19 +470,8 @@ class CrowdedMapInChrome(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import index as index_mod
-        cls._tmp = tempfile.TemporaryDirectory()
-        root = pp._copy_example(Path(cls._tmp.name))
-        _crowded_county(root)
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            index_mod.build_index(root, {})
-            res = site.run_site(root, Path(cls._tmp.name) / 'site', linked=False)
-        assert res['status'] == 'ok', res['messages']
-        cls.url = (Path(cls._tmp.name) / 'site' / 'map.html').as_uri()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
+        _root, out = edited_site(site, 'crowded-county', _crowded_county)
+        cls.url = (out / 'map.html').as_uri()
 
     def _look(self, width, hash_=''):
         import json
