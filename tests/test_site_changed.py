@@ -1951,6 +1951,100 @@ class TestChangedBuildStalePhotoCatalog(_ArchiveCase):
         self.assertFalse(self.held(result))
 
 
+class TestPhotosLeftOutSaidAtTheStart(_ArchiveCase):
+    """A full build on an out-of-date photo catalog says, before it writes a
+    page, that it leaves out the photos and that `fha photoindex` first would
+    keep them, so the owner need not wait out a long build to find out. It
+    still builds, and still warns at the end."""
+
+    photos = True
+
+    def make_catalog_stale(self) -> None:
+        self.edit(THOMAS, 'He spent most of his adult life', 'He spent nearly all of his adult life')
+        _quiet(index_mod.update_index, self.root, {}, changed=True)
+        catalog = self.root / '.cache' / 'photos.sqlite'
+        when = time.time() - 10_000
+        os.utime(catalog, (when, when))
+
+    def build(self, **kwargs) -> tuple[dict, list[str], unittest.mock.MagicMock]:
+        """A build that records, in order, what it announced and when it
+        started writing pages."""
+        said: list[str] = []
+        real_run = site._SiteBuilder.run
+
+        def run(builder, plan=None):
+            said.append('<pages>')
+            return real_run(builder, plan)
+        status = unittest.mock.MagicMock()
+        with unittest.mock.patch.object(site._SiteBuilder, 'run', run):
+            result = _quiet(site.run_site, self.root, self.out, linked=self.linked,
+                            announce=said.append, status=status, **kwargs)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        return result, said, status
+
+    def assert_said_first(self, said: list[str], status) -> None:
+        told = [s for s in said if 'leaves out the photos' in s]
+        self.assertEqual(len(told), 1, said)
+        self.assertIn('`fha photoindex`', told[0])
+        self.assertLess(said.index(told[0]), said.index('<pages>'), said)
+        kinds = [c.args[0] for c in status.attention.call_args_list]
+        self.assertIn(site.site_status.PHOTOS_LEFT_OUT, kinds)
+
+    def test_a_full_build_says_so_before_any_page(self) -> None:
+        self.make_catalog_stale()
+        result, said, status = self.build()
+        self.assert_said_first(said, status)
+        # It still builds, and the warning at the end stays.
+        self.assertTrue([m for m in result['messages'] if 'without its photo section' in m])
+        self.assertFalse((self.out / 'photos.html').exists())
+
+    def test_a_first_build_says_so_before_any_page(self) -> None:
+        self.make_catalog_stale()
+        shutil.rmtree(self.out)
+        site_changes.forget_build(self.root, self.out)
+        _result, said, status = self.build()
+        self.assert_said_first(said, status)
+
+    def test_a_quick_build_that_keeps_the_photos_says_nothing_at_the_start(self) -> None:
+        self.make_catalog_stale()
+        _result, said, status = self.build(changed=True)
+        self.assertEqual([s for s in said if 'leaves out the photos' in s], [])
+        self.assertNotIn(site.site_status.PHOTOS_LEFT_OUT,
+                         [c.args[0] for c in status.attention.call_args_list])
+
+    def test_a_current_catalog_says_nothing(self) -> None:
+        _result, said, _status = self.build()
+        self.assertEqual([s for s in said if 'leaves out the photos' in s], [])
+
+
+class TestPhotosLeftOutAttention(unittest.TestCase):
+    """The drawn view shows the build's own sentence for the photos, and a
+    disk running out still comes first."""
+
+    def reporter(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return site.site_status.StatusReporter(Path(tmp.name), view='none', ticker=False)
+
+    def test_the_sentence_given_is_shown(self) -> None:
+        rep = self.reporter()
+        rep.attention(site.site_status.PHOTOS_LEFT_OUT, 'Run fha photoindex first.')
+        self.assertEqual(rep.snapshot()['attention'],
+                         {'kind': 'photos', 'text': 'Run fha photoindex first.'})
+
+    def test_a_full_disk_comes_first(self) -> None:
+        rep = self.reporter()
+        rep.attention(site.site_status.PHOTOS_LEFT_OUT, 'Run fha photoindex first.')
+        rep._check_disk = lambda now: setattr(rep, '_low_disk', True)
+        self.assertEqual(rep.snapshot()['attention']['kind'], 'disk')
+
+    def test_a_later_kind_does_not_keep_the_photo_sentence(self) -> None:
+        rep = self.reporter()
+        rep.attention(site.site_status.PHOTOS_LEFT_OUT, 'Run fha photoindex first.')
+        rep.attention('helpers')
+        self.assertIn('picture helpers', rep.snapshot()['attention']['text'])
+
+
 class TestHeldPhotoMenu(unittest.TestCase):
     """A held photo section shows Photos in the menu only when the last
     build's menu had it: a site whose photo pages had no Photos page never

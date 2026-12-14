@@ -36740,6 +36740,7 @@ def _site_payload(
         staged = staging is not None and (plan is None or resume)
         if plan is None or resume:
             status.set_kind('full build')
+            _say_photos_left_out(builder, announce, status)
         if staged:
             if plan is None:
                 refused = _clear_staging(archive_root, out_dir, staging)     # a fresh start
@@ -37091,6 +37092,26 @@ def _up_to_date_payload(archive_root: Path, out_dir: Path, key: dict, *, mode: s
             'pages': key.get('pages') or 0,
             'notes': notes, 'rebuilt': [], 'deferred': [], 'skipped': [], 'swapped': True,
             'up_to_date': line}
+
+
+def _say_photos_left_out(builder: _SiteBuilder, announce, status) -> None:
+    """A full build is about to run without its photos (the photo catalog
+    is out of date, or missing or unreadable): say so now, naming `fha
+    photoindex`, so the owner can stop it and catalog the photos first
+    rather than find out at the end of a long build. The build goes on
+    either way, and the warning at the end still says it
+    (`_warn_photo_pages_left_out`). On a drawn view the sentence stays on
+    its last line while the build runs; otherwise it is printed."""
+    if not builder._photos_left_out_warning:
+        return
+    reason = _PHOTO_CATALOG_TROUBLE.get(builder.photos_status, 'the photo catalog cannot be used')
+    text = (f'{reason[:1].upper()}{reason[1:]}, so this build leaves out the photos: no Photos '
+            'page, no page for each photo, no galleries, and no row of photos on the people '
+            'and place pages. It carries on without them. To build with them, stop it '
+            '(Ctrl+C, or `fha site --stop`), run `fha photoindex`, then run `fha site` again.')
+    status.attention(site_status.PHOTOS_LEFT_OUT, text)
+    if announce is not None:
+        announce(text)
 
 
 def _resume_plan(builder: _SiteBuilder, journal, inputs: dict, *, mode: str, tools: str,
@@ -37890,8 +37911,9 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
 
     def announce(text: str) -> None:
         # Where a stopped build is carried on from, said as it starts. On a
-        # drawn view it waits for the end summary, among the notes.
-        if not screen and not getattr(args, 'quiet', False):
+        # drawn view it waits for the end summary, among the notes. Said
+        # once in a run (`--both` builds two sites that may say the same).
+        if not screen and not getattr(args, 'quiet', False) and text not in announced:
             print(text, file=sys.stderr)
             announced.add(text)   # said once: not again among the notes at the end
     try:

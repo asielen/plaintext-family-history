@@ -353,6 +353,13 @@ def next_step(command: str, build_kind: str = 'full build') -> str:
     return f'Run `{command}` to build again.'
 
 
+# The attention kind of a full build that runs without its photos because
+# the photo catalog cannot be used: said from the start, with its own words
+# (`StatusReporter.attention`), so the owner can stop it and run
+# `fha photoindex` first rather than wait out a long build without them.
+PHOTOS_LEFT_OUT = 'photos'
+
+
 def attention_sentence(kind: str, *, finish: float | None = None, command: str = 'fha site',
                        group: str = '', build_kind: str = 'full build') -> str:
     """The plain sentence on the view's last line when something changes the
@@ -368,6 +375,9 @@ def attention_sentence(kind: str, *, finish: float | None = None, command: str =
     if kind == 'failed':
         return (f'The build stopped{where} because of an error. The details are in '
                 f'{LOG_FILE.as_posix()}. Run `{command}` to build again.')
+    if kind == PHOTOS_LEFT_OUT:
+        return ('This build leaves out the photos. To have them, stop it, run '
+                '`fha photoindex`, then build again.')
     return ''
 
 
@@ -814,6 +824,7 @@ class StatusReporter:
         self._began = False
         self._pictures = {'made': 0, 'reused': 0, 'failed': 0}
         self._attention: str | None = None
+        self._attention_text = ''
         self._early_look = ''
         self._summary: dict | None = None
         self._ticker = ticker
@@ -930,10 +941,13 @@ class StatusReporter:
         with self._lock:
             self._stall_detail = text
 
-    def attention(self, kind: str) -> None:
-        """Something changes the wait (see `attention_sentence` for the kinds)."""
+    def attention(self, kind: str, text: str = '') -> None:
+        """Something changes the wait (see `attention_sentence` for the
+        kinds). `text`, when given, is the sentence shown for it: the build
+        knows words this module does not (why the photos are left out)."""
         with self._lock:
             self._attention = kind
+            self._attention_text = text
 
     def restart_pass(self, kind: str | None = None, *, full: bool = False) -> None:
         """The site is being built again from the start (the one-at-a-time
@@ -950,6 +964,7 @@ class StatusReporter:
                 self.kind = 'full build'
             if kind:
                 self._attention = kind
+                self._attention_text = ''
         self.flush(force=True, draw=False)
 
     def next_site(self, mode: str, out_dir: Path | None = None) -> None:
@@ -967,6 +982,7 @@ class StatusReporter:
                 self.out_dir = out_dir
             self._early_look = ''
             self._attention = None
+            self._attention_text = ''
             self._samples.clear()
             self._pace_samples.clear()
             self._finish = None
@@ -1242,9 +1258,14 @@ class StatusReporter:
             attention = None
             if running:
                 self._check_disk(now)
-                kind = self._attention or ('disk' if self._low_disk else '')
+                # A disk running out matters more than the photos being left
+                # out, which the build has already said.
+                kind = ('disk' if self._low_disk and self._attention in (None, PHOTOS_LEFT_OUT)
+                        else self._attention or '')
                 if kind:
-                    attention = {'kind': kind, 'text': attention_sentence(
+                    text = (self._attention_text if kind == self._attention
+                            and self._attention_text else '')
+                    attention = {'kind': kind, 'text': text or attention_sentence(
                         kind, finish=finish, command=self.command)}
             return {
                 'version': STATUS_VERSION, 'state': self.state, 'pid': os.getpid(),
