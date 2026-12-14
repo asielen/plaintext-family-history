@@ -65,6 +65,22 @@ class ShardSplitTests(unittest.TestCase):
                 self.assertEqual(len(groups), shards)
                 self.assert_partition(files, groups)
 
+    def test_the_recorded_times_are_not_stale(self):
+        # A fix waits longer for its results when the heavy new test files
+        # have no recorded time: each counts as the median file, so they
+        # pile into one shard and that shard sets the finish line (in
+        # December 2026, 70 unrecorded files made two shards take 8 minutes
+        # while three took 3). A few new files are fine; past this many,
+        # refresh the times from a green CI run's junit-shard-* artifacts:
+        #     python tests/ci_shards.py --update junit-shard-*/*.xml
+        durations = ci_shards.load_durations()
+        unrecorded = [f for f in ci_shards.collected_files() if f not in durations]
+        self.assertLessEqual(
+            len(unrecorded), 30,
+            f'{len(unrecorded)} test files have no time in tests/ci_durations.json; '
+            'refresh it with `python tests/ci_shards.py --update junit-shard-*/*.xml` '
+            f'(first few: {unrecorded[:5]})')
+
     def test_split_balances_by_recorded_time(self):
         # One slow file and eight quick ones: the slow file runs alone.
         durations = {'test_slow.py': 80}
