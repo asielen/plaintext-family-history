@@ -79,9 +79,10 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     the files it used, `_memo` passing them on to the pages that reuse a
     portrait or transcript);
   - after a build that could not read the photo catalog, once it can: the
-    pages built without it that the catalog changes (`photos_back`), so a
-    build that left the photos out is put right by `fha photoindex` and one
-    quick build, privacy checks included;
+    pages built without it that the catalog changes or that held a picture
+    back on its old tags (`photos_back`), so a build that left the photos
+    out is put right by `fha photoindex` and one quick build, privacy
+    checks included;
   - every event page, and every new page.
 
 NOTED FOR THE NEXT FULL BUILD (reasons in the log):
@@ -177,6 +178,10 @@ _SHOWN_ON_PHOTO_PAGES = (
     'page:place', 'row:place', 'row:place_name', 'row:place_history',
     'page:event', 'row:event', 'page:source', 'row:source', 'alias',
 )
+# What a page built without a fresh photo catalog notes for a picture the
+# out-of-date catalog held back, before its path: the first build that can
+# read the catalog always builds that page again (`photos_back`).
+CATALOG_HELD = 'held:'
 # How far, in family steps, a person's change shows on relatives' pages.
 _KIN_REACH = 3
 
@@ -796,8 +801,11 @@ def photos_back(builder, units: dict) -> set[str] | None:
     puts their photos back. None when no page waits for the catalog or it
     cannot be read now: the build then does what it always did.
 
-    A page is caught up when the catalog now has something for what it
-    asked or showed:
+    A page is caught up when it held a picture back, or when the catalog
+    now has something for what it asked or showed:
+      - a picture the out-of-date catalog held back (`held:` and its path,
+        `site._SiteBuilder._note_held_picture`): the fresh tags may let it
+        through, and a page that held one back recorded nothing else of it;
       - a record it asked about (`site._SiteBuilder._ask_catalog`): a
         person, place or event whose photos its strip or gallery link would
         show, a person whose portrait is a face cut from a photo (on their
@@ -805,14 +813,19 @@ def photos_back(builder, units: dict) -> set[str] | None:
         the "who shares records" chart, a record whose photo has a page, a
         place's records with photos; "has something" means the catalog ties
         a photo to it (a face, a `p-` keyword, a `SOURCE:`, a `RELATED:`);
+      - a picture it named by path or file name (`name:` and the file
+        name), which the catalog finds by name even after it moved;
       - a picture it published or weighed (`reads`: a portrait, a scan, an
         embed) that the catalog holds: its living-person check was made
         against out-of-date tags or none, so it is made again, and the
         picture may now link its photo page or be cut to its marked faces;
-      - a photo it looked for by file name (`walks`) that the catalog finds.
-    A page that asked about nothing the catalog has shows what a full build
-    would show, and keeps its build record (`site._SiteBuilder._build_unit`
-    drops its stale photo warnings)."""
+      - a photo it looked for by file name (`walks`) that the catalog has.
+    The catalog is read once for all pages (`_catalog_ties`,
+    `_catalog_files`); each page is then a few set lookups. Every other page
+    built without the catalog asked about nothing the catalog has and held
+    no picture back, so it comes out as a full build would make it: it
+    keeps its build record (`site._SiteBuilder._build_unit` drops its stale
+    photo warnings)."""
     waiting = {key: rec for key, rec in units.items() if 'no_catalog' in rec}
     if not waiting or builder.photos_conn is None:
         return None
@@ -823,11 +836,21 @@ def photos_back(builder, units: dict) -> set[str] | None:
         return None
     out: set[str] = set()
     for key, rec in waiting.items():
-        if (tied.intersection(rec['no_catalog'])
+        asked = rec['no_catalog']
+        if (any(str(a).startswith(CATALOG_HELD) for a in asked)
+                or tied.intersection(asked)
                 or any(os.path.normcase(os.path.abspath(p)) in held for p in rec.get('reads') or ())
-                or any(builder._resolve_photo_ref(ref) for ref in rec.get('walks') or ())):
+                or any(catalog_name_key(ref) in tied for ref in rec.get('walks') or ())):
             out.add(key)
     return out
+
+
+def catalog_name_key(ref: str) -> str:
+    """How a page built without the photo catalog notes a picture it named
+    by path or file name, and how `photos_back` finds the catalog's files:
+    `name:` and the file name, lower case, since the catalog finds a moved
+    file by its name."""
+    return 'name:' + str(ref).strip().replace('\\', '/').rsplit('/', 1)[-1].lower()
 
 
 def photos_back_note(plan: 'Plan') -> str | None:

@@ -21553,6 +21553,24 @@ class _SiteBuilder:
                    for r in self._tree_relationship_rows(a, rel) if r['other_id'] == b)
 
     def _is_living_tagged_photo(self, alias_path: str) -> bool:
+        """`_living_tagged_photo_check`, and a picture the out-of-date
+        catalog holds back noted with the page (`_note_held_picture`)."""
+        held = self._living_tagged_photo_check(alias_path)
+        if held:
+            self._note_held_picture(alias_path)
+        return held
+
+    def _note_held_picture(self, path: str) -> None:
+        """A picture held back while the photo catalog could not answer in
+        full (out of date, missing or unreadable): the page notes it
+        (`_ask_catalog`), and the first build that can read the catalog
+        builds the page again, since the fresh tags may let it through
+        (`site_changes.photos_back`). A page that held nothing back leaves
+        no trace of a picture it did not show."""
+        if self.photos_conn is None:
+            self._ask_catalog(f'{site_changes.CATALOG_HELD}{path}')
+
+    def _living_tagged_photo_check(self, alias_path: str) -> bool:
         """Return True when any person tagged to this photo in the catalog is living/unknown.
 
         Source-page image derivatives must skip photos co-tagged to living persons
@@ -23645,6 +23663,7 @@ class _SiteBuilder:
             if path:
                 out.add(normalize_id(f'path:{_live_alias(path)}'))
                 out.add(normalize_id(f'path:{path}'))
+                out.add(site_changes.catalog_name_key(_live_alias(path)))
         for m in self._photo_marks().values():
             out |= {normalize_id(str(t)) for t in m['related']}
         return out
@@ -23752,8 +23771,13 @@ class _SiteBuilder:
 
     def _path_group_withheld(self, alias_path: str) -> bool:
         """`_group_withheld` for a file a source page lists, by its path: its
-        group in the catalog when the catalog knows it."""
-        return self._group_withheld(self._path_group_key(alias_path))
+        group in the catalog when the catalog knows it. Held back while the
+        catalog cannot answer in full, the page notes it
+        (`_note_held_picture`)."""
+        held = self._group_withheld(self._path_group_key(alias_path))
+        if held:
+            self._note_held_picture(alias_path)
+        return held
 
     def _path_group_key(self, alias_path: str) -> str:
         """The photo group a file belongs to in the fresh or the out-of-date
@@ -26303,9 +26327,12 @@ class _SiteBuilder:
         file that cannot be read while a good sibling sat behind it."""
         if self.photos_conn is None:
             # A record's photo by its S-id: the catalog may pick another of
-            # its files than the record's own list does.
+            # its files than the record's own list does. Any other reference
+            # by its file name, which is how the catalog finds a moved file.
             if re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
                 self._ask_catalog(ref.strip())
+            elif ref.strip():
+                self._ask_catalog(site_changes.catalog_name_key(ref))
             return None
         r = ref.strip().replace('\\', '/')
 
