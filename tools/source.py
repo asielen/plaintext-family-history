@@ -326,7 +326,7 @@ from _lib import (
     make_folder_for,
     rewrite_file_line,
     same_dir,
-    TEXT_SEARCH_SUFFIXES,
+    is_recording_path,
     TRANSCRIPT_TEXT_SUFFIXES,)
 
 configure_utf8_stdout()
@@ -2128,10 +2128,26 @@ def _role_said(plan: dict) -> str:
         return f', keeping its role: {role}{copied}'
     if how == 'text':
         return (f', as role: transcript{copied} (a text file joining a source that holds '
-                'the document as a picture)')
+                'the document as a scan, photo, PDF or recording; if it is not a '
+                f'transcript, change its role: in {plan["record"]})')
     if how == 'main-copy':
-        return f', as another copy of the main file{copied}, no role'
+        return (f', as another copy of the main file{copied}, no role'
+                + ('' if plan['root'] == 'photos' else ' (see the warning below)'))
+    if plan['root'] == 'photos':
+        return ', with no role'
     return ', with no role (see the warning below)'
+
+
+def _holds_the_document(name: str) -> bool:
+    """Whether a file is the document itself in a form text can transcribe:
+    a picture or scan (`PHOTO_EXTENSIONS`, and the PDF of
+    `EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES`) or a recording (SPEC §19,
+    `is_recording_path`). A spreadsheet, a web page or a tree file is not."""
+    suffix = PurePosixPath(name.replace('\\', '/')).suffix.lower()
+    if not suffix:
+        return False
+    return (suffix in PHOTO_EXTENSIONS or suffix in EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES
+            or is_recording_path(name))
 
 
 def _merged_file_role(entry: dict, src: Path, keeper_entries: list[dict]) -> tuple[str, str]:
@@ -2140,10 +2156,11 @@ def _merged_file_role(entry: dict, src: Path, keeper_entries: list[dict]) -> tup
     Returns (role, how). `how` is what the preview says about it:
       - 'kept': the retiree's entry already gave it a role, and that stands;
       - 'text': a plain text file (`.md`, `.txt`) joining a source that
-        holds the document itself as a picture (a scan, a photo, a PDF: any
-        file that is not text) is the words of that document written out, a
-        `transcript` (SPEC §13 roles; the same file kinds `fha index` reads
-        as a transcript). A keeper of text files only gives no such sign;
+        holds the document itself as a picture, a PDF or a recording
+        (`_holds_the_document`) is the words of that document written out,
+        a `transcript` (SPEC §13 roles; the same file kinds `fha index`
+        reads as a transcript). A keeper of text files, a spreadsheet or
+        any other kind gives no such sign;
       - 'main-copy': the retiree's main file with no role is another copy of
         the one document, listed by a copy letter and no role, as
         `--more FILE primary:LABEL` lists one (SPEC §14);
@@ -2153,10 +2170,8 @@ def _merged_file_role(entry: dict, src: Path, keeper_entries: list[dict]) -> tup
     role = files_entry_role(entry)
     if role:
         return role, 'kept'
-    suffixes = {PurePosixPath(str(e.get('file') or '').replace('\\', '/')).suffix.lower()
-                for e in keeper_entries}
     if (src.suffix.lower() in TRANSCRIPT_TEXT_SUFFIXES
-            and any(s and s not in TEXT_SEARCH_SUFFIXES for s in suffixes)):
+            and any(_holds_the_document(str(e.get('file') or '')) for e in keeper_entries)):
         return 'transcript', 'text'
     if files_entry_is_main(entry):
         return '', 'main-copy'
@@ -2196,7 +2211,11 @@ def _merged_file_slug(src: Path, retired: frozenset[str], role: str, copy: str) 
     if not re.search(r'[a-z0-9]', stem, re.I):
         return None
     own = slugify(stem)
-    return _strip_suffix_tail(own, '', role, copy or None) or own
+    # Cut with a leading hyphen, so a name that is only its role
+    # (`transcript_s-….md` as `transcript`) leaves nothing and takes the
+    # keeper's slug rather than becoming `transcript-transcript`.
+    cut = _strip_suffix_tail('-' + own, '', role, copy or None).lstrip('-')
+    return cut or None
 
 
 def _plan_merge_files(
@@ -2382,10 +2401,20 @@ def _plan_merge_files(
         new_entry['file'] = new_alias
         if dest != src and not str(entry.get('original_filename') or '').strip():
             new_entry['original_filename'] = src.name
-        if how == 'unknown':
+        # A photo is never moved or renamed, and a role-less print beside its
+        # front is common, so only a document gets the advice.
+        if how == 'unknown' and root_alias != 'photos':
             warnings.append(
                 f'{new_alias} comes over with no role:, and the merge cannot tell what it is '
                 '(a back, a page, a transcript?), so it is listed without one. To give it one, '
+                f'add a line such as `role: page-2` under its file: entry in {keeper_path.name} '
+                '(SPEC §13 lists the roles), then run `fha lint`.')
+        elif how == 'main-copy' and root_alias != 'photos':
+            warnings.append(
+                f'{new_alias} comes over as another copy of the main file'
+                + (f' (copy: {copy})' if copy else '')
+                + f", because it was the main file of {fmt_id_display(retiree_sid)} and had no "
+                'role. If it is another page or part of the document rather than a second copy, '
                 f'add a line such as `role: page-2` under its file: entry in {keeper_path.name} '
                 '(SPEC §13 lists the roles), then run `fha lint`.')
 
@@ -2434,6 +2463,7 @@ def _plan_merge_files(
             'root': root_alias, 'entry': _ordered_entry(new_entry),
             'add': add, 'remove': remove, 'placeholder': placeholder,
             'role': role, 'copy': copy, 'how': how, 'shared': it['shared'],
+            'record': keeper_path.name,
             'new_folder': dest.parent != src.parent and not same_dir(dest.parent, src.parent),
         })
     if first_move is not None and not any(p['new_folder'] for p in plans):

@@ -1036,6 +1036,98 @@ class FilePlacementTests(MergeTestCase):
         self.assertEqual(self._entry(keeper, f'bible-reading-pp317-318_{RETIRE}.md')['role'],
                          'transcript')
 
+    def _one_file_retiree(self, name: str, data: bytes, keywords=None) -> None:
+        """A retired source whose one file, `name`, is its main file with no role."""
+        self._put(self.docs / 'book' / name, data, keywords)
+        self._write(f'sources/book/other-reading_{RETIRE}.md', _record(
+            RETIRE, title='Another capture', citation='Hartley family Bible.',
+            files=[f'  - file: documents/book/{name}', '    is_primary: true'],
+            claims=[], people=[THOMAS], source_type='book'))
+
+    def test_a_different_page_as_the_main_file_is_flagged(self) -> None:
+        # Page 317 with no role comes over as copy b of the main file, which
+        # reads as a second scan of page 151; the owner is told how to fix it.
+        keeper = self._bible_keeper()
+        self._one_file_retiree(f'bible-p317_{RETIRE}.jpg', b'\xff\xd8 p317',
+                               [f'SOURCE: {RETIRE}'])
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        name = f'bible-p317-b_{KEEP}.jpg'
+        entry = self._entry(keeper, name)
+        self.assertEqual(entry['copy'], 'b')
+        self.assertNotIn('role', entry)
+        text = out + err
+        self.assertIn(f'documents/book/{self.BIBLE}/{name} comes over as another copy of '
+                      'the main file', text)
+        self.assertIn('another page', text)
+        self.assertIn(f'under its file: entry in {self.BIBLE}.md', text)
+
+    def test_text_beside_a_spreadsheet_is_not_called_a_transcript(self) -> None:
+        (self.archive / 'sources' / 'book').mkdir(exist_ok=True)
+        self._put(self.docs / 'book' / f'hartley-accounts_{KEEP}.xlsx', b'PK sheet')
+        keeper = self._write(f'sources/book/hartley-accounts_{KEEP}.md', _record(
+            KEEP, title='Hartley accounts', citation='Accounts.',
+            files=[f'  - file: documents/book/hartley-accounts_{KEEP}.xlsx',
+                   '    is_primary: true'],
+            claims=[], people=[THOMAS], source_type='book'))
+        self._one_file_retiree(f'research-notes_{RETIRE}.txt', b'notes')
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        files = read_record(keeper)['meta']['files']
+        self.assertNotIn('transcript', [f.get('role') for f in files])
+
+    def test_a_transcript_line_says_how_to_correct_it(self) -> None:
+        self._bible_keeper()
+        self._reading_retiree()
+        rc, out, err = self._run(KEEP, RETIRE, '--dry-run')
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertIn(f'if it is not a transcript, change its role: in {self.BIBLE}.md', out)
+
+    def test_a_file_named_only_by_its_role_takes_the_keepers_name(self) -> None:
+        keeper = self._bible_keeper()
+        self._put(self.docs / 'book' / f'transcript_{RETIRE}.md', b'words')
+        self._write(f'sources/book/other-reading_{RETIRE}.md', _record(
+            RETIRE, title='Another capture', citation='Hartley family Bible.',
+            files=[f'  - file: documents/book/transcript_{RETIRE}.md', '    role: transcript',
+                   '    is_primary: true'],
+            claims=[], people=[THOMAS], source_type='book'))
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        names = [str(f['file']) for f in read_record(keeper)['meta']['files']]
+        self.assertFalse([n for n in names if 'transcript-transcript' in n], names)
+        self.assertIn(f'documents/book/{self.BIBLE}/hartley-family-bible-p151-transcript_{KEEP}.md',
+                      names)
+
+    def test_a_role_less_photo_gets_no_page_advice(self) -> None:
+        keeper_front = self._put(self.photos / '1880' / 'portrait.jpg', b'\xff\xd8 k',
+                                 [f'SOURCE: {KEEP}'])
+        self._put(self.photos / '1880' / 'portrait-larger.jpg', b'\xff\xd8 r',
+                  [f'SOURCE: {RETIRE}'])
+        self._put(self.photos / '1880' / 'portrait-other.jpg', b'\xff\xd8 o',
+                  [f'SOURCE: {RETIRE}'])
+        self._write(f'sources/photos/studio-portrait_{KEEP}.md', _record(
+            KEEP, title='Studio portrait', citation='Portrait.',
+            files=['  - file: photos/1880/portrait.jpg', '    role: front',
+                   '    is_primary: true'], claims=[], people=[THOMAS]))
+        self._write(f'sources/photos/larger-portrait_{RETIRE}.md', _record(
+            RETIRE, title='Larger portrait', citation='Portrait.',
+            files=['  - file: photos/1880/portrait-larger.jpg', '    is_primary: true',
+                   '  - file: photos/1880/portrait-other.jpg'],
+            claims=[], people=[THOMAS]))
+        self.assertTrue(keeper_front.is_file())
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertNotIn('page-2', out + err)
+        self.assertNotIn('see the warning below', out + err)
+
     def test_lint_finds_nothing_new_after_the_merge(self) -> None:
         import lint
         from _lib import load_fha_yaml
