@@ -23,7 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import test_site_source_page as sp   # noqa: E402  (its fixture helpers)
 import test_site_photo_pages as tpp  # noqa: E402  (a photo page to check the shared parts against)
-from _cdp import Cdp                 # noqa: E402  (a real phone, and paper)
+from _cdp import Cdp, dump_dom       # noqa: E402  (a real phone, paper, and one Chrome for the run)
 
 site = sp.site
 MARGARET = sp.MARGARET
@@ -201,7 +201,14 @@ class RecordViewerBrowserTests(_Record):
   var steps = STEPS, out = null;
   function q(s) { return document.querySelector(s); }
   function qa(s) { return Array.prototype.slice.call(document.querySelectorAll(s)); }
-  function done(o) { document.body.setAttribute('data-out', JSON.stringify(o)); }
+  function done(o) {
+    if (o && typeof o === 'object' && capped) o.settleCapped = true;
+    document.body.setAttribute('data-out', JSON.stringify(o));
+  }
+  var capped = false;
+  // A step that throws ends the probe at once, with what went wrong.
+  function fail(e) { document.body.setAttribute('data-out', JSON.stringify({probeError: String(e && e.stack || e)})); }
+  window.addEventListener('error', function (ev) { fail(ev.error || ev.message); });
   function chip() { var c = q('[data-viewer-chip]'); return c ? c.textContent : null; }
   function reading() { return qa('.tr-page').map(function (h) { return h.classList.contains('is-reading'); }); }
   var early = {stage: q('[data-viewer-stage]').offsetHeight, img: q('[data-viewer-stage] img').offsetHeight};
@@ -210,10 +217,32 @@ class RecordViewerBrowserTests(_Record):
   var i = 0;
   function next() {
     if (i >= steps.length) return;
-    steps[i++]();
-    setTimeout(next, 700);
+    try { steps[i++](); } catch (e) { fail(e); return; }
+    settle(next);
   }
-  window.addEventListener('load', function () { setTimeout(next, 700); });
+  // Ready for the next step once the last one has played out: a moment has
+  // passed, every picture on show has arrived, nothing is animating and
+  // nothing is still scrolling (the page's own smooth scrolls included).
+  function where() {
+    return [scrollX, scrollY].concat(qa('[data-reads-scroll], [data-viewer-viewport], .ws-film').map(function (b) {
+      return b.scrollTop + ',' + b.scrollLeft; })).join(' ');
+  }
+  function settle(then) {
+    var start = Date.now(), last = where(), still = 0;
+    (function wait() {
+      var now = where();
+      still = now === last ? still + 1 : 0;
+      last = now;
+      var late = qa('img').some(function (m) {
+        var r = m.getBoundingClientRect();
+        return m.offsetParent && !m.complete && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+      }) || (document.getAnimations && document.getAnimations().length > 0);
+      if (Date.now() - start > 30000) { capped = true; then(); }
+      else if (Date.now() - start >= 150 && !late && still >= 4) then();
+      else setTimeout(wait, 25);
+    }());
+  }
+  window.addEventListener('load', function () { settle(next); });
 }());
 </script>'''
 
@@ -223,16 +252,24 @@ class RecordViewerBrowserTests(_Record):
         (self.out / 'sources' / 'probe.html').write_text(page.replace('</body>', probe + '</body>'),
                                                          encoding='utf-8')
         url = (self.out / 'sources' / 'probe.html').as_uri() + (('#' + hash_) if hash_ else '')
-        profile = tempfile.mkdtemp(prefix='fha-chrome-')
-        self.addCleanup(shutil.rmtree, profile, True)
-        r = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                            f'--user-data-dir={profile}', '--virtual-time-budget=20000',
-                            f'--window-size={width},{height}', '--dump-dom', url],
-                           capture_output=True, text=True, encoding='utf-8', timeout=180)
+        # Real time: the probe says when it is done, however long a picture takes.
+        dom = dump_dom(CHROME, url, width=width, height=height, timeout=60,
+                       until="document.body.hasAttribute('data-out')")
         import html as _html
-        m = re.search(r'data-out="([^"]*)"', r.stdout)
-        self.assertIsNotNone(m, 'the probe did not finish: ' + r.stderr[-300:])
-        return json.loads(_html.unescape(m.group(1)))
+        m = re.search(r'data-out="([^"]*)"', dom)
+        self.assertIsNotNone(m, 'the probe did not finish')
+        out = json.loads(_html.unescape(m.group(1)))
+        if isinstance(out, dict) and 'probeError' in out:
+            self.fail('a probe step failed: ' + out['probeError'])
+        return out
+
+    def test_a_probe_step_that_throws_fails_at_once_with_its_error(self):
+        self.seed()
+        started = time.time()
+        with self.assertRaises(AssertionError) as caught:
+            self.chrome('function () { throw new Error("no such button"); }')
+        self.assertIn('no such button', str(caught.exception))
+        self.assertLess(time.time() - started, 30)   # seconds, not the minutes of a wait for an answer
 
     def test_the_zoom_stays_as_the_pages_turn(self):
         self.seed()
@@ -278,7 +315,7 @@ class RecordViewerBrowserTests(_Record):
         self.seed()
         for rate in (1, 4):                      # an ordinary machine and a slow one
             with self.subTest(cpu_slowdown=rate):
-                cdp = Cdp(CHROME)
+                cdp = Cdp(CHROME, shared=True)
                 self.addCleanup(cdp.close)
                 cdp.send('Emulation.setDeviceMetricsOverride', width=1050, height=900,
                          deviceScaleFactor=1, mobile=False)
@@ -363,7 +400,7 @@ class RecordOnAPhoneTests(_Record):
     of pages scrolls inside itself, and the page in view stays in the strip."""
 
     def phone(self, hash_=''):
-        cdp = Cdp(CHROME)
+        cdp = Cdp(CHROME, shared=True)
         self.addCleanup(cdp.close)
         cdp.phone()
         cdp.open((self.out / 'sources' / f'{SID}.html').as_uri() + hash_)
@@ -430,7 +467,7 @@ class WordsBoxLooksLikeThePageTests(_Record):
     def test_the_covers_are_the_colour_of_the_sheet(self):
         self.seed()
         for dark in (False, True):
-            cdp = Cdp(CHROME)
+            cdp = Cdp(CHROME, shared=True)
             self.addCleanup(cdp.close)
             if dark:
                 cdp.send('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': 'dark'}])
@@ -452,7 +489,7 @@ class PhotoPageOnPaperTests(tpp._PhotoPages):
     prints, with each face box on its face."""
 
     def test_the_photo_prints_its_front_with_the_face_boxes_on_the_faces(self):
-        cdp = Cdp(CHROME)
+        cdp = Cdp(CHROME, shared=True)
         self.addCleanup(cdp.close)
         cdp.paper()
         cdp.open((self.out / 'photos' / site.photo_page_name('g-family')).as_uri())
@@ -470,7 +507,7 @@ class PhotoPageOnPaperTests(tpp._PhotoPages):
         self.assertAlmostEqual(got['top'], 0.25, delta=0.02)
 
     def test_the_photo_page_is_as_wide_as_the_phone_and_its_inspector_prints_whole(self):
-        cdp = Cdp(CHROME)
+        cdp = Cdp(CHROME, shared=True)
         self.addCleanup(cdp.close)
         cdp.phone()
         url = (self.out / 'photos' / site.photo_page_name('g-family')).as_uri()
@@ -487,7 +524,7 @@ class PhotoPageOnPaperTests(tpp._PhotoPages):
 class RecordOnPaperTests(_Record):
     def test_every_page_of_a_record_prints_upright(self):
         self.seed(pages=5)
-        cdp = Cdp(CHROME)
+        cdp = Cdp(CHROME, shared=True)
         self.addCleanup(cdp.close)
         cdp.paper()
         cdp.open((self.out / 'sources' / f'{SID}.html').as_uri() + '#page-2-turn-1')
