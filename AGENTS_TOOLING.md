@@ -105,6 +105,7 @@ How work on this repo is organised, so several agents (or people) can work at on
 
 - Run test modules one at a time (`python -m unittest tests.test_X`); whole-suite discovery is unreliable here. Run long suites (serve, subprocess) in the background.
 - For the whole suite, run it in parallel: `py -3.14 -m pytest tests -q -n auto --dist loadscope` (needs `pytest-xdist`; tools/README.md §Tests). CI runs it the same way, split by test file across parallel shards (`tests/ci_shards.py`), so a new test must not write to a shared path or a fixed port.
+- While fixing a tool, get first results sooner with the quick run, which leaves out the slowest files: `py -3.14 -m pytest tests -q -n auto --dist loadscope -m "not slow"`. The `slow` mark covers every file recorded at 60 s or more in `tests/ci_durations.json` (set in `tests/conftest.py`): 15 of 286 files, 2,845 of the 5,158 s of test time CI recorded. Run the full suite (the line above) before a PR. CI never filters by the mark; `tests/test_ci_shards.py` fails if it ever does.
 - The two scale checks (`test_site_indexes.py::ScaleTests`, `test_site_galleries.py::ThousandsOfPhotosTests`) are skipped unless `FHA_SCALE_TESTS=1` is set, in CI as well as locally. Run them by name with it set after changing how index pages or galleries are paged (tools/README.md §Tests).
 - Before calling a failure pre-existing, reproduce it on a clean worktree of the default branch.
 - After a batch of merges, rerun the full suite on the default branch itself.

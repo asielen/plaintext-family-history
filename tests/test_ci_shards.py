@@ -143,5 +143,32 @@ class ShardSplitTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 ci_shards.durations_from_junit([str(Path(tmp) / 'nothing-*.xml')])
 
+class SlowMarkTests(unittest.TestCase):
+    """The `slow` mark is for a quick local run only: CI still runs every
+    test, and the mark only names files that are there."""
+
+    def test_ci_runs_the_slow_tests_too(self):
+        # A fix checked only by the quick run could reach the family with a
+        # slow test failing. CI's pytest command must not filter by mark.
+        workflow = yaml.safe_load((REPO / '.github' / 'workflows' / 'tests.yml').read_text(encoding='utf-8'))
+        lines = [line for job in workflow['jobs'].values() for step in job.get('steps', [])
+                 for line in step.get('run', '').splitlines() if '-m pytest' in line]
+        self.assertTrue(lines, 'no pytest command found in tests.yml')
+        for line in lines:
+            args = line.split('-m pytest', 1)[1]     # what pytest is told, after `python -m pytest`
+            self.assertNotRegex(args, r'(^|\s)-m(\s|=|$)', line)
+            self.assertNotIn('slow', args, line)
+
+    def test_the_slow_list_names_only_files_that_exist(self):
+        # The list comes from tests/ci_durations.json: a deleted or renamed
+        # file left in it means the times need a refresh (see above).
+        import conftest
+        slow = conftest.slow_files()
+        self.assertTrue(slow, 'no file is marked slow; the quick run would be the full run')
+        missing = [f for f in slow if not (TESTS_DIR / f).is_file()]
+        self.assertEqual(missing, [], 'marked slow but not in tests/; refresh tests/ci_durations.json '
+                                      'with `python tests/ci_shards.py --update junit-shard-*/*.xml`')
+
+
 if __name__ == '__main__':
     unittest.main()
