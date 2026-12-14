@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.79",
-  "generated": "2026-12-13",
+  "generated": "2026-12-14",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1859,7 +1859,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "f004188b969bbe4445c7527f27a390c363befccb2af21c3aeae7b831ec7a7da7",
+      "sha256": "bdf59dc355ae315702d932789b83a7b79859e005d727c95492b56dcc2a5966c1",
       "spec_version": "2.79",
       "src": "tools/site.py"
     },
@@ -2468,7 +2468,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-map.js",
       "category": "operating",
-      "sha256": "c5f8c8e92ed6a3ef621a7045c929aa2b1f80f50b6cc454cce309851a2612908d",
+      "sha256": "5e4cb3f12a35a489b021f27c178652255454d6606093297a3e3091cec85ff97e",
       "spec_version": "2.79",
       "src": "tools/templates/vendor/fha-map.js"
     },
@@ -2749,7 +2749,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "752b8a7611583b82d164d485b8eae7f210e4e5eb5962eaf9cc21db97da70cfbe",
+      "sha256": "0195cff9db478e4415c3728d7c21cabc0b3d3bf9675e0ef67c5895e1f86eeadb",
       "spec_version": "2.79"
     },
     {
@@ -2798,7 +2798,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "eb1218578bfc6dcb2c746a193edf458dfa3db0e140699615052f3433b4e494d9",
+      "sha256": "e4e587db518f1c3051f8ac20564b726acbd066b3f83aab33e226a57e862b63fd",
       "spec_version": "2.79",
       "src": "TOOLING.md"
     },
