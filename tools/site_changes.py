@@ -83,6 +83,12 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     back on its old tags (`photos_back`), so a build that left the photos
     out is put right by `fha photoindex` and one quick build, privacy
     checks included;
+  - on the linked preview, which withholds nothing but says on its pages
+    what the family site holds back (a restricted place's "Not on the
+    shared site"), every record a privacy decision changed for, as a seed
+    (`_preview_privacy_seeds`): a person or record as for an edit of its
+    file, a place with the places inside it, a claim's record, people and
+    place;
   - every event page, and every new page.
 
 NOTED FOR THE NEXT FULL BUILD (reasons in the log):
@@ -102,7 +108,10 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
     shared page or menu item that came (not the items `site_menu` writes
     into every page: Photos, Stories & events, What's new, Questions and
     Where the records differ); a shared page that went while a
-    privacy change waits is noted the same way under `privacy`;
+    privacy change waits is noted the same way under `privacy`. On the
+    preview only a `*` (the photo catalog, fha.yaml) or such a page that
+    went waits, and the build then says so in the preview's own words
+    (`PREVIEW_WAITING`, naming `fha site --linked --full`);
   - `unknown`: a changed file this module cannot place;
   - `skipped`: a page a build written in place into a shared folder could
     not build (`skipped_entries`); a record page keeps its last good
@@ -165,6 +174,13 @@ PRIVACY_WAITING = ('A change to what the shared site may show is waiting: run `f
 # full build for any other reason. Shown among the warnings too.
 FULL_BUILD_WAITING = ('Some pages are not up to date yet: run `fha site --full` before '
                       'sharing the site.')
+# The preview's own note when a privacy entry waits in its log (a change to
+# `fha.yaml` or the photo tags, a photo page that went while the photo
+# catalog was out of date): it is never shared, so it carries no "not
+# ready to share" file, and the shared site's note would name the wrong
+# command. Shown among the warnings too.
+PREVIEW_WAITING = ('Some pages of your private preview still show how things were before '
+                   'your last change: run `fha site --linked --full` to bring them up to date.')
 # The pending-rebuild reason for a page a build written in place could not
 # build (`skipped_entries`).
 SKIPPED = 'skipped'
@@ -489,6 +505,10 @@ class Plan:
     # Every record page of the last build was built without the catalog, so
     # none can show or link anything the catalog decides (`after_changes`).
     catalog_free: bool = False
+    # The preview: a privacy decision changed, its pages rebuilt at once
+    # rather than noted (`_preview_privacy_seeds`). A shared page that went
+    # meanwhile is then noted, as when a privacy change waits.
+    privacy_changed: bool = False
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -548,6 +568,16 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     for category in decisions:
         if category.startswith('privacy:'):
             private |= changed_in(category)
+    # The owner's preview withholds nothing but says on its pages what the
+    # family site holds back (a restricted place's "Not on the shared
+    # site", a person marked living): a privacy decision changes its words,
+    # never which pages exist. Those pages are rebuilt now, as for a changed
+    # record (`_preview_privacy_seeds`); only a decision about no record
+    # page it can place waits for `fha site --linked --full`.
+    privacy_extra: set[str] = set()
+    private_seen = bool(private)
+    if mode == 'linked':
+        private = _preview_privacy_seeds(builder, private, people, sources, privacy_extra)
     deferred += [(rid, PENDING_REBUILD_PRIVACY) for rid in sorted(private)]
     # The last build could not read the photo catalog for some pages and this
     # one can: those pages it changes are rebuilt (`photos_back`).
@@ -756,7 +786,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         cited[rid] = sorted(set(cited.get(rid, ())) | set(keys))
     for rid in people | sources | places | events:
         rebuild.update(cited.get(rid, ()))
-    rebuild |= extra
+    rebuild |= extra | privacy_extra
     # A record page built while the photo catalog was out of date has no row
     # of photos (`site._SiteBuilder._hold_photo_section`): built again once
     # the catalog can be read.
@@ -779,8 +809,11 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         builder.ancestry_by_source = known
     # Every photo page and gallery is written again when a privacy change,
     # or a change that reaches every page, waits (`site_shared`).
-    all_shared = any(entry == '*' or reason in (PENDING_REBUILD_PRIVACY, 'unknown')
-                     for entry, reason in deferred)
+    # A privacy decision the preview rebuilt at once counts too: what a photo
+    # page or gallery reads includes every privacy decision.
+    privacy_changed = mode == 'linked' and private_seen
+    all_shared = privacy_changed or any(entry == '*' or reason in (PENDING_REBUILD_PRIVACY, 'unknown')
+                                        for entry, reason in deferred)
     return Plan(rebuild=rebuild, units=units, static_files=manifest.get('static') or [],
                 changed_files=changed, deferred=deferred, all_shared=all_shared,
                 shared=manifest.get('shared') or {},
@@ -791,7 +824,70 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 photo_links_changed=(any(changed_in(cat) for cat in _SHOWN_ON_PHOTO_PAGES)
                                      or any(rel.startswith(_NARRATIVES) for rel in changed)),
                 photos_back=None if back is None else back & expected,
-                catalog_free=catalog_free)
+                catalog_free=catalog_free, privacy_changed=privacy_changed)
+
+
+def _preview_privacy_seeds(builder, private: set[str], people: set[str], sources: set[str],
+                           extra: set[str]) -> set[str]:
+    """On the preview, the records a privacy decision changed for, turned
+    into pages to rebuild at once: a person (marked living, restricted, a
+    face tag, a recording of them) joins `people` and a record joins
+    `sources`, so every page that shows them is rebuilt as for an edit of
+    their file (`_expand`); a place's own page and the places inside it
+    (a restricted place's note names the place it inherits from) and a
+    claim's record, people and place go into `extra`. A record or claim
+    that is gone needs nothing here: the change that removed it rebuilds
+    the pages that showed it. Returns the ids it could not place, which
+    wait for the full build as before.
+
+    `private` holds plain ids: `site_decisions` keys every `privacy:`
+    category by the record it is about."""
+    left: set[str] = set()
+    inside: dict[str, set[str]] = {}
+    for lid, row in builder.place_meta.items():
+        if row['within']:
+            inside.setdefault(normalize_id(str(row['within'])), set()).add(lid)
+
+    def place_and_below(lid: str) -> None:
+        stack = [lid]
+        while stack:
+            one = stack.pop()
+            if f'l:{one}' not in extra:
+                extra.add(f'l:{one}')
+                stack.extend(inside.get(one, ()))
+    metas = {'p-': builder.person_meta, 's-': builder.source_meta, 'l-': builder.place_meta}
+    for rid in private:
+        one = normalize_id(str(rid))
+        kind = one[:2]
+        if kind in metas and one not in metas[kind]:
+            # The record is gone: its page went with it, and the pages that
+            # showed it are rebuilt through the `page:*` and `row:*`
+            # decisions. Nothing is left to say about it.
+            continue
+        if kind == 'p-':
+            people.add(one)
+        elif kind == 's-':
+            sources.add(one)
+        elif kind == 'l-':
+            place_and_below(one)
+        elif kind == 'c-':
+            row = builder.conn.execute('SELECT source_id, place_id FROM claims WHERE id = ?',
+                                       (rid,)).fetchone()
+            if row is None:
+                # A claim no longer in the index: its record file changed,
+                # which rebuilds every page that showed it.
+                continue
+            extra.add(f's:{normalize_id(str(row[0]))}')
+            up, seen = row[1], set()
+            while up and up not in seen and up in builder.place_meta:
+                seen.add(up)
+                extra.add(f'l:{up}')
+                up = builder.place_meta[up]['within']
+            people.update(r[0] for r in builder.conn.execute(
+                'SELECT person_id FROM claim_persons WHERE claim_id = ?', (rid,)))
+        else:
+            left.add(rid)
+    return left
 
 
 def photos_back(builder, units: dict) -> set[str] | None:
@@ -1172,7 +1268,8 @@ def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> l
     the pages left as they were may still show what a privacy change
     withholds, or miss a link or a change. Nothing here starts the full
     build; the file and the last line say to run it. The linked preview and
-    the workbench are never shared, so they never get the file."""
+    the workbench are never shared, so they never get the file; the
+    preview's last line names its own full build (`PREVIEW_WAITING`)."""
     target = log_target(out_dir)
     if deferred is None:
         pending_rebuild_clear(archive_root, target)
@@ -1209,7 +1306,9 @@ def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> l
     if any(reason == 'kin' for _e, reason in entries):
         lines.append('Relationship wording on some pages may be out of date until the next '
                      f'full build (`{full}`).')
-    if privacy:
+    if privacy and mode == 'linked':
+        lines.append(PREVIEW_WAITING)
+    elif privacy:
         lines.append(PRIVACY_WAITING)
     elif waiting and mode == 'standalone':
         lines.append(FULL_BUILD_WAITING)

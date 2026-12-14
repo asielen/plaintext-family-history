@@ -37208,7 +37208,8 @@ def _site_payload(
                                     f'without rebuilding them.')
                 menu_keys = site_menu.changed_keys(manifest, after)
                 came, went = site_changes.after_changes(manifest, after, menu_keys, plan)
-                waiting = site_changes.privacy_waiting(archive_root, out_dir, plan.deferred)
+                waiting = (plan.privacy_changed
+                           or site_changes.privacy_waiting(archive_root, out_dir, plan.deferred))
                 every_page = bool(went and not waiting)
                 if menu_keys and not every_page:
                     # A section came or went: write the new menu into the pages
@@ -37464,6 +37465,8 @@ def _up_to_date_payload(archive_root: Path, out_dir: Path, key: dict, *, mode: s
     if mode == 'standalone' and (out_dir / site_changes.NOT_READY_FILE).is_file():
         notes.append(site_changes.PRIVACY_WAITING if site_changes.privacy_waiting(archive_root, out_dir)
                      else site_changes.FULL_BUILD_WAITING)
+    elif mode == 'linked' and site_changes.privacy_waiting(archive_root, out_dir):
+        notes.append(site_changes.PREVIEW_WAITING)
     # The last build's warnings still hold (nothing changed): said again.
     warnings = [str(m) for m in key.get('warnings') or []]
     return {'status': 'ok', 'messages': warnings, 'out_dir': out_dir,
@@ -38354,10 +38357,12 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
         print(captured.getvalue().rstrip(), file=sys.stderr)
     messages = list(result['messages'])
     loud = [m for m in messages if str(m).startswith(('WARNING', 'ERROR'))]
-    # What must happen before the site is shared is said among the warnings,
-    # never cut off or left out among the notes.
+    # What must happen before the site is shared, or for the preview to be
+    # up to date, is said among the warnings, never cut off or left out
+    # among the notes.
     held = [m for m in result.get('notes') or []
-            if m in (site_changes.PRIVACY_WAITING, site_changes.FULL_BUILD_WAITING)]
+            if m in (site_changes.PRIVACY_WAITING, site_changes.FULL_BUILD_WAITING,
+                     site_changes.PREVIEW_WAITING)]
     if ok and captured is not None:
         # The tools' own warnings written straight to the error output while
         # it was held back ("index may be stale - run `fha index`") belong in
