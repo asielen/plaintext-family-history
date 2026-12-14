@@ -121,11 +121,13 @@ _PHOTO_FACES = {
 
 
 def write_photo_catalog(root: Path, *, extra_keywords: dict | None = None,
-                        captions: dict | None = None, later: int = 10_000) -> None:
+                        captions: dict | None = None, later: int = 10_000,
+                        extra_people: dict | None = None) -> None:
     """example-archive's photo catalog (`_PHOTOS`), fresh, as `fha
     photoindex` writes it after a scan; the file is made anew each time, as
     a rescan touches it even when nothing in it changed. `captions` sets a
-    file's caption; `later` is how many seconds ahead the file's time is."""
+    file's caption; `later` is how many seconds ahead the file's time is;
+    `extra_people` adds people a file's tags name, (p-id, how) pairs."""
     import sqlite3
     from photoindex import _DDL
     path = root / '.cache' / 'photos.sqlite'
@@ -150,7 +152,7 @@ def write_photo_catalog(root: Path, *, extra_keywords: dict | None = None,
                           or 1))
         for kw in _PHOTO_KEYWORDS.get(name, []) + (extra_keywords or {}).get(name, []):
             conn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)', (rel, kw))
-        for pid, via in _PHOTO_PEOPLE.get(name, []):
+        for pid, via in _PHOTO_PEOPLE.get(name, []) + (extra_people or {}).get(name, []):
             conn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
                          (rel, pid, via))
         for face, area in _PHOTO_FACES.get(name, []):
@@ -2043,6 +2045,230 @@ class TestPhotosLeftOutAttention(unittest.TestCase):
         rep.attention(site.site_status.PHOTOS_LEFT_OUT, 'Run fha photoindex first.')
         rep.attention('helpers')
         self.assertIn('picture helpers', rep.snapshot()['attention']['text'])
+
+
+class TestChangedBuildPhotoCatchUp(_ArchiveCase):
+    """A build that left the photo section out (the catalog was out of date,
+    as one edit and `fha index` make it), then `fha photoindex` and a plain
+    quick build: the quick build puts the photos back on exactly the pages
+    that need them, and the folder comes out equal to a full build, ready to
+    share, with nothing waiting for one."""
+
+    photos = True
+
+    def stale_full_build(self, *, first: bool = False, edit=None) -> dict:
+        """An edit caught up by `fha index`, no `fha photoindex`, then a full
+        build (`first`: of a folder with no build record), which leaves the
+        photo section out."""
+        if edit is None:
+            self.edit(THOMAS, 'He spent most of his adult life',
+                      'He spent nearly all of his adult life')
+        else:
+            edit()
+        _quiet(index_mod.update_index, self.root, {}, changed=True)
+        catalog = self.root / '.cache' / 'photos.sqlite'
+        when = time.time() - 10_000
+        os.utime(catalog, (when, when))
+        if first:
+            shutil.rmtree(self.out)
+            site_changes.forget_build(self.root, self.out)
+        result = _quiet(site.run_site, self.root, self.out, linked=self.linked)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        self.assertTrue([m for m in result['messages'] if 'without its photo section' in m])
+        self.assertFalse((self.out / 'photos.html').exists())
+        return result
+
+    def stale_quick_build(self, edit) -> dict:
+        edit()
+        _quiet(index_mod.update_index, self.root, {}, changed=True)
+        catalog = self.root / '.cache' / 'photos.sqlite'
+        when = time.time() - 10_000
+        os.utime(catalog, (when, when))
+        result = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        return result
+
+    def photoindex_then_quick_build(self, **catalog) -> dict:
+        write_photo_catalog(self.root, **catalog)
+        result = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        return result
+
+    def assert_caught_up(self, result: dict) -> None:
+        """Targeted, equal to a full build, no not-ready file, empty pending
+        log, and the build said how many pages it put the photos back on."""
+        self.assert_targeted(result)
+        self.assertEqual(self.pending(), [])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        said = [n for n in result['notes'] if n.startswith('Put the photos back on ')]
+        self.assertEqual(len(said), 1, result['notes'])
+        self.assert_matches_full()
+
+    def records(self) -> int:
+        return sum(1 for rel in site_files(self.out)
+                   if rel.startswith(('persons/', 'sources/', 'places/', 'events/'))
+                   and rel.endswith('.html'))
+
+    def test_a_full_build_then_photoindex(self) -> None:
+        self.stale_full_build()
+        result = self.photoindex_then_quick_build()
+        self.assert_caught_up(result)
+        # Only the pages the catalog reaches, not every record page.
+        self.assertLess(len(result['rebuilt']), self.records())
+        self.assertIn(b'photos.html', site_files(self.out)['index.html'])
+
+    def test_a_first_build_then_photoindex(self) -> None:
+        self.stale_full_build(first=True)
+        self.assert_caught_up(self.photoindex_then_quick_build())
+
+    def test_a_living_face_tag_added_before_photoindex(self) -> None:
+        """A face on Thomas's studio portrait is tagged as Amy, who is living,
+        and then the photos are catalogued: the scan leaves the record's
+        page, which showed it on its own; the pages where the owner placed it
+        as Thomas's portrait keep it, with the warning a full build gives
+        (a picture placed by hand stays, SPEC §2)."""
+        if self.linked:
+            self.skipTest('the preview shows living people')
+        self.stale_full_build()
+        scan = b'51e9d809c939693f'   # the portrait's web copy
+
+        def showing() -> list[str]:
+            return sorted(rel for rel, data in site_files(self.out).items()
+                          if rel.endswith('.html') and scan in data)
+        shown = showing()
+        self.assertIn('sources/s-a4pr5tpsmt.html', shown)
+        # Thomas's own page, and a relative's whose family tree shows him.
+        self.assertIn('persons/p-de957bcda1.html', shown)
+        self.assertIn('persons/p-cd795c61e0.html', shown)
+        result = self.photoindex_then_quick_build(
+            extra_people={'thomas-hartley-portrait.jpg': [('p-c3erm9dtf3', 'face-tag')]})
+        self.assert_targeted(result)
+        now = showing()
+        self.assertNotIn('sources/s-a4pr5tpsmt.html', now)
+        self.assertIn('persons/p-de957bcda1.html', now)
+        self.assertTrue([m for m in result['messages']
+                         if 'thomas-hartley-portrait' in m and 'because you placed it there' in m],
+                        result['messages'])
+        said = [n for n in result['notes'] if n.startswith('Put the photos back on ')]
+        self.assertEqual(len(said), 1, result['notes'])
+        # The tag also changes the record's own privacy decision (it now
+        # names a living person): that waits for a full build, as any privacy
+        # change does, and the folder says it is not ready to share.
+        self.assertEqual(self.pending(), [('s-a4pr5tpsmt', 'privacy')])
+        self.assertTrue((self.out / site_changes.NOT_READY_FILE).exists())
+        self.assert_matches_full()
+
+    def test_a_face_cut_from_a_photo(self) -> None:
+        """Chastina's only portrait is her face cut from the photo of her and
+        Caleb, tagged after the last build: once the photos are catalogued it
+        is on her page and on the rows of the records that name her."""
+        if self.linked:
+            self.skipTest('the preview cuts no faces')
+        self.stale_full_build()
+
+        def showing() -> list[str]:
+            return sorted(rel for rel, data in site_files(self.out).items()
+                          if rel.endswith('.html') and rel.startswith(('persons/', 'sources/'))
+                          and re.search(rb'faces/', data))
+        self.assertEqual(showing(), [])
+        result = self.photoindex_then_quick_build(extra_people={
+            'caleb-chastina-hartley.jpg': [('p-d00c678c1a', 'face-tag')]})
+        self.assert_caught_up(result)
+        now = showing()
+        self.assertIn('persons/p-d00c678c1a.html', now)
+        self.assertTrue([r for r in now if r.startswith('sources/')], now)
+
+    def test_a_biography_embed_gains_its_photo_page_link(self) -> None:
+        self.stale_full_build(edit=lambda: self.edit(
+            THOMAS, '## Stories', '![[frances-hartley-winter.jpg|Frances in the snow]]\n\n## Stories'))
+        page = 'persons/p-de957bcda1.html'
+        self.assertNotIn(b'../photos/', site_files(self.out)[page])
+        self.assert_caught_up(self.photoindex_then_quick_build())
+        self.assertIn(b'../photos/', site_files(self.out)[page])
+
+    def test_the_old_tags_warning_stops_after_the_catch_up(self) -> None:
+        def unchecked(result: dict) -> list[str]:
+            return [m for m in result['messages']
+                    if 'so the photos published in this site were' in m]
+        if self.linked:
+            self.skipTest('the preview checks no picture against the tags')
+        self.assertTrue(unchecked(self.stale_full_build()))
+        # Still said while the catalog is out of date.
+        again = self.stale_quick_build(lambda: self.edit(
+            THOMAS, 'He spent nearly all of his adult life', 'He spent almost all of his adult life'))
+        self.assertTrue(unchecked(again), again['messages'])
+        result = self.photoindex_then_quick_build()
+        self.assertEqual(unchecked(result), [])
+        self.assert_caught_up(result)
+
+    def test_alternated_with_the_kept_photo_section(self) -> None:
+        # The start has its photo section: a quick build keeps it.
+        held = self.stale_quick_build(lambda: self.edit(
+            THOMAS, 'He spent most of his adult life', 'He spent nearly all of his adult life'))
+        self.assertTrue([m for m in held['messages'] if 'left as the last build made them' in m])
+        result = self.photoindex_then_quick_build()
+        self.assert_targeted(result)
+        self.assert_matches_full()
+        # Then a full build without photos, caught up.
+        self.stale_full_build(edit=lambda: self.edit(
+            THOMAS, 'He spent nearly all of his adult life', 'He spent almost all of his adult life'))
+        self.assert_caught_up(self.photoindex_then_quick_build())
+        # Then kept again, and brought up to date again.
+        held = self.stale_quick_build(lambda: self.edit(
+            THOMAS, 'He spent almost all of his adult life', 'He spent all of his adult life'))
+        self.assertTrue([m for m in held['messages'] if 'left as the last build made them' in m])
+        result = self.photoindex_then_quick_build()
+        self.assert_targeted(result)
+        self.assertEqual(self.pending(), [])
+        self.assert_matches_full()
+
+    def test_a_page_without_menu_markers_still_builds_everything(self) -> None:
+        self.stale_full_build()
+        with unittest.mock.patch.object(site_menu, 'patch_site', return_value=(0, ['people.html'])):
+            result = self.photoindex_then_quick_build()
+        self.assert_full(result)
+        self.assertEqual(self.pending(), [])
+        self.assert_matches_full()
+
+    def test_an_older_journal_is_read_as_before(self) -> None:
+        """A build record from before the catch-up (no note of which pages
+        were built without the catalog): the quick build does what it always
+        did, and the full build it asks for brings the photos back."""
+        self.stale_full_build()
+        journal = site_changes.manifest_path(self.root, self.out)
+        lines = []
+        for text in journal.read_text(encoding='utf-8').splitlines():
+            line = json.loads(text)
+            if line.get('t') == 'unit':
+                line['rec'].pop('no_catalog', None)
+            lines.append(json.dumps(line, ensure_ascii=False))
+        journal.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        site_noop.forget(self.root, self.out)
+        result = self.photoindex_then_quick_build()
+        self.assert_targeted(result)
+        self.assertFalse([n for n in result['notes'] if n.startswith('Put the photos back on')])
+        self.assertIn(('*', 'links'), self.pending())
+        if not self.linked:
+            self.assertTrue((self.out / site_changes.NOT_READY_FILE).is_file())
+        self.full_build()
+        self.assert_matches_full()
+
+    def test_a_catalog_that_cannot_be_read_is_read_as_before(self) -> None:
+        self.stale_full_build()
+        catalog = self.root / '.cache' / 'photos.sqlite'
+        catalog.write_bytes(b'not a photo catalog')
+        when = time.time() + 10_000
+        os.utime(catalog, (when, when))
+        result = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        self.assertFalse([n for n in result['notes'] if n.startswith('Put the photos back on')])
+        self.assertFalse((self.out / 'photos.html').exists())
+
+
+class TestChangedBuildPhotoCatchUpLinked(TestChangedBuildPhotoCatchUp):
+    """The same on the owner's preview."""
+
+    linked = True
 
 
 class TestHeldPhotoMenu(unittest.TestCase):

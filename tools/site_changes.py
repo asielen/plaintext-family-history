@@ -78,6 +78,10 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     that used an outside file that changed, came or went (each page records
     the files it used, `_memo` passing them on to the pages that reuse a
     portrait or transcript);
+  - after a build that could not read the photo catalog, once it can: the
+    pages built without it that the catalog changes (`photos_back`), so a
+    build that left the photos out is put right by `fha photoindex` and one
+    quick build, privacy checks included;
   - every event page, and every new page.
 
 NOTED FOR THE NEXT FULL BUILD (reasons in the log):
@@ -88,9 +92,10 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
     sources" (a record of the same event, or with a fact at the same small
     place); it keeps its old rows, and `fha lint` counts them;
   - `privacy`: every record a privacy decision changed for, `*` for a
-    changed photo catalog (face tags, share marks) or fha.yaml (what is
-    shared). Pages that must go are deleted at once; the pages that named
-    them are rebuilt as seeds; anything left waits for the full build;
+    changed photo catalog (face tags, share marks; not when no page of the
+    last build read it, `photos_back`) or fha.yaml (what is shared). Pages
+    that must go are deleted at once; the pages that named them are
+    rebuilt as seeds; anything left waits for the full build;
   - `links`: the records whose pages should link a family page (its couple)
     or gallery (its person, place or event) that came, `*` for any other
     shared page or menu item that came (not the items `site_menu` writes
@@ -177,7 +182,8 @@ _KIN_REACH = 3
 
 
 def after_changes(manifest: dict | None, after: dict,
-                  patched_menu: frozenset | set = frozenset()) -> tuple[list[str], list[str]]:
+                  patched_menu: frozenset | set = frozenset(),
+                  plan: 'Plan | None' = None) -> tuple[list[str], list[str]]:
     """After a `--changed` build, compare the shared decisions worked out
     while the pages were written (family, surname, period, gallery, story
     and photo pages, the menu) with the last build's: (the records whose
@@ -186,10 +192,18 @@ def after_changes(manifest: dict | None, after: dict,
     couple and a gallery to its person, place or event; any other shared
     page or menu item to every page (`*`). `patched_menu` names menu items a
     quick build writes into the other pages itself (`site_menu`): they are
-    left out, since no page keeps the old menu."""
+    left out, since no page keeps the old menu.
+
+    `plan`, the quick build's, when it put photos back on pages built
+    without the catalog (`Plan.photos_back`): a page built without the
+    catalog links no photo page or gallery, and one that would now is
+    rebuilt, so the photo pages and galleries that came or went are owed by
+    no page it did not build; when every page was built without it
+    (`Plan.catalog_free`), by none."""
     old = (manifest or {}).get('decisions') or {}
     came: set[str] = set()
     went: set[str] = set()
+    caught_up = plan is not None and plan.photos_back is not None
     for category, now in after.items():
         before = old.get(category) or {}
         if category == 'after:menu' and patched_menu:
@@ -199,7 +213,11 @@ def after_changes(manifest: dict | None, after: dict,
         new = set(now) - set(before) | {k for k in set(before) & set(now) if before[k] != now[k]}
         for keys, into in ((gone, went), (new, came)):
             for key in keys:
-                into.update(_page_owners(category, key))
+                owners = _page_owners(category, key)
+                if caught_up and category in ('after:photo', 'after:gallery'):
+                    owners = [] if plan.catalog_free else [
+                        o for o in owners if f'{o[:1]}:{o}' not in plan.rebuild]
+                into.update(owners)
     return sorted(came), sorted(went)
 
 
@@ -457,6 +475,15 @@ class Plan:
     # it shows (`_SHOWN_ON_PHOTO_PAGES`, a link alias, a story file): a
     # photo section is then never kept as it was.
     photo_links_changed: bool = False
+    # The catch-up after a build that could not read the photo catalog
+    # (`photos_back`): the record pages built without it that the catalog
+    # now changes, put back with their photos; None when no page waits for
+    # one, or the catalog cannot be read now (then as before: the build
+    # notes a changed catalog for the next full build).
+    photos_back: set[str] | None = None
+    # Every record page of the last build was built without the catalog, so
+    # none can show or link anything the catalog decides (`after_changes`).
+    catalog_free: bool = False
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -517,14 +544,22 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         if category.startswith('privacy:'):
             private |= changed_in(category)
     deferred += [(rid, PENDING_REBUILD_PRIVACY) for rid in sorted(private)]
+    # The last build could not read the photo catalog for some pages and this
+    # one can: those pages it changes are rebuilt (`photos_back`).
+    back = None if resume else photos_back(builder, units)
+    catalog_free = back is not None and all('no_catalog' in rec for rec in units.values())
     if photos_state is None:
         photos_state = photo_catalog_state(archive_root, manifest)
     photos_sig, photos_digest = photos_state
     if manifest.get('photos') != photos_sig:
         # Face tags and "share this photo" marks live in the photo catalog,
         # and a strip on any page may show a photo: every page, noted. A
-        # rescan that found nothing new changes the file's time only.
-        if photos_digest is None or manifest.get('photos_digest') != photos_digest:
+        # rescan that found nothing new changes the file's time only. When
+        # no page of the last build read the catalog, the catch-up above
+        # rebuilds every page it changes, checking their pictures against
+        # its tags: nothing waits.
+        if ((photos_digest is None or manifest.get('photos_digest') != photos_digest)
+                and not catalog_free):
             deferred.append(('*', PENDING_REBUILD_PRIVACY))
 
     # Files outside the records a page read, copied or looked for: rebuild
@@ -722,6 +757,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # the catalog can be read.
     if builder.photos_conn is not None:
         rebuild |= {key for key, rec in units.items() if rec.get('photos_held')}
+    if back:
+        rebuild |= back
     expected = ({f's:{s}' for s in builder.source_pages} | {f'p:{p}' for p in builder.person_pages}
                 | {f'l:{p}' for p in builder.place_pages} | {f'e:{e}' for e in builder.event_views})
     # A page that is new has no record to read back: it is built.
@@ -747,7 +784,59 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 photo_decisions={cat: dict(old.get(cat) or {})
                                  for cat in ('after:photo', 'after:gallery')},
                 photo_links_changed=(any(changed_in(cat) for cat in _SHOWN_ON_PHOTO_PAGES)
-                                     or any(rel.startswith(_NARRATIVES) for rel in changed)))
+                                     or any(rel.startswith(_NARRATIVES) for rel in changed)),
+                photos_back=None if back is None else back & expected,
+                catalog_free=catalog_free)
+
+
+def photos_back(builder, units: dict) -> set[str] | None:
+    """The record pages a build made without the photo catalog (`no_catalog`
+    in their build record: it was out of date, missing or unreadable) that
+    the catalog, now that it can be read, would change, so the quick build
+    puts their photos back. None when no page waits for the catalog or it
+    cannot be read now: the build then does what it always did.
+
+    A page is caught up when the catalog now has something for what it
+    asked or showed:
+      - a record it asked about (`site._SiteBuilder._ask_catalog`): a
+        person, place or event whose photos its strip or gallery link would
+        show, a person whose portrait is a face cut from a photo (on their
+        page, every tree and every list row that shows them), a person in
+        the "who shares records" chart, a record whose photo has a page, a
+        place's records with photos; "has something" means the catalog ties
+        a photo to it (a face, a `p-` keyword, a `SOURCE:`, a `RELATED:`);
+      - a picture it published or weighed (`reads`: a portrait, a scan, an
+        embed) that the catalog holds: its living-person check was made
+        against out-of-date tags or none, so it is made again, and the
+        picture may now link its photo page or be cut to its marked faces;
+      - a photo it looked for by file name (`walks`) that the catalog finds.
+    A page that asked about nothing the catalog has shows what a full build
+    would show, and keeps its build record (`site._SiteBuilder._build_unit`
+    drops its stale photo warnings)."""
+    waiting = {key: rec for key, rec in units.items() if 'no_catalog' in rec}
+    if not waiting or builder.photos_conn is None:
+        return None
+    try:
+        tied = builder._catalog_ties()
+        held = builder._catalog_files()
+    except sqlite3.DatabaseError:
+        return None
+    out: set[str] = set()
+    for key, rec in waiting.items():
+        if (tied.intersection(rec['no_catalog'])
+                or any(os.path.normcase(os.path.abspath(p)) in held for p in rec.get('reads') or ())
+                or any(builder._resolve_photo_ref(ref) for ref in rec.get('walks') or ())):
+            out.add(key)
+    return out
+
+
+def photos_back_note(plan: 'Plan') -> str | None:
+    """The line a catch-up prints: how many pages got their photos back."""
+    n = len(plan.photos_back or ())
+    if not n:
+        return None
+    return (f'Put the photos back on {n} page{"s" if n != 1 else ""} built without the '
+            'photo catalog.')
 
 
 def _photo_groups_naming(builder, ids: set[str]) -> set[str] | None:
