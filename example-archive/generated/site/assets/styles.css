@@ -2409,7 +2409,7 @@ table.family-children th:nth-child(2) { width: 38%; }
   table.claims.family-children td { border: 0; padding: var(--space-1) 0; }
   .family-children td:empty { display: none; }
   .family-children td.date-cell { padding-left: 2.75rem; }
-  .family-children td.fgs-married::before { content: "Married "; color: var(--muted); }
+  .family-children td.fgs-married:not(.fgs-unwed)::before { content: "Married "; color: var(--muted); }
   .family-children td.fgs-married { padding-left: 2.75rem; }
 }
 .fgs-held { color: var(--muted); font-size: var(--text-sm); margin: var(--space-2) 0 0; }

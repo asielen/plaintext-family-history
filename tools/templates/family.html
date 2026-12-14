@@ -52,8 +52,10 @@
         </div>
       </div>
     </section>
+    {#- Two parents never recorded married stand side by side with no
+        marriage line between them. #}
     {%- if loop.first %}
-    <div class="fgs-mar" aria-hidden="true"><span class="fgs-mar-line"></span>{% if f.marriage.year %}<em>m. {{ f.marriage.year }}</em>{% endif %}</div>
+    <div class="fgs-mar" aria-hidden="true">{% if f.married %}<span class="fgs-mar-line"></span>{% endif %}{% if f.marriage.year %}<em>m. {{ f.marriage.year }}</em>{% endif %}</div>
     {%- endif %}
   {%- endfor %}
   </div>
@@ -75,7 +77,7 @@
   <h2 class="section-heading">Children</h2>
   <div class="table-scroll">
   <table class="claims family-children">
-    <thead><tr><th>No.</th><th>Name</th>{% if lived %}<th class="date-cell">Lived</th>{% endif %}<th>Married</th></tr></thead>
+    <thead><tr><th>No.</th><th>Name</th>{% if lived %}<th class="date-cell">Lived</th>{% endif %}<th>{{ 'Family' if f.family_column else 'Married' }}</th></tr></thead>
     <tbody>
     {%- for c in f.children %}
       <tr><td>{{ loop.index }}</td>
@@ -84,8 +86,10 @@
         <td class="date-cell">{% if c.born %}<span class="fgs-life">{{ label_mark('Born', symbol) }}<span class="visually-hidden">Born </span>{{ c.born }}</span>{% endif %}{% if c.died %}<span class="fgs-life">{{ label_mark('Died', symbol) }}<span class="visually-hidden">Died </span>{{ c.died }}</span>{% endif %}</td>
         {%- endif %}
         {#- Each husband or wife named once, their own family sheet beside
-            the name: the name opens the person, "Family sheet" the couple. -#}
-        <td class="fgs-married">{% for m in c.married %}<span class="fgs-spouse">{{ who(m) }}
+            the name: the name opens the person, "Family sheet" the couple.
+            The other parent of the child's children, never recorded married
+            to them, reads "Children with" and is never called married. -#}
+        <td class="fgs-married{% if c.married and not c.married | rejectattr('unwed') | list %} fgs-unwed{% endif %}">{% for m in c.married %}<span class="fgs-spouse">{% if m.unwed %}Children with {% endif %}{{ who(m) }}
           {%- if m.family %} <a class="fgs-down" href="{{ m.family }}" aria-label="Family sheet: {{ c.name }} and {{ m.name }}">{{ icon('down') }}Family sheet</a>{% endif %}</span>{% endfor %}</td></tr>
     {%- endfor %}
     </tbody>
