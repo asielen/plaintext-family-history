@@ -307,6 +307,8 @@ from _lib import (
     frontmatter_fence_span,
     reapply_newline,
     resolve_path,
+    check_transcript_markers,
+    source_text_files,
     resolve_root_arg,
     resolve_root_generation,
     root_generation_seed_position,
@@ -433,6 +435,8 @@ configure_utf8_stdout()
 #                                   from two sites (record_collections.json)
 #    _check_untranscribed_evidence - W124: accepted claims on evidence the
 #                                   archive holds no words for (no transcript)
+#    _check_transcript_markers   - W209: a transcript's draft marker the family site would
+#                                   read as damaged and leave the whole transcription off for
 #    _check_evidence_paths       - W137: a claim/prose cites a photos- or documents-
 #                                   root file by path that no source owns (#249)
 #    _check_died_but_living      - W136: an accepted death/burial for a person still
@@ -5194,6 +5198,8 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
 
     # W124: accepted claims resting on evidence nobody has written out
     _check_untranscribed_evidence(registry, findings)
+    # W209: a transcript the site would leave off for a damaged draft marker
+    _check_transcript_markers(registry, findings)
     _check_same_record_two_sites(registry, findings)
     _check_evidence_paths(registry, findings)
 
@@ -7495,6 +7501,34 @@ def _check_untranscribed_evidence(
             f'{len(accepted)} accepted claim(s) rest on evidence this archive '
             f'holds no words for: {kind}{fix}Then run `fha index` so the words '
             'become searchable.'))
+
+
+# ── W209: a transcript's draft marker the site reads as damaged (#818) ──────
+#
+# A transcript carrying `<!-- AI-DRAFT ... -->` words the site cannot read as a
+# marker is left off the record's page whole, and the only thing that said so
+# was the site build, at publish time. In one archive that hid nineteen
+# transcripts. The judge is `_lib.check_transcript_markers`, the one function
+# the site and `fha process --more` use too, so the three cannot disagree.
+
+def _check_transcript_markers(registry: Registry, findings: list[Finding]) -> None:
+    """W209: read the files a source page prints the words of (the same ones
+    the site reads: `_lib.source_text_files`) and report each whose draft
+    marker is damaged, with the file and the line."""
+    for sid, meta in sorted(registry.source_meta.items()):
+        rows = [{'path': str(f.get('file', '')), 'role': str(f.get('role', '') or '')}
+                for f in (meta.get('files') or []) if isinstance(f, dict) and f.get('file')]
+        for rel in source_text_files(rows).values():
+            try:
+                text = resolve_path(rel, registry.fha_config, registry.archive_root).read_text(
+                    encoding='utf-8')
+            except (OSError, UnicodeDecodeError, ValueError):
+                continue     # missing or unreadable is E011's to say, not this check's
+            marks = check_transcript_markers(text)
+            if marks.problem is not None:
+                path = resolve_path(rel, registry.fha_config, registry.archive_root)
+                findings.append(Finding('W', 'W209', path,
+                    f'{fmt_id_display(sid)}, {marks.problem}'))
 
 
 # ── W137: evidence pointed at by folder path, not by its source ID (#249) ────
