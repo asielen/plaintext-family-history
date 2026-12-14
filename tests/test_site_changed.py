@@ -1447,6 +1447,128 @@ class TestChangedBuildLinked(_ArchiveCase):
         self.assertEqual(lint.pending_site_rebuilds(self.root), ([], []))
 
 
+class TestChangedBuildLinkedPrivacy(_ArchiveCase):
+    """The preview withholds nothing but says on its pages what the family
+    site holds back. After a privacy edit a quick build of the preview
+    rebuilds the pages whose words that changes, so it matches a full
+    preview build with nothing left waiting (#783)."""
+
+    linked = True
+
+    def assert_preview_up_to_date(self, result: dict) -> None:
+        self.assert_targeted(result)
+        self.assertEqual(self.pending(), [])
+        self.assertNotIn(site_changes.PREVIEW_WAITING, result['notes'])
+        self.assertNotIn(site_changes.PRIVACY_WAITING, result['notes'])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        self.assert_matches_full()
+
+    def test_a_restricted_place_says_so_on_its_page_at_once(self) -> None:
+        """Easton marked restricted: its preview page says it is not on the
+        shared site after a quick build, as after a full one."""
+        page = self.out / 'places' / f'{EASTON}.html'
+        self.assertNotIn('Not on the shared site', page.read_text(encoding='utf-8'))
+        self.edit('places/places.yaml', '  name: Easton\n', '  name: Easton\n  restricted: true\n')
+        result = self.changed_build()
+        self.assertIn(f'l:{EASTON}', result['rebuilt'])
+        self.assertIn('Not on the shared site', page.read_text(encoding='utf-8'))
+        self.assert_preview_up_to_date(result)
+
+    def test_a_place_restricted_then_opened_again(self) -> None:
+        self.edit('places/places.yaml', '  name: Easton\n', '  name: Easton\n  restricted: true\n')
+        self.changed_build()
+        self.edit('places/places.yaml', '  name: Easton\n  restricted: true\n', '  name: Easton\n')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_an_address_no_longer_restricted(self) -> None:
+        self.edit('places/places.yaml', '  coords: [39.8123, -95.6045]\n  restricted: true\n',
+                  '  coords: [39.8123, -95.6045]\n')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_a_town_restricted_with_addresses_inside(self) -> None:
+        """Fairview restricted: the addresses inside it say whose restriction
+        they take."""
+        self.edit('places/places.yaml', '- id: l-7c1a9f4e22\n  name: Fairview\n',
+                  '- id: l-7c1a9f4e22\n  name: Fairview\n  restricted: true\n')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_person_marked_living_then_not(self) -> None:
+        self.edit(CALVIN, 'living: false', 'living: true')
+        self.assert_preview_up_to_date(self.changed_build())
+        self.edit(CALVIN, 'living: true', 'living: false')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_person_by_request(self) -> None:
+        self.edit(CALVIN, 'living: false', 'living: false\nrestricted: by-request')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_claim_restricted(self) -> None:
+        self.edit(MARRIAGE_1898, '  status: accepted\n', '  status: accepted\n  restricted: true\n')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_source_restricted(self) -> None:
+        self.edit(MARRIAGE_1898, 'source_class: original', 'source_class: original\nrestricted: true')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_face_tag_added(self) -> None:
+        self.edit(JAMES, '\ncreated:', '\nface_tags: [Jim]\ncreated:')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_a_setting_changed_is_said_plainly(self) -> None:
+        """A change to fha.yaml can reach every page: it waits for a full
+        preview build, and the quick build says so in the preview's own
+        words, with the command that refreshes it, never the shared site's
+        "before sharing" line."""
+        self.edit('fha.yaml', 'archive_name: The Hartley Family Archive',
+                  'archive_name: The Hartley and Bradford Archive')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertIn(('*', 'privacy'), self.pending())
+        self.assertIn(site_changes.PREVIEW_WAITING, result['notes'])
+        self.assertIn('fha site --linked --full', site_changes.PREVIEW_WAITING)
+        self.assertNotIn(site_changes.PRIVACY_WAITING, result['notes'])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        # The next quick build says it again until the full build.
+        again = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
+        self.assertIn(site_changes.PREVIEW_WAITING, again['notes'])
+        self.full_build()
+        self.assert_matches_full()
+
+
+EASTON = 'l-hs0wwyd15z'
+
+
+class TestChangedBuildLinkedPrivacyWithPhotos(_ArchiveCase):
+    """The same with the photo catalog, on the preview (#783)."""
+
+    linked = True
+    photos = True
+
+    def test_a_person_in_a_photo_marked_living(self) -> None:
+        self.edit(CALEB, 'living: false', 'living: true')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertEqual(self.pending(), [])
+        self.assert_matches_full()
+
+    def test_marked_living_while_the_catalog_is_out_of_date(self) -> None:
+        """Caleb marked living and `fha index` run, but not `fha photoindex`:
+        the build leaves the photo section out, as a full build would, while
+        pages it did not rebuild still show their photos. It says so in
+        plain words with the command that refreshes them, and `fha
+        photoindex` then one quick build put every page right."""
+        self.edit(CALEB, 'living: false', 'living: true')
+        _quiet(index_mod.update_index, self.root, {}, changed=True)
+        result = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        self.assert_targeted(result)
+        self.assertTrue(any(reason == 'privacy' for _e, reason in self.pending()), self.pending())
+        self.assertIn(site_changes.PREVIEW_WAITING, result['notes'])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        self.assert_targeted(self.changed_build())
+        self.assert_matches_full()
+
+
 class TestChangedBuildMenu(_ArchiveCase):
     """The menu leaves out Records differ while nothing differs. When a fact
     starts to differ, a quick build writes the new link into the header and
