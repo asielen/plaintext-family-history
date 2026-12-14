@@ -25903,10 +25903,44 @@ def name_words(name: object) -> list[str]:
     return [w for w in words if any(c.isalnum() for c in w)] or words
 
 
+#: Surname particles, matched only as typed in lower case ("van der Berg"):
+#: "Mary Van Hartley" keeps "Van" as a middle name. O' and Mc/Mac are never
+#: here, they are part of one word. SPEC §13 is silent on particles; this is
+#: a default the owner may rule on.
+SURNAME_PARTICLES = frozenset({
+    'van', 'von', 'de', 'der', 'den', 'la', 'le', 'del', 'della', 'di', 'du',
+    'ten', 'ter', "'t", '’t',
+})
+
+
+def strip_trailing_note(name: str) -> str:
+    """`name` without trailing bracketed notes: "Ada Hartwell (b. about
+    1744)" is "Ada Hartwell", so the file is filed under Hartwell, not under
+    the year. A note in the middle ("Thomas (Tom) Hartley") stays. A name that
+    is only a note is returned as it came, so it still has a file name."""
+    text = str(name or '')
+    out = text
+    while True:
+        cut = re.sub(r'\s*(\([^()\[\]]*\)|\[[^()\[\]]*\])\s*$', '', out)
+        if cut == out:
+            break
+        out = cut
+    return out if out.strip() else text
+
+
 def stub_slug_name(
-    name: str, surname: str | None = None,
+    name: str, surname: str | None = None, *, as_read: bool = False,
 ) -> tuple[str, str]:
     """Parse a display name into (surname_slug, given_slug) for a stub filename.
+
+    A trailing note in brackets ("Ada Hartwell (b. about 1744)") is not part
+    of the name: the surname leads (`hartwell__ada`) and the note stays only
+    in the record's `name:` (`strip_trailing_note`). A lower-case particle run
+    right before the last word belongs to the surname ("Thomas Lambertsz van
+    Naerden" files as `van_naerden__thomas_lambertsz`, `SURNAME_PARTICLES`),
+    when it leaves at least one given word. `as_read=True` turns both rules
+    off, giving the split `person_surname` reads (GEDCOM import compares
+    against that).
 
     Best effort, not a real name-parsing engine: the last word is taken as the
     surname and everything before it as given names, because that is right
@@ -25963,6 +25997,8 @@ def stub_slug_name(
     name = fold_accents(name)
     if surname is not None:
         surname = fold_accents(surname)
+    if not as_read:
+        name = strip_trailing_note(name)
     parts = name.strip().split()
     if not parts:
         return ('unknown', 'unknown')
@@ -26007,8 +26043,12 @@ def stub_slug_name(
     if len(core) == 1:
         given = person_name_slot(core[0] if not suffix else f'{core[0]} {suffix}')
         return ('unknown', given or 'unknown')
-    given_parts = core[:-1] + ([suffix] if suffix else [])
-    surname_tok = person_name_slot(core[-1])
+    keep = 1   # words at the end of `core` that make up the surname
+    if not as_read:
+        while (len(core) - keep >= 2 and core[-keep - 1] in SURNAME_PARTICLES):
+            keep += 1
+    given_parts = core[:-keep] + ([suffix] if suffix else [])
+    surname_tok = person_name_slot(' '.join(core[-keep:]))
     given = person_name_slot(' '.join(given_parts))
     return (surname_tok or 'unknown', given or 'unknown')
 

@@ -450,6 +450,82 @@ class FromNamesGenerationalSuffixTests(unittest.TestCase):
         self.assertTrue(filename.startswith('whitelock__james_jr_'), filename)
 
 
+class FromNamesNoteAndParticleTests(unittest.TestCase):
+    """Issue #817: a trailing bracketed note is not the surname, and a
+    lower-case particle before the last word belongs to the surname."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / 'people' / 'stubs').mkdir(parents=True)
+        (self.root / 'fha.yaml').write_text('roots: {}\n', encoding='utf-8')
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _only_stub(self) -> Path:
+        files = list((self.root / 'people' / 'stubs').iterdir())
+        self.assertEqual(len(files), 1)
+        return files[0]
+
+    def test_birth_year_note_files_under_the_surname(self) -> None:
+        stubs.mint_named_stubs(self.root, ['Ada Hartwell (b. about 1744)'])
+        path = self._only_stub()
+        self.assertTrue(path.name.startswith('hartwell__ada_p-'), path.name)
+        # The record keeps exactly what was typed.
+        self.assertIn('Ada Hartwell (b. about 1744)', path.read_text(encoding='utf-8'))
+
+    def test_particle_joins_the_surname(self) -> None:
+        stubs.mint_named_stubs(self.root, ['Thomas Lambertsz van Naerden'])
+        path = self._only_stub()
+        self.assertTrue(path.name.startswith('van_naerden__thomas_lambertsz_p-'), path.name)
+        self.assertIn('Thomas Lambertsz van Naerden', path.read_text(encoding='utf-8'))
+
+    def test_slugs(self) -> None:
+        cases = {
+            'Ada Hartwell (b. about 1744)': ('hartwell', 'ada'),
+            'Ada Hartwell [b. 1744]': ('hartwell', 'ada'),
+            'Ada Hartwell (b. 1744) (Ada)': ('hartwell', 'ada'),
+            'Thomas (Tom) Hartley': ('hartley', 'thomas_tom'),
+            'Cher (singer)': ('unknown', 'cher'),
+            'Cher': ('unknown', 'cher'),
+            '(Tom)': ('unknown', 'tom'),
+            'Thomas Lambertsz van Naerden': ('van_naerden', 'thomas_lambertsz'),
+            'Jan van der Berg': ('van_der_berg', 'jan'),
+            'Maria de la Cruz': ('de_la_cruz', 'maria'),
+            'Mary Van Hartley': ('hartley', 'mary_van'),
+            'Willem van Naerden Jr': ('van_naerden', 'willem_jr'),
+            'van Naerden': ('naerden', 'van'),
+            "Sean O'Brien": ('obrien', 'sean'),
+            'Ian McDonald': ('mcdonald', 'ian'),
+            'Halina Wiśniewska (b. 1900)': ('wisniewska', 'halina'),
+        }
+        for name, expected in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(stub_slug_name(name), expected)
+
+    def test_as_read_turns_both_rules_off(self) -> None:
+        self.assertEqual(stub_slug_name('Thomas van Naerden', as_read=True),
+                         ('naerden', 'thomas_van'))
+
+    def test_files_named_the_old_way_are_not_reported_misnamed(self) -> None:
+        # Lint W138 must stay quiet about records filed before this rule.
+        from _lib import file_name_surname_mismatch
+        for stem, name in (
+            ('naerden__thomas_lambertsz_van_p-aaaaaaaaaa', 'Thomas Lambertsz van Naerden'),
+            ('van_naerden__thomas_lambertsz_p-aaaaaaaaaa', 'Thomas Lambertsz van Naerden'),
+            ('1744__ada_hartwell_b_about_p-bbbbbbbbbb', 'Ada Hartwell (b. about 1744)'),
+            ('hartwell__ada_p-bbbbbbbbbb', 'Ada Hartwell (b. about 1744)'),
+        ):
+            with self.subTest(stem=stem):
+                self.assertIsNone(file_name_surname_mismatch(stem, {'name': name}))
+
+    def test_override_ignores_the_note(self) -> None:
+        self.assertEqual(
+            stub_slug_name('Ada Hartwell (b. 1744)', surname='Hartwell'),
+            ('hartwell', 'ada'))
+
+
 class StubsModuleWrapperTests(unittest.TestCase):
     """stubs.py's thin private wrappers around the shared _lib functions."""
 
