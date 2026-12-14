@@ -1057,7 +1057,7 @@ def _explicit_surname(raw_name: str, display: str, surname: str) -> str | None:
     """
     if '/' not in (raw_name or '') or not display:
         return None
-    automatic = stub_slug_name(display)[0]
+    automatic = stub_slug_name(display, as_read=True)[0]
     parsed = _name_slot(surname) if surname else ''
     return None if parsed == automatic else surname
 

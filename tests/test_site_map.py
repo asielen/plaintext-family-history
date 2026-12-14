@@ -552,18 +552,19 @@ class JourneyTests(_JourneyBase):
         self.assertEqual(ethel[0], 'Living in Elm Creek')
         self.assertEqual(ethel[1], 'Died in Hays')
 
-    def test_a_stop_sits_at_the_middle_of_its_date(self):
-        # "About 1840" spans 1839 to 1841 and reads 1840, not the 1839 its
-        # range starts in; a decade or a range reads its middle; "by 1895"
-        # and "from 1883 on" read the year they name.
-        dates = [('1840~', 1840), ('186X', 1865), ('1870/1880', 1875), ('[1883..]', 1883),
-                 ('[..1895]', 1895)]
+    def test_a_stop_is_the_years_its_date_states(self):
+        # "About 1840" reads 1840, not the 1839 its range starts in; a span
+        # runs from its first year to its last, never its middle (#816); a
+        # decade names no year and runs from its first to its last; "by
+        # 1895" and "from 1883 on" read the year they name.
+        dates = [('1840~', 1840, 1840), ('186X', 1860, 1869), ('1870/1880', 1870, 1880),
+                 ('[1883..]', 1883, 1883), ('[..1895]', 1895, 1895)]
         towns = [ELM_CREEK, FAIRVIEW]
-        for n, (date, _year) in enumerate(dates):
+        for n, (date, _first, _last) in enumerate(dates):
             self.claim(f'c-{"abcde"[n] * 10}', 'residence', [THOMAS], towns[n % 2], date=date)
         self.build()
-        self.assertEqual([(s[0], s[1]) for s in self.stops('Thomas Edward Hartley')],
-                         [(towns[n % 2], year) for n, (_d, year) in enumerate(dates)])
+        self.assertEqual([(s[0], s[1], s[2]) for s in self.stops('Thomas Edward Hartley')],
+                         [(towns[n % 2], first, last) for n, (_d, first, last) in enumerate(dates)])
 
     def test_a_vague_date_does_not_jump_ahead_of_an_exact_one(self):
         # Died 30 December 1900 at Hays, buried "about 1901" at Fairview's
