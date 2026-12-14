@@ -16135,18 +16135,23 @@ class PersonPageHeadTests(_Base):
         self._run()
         self.assertIn('Buried</dt>', self._read(f'persons/{self.PID}.html'))
 
-    def test_a_page_with_almost_nothing_invites_what_is_known(self):
+    def test_a_page_with_almost_nothing_shows_what_there_is_and_no_filler(self):
         self._seed_person(self.PID, 'Calvin Hartley', surname='Hartley')
-        self._run()
-        html = self._read(f'persons/{self.PID}.html')
-        self.assertIn('class="thin-invite"', html)
-        self.assertIn('Almost nothing is recorded about Calvin yet', html)
-        self.assertIn('class="person-portrait portrait-placeholder"', html)
+        for linked in (False, True):
+            self._run(linked=linked)
+            html = self._read(f'persons/{self.PID}.html')
+            self.assertNotIn('Almost nothing is recorded', html)
+            self.assertNotIn('thin-invite', html)
+            self.assertNotIn('Life at a glance', html)
+            self.assertIn('Calvin Hartley', html)
+            self.assertIn('class="person-portrait portrait-placeholder"', html)
 
-    def test_a_page_with_a_life_has_no_invitation(self):
+    def test_a_page_with_a_life_has_the_life_sections(self):
         self._seed_life()
         self._run()
-        self.assertNotIn('thin-invite', self._read(f'persons/{self.PID}.html'))
+        html = self._read(f'persons/{self.PID}.html')
+        self.assertNotIn('Almost nothing is recorded', html)
+        self.assertIn('Life at a glance', html)
 
     def test_cite_line_dates_from_the_records(self):
         self._seed_life()

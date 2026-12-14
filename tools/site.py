@@ -5352,7 +5352,7 @@ def _fan_years(dates: dict | None) -> str:
 
 
 def _invite_name(name: str) -> str:
-    """The name the thin page's line uses: the given name with any quote
+    """The name a short sentence about one person uses: the given name with any quote
     marks around a nickname taken off, or the whole name when the given name
     is a placeholder ("Unknown", "Infant") or missing, or "this person" when
     the record has no usable name at all."""
@@ -15460,7 +15460,7 @@ class _SiteBuilder:
         strip = self._person_media_strip(pid, photos, related_photos, page_dir)
         # A page with almost nothing on it (#606's thin page: a name and a
         # relationship) shows the header, the family sentences, the family
-        # tree, the records and one plain line saying so. Anything else the
+        # tree and the records, with no filler line. Anything else the
         # page shows lifts it out: a biography, a story, a clipping, a
         # photograph, a recording, a place on the strip or a timeline line.
         # A tie to a relative the family sentences already name ("Ethel is a
