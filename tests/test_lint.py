@@ -36,6 +36,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -2630,6 +2631,187 @@ Twenty-two pages, all picture.
 _IMAGE = (f'documents/charts/harkness-chart_{_W124_SID}.jpg', 'front')
 _TRANSCRIPT = (f'documents/charts/harkness-chart-transcript_{_W124_SID}.md',
                'transcript')
+
+
+class TranscriptDraftMarkerTests(unittest.TestCase):
+    """W209: a draft marker in a transcript the family site will treat as
+    damaged. The site leaves that whole transcript off the record's page and
+    only the site build said so, long after the file was written."""
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        (self.root / 'fha.yaml').write_text(
+            'roots:\n  documents: documents\n', encoding='utf-8')
+        (self.root / 'people').mkdir()
+        (self.root / 'sources' / 'other').mkdir(parents=True)
+
+    def _lint(self, text: str, role: str = 'transcript') -> list:
+        path, _role = _TRANSCRIPT
+        (self.root / 'sources' / 'other'
+         / f'harkness-chart_{_W124_SID.lower()}.md').write_text(
+            _W124_SOURCE.format(
+                sid=_W124_SID, status='accepted',
+                files=f'\n  - file: {path}\n    role: {role}'), encoding='utf-8')
+        on_disk = self.root / path
+        on_disk.parent.mkdir(parents=True, exist_ok=True)
+        on_disk.write_bytes(text.encode('utf-8'))
+        findings, _ = lint._run_lint_core(self.root, {})
+        return [f for f in findings if f.code == 'W209']
+
+    OPEN = '<!-- AI-DRAFT 2026-12-01 some-model - read from the scan -->'
+
+    def test_the_form_in_the_issue_is_clean(self) -> None:
+        self.assertEqual(self._lint(f'{self.OPEN}\nThomas Hartley.\n<!-- /AI-DRAFT -->\n'), [])
+
+    def test_the_end_of_file_form_is_clean(self) -> None:
+        self.assertEqual(self._lint(f'Thomas Hartley.\n\n{self.OPEN}\n'), [])
+
+    def test_an_accepted_pair_is_clean(self) -> None:
+        acc = '<!-- AI-ACCEPTED 2026-12-01 m (accepted 2026-12-02) -->'
+        for closer in ('<!-- /AI-ACCEPTED -->', '<!-- /AI-DRAFT -->'):
+            self.assertEqual(self._lint(f'{acc}\nThomas Hartley.\n{closer}\n'), [])
+
+    def test_a_closing_line_with_a_note_that_has_an_opening_is_clean(self) -> None:
+        self.assertEqual(self._lint(f'{self.OPEN}\nThomas.\n<!-- /AI-DRAFT end -->\n'), [])
+        self.assertEqual(self._lint(f'{self.OPEN}\nThomas.\n<!--/AI-DRAFT-->\n'), [])
+
+    def test_a_closing_line_with_a_note_and_no_opening_does_not_say_nothing_is_there(self) -> None:
+        found = self._lint(f'{self.OPEN}\nThomas.\n<!-- /AI-DRAFT -->\n<!-- /AI-DRAFT end -->\n')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertNotIn('has no opening', found[0].message)
+        self.assertIn('line 4', found[0].message)
+
+    def test_an_accepted_or_unmarked_transcript_is_clean(self) -> None:
+        self.assertEqual(self._lint('Thomas.\n<!-- AI-ACCEPTED 2026-12-01 m (accepted 2026-12-02) -->\n'), [])
+        self.assertEqual(self._lint('Thomas Hartley.\n'), [])
+
+    def test_the_words_in_visible_text_are_reported_with_file_and_line(self) -> None:
+        found = self._lint('Thomas Hartley.\nUnchecked AI-DRAFT reading.\n')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertEqual(found[0].severity, 'W')
+        self.assertIn('harkness-chart-transcript_', found[0].path)
+        self.assertIn('line 2', found[0].message)
+        self.assertIn('off the record', found[0].message)
+        self.assertIn('Delete', found[0].message)    # the fix, in plain words
+
+    def test_a_closing_line_with_no_opening_is_reported(self) -> None:
+        found = self._lint('Thomas Hartley.\n\n<!-- /AI-DRAFT -->\n')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertIn('line 3', found[0].message)
+        self.assertIn('closing', found[0].message)
+
+    def test_an_opening_marker_that_never_closes_is_reported(self) -> None:
+        found = self._lint('<!-- AI-DRAFT 2026-12-01 some-model\nThomas Hartley.\n')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertIn('line 1', found[0].message)
+        self.assertIn('-->', found[0].message)
+
+    def test_a_second_closing_line_is_reported(self) -> None:
+        found = self._lint(f'{self.OPEN}\nThomas.\n<!-- /AI-DRAFT -->\n<!-- /AI-DRAFT -->\n')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertIn('line 4', found[0].message)
+
+    def test_it_reads_the_same_files_the_site_reads(self) -> None:
+        # A photo's caption file or a role the site never prints is not read.
+        self.assertEqual(self._lint('Thomas AI-DRAFT.\n', role='front'), [])
+        self.assertEqual(len(self._lint('Thomas AI-DRAFT.\n', role='translation')), 1)
+        self.assertEqual(len(self._lint('Thomas AI-DRAFT.\n', role='extracted-text')), 1)
+
+    def test_it_is_a_warning_that_moves_the_run_off_exit_0(self) -> None:
+        self._lint('Thomas AI-DRAFT.\n')
+        result = lint.run_lint(self.root, {})
+        self.assertIn('W209', [m.code for m in result.messages])
+
+    def test_a_marker_missing_its_arrow_is_reported_not_run_on_into_a_fence(self) -> None:
+        private = '<!-- private -->Aunt owes us money.<!-- /private -->'
+        found = self._lint(f'<!-- AI-DRAFT 2026 model - transcript\nThomas.\n{private}\nMore.\n')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertIn('line 1', found[0].message)
+        self.assertIn('missing its closing', found[0].message)
+        found = self._lint(f'{self.OPEN}\nThomas.\n<!-- /AI-DRAFT\n{private}')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertIn('line 3', found[0].message)
+        self.assertIn('missing its closing', found[0].message)
+        self.assertNotIn('closes nothing', found[0].message)
+
+    def test_an_opening_missing_its_arrow_before_a_closing_line_is_reported(self) -> None:
+        for text in ('<!-- AI-DRAFT 2026 model - transcript\nThomas.\n<!-- /AI-DRAFT -->\n',
+                     '<!-- AI-DRAFT 2026 model\nThomas.\n<!-- page 2 -->\nMore.\n'):
+            found = self._lint(text)
+            self.assertEqual(len(found), 1, text)
+            self.assertIn('line 1', found[0].message)
+            self.assertIn('missing its closing', found[0].message)
+
+    def test_a_comment_that_only_mentions_the_word_is_not_called_a_marker_problem_in_visible_text(self) -> None:
+        found = self._lint('Thomas.\n<!-- not an AI-DRAFT -->\n')
+        self.assertEqual(len(found), 1)
+        self.assertNotIn('outside a comment', found[0].message)
+        self.assertIn('not a marker', found[0].message)
+        self.assertIn('<!-- AI-DRAFT', found[0].message)
+        self.assertIn('<!-- /AI-DRAFT -->', found[0].message)
+
+    def test_a_marker_is_one_line_so_an_ordinary_arrow_later_is_not_its_end(self) -> None:
+        from _lib import transcript_words_for_publication
+        for text, line in (
+                ('<!-- AI-DRAFT x\nDear Ma --> see over\nlove\n', 1),
+                (f'{self.OPEN}\nwords\n<!-- /AI-DRAFT\nmore --> x\n', 3)):
+            with self.subTest(text=text):
+                found = self._lint(text)
+                self.assertEqual(len(found), 1, text)
+                self.assertIn(f'line {line}', found[0].message)
+                self.assertIn('missing its closing', found[0].message)
+                kept, marks = transcript_words_for_publication(text, drop_private=True)
+                self.assertEqual(kept, '')
+                self.assertIsNotNone(marks.problem)
+
+    def test_a_marker_split_over_lines_is_well_formed_when_its_arrow_ends_the_line(self) -> None:
+        from _lib import check_transcript_markers, transcript_words_for_publication
+        for text in ('<!--\n  AI-DRAFT 2026-08-16 some-model\n  transcript of probate.jpg\n-->\nThomas.\n',
+                     '<!-- AI-DRAFT 2026-12-01\nmodel -->\nThomas.\n',
+                     '<!-- AI-DRAFT 2026-12-01 m -->\nThomas.\n<!-- /AI-DRAFT\n  end -->\n'):
+            with self.subTest(text=text):
+                self.assertEqual(self._lint(text), [])
+                kept, marks = transcript_words_for_publication(text, drop_private=True)
+                self.assertTrue(marks.unchecked)
+                self.assertEqual(kept.strip(), 'Thomas.')
+
+    def test_an_innocent_arrow_in_the_words_still_prints_untouched(self) -> None:
+        from _lib import transcript_words_for_publication
+        for text in (f'{self.OPEN}\nGo --> over the page\n', 'Go --> over the page\n'):
+            kept, marks = transcript_words_for_publication(text, drop_private=True)
+            self.assertIsNone(marks.problem, text)
+            self.assertIn('Go --> over the page', kept)
+            self.assertEqual(self._lint(text), [])
+
+    def test_a_stray_arrow_after_a_marker_is_reported(self) -> None:
+        found = self._lint('<!-- AI-DRAFT 2026 a --> b -->\nThomas.\n')
+        self.assertEqual(len(found), 1)
+        self.assertIn('line 1', found[0].message)
+        self.assertIn('-->', found[0].message)
+        self.assertEqual(self._lint(f'{self.OPEN}<!-- private -->x<!-- /private -->\nThomas.\n'), [])
+
+    def test_twenty_thousand_unclosed_markers_are_read_in_seconds(self) -> None:
+        import time
+        from _lib import check_transcript_markers
+        text = '<!-- AI-DRAFT 2026 model - transcript\n' * 20000
+        started = time.monotonic()
+        marks = check_transcript_markers(text)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertIsNotNone(marks.problem)
+
+    def test_lint_and_the_site_agree_on_what_is_damaged(self) -> None:
+        # One function decides, so no text is damaged to one and fine to the other.
+        from _lib import transcript_words_for_publication
+        for text in (
+                'Thomas AI-DRAFT.\n', '<!-- /AI-DRAFT -->\n', '<!-- AI-DRAFT x\nThomas.\n',
+                f'{self.OPEN}\nThomas.\n<!-- /AI-DRAFT -->\n', f'Thomas.\n{self.OPEN}\n',
+                'Thomas.\n<!-- AI-ACCEPTED x -->\n', 'Thomas.\n',
+                f'{self.OPEN}\nThomas.\n<!-- /AI-DRAFT -->\n<!-- /AI-DRAFT -->\n'):
+            with self.subTest(text=text):
+                kept, marks = transcript_words_for_publication(text, drop_private=True)
+                self.assertEqual(bool(self._lint(text)), marks.problem is not None)
+                self.assertEqual(kept == '', marks.problem is not None)
 
 
 class UntranscribedEvidenceTests(unittest.TestCase):

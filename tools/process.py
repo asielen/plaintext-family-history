@@ -97,6 +97,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _filename_has_source_id   - does a filename already carry _{S-id}? (refuse)
 #
 #  A source's own documents folder (SPEC §12.1; the name from _lib.source_documents_folder)
+#    (the first four live in _lib, shared with `fha source merge`; aliased here)
 #    _same_dir                 : do two paths name one folder?
 #    _make_folder_for          : mkdir with an undo that removes what it made
 #    _listed_by_another_record : a shared file stays flat
@@ -140,7 +141,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _InboxRelocation          - a relocation's undo + its "original is kept at" line, said on success (#277)
 #    _report_relocations       - print those lines once the command has succeeded
 #    _relocate_from_inbox      - copy an inbox file into its root, park the original
-#    _remove_empty_dirs        - drop folders a refused relocation created
+#    _remove_empty_dirs        - drop folders a refused relocation created (_lib)
 #    _inbox_shown / _dest_example - an inbox path as typed, a --dest example (#275)
 #    _read_sidecar             - its hint frontmatter + prose body
 #    _bundle_file_hints        - bundle notes per-file role/copy/primary hints
@@ -171,7 +172,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #  Refile (the sanctioned cross-root correction move)
 #    _stdin_is_interactive     - tty seam for the photo-catalog confirm (tests patch it)
 #    _move_file                - rename with a copy+delete fallback across drives
-#    _rewrite_file_line        - value-exact files: line rewrite (mirrors reconcile.py)
+#    _rewrite_file_line        - value-exact files: line rewrite (_lib, mirrors reconcile.py)
 #    _rewrite_source_type_line - value-exact source_type: rewrite (the --type carry)
 #    _file_line_count          - refuse-rather-than-corrupt shape guard
 #    _validate_dest_subpath    - --dest containment (no absolutes, no '..', inside the root)
@@ -211,6 +212,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     EXIT_CLEAN,
+    check_transcript_markers,
+    source_text_files,
     FILENAME_SOURCE_ID_RE,
     print_index_after_write,
     attachment_base,
@@ -302,6 +305,13 @@ from _lib import (
     write_text_exact_atomic,
     yaml_inline,
     safe_load_yaml,
+    same_dir,
+    make_folder_for,
+    remove_empty_dirs,
+    listed_by_another_record,
+    documents_home_for_existing_source,
+    split_file_line_value,
+    rewrite_file_line,
 )
 
 configure_utf8_stdout()
@@ -361,145 +371,12 @@ def _record_subdir(source_type: str) -> str:
 # comes from `_lib.source_documents_folder`; these helpers decide when a file
 # moves into it.
 
-def _same_dir(a: Path, b: Path) -> bool:
-    """Whether two folder paths name the same folder on disk."""
-    try:
-        return a.resolve() == b.resolve()
-    except (OSError, RuntimeError):
-        return False
-
-
-def _make_folder_for(folder: Path, undo: list) -> None:
-    """Make `folder`, and register an undo that removes what this made.
-
-    A rolled-back filing leaves no empty source folder behind for a person
-    browsing the drive to wonder about. Undos run in reverse, so register
-    this before the move into the folder: the file moves back out first.
-    """
-    created: list[Path] = []
-    probe = folder
-    while not probe.exists() and probe != probe.parent:
-        created.append(probe)
-        probe = probe.parent
-    folder.mkdir(parents=True, exist_ok=True)
-    if created:
-        undo.append((f'remove the empty folder {folder.name}',
-                     lambda dirs=created: _remove_empty_dirs(dirs)))
-
-
-def _listed_by_another_record(archive_root: Path, alias: str, record_path: Path) -> bool:
-    """Whether any source record other than `record_path` lists `alias`.
-
-    A file several records list (one DNA inventory covering several kits)
-    belongs to none of them alone and stays flat in its type folder (SPEC
-    §12.1), so moving it into one source's folder would break the others'
-    `files:` lines. Each record's bytes are checked for the file's name
-    first, so only the few that mention it are parsed. A record that
-    mentions the name but cannot be read counts as listing it: when in
-    doubt the file stays where it is.
-
-    Paths compare spelling-blind (case, `./`, doubled or back slashes): a
-    record hand-typed as `documents/Census/...` names the same file on
-    Windows and macOS, and moving it would leave that record pointing at
-    nothing. On a case-sensitive drive this only keeps a file in place.
-    """
-    def spelling(text: str) -> str:
-        return posixpath.normpath(text.replace('\\', '/')).lower()
-
-    want = spelling(alias)
-    needle = PurePosixPath(want).name
-    sources_dir = archive_root / 'sources'
-    if not sources_dir.is_dir():
-        return False
-    for path in sources_dir.rglob('*.md'):
-        if path.name == record_path.name and _same_dir(path, record_path):
-            continue
-        try:
-            raw = path.read_bytes()
-        except OSError:
-            continue
-        if needle not in raw.decode('utf-8', 'replace').lower():
-            continue
-        try:
-            meta = parse_frontmatter_strict(raw.decode('utf-8'))
-        except UnicodeDecodeError:
-            return True
-        if meta is None:
-            return True
-        for entry in meta.get('files') or []:
-            if isinstance(entry, dict) and spelling(str(entry.get('file') or '')) == want:
-                return True
-    return False
-
-
-def _documents_home_for_existing_source(
-    archive_root: Path,
-    fha_config: dict,
-    record_path: Path,
-    meta: dict,
-    record_text: str,
-    sid: str,
-    *,
-    adding: int,
-    anchor: Path | None = None,
-) -> tuple[Path, dict | None]:
-    """Where new documents-root files for an existing source go, and what moves first.
-
-    So page 2 of a letter lands in the letter's own folder rather than loose
-    beside two hundred other files (SPEC §12.1). Returns `(folder, move)`:
-
-    - The source already has its own folder: the new files go into it.
-    - Its only documents-root file sits flat in its type folder: the folder
-      is made and that file moves into it, beside the new one. `move` is
-      `{'src', 'dest', 'old_alias', 'new_alias'}`; the caller moves it and
-      rewrites its `files:` line in the same transaction.
-    - Its documents sit anywhere else (a folder the human made, or several
-      already flat from before this rule): the new files go beside them and
-      nothing moves.
-    - It has no documents-root file yet (a photo source): the type folder,
-      or its own folder when `adding` brings two or more at once.
-
-    The first file stays where it is when another record lists it too, when
-    its name does not carry this source's s-id, when its `files:` line
-    cannot be rewritten exactly, or when its name is already taken in the
-    new folder: the new file then goes beside it, flat, as before.
-    `anchor` is the file the human named (`--more`'s primary); when the
-    record lists more than one place, the new file goes beside it.
-    """
-    documents_root = resolve_path('documents', fha_config, archive_root)
-    source_type = str(meta.get('source_type') or '').strip() or _DEFAULT_DOCUMENT_TYPE
-    type_dir = documents_root / source_documents_type_folder(source_type)
-    folder = source_documents_folder(documents_root, source_type, record_path.stem)
-    docs: list[tuple[str, Path, dict]] = []
-    for entry in meta.get('files') or []:
-        if not isinstance(entry, dict) or not entry.get('file'):
-            continue
-        alias = str(entry['file'])
-        if alias.replace('\\', '/').split('/', 1)[0] != 'documents':
-            continue
-        path = resolve_path(alias, fha_config, archive_root)
-        if path.is_file():
-            docs.append((alias, path, entry))
-    anchor_is_doc = anchor is not None and anchor.is_file() and _is_under(anchor, documents_root)
-    if not docs:
-        if anchor_is_doc:
-            return anchor.parent, None
-        return (folder if adding >= SOURCE_FOLDER_MIN_FILES else type_dir), None
-    if any(_same_dir(path.parent, folder) for _, path, _ in docs):
-        return folder, None
-    beside = next((path for _, path, _ in docs if anchor_is_doc and _same_dir(path, anchor)), None)
-    if beside is None:
-        beside = next((path for _, path, e in docs if files_entry_is_main(e)), docs[0][1])
-    if len(docs) != 1 or not _same_dir(beside.parent, type_dir):
-        return beside.parent, None
-    alias, path, _ = docs[0]
-    dest = folder / path.name
-    new_alias = path_to_alias(dest, 'documents', fha_config, archive_root)
-    if (_filename_has_source_id(path) != sid.lower() or dest.exists()
-            or _rewrite_file_line(record_text, alias, new_alias)[1] != 1
-            or _listed_by_another_record(archive_root, alias, record_path)):
-        return path.parent, None
-    return folder, {'src': path, 'dest': dest, 'old_alias': alias, 'new_alias': new_alias}
+# The rule itself lives in _lib, shared with `fha source merge`, so a file
+# attached here and a file that comes over in a merge land in the same place.
+_same_dir = same_dir
+_make_folder_for = make_folder_for
+_listed_by_another_record = listed_by_another_record
+_documents_home_for_existing_source = documents_home_for_existing_source
 
 
 def _moved_into_source_folder(raw: str, archive_root: Path, fha_config: dict) -> Path | None:
@@ -1994,21 +1871,7 @@ def _relocate_from_inbox(
     return new_path, new_sidecar, _InboxRelocation(undo, filed_line)
 
 
-def _remove_empty_dirs(created: list[Path]) -> None:
-    """Best-effort removal of folders a relocation created, deepest first.
-
-    `created` is built by probing upward from the deepest new folder, so it
-    already starts with the deepest one, and is removed in that order: a
-    parent is only empty once its child is gone. (Walking it in reverse, as
-    this code once did, tried the parent first, failed, and left an empty
-    `inbox/processed/` behind whenever the item came from an inbox
-    subfolder.) A folder that is not empty fails `rmdir` and is left alone.
-    """
-    for d in created:
-        try:
-            d.rmdir()
-        except OSError:
-            pass
+_remove_empty_dirs = remove_empty_dirs
 
 
 def _inbox_shown(file_path: Path, fha_config: dict, archive_root: Path) -> str:
@@ -4979,6 +4842,27 @@ def _outside_roots_message(
             "the archive's folders. Move it into the inbox first, then run this again.")
 
 
+def _transcript_marker_note(more_file: Path, role: str | None, shown: str) -> str:
+    """The one line `--more` prints when the file it attaches is a transcript
+    whose draft marker the family site would read as damaged ("" otherwise).
+
+    The site leaves such a transcription off its page whole, and until now
+    nothing said so before the site was built (#818). `fha lint` says the same
+    thing as W209; both ask `_lib.check_transcript_markers`, so they agree."""
+    # Only a file the site prints as the record's words (the same list the
+    # site and lint read), so a role the site never prints is left alone.
+    if not source_text_files([{'path': more_file.name, 'role': role or ''}]):
+        return ''
+    try:
+        marks = check_transcript_markers(more_file.read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError):
+        return ''
+    if marks.problem is None:
+        return ''
+    return (f'WARNING: the draft marker in {shown} is damaged, {marks.problem} '
+            'Fix the file, then run `fha lint` to check it.')
+
+
 def _attach_more_engine(
     archive_root: Path,
     fha_config: dict,
@@ -5424,6 +5308,7 @@ def _attach_more_engine(
     more_dest_display = (new_name if new_path.parent == more_file.parent
                          else _rel(new_path, archive_root))
     takes_keyword = _document_takes_keyword(new_path)
+    marker_note = _transcript_marker_note(more_file, file_role, more_dest_display)
 
     if dry_run:
         if takes_keyword:
@@ -5456,6 +5341,8 @@ def _attach_more_engine(
                       '(required for the attached DNA file).')
         print(f'[dry-run] Would add files: entry ({role_said}) to '
               f'{_rel(record_path, archive_root)}')
+        if marker_note:
+            print(marker_note)
         return EXIT_CLEAN
 
     undo: list = []
@@ -5563,6 +5450,8 @@ def _attach_more_engine(
         print(f'Set restricted: dna on {_rel(record_path, archive_root)} '
               '(required for the attached DNA file).')
     print(f'Added files: entry ({role_said}) to {_rel(record_path, archive_root)}')
+    if marker_note:
+        print(marker_note)
     return EXIT_CLEAN
 
 
@@ -5627,111 +5516,9 @@ def _move_file(src: Path, dest: Path) -> None:
         raise
 
 
-def _scalar_value(raw: str) -> tuple[str, str]:
-    """Split a `file:` line's value region into (value, trailing_comment).
-
-    Quote state is tracked BEFORE any comment split, because a '#' inside a
-    quoted scalar is data, not a comment - the reverse order truncated a
-    legitimately quoted `"documents/x #1.jpg"` at the '#' and made it
-    unmatchable. For a bare scalar the comment must be whitespace-preceded
-    (YAML's own rule), so a '#' touching non-space text stays part of the path.
-
-    The comment region is returned untouched, and NOT because the matcher needs
-    it - matching ignores it - but because refile's `_rewrite_file_line` has to
-    re-append a hand-written inventory note (`# fragile original`) onto the
-    rewritten line; dropping it silently deletes the owner's annotation on a
-    "successful" refile. A deliberate twin of reconcile.py's `_split_file_value`
-    so the two surgical writers read `file:` lines the same way.
-    """
-    s = raw.strip()
-    if not s:
-        return '', ''
-    if s[0] in ('"', "'"):
-        quote = s[0]
-        i = 1
-        while i < len(s):
-            c = s[i]
-            if quote == '"' and c == '\\':
-                i += 2                      # backslash escape in a double quote
-                continue
-            if c == quote:
-                if quote == "'" and i + 1 < len(s) and s[i + 1] == "'":
-                    i += 2                  # '' is an escaped single quote
-                    continue
-                i += 1
-                break
-            i += 1
-        value_repr, trailing = s[:i], s[i:]
-    else:
-        cut = len(s)
-        for j in range(1, len(s)):
-            if s[j] == '#' and s[j - 1] in (' ', '\t'):
-                cut = j
-                break
-        value_repr, trailing = s[:cut].rstrip(), s[cut:]
-    try:
-        value = safe_load_yaml(value_repr)
-    except Exception:
-        value = value_repr
-    if not isinstance(value, str):
-        value = value_repr
-    return value, trailing.strip()
-
-
-def _rewrite_file_line(text: str, old_alias: str, new_alias: str) -> tuple[str, int]:
-    """Rewrite the ONE `file:` line whose VALUE equals `old_alias` exactly.
-
-    A deliberate twin of `reconcile.py`'s private `_rewrite_entry` (see its P2
-    history): the match is value-exact after stripping quotes and trailing
-    comments - never substring containment, which would let a stale 'x.jpg'
-    rewrite grab a sibling 'x.jpg.txt' entry and corrupt it while reporting
-    success. Duplicated here rather than extracted to _lib because tools never
-    import tools and reconcile keeps its own copy; if a third caller appears,
-    extract the shared matcher then.
-
-    Three disciplines beyond value-exact matching, each closing a corruption
-    class a lens found: the scan is bounded to the frontmatter fence, so a body
-    line that happens to read `- file: <alias>` (a Notes bullet) can never be
-    mistaken for the inventory; the replacement is re-emitted through
-    `_yaml_inline`, so a new alias carrying a YAML-hostile character (a photo
-    named `Scan #12.jpg`, or a `--dest` like `Box #3`) is quoted rather than
-    silently truncated at the ' #'; and an alias listed on more than one line
-    refuses rather than guessing which entry to touch.
-
-    The matched line's trailing comment is carried onto the rewrite verbatim -
-    a hand-written note like `# fragile original` is the owner's annotation, and
-    a refile that silently dropped it would be a quiet data loss reported as a
-    success (reconcile.py's `_rewrite_entry` keeps it the same way). Returns
-    (new_text, match_count): the caller refuses on 0 (not found) or >1
-    (ambiguous).
-    """
-    lines = text.split('\n')
-    span = frontmatter_fence_span(lines)
-    if span is None:
-        return text, 0
-    hits: list[int] = []
-    for i in range(span[0] + 1, span[1]):
-        stripped = lines[i].strip()
-        if stripped.startswith('- file:'):
-            value = stripped[len('- file:'):]
-        elif stripped.startswith('file:'):
-            value = stripped[len('file:'):]
-        else:
-            continue
-        if _scalar_value(value)[0] == old_alias:
-            hits.append(i)
-    if len(hits) != 1:
-        return text, len(hits)
-    i = hits[0]
-    line = lines[i]
-    indent = line[:len(line) - len(line.lstrip())]
-    key = '- file:' if line.lstrip().startswith('- file:') else 'file:'
-    _, comment = _scalar_value(line.lstrip()[len(key):])
-    new_line = f'{indent}{key} {_yaml_inline(new_alias)}'
-    if comment:
-        new_line = f'{new_line}  {comment}'
-    lines[i] = new_line
-    return '\n'.join(lines), 1
+# Shared with `fha source merge` through _lib (value-exact, comment kept).
+_scalar_value = split_file_line_value
+_rewrite_file_line = rewrite_file_line
 
 
 def _file_line_count(text: str) -> int:

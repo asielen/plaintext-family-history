@@ -599,6 +599,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 picture? unreviewed | verified | unmarked | damaged
 #    transcript_text_is_unchecked - that state collapsed to the one question a
 #                                 consumer asks (damaged counts as unchecked)
+#    check_transcript_markers, transcript_words_for_publication - the ONE judge of a
+#                                 transcript's draft marker (one line, or an opening and a
+#                                 closing line, are well formed); site, lint W209, process --more
+#    source_text_files         - which attached files a source page prints the words of
 #    GENERATED_PREFIX, is_generated_text, is_generated_file - GENERATED-header ownership test
 #    generated_marker_date, generated_text_differs - the date in a GENERATED marker
 #                                 means "last changed": a rewrite differing only there is skipped
@@ -15157,6 +15161,292 @@ def without_retired_sid(file_path: Path, retired: frozenset[str]) -> Path:
     return file_path
 
 
+# ── Where a file joining an existing source goes (SPEC §12.1) ────────────────
+#
+# Page 2 of a letter attached with `fha process --more`, and a reading of two
+# pages that comes over from a merged source (`fha source merge`), land in the
+# same place: the source's own folder when it has one, and when its one file
+# sits flat in its type folder, a new folder with that file moved in beside the
+# newcomer. One rule in one place, so the two verbs cannot file differently.
+# These lived in process.py until the merge verb needed them (tools never
+# import tools); process.py keeps its old names as aliases.
+
+def same_dir(a: Path, b: Path) -> bool:
+    """Whether two folder paths name the same folder on disk."""
+    try:
+        return a.resolve() == b.resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
+def _path_inside(path: Path, root: Path) -> bool:
+    """Whether `path` is inside `root`, both resolved; False when either
+    cannot be resolved (a symlink loop included)."""
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (ValueError, OSError, RuntimeError):
+        return False
+
+
+def remove_empty_dirs(created: list[Path]) -> None:
+    """Best-effort removal of folders a run created, deepest first.
+
+    `created` is built by probing upward from the deepest new folder, so it
+    already starts with the deepest one, and is removed in that order: a
+    parent is only empty once its child is gone. A folder that is not empty
+    fails `rmdir` and is left alone.
+    """
+    for d in created:
+        try:
+            d.rmdir()
+        except OSError:
+            pass
+
+
+def make_folder_for(folder: Path, undo: list) -> None:
+    """Make `folder`, and register an undo that removes what this made.
+
+    A rolled-back filing leaves no empty source folder behind for a person
+    browsing the drive to wonder about. Undos run in reverse, so register
+    this before the move into the folder: the file moves back out first.
+    """
+    created: list[Path] = []
+    probe = folder
+    while not probe.exists() and probe != probe.parent:
+        created.append(probe)
+        probe = probe.parent
+    folder.mkdir(parents=True, exist_ok=True)
+    if created:
+        undo.append((f'remove the empty folder {folder.name}',
+                     lambda dirs=created: remove_empty_dirs(dirs)))
+
+
+def listed_by_another_record(archive_root: Path, alias: str, record_path: Path) -> bool:
+    """Whether any source record other than `record_path` lists `alias`.
+
+    A file several records list (one DNA inventory covering several kits)
+    belongs to none of them alone and stays flat in its type folder (SPEC
+    §12.1), so moving it into one source's folder would break the others'
+    `files:` lines. Each record's bytes are checked for the file's name
+    first, so only the few that mention it are parsed. A record that
+    mentions the name but cannot be read counts as listing it: when in
+    doubt the file stays where it is.
+
+    Paths compare spelling-blind (case, `./`, doubled or back slashes): a
+    record hand-typed as `documents/Census/...` names the same file on
+    Windows and macOS, and moving it would leave that record pointing at
+    nothing. On a case-sensitive drive this only keeps a file in place.
+    """
+    def spelling(text: str) -> str:
+        return posixpath.normpath(text.replace('\\', '/')).lower()
+
+    want = spelling(alias)
+    needle = PurePosixPath(want).name
+    sources_dir = archive_root / 'sources'
+    if not sources_dir.is_dir():
+        return False
+    for path in sources_dir.rglob('*.md'):
+        if path.name == record_path.name and same_dir(path, record_path):
+            continue
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            continue
+        if needle not in raw.decode('utf-8', 'replace').lower():
+            continue
+        try:
+            meta = parse_frontmatter_strict(raw.decode('utf-8'))
+        except UnicodeDecodeError:
+            return True
+        if meta is None:
+            return True
+        for entry in meta.get('files') or []:
+            if isinstance(entry, dict) and spelling(str(entry.get('file') or '')) == want:
+                return True
+    return False
+
+
+def split_file_line_value(raw: str) -> tuple[str, str]:
+    """Split a `file:` line's value region into (value, trailing_comment).
+
+    Quote state is tracked BEFORE any comment split, because a '#' inside a
+    quoted scalar is data, not a comment - the reverse order truncated a
+    legitimately quoted `"documents/x #1.jpg"` at the '#' and made it
+    unmatchable. For a bare scalar the comment must be whitespace-preceded
+    (YAML's own rule), so a '#' touching non-space text stays part of the path.
+
+    The comment region is returned untouched, and NOT because the matcher needs
+    it - matching ignores it - but because `rewrite_file_line` has to re-append
+    a hand-written inventory note (`# fragile original`) onto the rewritten
+    line; dropping it silently deletes the owner's annotation on a
+    "successful" move. A deliberate twin of reconcile.py's `_split_file_value`
+    so the surgical writers read `file:` lines the same way.
+    """
+    s = raw.strip()
+    if not s:
+        return '', ''
+    if s[0] in ('"', "'"):
+        quote = s[0]
+        i = 1
+        while i < len(s):
+            c = s[i]
+            if quote == '"' and c == '\\':
+                i += 2                      # backslash escape in a double quote
+                continue
+            if c == quote:
+                if quote == "'" and i + 1 < len(s) and s[i + 1] == "'":
+                    i += 2                  # '' is an escaped single quote
+                    continue
+                i += 1
+                break
+            i += 1
+        value_repr, trailing = s[:i], s[i:]
+    else:
+        cut = len(s)
+        for j in range(1, len(s)):
+            if s[j] == '#' and s[j - 1] in (' ', '\t'):
+                cut = j
+                break
+        value_repr, trailing = s[:cut].rstrip(), s[cut:]
+    try:
+        value = safe_load_yaml(value_repr)
+    except Exception:
+        value = value_repr
+    if not isinstance(value, str):
+        value = value_repr
+    return value, trailing.strip()
+
+
+def rewrite_file_line(text: str, old_alias: str, new_alias: str) -> tuple[str, int]:
+    """Rewrite the ONE `file:` line whose VALUE equals `old_alias` exactly.
+
+    A deliberate twin of `reconcile.py`'s private `_rewrite_entry`: the match
+    is value-exact after stripping quotes and trailing comments - never
+    substring containment, which would let a stale 'x.jpg' rewrite grab a
+    sibling 'x.jpg.txt' entry and corrupt it while reporting success.
+
+    Three disciplines beyond value-exact matching: the scan is bounded to the
+    frontmatter fence, so a body line that happens to read `- file: <alias>`
+    (a Notes bullet) can never be mistaken for the inventory; the replacement
+    is re-emitted through `yaml_inline`, so a new alias carrying a
+    YAML-hostile character (`Scan #12.jpg`) is quoted rather than silently
+    truncated at the ' #'; and an alias listed on more than one line refuses
+    rather than guessing which entry to touch.
+
+    The matched line's trailing comment is carried onto the rewrite verbatim:
+    a hand-written note like `# fragile original` is the owner's annotation.
+    Returns (new_text, match_count): the caller refuses on 0 (not found) or
+    >1 (ambiguous).
+    """
+    lines = text.split('\n')
+    span = frontmatter_fence_span(lines)
+    if span is None:
+        return text, 0
+    hits: list[int] = []
+    for i in range(span[0] + 1, span[1]):
+        stripped = lines[i].strip()
+        if stripped.startswith('- file:'):
+            value = stripped[len('- file:'):]
+        elif stripped.startswith('file:'):
+            value = stripped[len('file:'):]
+        else:
+            continue
+        if split_file_line_value(value)[0] == old_alias:
+            hits.append(i)
+    if len(hits) != 1:
+        return text, len(hits)
+    i = hits[0]
+    line = lines[i]
+    indent = line[:len(line) - len(line.lstrip())]
+    key = '- file:' if line.lstrip().startswith('- file:') else 'file:'
+    _, comment = split_file_line_value(line.lstrip()[len(key):])
+    # A CRLF record keeps its `\r` on the rewritten line.
+    cr = '\r' if line.endswith('\r') else ''
+    new_line = f'{indent}{key} {yaml_inline(new_alias)}'
+    if comment:
+        new_line = f'{new_line}  {comment}'
+    lines[i] = new_line + cr
+    return '\n'.join(lines), 1
+
+
+# The source type a document with none is filed under (SPEC §14's `other`).
+DEFAULT_DOCUMENT_TYPE = 'other'
+
+
+def documents_home_for_existing_source(
+    archive_root: Path,
+    fha_config: dict,
+    record_path: Path,
+    meta: dict,
+    record_text: str,
+    sid: str,
+    *,
+    adding: int,
+    anchor: Path | None = None,
+) -> tuple[Path, dict | None]:
+    """Where new documents-root files for an existing source go, and what moves first.
+
+    So page 2 of a letter lands in the letter's own folder rather than loose
+    beside two hundred other files (SPEC §12.1). Returns `(folder, move)`:
+
+    - The source already has its own folder: the new files go into it.
+    - Its only documents-root file sits flat in its type folder: the folder
+      is made and that file moves into it, beside the new one. `move` is
+      `{'src', 'dest', 'old_alias', 'new_alias'}`; the caller moves it and
+      rewrites its `files:` line in the same transaction.
+    - Its documents sit anywhere else (a folder the human made, or several
+      already flat from before this rule): the new files go beside them and
+      nothing moves.
+    - It has no documents-root file yet (a photo source): the type folder,
+      or its own folder when `adding` brings two or more at once.
+
+    The first file stays where it is when another record lists it too, when
+    its name does not carry this source's s-id, when its `files:` line
+    cannot be rewritten exactly, or when its name is already taken in the
+    new folder: the new file then goes beside it, flat, as before.
+    `anchor` is the file the human named (`--more`'s primary); when the
+    record lists more than one place, the new file goes beside it.
+    Shared by `fha process --more` and `fha source merge`.
+    """
+    documents_root = resolve_path('documents', fha_config, archive_root)
+    source_type = str(meta.get('source_type') or '').strip() or DEFAULT_DOCUMENT_TYPE
+    type_dir = documents_root / source_documents_type_folder(source_type)
+    folder = source_documents_folder(documents_root, source_type, record_path.stem)
+    docs: list[tuple[str, Path, dict]] = []
+    for entry in meta.get('files') or []:
+        if not isinstance(entry, dict) or not entry.get('file'):
+            continue
+        alias = str(entry['file'])
+        if alias.replace('\\', '/').split('/', 1)[0] != 'documents':
+            continue
+        path = resolve_path(alias, fha_config, archive_root)
+        if path.is_file():
+            docs.append((alias, path, entry))
+    anchor_is_doc = (anchor is not None and anchor.is_file()
+                     and _path_inside(anchor, documents_root))
+    if not docs:
+        if anchor_is_doc:
+            return anchor.parent, None
+        return (folder if adding >= SOURCE_FOLDER_MIN_FILES else type_dir), None
+    if any(same_dir(path.parent, folder) for _, path, _ in docs):
+        return folder, None
+    beside = next((path for _, path, _ in docs if anchor_is_doc and same_dir(path, anchor)), None)
+    if beside is None:
+        beside = next((path for _, path, e in docs if files_entry_is_main(e)), docs[0][1])
+    if len(docs) != 1 or not same_dir(beside.parent, type_dir):
+        return beside.parent, None
+    alias, path, _ = docs[0]
+    dest = folder / path.name
+    new_alias = path_to_alias(dest, 'documents', fha_config, archive_root)
+    m = FILENAME_SOURCE_ID_RE.search(path.stem)
+    if ((m.group(1).lower() if m else None) != sid.lower() or dest.exists()
+            or rewrite_file_line(record_text, alias, new_alias)[1] != 1
+            or listed_by_another_record(archive_root, alias, record_path)):
+        return path.parent, None
+    return folder, {'src': path, 'dest': dest, 'old_alias': alias, 'new_alias': new_alias}
+
+
 def attachment_base(more_file: Path, meta: dict, record_path: Path, sid: str,
                     role: str, copy: str | None = None) -> str:
     """The `{slug}` a documents-root file joining a source is named with.
@@ -20790,26 +21080,256 @@ TRANSCRIPT_UNMARKED = 'unmarked'
 TRANSCRIPT_DAMAGED = 'damaged'
 
 
+def source_text_files(files) -> dict[str, str]:
+    """The attached files whose words a source page shows, from its
+    `source_files` rows in their order: {'transcript': path, 'translation':
+    path}, each slot only when there is one. A transcript or transcription
+    comes first, then extracted text, then a typed record with no role (an
+    obituary kept as a text file is the record's own words, SPEC §6).
+    `_read_source_texts` reads them, and `fha site trace` names them."""
+    wanted = {'transcript': 0, 'transcription': 0, 'extracted-text': 1, '': 2,
+              'translation': 0}
+    best: dict[str, tuple[int, str]] = {}
+    for f in files:
+        role = (f['role'] or '').strip().lower()
+        if role not in wanted or Path(f['path'] or '').suffix.lower() not in TRANSCRIPT_TEXT_SUFFIXES:
+            continue
+        slot = 'translation' if role == 'translation' else 'transcript'
+        if slot not in best or wanted[role] < best[slot][0]:
+            best[slot] = (wanted[role], f['path'])
+    return {slot: rel for slot, (_rank, rel) in best.items()}
+
+
+# ── A transcript's draft marker: the one reading of it ──────────────────────
+# A transcript companion is marked as an unchecked AI reading two ways. The
+# transcribe-source skill's own form is one `<!-- AI-DRAFT ... -->` line after
+# the words. The other, the one a person or an agent reaches for without being
+# told, is a pair: an opening line above the words and `<!-- /AI-DRAFT -->`
+# below them (one pair a page is fine). The tools used to read only the first,
+# so a pair came out as "damaged" and the site left the whole transcription off
+# its page with nothing saying so until the site was built (#818). Both are
+# well formed. In a transcript the markers never cut anything: the words show,
+# the marker lines never print, and a transcript with a draft marker anywhere
+# in it is labelled "not yet checked" where its words print (SPEC section 16c).
+# An opening `<!-- AI-ACCEPTED ... -->` may take a closing `<!-- /AI-ACCEPTED -->`
+# or a leftover `<!-- /AI-DRAFT -->`, so a person who accepts a pair by changing
+# its opening line does not lose the transcript.
+#
+# `check_transcript_markers` is the ONE place that decides "damaged" for a
+# transcript. The family site (what to print, the note and the warning),
+# `fha lint` (W209) and `fha process --more` (the line it prints when it
+# attaches one) all call it, so they cannot disagree about which files the
+# site leaves off.
+
+# A well-formed marker is one comment, `<!--` to `-->`, that holds no `<!--` of
+# its own, usually on one line. It may span lines (the grammar `fha confirm
+# draft` flips), and then its `-->` must END its line. A marker that lost its
+# `-->` therefore stops at the next comment instead of running on to that
+# comment's arrow (a `<!-- private -->` fence's, which would hide the fence
+# from the privacy cut and print the fenced words), and one that runs on to an
+# ordinary `-->` in the words, with more text after it on that line, is
+# refused too; either leaves a marker word over, which is damaged. The stop
+# also keeps a file of thousands of broken markers linear to read. Residual: a
+# broken opener whose next transcript line ends in a bare `-->` reads as a
+# marker spanning lines.
+_T_OPEN_RE = re.compile(r'<!--\s*AI-(DRAFT|ACCEPTED)\b(?:(?!<!--|-->).)*-->', re.S)
+_T_CLOSE_RE = re.compile(r'<!--\s*/\s*AI-(?:DRAFT|ACCEPTED)\b(?:(?!<!--|-->).)*-->', re.S)
+
+
+def _marker_matches(rx: re.Pattern, text: str) -> list[re.Match]:
+    """The well-formed marker comments of one kind in `text`: a match that
+    spans lines counts only when its `-->` ends its line."""
+    out = []
+    for m in rx.finditer(text):
+        if '\n' in m.group(0):
+            eol = text.find('\n', m.end())
+            if text[m.end():eol if eol != -1 else len(text)].strip():
+                continue
+        out.append(m)
+    return out
+
+
+def _paired_closer_spans(text: str) -> list[tuple[int, int]]:
+    """The `[start, end)` spans of the closing lines (`<!-- /AI-DRAFT -->`,
+    with or without spaces or a note, or `/AI-ACCEPTED`) that close an opening
+    marker above them. Each closing line takes the nearest opening above it
+    that no other closing line has taken; one with no opening to take is not
+    in the list, and the caller finds it damaged."""
+    tokens = sorted(
+        [(m.start(), m.end(), True) for m in _marker_matches(_T_OPEN_RE, text)]
+        + [(m.start(), m.end(), False) for m in _marker_matches(_T_CLOSE_RE, text)])
+    open_count = 0
+    out: list[tuple[int, int]] = []
+    for start, end, is_open in tokens:
+        if is_open:
+            open_count += 1
+        elif open_count:
+            open_count -= 1
+            out.append((start, end))
+    return out
+
+
+class TranscriptMarkers(NamedTuple):
+    """What `check_transcript_markers` found. `text` is the transcript with
+    every well-formed marker line taken out (what to read the words from);
+    `problem` is None when the markers are well formed, else one plain
+    sentence for the owner that starts with the line (`line 4: ...`); `line`
+    is that line, counted from 1; `paired` says the file used the
+    opening-and-closing form; `unchecked` says a well-formed
+    `<!-- AI-DRAFT ... -->` is in it, so its words are an AI reading no one
+    has checked."""
+    text: str
+    problem: str | None
+    line: int | None
+    paired: bool
+    unchecked: bool
+
+
+def _blank_out(text: str, spans: list[tuple[int, int]]) -> str:
+    """`text` with each span's characters replaced by spaces (newlines kept),
+    so an offset or a line number in the result is the same in `text`."""
+    out = list(text)
+    for start, end in spans:
+        for i in range(start, end):
+            if out[i] != '\n':
+                out[i] = ' '
+    return ''.join(out)
+
+
+_TRANSCRIPT_LEFT_OFF = ('Until then the family site leaves this whole transcription off the '
+                        "record's page.")
+
+
+def check_transcript_markers(text: str) -> TranscriptMarkers:
+    """Will the family site read this transcript's draft markers, or leave the
+    whole transcription off as damaged? The only judge of that, for the site,
+    `fha lint` (W209) and `fha process --more`.
+
+    Well formed: no marker at all; a `<!-- AI-ACCEPTED ... -->`; the one-line
+    `<!-- AI-DRAFT ... -->` after (or before) the words; an opening marker with
+    a closing `<!-- /AI-DRAFT -->` (or `/AI-ACCEPTED`) after the words, spaces
+    or a note in the closing line allowed. A marker holds no `<!--` of its own.
+    Damaged: a marker word left over once every well-formed marker line is
+    taken out (the words AI-DRAFT in visible text or in some other comment, an
+    opening or closing line missing its `-->`, a closing line with nothing to
+    close), or a stray `-->` after a marker on its line. `problem` says which,
+    and the fix, in words an owner can act on."""
+    text = text or ''
+    if 'AI-DRAFT' not in text and 'AI-ACCEPTED' not in text:
+        return TranscriptMarkers(text, None, None, False, False)
+    closers = _paired_closer_spans(text)
+    opens = _marker_matches(_T_OPEN_RE, text)
+    marks = [m.span() for m in opens]
+    unchecked = any(m.group(1) == 'DRAFT' for m in opens)
+    base = _blank_out(text, closers + marks)
+    found = re.search(r'AI-(?:DRAFT|ACCEPTED)', base)
+    where = found.start() if found else None
+    stray = None
+    for _start, end in sorted(closers + marks):
+        eol = text.find('\n', end)
+        rest = text[end:eol if eol != -1 else len(text)]
+        if '-->' in re.sub(r'<!--(?:(?!-->).)*-->', '', rest):
+            stray = end
+            break
+    if where is None and stray is None:
+        plain_parts: list[str] = []
+        pos = 0
+        for start, end in sorted(closers + marks):
+            plain_parts.append(text[pos:start])
+            pos = max(pos, end)
+        plain_parts.append(text[pos:])
+        return TranscriptMarkers(''.join(plain_parts), None, None, bool(closers), unchecked)
+
+    # Name the first place something is wrong, by the line it is on in the file
+    # as written (the well-formed parts are blanked, not removed, so every
+    # offset is the original's).
+    if where is None or (stray is not None and stray < where):
+        line = text.count('\n', 0, stray) + 1
+        sentence = (f'line {line}: there is a stray "-->" after the marker on this line. '
+                    'Delete it.')
+    else:
+        word = found.group(0)
+        line = text.count('\n', 0, where) + 1
+        # The comment's own start: the `<!--` just before the word, even when
+        # a newline sits between them.
+        tail = base[max(0, where - 200):where]
+        opener_at = re.search(r'<!--\s*/?\s*$', tail)
+        if opener_at:
+            where_line = where - (len(tail) - opener_at.start())
+            line = text.count('\n', 0, where_line) + 1
+            tail = tail[opener_at.start():]
+        else:
+            tail = base[base.rfind('\n', 0, where) + 1:where]
+        eol = text.find('\n', where)
+        arrow_ahead = '-->' in text[where:eol if eol != -1 else len(text)]
+        if re.search(r'<!--\s*/\s*$', tail):
+            if arrow_ahead:
+                sentence = (f'line {line}: a closing "<!-- /{word} -->" line closes nothing: '
+                            'each closing line closes the nearest opening marker above it, and '
+                            'this one has none left. Delete it, or add the opening '
+                            '"<!-- AI-DRAFT ... -->" line above the words it closes.')
+            else:
+                sentence = (f'line {line}: the closing marker line "<!-- /{word}" is missing '
+                            'its closing "-->". Add "-->" at the end of that line.')
+        elif re.search(r'<!--\s*$', tail):
+            sentence = (f'line {line}: the opening marker line "<!-- {word}" is missing its '
+                        'closing "-->". Add " -->" at the end of that line.')
+        elif '<!--' in tail:
+            sentence = (f'line {line}: the words {word} stand inside a comment that is not a '
+                        'marker the tools know. A marker starts its comment with the word, as '
+                        'one line "<!-- AI-DRAFT 2026-12-01 model - note -->", or as an opening '
+                        'line closed by "<!-- /AI-DRAFT -->" below the words. Delete the words, '
+                        'or rewrite the comment as one of those.')
+        else:
+            sentence = (f'line {line}: the words {word} stand in the text, outside any comment. '
+                        'Delete them, or write them as a marker: one line '
+                        '"<!-- AI-DRAFT 2026-12-01 model - note -->", or an opening line closed '
+                        'by "<!-- /AI-DRAFT -->" below the words.')
+    return TranscriptMarkers('', f'{sentence} {_TRANSCRIPT_LEFT_OFF}', line,
+                             bool(closers), unchecked)
+
+
+def transcript_words_for_publication(text: str, *, drop_private: bool) -> tuple[str, TranscriptMarkers]:
+    """The words of a transcript a page may print, and what was found.
+
+    `(kept, markers)`: `kept` is the words with every marker line taken out
+    and, when `drop_private`, the `<!-- private -->` fences cut. The fences are
+    judged on the text as written, before the marker lines come out (SPEC
+    section 16c: drafts and fences are judged together), so a marker line can
+    never hide a fence from the cut. A draft marker cuts nothing here:
+    `markers.unchecked` says the page must label the words as not yet checked.
+    `kept` is empty, with `markers.problem` set, when a marker is damaged."""
+    marks = check_transcript_markers(text)
+    if marks.problem is not None:
+        return '', marks
+    fenced = apply_private_fence(text or '', drop=drop_private)
+    spans = sorted(m.span() for rx in (_T_OPEN_RE, _T_CLOSE_RE)
+                   for m in _marker_matches(rx, fenced))
+    parts: list[str] = []
+    pos = 0
+    for start, end in spans:
+        parts.append(fenced[pos:start])
+        pos = max(pos, end)
+    parts.append(fenced[pos:])
+    return ''.join(parts), marks
+
+
 def transcript_review_state(text: str) -> str:
     """Has a human checked this transcript against the picture it was read from?
 
     A model that reads a scan and types out what it says produces text that is
     searchable and, from the outside, indistinguishable from evidence. A misread
-    word does not fail loudly the way a missing transcript does - it returns
-    confident hits nobody re-examines. So a transcript states its own status in
-    its text, and this function reads it.
-
-    The rule is the transcribe-source skill's contract ("The marker - how a
-    consumer tells an unreviewed transcript from a checked one"), and it reuses
-    the archive's existing marker pair rather than inventing a third convention:
-    the same `<!-- AI-DRAFT ... -->` / `<!-- AI-ACCEPTED ... -->` comments
-    `write-biography` writes and `fha confirm draft` flips, read with the same
-    regexes strip_unaccepted_drafts uses above.
+    word does not fail loudly the way a missing transcript does, so a transcript
+    states its own status in its text, and this function reads it. The rule is
+    the transcribe-source skill's contract ("The marker - how a consumer tells
+    an unreviewed transcript from a checked one"), read with the same grammar
+    as the markers `write-biography` writes and `fha confirm draft` flips.
 
     Returns one of four states, decided on the companion's FULL text:
 
-      unreviewed  a complete AI-DRAFT marker is present. A machine read the
-                  images; no human has checked the text against them.
+      unreviewed  a complete AI-DRAFT marker is present (one line, or an
+                  opening with a closing line). A machine read the images; no
+                  human has checked the text against them.
       verified    a complete AI-ACCEPTED marker and no AI-DRAFT marker. A human
                   compared it to the image.
       unmarked    neither marker word appears. A human typed it, or `fha source
@@ -20818,28 +21338,21 @@ def transcript_review_state(text: str) -> str:
                   is the common case, which is why it must never be reported as
                   unreviewed: flag every transcript and the flag stops meaning
                   anything.
-      damaged     the literal word appears outside any complete marker (an
-                  unterminated `<!--`, a stray prose mention). Draft can no
-                  longer be told from checked.
+      damaged     a marker word appears outside any complete marker (an
+                  unterminated `<!--`, a stray prose mention, a closing line
+                  with nothing to close). Draft can no longer be told from
+                  checked.
 
     unreviewed outranks verified: one AI-DRAFT marker anywhere makes the whole
-    file unreviewed, because the marker sits at the END of the span it covers
-    and a file carrying both has an unchecked span in it somewhere.
+    file unreviewed.
     """
     body = text or ''
-    has_draft_word = 'AI-DRAFT' in body
-    has_accepted_word = 'AI-ACCEPTED' in body
-    if not has_draft_word and not has_accepted_word:
+    if 'AI-DRAFT' not in body and 'AI-ACCEPTED' not in body:
         return TRANSCRIPT_UNMARKED
-
-    # The same accounting strip_unaccepted_drafts closes with: remove every
-    # complete marker, and any marker word still standing was never inside one.
-    residue = _AI_ACCEPTED_MARK_RE.sub('', _AI_DRAFT_MARK_RE.sub('', body))
-    if 'AI-DRAFT' in residue or 'AI-ACCEPTED' in residue:
+    marks = check_transcript_markers(body)
+    if marks.problem is not None:
         return TRANSCRIPT_DAMAGED
-    if _AI_DRAFT_MARK_RE.search(body):
-        return TRANSCRIPT_UNREVIEWED
-    return TRANSCRIPT_VERIFIED
+    return TRANSCRIPT_UNREVIEWED if marks.unchecked else TRANSCRIPT_VERIFIED
 
 
 def transcript_text_is_unchecked(text: str) -> bool:

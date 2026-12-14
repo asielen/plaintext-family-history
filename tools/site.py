@@ -438,6 +438,8 @@ from _lib import (
     vital_subjects,
     PLACE_SPAN_MAX_GAP,
     TRANSCRIPT_TEXT_SUFFIXES,  # the typed-text kinds a record's words are read from
+    source_text_files,  # which attached files a source page prints the words of
+    transcript_words_for_publication,  # a transcript's words, its draft markers read
     format_size,
     read_page_sections,        # SPEC §9 `page_sections:` (the map, the roles panel)
     external_profile_links,    # SPEC A.7: the "Elsewhere" links
@@ -8062,26 +8064,6 @@ _STOP_ORDER = ('birth', 'baptism', 'marriage', 'divorce', 'death', 'burial', 'im
                'residence', 'census', 'military', 'education', 'occupation')
 
 
-def source_text_files(files) -> dict[str, str]:
-    """The attached files whose words a source page shows, from its
-    `source_files` rows in their order: {'transcript': path, 'translation':
-    path}, each slot only when there is one. A transcript or transcription
-    comes first, then extracted text, then a typed record with no role (an
-    obituary kept as a text file is the record's own words, SPEC §6).
-    `_read_source_texts` reads them, and `fha site trace` names them."""
-    wanted = {'transcript': 0, 'transcription': 0, 'extracted-text': 1, '': 2,
-              'translation': 0}
-    best: dict[str, tuple[int, str]] = {}
-    for f in files:
-        role = (f['role'] or '').strip().lower()
-        if role not in wanted or Path(f['path'] or '').suffix.lower() not in TRANSCRIPT_TEXT_SUFFIXES:
-            continue
-        slot = 'translation' if role == 'translation' else 'transcript'
-        if slot not in best or wanted[role] < best[slot][0]:
-            best[slot] = (wanted[role], f['path'])
-    return {slot: rel for slot, (_rank, rel) in best.items()}
-
-
 def _journey_stops(entries) -> tuple[list[dict], list, list]:
     """One person's stops, from their records in the timeline's order, each
     with the pin it lands on (None for a place with no map position): the
@@ -14836,11 +14818,13 @@ class _SiteBuilder:
         (else `extracted-text`, a PDF's own words) and the first with `role:
         translation` (SPEC §14), read as plain text.
 
-        What the page may print is the record's own words (SPEC §21), cut the
-        way any published prose is: an unchecked AI reading (`<!-- AI-DRAFT
-        … -->`, the transcribe-source skill's marker) and, on a shared build,
-        `<!-- private -->` fences are left out, and a damaged marker withholds
-        the whole file with a warning. The words of a recording are held to
+        What the page may print is the record's own words (SPEC §21). Every
+        draft or accepted marker line (`_lib.check_transcript_markers`) is
+        left out of the words, and on a shared build so are `<!-- private -->`
+        fences. A transcript an AI wrote and no one has checked (a well-formed
+        `<!-- AI-DRAFT … -->`, one line or an opening and a closing line)
+        shows, with `unchecked` set so the page says so right above the words.
+        A damaged marker withholds the whole file with a warning. The words of a recording are held to
         the recording's rule (SPEC §19): a source whose recording may not play
         on this build shows no transcription either, since the words would say
         what the withheld recording does.
@@ -14866,15 +14850,16 @@ class _SiteBuilder:
                 text = path.read_text(encoding='utf-8')
             except (OSError, UnicodeDecodeError, ValueError):
                 continue   # missing on disk or unreadable: the Files list says so
-            kept, problem = withhold_private_and_drafts(text, drop_private=self._drop_private(text))
-            if problem is not None:
+            kept, marks = transcript_words_for_publication(
+                text, drop_private=self._drop_private(text))
+            if marks.problem is not None:
                 self.messages.append(
                     f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove the '
                     'draft, then rebuild. Until then its words are not shown on the record\'s page.')
                 continue
             kept = re.sub(r'<!--.*?-->', '', kept, flags=re.S).strip()
             if kept:
-                out[slot] = {'text': kept, 'unchecked': 'AI-DRAFT' in text, 'path': rel}
+                out[slot] = {'text': kept, 'unchecked': marks.unchecked, 'path': rel}
         return out['transcript'], out['translation']
 
     def _source_file_entries(self, sid: str, page_dir: Path) -> tuple[list[dict], list[dict]]:
@@ -32042,12 +32027,13 @@ class _SiteBuilder:
         A relative opening the site sees one real piece of the family's
         history in its own words, picked at random each time the page opens.
         An article qualifies when it is one of `_public_newspapers` and the
-        transcription its page prints (`_source_texts`: unchecked AI readings
-        and, on a shared build, private fences already cut) runs to
+        transcription its page prints (`_source_texts`: private fences already
+        cut on a shared build) runs to
         `site.featured_article_min_words`. A scan with no transcript has no
         word count and never qualifies. An article must also have a scan its
         page shows (the clipping), whose small copy (`_record_thumb`) is the
-        card's picture: the card shows the real thing. `people` names those
+        card's picture: the card shows the real thing. A transcription marked
+        as an unchecked AI reading is never quoted here. `people` names those
         the record's row names (the search file's own names, so no one the
         site leaves out). The browser picks from this list; the build
         renders the first one, so the page is complete without script and
@@ -32059,8 +32045,8 @@ class _SiteBuilder:
         for sid in self._public_newspapers():
             row = self.source_meta[sid]
             transcript, _translation = self._source_texts(sid)
-            if not transcript:
-                continue
+            if not transcript or transcript['unchecked']:
+                continue   # the home page does not quote an AI reading no one has checked
             # The article's own words: the transcriber's heading, notice and
             # page labels are not counted or quoted.
             article = _article_words(transcript['text'])

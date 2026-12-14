@@ -8,8 +8,9 @@ its notes, people, links and AI passes; it lists the retiree's id in
 `aliases:` and a `merged_from:` entry; and the retiree's record is removed
 (SPEC §9 "Merged sources").
 
-Covered here: the documents-root happy path, the photos-root keyword-only
-path, each refusal (with nothing written, and the same refusal under
+Covered here: the documents-root happy path, where each moved file lands
+(the kept source's folder, its own name, its role: #819), the photos-root
+keyword-only path, each refusal (with nothing written, and the same refusal under
 --dry-run), --dry-run writing nothing, and a failure part-way through rolling
 everything back.
 
@@ -86,9 +87,9 @@ def _claim(cid: str, value: str, pid: str, status: str = 'accepted') -> str:
 
 def _record(sid: str, *, title: str, files: list[str], claims: list[str],
             people: list[str], citation: str, extra: str = '', notes: str = '',
-            body_extra: str = '') -> str:
+            body_extra: str = '', source_type: str = 'letter') -> str:
     fm = [f'id: {sid}', f'aliases: [{sid}, {title.lower().replace(" ", "-")}]',
-          f'title: {title}', 'source_type: letter', 'source_class: original',
+          f'title: {title}', f'source_type: {source_type}', 'source_class: original',
           'repository: family collection', f'citation: {citation}']
     fm.append('people:' if people else 'people: []')
     fm += [f'  - "[[{p}]]"' for p in people]
@@ -201,15 +202,19 @@ class DocumentsMergeTests(MergeTestCase):
 
         self.assertEqual(rc, EXIT_CLEAN, out + err)
         self.assertFalse(retiree.exists())
-        letter = self.docs / 'letter'
-        main_copy = letter / f'letter-from-aunt-b_{KEEP}.pdf'
-        page = letter / f'letter-from-aunt-page-2_{KEEP}.jpg'
-        transcript = letter / f'letter-from-aunt-transcript_{KEEP}.md'
+        # The keeper is no longer one file, so its files share its own folder
+        # (SPEC §12.1), and each keeps its own descriptive name with the
+        # keeper's id.
+        letter = self.docs / 'letter' / f'letter-from-aunt_{KEEP}'
+        main_copy = letter / f'aunt-letter-copy-b_{KEEP}.pdf'
+        page = letter / f'aunt-letter-copy-page-2_{KEEP}.jpg'
+        transcript = letter / f'aunt-letter-copy-transcript_{KEEP}.md'
         for path in (main_copy, page, transcript):
             self.assertTrue(path.is_file(), sorted(p.name for p in letter.iterdir()))
         self.assertEqual(sorted(p.name for p in letter.iterdir()),
                          sorted([f'letter-from-aunt_{KEEP}.pdf', main_copy.name, page.name,
                                  transcript.name]))
+        self.assertEqual([p.name for p in (self.docs / 'letter').iterdir()], [letter.name])
         # The keyword follows the file: the keeper's in, the retiree's out,
         # every other keyword untouched. A Markdown file takes none.
         self.assertEqual(self.kw.of(main_copy), ['Margaret Hartley', f'SOURCE: {KEEP}'])
@@ -223,16 +228,19 @@ class DocumentsMergeTests(MergeTestCase):
         files = meta['files']
         self.assertEqual(len(files), 4)
         self.assertEqual(sum(1 for f in files if str(f.get('is_primary')).lower() == 'true'), 1)
+        self.assertEqual(files[0]['file'],
+                         f'documents/letter/letter-from-aunt_{KEEP}/letter-from-aunt_{KEEP}.pdf')
+        here = f'documents/letter/letter-from-aunt_{KEEP}'
         moved = {f['file']: f for f in files[1:]}
-        first = moved[f'documents/letter/{main_copy.name}']
+        first = moved[f'{here}/{main_copy.name}']
         self.assertEqual(first['copy'], 'b')
         self.assertNotIn('is_primary', first)
         # The name it had before it was ever processed stays on record.
         self.assertEqual(first['original_filename'], 'IMG_0001.pdf')
-        self.assertEqual(moved[f'documents/letter/{page.name}']['original_filename'],
+        self.assertEqual(moved[f'{here}/{page.name}']['original_filename'],
                          f'aunt-letter-copy-page-2_{RETIRE}.jpg')
-        self.assertEqual(moved[f'documents/letter/{page.name}']['role'], 'page-2')
-        self.assertEqual(str(moved[f'documents/letter/{transcript.name}']['derived']).lower(),
+        self.assertEqual(moved[f'{here}/{page.name}']['role'], 'page-2')
+        self.assertEqual(str(moved[f'{here}/{transcript.name}']['derived']).lower(),
                          'true')
 
         self.assertEqual([c['id'] for c in rec['claims']], ['c-1a2b3c4d5e', 'c-6f7g8h9jka'])
@@ -251,7 +259,11 @@ class DocumentsMergeTests(MergeTestCase):
         self.assertEqual(str(entry['date']), '2026-11-20')
         self.assertEqual(entry['claims'], ['c-6f7g8h9jka'])
         self.assertIn({'from': f'documents/letter/aunt-letter-copy-page-2_{RETIRE}.jpg',
-                       'to': f'documents/letter/{page.name}'}, entry['files'])
+                       'to': f'{here}/{page.name}'}, entry['files'])
+        # The keeper's own file moved into the new folder too, and is listed
+        # so an undo by hand can put it back.
+        self.assertIn({'from': f'documents/letter/letter-from-aunt_{KEEP}.pdf',
+                       'to': f'{here}/letter-from-aunt_{KEEP}.pdf'}, entry['files'])
 
         body = keeper.read_text(encoding='utf-8')
         self.assertIn('Kept in the blue box.', body)
@@ -294,7 +306,8 @@ class DocumentsMergeTests(MergeTestCase):
         self.assertEqual(self._snapshot(), before)
         self.assertEqual(self.kw.writes, [])
         self.assertIn('[dry-run] Would merge', out)
-        self.assertIn(f'letter-from-aunt-page-2_{KEEP}.jpg', out)
+        self.assertIn(f'documents/letter/letter-from-aunt_{KEEP}/aunt-letter-copy-page-2_{KEEP}.jpg',
+                      out)
         self.assertIn('c-6f7g8h9jka', out)
         self.assertIn('Nothing was written', out)
 
@@ -306,7 +319,8 @@ class DocumentsMergeTests(MergeTestCase):
 
         self.assertEqual(rc, EXIT_CLEAN, out + err)
         self.assertIn('could not be read', out + err)
-        self.assertTrue((self.docs / 'letter' / f'letter-from-aunt-page-2_{KEEP}.jpg').is_file())
+        self.assertTrue((self.docs / 'letter' / f'letter-from-aunt_{KEEP}'
+                         / f'aunt-letter-copy-page-2_{KEEP}.jpg').is_file())
         self.assertFalse(retiree.exists())
 
 
@@ -436,18 +450,20 @@ class RollbackTests(MergeTestCase):
         before = self._snapshot()
         # The page's keyword write fails after the first file was already
         # renamed and keyworded.
-        self.kw.fail_on.add(f'letter-from-aunt-page-2_{KEEP}.jpg')
+        self.kw.fail_on.add(f'aunt-letter-copy-page-2_{KEEP}.jpg')
 
         rc, out, err = self._run(KEEP, RETIRE)
 
         self.assertEqual(rc, EXIT_FAILURE, out + err)
         self.assertIn('everything was put back', err)
+        # The keeper's own folder, made for the merge, is gone again.
+        self.assertFalse((self.docs / 'letter' / f'letter-from-aunt_{KEEP}').exists())
         # The first file's keyword write was undone byte for byte, so its
         # old keywords are back with its old name.
         self.assertEqual(self._snapshot()['files'], before['files'])
         self.assertEqual(self.kw.of(self.docs / 'letter' / f'aunt-letter-copy_{RETIRE}.pdf'),
                          [f'SOURCE: {RETIRE}', 'Margaret Hartley'])
-        self.assertEqual(self.kw.writes, [f'letter-from-aunt-b_{KEEP}.pdf'])
+        self.assertEqual(self.kw.writes, [f'aunt-letter-copy-b_{KEEP}.pdf'])
 
     def test_record_write_failure_rolls_back_the_renames(self) -> None:
         self._letters()
@@ -537,7 +553,7 @@ class RollbackTests(MergeTestCase):
         # The bytes could not be put back, but the rename back did run: the
         # owner must be sent to the name the file has now, not the merge name.
         self._letters()
-        self.kw.fail_on.add(f'letter-from-aunt-page-2_{KEEP}.jpg')
+        self.kw.fail_on.add(f'aunt-letter-copy-page-2_{KEEP}.jpg')
 
         def locked(_copy, _path):
             raise PermissionError(13, 'the file is open in another program')
@@ -551,12 +567,12 @@ class RollbackTests(MergeTestCase):
         self.assertEqual(rc, EXIT_FAILURE)
         self.assertTrue((self.docs / 'letter' / f'aunt-letter-copy_{RETIRE}.pdf').is_file())
         self.assertIn(f'original bytes of aunt-letter-copy_{RETIRE}.pdf', err)
-        self.assertNotIn(f'letter-from-aunt-b_{KEEP}.pdf', err)
+        self.assertNotIn(f'aunt-letter-copy-b_{KEEP}.pdf', err)
         self.assertIn('original bytes are kept at', err)
 
     def test_a_failed_run_never_says_it_merged(self) -> None:
         self._letters()
-        self.kw.fail_on.add(f'letter-from-aunt-page-2_{KEEP}.jpg')
+        self.kw.fail_on.add(f'aunt-letter-copy-page-2_{KEEP}.jpg')
 
         rc, out, err = self._run(KEEP, RETIRE)
 
@@ -678,7 +694,7 @@ class FileIdentityTests(MergeTestCase):
             encoding='utf-8')
         rc, out, err = self._run(KEEP, RETIRE)
         self.assertEqual(rc, EXIT_CLEAN, out + err)
-        names = [p.name for p in (self.docs / 'letter').iterdir()]
+        names = [p.name for p in (self.docs / 'letter').rglob('*')]
         self.assertFalse([n for n in names if n.lower().count(KEEP) > 1], names)
 
 
@@ -797,6 +813,335 @@ class HandWrittenTextTests(MergeTestCase):
         shared = apply_private_fence(keeper.read_text(encoding='utf-8'), drop=True)
         self.assertNotIn('A hunch.', shared)
         self.assertIn('The county index.', shared)
+
+
+class FilePlacementTests(MergeTestCase):
+    """A file that comes over lands in the kept source's folder, keeps its own
+    name with the keeper's id, and says what it is (#819).
+
+    The case: a reading of pages 317-318 of the family Bible, filed as its own
+    one-file source, merged into the Bible's record, a folder of page images
+    whose main file is page 151. Before, the reading was left loose in the
+    type folder, named after page 151, with no role."""
+
+    BIBLE = f'hartley-family-bible_{KEEP}'
+
+    def _bible_keeper(self, *, in_folder: bool = True) -> Path:
+        """The keeper: the Bible's page images, in its own folder (or one
+        loose page, flat in the type folder)."""
+        (self.archive / 'sources' / 'book').mkdir(exist_ok=True)
+        if in_folder:
+            where = self.docs / 'book' / self.BIBLE
+            self._put(where / f'hartley-family-bible-p151_{KEEP}.jpg', b'\xff\xd8 p151',
+                      [f'SOURCE: {KEEP}'])
+            self._put(where / f'hartley-family-bible-p152_{KEEP}.jpg', b'\xff\xd8 p152',
+                      [f'SOURCE: {KEEP}'])
+            files = [f'  - file: documents/book/{self.BIBLE}/hartley-family-bible-p151_{KEEP}.jpg',
+                     '    is_primary: true',
+                     f'  - file: documents/book/{self.BIBLE}/hartley-family-bible-p152_{KEEP}.jpg',
+                     '    role: page-152']
+        else:
+            self._put(self.docs / 'book' / f'hartley-family-bible_{KEEP}.jpg', b'\xff\xd8 p151',
+                      [f'SOURCE: {KEEP}'])
+            files = [f'  - file: documents/book/hartley-family-bible_{KEEP}.jpg',
+                     '    is_primary: true']
+        return self._write(f'sources/book/{self.BIBLE}.md', _record(
+            KEEP, title='Hartley family Bible', citation='Hartley family Bible.',
+            files=files, claims=[], people=[THOMAS], source_type='book'))
+
+    def _reading_retiree(self, *, extra_files: list[str] = ()) -> Path:
+        """The retiree: one loose text file, a reading of pages 317-318."""
+        self._put(self.docs / 'book' / f'bible-reading-pp317-318_{RETIRE}.md',
+                  b'pp. 317-318: Thomas Hartley born ...')
+        return self._write(f'sources/book/bible-reading-pp317-318_{RETIRE}.md', _record(
+            RETIRE, title='Bible reading pp. 317-318', citation='Hartley family Bible.',
+            files=[f'  - file: documents/book/bible-reading-pp317-318_{RETIRE}.md',
+                   '    is_primary: true', *extra_files],
+            claims=[], people=[THOMAS], source_type='book'))
+
+    def _entry(self, keeper: Path, name: str) -> dict:
+        files = read_record(keeper)['meta']['files']
+        found = [f for f in files if str(f['file']).endswith('/' + name)]
+        self.assertEqual(len(found), 1, [f['file'] for f in files])
+        return found[0]
+
+    def test_a_text_reading_lands_in_the_keepers_folder_as_its_transcript(self) -> None:
+        keeper = self._bible_keeper()
+        retiree = self._reading_retiree()
+        folder = self.docs / 'book' / self.BIBLE
+        new_name = f'bible-reading-pp317-318-transcript_{KEEP}.md'
+
+        before = self._snapshot()
+        rc, out, err = self._run(KEEP, RETIRE, '--dry-run')
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertEqual(self._snapshot(), before)
+        # The full new path, and that it leaves the type folder for the
+        # keeper's own one.
+        self.assertIn(f'documents/book/{self.BIBLE}/{new_name}', out)
+        self.assertIn(f'out of documents/book/ into documents/book/{self.BIBLE}/', out)
+        self.assertIn('role: transcript', out)
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertFalse(retiree.exists())
+        self.assertTrue((folder / new_name).is_file(), sorted(p.name for p in folder.iterdir()))
+        self.assertEqual((folder / new_name).read_bytes(), b'pp. 317-318: Thomas Hartley born ...')
+        self.assertEqual([p.name for p in (self.docs / 'book').iterdir()], [self.BIBLE])
+        entry = self._entry(keeper, new_name)
+        self.assertEqual(entry['file'], f'documents/book/{self.BIBLE}/{new_name}')
+        self.assertEqual(entry['role'], 'transcript')
+        self.assertNotIn('copy', entry)
+        self.assertNotIn('is_primary', entry)
+        self.assertEqual(entry['original_filename'], f'bible-reading-pp317-318_{RETIRE}.md')
+        # Page 151 is still the main file, and nothing of it changed.
+        files = read_record(keeper)['meta']['files']
+        self.assertEqual(sum(1 for f in files if str(f.get('is_primary')).lower() == 'true'), 1)
+        self.assertTrue(str(files[0]['file']).endswith(f'hartley-family-bible-p151_{KEEP}.jpg'))
+
+    def test_a_name_already_taken_takes_the_next_copy_letter(self) -> None:
+        keeper = self._bible_keeper()
+        self._reading_retiree()
+        folder = self.docs / 'book' / self.BIBLE
+        taken = self._put(folder / f'bible-reading-pp317-318-transcript_{KEEP}.md',
+                          b'somebody else typed this')
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        # Nothing is overwritten: the file already there keeps its bytes.
+        self.assertEqual(taken.read_bytes(), b'somebody else typed this')
+        moved = folder / f'bible-reading-pp317-318-b-transcript_{KEEP}.md'
+        self.assertEqual(moved.read_bytes(), b'pp. 317-318: Thomas Hartley born ...')
+        entry = self._entry(keeper, moved.name)
+        self.assertEqual((entry['role'], entry['copy']), ('transcript', 'b'))
+
+    def test_a_folder_source_into_a_one_file_source(self) -> None:
+        # The reverse case: the retiree has its own folder, the keeper is one
+        # loose file. The keeper gets a folder, as `fha process --more` gives
+        # one, its file moves in, the retiree's files join it, and the
+        # retiree's emptied folder goes.
+        keeper = self._bible_keeper(in_folder=False)
+        old = self.docs / 'book' / f'bible-pages_{RETIRE}'
+        self._put(old / f'bible-pages-page-317_{RETIRE}.jpg', b'\xff\xd8 p317', [f'SOURCE: {RETIRE}'])
+        self._put(old / f'bible-pages-page-318_{RETIRE}.jpg', b'\xff\xd8 p318', [f'SOURCE: {RETIRE}'])
+        self._write(f'sources/book/bible-pages_{RETIRE}.md', _record(
+            RETIRE, title='Bible pages 317-318', citation='Hartley family Bible.',
+            files=[f'  - file: documents/book/bible-pages_{RETIRE}/bible-pages-page-317_{RETIRE}.jpg',
+                   '    role: page-317', '    is_primary: true',
+                   f'  - file: documents/book/bible-pages_{RETIRE}/bible-pages-page-318_{RETIRE}.jpg',
+                   '    role: page-318'],
+            claims=[], people=[THOMAS], source_type='book'))
+
+        rc, out, err = self._run(KEEP, RETIRE, '--dry-run')
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertIn(f'make the folder documents/book/{self.BIBLE}/', out)
+        self.assertIn(f'remove the folder documents/book/bible-pages_{RETIRE}/', out)
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        folder = self.docs / 'book' / self.BIBLE
+        self.assertEqual(sorted(p.name for p in folder.iterdir()),
+                         sorted([f'hartley-family-bible_{KEEP}.jpg',
+                                 f'bible-pages-page-317_{KEEP}.jpg',
+                                 f'bible-pages-page-318_{KEEP}.jpg']))
+        self.assertFalse(old.exists())
+        self.assertEqual([p.name for p in (self.docs / 'book').iterdir()], [self.BIBLE])
+        meta = read_record(keeper)['meta']
+        self.assertEqual(meta['files'][0]['file'],
+                         f'documents/book/{self.BIBLE}/hartley-family-bible_{KEEP}.jpg')
+        self.assertEqual(self._entry(keeper, f'bible-pages-page-318_{KEEP}.jpg')['role'],
+                         'page-318')
+        self.assertIn({'from': f'documents/book/hartley-family-bible_{KEEP}.jpg',
+                       'to': f'documents/book/{self.BIBLE}/hartley-family-bible_{KEEP}.jpg'},
+                      meta['merged_from'][0]['files'])
+
+    def test_both_sources_in_folders(self) -> None:
+        keeper = self._bible_keeper()
+        old = self.docs / 'book' / f'bible-pages_{RETIRE}'
+        self._put(old / f'bible-pages-page-317_{RETIRE}.jpg', b'\xff\xd8 p317', [f'SOURCE: {RETIRE}'])
+        self._put(old / f'bible-pages-page-318_{RETIRE}.jpg', b'\xff\xd8 p318', [f'SOURCE: {RETIRE}'])
+        self._write(f'sources/book/bible-pages_{RETIRE}.md', _record(
+            RETIRE, title='Bible pages 317-318', citation='Hartley family Bible.',
+            files=[f'  - file: documents/book/bible-pages_{RETIRE}/bible-pages-page-317_{RETIRE}.jpg',
+                   '    role: page-317', '    is_primary: true',
+                   f'  - file: documents/book/bible-pages_{RETIRE}/bible-pages-page-318_{RETIRE}.jpg',
+                   '    role: page-318'],
+            claims=[], people=[THOMAS], source_type='book'))
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        folder = self.docs / 'book' / self.BIBLE
+        self.assertEqual(len(list(folder.iterdir())), 4)
+        self.assertTrue((folder / f'bible-pages-page-317_{KEEP}.jpg').is_file())
+        self.assertFalse(old.exists())
+        self.assertEqual(self._entry(keeper, f'bible-pages-page-317_{KEEP}.jpg')['role'],
+                         'page-317')
+
+    def test_a_file_whose_role_cannot_be_told_is_left_without_one_and_said(self) -> None:
+        keeper = self._bible_keeper()
+        self._put(self.docs / 'book' / f'bible-reading-extra_{RETIRE}.jpg', b'\xff\xd8 extra',
+                  [f'SOURCE: {RETIRE}'])
+        self._reading_retiree(extra_files=[
+            f'  - file: documents/book/bible-reading-extra_{RETIRE}.jpg'])
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        # No role, and the keeper's main file has none either, so it takes a
+        # copy letter: two files never share a name or a (role, copy) pair.
+        name = f'bible-reading-extra-b_{KEEP}.jpg'
+        self.assertTrue((self.docs / 'book' / self.BIBLE / name).is_file())
+        entry = self._entry(keeper, name)
+        self.assertNotIn('role', entry)
+        # Said, with what to do about it; never asked (tools run unattended).
+        self.assertIn(f'documents/book/{self.BIBLE}/{name} comes over with no role:', out + err)
+        self.assertIn(f'under its file: entry in {self.BIBLE}.md', out + err)
+
+    def test_a_file_in_a_folder_the_owner_made_stays_there(self) -> None:
+        keeper = self._bible_keeper()
+        own = self.docs / 'book' / 'from cousin ruth'
+        self._put(own / f'bible-reading-pp317-318_{RETIRE}.md', b'typed by Ruth')
+        self._write(f'sources/book/bible-reading-pp317-318_{RETIRE}.md', _record(
+            RETIRE, title='Bible reading', citation='Hartley family Bible.',
+            files=[f'  - file: documents/book/from cousin ruth/bible-reading-pp317-318_{RETIRE}.md',
+                   '    is_primary: true'],
+            claims=[], people=[THOMAS], source_type='book'))
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertTrue((own / f'bible-reading-pp317-318-transcript_{KEEP}.md').is_file())
+        self.assertEqual(self._entry(keeper, f'bible-reading-pp317-318-transcript_{KEEP}.md')
+                         ['role'], 'transcript')
+
+    def test_a_file_another_record_lists_keeps_its_name_and_place(self) -> None:
+        # Moving or renaming it would leave that other record pointing at
+        # nothing (SPEC §12.1: a shared file belongs to none of them alone).
+        keeper = self._bible_keeper()
+        self._reading_retiree()
+        shared = f'documents/book/bible-reading-pp317-318_{RETIRE}.md'
+        self._write(f'sources/book/family-register_{OTHER}.md', _record(
+            OTHER, title='Family register', citation='Hartley family Bible.',
+            files=[f'  - file: {shared}', '    role: transcript'],
+            claims=[], people=[THOMAS], source_type='book'))
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertTrue((self.docs / 'book' / f'bible-reading-pp317-318_{RETIRE}.md').is_file())
+        self.assertIn('another record lists it too', out)
+        self.assertEqual(self._entry(keeper, f'bible-reading-pp317-318_{RETIRE}.md')['role'],
+                         'transcript')
+
+    def _one_file_retiree(self, name: str, data: bytes, keywords=None) -> None:
+        """A retired source whose one file, `name`, is its main file with no role."""
+        self._put(self.docs / 'book' / name, data, keywords)
+        self._write(f'sources/book/other-reading_{RETIRE}.md', _record(
+            RETIRE, title='Another capture', citation='Hartley family Bible.',
+            files=[f'  - file: documents/book/{name}', '    is_primary: true'],
+            claims=[], people=[THOMAS], source_type='book'))
+
+    def test_a_different_page_as_the_main_file_is_flagged(self) -> None:
+        # Page 317 with no role comes over as copy b of the main file, which
+        # reads as a second scan of page 151; the owner is told how to fix it.
+        keeper = self._bible_keeper()
+        self._one_file_retiree(f'bible-p317_{RETIRE}.jpg', b'\xff\xd8 p317',
+                               [f'SOURCE: {RETIRE}'])
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        name = f'bible-p317-b_{KEEP}.jpg'
+        entry = self._entry(keeper, name)
+        self.assertEqual(entry['copy'], 'b')
+        self.assertNotIn('role', entry)
+        text = out + err
+        self.assertIn(f'documents/book/{self.BIBLE}/{name} comes over as another copy of '
+                      'the main file', text)
+        self.assertIn('another page', text)
+        self.assertIn(f'under its file: entry in {self.BIBLE}.md', text)
+
+    def test_text_beside_a_spreadsheet_is_not_called_a_transcript(self) -> None:
+        (self.archive / 'sources' / 'book').mkdir(exist_ok=True)
+        self._put(self.docs / 'book' / f'hartley-accounts_{KEEP}.xlsx', b'PK sheet')
+        keeper = self._write(f'sources/book/hartley-accounts_{KEEP}.md', _record(
+            KEEP, title='Hartley accounts', citation='Accounts.',
+            files=[f'  - file: documents/book/hartley-accounts_{KEEP}.xlsx',
+                   '    is_primary: true'],
+            claims=[], people=[THOMAS], source_type='book'))
+        self._one_file_retiree(f'research-notes_{RETIRE}.txt', b'notes')
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        files = read_record(keeper)['meta']['files']
+        self.assertNotIn('transcript', [f.get('role') for f in files])
+
+    def test_a_transcript_line_says_how_to_correct_it(self) -> None:
+        self._bible_keeper()
+        self._reading_retiree()
+        rc, out, err = self._run(KEEP, RETIRE, '--dry-run')
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertIn(f'if it is not a transcript, change its role: in {self.BIBLE}.md', out)
+
+    def test_a_file_named_only_by_its_role_takes_the_keepers_name(self) -> None:
+        keeper = self._bible_keeper()
+        self._put(self.docs / 'book' / f'transcript_{RETIRE}.md', b'words')
+        self._write(f'sources/book/other-reading_{RETIRE}.md', _record(
+            RETIRE, title='Another capture', citation='Hartley family Bible.',
+            files=[f'  - file: documents/book/transcript_{RETIRE}.md', '    role: transcript',
+                   '    is_primary: true'],
+            claims=[], people=[THOMAS], source_type='book'))
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        names = [str(f['file']) for f in read_record(keeper)['meta']['files']]
+        self.assertFalse([n for n in names if 'transcript-transcript' in n], names)
+        self.assertIn(f'documents/book/{self.BIBLE}/hartley-family-bible-p151-transcript_{KEEP}.md',
+                      names)
+
+    def test_a_role_less_photo_gets_no_page_advice(self) -> None:
+        keeper_front = self._put(self.photos / '1880' / 'portrait.jpg', b'\xff\xd8 k',
+                                 [f'SOURCE: {KEEP}'])
+        self._put(self.photos / '1880' / 'portrait-larger.jpg', b'\xff\xd8 r',
+                  [f'SOURCE: {RETIRE}'])
+        self._put(self.photos / '1880' / 'portrait-other.jpg', b'\xff\xd8 o',
+                  [f'SOURCE: {RETIRE}'])
+        self._write(f'sources/photos/studio-portrait_{KEEP}.md', _record(
+            KEEP, title='Studio portrait', citation='Portrait.',
+            files=['  - file: photos/1880/portrait.jpg', '    role: front',
+                   '    is_primary: true'], claims=[], people=[THOMAS]))
+        self._write(f'sources/photos/larger-portrait_{RETIRE}.md', _record(
+            RETIRE, title='Larger portrait', citation='Portrait.',
+            files=['  - file: photos/1880/portrait-larger.jpg', '    is_primary: true',
+                   '  - file: photos/1880/portrait-other.jpg'],
+            claims=[], people=[THOMAS]))
+        self.assertTrue(keeper_front.is_file())
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertNotIn('page-2', out + err)
+        self.assertNotIn('see the warning below', out + err)
+
+    def test_lint_finds_nothing_new_after_the_merge(self) -> None:
+        import lint
+        from _lib import load_fha_yaml
+        self._bible_keeper()
+        self._reading_retiree()
+
+        def codes() -> set[str]:
+            findings, _registry = lint._run_lint_core(self.archive, load_fha_yaml(self.archive))
+            return {f.code for f in findings}
+
+        before = codes()
+        rc, out, err = self._run(KEEP, RETIRE)
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertEqual(codes() - before, set())
 
 
 class MergedPersonTests(MergeTestCase):

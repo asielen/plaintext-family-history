@@ -723,6 +723,28 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_targeted(result)
         self.assertIn('s:s-ge9ac9h64p', result['rebuilt'])
         self.assert_matches_full()
+
+    def test_transcript_draft_marker_added_flipped_or_removed_after_a_changed_build(self) -> None:
+        """The "not yet checked" note comes and goes with the marker, and each
+        quick build agrees with a full one (a damaged marker included)."""
+        rel = ('documents/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p/'
+               '1883-hunters-return-fairview_s-ge9ac9h64p.txt')
+        words = (self.root / rel).read_text(encoding='utf-8')
+        opening = '<!-- AI-DRAFT 2026-12-01 some-model - read from the scan -->'
+        accepted = '<!-- AI-ACCEPTED 2026-12-01 some-model (accepted 2026-12-02) -->'
+        note = 'No one has checked it against the original yet.'
+        for text, has_note in (
+                (f'{words}\n{opening}\n', True),
+                (f'{opening}\n{words}\n<!-- /AI-DRAFT -->\n', True),
+                (f'{accepted}\n{words}\n<!-- /AI-DRAFT -->\n', False),
+                (f'{words}\nUnchecked AI-DRAFT reading.\n', False),
+                (words, False)):
+            self.write(rel, text)
+            self.assert_targeted(self.changed_build())
+            page = (self.out / 'sources' / 's-ge9ac9h64p.html').read_text(encoding='utf-8')
+            self.assertEqual(note in page, has_note, text[:60])
+            self.assert_matches_full()
+
     def test_site_folder_edited_by_hand_builds_everything(self) -> None:
         page = self.out / 'index.html'
         page.write_text(page.read_text(encoding='utf-8') + '<!-- mine -->', encoding='utf-8')

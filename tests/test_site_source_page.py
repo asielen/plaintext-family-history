@@ -290,16 +290,244 @@ class TranscriptionTests(_SourcePage):
         self.assertIn('Dear sister,\nThe wheat is in.', page)
         self.assertNotIn('owes us money', page)
 
-    def test_an_unchecked_ai_reading_is_not_shown(self):
+    OPEN = '<!-- AI-DRAFT 2026-12-01 some-model - transcript of letter.jpg; not yet checked -->'
+
+    def put_transcript(self, text):
+        if not getattr(self, '_letter_seeded', False):
+            self.seed_letter()
+            self._letter_seeded = True
+        self.file('s-eeeeeeeeee', 'documents/letters/letter-transcript_s-eeeeeeeeee.md', 'transcript',
+                  text=text)
+
+    @staticmethod
+    def damage_warnings(res):
+        return [m for m in res['messages'] if 'draft marker' in m and 'damaged' in m]
+
+    ACCEPTED = '<!-- AI-ACCEPTED 2026-12-01 some-model (accepted 2026-12-02) -->'
+    NOTE = 'A computer read this from the image. No one has checked it against the original yet.'
+
+    def both_sites(self):
+        shared = self.build()
+        linked_dir = self.root / 'linked'
+        linked = self.build(linked=True, out=linked_dir)
+        return (shared, self.page('s-eeeeeeeeee'),
+                linked, self.page('s-eeeeeeeeee', out=linked_dir))
+
+    def test_an_unchecked_ai_reading_shows_with_a_note_on_both_sites(self):
+        # The marker the tools write: one line after the words.
+        self.put_transcript(f'# Transcript\n\nDear sister, the wheat is in.\n\n{self.OPEN}\n')
+        shared, shared_page, linked, linked_page = self.both_sites()
+        for page in (shared_page, linked_page):
+            self.assertIn('Dear sister, the wheat is in.', page)
+            self.assertEqual(page.count(self.NOTE), 1)
+            self.assertLess(page.index(self.NOTE), page.index('Dear sister'))
+            self.assertNotIn('AI-DRAFT', page)
+            self.assertNotIn('&lt;!--', page)
+        self.assertEqual(self.damage_warnings(shared) + self.damage_warnings(linked), [])
+
+    def test_a_marker_on_the_first_line_shows_with_the_note_too(self):
+        self.put_transcript(f'{self.OPEN}\nDear sister, the wheat is in.\n')
+        _s, shared_page, _l, linked_page = self.both_sites()
+        for page in (shared_page, linked_page):
+            self.assertIn('Dear sister, the wheat is in.', page)
+            self.assertEqual(page.count(self.NOTE), 1)
+
+    def test_a_pair_shows_with_the_note_and_no_closing_line(self):
+        # An opening line, the words, a closing line: a well-formed unchecked
+        # reading, shown like the one-line form, never reported as damaged.
+        self.put_transcript(f'{self.OPEN}\nDear sister, the wheat is in.\n<!-- /AI-DRAFT -->\n')
+        shared, shared_page, linked, linked_page = self.both_sites()
+        for page in (shared_page, linked_page):
+            self.assertIn('Dear sister, the wheat is in.', page)
+            self.assertEqual(page.count(self.NOTE), 1)
+            self.assertNotIn('AI-DRAFT', page)
+            self.assertNotIn('&lt;!--', page)
+        self.assertEqual(self.damage_warnings(shared) + self.damage_warnings(linked), [])
+
+    def test_a_pair_on_each_page_shows_every_page_under_one_note(self):
+        self.put_transcript(f'{self.OPEN}\n[Page 1]\nFirst words.\n<!-- /AI-DRAFT -->\n\n'
+                            f'{self.OPEN}\n[Page 2]\nSecond words.\n<!-- /AI-DRAFT -->\n')
+        shared, shared_page, _l, linked_page = self.both_sites()
+        for page in (shared_page, linked_page):
+            self.assertIn('First words.', page)
+            self.assertIn('Second words.', page)
+            self.assertEqual(page.count(self.NOTE), 1)
+        self.assertEqual(self.damage_warnings(shared), [])
+
+    def test_a_pair_around_page_one_only_still_labels_the_whole_reading(self):
+        self.put_transcript(f'{self.OPEN}\n[Page 1]\nFirst words.\n<!-- /AI-DRAFT -->\n\n'
+                            '[Page 2]\nSecond words.\n')
+        _s, shared_page, _l, linked_page = self.both_sites()
+        for page in (shared_page, linked_page):
+            self.assertIn('First words.', page)
+            self.assertIn('Second words.', page)
+            self.assertEqual(page.count(self.NOTE), 1)
+
+    def test_a_checked_or_unmarked_transcript_has_no_note(self):
+        for text in (f'{self.ACCEPTED}\nDear sister.\n', 'Dear sister.\n'):
+            with self.subTest(text=text):
+                self.conn.execute('DELETE FROM source_files')
+                self.put_transcript(text)
+                _s, shared_page, _l, linked_page = self.both_sites()
+                for page in (shared_page, linked_page):
+                    self.assertIn('Dear sister.', page)
+                    self.assertNotIn('No one has checked it', page)
+                    self.assertNotIn('AI-ACCEPTED', page)
+
+    def test_a_pair_the_owner_accepted_by_hand_shows_with_no_note(self):
+        # He accepts by changing the opening marker; the page must not lose
+        # the transcript, the old closing line is never printed, no note.
+        for closer in ('<!-- /AI-ACCEPTED -->', '<!-- /AI-DRAFT -->', '<!--/AI-DRAFT end-->'):
+            with self.subTest(closer=closer):
+                self.conn.execute('DELETE FROM source_files')
+                self.put_transcript(f'{self.ACCEPTED}\nDear sister, the wheat is in.\n{closer}\n')
+                shared, shared_page, linked, linked_page = self.both_sites()
+                for page in (shared_page, linked_page):
+                    self.assertIn('Dear sister, the wheat is in.', page)
+                    self.assertNotIn('No one has checked it', page)
+                    self.assertNotIn('AI-ACCEPTED', page)
+                    self.assertNotIn('AI-DRAFT', page)
+                    self.assertNotIn('&lt;!--', page)
+                self.assertEqual(self.damage_warnings(shared) + self.damage_warnings(linked), [])
+
+    def test_a_private_fence_in_a_draft_pair_is_cut_on_the_shared_site_only(self):
+        self.put_transcript(f'{self.OPEN}\nDear sister.\n<!-- private -->Aunt owes us money.'
+                            '<!-- /private -->\n<!-- /AI-DRAFT -->\n')
+        _s, shared_page, _l, linked_page = self.both_sites()
+        self.assertIn('Dear sister.', shared_page)
+        self.assertNotIn('owes us money', shared_page)
+        self.assertIn('owes us money', linked_page)
+        self.assertIn(self.NOTE, shared_page)
+
+    def test_the_words_of_a_recording_that_may_not_play_stay_home_whatever_the_marker(self):
         self.seed_letter()
-        self.file('s-eeeeeeeeee', 'documents/letters/letter-transcript_s-eeeeeeeeee.txt', 'transcript',
-                  text='# Transcript\n\nDear sister, the wheat is in.\n\n'
-                       '<!-- AI-DRAFT 2026-11-30 some-model - transcript of letter.jpg; '
-                       'not yet checked against the image by a human -->\n')
+        self.file('s-eeeeeeeeee', 'documents/interviews/talk_s-eeeeeeeeee.mp3', 'recording')
+        self.file('s-eeeeeeeeee', 'documents/interviews/talk-transcript_s-eeeeeeeeee.md', 'transcript',
+                  text=f'{self.OPEN}\nWe moved to Fairview.\n<!-- /AI-DRAFT -->\n')
         self.build()
-        page = self.page('s-eeeeeeeeee')
-        self.assertNotIn('wheat', page)
-        self.assertNotIn('AI-DRAFT', page)
+        self.assertNotIn('We moved to Fairview', self.page('s-eeeeeeeeee'))
+        out = self.root / 'linked'
+        self.build(linked=True, out=out)
+        self.assertIn('We moved to Fairview', self.page('s-eeeeeeeeee', out=out))
+        self.assertIn(self.NOTE, self.page('s-eeeeeeeeee', out=out))
+
+    def test_the_forms_a_person_might_write_never_show_without_the_note(self):
+        # Each shows WITH the note (a well-formed unchecked reading) or is
+        # reported as damaged; none may show unlabelled.
+        o, c = self.OPEN, '<!-- /AI-DRAFT -->'
+        forms = {
+            'plain pair': f'{o}\nDear sister.\n{c}\n',
+            'closer with no inner spaces': f'{o}\nDear sister.\n<!--/AI-DRAFT-->\n',
+            'closer with a note': f'{o}\nDear sister.\n<!-- /AI-DRAFT end -->\n',
+            'trailing spaces': f'{o}  \nDear sister.\n{c}   \n',
+            'indented': f'    {o}\nDear sister.\n    {c}\n',
+            'in a blockquote': f'> {o}\n> Dear sister.\n> {c}\n',
+            'in a code fence': f'```\n{o}\nDear sister.\n{c}\n```\n',
+            'in a private fence': f'<!-- private -->\n{o}\nDear sister.\n{c}\n<!-- /private -->\n',
+            'nested pairs': f'{o}\nDear sister.\n{o}\nInner.\n{c}\nMore.\n{c}\n',
+            'under a title heading': f'# Transcript\n\n{o}\nDear sister.\n{c}\n',
+            'a section heading inside': f'{o}\n## Page 1\nDear sister.\n## Page 2\nMore.\n{c}\n',
+            'an accepted marker inside': f'{o}\nDear sister.\n{self.ACCEPTED}\nMore.\n{c}\n',
+            'text above the pair': f'Intro words.\n{o}\nDear sister.\n{c}\n',
+            'marker at the end': f'Dear sister.\n\n{o}\n',
+            'bare words in the text': 'Dear sister. This AI-DRAFT is mine.\n',
+            'a closer and nothing else': f'Dear sister.\n{c}\n',
+        }
+        self.seed_letter()
+        rel = 'documents/letters/letter-transcript_s-eeeeeeeeee.md'
+        for what, text in forms.items():
+            with self.subTest(what):
+                self.conn.execute('DELETE FROM source_files')
+                self.file('s-eeeeeeeeee', rel, 'transcript', text=text)
+                shared, shared_page, _l, linked_page = self.both_sites()
+                for page in (shared_page, linked_page):
+                    if 'Dear sister.' in page:
+                        self.assertIn(self.NOTE, page, what)
+                    self.assertNotIn('AI-DRAFT', page, what)
+                if what in ('bare words in the text', 'a closer and nothing else'):
+                    self.assertNotIn('Dear sister.', shared_page)
+                    self.assertEqual(len(self.damage_warnings(shared)), 1, what)
+                elif what == 'in a private fence':
+                    self.assertNotIn('Dear sister.', shared_page)   # a private fence is cut
+                    self.assertIn('Dear sister.', linked_page)
+                else:
+                    self.assertIn('Dear sister.', shared_page, what)
+                    self.assertEqual(self.damage_warnings(shared), [], what)
+
+    def test_a_marker_missing_its_arrow_never_runs_into_a_private_fence(self):
+        # The opening or closing line lost its "-->": it must not run on to the
+        # next "-->" (a private fence's), or the fenced text prints on the
+        # shared site. Withheld whole, with one warning.
+        private = '<!-- private -->Aunt owes us money.<!-- /private -->'
+        forms = {
+            'opening without its arrow, then a fence':
+                f'<!-- AI-DRAFT 2026 model - transcript\nDear sister.\n{private}\nMore words.\n',
+            'closing without its arrow, then a fence':
+                f'{self.OPEN}\nDear sister.\n<!-- /AI-DRAFT\n{private}',
+            'opening without its arrow, then a closing line':
+                '<!-- AI-DRAFT 2026 model - transcript\nDear sister.\n<!-- /AI-DRAFT -->\n',
+            'opening without its arrow, then a page marker':
+                '<!-- AI-DRAFT 2026 model - transcript\nDear sister.\n<!-- page 2 -->\nMore words.\n',
+            'a pair on each page, page one without its arrow':
+                f'<!-- AI-DRAFT 2026 model\n[Page 1]\nDear sister.\n<!-- /AI-DRAFT -->\n\n'
+                f'{self.OPEN}\n[Page 2]\nMore words.\n<!-- /AI-DRAFT -->\n',
+        }
+        self.seed_letter()
+        rel = 'documents/letters/letter-transcript_s-eeeeeeeeee.md'
+        for what, text in forms.items():
+            with self.subTest(what):
+                self.conn.execute('DELETE FROM source_files')
+                self.file('s-eeeeeeeeee', rel, 'transcript', text=text)
+                shared, shared_page, linked, linked_page = self.both_sites()
+                for page in (shared_page, linked_page):
+                    for words in ('Aunt owes', 'Dear sister.', 'More words.'):
+                        self.assertNotIn(words, page, what)
+                self.assertEqual(len(self.damage_warnings(shared)), 1, what)
+
+    def test_a_marker_split_over_lines_shows_with_the_note_and_no_marker_text(self):
+        # A marker comment may span lines when its "-->" ends the line.
+        self.put_transcript('Dear sister.\n\n<!--\n  AI-DRAFT 2026-08-16 some-model\n'
+                            '  transcript of letter.jpg, pages 1-1\n-->\n')
+        shared, shared_page, linked, linked_page = self.both_sites()
+        for page in (shared_page, linked_page):
+            self.assertIn('Dear sister.', page)
+            self.assertIn(self.NOTE, page)
+            self.assertNotIn('AI-DRAFT', page)
+            self.assertNotIn('some-model', page)
+        self.assertEqual(self.damage_warnings(shared), [])
+
+    def test_the_note_sits_inside_the_text_it_belongs_to(self):
+        # fha-source.js hides a text's box when the other text is chosen, so a
+        # note outside the box would stay above the wrong one.
+        self.put_transcript(f'Dear sister.\n\n{self.OPEN}\n')
+        self.file('s-eeeeeeeeee', 'documents/letters/letter-translation_s-eeeeeeeeee.md', 'translation',
+                  text='Liebe Schwester.\n')
+        _s, shared_page, _l, _lp = self.both_sites()
+        box = re.search(r'<div class="transcript" data-text-body="transcript"[^>]*>(.*?)</div>',
+                        shared_page, re.S).group(1)
+        self.assertTrue(box.startswith('<p class="note unchecked-note">'), box[:80])
+        translation = re.search(r'<div class="transcript" data-text-body="translation-text"[^>]*>(.*?)</div>',
+                                shared_page, re.S).group(1)
+        self.assertNotIn('unchecked-note', translation)
+        self.assertEqual(shared_page.count('unchecked-note'), 1)
+
+    def test_a_damaged_marker_is_still_left_off_with_the_build_warning(self):
+        self.seed_letter()
+        rel = 'documents/letters/letter-transcript_s-eeeeeeeeee.md'
+        for what, text in (
+                ('words in visible text', 'Dear sister.\nUnchecked AI-DRAFT reading.\n'),
+                ('a closing line with no opening', 'Dear sister.\n<!-- /AI-DRAFT -->\n'),
+                ('an opening that never closes', '<!-- AI-DRAFT 2026-12-01 m\nDear sister.\n'),
+                ('a second closing line', f'{self.OPEN}\nDear sister.\n<!-- /AI-DRAFT -->\n'
+                                          '<!-- /AI-DRAFT -->\n')):
+            with self.subTest(what):
+                self.conn.execute('DELETE FROM source_files')
+                self.file('s-eeeeeeeeee', rel, 'transcript', text=text)
+                res = self.build()
+                self.assertNotIn('Dear sister.', self.page('s-eeeeeeeeee'))
+                warns = self.damage_warnings(res)
+                self.assertEqual(len(warns), 1, res['messages'])
+                self.assertIn(rel, warns[0])
 
     def test_a_translation_shows_under_its_own_heading_and_the_language_is_marked(self):
         self.seed_letter()
