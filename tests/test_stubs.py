@@ -469,33 +469,39 @@ class FromNamesNoteAndParticleTests(unittest.TestCase):
         return files[0]
 
     def test_birth_year_note_files_under_the_surname(self) -> None:
-        stubs.mint_named_stubs(self.root, ['Ada Hartwell (b. about 1744)'])
+        stubs.mint_named_stubs(self.root, ['Ada Hartley (b. about 1744)'])
         path = self._only_stub()
-        self.assertTrue(path.name.startswith('hartwell__ada_p-'), path.name)
+        self.assertTrue(path.name.startswith('hartley__ada_p-'), path.name)
         # The record keeps exactly what was typed.
-        self.assertIn('Ada Hartwell (b. about 1744)', path.read_text(encoding='utf-8'))
+        self.assertIn('Ada Hartley (b. about 1744)', path.read_text(encoding='utf-8'))
 
     def test_particle_joins_the_surname(self) -> None:
-        stubs.mint_named_stubs(self.root, ['Thomas Lambertsz van Naerden'])
+        stubs.mint_named_stubs(self.root, ['Pieter Jansz van Hartley'])
         path = self._only_stub()
-        self.assertTrue(path.name.startswith('van_naerden__thomas_lambertsz_p-'), path.name)
-        self.assertIn('Thomas Lambertsz van Naerden', path.read_text(encoding='utf-8'))
+        self.assertTrue(path.name.startswith('van_hartley__pieter_jansz_p-'), path.name)
+        self.assertIn('Pieter Jansz van Hartley', path.read_text(encoding='utf-8'))
 
     def test_slugs(self) -> None:
         cases = {
-            'Ada Hartwell (b. about 1744)': ('hartwell', 'ada'),
-            'Ada Hartwell [b. 1744]': ('hartwell', 'ada'),
-            'Ada Hartwell (b. 1744) (Ada)': ('hartwell', 'ada'),
+            'Ada Hartley (b. about 1744)': ('hartley', 'ada'),
+            'Ada Hartley [b. 1744]': ('hartley', 'ada'),
+            'Ada Hartley (b. 1744) (Ada)': ('hartley', 'ada'),
             'Thomas (Tom) Hartley': ('hartley', 'thomas_tom'),
             'Cher (singer)': ('unknown', 'cher'),
             'Cher': ('unknown', 'cher'),
             '(Tom)': ('unknown', 'tom'),
-            'Thomas Lambertsz van Naerden': ('van_naerden', 'thomas_lambertsz'),
+            'Pieter Jansz van Hartley': ('van_hartley', 'pieter_jansz'),
             'Jan van der Berg': ('van_der_berg', 'jan'),
             'Maria de la Cruz': ('de_la_cruz', 'maria'),
             'Mary Van Hartley': ('hartley', 'mary_van'),
-            'Willem van Naerden Jr': ('van_naerden', 'willem_jr'),
-            'van Naerden': ('naerden', 'van'),
+            'Mary Le Cole': ('cole', 'mary_le'),
+            'Jan Van der Meer': ('van_der_meer', 'jan'),
+            'Pieter De la Cruz': ('de_la_cruz', 'pieter'),
+            'Leonardo da Vinci': ('da_vinci', 'leonardo'),
+            'Maria dos Santos': ('dos_santos', 'maria'),
+            'John St Clair': ('clair', 'john_st'),
+            'Willem van Hartley Jr': ('van_hartley', 'willem_jr'),
+            'van Hartley': ('hartley', 'van'),
             "Sean O'Brien": ('obrien', 'sean'),
             'Ian McDonald': ('mcdonald', 'ian'),
             'Halina Wiśniewska (b. 1900)': ('wisniewska', 'halina'),
@@ -505,25 +511,41 @@ class FromNamesNoteAndParticleTests(unittest.TestCase):
                 self.assertEqual(stub_slug_name(name), expected)
 
     def test_as_read_turns_both_rules_off(self) -> None:
-        self.assertEqual(stub_slug_name('Thomas van Naerden', as_read=True),
-                         ('naerden', 'thomas_van'))
+        self.assertEqual(stub_slug_name('Thomas van Hartley', as_read=True),
+                         ('hartley', 'thomas_van'))
 
     def test_files_named_the_old_way_are_not_reported_misnamed(self) -> None:
         # Lint W138 must stay quiet about records filed before this rule.
         from _lib import file_name_surname_mismatch
         for stem, name in (
-            ('naerden__thomas_lambertsz_van_p-aaaaaaaaaa', 'Thomas Lambertsz van Naerden'),
-            ('van_naerden__thomas_lambertsz_p-aaaaaaaaaa', 'Thomas Lambertsz van Naerden'),
-            ('1744__ada_hartwell_b_about_p-bbbbbbbbbb', 'Ada Hartwell (b. about 1744)'),
-            ('hartwell__ada_p-bbbbbbbbbb', 'Ada Hartwell (b. about 1744)'),
+            ('hartley__pieter_jansz_van_p-aaaaaaaaaa', 'Pieter Jansz van Hartley'),
+            ('van_hartley__pieter_jansz_p-aaaaaaaaaa', 'Pieter Jansz van Hartley'),
+            ('1744__ada_hartley_b_about_p-bbbbbbbbbb', 'Ada Hartley (b. about 1744)'),
+            ('hartley__ada_p-bbbbbbbbbb', 'Ada Hartley (b. about 1744)'),
+            ('hartley__mary_cole_nee_p-cccccccccc', 'Mary Cole (née Hartley)'),
+            ('cole__mary_p-cccccccccc', 'Mary Cole (née Hartley)'),
+            ('van_gogh__vincent_p-dddddddddd', 'Vincent van Gogh'),
         ):
             with self.subTest(stem=stem):
                 self.assertIsNone(file_name_surname_mismatch(stem, {'name': name}))
 
+    def test_wrong_slot_still_raises_w138(self) -> None:
+        from _lib import file_name_surname_mismatch
+        self.assertIsNotNone(
+            file_name_surname_mismatch('smith__ada_p-bbbbbbbbbb', {'name': 'Ada Hartley (b. 1744)'}))
+
+    def test_readers_skip_a_trailing_note(self) -> None:
+        from _lib import person_surname
+        self.assertEqual(person_surname('Ada Hartley (b. about 1744)'), 'Hartley')
+        self.assertEqual(person_surname('Mary Cole (née Hartley)'), 'Cole')
+        self.assertEqual(person_surname('Thomas (Tom) Hartley'), 'Hartley')
+        self.assertEqual(person_surname('Pieter Jansz van Hartley'), 'Hartley')
+        self.assertEqual(person_surname('(Tom)'), '')
+
     def test_override_ignores_the_note(self) -> None:
         self.assertEqual(
-            stub_slug_name('Ada Hartwell (b. 1744)', surname='Hartwell'),
-            ('hartwell', 'ada'))
+            stub_slug_name('Ada Hartley (b. 1744)', surname='Hartley'),
+            ('hartley', 'ada'))
 
 
 class StubsModuleWrapperTests(unittest.TestCase):

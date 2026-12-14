@@ -25903,19 +25903,19 @@ def name_words(name: object) -> list[str]:
     return [w for w in words if any(c.isalnum() for c in w)] or words
 
 
-#: Surname particles, matched only as typed in lower case ("van der Berg"):
-#: "Mary Van Hartley" keeps "Van" as a middle name. O' and Mc/Mac are never
-#: here, they are part of one word. SPEC §13 is silent on particles; this is
-#: a default the owner may rule on.
-SURNAME_PARTICLES = frozenset({
-    'van', 'von', 'de', 'der', 'den', 'la', 'le', 'del', 'della', 'di', 'du',
-    'ten', 'ter', "'t", '’t',
-})
+#: Particles the file-name rule uses: the one `_SURNAME_PARTICLES` list, minus
+#: `st` (a capital "St" is a saint's name, as in "St John", not a particle),
+#: plus the Portuguese ones and 't. The rule applies only where a lower-case
+#: run is typed ("van der Berg"), so "Mary Van Hartley" keeps "Van" as a
+#: middle name. O' and Mc/Mac are never here, they are part of one word. SPEC
+#: §13 is silent on particles; this is a default the owner may rule on.
+SURNAME_PARTICLES = frozenset(
+    (_SURNAME_PARTICLES - {'st'}) | {'do', 'dos', 'das', "'t", '’t'})
 
 
 def strip_trailing_note(name: str) -> str:
-    """`name` without trailing bracketed notes: "Ada Hartwell (b. about
-    1744)" is "Ada Hartwell", so the file is filed under Hartwell, not under
+    """`name` without trailing bracketed notes: "Ada Hartley (b. about
+    1744)" is "Ada Hartley", so the file is filed under Hartley, not under
     the year. A note in the middle ("Thomas (Tom) Hartley") stays. A name that
     is only a note is returned as it came, so it still has a file name."""
     text = str(name or '')
@@ -25933,11 +25933,11 @@ def stub_slug_name(
 ) -> tuple[str, str]:
     """Parse a display name into (surname_slug, given_slug) for a stub filename.
 
-    A trailing note in brackets ("Ada Hartwell (b. about 1744)") is not part
-    of the name: the surname leads (`hartwell__ada`) and the note stays only
+    A trailing note in brackets ("Ada Hartley (b. about 1744)") is not part
+    of the name: the surname leads (`hartley__ada`) and the note stays only
     in the record's `name:` (`strip_trailing_note`). A lower-case particle run
-    right before the last word belongs to the surname ("Thomas Lambertsz van
-    Naerden" files as `van_naerden__thomas_lambertsz`, `SURNAME_PARTICLES`),
+    right before the last word belongs to the surname ("Pieter Jansz van
+    Hartley" files as `van_hartley__pieter_jansz`, `SURNAME_PARTICLES`),
     when it leaves at least one given word. `as_read=True` turns both rules
     off, giving the split `person_surname` reads (GEDCOM import compares
     against that).
@@ -26047,6 +26047,12 @@ def stub_slug_name(
     if not as_read:
         while (len(core) - keep >= 2 and core[-keep - 1] in SURNAME_PARTICLES):
             keep += 1
+        if keep > 1:
+            # A run typed in lower case; a particle just before it in any
+            # case ("Jan Van der Meer") is part of the same surname.
+            while (len(core) - keep >= 2
+                   and _title_key(core[-keep - 1]) in SURNAME_PARTICLES):
+                keep += 1
     given_parts = core[:-keep] + ([suffix] if suffix else [])
     surname_tok = person_name_slot(' '.join(core[-keep:]))
     given = person_name_slot(' '.join(given_parts))
@@ -26394,11 +26400,13 @@ def person_surname(name: object, recorded: str | None = None) -> str | None:
     `recorded` is the record's `surname:` line (`recorded_surname`): when
     present it wins, and '' means the person has no surname. Otherwise the
     surname is the last word of `name` once a trailing generational or
-    regnal suffix is set aside (`strip_generational_suffix`) - the same
-    split `stub_slug_name` files by - '' for a one-word name, and None when
-    there is no real name to read ("unknown", blank). A word that is only
-    punctuation is set aside first (`name_words`), as the file name does,
-    so "Mary Smith (?)" reads as Smith and "Mary ?" as no surname.
+    regnal suffix is set aside (`strip_generational_suffix`) - '' for a
+    one-word name, and None when there is no real name to read ("unknown",
+    blank). A trailing note in brackets ("Ada Hartley (b. about 1744)") and a
+    word that is only punctuation are set aside first (`strip_trailing_note`,
+    `name_words`), so "Mary Smith (?)" reads as Smith and "Mary ?" as no
+    surname. Particles stay out of it ("Pieter van Hartley" reads Hartley),
+    though `stub_slug_name` files such a name under `van_hartley`.
 
     The file name is never read: it is only a sort handle, and an older
     slugger's guess sits there ("winiewska", "vii") for records filed
@@ -26408,7 +26416,7 @@ def person_surname(name: object, recorded: str | None = None) -> str | None:
         return recorded
     if is_placeholder_name(name):
         return None
-    core, _suffix = strip_generational_suffix(name_words(name))
+    core, _suffix = strip_generational_suffix(name_words(strip_trailing_note(str(name))))
     return core[-1].rstrip(',') if len(core) >= 2 else ''
 
 
@@ -26479,6 +26487,12 @@ def file_name_surname_mismatch(stem: str, meta: dict) -> tuple[str, str | None] 
     core, suffix = strip_generational_suffix(parts)
     derived = person_surname(name) or ''
     if slot == re.sub(r'[^a-z0-9_]', '', derived.lower().replace(' ', '_')):
+        return None
+    # A file named before a trailing note was set aside (`1744__ada_…` for
+    # "Ada Hartley (b. about 1744)") took the note's last word as the surname.
+    legacy_core, _s = strip_generational_suffix(name_words(name))
+    if len(legacy_core) >= 2 and slot == re.sub(
+            r'[^a-z0-9_]', '', fold_accents(legacy_core[-1]).lower()):
         return None
     if suffix and slot == re.sub(r'[^a-z0-9]', '', fold_accents(parts[-1]).lower()):
         return None
