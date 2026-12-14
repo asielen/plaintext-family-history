@@ -157,10 +157,30 @@ class RecordViewerPageTests(_Record):
         self.assertEqual(len({h for h, _ in links}), 3)
         # The tools that need script are hidden until it runs; full size is a link.
         self.assertRegex(page, r'data-viewer-zoom="in" hidden>')
-        self.assertRegex(page, r'<a class="ib ib-dark" href="[^"]+\.jpg"[^>]*data-viewer-full="">')
+        self.assertRegex(page, r'<a class="ib ib-dark" href="[^"]+\.jpg"[^>]*data-viewer-download="">')
         # All the words are in the page, whether or not script runs.
         for n in (1, 2, 3):
             self.assertIn(f'Line 30 of page {n}', page)
+
+    def test_the_last_tools_are_full_width_and_a_download_that_says_what_it_is(self):
+        page = self.seed()
+        tools = page[page.index('class="ws-tools"'):page.index('</div>', page.index('class="ws-tools"'))]
+        # Full width needs script, so it starts hidden, off, and says what pressing does.
+        wide = re.search(r'<button [^>]*data-viewer-wide[^>]*>', tools).group(0)
+        for part in ('aria-pressed="false"', 'aria-label="Make the viewer full width"', ' hidden'):
+            self.assertIn(part, wide)
+        # Download is a plain link with the download attribute to the first page's original.
+        link = re.search(r'<a [^>]*data-viewer-download[^>]*>', tools).group(0)
+        self.assertRegex(link, r' download[ >]')
+        self.assertIn('aria-label="Download this picture"', link)
+        self.assertNotIn('target=', link)
+        first = re.search(r'href="([^"]+)"', link).group(1)
+        film = re.findall(r'<a href="([^"]+)" data-viewer-show="(\d)"', page)
+        self.assertEqual(first, dict((n, h) for h, n in film)['1'])   # the first page's file
+        self.assertLess(tools.index('data-viewer-wide'), tools.index('data-viewer-download'))
+        # The old "open at full size" button is gone.
+        self.assertNotIn('data-viewer-full', page)
+        self.assertNotIn('Open the picture at full size', page)
 
     def test_a_page_the_record_names_is_the_caption_under_the_table(self):
         page = self.seed(copies=['p2055', 'p2056', 'p2057'],
@@ -391,6 +411,157 @@ class RecordViewerBrowserTests(_Record):
                         q('[data-viewer-viewport]').dispatchEvent(new KeyboardEvent('keydown', {key: 'r', bubbles: true})); },
           function () { out.turned = q('.ws-item:not([hidden])').classList.contains('is-turned'); done(out); }''')
         self.assertEqual(out, {'chip': 'Page 2 of 3', 'turned': True})
+
+
+@unittest.skipUnless(site._PIL_AVAILABLE and CHROME, 'Pillow or Chrome is not installed')
+class RecordFullWidthAndDownloadTests(_Record):
+    """The viewer's last two tools, in a real browser: Download follows the
+    page in view; Full width makes the box as wide as the window, in place,
+    and back, keeping the page, the zoom and the turn."""
+
+    def open(self, width=1050, height=900, scripts=True, dark=False, phone=False):
+        if not self.page_seeded:
+            self.seed()
+            self.page_seeded = True
+        cdp = Cdp(CHROME, width=width, height=height, shared=True)
+        self.addCleanup(cdp.close)
+        if phone:
+            cdp.phone(width, height)
+        if not scripts:
+            cdp.send('Emulation.setScriptExecutionDisabled', value=True)
+        if dark:
+            cdp.send('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': 'dark'}])
+        cdp.open((self.out / 'sources' / f'{SID}.html').as_uri())
+        return cdp
+
+    page_seeded = False
+
+    STATE = """JSON.stringify((function () {
+        var ws = document.querySelector('.ws'), b = document.querySelector('[data-viewer-wide]'),
+            r = ws.getBoundingClientRect(), v = document.querySelector('[data-viewer-viewport]'),
+            stage = document.querySelector('[data-viewer-stage]'), root = document.documentElement;
+        return {wide: ws.classList.contains('is-wide'), pressed: b.getAttribute('aria-pressed'),
+                label: b.getAttribute('aria-label'), title: b.getAttribute('title'),
+                left: Math.round(r.left), width: Math.round(r.width), inner: root.clientWidth,
+                scrollW: root.scrollWidth, stageH: Math.round(stage.getBoundingClientRect().height),
+                innerH: innerHeight, zoomed: v.classList.contains('is-zoomed'),
+                chip: document.querySelector('[data-viewer-chip]').textContent,
+                turned: !!document.querySelector('.ws-item:not([hidden]).is-turned')}; }()))"""
+
+    def state(self, cdp):
+        return json.loads(cdp.value(self.STATE))
+
+    def press(self, cdp, selector):
+        cdp.value(f"document.querySelector('{selector}').click()")
+
+    def test_download_saves_the_page_in_view(self):
+        cdp = self.open()
+        link = "document.querySelector('[data-viewer-download]')"
+        pages = json.loads(cdp.value("JSON.stringify(Array.prototype.map.call(document.querySelectorAll('[data-viewer-item] img'), "
+                                     "function (i) { return i.getAttribute('src'); }))"))
+        got = json.loads(cdp.value(f"JSON.stringify({{has: {link}.hasAttribute('download'), href: {link}.getAttribute('href')}})"))
+        self.assertTrue(got['has'])
+        self.assertEqual(got['href'], pages[0])
+        self.press(cdp, '[data-viewer-step="1"]')
+        cdp.wait_for(f"{link}.getAttribute('href') === {json.dumps(pages[1])}", 20, 'the download to follow page 2')
+        got = json.loads(cdp.value(f"JSON.stringify({{has: {link}.hasAttribute('download')}})"))
+        self.assertTrue(got['has'])
+
+    def test_full_width_makes_the_box_as_wide_as_the_window_and_puts_it_back(self):
+        for dark in (False, True):
+            with self.subTest(dark=dark):
+                cdp = self.open(dark=dark)
+                before = self.state(cdp)
+                self.assertFalse(before['wide'])
+                self.assertEqual(before['pressed'], 'false')
+                self.assertEqual(before['label'], 'Make the viewer full width')
+                self.assertGreater(before['left'], 0)            # inside the page's column
+                self.assertLess(before['width'], before['inner'])
+                # Page 2, zoomed in and turned: all must survive the change.
+                self.press(cdp, '[data-viewer-step="1"]')
+                cdp.wait_for("document.querySelector('[data-viewer-chip]').textContent === 'Page 2 of 3'", 20, 'page 2')
+                self.press(cdp, '[data-viewer-rotate]')
+                self.press(cdp, '[data-viewer-zoom="in"]')
+                cdp.wait_for("document.querySelector('[data-viewer-viewport]').classList.contains('is-zoomed')", 20, 'zoom')
+                kept = self.state(cdp)
+                self.press(cdp, '[data-viewer-wide]')
+                cdp.wait_for("document.querySelector('.ws').classList.contains('is-wide')", 20, 'full width')
+                cdp.wait_for("Math.round(document.querySelector('.ws').getBoundingClientRect().width) === "
+                             "document.documentElement.clientWidth", 20, 'the box to reach the window')
+                on = self.state(cdp)
+                self.assertEqual(on['pressed'], 'true')
+                self.assertEqual(on['label'], 'Back to normal width')
+                self.assertEqual(on['title'], 'Back to normal width')
+                self.assertEqual(on['left'], 0)
+                self.assertEqual(on['width'], on['inner'])         # the window without its scroll bar
+                self.assertLessEqual(on['scrollW'], on['inner'])   # nothing runs off sideways
+                self.assertGreater(on['stageH'], kept['stageH'])
+                self.assertLessEqual(on['stageH'], on['innerH'])   # the tools stay reachable
+                self.assertEqual((on['chip'], on['zoomed'], on['turned']), (kept['chip'], True, True))
+                self.press(cdp, '[data-viewer-wide]')
+                cdp.wait_for("!document.querySelector('.ws').classList.contains('is-wide')", 20, 'normal width')
+                off = self.state(cdp)
+                self.assertEqual((off['left'], off['width']), (before['left'], before['width']))
+                self.assertEqual(off['pressed'], 'false')
+                self.assertEqual(off['label'], 'Make the viewer full width')
+                self.assertEqual((off['chip'], off['zoomed'], off['turned']), (kept['chip'], True, True))
+
+    def test_escape_puts_the_box_back(self):
+        cdp = self.open()
+        self.press(cdp, '[data-viewer-wide]')
+        cdp.wait_for("document.querySelector('.ws').classList.contains('is-wide')", 20, 'full width')
+        cdp.value("""(function () { var v = document.querySelector('[data-viewer-viewport]'); v.focus();
+            v.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); }())""")
+        cdp.wait_for("!document.querySelector('.ws').classList.contains('is-wide')", 20, 'Escape to put it back')
+        self.assertEqual(self.state(cdp)['pressed'], 'false')
+
+    def test_a_window_that_is_resized_keeps_the_box_as_wide_as_the_window(self):
+        cdp = self.open(width=1050)
+        self.press(cdp, '[data-viewer-wide]')
+        cdp.wait_for("document.querySelector('.ws').classList.contains('is-wide')", 20, 'full width')
+        cdp.send('Emulation.setDeviceMetricsOverride', width=1400, height=900, deviceScaleFactor=1, mobile=False)
+        cdp.wait_for("innerWidth === 1400 && Math.round(document.querySelector('.ws').getBoundingClientRect().width) === "
+                     "document.documentElement.clientWidth", 20, 'the box to follow the window')
+        got = self.state(cdp)
+        self.assertGreater(got['inner'], 1050)
+        self.assertEqual((got['left'], got['width'], got['scrollW']), (0, got['inner'], got['inner']))
+
+    def test_the_rest_of_the_page_keeps_its_order_around_the_wide_box(self):
+        cdp = self.open()
+        order = """JSON.stringify(['.source-head', '.ws', '.source-reads'].map(function (s) {
+            var e = document.querySelector(s); return e ? Math.round(e.getBoundingClientRect().top + scrollY) : null; }))"""
+        self.press(cdp, '[data-viewer-wide]')
+        cdp.wait_for("document.querySelector('.ws').classList.contains('is-wide')", 20, 'full width')
+        head, ws, reads = json.loads(cdp.value(order))
+        self.assertLess(head, ws)                  # the title and citation stay above
+        self.assertGreater(reads, ws)              # the words come after it, not beside it
+        self.assertGreaterEqual(reads, ws + self.state(cdp)['stageH'])
+
+    def test_without_script_the_button_is_not_there_and_the_download_still_is(self):
+        cdp = self.open(scripts=False)
+        got = json.loads(cdp.value("""JSON.stringify({wide: getComputedStyle(document.querySelector('[data-viewer-wide]')).display,
+            download: getComputedStyle(document.querySelector('[data-viewer-download]')).display})"""))
+        self.assertEqual(got['wide'], 'none')
+        self.assertNotEqual(got['download'], 'none')
+
+    def test_on_a_phone_the_button_is_hidden_and_nothing_overflows(self):
+        cdp = self.open(width=390, height=844, phone=True)
+        got = json.loads(cdp.value("""JSON.stringify({wide: getComputedStyle(document.querySelector('[data-viewer-wide]')).display,
+            download: getComputedStyle(document.querySelector('[data-viewer-download]')).display,
+            scrollW: document.documentElement.scrollWidth})"""))
+        self.assertEqual(got['wide'], 'none')
+        self.assertNotEqual(got['download'], 'none')
+        self.assertEqual(got['scrollW'], 390)
+
+    def test_on_paper_the_tools_do_not_print(self):
+        cdp = self.open()
+        self.press(cdp, '[data-viewer-wide]')
+        cdp.wait_for("document.querySelector('.ws').classList.contains('is-wide')", 20, 'full width')
+        cdp.paper()
+        got = json.loads(cdp.value("""JSON.stringify({tools: getComputedStyle(document.querySelector('.ws-tools')).display,
+            shift: getComputedStyle(document.querySelector('.ws')).marginLeft})"""))
+        self.assertEqual(got['tools'], 'none')
+        self.assertEqual(got['shift'], '0px')               # the sheet is not pulled out of its margins
 
 
 @unittest.skipUnless(site._PIL_AVAILABLE and CHROME, 'Pillow or Chrome is not installed')

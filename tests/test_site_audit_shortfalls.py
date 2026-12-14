@@ -389,16 +389,16 @@ class FilesListKeepsItsPlaceTests(unittest.TestCase):
 
     def test_a_scan_in_the_viewer_is_not_listed_again_under_files(self):
         # A scan the viewer shows is not a second tile under Files: the
-        # viewer's Full size button opens the same web copy.
+        # viewer's Download button saves the same web copy.
         seen = 0
         for page in sorted((self.out / 'sources').glob('*.html')):
             html = page.read_text(encoding='utf-8')
-            if 'data-viewer-full' not in html:
+            if 'data-viewer-download' not in html:
                 continue
             seen += 1
             files = html.split('<ul class="files">', 1)[1].split('</ul>', 1)[0] if '<ul class="files">' in html else ''
             self.assertNotIn('<img class="thumb"', files, page.name)
-            full = re.search(r'<a class="ib ib-dark" href="([^"]+)"[^>]*data-viewer-full', html).group(1)
+            full = re.search(r'<a class="ib ib-dark" href="([^"]+)"[^>]*data-viewer-download', html).group(1)
             self.assertTrue((page.parent / full).resolve().is_file(), full)
         self.assertGreater(seen, 0)
 

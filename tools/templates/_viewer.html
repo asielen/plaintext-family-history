@@ -1,6 +1,6 @@
 {#- The picture viewer (docs/DESIGN.md, "Viewer"): a picture on a dark
     table with its tools on it (face tags, rotate, zoom out, zoom in, fit,
-    full size), small arrows at its edges, a caption under it inside the
+    full width, download), small arrows at its edges, a caption under it inside the
     same dark frame, a strip along the bottom through its pictures, and a
     chip saying which one is in view ("Back · 3 of 3"). A photo's page uses
     it for its versions; a record's page can use it for its scans, as pages.
@@ -15,7 +15,7 @@
 
     items   [{'index', 'src', 'full', 'label', 'alt', 'thumb', 'faces', 'size',
             'caption'}]: `index` counts from 1; `src` is the picture, `full`
-            the file the Full size button opens when that is not the picture
+            the file the Download button saves when that is not the picture
             drawn (the owner's preview draws a saved copy of a TIFF), `label`
             its short name ("Front", "Page 2"), `alt` what it shows, `thumb`
             a small copy for the strip (none: the strip shows the label
@@ -33,7 +33,14 @@
     noun    what one item is ("version", "page"), for the arrows' names
     faces   draw the Face tags button (the pictures have faces)
     rotate  draw the Rotate button (key R); a turn is for reading only
-    new_tab the Full size link opens the file in a new tab (a record's scan)
+
+    Two tools close the row. "Make the viewer full width" (script only)
+    breaks the box out of the page's column to the window's width, in place
+    and back again, keeping the page in view, the zoom and the turn; Escape
+    puts it back; it is left off on a phone, where the box is the width
+    already. "Download this picture" is a plain link with `download` to the
+    file in view (the original, else the picture drawn), so it works with no
+    script and follows the page in view.
 
     On the root, `data-viewer-keep-zoom` keeps the zoom when the picture
     changes (pages of one record), else each picture opens fitted; and
@@ -54,7 +61,7 @@
 {%- if it.size and it.size[0] and it.size[1] %}{{ it.size[0] }} / {{ it.size[1] }}{% else %}4 / 3{% endif -%}
 {%- endmacro %}
 
-{%- macro stage(items, noun='version', faces=false, label='The picture', rotate=false, new_tab=false) -%}
+{%- macro stage(items, noun='version', faces=false, label='The picture', rotate=false) -%}
 <div class="ws-table">
 <div class="ws-stage" data-viewer-stage style="--ar: {{ _ar(items[0]) }}">
   <div class="ws-tools" role="toolbar" aria-label="Picture tools">
@@ -67,7 +74,8 @@
     {{ parts.icon_button('zoom-out', 'Zoom out', data={'viewer-zoom': 'out'}, tone='dark', hidden=true) }}
     {{ parts.icon_button('zoom', 'Zoom in', data={'viewer-zoom': 'in'}, tone='dark', hidden=true) }}
     {{ parts.icon_button('fit', 'Fit to the frame', data={'viewer-zoom': 'fit'}, tone='dark', hidden=true) }}
-    {{ parts.icon_button('full-size', 'Open the picture at full size', tone='dark', href=items[0].full or items[0].src, new_tab=new_tab, data={'viewer-full': ''}) }}
+    {{ parts.icon_button('full-width', 'Make the viewer full width', pressed=false, data={'viewer-wide': ''}, tone='dark', hidden=true) }}
+    {{ parts.icon_button('download', 'Download this picture', tone='dark', href=items[0].full or items[0].src, download=true, data={'viewer-download': ''}) }}
   </div>
   {%- if items | length > 1 %}
   <button type="button" class="ws-arrow is-prev" data-viewer-step="-1" aria-label="Previous {{ noun }}" title="Previous {{ noun }}" hidden>{{ icon('prev') }}</button>

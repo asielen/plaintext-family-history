@@ -2523,7 +2523,7 @@ class AssetTests(_Base):
         self.assertRegex(strip, f'<a class="pcard is-strip[^"]*" href="../{page}"[^>]* data-popup="')
         self.assertNotIn('target="_blank"', strip)
         photo = self._read(page)
-        self.assertRegex(photo, r'<a class="ib ib-dark" href="[^"]*jane\.jpg" aria-label="Open the picture at full size"')
+        self.assertRegex(photo, r'<a class="ib ib-dark" href="[^"]*jane\.jpg" aria-label="Download this picture"')
 
     def test_missing_photo_row_does_not_hide_its_live_variant(self):
         # `fha photoindex reconcile` re-keys a vanished photo 'MISSING:…' and
@@ -5593,9 +5593,9 @@ class SourcePortraitTests(_Base):
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
         self.assertIn('class="source-record"', html)
-        self.assertIn('data-viewer-full', html)
+        self.assertIn('data-viewer-download', html)
         self.assertIn('media/', html)                    # a derivative, not the archive original
-        # The viewer's Full size button opens it; Files does not list it again.
+        # The viewer's Download button saves it; Files does not list it again.
         self.assertNotIn('full-size-link', html)
 
     def test_linked_portrait_uses_real_path(self):
@@ -5626,7 +5626,7 @@ class SourcePortraitTests(_Base):
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
         start = html.index('class="source-record"')
-        block = html[start:start + 2500]
+        block = html[start:start + 3500]
         self.assertIn('second.jpg', block)
         self.assertNotIn('first.jpg', block)
 
@@ -5649,7 +5649,7 @@ class SourcePortraitTests(_Base):
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
         start = html.index('class="source-record"')
-        block = html[start:start + 2500]
+        block = html[start:start + 3500]
         self.assertIn('farm.jpg', block)
         self.assertNotIn('farm-back.jpg', block)
 
@@ -5668,7 +5668,7 @@ class SourcePortraitTests(_Base):
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
         start = html.index('class="source-record"')
-        block = html[start:start + 2500]
+        block = html[start:start + 3500]
         self.assertIn('first.jpg', block)
         self.assertNotIn('second.jpg', block)
 
@@ -5734,10 +5734,11 @@ class FileOpeningLinkTargetTests(_Base):
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
         self.assertIn('class="source-record"', html)
-        # The viewer's full-size link opens the file in a new tab.
-        full = re.search(r'<a [^>]*data-viewer-full[^>]*>', html).group(0)
-        self.assertIn('target="_blank"', full)
-        self.assertIn('rel="noopener"', full)
+        # The viewer's Download link saves the file itself (a TIFF cannot be
+        # shown, so opening it in a tab only downloaded it, by accident).
+        full = re.search(r'<a [^>]*data-viewer-download[^>]*>', html).group(0)
+        self.assertRegex(full, r' download[ >]')
+        self.assertNotIn('target="_blank"', full)
 
     def test_source_files_image_links_open_in_new_tab(self):
         self._seed_source('s-1111111111', 'Photo Source', source_type='photo')
@@ -5749,15 +5750,16 @@ class FileOpeningLinkTargetTests(_Base):
             ('s-1111111111', 'photos/1880/pic.jpg', 'front'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        # The viewer's Full size button and the owner's Files list (which
-        # keeps every file in the linked preview) both open it in a new tab.
-        full = re.search(r'<a [^>]*data-viewer-full[^>]*>', html).group(0)
+        # The viewer's Download button saves it; the owner's Files list (which
+        # keeps every file in the linked preview) opens it in a new tab.
+        full = re.search(r'<a [^>]*data-viewer-download[^>]*>', html).group(0)
         files = html[html.index('>Files</h2>'):]
         listed = re.search(r'<a href="[^"]*pic\.jpg"[^>]*>', files).group(0)
-        for link in (full, listed):
-            self.assertIn('pic.jpg', link)
-            self.assertIn('target="_blank"', link)
-            self.assertIn('rel="noopener"', link)
+        self.assertIn('pic.jpg', full)
+        self.assertRegex(full, r' download[ >]')
+        self.assertIn('pic.jpg', listed)
+        self.assertIn('target="_blank"', listed)
+        self.assertIn('rel="noopener"', listed)
 
     def test_source_files_nonimage_link_opens_in_new_tab(self):
         self._seed_source('s-1111111111', 'Doc Source', source_type='letter')
@@ -5871,8 +5873,10 @@ class FileOpeningLinkTargetTests(_Base):
         # by named template - the shape of the miss #122 reported.
         self._seed_a_page_of_every_kind()
         self._run(linked=True)
+        # (A link with the `download` attribute saves the file where the
+        # visitor is: it never replaces the page, so it needs no new tab.)
         file_links = [(p, h, t) for p, h, t in self._site_anchors()
-                      if self._link_kind(h) == 'file']
+                      if self._link_kind(h) == 'file' and not re.search(r'\sdownload[\s>=]', t)]
         self.assertTrue(file_links, 'the build emitted no file links to check')
         for page, href, tag in file_links:
             self.assertIn('target="_blank"', tag,
@@ -5901,6 +5905,8 @@ class FileOpeningLinkTargetTests(_Base):
                                  f'{page}: same-site link {href!r} opens a new tab')
             elif kind == 'file':
                 checked += 1
+                if re.search(r'\sdownload[\s>=]', tag):   # saves the file; the page stays put
+                    continue
                 self.assertIn('target="_blank"', tag, f'{page}: file link {href!r}')
                 self.assertIn('rel="noopener"', tag, f'{page}: file link {href!r}')
         self.assertTrue(checked, 'the standalone build emitted no file links to check')

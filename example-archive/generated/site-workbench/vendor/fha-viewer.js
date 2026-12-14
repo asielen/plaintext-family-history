@@ -8,7 +8,7 @@
  *
  *   - Stepping: the arrows, the strip and the left and right arrow keys
  *     show one item at a time; the chip says which ("Back · 3 of 3"); the
- *     full-size button opens the one in view; every part of the root marked
+ *     download link saves the one in view; every part of the root marked
  *     `data-viewer-for="1 3"` shows only while item 1 or 3 is in view.
  *     The table takes the shape of the picture in view (`data-ar`). The
  *     root hears `fha:viewer` (detail {index, label}) on each change.
@@ -28,6 +28,12 @@
  *     `#page-2-turn-1`) without adding a step to Back, so a reload, a
  *     bookmark or a link from another page opens the same page, and the
  *     address is read again when it changes by hand.
+ *   - Full width: the full-width button breaks the box out of the page's
+ *     column to the window's width, in place (the page above and below stays
+ *     where it is), and back again; the page in view, the zoom and the turn
+ *     stay, and Escape puts it back. The box is measured (the window's width
+ *     without its scroll bar, and where the column's left edge is) and the
+ *     style sheet draws it (`is-wide`, `--ws-w`, `--ws-shift`).
  *   - Print: every picture of the root prints, one under another, and the
  *     small pictures are fetched when the sheet is asked for.
  *   - Faces: boxes drawn over the picture as fractions of it, each name
@@ -233,7 +239,8 @@
     var stage = root.querySelector('[data-viewer-stage]');
     var viewport = root.querySelector('[data-viewer-viewport]');
     var chip = root.querySelector('[data-viewer-chip]');
-    var full = root.querySelector('[data-viewer-full]');
+    var full = root.querySelector('[data-viewer-download]');
+    var wideButton = root.querySelector('[data-viewer-wide]');
     var facesButton = root.querySelector('[data-viewer-faces]');
     var rotateButton = root.querySelector('[data-viewer-rotate]');
     var zoomButtons = Array.prototype.slice.call(root.querySelectorAll('[data-viewer-zoom]'));
@@ -254,10 +261,11 @@
     function frame() { return current().querySelector('.ws-frame'); }
     function label(i) { return items[i - 1].getAttribute('data-label') || String(i); }
 
-    // The tools that need script show now; the full-size link needed none.
+    // The tools that need script show now; the download link needed none.
     zoomButtons.concat(arrows).forEach(function (b) { b.hidden = false; });
     if (facesButton) facesButton.hidden = false;
     if (rotateButton) rotateButton.hidden = false;
+    if (wideButton) wideButton.hidden = false;
 
     /* Each name where it covers no face and no other name; when they
      * cannot all go so, the frames alone and a note saying how to see a
@@ -454,6 +462,44 @@
       writeHash();
     }
 
+    /* Full width: the box as wide as the window, in place. The window's width
+     * is the page's own (`clientWidth`, without a scroll bar, which `100vw`
+     * would count), and the box is moved left by where its column starts, so
+     * both edges meet the window. Measured with the old size let go. */
+    var wide = false;
+    function fitWide() {
+      root.style.removeProperty('--ws-w');
+      root.style.removeProperty('--ws-shift');
+      var left = root.getBoundingClientRect().left + (window.pageXOffset || 0);
+      root.style.setProperty('--ws-w', document.documentElement.clientWidth + 'px');
+      root.style.setProperty('--ws-shift', Math.round(left) + 'px');
+    }
+    // The picture is laid out again for the new size, keeping the zoom.
+    function refit() {
+      var z = zoom;
+      if (zoom !== 1) setZoom(1);
+      placeTurn();
+      if (z > 1) setZoom(z);
+      layoutFaces();
+    }
+    function setWide(on) {
+      if (!wideButton || on === wide) return;
+      wide = on;
+      root.classList.toggle('is-wide', on);
+      if (on) fitWide();
+      else { root.style.removeProperty('--ws-w'); root.style.removeProperty('--ws-shift'); }
+      wideButton.setAttribute('aria-pressed', on ? 'true' : 'false');
+      var words = on ? 'Back to normal width' : 'Make the viewer full width';
+      wideButton.setAttribute('aria-label', words);
+      wideButton.setAttribute('title', words);
+      refit();
+      // A scroll bar that came or went with the new height changes the width.
+      if (on && window.requestAnimationFrame) {
+        window.requestAnimationFrame(function () { if (wide) { fitWide(); refit(); } });
+      }
+    }
+    if (wideButton) wideButton.addEventListener('click', function () { setWide(!wide); });
+
     function rotate() {
       var z = zoom;
       if (zoom !== 1) setZoom(1);
@@ -500,6 +546,7 @@
       if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
       var k = ev.key;
+      if (k === 'Escape') { if (wide) { ev.preventDefault(); setWide(false); wideButton.focus(); } return; }
       if (k === '+' || k === '=') { ev.preventDefault(); setZoom(nextZoom(zoom, 1)); }
       else if (k === '-' || k === '_') { ev.preventDefault(); setZoom(nextZoom(zoom, -1)); }
       else if (k === '0') { ev.preventDefault(); setZoom(1); }
@@ -599,6 +646,7 @@
     window.addEventListener('resize', function () {
       clearTimeout(resizing);
       resizing = setTimeout(function () {
+        if (wide) fitWide();
         if (zoom !== 1) setZoom(1);
         placeTurn();
         layoutFaces();
@@ -622,7 +670,7 @@
     if (remember) window.addEventListener('beforeprint', function () {
       root.querySelectorAll('img[loading="lazy"]').forEach(function (i) { i.loading = 'eager'; });
     });
-    var api = { show: show, zoom: setZoom, rotate: rotate, at: function () { return at; } };
+    var api = { show: show, zoom: setZoom, rotate: rotate, wide: setWide, at: function () { return at; } };
     root.__fhaViewer = api;
     return api;
   }

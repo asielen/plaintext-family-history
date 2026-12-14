@@ -103,11 +103,11 @@ class _Words(sv._Record):
 class RecordPageOrderTests(_Words):
     def test_files_lists_only_what_the_page_does_not_already_show(self):
         page = self.seed(pages=2)
-        # The scans are in the viewer, whose Full size button opens each;
+        # The scans are in the viewer, whose Download button saves each;
         # the transcript's words are on the page.
         self.assertNotIn('>Files</h2>', page)
         self.assertNotIn('full-size-link', page)
-        self.assertIn('data-viewer-full', page)
+        self.assertIn('data-viewer-download', page)
         self.assertNotIn('Transcript', page[page.index('</article>') - 400:])
 
     def test_the_owners_preview_keeps_every_file_by_name(self):

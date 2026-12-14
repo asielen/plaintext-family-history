@@ -222,7 +222,7 @@
   {% endif %}
   {% if source.scans %}
   <div class="ws" data-viewer data-viewer-noun="page" data-viewer-keep-zoom data-viewer-keep-turn data-viewer-remember>
-    {{ viewer.stage(source.pictures, noun='page', label='Scan of ' ~ source.title, rotate=true, new_tab=true) }}
+    {{ viewer.stage(source.pictures, noun='page', label='Scan of ' ~ source.title, rotate=true) }}
     {{ viewer.film(source.pictures, 'Pages of this record') }}
   </div>
   {% endif %}
