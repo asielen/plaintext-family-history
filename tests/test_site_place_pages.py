@@ -21,13 +21,11 @@ not from the code's output.
 
 import atexit
 import contextlib
-import html
 import importlib.util
 import io
 import json
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -36,6 +34,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
 
 _spec = importlib.util.spec_from_file_location('fha_site_place_pages', ROOT / 'tools' / 'site.py')
 site = importlib.util.module_from_spec(_spec)
@@ -151,26 +150,27 @@ class _Shared(unittest.TestCase):
 
     def probe(self, rel: str, script: str, width: int = 1050, hash_: str = '') -> object:
         """Run `script` (a function body that returns a JSON-able value)
-        in headless Chrome on a copy of a built page, after it has loaded,
-        and return what it gave. The copy sits beside the page, so its
-        links, styles and pictures resolve; its pictures load at once."""
+        in a tab of the run's one headless Chrome on a copy of a built page,
+        once the page is ready (loaded, its pictures in, its late scripts run
+        and its lists drawn), and return what it gave. The copy sits beside
+        the page, so its links, styles and pictures resolve; its pictures
+        load at once."""
+        from _cdp import PAGE_READY, Cdp
         src = self.out / rel
         html_text = src.read_text(encoding='utf-8').replace(' loading="lazy"', '')
-        probe = ('<script>window.addEventListener("load", function () { setTimeout(function () {'
-                 'var out = (function () {' + script + '})();'
-                 'document.body.setAttribute("data-out", JSON.stringify(out)); }, 300); });</script>')
         copy = src.with_name('_probe_' + src.name)
-        copy.write_text(html_text.replace('</body>', probe + '</body>'), encoding='utf-8')
+        copy.write_text(html_text, encoding='utf-8')
+        cdp = Cdp(CHROME, width, 900, shared=True)
         try:
-            r = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                                '--virtual-time-budget=5000', f'--window-size={width},900', '--dump-dom',
-                                copy.as_uri() + (('#' + hash_) if hash_ else '')],
-                               capture_output=True, text=True, encoding='utf-8', timeout=180)
+            cdp.open(copy.as_uri() + (('#' + hash_) if hash_ else ''))
+            cdp.wait_for('(function (w, d) { return ' + PAGE_READY + ' && (!w.FhaIndex || Array.prototype.every.call('
+                         "d.querySelectorAll('.index-page[data-index]'), function (r) { return r.hasAttribute('data-drawn'); }));"
+                         ' })(window, document)', 60, 'the page and its lists to be ready')
+            out = cdp.value('JSON.stringify((function () {' + script + '})())')
         finally:
+            cdp.close()
             copy.unlink()
-        m = re.search(r'data-out="([^"]*)"', r.stdout)
-        self.assertIsNotNone(m, 'the probe did not finish')
-        return json.loads(html.unescape(m.group(1)))
+        return json.loads(out)
 
 
 _TOWN: tempfile.TemporaryDirectory | None = None

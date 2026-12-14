@@ -3,8 +3,39 @@
 No test may read the owner's real Downloads folder (the capture add-on's
 download folder defaults into it): point it at a scratch folder that does
 not exist. Subprocesses inherit the setting.
+
+The `slow` mark, for a quick run while fixing a tool: every test in a file
+whose recorded CI time (tests/ci_durations.json) is SLOW_SECONDS or more is
+marked `slow`, so `-m "not slow"` leaves those files out. CI never filters
+by it and runs everything (tests/test_ci_shards.py checks both). The list
+follows the recorded times: refreshing ci_durations.json moves a file in or
+out of it.
 """
 import os
 import tempfile
+from pathlib import Path
 
 os.environ['FHA_DOWNLOADS_DIR'] = os.path.join(tempfile.gettempdir(), 'fha-tests-no-downloads')
+
+# The one place the cut is set: a file recorded at this many seconds or more is slow.
+SLOW_SECONDS = 60
+
+
+def slow_files():
+    """The test files the `slow` mark covers, by name ('test_site.py')."""
+    import ci_shards
+    return sorted(f for f, secs in ci_shards.load_durations().items() if secs >= SLOW_SECONDS)
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        'markers', f'slow: in a test file recorded at {SLOW_SECONDS} s or more on CI (tests/conftest.py); '
+                   'leave out with -m "not slow" for a quick local run')
+
+
+def pytest_collection_modifyitems(config, items):
+    import pytest
+    slow = set(slow_files())
+    for item in items:
+        if Path(str(item.fspath)).name in slow:
+            item.add_marker(pytest.mark.slow)

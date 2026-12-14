@@ -23,7 +23,6 @@ import io
 import json
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -34,6 +33,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 from example_site import edited_site, example_site  # noqa: E402
+from _cdp import PAGE_READY, Cdp  # noqa: E402  (one Chrome for the whole run)
 
 _spec = importlib.util.spec_from_file_location('fha_site_esf_fixes', ROOT / 'tools' / 'site.py')
 site = importlib.util.module_from_spec(_spec)
@@ -54,37 +54,46 @@ FAMILY = 'families/p-cd795c61e0_p-de957bcda1.html'
 
 
 def measure(out: Path, rel: str, script: str, *, width: int = 1050, dark: bool = False,
-            budget: int = 6000, wait: int = 1500, then: str = '', then_wait: int = 800) -> dict:
-    """Open `rel` in a headless Chrome inside a frame `width` wide, run
-    `script` (JavaScript; `w` is the page's window, `d` its document, and it
-    returns something JSON can hold) a moment after the page's own script has
-    run, and give the result back. With `then`, `script` acts (say, narrows
-    the frame) and `then`, run `then_wait` ms later with `first` (what
-    `script` gave back), gives the result."""
+            ready: str = '', then: str = '', then_ready: str = '', timeout: int = 60) -> dict:
+    """Open `rel` in a tab of the run's one headless Chrome, inside a frame
+    `width` wide, run `script` (JavaScript; `w` is the page's window, `d` its
+    document, and it returns something JSON can hold) once the page's own
+    scripts have run (`PAGE_READY`) and `ready` (an expression over `w` and
+    `d`) is true, and give the result back. With `then`, `script` acts (say,
+    narrows the frame) and `then`, run with `first` (what `script` gave back)
+    once `then_ready` is true, gives the result. No fixed waits: a page that
+    never gets ready fails with what it was waiting for."""
     tmp = Path(tempfile.mkdtemp())
+    cdp = None
     try:
         url = (out / rel.split('#')[0]).as_uri() + ('#' + rel.split('#', 1)[1] if '#' in rel else '')
         wrap = tmp / 'wrap.html'
         wrap.write_text(
             f'<!doctype html><body style="margin:0"><iframe id="f" src="{url}" style="width:{width}px;height:1400px;border:0"></iframe>'
-            f'<pre id="out"></pre><script>'
-            f'var f=document.getElementById("f");f.onload=function(){{setTimeout(function(){{'
-            f'function put(r){{document.getElementById("out").textContent=JSON.stringify(r);}}'
-            f'try{{var w=f.contentWindow,d=w.document;var r=(function(w,d){{{script}}})(w,d);'
-            + (f'setTimeout(function(){{try{{put((function(w,d,first){{{then}}})(w,d,r));}}catch(e){{put({{error:String(e)}});}}}},{then_wait});'
-               if then else 'put(r);')
-            + f'}}catch(e){{put({{error:String(e)}});}}'
-            f'}},{wait});}};</script>', encoding='utf-8')
-        r = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                            f'--virtual-time-budget={budget}',
-                            f'--blink-settings=preferredColorScheme={0 if dark else 1}',
-                            f'--window-size={max(width, 600)},1400', '--dump-dom', wrap.as_uri()],
-                           capture_output=True, text=True, encoding='utf-8', timeout=180)
-        m = re.search(r'<pre id="out">(.*?)</pre>', r.stdout, re.S)
-        assert m and m.group(1).strip(), r.stdout[-400:] + r.stderr[-400:]
-        import html as _html
-        return json.loads(_html.unescape(m.group(1)))
+            '</body>', encoding='utf-8')
+        cdp = Cdp(CHROME, max(width, 600), 1400, shared=True)
+        cdp.color_scheme('dark' if dark else 'light')
+        cdp.open(wrap.as_uri(), timeout)
+        frame = "var f = document.getElementById('f'), w = f.contentWindow, d = w.document;"
+
+        def run(body: str, args: str = 'w, d', params: str = 'w, d') -> object:
+            got = cdp.value(f'(function () {{ {frame} try {{ return JSON.stringify((function ({params}) {{ {body} }})({args})); }}'
+                            ' catch (e) { return JSON.stringify({error: String(e)}); } })()')
+            assert got is not None, 'the script gave nothing back'
+            return json.loads(got)
+
+        cdp.wait_for(f'(function () {{ {frame} return {PAGE_READY} && !!({ready or "true"}); }})()', timeout,
+                     'the page to be ready')
+        first = run(script)
+        if not then:
+            return first
+        cdp.value(f'window.__first = {json.dumps(json.dumps(first))}')
+        cdp.wait_for(f'(function () {{ {frame} var first = JSON.parse(window.__first); return !!({then_ready or "true"}); }})()',
+                     timeout, 'the page to settle after the first step')
+        return run(then, 'w, d, JSON.parse(window.__first)', 'w, d, first')
     finally:
+        if cdp is not None:
+            cdp.close()
         shutil.rmtree(tmp, ignore_errors=True)
 
 

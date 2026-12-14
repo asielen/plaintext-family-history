@@ -15,6 +15,7 @@ not show (the shared copy is compared page by page), and no page asks the
 reader a question or counts anyone left out.
 """
 
+import io
 import re
 import shutil
 import subprocess
@@ -421,15 +422,19 @@ class PeopleOnPaperTests(unittest.TestCase):
         from example_site import example_site
         cls.out, _ = example_site(site)
 
+    def print_pdf(self, page: Path) -> io.BytesIO:
+        """`page` printed by a tab of the run's one Chrome, once it has loaded."""
+        from _cdp import Cdp
+        cdp = Cdp(str(CHROME), shared=True)
+        try:
+            cdp.open(page.as_uri())
+            return io.BytesIO(cdp.pdf())
+        finally:
+            cdp.close()
+
     def test_the_list_starts_on_the_first_sheet(self):
         import pypdf
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
-            pdf = Path(tmp) / 'people.pdf'
-            subprocess.run([str(CHROME), '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                            '--no-pdf-header-footer', f'--print-to-pdf={pdf}',
-                            (self.out / 'people.html').as_uri()], capture_output=True, timeout=120)
-            first = pypdf.PdfReader(pdf).pages[0].extract_text()
+        first = pypdf.PdfReader(self.print_pdf(self.out / 'people.html')).pages[0].extract_text()
         self.assertIn('Avery', first)
         self.assertIn('Bradford', first)
 
@@ -438,23 +443,18 @@ class PeopleOnPaperTests(unittest.TestCase):
         # bare headings with a count.
         import json as _json
         import pypdf
-        import tempfile
         data = (self.out / 'data' / 'search-data.js').read_text(encoding='utf-8')
         people = _json.loads(data[data.index('{'):data.rindex('}') + 1])['people']
         # Headless Chrome will not print with script switched off, so the
         # page is printed with its scripts taken out.
         page = (self.out / 'people.html').read_text(encoding='utf-8')
-        with tempfile.TemporaryDirectory() as tmp:
-            bare = self.out / 'people-no-script.html'
-            bare.write_text(re.sub(r'<script\b[^>]*>.*?</script>', '', page, flags=re.S), encoding='utf-8')
-            pdf = Path(tmp) / 'people.pdf'
-            try:
-                subprocess.run([str(CHROME), '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                                '--no-pdf-header-footer', f'--print-to-pdf={pdf}', bare.as_uri()],
-                               capture_output=True, timeout=120)
-            finally:
-                bare.unlink()
-            text = ' '.join(' '.join(p.extract_text().split()) for p in pypdf.PdfReader(pdf).pages)
+        bare = self.out / 'people-no-script.html'
+        bare.write_text(re.sub(r'<script\b[^>]*>.*?</script>', '', page, flags=re.S), encoding='utf-8')
+        try:
+            pdf = self.print_pdf(bare)
+        finally:
+            bare.unlink()
+        text = ' '.join(' '.join(p.extract_text().split()) for p in pypdf.PdfReader(pdf).pages)
         self.assertEqual(len(people), 42)
 
         def named(name):
@@ -471,7 +471,7 @@ class PeopleOnPaperTests(unittest.TestCase):
         self.assertIn('<ul class="sgroup-paper print-only">', page)
         from test_site_event_story_family_fixes import measure
         r = measure(self.out, 'people.html', 'return {late: !w.FHA_LAZY_LOADED,'
-                    ' left: d.querySelectorAll(".sgroup-paper").length};', wait=4000, budget=9000)
+                    ' left: d.querySelectorAll(".sgroup-paper").length};')
         self.assertEqual(r, {'late': False, 'left': 0})
 
     def test_paper_gets_every_family_name_open_with_all_its_people(self):
@@ -486,9 +486,10 @@ class PeopleOnPaperTests(unittest.TestCase):
                   'var after = [].filter.call(gs, function (g) { return g.classList.contains("is-open"); }).length;'
                   'return {shut: shut, rows: rows, hidden: hidden, after: after, before: before,'
                   ' total: [].reduce.call(gs, function (n, g) { return n + (+g.getAttribute("data-count")); }, 0)};')
-        # The list's script loads once the page is idle (within two seconds).
-        r = measure(self.out, 'people.html', 'if (!w.FHA_LAZY_LOADED) return {late: true};' + script,
-                    wait=4000, budget=9000)
+        # The list's script loads once the page is idle (within two seconds);
+        # `measure` waits for it (PAGE_READY), so a script that never comes
+        # fails the wait.
+        r = measure(self.out, 'people.html', 'if (!w.FHA_LAZY_LOADED) return {late: true};' + script)
         self.assertNotIn('late', r)
         self.assertEqual(r['shut'], 0, r)
         self.assertEqual(r['hidden'], 0, r)

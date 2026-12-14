@@ -38,7 +38,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import test_site_search as base  # noqa: E402  (its fixture helpers)
 import test_site_indexes as idx  # noqa: E402  (where Chrome is)
-from _cdp import dump_dom        # noqa: E402  (one Chrome for the whole run)
+from _cdp import Cdp             # noqa: E402  (one Chrome for the whole run)
 
 site = base.site
 THOMAS = base.THOMAS
@@ -395,12 +395,11 @@ class RecordsInChromeTests(_Records):
     """The Records list in a real browser, on a wide screen: paper gets
     every record, and the panel goes when its row leaves the list."""
 
-    # Runs once the list has drawn its first page (its own mark, not a
-    # time), then one turn later so the records script has had its say.
+    # Run by the test (`window.fhaProbe()`) once the list has drawn its first
+    # page and the panel has opened: the page's own marks, never a time.
     PROBE = """<script>
     (function () {
-      var root = document.querySelector('.records-list');
-      function probe() {
+      window.fhaProbe = function probe() {
         try { measure(); } catch (e) {
           document.body.setAttribute('data-out', JSON.stringify({probeError: String(e && e.stack || e)}));
         }
@@ -423,9 +422,6 @@ class RecordsInChromeTests(_Records):
         out.panelHidden = document.getElementById('records-says').hidden;
         document.body.setAttribute('data-out', JSON.stringify(out));
       }
-      function drawn() { setTimeout(probe, 0); }
-      if (root.hasAttribute('data-drawn')) drawn();
-      else root.addEventListener('fha-list-drawn', drawn, {once: true});
     })();
     </script></body>"""
 
@@ -444,20 +440,31 @@ class RecordsInChromeTests(_Records):
     </script></head>"""
 
     def probe(self, slow_list=False, anchor='') -> dict:
-        import html as _html
         import json
         page = self.out / 'persons' / f'{THOMAS}.html'
         text = page.read_text(encoding='utf-8').replace('</body>', self.PROBE)
         if slow_list:
             text = text.replace('</head>', self.SLOW_LIST, 1)
         page.write_text(text, encoding='utf-8')
-        # Real time, until the probe has written its answer (it waits for the list's
-        # own drawn mark): not a fixed budget that a slow machine could outrun.
-        dom = dump_dom(idx.CHROME, page.as_uri() + anchor, width=1440, height=900, timeout=60,
-                       until="document.body.hasAttribute('data-out')")
-        m = re.search(r'data-out="([^"]*)"', dom)
-        self.assertIsNotNone(m, 'the probe did not finish')
-        out = json.loads(_html.unescape(m.group(1)))
+        cdp = Cdp(idx.CHROME, 1440, 900, shared=True)
+        try:
+            cdp.open(page.as_uri() + anchor)
+            # The list's own mark that its first view is drawn, then the
+            # records script's answer to it: a chosen row. Once measured after
+            # a fixed wait, which a busy CI runner outran (#744). A panel that
+            # never opens is still measured, so the assertions say so.
+            cdp.wait_for("document.querySelector('.records-list').hasAttribute('data-drawn')", 30,
+                         'the list to draw its first view')
+            try:
+                cdp.wait_for("!!document.querySelector('ul.rrows-person .is-chosen')", 15, 'a row to be chosen')
+            except AssertionError:
+                pass
+            cdp.value('window.fhaProbe()')
+            got = cdp.value("document.body.getAttribute('data-out')")
+        finally:
+            cdp.close()
+        self.assertIsNotNone(got, 'the probe did not finish')
+        out = json.loads(got)
         if 'probeError' in out:
             self.fail('the probe failed: ' + out['probeError'])
         return out
