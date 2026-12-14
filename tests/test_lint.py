@@ -2662,17 +2662,32 @@ class TranscriptDraftMarkerTests(unittest.TestCase):
     OPEN = '<!-- AI-DRAFT 2026-12-01 some-model - read from the scan -->'
 
     def test_the_form_in_the_issue_is_clean(self) -> None:
-        self.assertEqual(self._lint(f'{self.OPEN}\nRose Harkness.\n<!-- /AI-DRAFT -->\n'), [])
+        self.assertEqual(self._lint(f'{self.OPEN}\nThomas Hartley.\n<!-- /AI-DRAFT -->\n'), [])
 
     def test_the_end_of_file_form_is_clean(self) -> None:
-        self.assertEqual(self._lint(f'Rose Harkness.\n\n{self.OPEN}\n'), [])
+        self.assertEqual(self._lint(f'Thomas Hartley.\n\n{self.OPEN}\n'), [])
+
+    def test_an_accepted_pair_is_clean(self) -> None:
+        acc = '<!-- AI-ACCEPTED 2026-12-01 m (accepted 2026-12-02) -->'
+        for closer in ('<!-- /AI-ACCEPTED -->', '<!-- /AI-DRAFT -->'):
+            self.assertEqual(self._lint(f'{acc}\nThomas Hartley.\n{closer}\n'), [])
+
+    def test_a_closing_line_with_a_note_that_has_an_opening_is_clean(self) -> None:
+        self.assertEqual(self._lint(f'{self.OPEN}\nThomas.\n<!-- /AI-DRAFT end -->\n'), [])
+        self.assertEqual(self._lint(f'{self.OPEN}\nThomas.\n<!--/AI-DRAFT-->\n'), [])
+
+    def test_a_closing_line_with_a_note_and_no_opening_does_not_say_nothing_is_there(self) -> None:
+        found = self._lint(f'{self.OPEN}\nThomas.\n<!-- /AI-DRAFT -->\n<!-- /AI-DRAFT end -->\n')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertNotIn('has no opening', found[0].message)
+        self.assertIn('line 4', found[0].message)
 
     def test_an_accepted_or_unmarked_transcript_is_clean(self) -> None:
-        self.assertEqual(self._lint('Rose.\n<!-- AI-ACCEPTED 2026-12-01 m (accepted 2026-12-02) -->\n'), [])
-        self.assertEqual(self._lint('Rose Harkness.\n'), [])
+        self.assertEqual(self._lint('Thomas.\n<!-- AI-ACCEPTED 2026-12-01 m (accepted 2026-12-02) -->\n'), [])
+        self.assertEqual(self._lint('Thomas Hartley.\n'), [])
 
     def test_the_words_in_visible_text_are_reported_with_file_and_line(self) -> None:
-        found = self._lint('Rose Harkness.\nUnchecked AI-DRAFT reading.\n')
+        found = self._lint('Thomas Hartley.\nUnchecked AI-DRAFT reading.\n')
         self.assertEqual(len(found), 1, [f.message for f in found])
         self.assertEqual(found[0].severity, 'W')
         self.assertIn('harkness-chart-transcript_', found[0].path)
@@ -2681,45 +2696,45 @@ class TranscriptDraftMarkerTests(unittest.TestCase):
         self.assertIn('Delete', found[0].message)    # the fix, in plain words
 
     def test_a_closing_line_with_no_opening_is_reported(self) -> None:
-        found = self._lint('Rose Harkness.\n\n<!-- /AI-DRAFT -->\n')
+        found = self._lint('Thomas Hartley.\n\n<!-- /AI-DRAFT -->\n')
         self.assertEqual(len(found), 1, [f.message for f in found])
         self.assertIn('line 3', found[0].message)
         self.assertIn('closing', found[0].message)
 
     def test_an_opening_marker_that_never_closes_is_reported(self) -> None:
-        found = self._lint('<!-- AI-DRAFT 2026-12-01 some-model\nRose Harkness.\n')
+        found = self._lint('<!-- AI-DRAFT 2026-12-01 some-model\nThomas Hartley.\n')
         self.assertEqual(len(found), 1, [f.message for f in found])
         self.assertIn('line 1', found[0].message)
         self.assertIn('-->', found[0].message)
 
     def test_a_second_closing_line_is_reported(self) -> None:
-        found = self._lint(f'{self.OPEN}\nRose.\n<!-- /AI-DRAFT -->\n<!-- /AI-DRAFT -->\n')
+        found = self._lint(f'{self.OPEN}\nThomas.\n<!-- /AI-DRAFT -->\n<!-- /AI-DRAFT -->\n')
         self.assertEqual(len(found), 1, [f.message for f in found])
         self.assertIn('line 4', found[0].message)
 
     def test_it_reads_the_same_files_the_site_reads(self) -> None:
         # A photo's caption file or a role the site never prints is not read.
-        self.assertEqual(self._lint('Rose AI-DRAFT.\n', role='front'), [])
-        self.assertEqual(len(self._lint('Rose AI-DRAFT.\n', role='translation')), 1)
-        self.assertEqual(len(self._lint('Rose AI-DRAFT.\n', role='extracted-text')), 1)
+        self.assertEqual(self._lint('Thomas AI-DRAFT.\n', role='front'), [])
+        self.assertEqual(len(self._lint('Thomas AI-DRAFT.\n', role='translation')), 1)
+        self.assertEqual(len(self._lint('Thomas AI-DRAFT.\n', role='extracted-text')), 1)
 
     def test_it_is_a_warning_that_moves_the_run_off_exit_0(self) -> None:
-        self._lint('Rose AI-DRAFT.\n')
+        self._lint('Thomas AI-DRAFT.\n')
         result = lint.run_lint(self.root, {})
         self.assertIn('W209', [m.code for m in result.messages])
 
     def test_lint_and_the_site_agree_on_what_is_damaged(self) -> None:
         # One function decides, so no text is damaged to one and fine to the other.
-        from _lib import check_transcript_markers, withhold_private_and_drafts
+        from _lib import transcript_words_for_publication
         for text in (
-                'Rose AI-DRAFT.\n', '<!-- /AI-DRAFT -->\n', '<!-- AI-DRAFT x\nRose.\n',
-                f'{self.OPEN}\nRose.\n<!-- /AI-DRAFT -->\n', f'Rose.\n{self.OPEN}\n',
-                'Rose.\n<!-- AI-ACCEPTED x -->\n', 'Rose.\n'):
+                'Thomas AI-DRAFT.\n', '<!-- /AI-DRAFT -->\n', '<!-- AI-DRAFT x\nThomas.\n',
+                f'{self.OPEN}\nThomas.\n<!-- /AI-DRAFT -->\n', f'Thomas.\n{self.OPEN}\n',
+                'Thomas.\n<!-- AI-ACCEPTED x -->\n', 'Thomas.\n',
+                f'{self.OPEN}\nThomas.\n<!-- /AI-DRAFT -->\n<!-- /AI-DRAFT -->\n'):
             with self.subTest(text=text):
-                marks = check_transcript_markers(text)
-                _kept, problem = withhold_private_and_drafts(marks.text, drop_private=True)
-                self.assertEqual(marks.problem is not None, problem is not None)
+                kept, marks = transcript_words_for_publication(text, drop_private=True)
                 self.assertEqual(bool(self._lint(text)), marks.problem is not None)
+                self.assertEqual(kept == '', marks.problem is not None)
 
 
 class UntranscribedEvidenceTests(unittest.TestCase):

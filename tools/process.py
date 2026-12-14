@@ -211,8 +211,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     EXIT_CLEAN,
-    TRANSCRIPT_TEXT_SUFFIXES,
     check_transcript_markers,
+    source_text_files,
     FILENAME_SOURCE_ID_RE,
     print_index_after_write,
     attachment_base,
@@ -4988,10 +4988,9 @@ def _transcript_marker_note(more_file: Path, role: str | None, shown: str) -> st
     The site leaves such a transcription off its page whole, and until now
     nothing said so before the site was built (#818). `fha lint` says the same
     thing as W209; both ask `_lib.check_transcript_markers`, so they agree."""
-    if (role or '').strip().lower() not in ('transcript', 'transcription', 'translation',
-                                            'extracted-text'):
-        return ''
-    if more_file.suffix.lower() not in TRANSCRIPT_TEXT_SUFFIXES:
+    # Only a file the site prints as the record's words (the same list the
+    # site and lint read), so a role the site never prints is left alone.
+    if not source_text_files([{'path': more_file.name, 'role': role or ''}]):
         return ''
     try:
         marks = check_transcript_markers(more_file.read_text(encoding='utf-8'))

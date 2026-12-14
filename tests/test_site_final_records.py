@@ -202,10 +202,13 @@ class TypedRecordWordsTests(_Page):
         self.assertIn('Margaret died.', page)
         self.assertNotIn('in debt', page)
 
-    def test_an_unchecked_ai_reading_is_not_shown(self):
+    def test_an_unchecked_ai_reading_is_shown_with_a_note(self):
         self.seed(text='Margaret died.\n<!-- AI-DRAFT 2026-12-01 model - transcript -->\n')
         self.build()
-        self.assertNotIn('Margaret died.', self.page('s-bbbbbbbbbb'))
+        page = self.page('s-bbbbbbbbbb')
+        self.assertIn('Margaret died.', page)
+        self.assertIn('No one has checked it against the original yet.', page)
+        self.assertNotIn('AI-DRAFT', page)
 
     def test_a_transcript_comes_before_a_typed_file_with_no_role(self):
         self.seed(text='Scanned page notes.\n')

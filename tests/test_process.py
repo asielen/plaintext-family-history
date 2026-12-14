@@ -1780,6 +1780,19 @@ class ProcessTestCase(unittest.TestCase):
                 self.assertEqual(rc, EXIT_CLEAN)
                 self.assertNotIn('marker', printed)
 
+    def test_the_marker_note_covers_a_typed_file_with_no_role_the_site_prints(self) -> None:
+        # The site prints a text file with no role as the record's own words
+        # when the record has no transcript, so the same check applies.
+        damaged = self.archive / 'documents' / 'obit.txt'
+        damaged.parent.mkdir(parents=True, exist_ok=True)
+        damaged.write_text('Thomas Hartley died.\nAI-DRAFT reading.\n', encoding='utf-8')
+        self.assertIn('line 2', process._transcript_marker_note(damaged, '', 'obit.txt'))
+        self.assertEqual(process._transcript_marker_note(damaged, 'front', 'obit.txt'), '')
+        self.assertEqual(process._transcript_marker_note(damaged, 'page', 'obit.txt'), '')
+        scan = self.archive / 'documents' / 'scan.jpg'
+        scan.write_bytes(b'x')
+        self.assertEqual(process._transcript_marker_note(scan, '', 'scan.jpg'), '')
+
     def test_more_still_refuses_a_mismatched_sid(self) -> None:
         page1 = self.archive / 'documents' / 'census' / 'convention2.txt'
         page1.write_text('p1', encoding='utf-8')
