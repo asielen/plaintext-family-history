@@ -40,7 +40,10 @@ def _port_of(profile: str, proc) -> int:
 def _launch(chrome: str, profile: str, *extra: str):
     return subprocess.Popen(
         [chrome, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-         '--remote-debugging-port=0', f'--user-data-dir={profile}', *extra, 'about:blank'],
+         '--remote-debugging-port=0', f'--user-data-dir={profile}',
+         # a tab no one looks at must still run its timers and frames on time
+         '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+         '--disable-backgrounding-occluded-windows', *extra, 'about:blank'],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=(sys.platform != 'win32'))
 
 
@@ -179,8 +182,11 @@ class _Browser:
     def close_tab(self, context: str) -> None:
         try:   # disposing the context closes its tab and forgets its storage
             self.control.send('Target.disposeBrowserContext', browserContextId=context)
-        except (OSError, RuntimeError, ConnectionError):
-            pass
+        except Exception:
+            # The control connection is out of step or gone: start a fresh
+            # Chrome for the next test rather than break every later one.
+            if _shared is self:
+                close_shared()
 
     def close(self) -> None:
         try:
@@ -222,20 +228,26 @@ def dump_dom(chrome: str, url: str, budget_ms: int = 4000, width: int = 800, hei
     `budget_ms` of page time, and the DOM is read. With `until` (a JavaScript
     expression), the page runs in real time instead and the DOM is read once
     the expression is true: for a page whose pictures or frames must really
-    arrive, which a jumping clock does not wait for."""
+    arrive, which a jumping clock does not wait for; `budget_ms` is not used
+    then. `timeout` is one deadline for the load and the wait together."""
     cdp = Cdp(chrome, width, height, shared=True)
     try:
         return cdp.dump_dom(url, budget_ms, timeout, until)
     finally:
-        cdp.close()
+        cdp.close()   # (a Cdp that fails while being made closes its own tab)
 
 
 class Cdp(_Ws):
     def __init__(self, chrome: str, width: int = 1050, height: int = 900, shared: bool = False):
         self.browser = self.context = self.proc = self.profile = None
         if shared:
-            self.browser = shared_browser(chrome)
-            self.context, path = self.browser.new_tab(width, height)
+            try:
+                self.browser = shared_browser(chrome)
+                self.context, path = self.browser.new_tab(width, height)
+            except Exception:   # a Chrome that has gone wrong: a fresh one, once
+                close_shared()
+                self.browser = shared_browser(chrome)
+                self.context, path = self.browser.new_tab(width, height)
             port = self.browser.port
         else:
             self.profile = tempfile.mkdtemp(prefix='fha-cdp-')
@@ -254,8 +266,13 @@ class Cdp(_Ws):
             self.close()
             raise
         if shared:   # a window of this size, as a Chrome started for the test would have
-            self.send('Emulation.setDeviceMetricsOverride', width=width, height=height,
-                      deviceScaleFactor=1, mobile=False)
+            try:
+                self.send('Emulation.setDeviceMetricsOverride', width=width, height=height,
+                          deviceScaleFactor=1, mobile=False)
+                self.send('Emulation.setFocusEmulationEnabled', enabled=True)   # never a background tab
+            except BaseException:
+                self.close()
+                raise
 
     def close(self):
         try:
@@ -271,19 +288,25 @@ class Cdp(_Ws):
         """Load `url` and let its page run for `budget_ms` of page time on a
         clock that jumps ahead (as `--virtual-time-budget` does), then return
         the DOM as `--dump-dom` prints it. With `until`, run in real time and
-        read the DOM when that expression is true."""
+        read the DOM when that expression is true (`budget_ms` is not used).
+        `timeout` is one deadline for everything."""
+        end = time.time() + timeout
         self.send('Page.enable')
         self.events.clear()
         self.send('Page.navigate', url=url)
-        self.wait_event('Page.loadEventFired', timeout)   # the page and its pictures are in
+        self.wait_event('Page.loadEventFired', timeout)
+        # That may be the tab's own blank page: wait for the one asked for.
+        want = url.split('#')[0]
+        self.wait_for("decodeURI(location.href.split('#')[0]).toLowerCase() === " + json.dumps(want.lower()) +
+                      " && document.readyState === 'complete'", max(1, end - time.time()), 'the page to load')
         if until:
-            self.wait_for(until, timeout, 'the page to finish')
+            self.wait_for(until, max(1, end - time.time()), 'the page to finish')
             return self.value('document.documentElement.outerHTML')
         self.events.clear()
         # The page's own timers (a probe that starts on `load`) have not run yet:
         # from here they run on the jumping clock.
         self.send('Emulation.setVirtualTimePolicy', policy='pauseIfNetworkFetchesPending', budget=budget_ms)
-        self.wait_event('Emulation.virtualTimeBudgetExpired', timeout)
+        self.wait_event('Emulation.virtualTimeBudgetExpired', max(1, end - time.time()))
         return self.value('document.documentElement.outerHTML')
 
     def phone(self, width=390, height=844):

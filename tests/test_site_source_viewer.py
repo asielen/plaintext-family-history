@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -200,7 +201,14 @@ class RecordViewerBrowserTests(_Record):
   var steps = STEPS, out = null;
   function q(s) { return document.querySelector(s); }
   function qa(s) { return Array.prototype.slice.call(document.querySelectorAll(s)); }
-  function done(o) { document.body.setAttribute('data-out', JSON.stringify(o)); }
+  function done(o) {
+    if (o && typeof o === 'object' && capped) o.settleCapped = true;
+    document.body.setAttribute('data-out', JSON.stringify(o));
+  }
+  var capped = false;
+  // A step that throws ends the probe at once, with what went wrong.
+  function fail(e) { document.body.setAttribute('data-out', JSON.stringify({probeError: String(e && e.stack || e)})); }
+  window.addEventListener('error', function (ev) { fail(ev.error || ev.message); });
   function chip() { var c = q('[data-viewer-chip]'); return c ? c.textContent : null; }
   function reading() { return qa('.tr-page').map(function (h) { return h.classList.contains('is-reading'); }); }
   var early = {stage: q('[data-viewer-stage]').offsetHeight, img: q('[data-viewer-stage] img').offsetHeight};
@@ -209,7 +217,7 @@ class RecordViewerBrowserTests(_Record):
   var i = 0;
   function next() {
     if (i >= steps.length) return;
-    steps[i++]();
+    try { steps[i++](); } catch (e) { fail(e); return; }
     settle(next);
   }
   // Ready for the next step once the last one has played out: a moment has
@@ -225,9 +233,12 @@ class RecordViewerBrowserTests(_Record):
       var now = where();
       still = now === last ? still + 1 : 0;
       last = now;
-      var late = qa('img').some(function (m) { return m.offsetParent && !m.complete; }) ||
-                 (document.getAnimations && document.getAnimations().length > 0);
-      if (Date.now() - start > 30000 || (Date.now() - start >= 150 && !late && still >= 4)) then();
+      var late = qa('img').some(function (m) {
+        var r = m.getBoundingClientRect();
+        return m.offsetParent && !m.complete && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+      }) || (document.getAnimations && document.getAnimations().length > 0);
+      if (Date.now() - start > 30000) { capped = true; then(); }
+      else if (Date.now() - start >= 150 && !late && still >= 4) then();
       else setTimeout(wait, 25);
     }());
   }
@@ -242,11 +253,23 @@ class RecordViewerBrowserTests(_Record):
                                                          encoding='utf-8')
         url = (self.out / 'sources' / 'probe.html').as_uri() + (('#' + hash_) if hash_ else '')
         # Real time: the probe says when it is done, however long a picture takes.
-        dom = dump_dom(CHROME, url, 20000, width, height, 180, "document.body.hasAttribute('data-out')")
+        dom = dump_dom(CHROME, url, width=width, height=height, timeout=60,
+                       until="document.body.hasAttribute('data-out')")
         import html as _html
         m = re.search(r'data-out="([^"]*)"', dom)
         self.assertIsNotNone(m, 'the probe did not finish')
-        return json.loads(_html.unescape(m.group(1)))
+        out = json.loads(_html.unescape(m.group(1)))
+        if isinstance(out, dict) and 'probeError' in out:
+            self.fail('a probe step failed: ' + out['probeError'])
+        return out
+
+    def test_a_probe_step_that_throws_fails_at_once_with_its_error(self):
+        self.seed()
+        started = time.time()
+        with self.assertRaises(AssertionError) as caught:
+            self.chrome('function () { throw new Error("no such button"); }')
+        self.assertIn('no such button', str(caught.exception))
+        self.assertLess(time.time() - started, 30)   # seconds, not the minutes of a wait for an answer
 
     def test_the_zoom_stays_as_the_pages_turn(self):
         self.seed()

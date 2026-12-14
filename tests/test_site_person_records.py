@@ -401,6 +401,11 @@ class RecordsInChromeTests(_Records):
     (function () {
       var root = document.querySelector('.records-list');
       function probe() {
+        try { measure(); } catch (e) {
+          document.body.setAttribute('data-out', JSON.stringify({probeError: String(e && e.stack || e)}));
+        }
+      }
+      function measure() {
         var list = document.querySelector('ul.rrows-person');
         var out = {before: list.children.length, chosen: !!list.querySelector('.is-chosen'),
                    panel: document.querySelector('[data-says-body]').innerHTML,
@@ -448,10 +453,14 @@ class RecordsInChromeTests(_Records):
         page.write_text(text, encoding='utf-8')
         # Real time, until the probe has written its answer (it waits for the list's
         # own drawn mark): not a fixed budget that a slow machine could outrun.
-        dom = dump_dom(idx.CHROME, page.as_uri() + anchor, 4000, 1440, 900, 60, "document.body.hasAttribute('data-out')")
+        dom = dump_dom(idx.CHROME, page.as_uri() + anchor, width=1440, height=900, timeout=60,
+                       until="document.body.hasAttribute('data-out')")
         m = re.search(r'data-out="([^"]*)"', dom)
         self.assertIsNotNone(m, 'the probe did not finish')
-        return json.loads(_html.unescape(m.group(1)))
+        out = json.loads(_html.unescape(m.group(1)))
+        if 'probeError' in out:
+            self.fail('the probe failed: ' + out['probeError'])
+        return out
 
     def many(self):
         self.seed()
