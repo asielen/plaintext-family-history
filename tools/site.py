@@ -1909,6 +1909,20 @@ def _html_text(text: str):
 _ALLOWED_LINK_SCHEMES = ('http', 'https', 'mailto')
 
 
+def _download_name(words, href) -> str:
+    """A file name for a Download link: `words` (the record's title) with what
+    a file name cannot hold taken out, then the served file's own extension.
+    Empty when the words say nothing, so the link keeps the bare `download`
+    and the browser uses the file's own name. Same rule as `downloadName` in
+    vendor/fha-viewer.js, which names the picture viewer's Download."""
+    base = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', ' ', str(words or ''))
+    base = re.sub(r'\s+', ' ', base).strip(' .')[:120].rstrip(' .')
+    if not base:
+        return ''
+    m = re.search(r'\.([A-Za-z0-9]{1,5})$', str(href or '').split('#')[0].split('?')[0])
+    return base + ('.' + m.group(1).lower() if m else '')
+
+
 def _safe_link_href(raw_url: str) -> str | None:
     """Escaped href for a markdown link, or None when its scheme is not allowed.
 
@@ -10739,6 +10753,7 @@ class _SiteBuilder:
             )
             self.env.globals['extra_css'] = []
             site_sections.install(self.env)
+            self.env.filters['download_name'] = _download_name
         else:  # pragma: no cover - guarded earlier in run_site
             self.env = None
         # The owner's extra style sheets (`site_css`), read when the build
