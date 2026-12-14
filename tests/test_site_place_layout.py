@@ -29,6 +29,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
+
+from example_site import edited_site  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location('fha_site_place_layout', ROOT / 'tools' / 'site.py')
 site = importlib.util.module_from_spec(_spec)
@@ -82,15 +85,6 @@ def _set_up(root: Path) -> None:
         '  status: accepted\n  reviewed: 2026-12-03\n'))
 
 
-def _build(root: Path, out: Path, **mode):
-    import index as index_mod
-    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-        index_mod.build_index(root, {})
-        res = site.run_site(root, out, **mode)
-    assert res['status'] == 'ok', res['messages']
-    return res
-
-
 def _section(page: str, anchor: str) -> str:
     m = re.search(rf'<section[^>]*id="{anchor}".*?</section>', page, re.S)
     return m.group(0) if m else ''
@@ -121,19 +115,10 @@ class SharedFairviewTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(cls._tmp.name)
-        cls.root = _copy_example(tmp)
-        _set_up(cls.root)
-        cls.out = tmp / 'site'
-        _build(cls.root, cls.out)
+        cls.root, cls.out = edited_site(site, 'set-up', _set_up)
         cls.page = (cls.out / 'places' / f'{FAIRVIEW}.html').read_text(encoding='utf-8')
         cls.cemetery = (cls.out / 'places' / f'{CEMETERY}.html').read_text(encoding='utf-8')
         cls.thomas = (cls.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
 
     def test_the_trail_runs_down_the_hierarchy(self):
         trail = _text(re.search(r'<nav class="crumbs".*?</nav>', self.page, re.S).group(0))
@@ -258,17 +243,8 @@ class ThinPlaceTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(cls._tmp.name)
-        cls.root = _copy_example(tmp)
-        _set_up(cls.root)
-        cls.out = tmp / 'site'
-        _build(cls.root, cls.out)
+        cls.root, cls.out = edited_site(site, 'set-up', _set_up)
         cls.page = (cls.out / 'places' / f'{CEMETERY}.html').read_text(encoding='utf-8')
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
 
     def test_only_what_is_known_is_shown(self):
         self.assertIn('id="who-was-here"', self.page)
@@ -284,17 +260,8 @@ class LinkedPreviewTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(cls._tmp.name)
-        cls.root = _copy_example(tmp)
-        _set_up(cls.root)
-        cls.out = tmp / 'site'
-        _build(cls.root, cls.out, linked=True)
+        cls.root, cls.out = edited_site(site, 'set-up', _set_up, linked=True)
         cls.page = (cls.out / 'places' / f'{FAIRVIEW}.html').read_text(encoding='utf-8')
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
 
     def test_the_preview_draws_the_living_too(self):
         self.assertTrue(_row_of(self.page, 'Carol Anne Simmons'))
@@ -364,18 +331,9 @@ class ReviewRoundTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(cls._tmp.name)
-        cls.root = _copy_example(tmp)
-        _set_up_review_round(cls.root)
-        cls.out = tmp / 'site'
-        _build(cls.root, cls.out)
+        cls.root, cls.out = edited_site(site, 'review-round', _set_up_review_round)
         cls.page = (cls.out / 'places' / f'{FAIRVIEW}.html').read_text(encoding='utf-8')
         cls.search = (cls.out / 'data' / 'search-data.js').read_text(encoding='utf-8')
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
 
     def test_the_summary_is_the_first_paragraph_of_words(self):
         summary = re.search(r'<div class="person-summary record-summary">(.*?)</div>',
@@ -470,6 +428,15 @@ NOTICE_1871 = 'sources/newspaper/1871-marriage-notice-fairview_s-ea61339378.md'
 PLACE_TEMPLATE = ROOT / 'tools' / 'templates' / 'place.html'
 
 
+def _set_up_low_wedding(root: Path) -> None:
+    _set_up(root)
+    # The wedding's one member claim is rated low.
+    notice = root / NOTICE_1871
+    text = notice.read_text(encoding='utf-8')
+    notice.write_text(text.replace('  confidence: high\n', '  confidence: low\n', 1),
+                      encoding='utf-8', newline='')
+
+
 class TimelineLineTests(unittest.TestCase):
     """The timeline's lines: no spaced hyphen as punctuation, footnotes
     numbered in the order a reader meets them, and an event's line keeping
@@ -477,22 +444,8 @@ class TimelineLineTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(cls._tmp.name)
-        cls.root = _copy_example(tmp)
-        _set_up(cls.root)
-        # The wedding's one member claim is rated low.
-        notice = cls.root / NOTICE_1871
-        text = notice.read_text(encoding='utf-8')
-        notice.write_text(text.replace('  confidence: high\n', '  confidence: low\n', 1),
-                          encoding='utf-8', newline='')
-        cls.out = tmp / 'site'
-        _build(cls.root, cls.out)
+        cls.root, cls.out = edited_site(site, 'low-confidence-wedding', _set_up_low_wedding)
         cls.page = (cls.out / 'places' / f'{FAIRVIEW}.html').read_text(encoding='utf-8')
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
 
     def _line(self, words: str) -> str:
         timeline = _section(self.page, 'timeline')

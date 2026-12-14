@@ -43,6 +43,9 @@ sys.modules['fha_site_polish_charts'] = site
 _spec.loader.exec_module(site)
 
 from test_site_event_story_family_fixes import CHROME, measure  # noqa: E402
+from example_site import example_copy, quick_build  # noqa: E402
+
+_BUILT: dict[str, Path] = {}   # the one edited site of this run
 
 VENDOR = ROOT / 'tools' / 'templates' / 'vendor'
 CHARTS_JS = VENDOR / 'fha-charts.js'
@@ -80,11 +83,15 @@ class _Site(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import index as index_mod
-        cls._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(cls._tmp.name)
-        root = tmp / 'archive'
-        shutil.copytree(ROOT / 'example-archive', root, ignore=shutil.ignore_patterns('generated', '.cache'))
+        # One site for the whole run: every class here reads it and none writes.
+        if 'out' not in _BUILT:
+            _BUILT['out'] = cls._make()
+        cls.out = _BUILT['out']
+
+    @classmethod
+    def _make(cls) -> Path:
+        """A copy of the shared example site, the edits below, and the quick build."""
+        root, out = example_copy(site)
         # Twelve lodge brothers with no family on file, and Thomas.
         brothers = [f'p-b0b0b0{n:04d}' for n in range(12)]
         for n, pid in enumerate(brothers):
@@ -162,14 +169,8 @@ class _Site(unittest.TestCase):
             f'---\ntitle: The lodge years\nsummary: Thomas and the men of the Fairview lodge.\nauthor: Alex Bradford\n'
             f'date: 1880/1900\nshare: true\npeople:\n{named}created: 2026-12-09\n---\n\n# The lodge years\n\n'
             f'StoryStartsHere. The lodge kept its own notes [[{DIFFERS}]]. {paras[:4000]}{fig}{paras[4000:9000]}{fig}{paras[9000:]}{fig}', encoding='utf-8', newline='')
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            index_mod.build_index(root, {})
-            cls.out = tmp / 'site'
-            site.run_site(root, cls.out, linked=False)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
+        quick_build(site, root, out)
+        return out
 
     def page(self, rel: str) -> str:
         return (self.out / rel).read_text(encoding='utf-8')

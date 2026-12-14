@@ -14,7 +14,7 @@ unaccepted draft or a private paragraph, a linked living or restricted
 person's name, or any of them in a "Stories" list or a mentions list.
 
 Built from a synthetic .cache/index.sqlite, as tests/test_site.py does, plus
-one build of a copy of example-archive for the event page.
+the shared build of example-archive (tests/example_site.py) for the event page.
 """
 
 import contextlib
@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import test_site as base   # noqa: E402  (its fixture helpers)
+from example_site import example_site   # noqa: E402
 
 site = base.site
 
@@ -576,27 +577,19 @@ class ExampleArchiveStoryTests(unittest.TestCase):
     listed on the page of the place and the wedding it mentions."""
 
     def test_example_story(self):
-        import index as index_mod
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / 'example'
-            shutil.copytree(ROOT / 'example-archive', root,
-                            ignore=shutil.ignore_patterns('generated', '.cache'))
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                index_mod.build_index(root, {})
-                out = Path(tmp) / 'site'
-                res = site.run_site(root, out, linked=False)
-            self.assertEqual(res['status'], 'ok', res['messages'])
-            slug = 'how-the-hartleys-came-to-fairview'
-            page = (out / 'stories' / f'{slug}.html').read_text(encoding='utf-8')
-            self.assertIn('How the Hartleys came to Fairview', page)
-            self.assertIn('Fig. 1.', page)
-            self.assertIn('Hartley-Cole wedding', page)
-            self.assertIn('By Alex Bradford', page)       # a typed byline prints as written
-            self.assertIn('Fairview Champion', (out / 'stories.html').read_text(encoding='utf-8'))
-            for rel in ('places/l-7c1a9f4e22.html', 'events/e-5h4rq3mh5j.html', 'stories.html',
-                        'persons/p-de957bcda1.html',
-                        'index.html'):
-                self.assertIn(f'stories/{slug}.html', (out / rel).read_text(encoding='utf-8'), rel)
+        out, res = example_site(site)
+        self.assertEqual(res['status'], 'ok', res['messages'])
+        slug = 'how-the-hartleys-came-to-fairview'
+        page = (out / 'stories' / f'{slug}.html').read_text(encoding='utf-8')
+        self.assertIn('How the Hartleys came to Fairview', page)
+        self.assertIn('Fig. 1.', page)
+        self.assertIn('Hartley-Cole wedding', page)
+        self.assertIn('By Alex Bradford', page)       # a typed byline prints as written
+        self.assertIn('Fairview Champion', (out / 'stories.html').read_text(encoding='utf-8'))
+        for rel in ('places/l-7c1a9f4e22.html', 'events/e-5h4rq3mh5j.html', 'stories.html',
+                    'persons/p-de957bcda1.html',
+                    'index.html'):
+            self.assertIn(f'stories/{slug}.html', (out / rel).read_text(encoding='utf-8'), rel)
 
 
 if __name__ == '__main__':

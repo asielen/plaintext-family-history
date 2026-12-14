@@ -34,6 +34,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
 import _lib
+sys.path.insert(0, str(ROOT / 'tests'))
+from example_site import example_copy, example_site, quick_build
 from index import _DDL as INDEX_DDL
 
 _spec = importlib.util.spec_from_file_location('fha_site_restricted', ROOT / 'tools' / 'site.py')
@@ -58,15 +60,6 @@ def _copy_example(dest: Path) -> Path:
     shutil.copytree(ROOT / 'example-archive', root,
                     ignore=shutil.ignore_patterns('generated', '.cache'))
     return root
-
-
-def _build(root: Path, out: Path, **mode):
-    import index as index_mod
-    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-        index_mod.build_index(root, {})
-        res = site.run_site(root, out, **mode)
-    assert res['status'] == 'ok', res['messages']
-    return res
 
 
 def _all_text(out: Path) -> str:
@@ -94,16 +87,9 @@ class SharedBuildTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(cls._tmp.name)
-        cls.root = _copy_example(tmp)
-        cls.out = tmp / 'site'
-        cls.result = _build(cls.root, cls.out)
+        cls.out, cls.result = example_site(site)
+        assert cls.result['status'] == 'ok', cls.result['messages']
         cls.text = _all_text(cls.out)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
 
     def test_neither_address_has_a_page_or_a_link_or_a_search_entry(self):
         for lid in (MARKED, LIVING_ONLY):
@@ -162,15 +148,8 @@ class LinkedPreviewTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(cls._tmp.name)
-        cls.root = _copy_example(tmp)
-        cls.out = tmp / 'site'
-        _build(cls.root, cls.out, linked=True)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
+        cls.out, res = example_site(site, linked=True)
+        assert res['status'] == 'ok', res['messages']
 
     def test_both_addresses_keep_a_page_marked_with_the_reason(self):
         marked = (self.out / 'places' / f'{MARKED}.html').read_text(encoding='utf-8')
@@ -186,16 +165,11 @@ class LinkedPreviewTests(unittest.TestCase):
 
 
 class ChangedArchiveTests(unittest.TestCase):
-    """One build per change to a fresh copy of the example archive."""
+    """One quick build per change to the test's own copy of the built example."""
 
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.tmp = Path(self._tmp.name)
-        self.root = _copy_example(self.tmp)
-        self.out = self.tmp / 'site'
-
-    def tearDown(self):
-        self._tmp.cleanup()
+        self.root, self.out = example_copy(site)
+        self.addCleanup(shutil.rmtree, self.root.parent, True)
 
     def test_a_place_inside_the_marked_address_has_no_page_and_no_pin(self):
         _add_places(self.root, '- id: l-b0000000ba\n  name: The back garden\n'
@@ -206,7 +180,7 @@ class ChangedArchiveTests(unittest.TestCase):
             '  persons:\n    - "[[p-de957bcda1|Thomas Edward Hartley]]"\n'
             '  date: 1890\n  status: accepted\n  reviewed: 2026-12-02\n'
             '  roles:\n    subject: p-de957bcda1\n'))
-        _build(self.root, self.out)
+        quick_build(site, self.root, self.out)
         text = _all_text(self.out)
         self.assertFalse((self.out / 'places' / 'l-b0000000ba.html').exists())
         self.assertNotIn('l-b0000000ba', text)
@@ -220,7 +194,7 @@ class ChangedArchiveTests(unittest.TestCase):
             '  persons:\n    - "[[p-de957bcda1|Thomas Edward Hartley]]"\n'
             '  date: 1870\n  status: accepted\n  reviewed: 2026-12-02\n'
             '  roles:\n    subject: p-de957bcda1\n'))
-        res = _build(self.root, self.out)
+        res = quick_build(site, self.root, self.out)
         self.assertTrue((self.out / 'places' / f'{LIVING_ONLY}.html').exists())
         self.assertFalse((self.out / 'places' / f'{MARKED}.html').exists())
         self.assertNotIn('88 Elm St', ' '.join(res['notes'] or []))
@@ -244,7 +218,7 @@ class ChangedArchiveTests(unittest.TestCase):
             '  persons:\n    - "[[p-0a1b2c3d4e|Alex James Bradford]]"\n'
             '  date: 2020\n  status: accepted\n  reviewed: 2026-12-02\n'
             '  roles:\n    subject: p-0a1b2c3d4e\n'))
-        res = _build(self.root, self.out)
+        res = quick_build(site, self.root, self.out)
         self.assertTrue((self.out / 'sources' / 's-4f5f215e60.html').exists())  # census publishes
         self.assertFalse((self.out / 'places' / 'l-b0000000c2.html').exists())
         text = _all_text(self.out)
@@ -254,7 +228,7 @@ class ChangedArchiveTests(unittest.TestCase):
 
     def test_an_empty_church_is_not_said_to_hold_living_people(self):
         _add_places(self.root, f'- id: l-b0000000bf\n  name: Fairview Chapel\n  within: {FAIRVIEW}\n')
-        res = _build(self.root, self.out)
+        res = quick_build(site, self.root, self.out)
         self.assertFalse((self.out / 'places' / 'l-b0000000bf.html').exists())
         notes = ' '.join(res['notes'] or [])
         self.assertIn('Fairview Chapel', notes)
@@ -269,7 +243,7 @@ class ChangedArchiveTests(unittest.TestCase):
         self.assertIn(old, text)
         path.write_text(text.replace(old, old + '  restricted: false\n'),
                         encoding='utf-8', newline='')
-        res = _build(self.root, self.out)
+        res = quick_build(site, self.root, self.out)
         self.assertTrue((self.out / 'places' / f'{LIVING_ONLY}.html').exists())
         self.assertFalse(any('no page on the shared site' in n for n in res['notes'] or []))
 
@@ -283,7 +257,7 @@ class ChangedArchiveTests(unittest.TestCase):
             '  persons:\n    - "[[p-0a1b2c3d4e|Alex James Bradford]]"\n'
             '  date: 1990\n  status: accepted\n  reviewed: 2026-12-02\n'
             '  roles:\n    subject: p-0a1b2c3d4e\n'))
-        _build(self.root, self.out)
+        quick_build(site, self.root, self.out)
         self.assertTrue((self.out / 'places' / 'l-b0000000bc.html').exists())
         # The farm inside it has nothing tied to it at all: an empty address.
         self.assertFalse((self.out / 'places' / 'l-b0000000bd.html').exists())

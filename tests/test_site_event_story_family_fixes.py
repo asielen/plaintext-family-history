@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
-from example_site import example_site  # noqa: E402
+from example_site import edited_site, example_site  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location('fha_site_esf_fixes', ROOT / 'tools' / 'site.py')
 site = importlib.util.module_from_spec(_spec)
@@ -96,14 +96,15 @@ class _Big(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import index as index_mod
-        cls._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(cls._tmp.name)
-        root = tmp / 'archive'
-        shutil.copytree(ROOT / 'example-archive', root, ignore=shutil.ignore_patterns('generated', '.cache'))
+        # One site for the whole run: every class here reads it and none writes.
+        _root, cls.out = edited_site(site, 'big', cls._edit)
+
+    @classmethod
+    def _edit(cls, root: Path) -> None:
+        """The edits to a copy of the example archive."""
         ids = sorted({m.group(1) for f in (root / 'people').rglob('*.md')
                       for m in [re.search(r'_(p-[0-9a-z]{10})\.md$', f.name)] if m})
-        cls.ids = ids
+        _Big.ids = ids
 
         def write(eid, title, kind, date, people, subjects=(THOMAS, 'p-cd795c61e0')):
             ppl = ''.join(f'  - "[[{p}|Guest]]"\n' for p in people)
@@ -129,14 +130,6 @@ class _Big(unittest.TestCase):
             '---\nid: s-94d4000002\naliases: [s-94d4000002]\ntitle: Ethel dates\nsource_type: other\nsource_class: original\n'
             'citation: Test record.\ncreated: 2026-12-01\n---\n\n## Claims\n\n```yaml\n' + claims + '```\n',
             encoding='utf-8', newline='')
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            index_mod.build_index(root, {})
-            cls.out = tmp / 'site'
-            site.run_site(root, cls.out, linked=False)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
 
     def page(self, rel: str) -> str:
         return (self.out / rel).read_text(encoding='utf-8')
