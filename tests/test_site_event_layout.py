@@ -30,8 +30,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
 
 from _lib import event_summary_text   # noqa: E402
+from example_site import edited_site, example_site   # noqa: E402
 
 _spec = importlib.util.spec_from_file_location('fha_site_event_layout', ROOT / 'tools' / 'site.py')
 site = importlib.util.module_from_spec(_spec)
@@ -96,15 +98,6 @@ def _set_up(root: Path) -> None:
         encoding='utf-8', newline='')
 
 
-def _build(root: Path, out: Path, **mode):
-    import index as index_mod
-    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-        index_mod.build_index(root, {})
-        res = site.run_site(root, out, **mode)
-    assert res['status'] == 'ok', res['messages']
-    return res
-
-
 def _section(page: str, anchor: str) -> str:
     m = re.search(rf'<section[^>]*id="{anchor}".*?</section>', page, re.S)
     return m.group(0) if m else ''
@@ -129,21 +122,12 @@ class SharedEventTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(cls._tmp.name)
-        cls.root = _copy_example(tmp)
-        _set_up(cls.root)
-        cls.out = tmp / 'site'
-        _build(cls.root, cls.out)
+        cls.root, cls.out = edited_site(site, 'set-up', _set_up)
         read = lambda e: (cls.out / 'events' / f'{e}.html').read_text(encoding='utf-8')  # noqa: E731
         cls.wedding = read(WEDDING)
         cls.funeral = read(FUNERAL)
         cls.r1962 = read(REUNION_1962)
         cls.r1985 = read(REUNION_1985)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
 
     def test_the_head_reads_like_a_person_page(self):
         trail = _text(re.search(r'<nav class="crumbs".*?</nav>', self.wedding, re.S).group(0))
@@ -275,15 +259,8 @@ class SeriesWithOneShownEventTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(cls._tmp.name)
-        cls.root = _copy_example(tmp)
-        cls.out = tmp / 'site'
-        _build(cls.root, cls.out)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
+        cls.out, res = example_site(site)
+        assert res['status'] == 'ok', res['messages']
 
     def test_no_page_names_a_withheld_series(self):
         for page in self.out.rglob('*.html'):
