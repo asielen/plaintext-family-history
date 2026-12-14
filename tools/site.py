@@ -255,7 +255,9 @@ CODE MAP
     _hub_siblings              - #115: the home pedigree hub's own siblings -
                                  everyone else sharing one of its recorded parents
     _family_pages              - the couples with a family group page (both shown,
-                                 married by a tie the build may draw)
+                                 married by a tie the build may draw, or the two
+                                 parents of a child the descendants chart joins
+                                 with no marriage, _chart_unwed_unions)
     build_family_pages         - families/{a}_{b}.html, a printable family group
                                  sheet (_family_member, _family_children,
                                  _couple_marriage, _family_updated)
@@ -4394,6 +4396,56 @@ def _life_words(dates: dict | None) -> str:
     if b and d:
         return f'{b} to {d}'
     return f'born {b}' if b else (f'died {d}' if d else '')
+
+
+def _chart_unwed_unions(people: dict, key: str, children: list[str]) -> dict[str, list[str]]:
+    """The couples the descendants chart draws for `key` with no marriage
+    recorded: {other parent's key: [child keys]}. The same rule as
+    `descendantRows` in `vendor/fha-charts.js`, over the same data: a child
+    of `key` (never a stepchild) whose own ties name no husband or wife of
+    `key` as a parent, and name exactly one other parent by the same kind
+    of tie (the birth mother beside the birth father, the adoptive mother
+    beside the adoptive father; a step-parent never). Read by the family
+    group pages (`_family_pages`) and the person page's Descendants view
+    (`_chart_slice_here`), so the chart and the sheets name the same
+    couples. `children` are the keys whose ties name `key` as a parent."""
+    person = people.get(key) or {}
+    if person.get('pv'):
+        return {}
+    spouses = {sp[0] for sp in person.get('sp') or []}
+    out: dict[str, list[str]] = {}
+    for child in children:
+        mine = [t for t in (people.get(child) or {}).get('p') or [] if t[0] == key]
+        if not mine:
+            continue
+        nature = mine[0][1] or ''
+        if nature == 'step':
+            continue
+        ties = [t for t in (people.get(child) or {}).get('p') or []
+                if t[0] != key and t[1] != 'step']
+        if any(t[0] in spouses for t in ties):
+            continue
+        same = [t for t in ties if (t[1] or '') == nature]
+        if len(same) != 1 or same[0][0] not in people:
+            continue
+        out.setdefault(same[0][0], []).append(child)
+    return out
+
+
+def _unwed_sheet_child(people: dict, child: str, a: str, b: str) -> bool:
+    """Does `child`, drawn under `a` and `b` as a couple never recorded
+    married (`_chart_unwed_unions`), give the two a family group page? Only
+    a child the page can show (not a Private card), tied to both by birth or
+    by adoption, on ties the records hold (not a workbench guess, 'h'). The
+    chart still draws a foster or guardian couple, but "Father" and "Mother"
+    over a foster child would read as the birth parents, so such a couple
+    has no page."""
+    person = people.get(child) or {}
+    if person.get('pv'):
+        return False
+    ties = {t[0]: t for t in person.get('p') or [] if t[0] in (a, b)}
+    return len(ties) == 2 and all(
+        (t[1] or '') in ('', 'adoptive') and t[2] != 'h' for t in ties.values())
 
 
 def _word_count(text: str) -> int:
@@ -10451,7 +10503,11 @@ class _SiteBuilder:
         self.fan_degrees, self.fan_generations, fan_warnings = _fan_settings(site_cfg)
         self._switch_warnings += fan_warnings
         # The couples with a family group page (`_family_pages`), once per build.
-        self._family_cache: dict[str, tuple[str, str]] | None = None
+        self._family_cache: dict[str, tuple[str, str, bool]] | None = None
+        # The same pages by person (`_family_pages_of_here`), and the cache
+        # that index was made from, so a cache set anew is indexed anew.
+        self._family_by_person: dict[str, list] = {}
+        self._family_by_person_of: dict | None = None
         # The Charts page's data (`_chart_people`), once per build, and who
         # each person in it is a parent of (`_chart_children`).
         self._chart_cache: dict | None = None
@@ -22309,23 +22365,29 @@ class _SiteBuilder:
 
     # - family group pages (TOOLING §12, "Family group page") -
 
-    def _family_pages(self) -> dict[str, tuple[str, str]]:
-        """{page key: (husband, wife)} for every couple that gets a family
-        group page: two people the site shows in full (dead and
-        publishable, `_tree_card_kind` 'shown'), joined by a marriage the
-        build may draw (`_build_family_wings`, the person page's own tree
-        rule), at least one of whom has a page. A marriage to a living,
-        restricted or by-request person gets no page, so nothing is said
-        about who they married. A person married twice has a page for each
-        marriage. Worked out once, before any page links to one, so a link
-        never points at a page that was not built.
+    def _family_pages(self) -> dict[str, tuple[str, str, bool]]:
+        """{page key: (husband, wife, married)} for every couple that gets a
+        family group page: two people the site shows in full (dead and
+        publishable, `_tree_card_kind` 'shown'), at least one of whom has a
+        page, joined either by a marriage the build may draw
+        (`_build_family_wings`, the person page's own tree rule; `married`
+        True) or as the two parents of a child with no marriage recorded,
+        the couple the descendants chart draws with no "m."
+        (`_chart_unwed_unions` over the Charts page's own data; `married`
+        False). A marriage to a living, restricted or by-request person gets
+        no page, so nothing is said about who they married, and the same
+        rule holds for two parents. A person married twice has a page for
+        each marriage. Worked out once, before any page links to one, so a
+        link never points at a page that was not built.
 
-        The key is the two ids in order (`p-a_p-b`). The pair is in the
-        order the page names them (`_family_roles`): a recorded man first,
-        else a recorded woman second, else the order of the ids."""
+        The key is the two ids in order (`p-a_p-b`), whether or not they
+        married, so a marriage recorded later turns the same page into a
+        married couple's at the same address. The pair is in the order the
+        page names them (`_family_roles`): a recorded man first, else a
+        recorded woman second, else the order of the ids."""
         if self._family_cache is not None:
             return self._family_cache
-        couples: dict[str, tuple[str, str]] = {}
+        couples: dict[str, tuple[str, str, bool]] = {}
         for pid in sorted(self.person_pages):
             if self._tree_card_kind(pid) != 'shown':
                 continue
@@ -22338,9 +22400,40 @@ class _SiteBuilder:
                         or self._tree_card_kind(other) != 'shown'):
                     continue
                 a, b = sorted((pid, other))
-                couples[f'{a}_{b}'] = self._family_roles(a, b)[0]
+                couples[f'{a}_{b}'] = (*self._family_roles(a, b)[0], True)
+        # Two parents of one child with no marriage recorded: the couple the
+        # descendants chart draws, read from the very data it draws from, so
+        # the chart and the sheets name the same couples.
+        data = self._chart_people()
+        if data is not None:
+            people = data['people']
+            kids = self._chart_children()
+            for key in sorted(people):
+                if key not in self.person_meta or self._tree_card_kind(key) != 'shown':
+                    continue
+                for other, children in _chart_unwed_unions(people, key, kids.get(key, [])).items():
+                    if other not in self.person_meta or self._tree_card_kind(other) != 'shown':
+                        continue
+                    if key not in self.person_pages and other not in self.person_pages:
+                        continue
+                    # A sheet needs a child of both it can show, by birth
+                    # or adoption, on recorded ties (`_unwed_sheet_child`).
+                    if not any(_unwed_sheet_child(people, c, key, other)
+                               and self._tree_card_kind(c) == 'shown' for c in children):
+                        continue
+                    a, b = sorted((key, other))
+                    couples.setdefault(f'{a}_{b}', (*self._family_roles(a, b)[0], False))
         self._family_cache = couples
         return couples
+
+    def _family_flags(self) -> dict[str, str]:
+        """The family pages as the build's journal records them, '1' each,
+        married or not. A marriage record set back to suggested keeps the
+        sheet at the same address, so no page gains or loses a link to it,
+        and every page whose words change shows that record and is rebuilt
+        with it: the folder stays ready to share. Recording married or not
+        here would log the couple for a full rebuild that changes nothing."""
+        return {k: '1' for k in self._family_pages()}
 
     def _family_roles(self, a: str, b: str) -> tuple[tuple[str, str], tuple[str, str]]:
         """The order a family group page names a couple in, and the word
@@ -22368,16 +22461,34 @@ class _SiteBuilder:
                  'Wife' if sex(second) == 'F' else 'Spouse')
         return (first, second), words
 
-    def _family_pages_of(self, pid: str) -> list[tuple[str, tuple[str, str]]]:
+    def _parent_word(self, pid: str) -> str:
+        """The word over one of two parents never recorded married on their
+        family group page: "Father" or "Mother" when the records give the
+        sex, else "Parent"."""
+        meta = self.person_meta.get(pid)
+        sex = ((meta['sex'] if meta is not None else '') or '').strip().upper()[:1]
+        return {'M': 'Father', 'F': 'Mother'}.get(sex, 'Parent')
+
+    def _family_pages_of(self, pid: str) -> list[tuple[str, tuple[str, str, bool]]]:
         """The family group pages `pid` is one of the couple of, as
-        (key, (husband, wife)) in `_family_pages`' own order. In `fha site
+        (key, (husband, wife, married)) in `_family_pages`' own order. In `fha site
         --both` checked against the preview's (`_twin_checked`), so a page
         reads only its own person's couples, not every family's."""
         return self._twin_checked('_family_pages_of_here', pid)
 
-    def _family_pages_of_here(self, pid: str) -> list[tuple[str, tuple[str, str]]]:
-        """`_family_pages_of` by this build's own rules."""
-        return [(k, tuple(v)) for k, v in self._family_pages().items() if pid in v]
+    def _family_pages_of_here(self, pid: str) -> list[tuple[str, tuple[str, str, bool]]]:
+        """`_family_pages_of` by this build's own rules, read from an index
+        by person made once per family list (asked for every person page and
+        every child row)."""
+        pages = self._family_pages()
+        if self._family_by_person_of is not pages:
+            index: dict[str, list] = {}
+            for k, v in pages.items():
+                for who in v[:2]:
+                    index.setdefault(who, []).append((k, tuple(v)))
+            self._family_by_person = index
+            self._family_by_person_of = pages
+        return list(self._family_by_person.get(pid, []))
 
     def _family_href(self, a: str, b: str, page_dir: Path) -> str | None:
         """The link to the family group page of `a` and `b`, from `page_dir`,
@@ -22391,7 +22502,8 @@ class _SiteBuilder:
     def _person_family_groups(self, pid: str, page_dir: Path) -> list[dict]:
         """The person page's links to their family group pages, one per
         marriage that has one, in marriage order: [{'href', 'spouse'}]."""
-        spouses = [b if a == pid else a for _key, (a, b) in self._family_pages_of(pid)]
+        spouses = [b if a == pid else a for _key, (a, b, married) in self._family_pages_of(pid)
+                   if married]
         out = []
         for s in self._marriage_order(pid, spouses):
             name = self._shown_row(self.person_meta[s])['name'] or fmt_id_display(s)
@@ -22547,6 +22659,17 @@ class _SiteBuilder:
                                 'family': href or None})
                 if href:
                     families.append({'href': href, 'spouse': s.get('name') or ''})
+            # The child's children with someone never recorded married to
+            # them: "Children with Mary Smith" and that couple's own sheet.
+            for _key, (a, b, wed) in self._family_pages_of(ch['id']):
+                if wed:
+                    continue
+                other = b if a == ch['id'] else a
+                entry = self._chart_entry(other, page_dir)
+                href = self._family_href(ch['id'], other, page_dir)
+                married.append({'name': entry.get('name') or '', 'url': entry.get('url'),
+                                'family': href, 'unwed': True})
+                families.append({'href': href, 'spouse': entry.get('name') or ''})
             dates = ch.get('dates') or {}
             face, drawn = self._family_face(ch['id'], page_dir)
             rows.append({'name': ch.get('name') or '', 'url': ch.get('url'),
@@ -22580,8 +22703,11 @@ class _SiteBuilder:
     def build_family_pages(self) -> None:
         """Write `families/{key}.html`, one family group page per couple in
         `_family_pages`: the couple, their marriage, each one's parents, and
-        their children as a table. It prints as a family group sheet."""
-        for key, (husband, wife) in sorted(self._family_pages().items()):
+        their children as a table. It prints as a family group sheet. Two
+        parents never recorded married get the same page with no marriage on
+        it: "Father" and "Mother" (or "Parent") over them, and no "Married"
+        line."""
+        for key, (husband, wife, married) in sorted(self._family_pages().items()):
             self.status.check_stop()   # `fha site --stop`
             path = self.families_dir / f'{key}.html'
             page_dir = self.families_dir
@@ -22590,7 +22716,12 @@ class _SiteBuilder:
             w = self._family_member(wife, page_dir)
             children, private = self._family_children(husband, wife, page_dir)
             title = f"{h['name']} & {w['name']}"
-            h['role'], w['role'] = self._family_roles(husband, wife)[1]
+            if married:
+                h['role'], w['role'] = self._family_roles(husband, wife)[1]
+            else:
+                # Two parents never recorded married: each is a parent of
+                # the children here, never a husband or wife.
+                h['role'], w['role'] = (self._parent_word(husband), self._parent_word(wife))
             # "See this family in a chart": the Charts page's Descendants,
             # starting from the first person named, when the charts can
             # start from them.
@@ -22602,9 +22733,15 @@ class _SiteBuilder:
                     break
             self._write_page(path, 'family.html', {
                 'root_prefix': '..',
-                'family': {'title': title, 'husband': h, 'wife': w,
-                           'marriage': self._couple_marriage(husband, wife, page_dir),
+                'family': {'title': title, 'husband': h, 'wife': w, 'married': married,
+                           'marriage': (self._couple_marriage(husband, wife, page_dir) if married
+                                        else {'when': '', 'place': '', 'event': None, 'year': ''}),
                            'children': children, 'private': private,
+                           # "Family" over the column when a child's family
+                           # there is with someone never recorded married to
+                           # them: "Married" over it would say they married.
+                           'family_column': any(m.get('unwed') for c in children
+                                                for m in c['married']),
                            'child_count': len(children) + private, 'chart_href': chart_href,
                            'updated': _long_date(self._family_updated(husband, wife))},
             })
@@ -22702,7 +22839,7 @@ class _SiteBuilder:
                 # before it arrives) the section shows the family as a plain
                 # list in the room the drawing will take, its key already
                 # written, so nothing on the page moves when it is drawn.
-                'plain': self._tree_plain(parents, unions, sheets),
+                'plain': self._tree_plain(parents, unions, sheets, node, page_dir),
                 'heights': [(band, _hourglass_height(model, width) if model else 0)
                             for band, width in _PTREE_WIDTHS],
                 'key': _hourglass_key(model) if model else '',
@@ -22711,7 +22848,8 @@ class _SiteBuilder:
                 'wide': bool(model) and _hourglass_min_width(
                     model, _PTREE_WIDTHS[-1][1]) > _PTREE_PAIRED_WIDTH}
 
-    def _tree_plain(self, parents: list, unions: list, sheets: dict) -> list[dict]:
+    def _tree_plain(self, parents: list, unions: list, sheets: dict, node,
+                    page_dir: Path) -> list[dict]:
         """The family as plain lines, for the Family section before (or
         without) its drawing: the parents, each marriage with its children
         and its family group sheet, and children with no marriage recorded.
@@ -22732,8 +22870,27 @@ class _SiteBuilder:
                             'people': [spouse] if spouse and spouse['kind'] != 'empty' else [],
                             'children': kids, 'sheet': sheets.get(u.get('spouse_id'))})
             elif u['kind'] == 'other' and kids:
-                out.append({'label': 'Children' if len(kids) > 1 else 'Child',
-                            'people': kids, 'children': [], 'sheet': None})
+                # Children with a parent never recorded married to the
+                # person, when the two have a family group sheet, in the
+                # sheet's own words: "Child with George Arthur Bradford:
+                # James Robert Bradford", and the sheet.
+                withs: dict = {}
+                rest = []
+                for c in u['children']:
+                    if c['box']['kind'] == 'empty':
+                        continue
+                    if c.get('with') and sheets.get(c['with']):
+                        withs.setdefault(c['with'], []).append(c['box'])
+                    else:
+                        rest.append(c['box'])
+                for o, boxes in withs.items():
+                    box = node(dict(self._tree_card_entry(o, page_dir), id=o))
+                    out.append({'label': 'Child with' if len(boxes) == 1 else 'Children with',
+                                'with': box if box and box['kind'] != 'empty' else None,
+                                'people': boxes, 'children': [], 'sheet': sheets[o]})
+                if rest:
+                    out.append({'label': 'Children' if len(rest) > 1 else 'Child',
+                                'people': rest, 'children': [], 'sheet': None})
         return out
 
     def _tree_sheets(self, pid: str, page_dir: Path) -> dict[str, dict]:
@@ -22743,7 +22900,7 @@ class _SiteBuilder:
         and Margaret")."""
         out = {}
         mine = _invite_name(self._shown_row(self.person_meta[pid])['name'] or '')
-        for _key, (a, b) in self._family_pages_of(pid):
+        for _key, (a, b, _married) in self._family_pages_of(pid):
             other = b if a == pid else a
             theirs = _invite_name(self._shown_row(self.person_meta[other])['name'] or '')
             out[other] = {'href': self._family_href(pid, other, page_dir),
@@ -22789,6 +22946,10 @@ class _SiteBuilder:
         for depth in range(3):
             for k in level:
                 keep.update(sp[0] for sp in (people.get(k, {}).get('sp') or []))
+                # And the other parent of a child never recorded married to
+                # them, whom the descendants chart draws beside them.
+                if depth < 2:
+                    keep.update(_chart_unwed_unions(people, k, kids.get(k, [])))
             if depth < 2:
                 level = [c for k in level if not people.get(k, {}).get('pv')
                          for c in kids.get(k, [])]
@@ -22810,10 +22971,14 @@ class _SiteBuilder:
     def _chart_slice_has_descendants(chart: dict) -> bool:
         """Does the person's Descendants show more than the hourglass: a
         child (by birth or adoption, not a stepchild) who has a husband or
-        wife, or a child of their own?"""
+        wife, or a child of their own, or a child's other parent never
+        recorded married to the person (the hourglass hangs that child from
+        the person alone; Descendants draws the two parents together)?"""
         people, start = chart['people'], chart['start']
         children = {k for k, p in people.items()
                     if any(t[0] == start and t[1] != 'step' for t in p.get('p') or [])}
+        if _chart_unwed_unions(people, start, sorted(children)):
+            return True
         for child in children:
             if people[child].get('pv'):
                 continue
@@ -23103,6 +23268,8 @@ class _SiteBuilder:
         groups: dict = {s: [] for s in spouse_ids}
         other: list = []
         step: list = []
+        unwed_sheets = {b if a == pid else a for _key, (a, b, wed) in self._family_pages_of(pid)
+                        if not wed}
         for ch in self._by_life_entries(wings['children']):
             if self._child_is_step(pid, ch['id']):
                 if ch['id'] in in_stepfam:
@@ -23119,6 +23286,12 @@ class _SiteBuilder:
             natures = self._shown_parent_natures(ch['id'])
             home = next((s for s in spouse_ids if s in ch.get('co_parents', [])
                          and s in natures and natures[s] is None), None)
+            if not home:
+                # The other parent, never recorded married to the person,
+                # when the two have a family group sheet: the plain list
+                # names them with it (`_tree_plain`).
+                e['with'] = next((c for c in ch.get('co_parents', [])
+                                  if c in unwed_sheets), None)
             (groups[home] if home else other).append(e)
         out = []
         for s in spouses:
@@ -36232,7 +36405,7 @@ class _SiteBuilder:
         if self.journal is None:
             return
         ready = {
-            'after:family': lambda: {k: '1' for k in self._family_cache},
+            'after:family': self._family_flags,
             'after:surname': lambda: {g['slug']: '1' for g in self._surname_cache},
             'after:gallery': lambda: {k: self._gallery_decision(v)
                                       for k, v in self._gallery_cache.items()},
@@ -36457,7 +36630,7 @@ class _SiteBuilder:
             if stage == 'menu':
                 return {'after:menu': menu}
             return {
-                'after:family': flags(self._family_pages()),
+                'after:family': self._family_flags(),
                 'after:surname': flags(g['slug'] for g in self._surname_groups()),
                 'after:period': flags(p['file'] for p in self._birth_periods()),
                 'after:gallery': {k: self._gallery_decision(v) for k, v in self._galleries().items()},

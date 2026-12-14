@@ -527,7 +527,7 @@
     <div class="ptree-body" data-ptree-body style="{% for band, h in ft.heights %}--ptree-h-{{ band }}: {{ h }}px{% if not loop.last %}; {% endif %}{% endfor %}">
     <ul class="ptree-plain">
       {%- for row in ft.plain %}
-      <li>{{ row.label }}{% if row.people %}: {{ plain_list(row.people) }}{% endif %}
+      <li>{{ row.label }}{% if row.with %} {{ plain_box(row.with) }}{% endif %}{% if row.people %}: {{ plain_list(row.people) }}{% endif %}
         {%- if row.children %}. {{ 'Child' if row.children | length == 1 else 'Children' }}: {{ plain_list(row.children) }}{% endif %}.
         {#- The sheet's link goes nowhere on paper: left off there. #}
         {%- if row.sheet %} <a class="ptree-sheet" href="{{ row.sheet.href }}" aria-label="{{ row.sheet.title }}">Family group sheet</a>{% endif %}</li>
