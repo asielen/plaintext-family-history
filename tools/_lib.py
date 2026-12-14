@@ -79,7 +79,7 @@ import unicodedata
 import urllib.parse
 from collections import deque
 from html.parser import HTMLParser
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, NamedTuple
 
@@ -10501,16 +10501,24 @@ def ensure_section_in_order(
     depth = 0
     opened_in = ''
     heading_now = ''
+    held_to_end = False     # a broken marker hides everything after it (#827)
     for ln in lines[body_start:at]:
         if ln.startswith('## '):
             heading_now = ln[3:].strip()
-        for tok in _PRIVATE_TOKEN_RE.finditer(ln):
-            if tok.group(1):
+        for _s, _e, closes, broken in private_fence_tokens(ln):
+            if held_to_end:
+                break
+            if broken:
+                if depth or not closes:
+                    held_to_end = True
+                    if not depth:
+                        opened_in = heading_now
+            elif closes:
                 depth = max(0, depth - 1)
             else:
                 depth += 1
                 opened_in = heading_now
-    if depth > 0:
+    if depth > 0 or held_to_end:
         raise ValueError(
             f'a private section opened in ## {opened_in or "the profile"} is still open where '
             f'## {heading_text} would go, so the new section would be hidden from every shared '
@@ -21379,9 +21387,31 @@ def transcript_text_is_unchecked(text: str) -> bool:
 # strip_unaccepted_drafts; usable on every publication path - and on any path
 # that ALSO strips drafts, use withhold_private_and_drafts, which runs the two
 # in the one order that cannot leak.
-_PRIVATE_MARK_RE = re.compile(r'<!--\s*/?\s*private\s*-->', re.I)
-# The same markers with the slash captured, for the depth-counting scan.
-_PRIVATE_TOKEN_RE = re.compile(r'<!--\s*(/?)\s*private\s*-->', re.I)
+#
+# A marker is `<!-- private -->` or `<!-- /private -->`, spaces (even a line
+# break) allowed inside. A marker line that lost its `-->` (`<!-- private` with
+# no `-->` after it on its line) is a marker too, a broken one: read as an
+# ordinary comment, it printed the fenced words and the broken line on the
+# shared site (#827). A broken opener, or a broken closer inside a fence, hides
+# everything after it, as an opener never closed does (SPEC section 16c). A
+# comment that only starts with the word and closes on its own line
+# (`<!-- private: ask Rose -->`) is an ordinary comment, as it always was.
+_PRIVATE_MARK_RE = re.compile(
+    r'<!--\s*/?\s*private\s*-->|<!--[ \t]*/?[ \t]*private\b(?![^\n]*-->)', re.I)
+# The same markers with the slash captured: group 1 for a well-formed marker,
+# group 2 for a broken one (group 1 is then None).
+_PRIVATE_TOKEN_RE = re.compile(
+    r'<!--\s*(/?)\s*private\s*-->|<!--[ \t]*(/?)[ \t]*private\b(?![^\n]*-->)', re.I)
+
+
+def private_fence_tokens(text: str) -> Iterator[tuple[int, int, bool, bool]]:
+    """Each fence marker in `text` as `(start, end, closes, broken)`: `closes`
+    for a `/private` marker, `broken` for one missing its `-->`. The one
+    reading of the marker grammar; `private_fence_spans` and every check that
+    counts fences call it."""
+    for m in _PRIVATE_TOKEN_RE.finditer(text):
+        broken = m.group(1) is None
+        yield m.start(), m.end(), bool(m.group(2) if broken else m.group(1)), broken
 
 
 def private_fence_spans(text: str) -> list[tuple[int, int]]:
@@ -21393,24 +21423,73 @@ def private_fence_spans(text: str) -> list[tuple[int, int]]:
     up to the SECOND closer is what he meant to hide. Pairing on the first
     closer (a non-greedy regex) published the tail after it. Fail closed both
     ways: an opener never closed runs to the end of the text, and a closer
-    with no opener hides nothing (it is just a stray marker, removed)."""
+    with no opener hides nothing (it is just a stray marker, removed). A
+    broken opener (`<!-- private` with no `-->`), or a broken closer inside a
+    fence, runs to the end of the text too: which words it meant to fence
+    cannot be told, so all of them stay home (#827). A broken closer with no
+    fence open hides nothing, like a stray closer."""
     spans: list[tuple[int, int]] = []
     depth = 0
     start = 0
-    for m in _PRIVATE_TOKEN_RE.finditer(text):
-        if m.group(1):
+    for t_start, t_end, closes, broken in private_fence_tokens(text):
+        if broken:
+            if closes and depth == 0:
+                continue
+            spans.append((start if depth else t_start, len(text)))
+            return spans
+        if closes:
             if depth == 0:
                 continue
             depth -= 1
             if depth == 0:
-                spans.append((start, m.end()))
+                spans.append((start, t_end))
         else:
             if depth == 0:
-                start = m.start()
+                start = t_start
             depth += 1
     if depth:
         spans.append((start, len(text)))
     return spans
+
+
+def private_fence_problems(text: str) -> list[tuple[int, str]]:
+    """The broken fence lines in `text`, as `(line, sentence)`: a marker line
+    missing its `-->`, and a `<!-- /private -->` with no fence open above it.
+    The sentence says what the shared site does and the fix (lint W210). A
+    well-formed fence, an opener never closed, and the word private anywhere
+    else are not problems."""
+    if '<!--' not in text:
+        return []
+    out: list[tuple[int, str]] = []
+    depth = 0
+    for t_start, _t_end, closes, broken in private_fence_tokens(text):
+        line = text.count('\n', 0, t_start) + 1
+        if broken and not closes:
+            out.append((line, 'the private fence line "<!-- private" is missing its closing '
+                        '"-->", so the family site hides everything after it. Add " -->" at '
+                        'the end of that line.'))
+            depth += 1
+        elif broken:
+            if depth:
+                out.append((line, 'the closing private fence line "<!-- /private" is missing '
+                            'its "-->", so the family site hides everything after the fence '
+                            'opened above it. Add " -->" at the end of that line.'))
+            else:
+                out.append((line, 'the closing private fence line "<!-- /private" is missing '
+                            'its "-->" and no fence is open above it, so the words above it '
+                            'show on the family site. Add "<!-- private -->" above the words '
+                            'to keep home and " -->" at the end of this line, or delete it.'))
+        elif closes:
+            if depth:
+                depth -= 1
+            else:
+                out.append((line, '"<!-- /private -->" closes no fence: there is no '
+                            '"<!-- private -->" line above it, so the words above it show on '
+                            'the family site. Add "<!-- private -->" above the words to keep '
+                            'home, or delete this line.'))
+        else:
+            depth += 1
+    return out
 
 
 _private_fence_spans = private_fence_spans   # pre-#305-round-2 internal name
