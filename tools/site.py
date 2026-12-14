@@ -440,6 +440,8 @@ from _lib import (
     vital_subjects,
     PLACE_SPAN_MAX_GAP,
     TRANSCRIPT_TEXT_SUFFIXES,  # the typed-text kinds a record's words are read from
+    source_text_files,  # which attached files a source page prints the words of
+    transcript_words_for_publication,  # a transcript's words, its draft markers read
     format_size,
     read_page_sections,        # SPEC §9 `page_sections:` (the map, the roles panel)
     external_profile_links,    # SPEC A.7: the "Elsewhere" links
@@ -815,6 +817,19 @@ _PHOTO_CATALOG_TROUBLE = {
     'unreadable': 'the photo catalog could not be read',
     'old-schema': 'the photo catalog was built by an older version of the tools',
 }
+
+# The words both of `_SiteBuilder._warn_living_photo_check_unavailable`'s
+# warnings share ("... so the photos published in this site were checked
+# only against ..." / "... were NOT checked ...").
+_UNCHECKED_PHOTO_WORDS = 'so the photos published in this site were'
+
+
+def _is_unchecked_photo_warning(message: str) -> bool:
+    """Is `message` the warning that a page's pictures were checked against
+    an out-of-date photo catalog, or none? Kept with the page that first
+    published one and said again while that page is read back; dropped once
+    a quick build can read the catalog (`_build_unit`)."""
+    return _UNCHECKED_PHOTO_WORDS in str(message)
 
 # The largest edge (px) a standalone derivative is resized to (TOOLING §12).
 _DERIVATIVE_MAX_PX = 1200
@@ -8101,26 +8116,6 @@ _STOP_ORDER = ('birth', 'baptism', 'marriage', 'divorce', 'death', 'burial', 'im
                'residence', 'census', 'military', 'education', 'occupation')
 
 
-def source_text_files(files) -> dict[str, str]:
-    """The attached files whose words a source page shows, from its
-    `source_files` rows in their order: {'transcript': path, 'translation':
-    path}, each slot only when there is one. A transcript or transcription
-    comes first, then extracted text, then a typed record with no role (an
-    obituary kept as a text file is the record's own words, SPEC §6).
-    `_read_source_texts` reads them, and `fha site trace` names them."""
-    wanted = {'transcript': 0, 'transcription': 0, 'extracted-text': 1, '': 2,
-              'translation': 0}
-    best: dict[str, tuple[int, str]] = {}
-    for f in files:
-        role = (f['role'] or '').strip().lower()
-        if role not in wanted or Path(f['path'] or '').suffix.lower() not in TRANSCRIPT_TEXT_SUFFIXES:
-            continue
-        slot = 'translation' if role == 'translation' else 'transcript'
-        if slot not in best or wanted[role] < best[slot][0]:
-            best[slot] = (wanted[role], f['path'])
-    return {slot: rel for slot, (_rank, rel) in best.items()}
-
-
 def _journey_stops(entries) -> tuple[list[dict], list, list]:
     """One person's stops, from their records in the timeline's order, each
     with the pin it lands on (None for a place with no map position): the
@@ -14553,6 +14548,8 @@ class _SiteBuilder:
                                           | {_posix_rel(f, self.out_dir) for f in unit['files']})
                     rec['reads'] = sorted(set(rec['reads']) | unit['reads'])
                     rec['walks'] = sorted(set(rec['walks']) | unit['walks'])
+                    if 'no_catalog' in rec and unit.get('asked'):
+                        rec['no_catalog'] = sorted(set(rec['no_catalog']) | unit['asked'])
                 rows_html = site_sections.label_sections(
                     self._filled(tmpl.render(rows=rows).strip(), path.name))
                 self._put_text(path, text.replace(marker, rows_html, 1))
@@ -14605,6 +14602,7 @@ class _SiteBuilder:
     def _photo_of_source_key(self, sid: str) -> str | None:
         """The photo group whose page is the record `sid`, or None
         (`_source_photo_href`)."""
+        self._ask_catalog(sid)
         if self.__dict__.get('_photo_of_source') is None:
             found: dict[str, str] = {}
             pages = self._photo_page_groups()
@@ -14876,11 +14874,13 @@ class _SiteBuilder:
         (else `extracted-text`, a PDF's own words) and the first with `role:
         translation` (SPEC §14), read as plain text.
 
-        What the page may print is the record's own words (SPEC §21), cut the
-        way any published prose is: an unchecked AI reading (`<!-- AI-DRAFT
-        … -->`, the transcribe-source skill's marker) and, on a shared build,
-        `<!-- private -->` fences are left out, and a damaged marker withholds
-        the whole file with a warning. The words of a recording are held to
+        What the page may print is the record's own words (SPEC §21). Every
+        draft or accepted marker line (`_lib.check_transcript_markers`) is
+        left out of the words, and on a shared build so are `<!-- private -->`
+        fences. A transcript an AI wrote and no one has checked (a well-formed
+        `<!-- AI-DRAFT … -->`, one line or an opening and a closing line)
+        shows, with `unchecked` set so the page says so right above the words.
+        A damaged marker withholds the whole file with a warning. The words of a recording are held to
         the recording's rule (SPEC §19): a source whose recording may not play
         on this build shows no transcription either, since the words would say
         what the withheld recording does.
@@ -14906,15 +14906,16 @@ class _SiteBuilder:
                 text = path.read_text(encoding='utf-8')
             except (OSError, UnicodeDecodeError, ValueError):
                 continue   # missing on disk or unreadable: the Files list says so
-            kept, problem = withhold_private_and_drafts(text, drop_private=self._drop_private(text))
-            if problem is not None:
+            kept, marks = transcript_words_for_publication(
+                text, drop_private=self._drop_private(text))
+            if marks.problem is not None:
                 self.messages.append(
                     f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove the '
                     'draft, then rebuild. Until then its words are not shown on the record\'s page.')
                 continue
             kept = re.sub(r'<!--.*?-->', '', kept, flags=re.S).strip()
             if kept:
-                out[slot] = {'text': kept, 'unchecked': 'AI-DRAFT' in text, 'path': rel}
+                out[slot] = {'text': kept, 'unchecked': marks.unchecked, 'path': rel}
         return out['transcript'], out['translation']
 
     def _source_file_entries(self, sid: str, page_dir: Path) -> tuple[list[dict], list[dict]]:
@@ -21673,6 +21674,24 @@ class _SiteBuilder:
                    for r in self._tree_relationship_rows(a, rel) if r['other_id'] == b)
 
     def _is_living_tagged_photo(self, alias_path: str) -> bool:
+        """`_living_tagged_photo_check`, and a picture the out-of-date
+        catalog holds back noted with the page (`_note_held_picture`)."""
+        held = self._living_tagged_photo_check(alias_path)
+        if held:
+            self._note_held_picture(alias_path)
+        return held
+
+    def _note_held_picture(self, path: str) -> None:
+        """A picture held back while the photo catalog could not answer in
+        full (out of date, missing or unreadable): the page notes it
+        (`_ask_catalog`), and the first build that can read the catalog
+        builds the page again, since the fresh tags may let it through
+        (`site_changes.photos_back`). A page that held nothing back leaves
+        no trace of a picture it did not show."""
+        if self.photos_conn is None:
+            self._ask_catalog(f'{site_changes.CATALOG_HELD}{path}')
+
+    def _living_tagged_photo_check(self, alias_path: str) -> bool:
         """Return True when any person tagged to this photo in the catalog is living/unknown.
 
         Source-page image derivatives must skip photos co-tagged to living persons
@@ -23556,6 +23575,7 @@ class _SiteBuilder:
         """The catalog rows of the photos `pid` is in (`photo_people`),
         present files only; the person strip and gallery both read them."""
         if self.photos_conn is None:
+            self._ask_catalog(pid)
             return []
         try:
             return self.photos_conn.execute(
@@ -23590,6 +23610,7 @@ class _SiteBuilder:
         so the strip can pick its primary. Present files only."""
         wanted = {normalize_id(str(t)) for t in targets if t}
         if self.photos_conn is None or not wanted:
+            self._ask_catalog(*wanted)
             return []
         by_key = self._catalog_rows_by_key()
         index = self._related_photo_keys()
@@ -23770,6 +23791,11 @@ class _SiteBuilder:
         (`_photo_strip_keep`), so a photo taken on the farm with a living
         grandchild in it stays off the shared page."""
         if self.photos_conn is None:
+            if self._unit is not None:
+                # The places and records whose photos the page would show.
+                if scope is None:
+                    scope, claim_rows = self._place_scope_claims(lid)
+                self._ask_catalog(lid, *scope, *self._place_photo_sources(scope, claim_rows))
             return []
         if scope is None:
             scope, claim_rows = self._place_scope_claims(lid)
@@ -23804,6 +23830,8 @@ class _SiteBuilder:
         pictures (as the event reader lists them) and the photos marked
         `RELATED: e-…` for it."""
         view = self.event_views.get(eid)
+        if view is not None and self.photos_conn is None:
+            self._ask_catalog(eid, *(f'path:{path}' for _sid, path in view.photos))
         if view is None or self.photos_conn is None:
             return []
         rows = []
@@ -23849,6 +23877,49 @@ class _SiteBuilder:
                     pass
             self._photo_marks_cache = marks
         return self._photo_marks_cache
+
+    def _catalog_ties(self) -> set[str]:
+        """Every record the fresh catalog ties a photo to, in the words a
+        page asks with (`_ask_catalog`): the people in its photos (merged-away
+        ids as their survivors too), the sources its photos are, the people,
+        events and places a `RELATED:` names, and each photo's path
+        (`path:` and the path). A page built without the catalog that asked
+        about none of these shows what a full build shows
+        (`site_changes.photos_back`). Raises sqlite3.DatabaseError when the
+        catalog cannot be read."""
+        conn = self.photos_conn
+        out: set[str] = set()
+        for (ref,) in conn.execute('SELECT DISTINCT person_ref FROM photo_people'):
+            if ref:
+                out.add(normalize_id(str(ref)))
+                out.add(normalize_id(self._merge_survivor(normalize_id(str(ref)))))
+        for path, sid in conn.execute('SELECT path, source_id FROM photos'):
+            if sid:
+                out.add(normalize_id(str(sid)))
+            if path:
+                out.add(normalize_id(f'path:{_live_alias(path)}'))
+                out.add(normalize_id(f'path:{path}'))
+                out.add(site_changes.catalog_name_key(_live_alias(path)))
+        for m in self._photo_marks().values():
+            out |= {normalize_id(str(t)) for t in m['related']}
+        return out
+
+    def _catalog_files(self) -> set[str]:
+        """The files the fresh catalog holds, as a page's build record lists
+        what it read (`reads`: absolute, case folded where the disk folds
+        it), so a picture a page published or weighed while the catalog was
+        out of date is checked again (`site_changes.photos_back`). Raises
+        sqlite3.DatabaseError when the catalog cannot be read."""
+        out: set[str] = set()
+        for (path,) in self.photos_conn.execute('SELECT path FROM photos'):
+            if not path:
+                continue
+            try:
+                found = resolve_path(_live_alias(path), self.fha_config, self.archive_root)
+            except Exception:  # noqa: BLE001 (an unresolvable row names no file)
+                continue
+            out.add(os.path.normcase(os.path.abspath(found)))
+        return out
 
     def _group_may_ship(self, row) -> bool:
         """May a shared build show this photo at all, before the privacy
@@ -23936,8 +24007,13 @@ class _SiteBuilder:
 
     def _path_group_withheld(self, alias_path: str) -> bool:
         """`_group_withheld` for a file a source page lists, by its path: its
-        group in the catalog when the catalog knows it."""
-        return self._group_withheld(self._path_group_key(alias_path))
+        group in the catalog when the catalog knows it. Held back while the
+        catalog cannot answer in full, the page notes it
+        (`_note_held_picture`)."""
+        held = self._group_withheld(self._path_group_key(alias_path))
+        if held:
+            self._note_held_picture(alias_path)
+        return held
 
     def _path_group_key(self, alias_path: str) -> str:
         """The photo group a file belongs to in the fresh or the out-of-date
@@ -25770,8 +25846,11 @@ class _SiteBuilder:
         with none of those, nothing is shown and nothing is said. Of the
         photos that name her, the group's primary comes first, then the
         biggest face, then the path."""
-        if self.photos_conn is None or linked or not _PIL_AVAILABLE:
+        if linked or not _PIL_AVAILABLE:
             return None   # a linked preview makes no pictures (TOOLING §12)
+        if self.photos_conn is None:
+            self._ask_catalog(pid)
+            return None
         meta = self.person_meta.get(pid)
         if meta is None or self._person_is_redacted(meta):
             return None
@@ -26483,6 +26562,13 @@ class _SiteBuilder:
         its `is_primary` flag, so ranking on primary alone would hand back a
         file that cannot be read while a good sibling sat behind it."""
         if self.photos_conn is None:
+            # A record's photo by its S-id: the catalog may pick another of
+            # its files than the record's own list does. Any other reference
+            # by its file name, which is how the catalog finds a moved file.
+            if re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
+                self._ask_catalog(ref.strip())
+            elif ref.strip():
+                self._ask_catalog(site_changes.catalog_name_key(ref))
             return None
         r = ref.strip().replace('\\', '/')
 
@@ -29191,6 +29277,7 @@ class _SiteBuilder:
         (`_photo_strip_keep`), so a shared build counts no photo it holds
         back, and none showing a living or private person."""
         if self.photos_conn is None:
+            self._ask_catalog(pid)
             return {}
         counts: dict[str, int] = {}
         for r in self._photo_strip_keep(self._person_photo_rows(pid), count_unmarked=False):
@@ -32111,12 +32198,13 @@ class _SiteBuilder:
         A relative opening the site sees one real piece of the family's
         history in its own words, picked at random each time the page opens.
         An article qualifies when it is one of `_public_newspapers` and the
-        transcription its page prints (`_source_texts`: unchecked AI readings
-        and, on a shared build, private fences already cut) runs to
+        transcription its page prints (`_source_texts`: private fences already
+        cut on a shared build) runs to
         `site.featured_article_min_words`. A scan with no transcript has no
         word count and never qualifies. An article must also have a scan its
         page shows (the clipping), whose small copy (`_record_thumb`) is the
-        card's picture: the card shows the real thing. `people` names those
+        card's picture: the card shows the real thing. A transcription marked
+        as an unchecked AI reading is never quoted here. `people` names those
         the record's row names (the search file's own names, so no one the
         site leaves out). The browser picks from this list; the build
         renders the first one, so the page is complete without script and
@@ -32128,8 +32216,8 @@ class _SiteBuilder:
         for sid in self._public_newspapers():
             row = self.source_meta[sid]
             transcript, _translation = self._source_texts(sid)
-            if not transcript:
-                continue
+            if not transcript or transcript['unchecked']:
+                continue   # the home page does not quote an AI reading no one has checked
             # The article's own words: the transcriber's heading, notice and
             # page labels are not counted or quoted.
             article = _article_words(transcript['text'])
@@ -35963,19 +36051,32 @@ class _SiteBuilder:
         except OSError:
             self.external_reads[key] = None
 
+    def _ask_catalog(self, *ids) -> None:
+        """The page being built (`_unit`) asked the photo catalog about these
+        records (the photos they are in or tied to, a face cut from one, the
+        photo that is a record) while it could not answer: the catalog is
+        out of date, missing or unreadable, so the page shows none of it. Its
+        build record keeps them (`no_catalog`), so the first quick build that
+        can read the catalog rebuilds exactly the pages that asked about a
+        record the catalog now has photos for (`site_changes.photos_back`)."""
+        if self._unit is None or self.photos_conn is not None:
+            return
+        self._unit.setdefault('asked', set()).update(
+            normalize_id(str(i)) for i in ids if i)
+
     def _memo(self, cache: dict, key: str, compute):
         """`cache[key]`, worked out by `compute()` the first time. A value
         reused on a later page (a person's portrait on every relative's
         tree, a source's transcript) counts the files the first page wrote
-        and read for it as that later page's too, so a `--changed` build
-        that rebuilds only one of them still keeps the picture, and still
-        sees a change to the file."""
+        and read for it, and the records it asked the photo catalog about,
+        as that later page's too, so a `--changed` build that rebuilds only
+        one of them still keeps the picture, and still sees a change to the
+        file or the catalog."""
         token = (id(cache), key)
         if key in cache:
             effects = self._memo_effects.get(token)
             if effects and self._unit is not None:
-                for name in ('files', 'reads', 'walks'):
-                    self._unit[name].update(effects[name])
+                self._add_effects(self._unit, effects)
             return cache[key]
         outer = self._unit
         self._unit = {'files': set(), 'reads': set(), 'walks': set()}
@@ -35985,11 +36086,18 @@ class _SiteBuilder:
             effects, self._unit = self._unit, outer
             self._memo_effects[token] = effects
             if outer is not None:
-                for name in ('files', 'reads', 'walks'):
-                    outer[name].update(effects[name])
+                self._add_effects(outer, effects)
             else:
                 self.shared_files.update(effects['files'])
         return cache[key]
+
+    @staticmethod
+    def _add_effects(unit: dict, effects: dict) -> None:
+        """Count what a memo's value wrote, read and asked as `unit`'s too."""
+        for name in ('files', 'reads', 'walks'):
+            unit[name].update(effects[name])
+        if effects.get('asked'):
+            unit.setdefault('asked', set()).update(effects['asked'])
 
     def _build_unit(self, key: str, build, arg: str, plan) -> None:
         """Build one record's page (`key` is 's:'/'p:'/'l:'/'e:' and its
@@ -36009,6 +36117,14 @@ class _SiteBuilder:
         self._check_stop()
         if plan is not None and key not in plan.rebuild:
             rec = plan.previous_unit(key)
+            if 'no_catalog' in rec and getattr(plan, 'photos_back', None) is not None:
+                # Built while the catalog was out of date, and not changed by
+                # the catalog now (`site_changes.photos_back`): its warning
+                # that its pictures went unchecked against current tags no
+                # longer holds, and a full build would not give it.
+                rec = {**{k: v for k, v in rec.items() if k != 'no_catalog'},
+                       'messages': [m for m in rec['messages']
+                                    if not _is_unchecked_photo_warning(m)]}
             self._replay_unit(key, rec)
             if not plan.resume:
                 # A quick build's journal lists every page of the folder; a
@@ -36072,6 +36188,11 @@ class _SiteBuilder:
             if self._photos_held:
                 # Built with no photo catalog to read: no row of photos.
                 rec['photos_held'] = True
+            if self.photos_conn is None:
+                # Built without a catalog that can answer: what the page
+                # asked it about (`_ask_catalog`), and, by being here, that
+                # its pictures were checked against no current tags.
+                rec['no_catalog'] = sorted(unit.get('asked', ()))
             self._photo_seen_on, self._face_name_notes = seen_on, notes
             self._face_name_placed, self._unmarked_left_out = placed, unmarked
             self._recordings_without_ffmpeg = recordings_before
@@ -36991,6 +37112,7 @@ def _site_payload(
         staged = staging is not None and (plan is None or resume)
         if plan is None or resume:
             status.set_kind('full build')
+            _say_photos_left_out(builder, announce, status)
         if staged:
             if plan is None:
                 refused = _clear_staging(archive_root, out_dir, staging)     # a fresh start
@@ -37083,7 +37205,7 @@ def _site_payload(
                                     f'{patched_css} page{"s" if patched_css != 1 else ""} '
                                     f'without rebuilding them.')
                 menu_keys = site_menu.changed_keys(manifest, after)
-                came, went = site_changes.after_changes(manifest, after, menu_keys)
+                came, went = site_changes.after_changes(manifest, after, menu_keys, plan)
                 waiting = site_changes.privacy_waiting(archive_root, out_dir, plan.deferred)
                 every_page = bool(went and not waiting)
                 if menu_keys and not every_page:
@@ -37188,9 +37310,13 @@ def _site_payload(
             how = (f'Rebuilt {len(plan.rebuild)} of {records} record pages'
                    + (f', {written} of {photos} photo and gallery pages' if photos else '')
                    + ' and the lists; the rest were already up to date.')
+            back_note = site_changes.photos_back_note(plan)
+        else:
+            back_note = None
         return {'status': 'ok', 'messages': builder.messages, 'out_dir': out_dir, 'pages': pages,
                 'notes': (builder.place_notes + builder.question_notes + builder.cache_notes
-                          + ([how] if how else []) + ([menu_note] if menu_note else [])
+                          + ([how] if how else []) + ([back_note] if back_note else [])
+                          + ([menu_note] if menu_note else [])
                           + ([css_note] if css_note else [])
                           + waiting_notes),
                 'rebuilt': None if plan is None or resume else sorted(plan.rebuild),
@@ -37342,6 +37468,26 @@ def _up_to_date_payload(archive_root: Path, out_dir: Path, key: dict, *, mode: s
             'pages': key.get('pages') or 0,
             'notes': notes, 'rebuilt': [], 'deferred': [], 'skipped': [], 'swapped': True,
             'up_to_date': line}
+
+
+def _say_photos_left_out(builder: _SiteBuilder, announce, status) -> None:
+    """A full build is about to run without its photos (the photo catalog
+    is out of date, or missing or unreadable): say so now, naming `fha
+    photoindex`, so the owner can stop it and catalog the photos first
+    rather than find out at the end of a long build. The build goes on
+    either way, and the warning at the end still says it
+    (`_warn_photo_pages_left_out`). On a drawn view the sentence stays on
+    its last line while the build runs; otherwise it is printed."""
+    if not builder._photos_left_out_warning:
+        return
+    reason = _PHOTO_CATALOG_TROUBLE.get(builder.photos_status, 'the photo catalog cannot be used')
+    text = (f'{reason[:1].upper()}{reason[1:]}, so this build leaves out the photos: no Photos '
+            'page, no page for each photo, no galleries, and no row of photos on the people '
+            'and place pages. It carries on without them. To build with them, stop it '
+            '(Ctrl+C, or `fha site --stop`), run `fha photoindex`, then run `fha site` again.')
+    status.attention(site_status.PHOTOS_LEFT_OUT, text)
+    if announce is not None:
+        announce(text)
 
 
 def _resume_plan(builder: _SiteBuilder, journal, inputs: dict, *, mode: str, tools: str,
@@ -38141,8 +38287,9 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
 
     def announce(text: str) -> None:
         # Where a stopped build is carried on from, said as it starts. On a
-        # drawn view it waits for the end summary, among the notes.
-        if not screen and not getattr(args, 'quiet', False):
+        # drawn view it waits for the end summary, among the notes. Said
+        # once in a run (`--both` builds two sites that may say the same).
+        if not screen and not getattr(args, 'quiet', False) and text not in announced:
             print(text, file=sys.stderr)
             announced.add(text)   # said once: not again among the notes at the end
     try:

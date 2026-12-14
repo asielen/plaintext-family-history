@@ -1739,6 +1739,60 @@ class ProcessTestCase(unittest.TestCase):
         self.assertEqual(files[1]['role'], 'transcript')
         self.assertTrue(files[1]['file'].endswith(f'convention1-transcript_{sid}.md'))
 
+    def _attach_transcript(self, text: str, *extra: str, name: str = 'marker1') -> tuple[int, str]:
+        """Attach a transcript made of `text`; return the exit code and what
+        the command printed."""
+        page1 = self.archive / 'documents' / 'census' / f'{name}.txt'
+        page1.write_text('p1', encoding='utf-8')
+        self.assertEqual(self._run([str(page1), '--type', 'census']), EXIT_CLEAN)
+        renamed1 = next((self.archive / 'documents' / 'census').glob('*_s-*.txt'))
+        sid = renamed1.stem.split('_')[-1]
+        pre_named = self.archive / 'documents' / 'census' / f'{name}-transcript_{sid}.md'
+        pre_named.write_text(text, encoding='utf-8')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = self._run([str(renamed1), '--more', str(pre_named), 'transcript', *extra])
+        return rc, out.getvalue()
+
+    def test_more_says_at_once_when_the_site_would_leave_the_transcript_off(self) -> None:
+        # The site leaves a transcript with a damaged draft marker off the
+        # record's page. Before this, nothing said so until the site was built.
+        rc, printed = self._attach_transcript(
+            'Dear sister, the wheat is in.\nUnchecked AI-DRAFT reading.\n')
+        self.assertEqual(rc, EXIT_CLEAN)
+        self.assertIn('marker', printed)
+        self.assertIn('line 2', printed)
+        self.assertIn('off the record', printed)
+
+    def test_more_dry_run_says_it_too(self) -> None:
+        rc, printed = self._attach_transcript(
+            'Dear sister.\n<!-- /AI-DRAFT -->\n', '--dry-run')
+        self.assertEqual(rc, EXIT_CLEAN)
+        self.assertIn('line 2', printed)
+
+    def test_more_is_quiet_about_a_well_formed_marker_in_either_form(self) -> None:
+        for n, text in enumerate((
+                'Dear sister.\n\n<!-- AI-DRAFT 2026-12-01 m - read from the scan -->\n',
+                '<!-- AI-DRAFT 2026-12-01 m - read from the scan -->\nDear sister.\n'
+                '<!-- /AI-DRAFT -->\n', 'Dear sister.\n')):
+            with self.subTest(n=n):
+                rc, printed = self._attach_transcript(text, name=f'quiet{n}')
+                self.assertEqual(rc, EXIT_CLEAN)
+                self.assertNotIn('marker', printed)
+
+    def test_the_marker_note_covers_a_typed_file_with_no_role_the_site_prints(self) -> None:
+        # The site prints a text file with no role as the record's own words
+        # when the record has no transcript, so the same check applies.
+        damaged = self.archive / 'documents' / 'obit.txt'
+        damaged.parent.mkdir(parents=True, exist_ok=True)
+        damaged.write_text('Thomas Hartley died.\nAI-DRAFT reading.\n', encoding='utf-8')
+        self.assertIn('line 2', process._transcript_marker_note(damaged, '', 'obit.txt'))
+        self.assertEqual(process._transcript_marker_note(damaged, 'front', 'obit.txt'), '')
+        self.assertEqual(process._transcript_marker_note(damaged, 'page', 'obit.txt'), '')
+        scan = self.archive / 'documents' / 'scan.jpg'
+        scan.write_bytes(b'x')
+        self.assertEqual(process._transcript_marker_note(scan, '', 'scan.jpg'), '')
+
     def test_more_still_refuses_a_mismatched_sid(self) -> None:
         page1 = self.archive / 'documents' / 'census' / 'convention2.txt'
         page1.write_text('p1', encoding='utf-8')
