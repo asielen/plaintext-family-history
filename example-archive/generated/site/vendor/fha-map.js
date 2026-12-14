@@ -291,7 +291,7 @@
         if (!a || !b || a === b) continue;
         var far = arc(a, b);
         if (!longest || far > longest.far) {
-          longest = {far: far, journey: j, from: a, to: b, year: j.stops[i].year_from};
+          longest = {far: far, journey: j, from: a, to: b, year: j.stops[i].year_to};   // by the end of the stop it reaches
         }
       }
     });

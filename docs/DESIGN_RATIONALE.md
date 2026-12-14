@@ -32,7 +32,7 @@ Contents:
 22. Surname pages: feminine forms join only when the masculine form is there
 23. A recording plays on the shared site only on an explicit yes
 24. The family map draws its own outline
-25. A journey stop sits at the middle of its date
+25. A journey stop is ordered by the middle of its date and prints the years it states
 26. A family in the tree data is its parent pair
 27. The explorer keeps its own renderer on a flextree layout
 28. Records to get: one hand-kept list, and the index entries computed
@@ -591,11 +591,11 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ---
 
-## 25. A journey stop sits at the middle of its date
+## 25. A journey stop is ordered by the middle of its date and prints the years it states
 
-**The rule.** On the family map, each stop on a person's journey line is ordered and labelled by the middle of its date: "about 1840" is 1840, "186X" is 1865, "1870/1880" is 1875, and an open-ended date ("before 1895") uses the year it names. Records on the same date keep the timeline's order. Only people whose record says `living: false` have a line, and a record the shared site withholds is not a stop.
+**The rule.** On the family map, each stop on a person's journey line is ordered by the middle of its date, and prints the years the date states. The order: "about 1840" sits at 1840, "186X" at 1865, "1870/1880" at 1875, and an open-ended date ("before 1895") at the year it names. The printed years: "1989/1993" reads "1989 to 1993", "about 1840" reads "about 1840", "186X" runs 1860 to 1869, and no line prints a year the record does not state. Records on the same date keep the timeline's order. Only people whose record says `living: false` have a line, and a record the shared site withholds is not a stop.
 
-**Why.** The index widens a vague date both ways, so "about 1840" starts in 1839. Ordered by its first day, a burial "about 1901" would come before a death on 30 December 1900, and the line would visit the cemetery before the deathbed. The middle is where a vague date most likely falls, and ordering and labelling by the same year keeps the numbers along a line from running backwards. A line drawn through a withheld record would show where it was, so the line runs straight past it.
+**Why.** The index widens a vague date both ways, so "about 1840" starts in 1839. Ordered by its first day, a burial "about 1901" would come before a death on 30 December 1900, and the line would visit the cemetery before the deathbed. The middle is where a vague date most likely falls, so it orders the line. It must not be printed: a trip dated 1989/1993 (two visits) printed as "1991" names a year nobody recorded. Ordering by a span's start was tried and rejected too: a residence "1881/1895" would come before a wedding in February 1881, and a birth would be followed back by the span that began with it. A line drawn through a withheld record would show where it was, so the line runs straight past it.
 
 **Rejected.**
 

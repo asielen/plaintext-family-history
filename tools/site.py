@@ -7106,7 +7106,7 @@ def _journey_span(date_edtf, date_min, date_max) -> dict | None:
     states, the order it sorts in, and the words that print them; None when
     the record gives no usable date.
 
-    Returns {'year_from', 'year_to', 'key', 'plain', 'edtf', 'min', 'max'}.
+    Returns {'year_from', 'year_to', 'order', 'plain', 'edtf', 'min', 'max'}.
     The years are the ones the date names (`_SiteBuilder._claim_years`): a
     span "1989/1993" is 1989 to 1993, never its middle year 1991, and
     "about 1840" (`1840~`) is 1840; an open-ended date reads its one known
@@ -7115,10 +7115,13 @@ def _journey_span(date_edtf, date_min, date_max) -> dict | None:
     only a year, a month or a day, which a stop prints as its year; any
     other date prints in the timeline's words (`_stop_years`).
 
-    The sort key puts a span at its start, so "1989/1993" sorts with 1989;
-    any other date goes by the middle of its two bounds, so a burial "about
-    1901" (indexed 1900 to 1902) never sorts ahead of a death on 30
-    December 1900. Bounds are today's (Gregorian) calendar, which `date:`
+    The order is still the middle of the date's two bounds, never its first
+    day: the year of the middle (rounding up), then the middle day, so a
+    burial "about 1901" (indexed 1900 to 1902) never sorts ahead of a death
+    on 30 December 1900, and a marriage in February 1881 stays ahead of a
+    residence "1881/1895" that began before it. Only the years a stop
+    prints are the ones the date states. An open-ended date orders at its
+    one known bound. Bounds are today's (Gregorian) calendar, which `date:`
     always is (SPEC §11). No date, an unreadable one (the index's 0001 to
     9999 for both bounds), or a range written backwards gives None:
     counted, not drawn."""
@@ -7140,12 +7143,11 @@ def _journey_span(date_edtf, date_min, date_max) -> dict | None:
     else:                                  # "186X" names no year: its bounds' years
         year_from, year_to = (lo or hi).year, (hi or lo).year
     if lo is None or hi is None:
-        key = 2 * (lo or hi).toordinal()
-    elif year_from != year_to and not re.search(r'[~?%]|\.\.', edtf):
-        key = 2 * lo.toordinal()                                  # a span sorts at its start
+        known = lo or hi
+        order = (known.year, 2 * known.toordinal())
     else:
-        key = lo.toordinal() + hi.toordinal()
-    return {'year_from': year_from, 'year_to': year_to, 'key': key,
+        order = ((lo.year + hi.year + 1) // 2, lo.toordinal() + hi.toordinal())
+    return {'year_from': year_from, 'year_to': year_to, 'order': order,
             'plain': bool(_PLAIN_DATE_RE.fullmatch(edtf)), 'edtf': edtf,
             'min': date_min, 'max': date_max}
 
@@ -8071,13 +8073,14 @@ def _journey_stops(entries) -> tuple[list[dict], list, list]:
     """One person's stops, from their records in the timeline's order, each
     with the pin it lands on (None for a place with no map position): the
     family map's journeys and the person page's map read them alike.
-    Records are ordered by the year they state (`_journey_span`), a span
-    "1989/1993" at its start, equal dates keeping the timeline's order, and
-    records in a row at one pin are one stop from its first year to its
-    last.
+    Records are ordered by the middle of their date (`_journey_span`),
+    equal dates keeping the timeline's order, and records in a row at one
+    pin are one stop from its first year to its last.
 
-    Returns (stops [{'place', 'year_from', 'year_to', 'what', 'subtypes',
-    and 'years' when the dates read in words, not as bare years}], the ids
+    Returns (stops [{'place', 'year_from', 'year_to', 'what', 'years' when
+    the dates read in words, not as bare years, and the private 'records',
+    'visit' and 'subtypes' that `_stop_words` reads (`_PRIVATE_STOP_KEYS`,
+    taken off before the page)}], the ids
     of the records with no usable date, the ids of those with no pin)."""
     dated = []
     undated: list = []
@@ -8091,30 +8094,42 @@ def _journey_stops(entries) -> tuple[list[dict], list, list]:
             undated.append(c['id'])
             continue
         subtype = str(c['subtype'] or '').strip() if 'subtype' in c.keys() else ''
-        dated.append((span, lid, c['type'], subtype))
-    dated.sort(key=lambda d: (d[0]['year_from'], d[0]['key']))   # stable: equal dates keep the timeline's order
+        # An event the person is only mentioned on is no trip of theirs.
+        visit = c['type'] == 'event' and not ('mentioned' in c.keys() and c['mentioned'])
+        dated.append((span, lid, c['type'], subtype, visit))
+    dated.sort(key=lambda d: d[0]['order'])   # stable: equal dates keep the timeline's order
     stops: list[dict] = []
     spans: list[list[dict]] = []
-    for span, lid, ctype, subtype in dated:
+    for span, lid, ctype, subtype, visit in dated:
         if stops and stops[-1]['place'] == lid:
+            stops[-1]['year_from'] = min(stops[-1]['year_from'], span['year_from'])
             stops[-1]['year_to'] = max(stops[-1]['year_to'], span['year_to'])
             spans[-1].append(span)
             if ctype not in stops[-1]['what']:
                 stops[-1]['what'].append(ctype)
-            if subtype and ctype == 'event' and subtype not in stops[-1]['subtypes']:
+            stops[-1]['records'] += 1
+            stops[-1]['visit'] = stops[-1]['visit'] or visit
+            if subtype and visit and subtype not in stops[-1]['subtypes']:
                 stops[-1]['subtypes'].append(subtype)
             continue
         stops.append({'place': lid, 'year_from': span['year_from'], 'year_to': span['year_to'],
-                      'what': [ctype],
-                      'subtypes': [subtype] if subtype and ctype == 'event' else []})
+                      'what': [ctype], 'records': 1, 'visit': visit,
+                      'subtypes': [subtype] if subtype and visit else []})
         spans.append([span])
     for stop, group in zip(stops, spans):
-        if not stop['subtypes']:
-            del stop['subtypes']
         words = _stop_years_words(group)
         if words != _stop_years(stop):
             stop['years'] = words
     return stops, undated, unplaced
+
+
+# What `_journey_stops` keeps on a stop for `_stop_words` and never ships.
+_PRIVATE_STOP_KEYS = ('records', 'visit', 'subtypes')
+
+
+def _public_stop(stop: dict) -> dict:
+    """A stop as the page's data carries it."""
+    return {k: v for k, v in stop.items() if k not in _PRIVATE_STOP_KEYS}
 
 
 def _stop_years(stop: dict) -> str:
@@ -8129,14 +8144,26 @@ def _stop_years(stop: dict) -> str:
     return f'{stop["year_from"]} to {stop["year_to"]}'
 
 
+def _year_only(edtf: str) -> str:
+    """A date cut back to its years, words kept: "1871-02/1871-03" is 1871,
+    "1885-06~" is "1885~", "[..1906-05]" is "[..1906]"."""
+    cut = re.sub(r'(\d{4})-\d{2}(?:-\d{2})?', r'\1', edtf)
+    same = re.fullmatch(r'(\d{4}[~?%]*)/\1', cut)
+    return same.group(1) if same else cut
+
+
 def _stop_years_words(group: list[dict]) -> str:
     """The years of the records that make one stop, in the timeline's words
-    (`_role_years_words`): a date that is only a year, month or day counts
-    as its year, so a stop of plain dates reads as it always has ("1870 to
-    1900"), while a span, an approximate or uncertain date and an open range
-    keep their words ("1989 to 1993", "about 1840", "1989 or later")."""
+    (`_role_years_words`). One record keeps its own date words: a plain
+    date is its year, and a span, an approximate or uncertain date and an
+    open range read "1989 to 1993", "about 1840", "1989 or later". A stop
+    merged from several records prints years at each end only ("1871 to
+    about 1885"), keeping words such as "about" and "before"."""
+    if len(group) == 1:
+        sp = group[0]
+        return _role_years_words([(sp['min'], sp['max'], sp['edtf'][:4] if sp['plain'] else sp['edtf'])])
     return _role_years_words([
-        (sp['min'], sp['max'], sp['edtf'][:4] if sp['plain'] else sp['edtf']) for sp in group])
+        (sp['min'], sp['max'], _year_only(sp['edtf'])) for sp in group])
 
 
 def _journey_years(journeys: list[dict]) -> list[int] | None:
@@ -16033,7 +16060,7 @@ class _SiteBuilder:
             if pid not in claim_subjects(c['type'], pairs):
                 continue
             coords = self._place_coords(c['place_id'])
-            entries.append((c, coords[2] if coords else None))
+            entries.append((dict(c, mentioned=pid in _only_mentioned(pairs)), coords[2] if coords else None))
         return entries
 
     def _person_map(self, pid: str, page_dir: Path) -> dict | None:
@@ -16074,7 +16101,7 @@ class _SiteBuilder:
             listed.append({'n': n, 'html': self._place_html(None, lid, page_dir),
                            'years': _stop_years(stop)})
         payload = {'version': 1, 'places': places,
-                   'stops': [{k: v for k, v in stop.items() if k != 'subtypes'} for stop in stops]}
+                   'stops': [_public_stop(stop) for stop in stops]}
         return {'json': self._site_json(payload), 'stops': listed}
 
     def _person_recordings(self, pid: str, page_dir: Path) -> list[dict]:
@@ -18231,7 +18258,8 @@ class _SiteBuilder:
             coords = self._place_coords(c['place_id'])
             for pid in dict.fromkeys(placed):
                 if self._map_traveller(pid):
-                    lives.setdefault(pid, []).append((c, coords[2] if coords else None))
+                    lives.setdefault(pid, []).append(
+                        (dict(c, mentioned=pid in _only_mentioned(pairs)), coords[2] if coords else None))
             if coords is None:
                 # Listed under the first place a shared build may show, so a
                 # restricted address is never named in the list (SPEC §15).
@@ -18305,8 +18333,8 @@ class _SiteBuilder:
         timeline's order, each with the pin it lands on. A record at a place
         with no map position on its `within:` chain counts in `unplaced`, one
         with no usable date in `undated`; neither is drawn. The rest are
-        stops, ordered by the year each states (`_journey_span`, a span at
-        its start) with the timeline's order breaking ties, and records in a row at one pin are
+        stops, ordered by the middle of each date (`_journey_span`) with the
+        timeline's order breaking ties, and records in a row at one pin are
         one stop from its first year to its last. Two stops or more make a
         journey; one stop draws no line.
 
@@ -18326,7 +18354,9 @@ class _SiteBuilder:
             homes = {b.town.key for b in self._person_town_boxes(pid)}
             for stop in stops:
                 stop['words'] = self._stop_words(stop, homes)
-                stop.pop('subtypes', None)
+            for stop in stops:
+                for key in _PRIVATE_STOP_KEYS:
+                    stop.pop(key, None)
             name = self.person_meta[pid]['name'] or fmt_id_display(pid)
             # The face the person picker shows beside the name (plan W6):
             # their page's portrait, else its drawn picture.
@@ -18349,10 +18379,14 @@ class _SiteBuilder:
         line names it, with the right "in" or "at"); never the archive's
         type word ("Halifax, 1828, residence").
 
-        A record of no kind with a verb of its own (an event, a note) at a
-        town the person never lived in is a visit, as the timeline words it
-        (`site_milestones.event_words`: "Visited Rome", "Hunting trip in
-        Rome"), never "Recorded in", which reads like a census entry.
+        An `event` claim (one that names the person as more than mentioned)
+        at a town the person never lived in is a visit, as the timeline
+        words it (`site_milestones.event_words`: "Visited Rome", "Hunting
+        trip in Rome"). Any other record with no verb of its own (a note, a
+        name, a tie, or an event the person is only mentioned on) at such a
+        town reads "In Rome": nothing says they went. Neither reads
+        "Recorded in", which sounds like a census entry; that stays for a
+        town they lived in.
         `homes` is the keys of the towns the person lived in, their place
         boxes (`_person_town_boxes`); with none known, nothing says the
         place is away, and the stop keeps "Recorded in"."""
@@ -18361,20 +18395,24 @@ class _SiteBuilder:
         lid = stop['place']
         place = self._place_short_words(None, lid)[1] or self.place_names.get(lid) or fmt_id_display(lid)
         if verb is None:
-            if homes and self._town_of(lid, None).key not in homes:
+            away = bool(homes) and self._town_of(lid, None).key not in homes
+            if away and stop.get('visit'):
                 subtypes = stop.get('subtypes') or []
-                kind = subtypes[0] if len(subtypes) == 1 and kinds == ['event'] else ''
+                kind = subtypes[0] if len(subtypes) == 1 else ''
                 if kind and kind.lower().replace('-', ' ') != 'visit':
-                    prep = self._place_prep(lid)
-                    return site_milestones.event_words(kind, f'{prep} {place}')
+                    return site_milestones.event_words(kind, f'{self._place_prep(lid)} {place}')
                 return f'Visited {place}'
+            if away:
+                return f'{self._place_prep(lid).capitalize()} {place}'
             verb = 'Recorded in'
-        # An event verb says what happened on one date. A stop that runs over
-        # years, or holds more than one kind of record (a wedding, then
-        # fourteen years of census records), is a stay
-        # if the records say the person lived, served, studied or worked
-        # there, and otherwise only "in": never "Married in" for a span.
-        if stop.get('year_from') != stop.get('year_to') or len(kinds) > 1:
+        # An event verb says what happened on one date. A stop merged from
+        # several records that run over years, or hold more than one kind of
+        # record (a wedding, then fourteen years of census records), is a
+        # stay if the records say the person lived, served, studied or
+        # worked there, and otherwise only "in": never "Married in" for a
+        # span. One record dated as a span (a birth "1838/1840") keeps its
+        # own verb.
+        if stop.get('records', 1) > 1 and (stop.get('year_from') != stop.get('year_to') or len(kinds) > 1):
             stay = next((_STOP_VERBS[k] for k in ('residence', 'census', 'military', 'education', 'occupation')
                          if k in kinds), None)
             verb = stay or 'In'

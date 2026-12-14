@@ -497,9 +497,42 @@ class LifeMapRangeTests(_Person):
         self.assertEqual(stops[1]['words'], 'Living in Fairview')   # one stop with the census year, still a stay
         self.assertNotIn('Visited', json.dumps(stops))
 
-    def test_a_note_at_a_town_he_never_lived_in_is_a_visit(self):
+    def test_a_note_at_a_town_he_never_lived_in_is_not_called_a_visit(self):
+        # Only an event is a trip. A note there says where, nothing more.
         self.away('1885', ctype='note', value='Noted in a letter')
-        self.assertEqual(self.stops()[-1]['words'], 'Visited Pellham')
+        self.assertEqual(self.stops()[-1]['words'], 'In Pellham')
+
+    def test_an_event_that_only_mentions_him_is_not_his_trip(self):
+        self.away('1885', roles={THOMAS: 'mentioned'})
+        self.assertEqual(self.stops()[-1]['words'], 'In Pellham')
+
+    def test_one_record_dated_as_a_span_keeps_its_own_verb(self):
+        for ctype, words in (('birth', 'Born in Pellham'), ('marriage', 'Married in Pellham'),
+                             ('death', 'Died in Pellham'), ('burial', 'Buried in Pellham')):
+            with self.subTest(ctype=ctype):
+                self.conn.execute("DELETE FROM claim_persons WHERE claim_id = 'c-2000000009'")
+                self.conn.execute("DELETE FROM claims WHERE id = 'c-2000000009'")
+                self.away('1938/1940', ctype=ctype, value='At Pellham')
+                stops = self.stops()
+                trip = next(st for st in stops if st['place'] == PELLHAM)
+                self.assertEqual(trip['words'], words)
+                self.assertEqual((trip['year_from'], trip['year_to']), (1938, 1940))
+
+    def test_several_records_at_one_town_print_years_at_each_end(self):
+        self.away('1871-02/1871-03', ctype='marriage', value='Married at Fairview', place=FAIRVIEW)
+        lo, hi = _lib.edtf_bounds('1885~')
+        self._seed_claim('c-2000000005', REG, 'residence', 'Lived in Fairview', persons=(THOMAS,),
+                         date_edtf='1885~', date_min=lo)
+        self.conn.execute('UPDATE claims SET place_id = ?, date_max = ? WHERE id = ?',
+                          (FAIRVIEW, hi, 'c-2000000005'))
+        stop = next(st for st in self.stops() if st['place'] == FAIRVIEW)
+        self.assertEqual(stop['years'], '1871 to about 1885')
+        self.assertEqual(stop['words'], 'Living in Fairview')
+
+    def test_the_longest_move_is_by_the_year_the_stop_ends(self):
+        js = (ROOT / 'tools' / 'templates' / 'vendor' / 'fha-map.js').read_text(encoding='utf-8')
+        self.assertIn('year: j.stops[i].year_to}', js)
+        self.assertNotIn('year: j.stops[i].year_from}', js)
 
     def test_about_and_unsure_dates_keep_their_words(self):
         for edtf, words, year in (('1990~', 'about 1990', 1990), ('1990?', '1990 (unconfirmed)', 1990),
@@ -519,12 +552,18 @@ class LifeMapRangeTests(_Person):
         self.assertEqual(trip['years'], _lib_words('1989/..'))
         self.assertNotIn('1991', self._read('map.html'))
 
-    def test_a_range_sorts_at_its_start(self):
-        # 1989/1993 starts before the 1990 census, whose middle year is later.
-        self.at('c-2000000003', REG, 'residence', 'Lived in Fairview', '1990', FAIRVIEW)
-        self.away('1989/1993')
-        stops = self.stops()
-        self.assertEqual([s['place'] for s in stops], [EASTON, FAIRVIEW, PELLHAM, FAIRVIEW])
+    def test_a_range_never_moves_a_stop_ahead_of_a_record_that_came_first(self):
+        # The line follows the middle of each date, so a residence "1881/1895"
+        # that began before a February 1881 wedding still comes after it.
+        self.away('1881-02-14', ctype='marriage', value='Married at Pellham')
+        self.at('c-2000000003', REG, 'residence', 'Lived in Easton', '1881/1895', EASTON)
+        self.assertEqual([s['place'] for s in self.stops()], [EASTON, FAIRVIEW, PELLHAM, EASTON])
+
+    def test_a_birth_is_not_followed_back_by_the_span_that_began_with_it(self):
+        self.away('1840-06-01', ctype='birth', value='Born at Pellham')
+        self.at('c-2000000003', REG, 'residence', 'Lived in Easton', '1840/1849', EASTON)
+        self.assertEqual([s['words'] for s in self.stops()],
+                         ['Born in Pellham', 'Living in Easton', 'Living in Fairview'])
 
     def test_a_residence_span_on_the_page_map_is_its_years(self):
         self.away('1913/1919', ctype='residence', value='Lived in Pellham')
@@ -537,7 +576,6 @@ class LifeMapRangeTests(_Person):
 
 
 def _lib_words(edtf: str) -> str:
-    import site as _site_module  # noqa: F401  (tools/site.py, not the stdlib module)
     return base.site._humanize_edtf(edtf)
 
 
