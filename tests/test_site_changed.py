@@ -607,17 +607,107 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_matches_full()
         self.assertFalse((self.out / 'sources' / 's-3m7k9n2p4q.html').exists())
 
-    def test_deleting_the_only_marriage_record_ends_its_family_page(self) -> None:
-        """Calvin and Harriet both have pages, so their marriage has a family
-        page; with its one record gone the page goes, and pages not rebuilt
-        could still link to it, so every page is built."""
+    def test_deleting_the_only_marriage_record_keeps_their_family_page_unmarried(self) -> None:
+        """Calvin and Harriet have a son together, so with their one marriage
+        record gone their family page stays at the same address, with no
+        marriage on it, as a full build makes it."""
         family = self.out / 'families' / 'p-8h9jkambne_p-fa7541e871.html'
-        self.assertTrue(family.is_file())
+        self.assertIn('Husband', family.read_text(encoding='utf-8'))
         (self.root / MARRIAGE_1898).unlink()
-        self.assert_full(self.changed_build())
+        self.changed_build()
         self.assert_matches_full()
         self.assertFalse((self.out / 'sources' / 's-fb2345678c.html').exists())
+        page = family.read_text(encoding='utf-8')
+        self.assertNotIn('Husband', page)
+        self.assertIn('Warren Calvin Hartley', page)
+
+    def test_a_marriage_set_back_to_suggested_rebuilds_the_family_page_with_nothing_waiting(self) -> None:
+        """Calvin and Harriet's one marriage claim goes back to suggested: their
+        family page stays, now with no marriage on it, and the quick build
+        makes every page a full build would with nothing left waiting, so the
+        folder is ready to share at once."""
+        family = self.out / 'families' / 'p-8h9jkambne_p-fa7541e871.html'
+        self.edit(MARRIAGE_1898, 'status: accepted', 'status: suggested')
+        self.changed_build()
+        self.assertEqual(self.pending(), [])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        self.assert_matches_full()
+        self.assertNotIn('Husband', family.read_text(encoding='utf-8'))
+        self.edit(MARRIAGE_1898, 'status: suggested', 'status: accepted')
+        self.changed_build()
+        self.assertEqual(self.pending(), [])
+        self.assert_matches_full('accepted again')
+        self.assertIn('Husband', family.read_text(encoding='utf-8'))
+
+    def test_two_parents_never_married_get_their_family_page_as_a_full_build_does(self) -> None:
+        """Warren and Clara are named together only as Edith's parents, with
+        no marriage on record: their family page goes when the record stops
+        naming Clara, comes back when it names her again, and the pages that
+        link it follow each time."""
+        notes = 'sources/other/bradford-family-genealogy-notes_s-fc3456789d.md'
+        family = self.out / 'families' / 'p-6f7g8h9jka_p-7g8h9jkamb.html'
+        self.assertTrue(family.is_file())
+        self.assertIn('families/p-6f7g8h9jka_p-7g8h9jkamb.html',
+                      (self.out / 'persons' / 'p-7g8h9jkamb.html').read_text(encoding='utf-8'))
+        self.edit(notes, '    - "[[p-7g8h9jkamb|Clara Mabel Frost]]"\n  status: accepted', '  status: accepted')
+        self.edit(notes, 'parent: [p-6f7g8h9jka, p-7g8h9jkamb]', 'parent: [p-6f7g8h9jka]')
+        self.changed_build()
+        self.assert_matches_full('Clara no longer named')
         self.assertFalse(family.exists())
+        self.edit(notes, '    - "[[p-6f7g8h9jka|Warren Calvin Hartley]]"\n  status: accepted',
+                  '    - "[[p-6f7g8h9jka|Warren Calvin Hartley]]"\n'
+                  '    - "[[p-7g8h9jkamb|Clara Mabel Frost]]"\n  status: accepted')
+        self.edit(notes, 'parent: [p-6f7g8h9jka]', 'parent: [p-6f7g8h9jka, p-7g8h9jkamb]')
+        self.changed_build()
+        self.assert_matches_full('Clara named again')
+        self.assertTrue(family.is_file())
+
+    def test_two_parents_whose_only_child_is_held_back_lose_their_page(self) -> None:
+        """Edith is Warren and Clara's only child together: held back by
+        request, her page and their family page go at once and no page links
+        either. Like any person held back, she goes into the pending-rebuild
+        log as a privacy entry, and the pages it names wait for the full
+        build (other people's chart data renumbers its Private cards); the
+        full build brings both pages back once she is shown again."""
+        edith = 'people/stubs/hartley__edith_louise_p-5e6f7g8h9j.md'
+        family = self.out / 'families' / 'p-6f7g8h9jka_p-7g8h9jkamb.html'
+        self.assertTrue(family.is_file())
+        self.edit(edith, 'living: false', 'living: false\nrestricted: by-request')
+        # A privacy change: logged for the full build, as for any person
+        # held back; her parents' family page goes at once all the same.
+        self.assert_privacy_waiting(self.changed_build(), 'p-5e6f7g8h9j',
+                                    exact_for=['p-5e6f7g8h9j'])
+        self.assertFalse(family.exists())
+        for page in self.out.rglob('*.html'):
+            self.assertNotIn('p-6f7g8h9jka_p-7g8h9jkamb', page.read_text(encoding='utf-8'), page)
+        self.edit(edith, 'living: false\nrestricted: by-request', 'living: false')
+        self.changed_build()
+        self.full_build()
+        self.assert_matches_full('Edith shown again')
+        self.assertTrue(family.is_file())
+
+    def test_a_marriage_recorded_later_keeps_the_family_page_where_it_was(self) -> None:
+        """George and Edith's family page is at the same address before and
+        after a marriage record for them, and only then says married."""
+        family = self.out / 'families' / 'p-4d5e6f7g8h_p-5e6f7g8h9j.html'
+        self.assertNotIn('Husband', family.read_text(encoding='utf-8'))
+        self.write('sources/vital-record/bradford-hartley-marriage_s-fe7a7a7a7a.md',
+                   '---\nid: s-fe7a7a7a7a\ntitle: Bradford and Hartley marriage record\n'
+                   'source_type: vital-record\ncitation: "Marriage register."\n---\n\n'
+                   '## Claims\n```yaml\n'
+                   '- value: George Arthur Bradford married Edith Louise Hartley\n'
+                   '  id: c-fe7a7a7a7a\n  type: marriage\n  date: 1952-06-07\n'
+                   '  persons:\n    - "[[p-4d5e6f7g8h|George Arthur Bradford]]"\n'
+                   '    - "[[p-5e6f7g8h9j|Edith Louise Hartley]]"\n'
+                   '  status: accepted\n  reviewed: 2026-06-14\n  reviewed_by: human\n'
+                   '  roles:\n    spouse: [p-4d5e6f7g8h, p-5e6f7g8h9j]\n```\n')
+        self.changed_build()
+        self.assert_matches_full()
+        page = family.read_text(encoding='utf-8')
+        self.assertIn('Husband', page)
+        self.assertIn('m. 1952', page)
+        self.assertEqual(len(list((self.out / 'families').glob('p-4d5e6f7g8h_*'))), 1)
+
     def test_source_file_renamed(self) -> None:
         old = self.root / MARRIAGE_1898
         old.rename(old.with_name('calvin-harriet-marriage_s-fb2345678c.md'))
@@ -1467,6 +1557,157 @@ class TestChangedBuildLinked(_ArchiveCase):
         self.assert_targeted(result)
         self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
         self.assertEqual(lint.pending_site_rebuilds(self.root), ([], []))
+
+
+class TestChangedBuildLinkedPrivacy(_ArchiveCase):
+    """The preview withholds nothing but says on its pages what the family
+    site holds back. After a privacy edit a quick build of the preview
+    rebuilds the pages whose words that changes, so it matches a full
+    preview build with nothing left waiting (#783)."""
+
+    linked = True
+
+    def assert_preview_up_to_date(self, result: dict) -> None:
+        self.assert_targeted(result)
+        self.assertEqual(self.pending(), [])
+        self.assertNotIn(site_changes.PREVIEW_WAITING, result['notes'])
+        self.assertNotIn(site_changes.PRIVACY_WAITING, result['notes'])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        self.assert_matches_full()
+
+    def test_a_restricted_place_says_so_on_its_page_at_once(self) -> None:
+        """Easton marked restricted: its preview page says it is not on the
+        shared site after a quick build, as after a full one."""
+        page = self.out / 'places' / f'{EASTON}.html'
+        self.assertNotIn('Not on the shared site', page.read_text(encoding='utf-8'))
+        self.edit('places/places.yaml', '  name: Easton\n', '  name: Easton\n  restricted: true\n')
+        result = self.changed_build()
+        self.assertIn(f'l:{EASTON}', result['rebuilt'])
+        self.assertIn('Not on the shared site', page.read_text(encoding='utf-8'))
+        self.assert_preview_up_to_date(result)
+
+    def test_a_place_restricted_then_opened_again(self) -> None:
+        self.edit('places/places.yaml', '  name: Easton\n', '  name: Easton\n  restricted: true\n')
+        self.changed_build()
+        self.edit('places/places.yaml', '  name: Easton\n  restricted: true\n', '  name: Easton\n')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_an_address_no_longer_restricted(self) -> None:
+        self.edit('places/places.yaml', '  coords: [39.8123, -95.6045]\n  restricted: true\n',
+                  '  coords: [39.8123, -95.6045]\n')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_a_town_restricted_with_addresses_inside(self) -> None:
+        """Fairview restricted: the addresses inside it say whose restriction
+        they take."""
+        self.edit('places/places.yaml', '- id: l-7c1a9f4e22\n  name: Fairview\n',
+                  '- id: l-7c1a9f4e22\n  name: Fairview\n  restricted: true\n')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_person_marked_living_then_not(self) -> None:
+        self.edit(CALVIN, 'living: false', 'living: true')
+        self.assert_preview_up_to_date(self.changed_build())
+        self.edit(CALVIN, 'living: true', 'living: false')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_person_by_request(self) -> None:
+        self.edit(CALVIN, 'living: false', 'living: false\nrestricted: by-request')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_claim_restricted(self) -> None:
+        self.edit(MARRIAGE_1898, '  status: accepted\n', '  status: accepted\n  restricted: true\n')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_source_restricted(self) -> None:
+        self.edit(MARRIAGE_1898, 'source_class: original', 'source_class: original\nrestricted: true')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_face_tag_added(self) -> None:
+        self.edit(JAMES, '\ncreated:', '\nface_tags: [Jim]\ncreated:')
+        self.assert_preview_up_to_date(self.changed_build())
+
+    def test_a_setting_changed_is_said_plainly(self) -> None:
+        """A change to fha.yaml can reach every page: it waits for a full
+        preview build, and the quick build says so in the preview's own
+        words, with the command that refreshes it, never the shared site's
+        "before sharing" line."""
+        self.edit('fha.yaml', 'archive_name: The Hartley Family Archive',
+                  'archive_name: The Hartley and Bradford Archive')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertIn(('*', 'privacy'), self.pending())
+        self.assertIn(site_changes.PREVIEW_WAITING, result['notes'])
+        self.assertIn('fha site --linked --full', site_changes.PREVIEW_WAITING)
+        self.assertNotIn(site_changes.PRIVACY_WAITING, result['notes'])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        # The next quick build says it again until the full build.
+        again = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
+        self.assertIn(site_changes.PREVIEW_WAITING, again['notes'])
+        self.full_build()
+        self.assert_matches_full()
+
+    def test_a_deleted_living_person_leaves_nothing_waiting(self) -> None:
+        """Amy Tillman, living, deleted: her page goes at once, and nothing
+        is left to say the preview is out of date."""
+        (self.root / 'people/stubs/tillman__amy_p-c3erm9dtf3.md').unlink()
+        self.assert_preview_up_to_date(self.changed_build())
+        self.assertFalse((self.out / 'persons' / 'p-c3erm9dtf3.html').exists())
+
+    def test_a_restricted_record_deleted_leaves_nothing_waiting(self) -> None:
+        self.edit(LODGE_ROSTER, '\n---\n', '\nrestricted: true\n---\n')
+        self.changed_build()
+        (self.root / LODGE_ROSTER).unlink()
+        self.assert_preview_up_to_date(self.changed_build())
+
+
+EASTON = 'l-hs0wwyd15z'
+
+
+class TestChangedBuildLinkedPrivacyWithPhotos(_ArchiveCase):
+    """The same with the photo catalog, on the preview (#783)."""
+
+    linked = True
+    photos = True
+
+    def test_a_person_in_a_photo_marked_living(self) -> None:
+        self.edit(CALEB, 'living: false', 'living: true')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertEqual(self.pending(), [])
+        self.assert_matches_full()
+
+    def test_a_quick_build_with_nothing_to_do_still_says_so(self) -> None:
+        """After an fha.yaml change, a quick build that finds nothing to
+        rebuild (it stops at once, `site_noop`) still says the preview waits;
+        a full build clears it. With the photo catalog, as only a build with
+        a current catalog can stop at once."""
+        self.edit('fha.yaml', 'archive_name: The Hartley Family Archive',
+                  'archive_name: The Hartley and Bradford Archive')
+        self.changed_build()
+        again = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
+        self.assertTrue(again.get('up_to_date'), again['notes'])
+        self.assertIn(site_changes.PREVIEW_WAITING, again['notes'])
+        self.full_build()
+        again = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
+        self.assertTrue(again.get('up_to_date'), again['notes'])
+        self.assertNotIn(site_changes.PREVIEW_WAITING, again['notes'])
+
+    def test_marked_living_while_the_catalog_is_out_of_date(self) -> None:
+        """Caleb marked living and `fha index` run, but not `fha photoindex`:
+        the build leaves the photo section out, as a full build would, while
+        pages it did not rebuild still show their photos. It says so in
+        plain words with the command that refreshes them, and `fha
+        photoindex` then one quick build put every page right."""
+        self.edit(CALEB, 'living: false', 'living: true')
+        _quiet(index_mod.update_index, self.root, {}, changed=True)
+        result = _quiet(site.run_site, self.root, self.out, linked=self.linked, changed=True)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        self.assert_targeted(result)
+        self.assertTrue(any(reason == 'privacy' for _e, reason in self.pending()), self.pending())
+        self.assertIn(site_changes.PREVIEW_WAITING, result['notes'])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        self.assert_targeted(self.changed_build())
+        self.assert_matches_full()
 
 
 class TestChangedBuildMenu(_ArchiveCase):
