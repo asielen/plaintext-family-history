@@ -704,7 +704,7 @@ class PaperTests(unittest.TestCase):
             page = Path(tmp) / 'p.html'
             page.write_text(self.PAGE.format(css=(ROOT / 'design' / 'styles.css').as_uri()),
                             encoding='utf-8')
-            cdp = Cdp(CHROME)
+            cdp = Cdp(CHROME, shared=True)   # a fresh tab of the run's one Chrome
             try:
                 cdp.paper()
                 cdp.open(page.as_uri())
@@ -748,7 +748,7 @@ class RecordRowAgeTests(unittest.TestCase):
             page = Path(tmp) / 'p.html'
             page.write_text(self.PAGE.format(css=(ROOT / 'design' / 'styles.css').as_uri()),
                             encoding='utf-8')
-            cdp = Cdp(CHROME, 1440, 900)
+            cdp = Cdp(CHROME, 1440, 900, shared=True)
             try:
                 cdp.open(page.as_uri())
                 got = cdp.value(

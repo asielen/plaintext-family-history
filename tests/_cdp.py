@@ -198,6 +198,14 @@ class _Browser:
 
 _shared = None
 
+# A page whose own scripts have all run: it has loaded, its fonts are in, every
+# picture has arrived or failed, and the chart and map scripts it loads late
+# (`fha/lazy`, see vendor/fha-site.js) have arrived and run. `w` is the page's
+# window and `d` its document, so a page in a frame can be asked too.
+PAGE_READY = ("(d.readyState === 'complete' && d.fonts.status === 'loaded'"
+              " && Array.prototype.every.call(d.images, function (i) { return i.complete || i.loading === 'lazy'; })"
+              " && (!d.querySelector('script[type=\"fha/lazy\"]') || !!w.FHA_LAZY_LOADED))")
+
 
 def shared_browser(chrome: str) -> '_Browser':
     """This process's one Chrome, started on first use (again if it died)."""
@@ -308,6 +316,23 @@ class Cdp(_Ws):
         self.send('Emulation.setVirtualTimePolicy', policy='pauseIfNetworkFetchesPending', budget=budget_ms)
         self.wait_event('Emulation.virtualTimeBudgetExpired', max(1, end - time.time()))
         return self.value('document.documentElement.outerHTML')
+
+    def frames(self, n=2):
+        """Wait until the page has drawn `n` more frames: whatever a change
+        set off (a resize, a relayout, a redraw it asked for) has run and
+        been painted. A ready condition, not a pause of a fixed length."""
+        self.value('new Promise(function (done) { var left = %d; (function next() {'
+                   ' if (left-- <= 0) done(true); else requestAnimationFrame(next); })(); })' % n)
+
+    def color_scheme(self, scheme):
+        """The reader's light or dark setting ('light' or 'dark'), as
+        `--blink-settings=preferredColorScheme` gave a Chrome of its own."""
+        self.send('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': scheme}])
+
+    def pdf(self):
+        """The page on paper, as `chrome --print-to-pdf --no-pdf-header-footer`
+        prints it: Letter, the default margins, no header or footer line."""
+        return base64.b64decode(self.send('Page.printToPDF', displayHeaderFooter=False)['data'])
 
     def phone(self, width=390, height=844):
         """A real phone: a mobile viewport at three device pixels to a CSS one, with touch."""

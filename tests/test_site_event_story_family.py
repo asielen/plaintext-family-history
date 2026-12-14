@@ -39,6 +39,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 from example_site import example_site  # noqa: E402
+from _cdp import dump_dom  # noqa: E402  (one Chrome for the whole run)
 
 _spec = importlib.util.spec_from_file_location('fha_site_esf', ROOT / 'tools' / 'site.py')
 site = importlib.util.module_from_spec(_spec)
@@ -303,10 +304,8 @@ class ChartsControlsTests(unittest.TestCase):
     def dom(self, rel: str) -> str:
         out, _res = example_site(site)
         url = (out / rel.split('#')[0]).as_uri() + ('#' + rel.split('#')[1] if '#' in rel else '')
-        r = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                            '--virtual-time-budget=4000', '--dump-dom', url],
-                           capture_output=True, text=True, encoding='utf-8', timeout=120)
-        return r.stdout
+        # A tab of the run's one Chrome, read once the chart is drawn.
+        return dump_dom(CHROME, url, timeout=60, until="!!document.querySelector('[data-chart-body] svg')")
 
     def test_the_script_keeps_the_pressed_states_and_fills_the_width(self):
         dom = self.dom('charts.html#start=p-de957bcda1&type=descendants')

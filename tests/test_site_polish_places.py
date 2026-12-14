@@ -133,7 +133,7 @@ class NotFoundOnAFolderHost(SharedBuild):
                     pass
             server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Host)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            cdp = Cdp(CHROME, 1050, 800)
+            cdp = Cdp(CHROME, 1050, 800, shared=True)   # a fresh tab of the run's one Chrome
             try:
                 cdp.send('Page.enable')
                 cdp.send('Emulation.setFocusEmulationEnabled', enabled=True)
@@ -475,15 +475,14 @@ class CrowdedMapInChrome(unittest.TestCase):
 
     def _look(self, width, hash_=''):
         import json
-        import time
         from _cdp import Cdp
-        cdp = Cdp(CHROME, width, 1700)
+        cdp = Cdp(CHROME, width, 1700, shared=True)   # a fresh tab of the run's one Chrome
         try:
             if width < 600:
                 cdp.phone(width, 844)
             cdp.open(self.url + hash_)
             cdp.wait_for("document.querySelectorAll('.map-label').length > 0", 20, 'the map to draw')
-            time.sleep(1.5)
+            cdp.frames()   # the names placed for the drawing as shown, and painted
             data = json.loads(cdp.value(_MEASURE))
             data['stops'] = cdp.value("(function () { var l = document.querySelector('.map-stops');"
                                       " return l ? l.getBoundingClientRect().height + ',' + l.children.length : ''; })()")
@@ -514,17 +513,16 @@ class CrowdedMapInChrome(unittest.TestCase):
         # Fairview (1840), Kettle Creek (1860), Fairview (1880): at 1850 only
         # the first stop has happened, so Fairview is "1", not "1, 3", and
         # the list under the map holds that one stop.
-        import time
         from _cdp import Cdp
-        cdp = Cdp(CHROME, 1440, 1700)
+        cdp = Cdp(CHROME, 1440, 1700, shared=True)   # a fresh tab of the run's one Chrome
         try:
             cdp.open(self.url + f'#person={SLIDER}')
             cdp.wait_for("document.querySelectorAll('.map-stops li').length === 3", 20, 'the list')
-            time.sleep(1.0)
+            cdp.frames()   # the followed journey drawn and named
             cdp.value("(function () { var i = document.getElementById('fha-map-year'); i.value = '1850';"
                       " i.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()")
             cdp.wait_for("document.querySelectorAll('.map-stops li').length === 1", 5, 'the list to follow the year')
-            time.sleep(0.5)
+            cdp.frames()   # the names placed again for that year
             named = cdp.value("Array.from(document.querySelectorAll('text.map-label.is-named'))"
                               ".map(function (t) { return t.textContent; }).join('|')")
             self.assertIn('1 Fairview', named)
@@ -544,15 +542,14 @@ class CrowdedMapInChrome(unittest.TestCase):
         # A real press and release (not element.click()): the map must not
         # redraw its names between them, or the click lands on a new node.
         import json
-        import time
         from _cdp import Cdp
-        cdp = Cdp(CHROME, 1440, 1700)
+        cdp = Cdp(CHROME, 1440, 1700, shared=True)   # a fresh tab of the run's one Chrome
         try:
             cdp.open(self.url + f'#person={EMIGRANT}')
             cdp.wait_for("document.querySelectorAll('text.map-cluster').length > 0", 20, 'the marker to draw')
-            time.sleep(1.5)
+            cdp.frames()   # the names and the marker placed for the drawing as shown
             cdp.value("document.querySelector('svg.map-svg').scrollIntoView()")
-            time.sleep(0.5)
+            cdp.frames()   # the scroll done and painted
             box = json.loads(cdp.value("(function () { var b = document.querySelector('text.map-cluster')"
                                        ".getBoundingClientRect(); return JSON.stringify([b.left + b.width / 2,"
                                        " b.top + b.height / 2]); })()"))

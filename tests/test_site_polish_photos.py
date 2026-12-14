@@ -155,7 +155,7 @@ class PhonePaperAndOwnerCardTests(tg._Galleries):
     big = 130
 
     def _open(self, rel, *, phone=False, paper=False, width=1050):
-        cdp = Cdp(CHROME, width=width)
+        cdp = Cdp(CHROME, width=width, shared=True)   # a fresh tab of the run's one Chrome
         self.addCleanup(cdp.close)
         if phone:
             cdp.phone()
@@ -193,7 +193,7 @@ class PhonePaperAndOwnerCardTests(tg._Galleries):
 
     def test_with_script_off_the_cut_off_line_shows_on_screen(self):
         # The page's own rule must beat the style sheet's `display: none`.
-        cdp = Cdp(CHROME)
+        cdp = Cdp(CHROME, shared=True)
         self.addCleanup(cdp.close)
         cdp.send('Emulation.setScriptExecutionDisabled', value=True)
         cdp.send('Page.enable')

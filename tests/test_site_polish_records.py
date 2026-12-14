@@ -141,7 +141,7 @@ class RecordPageOrderTests(_Words):
 @unittest.skipUnless(site._PIL_AVAILABLE and CHROME, 'Pillow or Chrome is not installed')
 class RecordInTheBrowserTests(_Words):
     def chrome(self, width=1050, height=900, phone=False, paper=False):
-        cdp = Cdp(CHROME, width, height)
+        cdp = Cdp(CHROME, width, height, shared=True)   # a fresh tab of the run's one Chrome
         self.addCleanup(cdp.close)
         if phone:
             cdp.phone()
@@ -189,7 +189,7 @@ class RecordInTheBrowserTests(_Words):
 
     def test_on_a_laptop_a_recordings_words_run_beside_its_player(self):
         RecordingTests.seed_interview(self, lines=80)
-        cdp = Cdp(CHROME, 1050, 900)
+        cdp = Cdp(CHROME, 1050, 900, shared=True)
         self.addCleanup(cdp.close)
         cdp.open((self.root / 'linked' / 'sources' / f'{SID}.html').as_uri())
         where = """JSON.stringify((function () {
@@ -338,7 +338,7 @@ class CrowdedFacesTests(unittest.TestCase):
             with self.subTest(phone=phone):
                 if not CHROME:
                     self.skipTest('Chrome is not installed')
-                cdp = Cdp(CHROME, 1440, 1000)
+                cdp = Cdp(CHROME, 1440, 1000, shared=True)
                 self.addCleanup(cdp.close)
                 if phone:
                     cdp.phone()
@@ -363,7 +363,7 @@ class CrowdedFacesTests(unittest.TestCase):
 
     @unittest.skipUnless(CHROME, 'Chrome is not installed')
     def test_on_a_phone_no_name_covers_a_face_or_another_name(self):
-        cdp = Cdp(CHROME)
+        cdp = Cdp(CHROME, shared=True)
         self.addCleanup(cdp.close)
         cdp.phone()
         cdp.open(self.url('g-crowd'))
@@ -383,7 +383,7 @@ class CrowdedFacesTests(unittest.TestCase):
 
     @unittest.skipUnless(CHROME, 'Chrome is not installed')
     def test_where_the_names_fit_they_all_show(self):
-        cdp = Cdp(CHROME, 1440, 1000)
+        cdp = Cdp(CHROME, 1440, 1000, shared=True)
         self.addCleanup(cdp.close)
         cdp.open(self.url('g-family'))
         got = cdp.value("""Array.prototype.every.call(document.querySelectorAll('.ws-item:not([hidden]) .face-name'),
@@ -393,7 +393,7 @@ class CrowdedFacesTests(unittest.TestCase):
 
     @unittest.skipUnless(CHROME, 'Chrome is not installed')
     def test_a_printed_photo_starts_on_the_first_sheet(self):
-        cdp = Cdp(CHROME, 816, 1056)   # a Letter sheet at 96 to the inch
+        cdp = Cdp(CHROME, 816, 1056, shared=True)   # a Letter sheet at 96 to the inch
         self.addCleanup(cdp.close)
         cdp.paper()
         cdp.open(self.url('g-tall'))

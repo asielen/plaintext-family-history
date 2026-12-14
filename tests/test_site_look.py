@@ -440,7 +440,7 @@ class TestRealPixels(unittest.TestCase):
 
     def measure(self, page: str, script: str, width: int = 1050, phone: bool = False):
         from _cdp import Cdp
-        cdp = Cdp(CHROME, width=width)
+        cdp = Cdp(CHROME, width=width, shared=True)   # a fresh tab of the run's one Chrome
         try:
             if phone:
                 cdp.phone(width)

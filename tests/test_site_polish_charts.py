@@ -44,6 +44,24 @@ _spec.loader.exec_module(site)
 
 from test_site_event_story_family_fixes import CHROME, measure  # noqa: E402
 from example_site import example_copy, quick_build  # noqa: E402
+from _cdp import PAGE_READY, Cdp  # noqa: E402  (one Chrome for the whole run)
+
+# The charts page has drawn its chart (`d` is the page's document).
+CHART_READY = "!!d.querySelector('[data-chart-body] svg')"
+
+
+def print_pdf(url: str, ready: str = 'true') -> bytes:
+    """`url` printed by a tab of the run's one Chrome once its own scripts
+    have run (PAGE_READY) and `ready` (over `w` and `d`, the page's window
+    and document) is true: no fixed wait."""
+    cdp = Cdp(CHROME, shared=True)
+    try:
+        cdp.open(url)
+        cdp.wait_for(f'(function (w, d) {{ return {PAGE_READY} && !!({ready}); }})(window, document)', 60,
+                     'the page to be ready to print')
+        return cdp.pdf()
+    finally:
+        cdp.close()
 
 _BUILT: dict[str, Path] = {}   # the one edited site of this run
 
@@ -289,12 +307,8 @@ class StoryPageTests(_Site):
         # The panel of fourteen people and the story share sheet 1: the
         # story's first words are on it, not on a later sheet.
         import pypdf
-        with tempfile.TemporaryDirectory() as tmp:
-            pdf = Path(tmp) / 'story.pdf'
-            subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                            '--virtual-time-budget=4000', '--no-pdf-header-footer', f'--print-to-pdf={pdf}',
-                            (self.out / 'stories' / 'the-lodge-years.html').as_uri()], capture_output=True, timeout=180)
-            first = pypdf.PdfReader(str(pdf)).pages[0].extract_text()
+        pdf = print_pdf((self.out / 'stories' / 'the-lodge-years.html').as_uri())
+        first = pypdf.PdfReader(io.BytesIO(pdf)).pages[0].extract_text()
         self.assertIn('Lodge Brother', first)
         self.assertIn('StoryStartsHere', first)
 
@@ -604,13 +618,8 @@ class ChartsInChromeTests(_Site):
         for frag in (f'start={BRADFORD}&type=pedigree&gen=6', 'start=p-075114a0f8&type=descendants&gen=4',
                      'start=p-075114a0f8&type=descendants&gen=6', f'start={BRADFORD}&type=fan&gen=6'):
             with self.subTest(chart=frag):
-                with tempfile.TemporaryDirectory() as tmp:
-                    pdf = Path(tmp) / 'chart.pdf'
-                    subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                                    '--virtual-time-budget=4000', '--no-pdf-header-footer', f'--print-to-pdf={pdf}',
-                                    (self.out / 'charts.html').as_uri() + '#' + frag],
-                                   capture_output=True, timeout=180)
-                    sheets = len(re.findall(rb'/Type\s*/Page[^s]', pdf.read_bytes()))
+                pdf = print_pdf((self.out / 'charts.html').as_uri() + '#' + frag, CHART_READY)
+                sheets = len(re.findall(rb'/Type\s*/Page[^s]', pdf))
                 self.assertEqual(sheets, 1)
 
     def test_a_tall_relationship_tree_prints_on_one_sheet(self):
@@ -620,14 +629,10 @@ class ChartsInChromeTests(_Site):
         if not importlib.util.find_spec('pypdf'):
             self.skipTest('pypdf is not installed')
         import pypdf
-        with tempfile.TemporaryDirectory() as tmp:
-            pdf = Path(tmp) / 'related.pdf'
-            subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                            '--virtual-time-budget=4000', '--no-pdf-header-footer', f'--print-to-pdf={pdf}',
-                            (self.out / 'related.html').as_uri() + '#a=p-a0a0a00003&b=p-5e6f7g8h9j'],
-                           capture_output=True, timeout=180)
-            text = '\n'.join(p.extract_text() for p in pypdf.PdfReader(str(pdf)).pages)
-            sheets = len(re.findall(rb'/Type\s*/Page[^s]', pdf.read_bytes()))
+        pdf = print_pdf((self.out / 'related.html').as_uri() + '#a=p-a0a0a00003&b=p-5e6f7g8h9j',
+                        "!!d.querySelector('[data-relate-tree] svg')")
+        text = '\n'.join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdf)).pages)
+        sheets = len(re.findall(rb'/Type\s*/Page[^s]', pdf))
         self.assertIn('Elder Hartley 3', text)
         self.assertEqual(sheets, 1)
 
@@ -794,11 +799,16 @@ class FinalAuditChartsInChromeTests(_Site):
         # Loaded wide, then narrowed to a phone: the fan stayed at its wide
         # size, the start person off to the right.
         got = measure(self.out, f'charts.html#start={BRADFORD}&type=fan&gen=5', """
+            w.__wideChart = d.querySelector('[data-chart-body] svg').getBoundingClientRect().width;
             w.frameElement.style.width = '390px';
-            // Headless Chrome draws no frames here, so it sends no resize.
+            // A resize of its own, as before: the frame's change sends one late or not at all.
             w.dispatchEvent(new w.Event('resize'));
             return {gen: d.querySelector('[data-chart-gen]').value};
-        """, width=1440, then="""
+        """, width=1440, then_ready="""
+            // The page has fitted the chart to its new room (it waits for the
+            // window to settle first): it is no longer drawn at its wide size.
+            d.querySelector('[data-chart-body] svg').getBoundingClientRect().width !== w.__wideChart
+        """, then="""
             var holder = d.querySelector('[data-chart-body]');
             var root = holder.querySelector('[data-id="' + first.start + '"]') || holder.querySelector('.chart-root');
             var h = holder.getBoundingClientRect(), r = root.getBoundingClientRect();
@@ -860,13 +870,25 @@ class FinalAuditChartsInChromeTests(_Site):
                 clash: clash, biggestNamed: sizes[0][1], lede: d.querySelector('.swarm-lede').textContent};
     '''
 
+    # The bubbles have come to rest: drawn, and not one moved over the last
+    # five looks (a quarter of a second or more). The page's simulation moves
+    # them every frame until it settles; with reduced motion asked for, as
+    # some machines ask, they are placed at rest at once.
+    SWARM_AT_REST = '''(function () {
+        var now = [].map.call(d.querySelectorAll('.swarm-chart svg .swarm-node'), function (g) {
+            return g.getAttribute('transform'); }).join('|');
+        var same = !!now && now.indexOf('null') < 0 && now === w.__fhaSwarmWas;
+        w.__fhaSwarmWas = now;
+        w.__fhaSwarmSame = same ? (w.__fhaSwarmSame || 0) + 1 : 0;
+        return w.__fhaSwarmSame >= 5; })()'''
+
     def test_the_largest_bubbles_carry_names_that_touch_nothing(self):
         # The audit's phone saw nine dots and no names, the whole chart 120px
         # tall, and a lede telling a reader to "click or tap".
         for width in (390, 1440):
             with self.subTest(width=width):
                 got = measure(self.out, f'persons/{THOMAS}.html', self.SWARM, width=width,
-                              budget=15000, wait=9000)
+                              ready=self.SWARM_AT_REST)
                 self.assertNotIn('error', got)
                 if width == 390:
                     # The drawing takes the column and is cut to its rings.

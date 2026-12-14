@@ -69,7 +69,7 @@ class ScriptsWaitTests(lists._Lists):
         from _cdp import Cdp
         self.many()
         self.build()
-        c = Cdp(idx.CHROME, 1050, 900)
+        c = Cdp(idx.CHROME, 1050, 900, shared=True)
         try:
             c.send('Page.enable')
             c.send('Page.addScriptToEvaluateOnNewDocument', source=(
@@ -159,7 +159,7 @@ class SurnameRecordsTests(lists._Lists):
         from _cdp import Cdp
         self.records(70)
         self.build()
-        c = Cdp(idx.CHROME, 1050, 900)
+        c = Cdp(idx.CHROME, 1050, 900, shared=True)
         try:
             c.send('Emulation.setScriptExecutionDisabled', value=True)
             c.paper()
@@ -207,7 +207,7 @@ class HomeFamilyLinesTests(home_tests._Home):
 
     def cards(self, width, phone=False):
         from _cdp import Cdp
-        c = Cdp(idx.CHROME, width, 900)
+        c = Cdp(idx.CHROME, width, 900, shared=True)
         try:
             if phone:
                 c.phone(width)
@@ -280,7 +280,7 @@ class StartUpTests(lists._Lists):
         from _cdp import Cdp
         self.many()
         self.build()
-        c = Cdp(idx.CHROME, width, 900)
+        c = Cdp(idx.CHROME, width, 900, shared=True)
         c.send('Page.enable')
         c.send('Page.addScriptToEvaluateOnNewDocument', source=script)
         return c
@@ -360,7 +360,7 @@ class LateRecordsScriptTests(pr._Records):
         server = http.server.ThreadingHTTPServer(
             ('127.0.0.1', 0), functools.partial(Slow, directory=str(self.out)))
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        c = Cdp(idx.CHROME, 1440, 900)
+        c = Cdp(idx.CHROME, 1440, 900, shared=True)
         try:
             c.open(f'http://127.0.0.1:{server.server_address[1]}/persons/{pr.THOMAS}.html')
             c.wait_for("document.querySelectorAll('ul.rrows-person > li .rrow-says-btn').length > 0", 20, 'the records buttons')
@@ -430,7 +430,7 @@ class EmptyListTests(idx._Indexes):
             self.source(sid, f'Register page {i:03d}', date=str(1850 + i))
             self.claim('c-' + base_id(i), sid, 'residence', str(1850 + i), [idx.THOMAS])
         self.build()
-        c = Cdp(idx.CHROME, 1440, 900)
+        c = Cdp(idx.CHROME, 1440, 900, shared=True)
         try:
             c.open((self.out / 'sources.html').as_uri() + '#q=zzzz')
             c.wait_for("document.querySelector('[data-index-empty]') && !document.querySelector('[data-index-empty]').hidden",

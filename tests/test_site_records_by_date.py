@@ -18,10 +18,8 @@ Run: py -3.14 -m pytest tests/test_site_records_by_date.py
 
 from __future__ import annotations
 
-import html as _html
 import json
 import re
-import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -138,39 +136,38 @@ class ScriptTests(_ByDate):
     """The link in a real browser: it lands on Records, and with the shared
     list on the page it clears the order, filters and page the reader left."""
 
-    PROBE = """<script>
-    (function () {
-      var root = document.querySelector('.records-list');
-      function probe() {
-        var sel = function (k) { return document.querySelector('select[data-select="' + k + '"]'); };
-        var out = {};
-        out.before = {sort: sel('sort').value, first: document.querySelector('ul.rrows-person').children[0].id,
-                      hash: location.hash};
-        document.querySelector('a[data-records-by-date]').click();
-        setTimeout(function () {
-          var list = document.querySelector('ul.rrows-person');
-          out.after = {sort: sel('sort').value, first: list.children[0].id, hash: location.hash,
-                       shown: list.children.length, search: document.querySelector('[data-index-q]').value,
-                       size: document.querySelector('[data-switch="size"] [aria-pressed="true"]').textContent,
-                       top: Math.round(document.getElementById('records').getBoundingClientRect().top)};
-          document.body.setAttribute('data-out', JSON.stringify(out));
-        }, 50);
-      }
-      if (root.hasAttribute('data-drawn')) setTimeout(probe, 0);
-      else root.addEventListener('fha-list-drawn', function () { setTimeout(probe, 0); }, {once: true});
-    })();
-    </script></body>"""
+    # What the list shows: its order, first row, address and more.
+    STATE = """JSON.stringify((function () {
+      var sel = function (k) { return document.querySelector('select[data-select="' + k + '"]'); };
+      var list = document.querySelector('ul.rrows-person');
+      return {sort: sel('sort').value, first: list.children[0].id, hash: location.hash,
+              shown: list.children.length, search: document.querySelector('[data-index-q]').value,
+              size: document.querySelector('[data-switch="size"] [aria-pressed="true"]').textContent,
+              top: Math.round(document.getElementById('records').getBoundingClientRect().top)};
+    })())"""
 
     def probe(self, anchor='') -> dict:
-        page = self.out / 'persons' / f'{THOMAS}.html'
-        page.write_text(self.page().replace('</body>', self.PROBE), encoding='utf-8')
-        r = subprocess.run([idx.CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                            '--window-size=1440,900', '--virtual-time-budget=4000', '--dump-dom',
-                            page.as_uri() + anchor],
-                           capture_output=True, text=True, encoding='utf-8', timeout=120)
-        m = re.search(r'data-out="([^"]*)"', r.stdout)
-        self.assertIsNotNone(m, 'the probe did not finish')
-        return json.loads(_html.unescape(m.group(1)))
+        """The list before and after a click on the link, in a tab of the
+        run's one Chrome. Each step waits for the page's own mark, never a
+        time: the list's `data-drawn` before, and after the click the
+        address change the list answers (its `hashchange`, which the link
+        sends at once or the browser sends a moment later)."""
+        from _cdp import Cdp
+        cdp = Cdp(idx.CHROME, 1440, 900, shared=True)
+        try:
+            cdp.open((self.out / 'persons' / f'{THOMAS}.html').as_uri() + anchor)
+            cdp.wait_for("document.querySelector('.records-list').hasAttribute('data-drawn')", 30,
+                         'the list to draw its first view')
+            before = json.loads(cdp.value(self.STATE))
+            # The list's own listener came first, so by the time this one
+            # runs the list has drawn what the new address says.
+            cdp.value("window.__answered = 0; window.addEventListener('hashchange', function () { window.__answered++; });"
+                      " document.querySelector('a[data-records-by-date]').click(); true")
+            cdp.wait_for('window.__answered > 0', 30, 'the list to follow the new address')
+            after = json.loads(cdp.value(self.STATE))
+        finally:
+            cdp.close()
+        return {'before': {k: before[k] for k in ('sort', 'first', 'hash')}, 'after': after}
 
     def many(self):
         self.seed()
