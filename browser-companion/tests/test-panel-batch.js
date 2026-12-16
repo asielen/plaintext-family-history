@@ -2972,6 +2972,39 @@ test('without the archive connection: Check says how, and a picked list file is 
   assert.doesNotMatch(listsSay(p), /delete/);
 });
 
+test('a capture log from another downloader takes its done records out of the queue, and only those (#880)', async () => {
+  const p = await openPanel({ url: CALVIN, respond: ancestrySite(), storage: ON });
+  const input = p.batchEl('lists-file');
+  input.files = [{ name: 'batch-add-two.txt', text: async () => CALVIN + '\n' + ETHEL + '\n' }];
+  await input.fire('change');
+  await until(() => /^Added 2 records/.test(listsSay(p)), 'the list was added');
+  const log = { kind: 'capture-log', site: 'ancestry', entries: [
+    { key: '90001:1000001', state: 'done', bundle: 'calvin-hartley-20261216-120000-000-abc123', image: 'saved' },
+    { key: '90002:2000001', state: 'failed', bundle: null, lastError: 'the page did not load' },
+    { key: '90009:9', state: 'done', bundle: 'not-in-this-queue' },
+  ] };
+  input.files = [{ name: '_ancestry-script-capture-log.json', text: async () => JSON.stringify(log) }];
+  await input.fire('change');
+  await until(() => /taken out of the queue/.test(listsSay(p)), 'the log was applied');
+  assert.match(listsSay(p), /1 ancestry record taken out of the queue as saved, 1 not in this queue, 1 not saved by the script/);
+  const items = p.storage.ancBatchLedger.items;
+  assert.strictEqual(items['90001:1000001'].state, 'done');
+  assert.strictEqual(items['90001:1000001'].bundle, 'calvin-hartley-20261216-120000-000-abc123');
+  assert.strictEqual(items['90001:1000001'].note, 'saved by the script downloader');
+  assert.strictEqual(items['90002:2000001'].state, 'queued', 'a failed entry is left in the queue');
+  assert.strictEqual(items['90009:9'], undefined, 'a record not queued is not added');
+  const events = p.storage.ancBatchLedger.log;
+  assert.match(events[events.length - 1], /saved by the script downloader \(_ancestry-script-capture-log\.json\): 1 record$/, 'one log line for the lot');
+  // The same log again changes nothing and says so.
+  input.files = [{ name: '_ancestry-script-capture-log.json', text: async () => JSON.stringify(log) }];
+  await input.fire('change');
+  await until(() => /0 ancestry records taken out of the queue as saved, 1 already done/.test(listsSay(p)), 'the repeat was said');
+  // A JSON list of addresses is still an ordinary list, not a log.
+  input.files = [{ name: 'more.json', text: async () => JSON.stringify([{ url: ETHEL }]) }];
+  await input.fire('change');
+  await until(() => /^Added|Skipped|already in the queue/.test(listsSay(p)), 'the ordinary list was read');
+});
+
 test('a list that names a person for a record already queued adds the name to it; one already saved says it cannot (Codex PRRT_kwDOS6vm6c7AQPFN)', async () => {
   const L = ancLedger([CALVIN, ETHEL]);
   L.items['90002:2000001'].state = 'done';
