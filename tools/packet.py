@@ -210,6 +210,7 @@ CODE MAP
   Packaging
     _unique_dest_path             - collision-safe copy destination inside a packet subdirectory
     _copy_into                    - copy one file, returning the dest path or None on a missing src
+    _copy_text_file_for_sharing   - a typed text file, its working notes and private fences left home
     _kept_recordings              - recordings (and files that may be) SPEC §19 keeps out of files/
     _recording_kept_note          - the README line for a recording kept home, and why
     _plural_note                  - one plain "left out for privacy" README line
@@ -299,6 +300,8 @@ from _lib import (
     id_type_of,
     private_fence_spans,
     resolve_ref,
+    split_transcript_notes,      # a transcript's working notes stay home (SPEC 16c)
+    TRANSCRIPT_TEXT_SUFFIXES,    # the typed-text files a source's words are read from
     withhold_private_and_drafts,
     fmt_id_display,
     is_placeholder_name,
@@ -3019,6 +3022,54 @@ def _copy_into(src: Path, dest_dir: Path, *, messages: list[str] | None = None) 
     return dest
 
 
+def _copy_text_file_for_sharing(src: Path, dest_dir: Path, *, messages: list[str],
+                                redaction_notes: list[str]) -> Path | None:
+    """Copy a source's typed text file (a transcript, a translation, a typed
+    record: `.md` or `.txt`) into the packet, leaving home what the family site
+    leaves home (SPEC 16c): the transcriber's working notes, everything from a
+    `## Transcriber's notes` heading down (`_lib.split_transcript_notes`), and
+    `<!-- private -->` fences. A relative opening the file reads the record's
+    words, not the claim ids and research remarks kept beside them.
+
+    A file with neither ships as a byte-identical copy, as every other file
+    does. One that is not UTF-8 cannot be read for either, so it stays home
+    (failing closed: its notes or fences would ship unread), with a warning
+    saying how to convert it. An unreadable file is left to `_copy_into`,
+    which reports it."""
+    try:
+        text = read_text_exact(src)
+    except UnicodeError:
+        messages.append(
+            f'WARNING: {src.name} is not saved as UTF-8 text, so the packet could not check it '
+            "for working notes or private notes, and left it out. Open it in a text editor, "
+            'save it again as UTF-8 (in Notepad: File, Save as, Encoding: UTF-8), then build the '
+            'packet again.')
+        redaction_notes.append(f'{src.name} was left out: it is not saved as UTF-8 text, so '
+                               'it could not be checked for notes that stay home. It stays in '
+                               'your archive.')
+        return None
+    except OSError:
+        return _copy_into(src, dest_dir, messages=messages)
+    words, notes = split_transcript_notes(text)
+    fenced = bool(_PRIVATE_MARK_RE.search(words))
+    if not notes and not fenced:
+        return _copy_into(src, dest_dir, messages=messages)
+    shared = apply_private_fence(words, drop=True) if fenced else words
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = _unique_dest_path(dest_dir, src.name)
+    try:
+        write_text_exact_atomic(dest, shared)
+    except OSError as e:
+        messages.append(f'WARNING: could not copy {src}: {e}')
+        return None
+    if notes:
+        redaction_notes.append(f'The working notes at the end of {dest.name} were left out; '
+                               'they stay in your archive.')
+    if fenced:
+        redaction_notes.append(_private_fence_note(count_private_fences(words), dest.name))
+    return dest
+
+
 def _plural_note(count: int, noun: str, filename: str) -> str:
     """One plain README line for withheld material, in the owner's language.
 
@@ -4272,7 +4323,11 @@ def _packet_payload(
                     if asset_path in kept_out:
                         continue
                     if not may_be_recording(asset_path):
-                        _copy_into(asset_path, files_dir, messages=messages)
+                        if asset_path.suffix.lower() in TRANSCRIPT_TEXT_SUFFIXES:
+                            _copy_text_file_for_sharing(asset_path, files_dir, messages=messages,
+                                                        redaction_notes=redaction_notes)
+                        else:
+                            _copy_into(asset_path, files_dir, messages=messages)
                         continue
                     dest = _unique_dest_path(files_dir, asset_path.name)
                     if not copy_recording_without_tags(asset_path, dest, ffmpeg):
