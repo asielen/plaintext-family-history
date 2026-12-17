@@ -900,7 +900,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "f978f3b00520877c87f761a53c1b4a5def8b8cddbec19c7e84f44a5d049f5c8b",
+      "sha256": "f88a19c1ec1d9703a120bd01342bccb9704e6d23711243a493c6d804b9cdb1b8",
       "spec_version": "2.82",
       "src": "design/styles.css"
     },
@@ -1320,7 +1320,7 @@
     {
       "path": ".fha/tools/capture_recipes/_common.py",
       "category": "operating",
-      "sha256": "c34f4c5563e79962a39ec8446a1029b93a805d62e80854644b1e16c03d1651c1",
+      "sha256": "fea65ea83fc03d5f91af74b45a171219a776a8980e0cce8929fbce7861710014",
       "spec_version": "2.82",
       "src": "tools/capture_recipes/_common.py"
     },
@@ -1544,7 +1544,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "47e3a0590c23b672f35b4ac61f7fb9c96832d4a46d79da465a8855ecdf09fbec",
+      "sha256": "db529dc1c61b0ad39ab18fbc7e9486277ce36e2909622a69e3bb71a7f26d3048",
       "spec_version": "2.82",
       "src": "tools/lint.py"
     },
@@ -1859,7 +1859,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "12cf53a38b8395ea78534ecab64e25fd99c7389127d56a7a70c541d984222f0b",
+      "sha256": "4341e830720c690736a799bc3738a6b2fd549ca84f8f8d203087e5de32242c7a",
       "spec_version": "2.82",
       "src": "tools/site.py"
     },
@@ -2798,7 +2798,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "3beb561de6216eec234091b956167b2cdc34326da1766a1530340803bcc092c2",
+      "sha256": "6d5b16ed967306ad26dcc0ea9ac5f6d989c0cd02af86c59c76ffd82ad0a84cf1",
       "spec_version": "2.82",
       "src": "TOOLING.md"
     },

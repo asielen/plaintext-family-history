@@ -1701,6 +1701,9 @@ article.source .source-reads h2 { margin-top: 0; }
               line-height: 1.6; max-width: var(--measure-prose); }
 .transcript p, .transcript li { white-space: pre-wrap; }
 .transcript p { margin: 0 0 var(--space-3); }
+/* A verbatim extract the transcriber set apart with ">" (#856). */
+.transcript blockquote { margin: 0 0 var(--space-3); padding-inline-start: var(--space-4);
+  border-inline-start: 3px solid var(--rule-strong); }
 .transcript h3, .transcript h4 { font-family: var(--font-sans); margin: var(--space-4) 0 var(--space-2); }
 .transcript .tr-page { font-size: var(--text-sm); color: var(--ink-soft); border-top: 1px solid var(--rule);
                        padding-top: var(--space-2); margin-top: var(--space-4); }
