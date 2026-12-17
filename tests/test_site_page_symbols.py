@@ -296,6 +296,10 @@ class SitePageTests(_Base):
 
     def test_timeline_lines_with_an_event_get_its_mark(self):
         self._seed_life()
+        # A shared page with one birth is the short layout, which leaves the
+        # line to Key facts; this test reads the timeline, so it asks for the full one.
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\npromotion:\n  claims_threshold: 1\n', encoding='utf-8')
         self._run()
         timeline = self._timeline_part(self._read(f'persons/{self.PID}.html'))
         born = re.search(r'<li class="tl-marked">' + DECORATION.format(cls='tl-mark')
