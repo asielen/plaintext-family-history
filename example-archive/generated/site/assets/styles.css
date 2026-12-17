@@ -1208,6 +1208,8 @@ article.source .source-reads h2 { margin-top: 0; }
               line-height: 1.6; max-width: var(--measure-prose); }
 .transcript p, .transcript li { white-space: pre-wrap; }
 .transcript p { margin: 0 0 var(--space-3); }
+.transcript blockquote { margin: 0 0 var(--space-3); padding-inline-start: var(--space-4);
+  border-inline-start: 3px solid var(--rule-strong); }
 .transcript h3, .transcript h4 { font-family: var(--font-sans); margin: var(--space-4) 0 var(--space-2); }
 .transcript .tr-page { font-size: var(--text-sm); color: var(--ink-soft); border-top: 1px solid var(--rule);
                        padding-top: var(--space-2); margin-top: var(--space-4); }
@@ -1428,6 +1430,8 @@ ol.footnotes li:target { background: color-mix(in srgb, var(--accent) 10%, trans
   font-family: var(--font-sans); font-size: var(--text-sm); color: var(--ink-soft);
   text-decoration: underline dotted; text-underline-offset: 0.2em; white-space: nowrap; }
 .fact-word:hover, .fact-word[aria-expanded="true"] { color: var(--ink); text-decoration-style: solid; }
+.fact-ai { font-family: var(--font-sans); font-size: var(--text-sm); color: var(--ink-soft);
+  white-space: nowrap; }
 .fn-more { display: inline-block; min-height: 24px; line-height: 24px; padding: 0 0.15em;
   font-family: var(--font-sans); font-size: var(--text-sm); color: var(--ink-soft);
   text-decoration: underline dotted; text-underline-offset: 0.2em; white-space: nowrap; }

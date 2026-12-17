@@ -1701,6 +1701,9 @@ article.source .source-reads h2 { margin-top: 0; }
               line-height: 1.6; max-width: var(--measure-prose); }
 .transcript p, .transcript li { white-space: pre-wrap; }
 .transcript p { margin: 0 0 var(--space-3); }
+/* A verbatim extract the transcriber set apart with ">" (#856). */
+.transcript blockquote { margin: 0 0 var(--space-3); padding-inline-start: var(--space-4);
+  border-inline-start: 3px solid var(--rule-strong); }
 .transcript h3, .transcript h4 { font-family: var(--font-sans); margin: var(--space-4) 0 var(--space-2); }
 .transcript .tr-page { font-size: var(--text-sm); color: var(--ink-soft); border-top: 1px solid var(--rule);
                        padding-top: var(--space-2); margin-top: var(--space-4); }
@@ -2035,6 +2038,9 @@ ol.footnotes li:target { background: color-mix(in srgb, var(--accent) 10%, trans
   font-family: var(--font-sans); font-size: var(--text-sm); color: var(--ink-soft);
   text-decoration: underline dotted; text-underline-offset: 0.2em; white-space: nowrap; }
 .fact-word:hover, .fact-word[aria-expanded="true"] { color: var(--ink); text-decoration-style: solid; }
+/* "AI review only": an AI accepted the fact and no person has checked it (#853). */
+.fact-ai { font-family: var(--font-sans); font-size: var(--text-sm); color: var(--ink-soft);
+  white-space: nowrap; }
 /* A Key facts line that would run on shows a few record numbers (or towns) and
    "and 11 more", a link to where all of them are. The rest wait in .fn-extra,
    hidden on screen and shown on paper, where there is nothing to click. */

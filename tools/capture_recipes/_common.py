@@ -28,6 +28,14 @@ _NAME_RE = re.compile(r"^[A-Za-z][A-Za-z.'\-]*(?:\s+[A-Za-z.'\-]+)+$")
 
 _YEAR_RE = re.compile(r'\b(1[5-9]\d{2}|20\d{2})\b')
 
+# A year range in a title or description: "1765-1935", "1765\u20131935", "1765-35",
+# "1765 to 1935", "1930-Current", "1800s-present" (lint W212 reads the same
+# shapes). A two-digit end below 13 is a month ("1898-06", the front of an ISO
+# date "1898-06-17"), so those are not ranges and the year stays.
+_HARVEST_RANGE_RE = re.compile(
+    r'\b\d{4}s?(?:\s*[-\u2013\u2014/]\s*(?:current\b|present\b|\d{4}s?\b|(?:1[3-9]|[2-9]\d)(?![\d-]))'
+    r'|\s+to\s+(?:current|present|\d{4}s?)\b)', re.I)
+
 # A label cell containing "name" (e.g. "Father's Name", "Name at Birth") marks a
 # label/value row, not a person row - the value cell holds the actual name.
 _NAME_LABEL_RE = re.compile(r'\bname\b', re.IGNORECASE)
@@ -155,11 +163,18 @@ def source_type_from_text(text: str, default: str) -> str:
 
 
 def harvest_date(*texts: str | None) -> str | None:
-    """First four-digit year found across `texts` (the source's own date hint)."""
+    """First single year found across `texts` (the source's own date hint).
+
+    A year that is either end of a range ("School Catalogs, 1765-1935", "1930 to
+    1990", "1930-Current") names when a collection was gathered, not the record's
+    date, so it is skipped: a catalog page filed under "1765" would show a man
+    who graduated in the 1860s with a record from 1765 (#835). When no single
+    year remains in any text, no date.
+    """
     for text in texts:
         if not text:
             continue
-        m = _YEAR_RE.search(str(text))
+        m = _YEAR_RE.search(_HARVEST_RANGE_RE.sub(' ', str(text)))
         if m:
             return m.group(1)
     return None
