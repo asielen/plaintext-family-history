@@ -1394,10 +1394,84 @@
       return n + ' ' + (n === 1 ? one : many);
     }
 
+    // A capture log written by an outside downloader (the slow script that saves
+    // records into the download folder as bundles): { kind: 'capture-log', site,
+    // entries: [{ key, state, bundle, image }] }. Its "done" entries are marked
+    // done in that site's queue, the same way a record the batch saved is, so
+    // they are not fetched again. Anything else answers null (an ordinary list).
+    function parseCaptureLog(text) {
+      const t = String(text || '').replace(/^﻿/, '').trim();
+      if (t.charAt(0) !== '{') return null;
+      let o;
+      try { o = JSON.parse(t); } catch (e) { return null; }
+      if (!o || o.kind !== 'capture-log' || !Array.isArray(o.entries)) return null;
+      // A script may write the site as "Ancestry" or "FamilySearch".
+      o.site = String(o.site || '').trim().toLowerCase();
+      if (!CB().SITES[o.site]) return null;
+      return o;
+    }
+
+    // Mark a log's "done" entries done in its site's queue (the markSavedElsewhere
+    // op: a record already done stays as it is, and a record not queued is not
+    // added), a chunk at a time. Answers the sentence to say about it. A log the
+    // helper handed over is settled, so it is not read again.
+    async function applyCaptureLog(f, lg, canWrite) {
+      const siteName = lg.site;
+      const L = await refresh(siteName);
+      const entries = [];
+      let already = 0;
+      let notQueued = 0;
+      let skippedEntries = 0;
+      for (const e of lg.entries) {
+        if (!e || e.state !== 'done' || !e.key || !e.bundle) { skippedEntries++; continue; }
+        const it = L.items[e.key];
+        if (!it) { notQueued++; continue; }
+        if (CB().isDone(it)) { already++; continue; }
+        entries.push([e.key, e.bundle,
+          'saved by the script downloader' + (e.image && e.image !== 'saved' ? ' (image: ' + e.image + ')' : '')]);
+      }
+      const CHUNK = 400;
+      let marked = 0;
+      for (let i = 0; i < entries.length; i += CHUNK) {
+        const r = await apply(siteName, L, [['markSavedElsewhere', entries.slice(i, i + CHUNK),
+          'saved by the script downloader (' + f.name + ')']], true);
+        marked += Number(r && r[0]) || 0;
+      }
+      already += entries.length - marked; // saved by the batch itself while this ran
+      if (canWrite && f.stamp) settledLists.add(f.stamp);
+      return f.name + ': ' + marked + ' ' + siteName + ' record' + (marked === 1 ? '' : 's') +
+        ' taken out of the queue as saved' +
+        (already ? ', ' + already + ' already done' : '') +
+        (notQueued ? ', ' + notQueued + ' not in this queue' : '') +
+        (skippedEntries ? ', ' + skippedEntries + ' not saved by the script (left in the queue)' : '') + '.';
+    }
+
     // Queue what `files` ([{ name, text, stamp? }]) list. `canWrite`: the
     // files are the helper's, and what is left of each is written back.
     // `skipped`: lists the helper did not read, with the reason.
     async function importLists(files, canWrite, skipped) {
+      const logs = [];
+      const rest = [];
+      for (const f of files) {
+        const lg = parseCaptureLog(f.text);
+        if (lg) logs.push({ f, lg }); else rest.push(f);
+      }
+      let logSay = '';
+      for (const { f, lg } of logs) {
+        logSay += (logSay ? ' ' : '') + await applyCaptureLog(f, lg, canWrite);
+        if (f.encoding) logSay += ' ' + f.name + ' was not saved as UTF-8, so it was read as Windows text.';
+      }
+      if (logs.length) {
+        files = rest;
+        if (!files.length) {
+          // A list or log the helper could not read is still named, so its
+          // records are not left queued without her knowing.
+          let said = logSay;
+          for (const s of skipped || []) said += ' ' + s.name + ' was not read: ' + s.reason + '.';
+          listSay(said, skipped && skipped.length ? 'warn' : 'ok');
+          return;
+        }
+      }
       const parsed = files.map((f) => ({ f, p: CB().parseBatchList(f.text, f.name) }));
       const bySite = {};
       const seen = new Map();
@@ -1569,7 +1643,7 @@
         if (where && notImported.length) text += ' The ' + plural(notImported.length, 'line', 'lines') + ' not imported, each with its reason, ' +
           'are saved in ' + where + '.';
       }
-      listSay(text, bad.length || seenNote ? 'warn' : total ? 'ok' : '');
+      listSay((logSay ? logSay + ' ' : '') + text, bad.length || seenNote ? 'warn' : total ? 'ok' : '');
     }
 
     // The lines an import did not queue, as a JSON list in the download

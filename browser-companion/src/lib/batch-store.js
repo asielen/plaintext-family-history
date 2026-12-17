@@ -81,6 +81,24 @@
       log(L, text) { CB.logEvent(L, String(text || '')); },
       markHeld(L, key, where) { CB.markHeld(L, key, where); },
       markDone(L, key, bundle, note) { CB.markDone(L, key, bundle, note || null); },
+      // Records another downloader already saved (a capture log, importLists):
+      // each [key, bundle, note] is marked done unless it is not queued or is
+      // already done (a record done stays done, as for markPartial), with ONE
+      // log line for the lot, so a big log does not push the batch's real
+      // events out of the 200-line history. Answers how many were marked.
+      markSavedElsewhere(L, entries, text) {
+        const history = L.log.slice();
+        let n = 0;
+        for (const e of Array.isArray(entries) ? entries : []) {
+          const it = e && L.items[e[0]];
+          if (!it || CB.isDone(it)) continue;
+          CB.markDone(L, e[0], e[1], e[2] || null);
+          n++;
+        }
+        L.log = history;
+        if (n) CB.logEvent(L, String(text || 'saved elsewhere') + ': ' + n + (n === 1 ? ' record' : ' records'));
+        return n;
+      },
       markPartial(L, key, bundle, note, imageKey) {
         if (CB.isDone(L.items[key])) return; // a done record stays done
         CB.markPartial(L, key, bundle, note || null);
