@@ -5732,7 +5732,10 @@ def _couples_in_order(rows: list) -> list:
     by: dict = {}
     for r in rows:
         by.setdefault(r['other_id'], []).append(r)
-    chosen = [min(_bounded_first(rs), key=lambda r: (when(r), str(r['claim_id'] or '')))
+    # A record with no date of its own never speaks for the couple while
+    # another one has a date.
+    chosen = [min(_bounded_first([r for r in rs if when(r)] or rs),
+                  key=lambda r: (when(r), str(r['claim_id'] or '')))
               for rs in by.values()]
     return sorted(chosen, key=lambda r: (not when(r), when(r), r['other_id']))
 

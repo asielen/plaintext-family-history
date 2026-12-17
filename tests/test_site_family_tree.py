@@ -1803,3 +1803,12 @@ class CouplesInOrderTests(unittest.TestCase):
         got = site._couples_in_order(rows)
         self.assertEqual([r['other_id'] for r in got], ['p-first', 'p-second', 'p-none'])
         self.assertEqual(got[0]['claim_id'], 'c-1')
+
+    def test_an_undated_mention_never_speaks_for_a_couple_with_a_dated_wedding(self):
+        from test_site import site
+        rows = [self._row('p-first', '', claim='c-0'),
+                self._row('p-first', '1913-07-30', claim='c-1'),
+                self._row('p-second', '1920-01-01', claim='c-2')]
+        got = site._couples_in_order(rows)
+        self.assertEqual([r['other_id'] for r in got], ['p-first', 'p-second'])
+        self.assertEqual(got[0]['claim_id'], 'c-1')
