@@ -114,6 +114,14 @@
   rule: records-to-get's story page for the family stays a draft until he accepts it, and leaves living and restricted material out
   phrase: "The story page holds no living or restricted person, no restricted source and no DNA material; its prose stays in `AI-DRAFT` markers until `fha confirm draft`"
   files: [.claude/skills/records-to-get/SKILL.md]
+- id: SN-01
+  rule: same-name-check proposes and writes nothing; each confirmed change goes to the skill that owns it
+  phrase: "Nothing moves without his yes"
+  files: [.claude/skills/same-name-check/SKILL.md]
+- id: SN-02
+  rule: process-source and review-claims look for a same-name neighbour before a death, burial or marriage is attached
+  phrase: "Run the neighbour check of `same-name-check` (its step 2)"
+  files: [.claude/skills/process-source/SKILL.md, .claude/skills/review-claims/SKILL.md]
 - id: ES-01
   rule: edit-site-page never takes "hide this" or "take that off" as the yes for a privacy change
   phrase: "\"Hide this\" or \"take that off\" is never that yes"

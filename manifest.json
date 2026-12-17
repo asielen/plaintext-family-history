@@ -6,14 +6,14 @@
     {
       "path": ".agents/skills/README.md",
       "category": "operating",
-      "sha256": "72f22137e0fa8514597193c66d8411ed961c660641691eaf0cfcc9f5a4b80216",
+      "sha256": "fce5ea7e32417f0fe972e64cab3cedf843dd57d8c1b3cf4096bd788d16e3b8f6",
       "spec_version": "2.83",
       "src": ".claude/skills/README.md"
     },
     {
       "path": ".agents/skills/_STANDARD.md",
       "category": "operating",
-      "sha256": "883b6bc05254e7ed2adad40a16392baa191d03d6faec90aa5360e4174b534e5f",
+      "sha256": "ec9fcb64e20951d675588d1ba8f1e120aabeb88b32515e7ae14584a246c2c82b",
       "spec_version": "2.83",
       "src": ".claude/skills/_STANDARD.md"
     },
@@ -97,7 +97,7 @@
     {
       "path": ".agents/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "c5f24332e9f0032a997e86efa18280bf78ec99d833c33f633a8115c763cc4ed4",
+      "sha256": "7077404932c408d80435d3a7b48490732549630452267108d99d4679e4301b2f",
       "spec_version": "2.83",
       "src": ".claude/skills/process-source/SKILL.md"
     },
@@ -125,9 +125,16 @@
     {
       "path": ".agents/skills/review-claims/SKILL.md",
       "category": "operating",
-      "sha256": "06a4f5b9c2ccf7c66ff2d3e45e1afef68d8a4a1e3a7f0b6b06b7febfbb211ad0",
+      "sha256": "cfd43a7c26c908e91c106479821a2993fdf91bd1f17fe592b516c4886ede5b65",
       "spec_version": "2.83",
       "src": ".claude/skills/review-claims/SKILL.md"
+    },
+    {
+      "path": ".agents/skills/same-name-check/SKILL.md",
+      "category": "operating",
+      "sha256": "65f49988165a5089040be670a0c0b5e57a6e713c48821f4948be04a46351aad4",
+      "spec_version": "2.83",
+      "src": ".claude/skills/same-name-check/SKILL.md"
     },
     {
       "path": ".agents/skills/setup-interview/SKILL.md",
@@ -216,13 +223,13 @@
     {
       "path": ".claude/skills/README.md",
       "category": "operating",
-      "sha256": "72f22137e0fa8514597193c66d8411ed961c660641691eaf0cfcc9f5a4b80216",
+      "sha256": "fce5ea7e32417f0fe972e64cab3cedf843dd57d8c1b3cf4096bd788d16e3b8f6",
       "spec_version": "2.83"
     },
     {
       "path": ".claude/skills/_STANDARD.md",
       "category": "operating",
-      "sha256": "883b6bc05254e7ed2adad40a16392baa191d03d6faec90aa5360e4174b534e5f",
+      "sha256": "ec9fcb64e20951d675588d1ba8f1e120aabeb88b32515e7ae14584a246c2c82b",
       "spec_version": "2.83"
     },
     {
@@ -294,7 +301,7 @@
     {
       "path": ".claude/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "c5f24332e9f0032a997e86efa18280bf78ec99d833c33f633a8115c763cc4ed4",
+      "sha256": "7077404932c408d80435d3a7b48490732549630452267108d99d4679e4301b2f",
       "spec_version": "2.83"
     },
     {
@@ -318,7 +325,13 @@
     {
       "path": ".claude/skills/review-claims/SKILL.md",
       "category": "operating",
-      "sha256": "06a4f5b9c2ccf7c66ff2d3e45e1afef68d8a4a1e3a7f0b6b06b7febfbb211ad0",
+      "sha256": "cfd43a7c26c908e91c106479821a2993fdf91bd1f17fe592b516c4886ede5b65",
+      "spec_version": "2.83"
+    },
+    {
+      "path": ".claude/skills/same-name-check/SKILL.md",
+      "category": "operating",
+      "sha256": "65f49988165a5089040be670a0c0b5e57a6e713c48821f4948be04a46351aad4",
       "spec_version": "2.83"
     },
     {
@@ -2706,13 +2719,13 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "adbac09106fe784c844e416103d6dbb0e5bc2a271cd9edf1b0348d2e5d8c92ff",
+      "sha256": "8be44e55d6c50e302432a307b5802c5feaed0c2c19f2e836cbf52124b6a010bf",
       "spec_version": "2.83"
     },
     {
       "path": "CLAUDE.md",
       "category": "operating",
-      "sha256": "bcf23a418ddc36567fc9bbc9b77e85b319b44ba3866bb2decd67b3887ceb607d",
+      "sha256": "d79021884cbea2ae90ef5a94bec8656240d843c57cb58ea4fc91d36714d2941e",
       "spec_version": "2.83"
     },
     {
@@ -2798,7 +2811,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "a0456005936fd1b918317a0cf4341021150557a25d87a6b84424729f7934ae28",
+      "sha256": "716340eb2435882c65036f62064a322090e9c339df9d3c4588e93f1aab92250b",
       "spec_version": "2.83",
       "src": "TOOLING.md"
     },
