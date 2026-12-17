@@ -49,14 +49,12 @@ except ImportError:  # pragma: no cover - missing with Jinja2
 # page that has it (`photos` is the photo strip wherever it appears).
 SECTIONS: dict[str, dict[str, str]] = {
     'home': {
-        'featured-article': 'A newspaper story picked from the records',
         'family-lines': 'The family-name cards to start from',
-        'other-ways': 'The map, the time bar, the charts and the graves',
-        'home-stories': 'The latest story and newspaper stories',
+        'other-ways': 'The map, the time bar and the charts',
+        'home-stories': 'The latest story',
         'this-week': 'This week in the family (the workbench only)',
         'recently-added': 'What was added lately',
-        'this-month': 'This week in the family: the dates near today (the shared site; the workbench has this-week)',
-        'home-discoveries': 'The latest discoveries',
+        'this-month': 'This week in the family: the dates and newspaper clippings near today (the shared site; the workbench has this-week)',
         'people': 'Everyone, A to Z (the workbench only)',
     },
     'person': {

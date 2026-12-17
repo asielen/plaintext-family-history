@@ -6466,15 +6466,18 @@ class DiscoveriesTests(_Base):
         self.assertIn(site._LIVING_LABEL, html)                              # living person redacted
         self.assertNotIn('persons/p-bbbbbbbbbb.html', html)                  # ...and not linked
 
-    def test_discoveries_teaser_on_home(self):
+    def test_discoveries_are_not_on_the_home_page(self):
+        # The owner took them off the home page (#851); the Discoveries
+        # page keeps them, newest first.
         self._seed_person('p-aaaaaaaaaa', 'Dan')
         self._write_discoveries(
             '# Discoveries Log\n\n## 2026-06-01\nFirst win.\n\n## 2026-06-02\nSecond win.\n')
         self._run(linked=True)
         home = self._read('index.html')
-        self.assertIn('>Discoveries</h2>', home)
-        self.assertIn('Second win.', home)
-        self.assertIn('<a href="discoveries.html">All discoveries</a>', home)  # the full page
+        self.assertNotIn('>Discoveries</h2>', home)
+        self.assertNotIn('Second win.', home)
+        self.assertNotIn('All discoveries', home)
+        self.assertIn('Second win.', self._read('discoveries.html'))
 
     def test_missing_discoveries_file_is_fine(self):
         self._seed_person('p-aaaaaaaaaa', 'Dan')
@@ -15733,7 +15736,8 @@ class GravesTests(_Base):
         # Directions is a plain button now (plan Z2); the note about the
         # internet is gone, as on the place page's Elsewhere box.
         self.assertNotIn('need an internet connection', html)
-        self.assertIn('graves.html', self._read('index.html'))
+        self.assertNotIn('graves.html', self._read('index.html'))   # off the home page (#851)
+        self.assertIn('graves.html', self._read('places.html'))
 
     def test_burial_with_only_place_text_goes_under_other_burial_places(self):
         self._seed_person('p-aaaaaaaaaa', 'Ada Hartley')
@@ -15816,15 +15820,17 @@ class GravesTests(_Base):
         self._run()
         self.assertEqual(first, self._read('graves.html'))
 
-    def test_home_links_the_graves_list_even_with_no_registered_places(self):
+    def test_places_links_the_graves_list_even_with_no_registered_places(self):
         # A family whose burials are written only as words ("Back field,
-        # Dunmore") still finds the graves list from the home page.
+        # Dunmore") still finds the graves list, from the Places page (the
+        # home page does not carry it, #851).
         self.conn.execute('DELETE FROM places')
         self._seed_person('p-aaaaaaaaaa', 'Ada Hartley')
         self._seed_burial('c-1111111111', 'p-aaaaaaaaaa', place_text='Back field, Dunmore')
         self._run()
         self.assertTrue((self.out_dir / 'graves.html').exists())
-        self.assertIn('href="graves.html"', self._read('index.html'))
+        self.assertIn('href="graves.html"', self._read('places.html'))
+        self.assertNotIn('graves.html', self._read('index.html'))
 
     def test_graves_list_keeps_the_plot_written_on_the_record(self):
         # "Section B, Lot 47" is what a visitor needs at the cemetery gate.

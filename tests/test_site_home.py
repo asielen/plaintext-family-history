@@ -2,8 +2,7 @@
 test_site_home.py: the family site's home page (TOOLING §12, "Home").
 
 What a cousin sees when she opens the site: the family line over the site's
-name, a search box with a few example searches, a featured ancestor, one
-newspaper article from the family's history picked at random, the main
+name, a search box, a featured ancestor the owner chose, the main
 family lines, and other ways in (by place, by time of birth, the family
 chart). The full lists of people, places and records live on their own
 index pages, so the home page stays short on an archive of thousands.
@@ -11,7 +10,7 @@ index pages, so the home page stays short on an archive of thousands.
 What must never reach the shared copy: a living, unknown, restricted or
 by-request person on the featured card, in a family line, in a "By time"
 list or count, or an article that rests on a private record or names one
-of them, in the page or in the list the browser picks from.
+of them, in the page or in the week's clippings the browser picks from.
 
 Built from a synthetic .cache/index.sqlite, as tests/test_site.py does.
 """
@@ -67,7 +66,7 @@ class _Home(base._Base):
                  scan=True, repository='family scrapbook'):
         """A newspaper source with its transcription on disk, printed in
         `paper` (its `newspaper:`) and kept in a family scrapbook; with
-        `scan`, the clipping's picture too, which a featured article needs."""
+        `scan`, the clipping's picture too."""
         self._seed_source(sid, title, source_type=source_type, restricted=restricted,
                           people=people,
                           frontmatter=(f'---\nid: {sid}\ntitle: "{title}"\n'
@@ -121,367 +120,10 @@ class _Home(base._Base):
     def home(self) -> str:
         return self._read('index.html')
 
-    def card(self) -> str:
-        """The featured article's card, or '' when there is none. Its
-        title may also be among the newest newspaper stories further down
-        the page, which is not featuring it."""
-        m = re.search(r'<section id="featured-article" class="section section-featured-article featured-article".*?</section>', self.home(), re.S)
-        return m.group(0) if m else ''
-
-    def featured_data(self) -> list | None:
-        m = re.search(r'<script type="application/json" id="fha-featured-data">(.*?)</script>',
-                      self.home(), re.S)
-        return json.loads(m.group(1)) if m else None
-
-
-class FeaturedArticleTests(_Home):
-    """One real newspaper article, picked at random, never a short notice."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
-        self._config()
-
-    def test_a_long_transcribed_newspaper_article_is_featured(self):
-        self._article('s-1111111111', 'Hunters return', LONG_TEXT, people=(THOMAS,))
-        self._run()
-        home = self.home()
-        self.assertIn('From the newspapers', home)
-        self.assertIn('Hunters return', home)
-        self.assertIn('sources/s-1111111111.html', home)
-        self.assertIn('220 words', home)
-        self.assertIn('>Read it</a>', home)
-        # The clipping's small picture is the card's picture (T2).
-        card = re.search(r'<section id="featured-article" class="section section-featured-article featured-article".*?</section>', home, re.S).group(0)
-        self.assertRegex(card, r'<img src="media/thumbs/[^"]+" alt="" data-f="thumb"')
-        self.assertIn('Thomas Hartley', card)
-        self.assertIn('Fairview Champion', home)
-        self.assertIn('20 December 1883', home)
-        # The opening lines, not the whole article.
-        self.assertIn('The hunting party came home', home)
-        self.assertNotIn(LONG_TEXT, home)
-
-    def test_an_article_with_no_scan_is_never_featured(self):
-        # The card shows the clipping itself, so a typed-up article with no
-        # picture of the page waits until one is added.
-        self._article('s-1111111111', 'No picture', LONG_TEXT, scan=False)
-        self._article('s-2222222222', 'With its clipping', LONG_TEXT, date='1890')
-        self._run()
-        self.assertNotIn('No picture', self.card())
-        self.assertIn('With its clipping', self.card())
-        self.assertIsNone(self.featured_data())
-
-    def test_a_short_notice_is_never_featured(self):
-        self._article('s-1111111111', 'Marriage notice', SHORT_TEXT, people=(THOMAS,))
-        self._run()
-        self.assertNotIn('From the newspapers', self.card())
-        self.assertNotIn('Marriage notice', self.card())
-
-    def test_the_bar_is_the_setting_and_defaults_to_150_words(self):
-        self._article('s-1111111111', 'Just under', _words(149))
-        self._article('s-2222222222', 'Just at', _words(150), date='1884')
-        self._run()
-        home = self.home()
-        self.assertIn('Just at', home)
-        self.assertNotIn('Just under', self.card())
-        self._config('  featured_article_min_words: 100\n')
-        self._run()
-        self.assertIn('Just under', self.home())
-        self.assertEqual(len(self.featured_data()), 2)
-
-    def test_a_bad_setting_warns_and_uses_the_default(self):
-        self._article('s-1111111111', 'Just under', _words(149))
-        for bad in ('lots', '0', 'true', '1.5'):
-            with self.subTest(bad):
-                self._config(f'  featured_article_min_words: {bad}\n')
-                res = self._run()
-                self.assertTrue(any('featured_article_min_words' in m and '150' in m
-                                    for m in res['messages']), res['messages'])
-                self.assertNotIn('Just under', self.card())
-
-    def test_whole_number_spellings_are_accepted(self):
-        self._article('s-1111111111', 'Short piece', _words(120))
-        for good in ('100', '"100"', '100.0'):
-            with self.subTest(good):
-                self._config(f'  featured_article_min_words: {good}\n')
-                res = self._run()
-                self.assertFalse(any('featured_article_min_words' in m for m in res['messages']))
-                self.assertIn('Short piece', self.home())
-
-    def test_only_newspapers_qualify(self):
-        self._article('s-1111111111', 'A long letter', LONG_TEXT, source_type='letter')
-        self._run()
-        self.assertNotIn('A long letter', self.card())
-
-    def test_a_scan_with_no_transcript_has_no_word_count(self):
-        self._article('s-1111111111', 'Scan only', None)
-        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
-                          ('s-1111111111', 'documents/newspaper/scan.jpg', 'front'))
-        self._run()
-        self.assertNotIn('Scan only', self.card())
-
-    def test_an_unchecked_ai_reading_does_not_count(self):
-        text = (_words(40) + '\n<!-- AI-DRAFT 2026-12-01 claude -->\n' + _words(300)
-                + '\n<!-- /AI-DRAFT -->\n')
-        self._article('s-1111111111', 'Mostly unchecked', text)
-        self._run()
-        self.assertNotIn('Mostly unchecked', self.card())
-
-    def test_oldest_article_is_the_one_in_the_page_and_builds_match(self):
-        self._article('s-2222222222', 'Later article', LONG_TEXT, date='1890-01-01')
-        self._article('s-1111111111', 'Earlier article', LONG_TEXT, date='1883-12-20')
-        self._run()
-        first = self.home()
-        card = re.search(r'<section id="featured-article" class="section section-featured-article featured-article".*?</section>', first, re.S).group(0)
-        self.assertIn('Earlier article', card.split('fha-featured-data')[0])
-        data = self.featured_data()
-        self.assertEqual([a['title'] for a in data], ['Earlier article', 'Later article'])
-        self.assertIn('Show another', first)
-        self._run()
-        self.assertEqual(first, self.home())
-
-    def test_one_article_needs_no_picker(self):
-        self._article('s-1111111111', 'Only article', LONG_TEXT)
-        self._run()
-        self.assertIn('Only article', self.home())
-        self.assertIsNone(self.featured_data())
-        self.assertNotIn('Show another', self.card())
-
-    def _opening(self) -> str:
-        m = re.search(r'<p class="featured-opening" data-f="opening">(.*?)</p>', self.card(), re.S)
-        return m.group(1) if m else ''
-
-    def test_the_opening_starts_at_the_articles_own_words(self):
-        # A typed-up record carries the transcriber's heading, its notice
-        # that a program read it, a bracketed id and page labels; none of
-        # that is the article.
-        text = ('# Transcript - Hunters return [s-1111111111]\n\n'
-                'Read and typed out from clipping.jpg by an AI pass. The image is the evidence of '
-                'record; this text is an index into it, not a substitute for it.\n\n'
-                '[Page 1]\n[s-1111111111]\n\n' + LONG_TEXT + '\n')
-        self._article('s-1111111111', 'Hunters return', text, people=(THOMAS,))
-        self._run()
-        opening = self._opening()
-        self.assertTrue(opening.startswith('The hunting party came home'), opening)
-        for stray in ('Transcript', 'AI pass', 'evidence', 's-1111111111', 'Page 1'):
-            self.assertNotIn(stray, opening)
-        # The word count is the article's, not the notice's.
-        self.assertIn('220 words', self.card())
-        self.assertTrue(self.featured_data() is None)
-
-    def test_a_heading_and_notice_do_not_make_a_short_notice_long_enough(self):
-        text = ('# Transcript (unreviewed AI reading)\n\nRead and typed out from clip.jpg by an AI pass. '
-                'The image is the evidence of record.\n\n' + _words(135))
-        self._article('s-1111111111', 'Header padded', text)
-        self._run()
-        self.assertNotIn('Header padded', self.card())
-
-    def test_a_notice_is_skipped_only_before_the_articles_own_words(self):
-        notice = 'Read and typed out from clip.jpg by an AI pass. The image is the evidence of record.'
-        article = 'The jury found the evidence of record plain and the deed void.'
-        self.assertEqual(site._article_words(f'# Transcript\n\n{notice}\n\n{article}'), article)
-        # The same words inside a short article are the article's own.
-        short = f'Court notice.\n\n{article}'
-        self.assertEqual(site._article_words(short), short)
-        # The text a PDF dump starts with is a notice too.
-        dump = ('# Extracted text - Hunters [s-1111111111]\n\nMachine-extracted from the embedded '
-                'text layer of clip.pdf by `fha source extract`. A derived working copy.\n\n' + article)
-        self.assertEqual(site._article_words(dump), article)
-
-    def test_a_clipping_with_no_paper_prints_nothing_in_its_place(self):
-        # A paper of "unknown", or none, and a holder that says "unknown" too.
-        self._article('s-1111111111', 'Unsigned one', LONG_TEXT, paper='unknown', repository='unknown')
-        self._run()
-        card = self.card()
-        self.assertNotIn('unknown', card.lower())
-        self.assertRegex(card, r'From the newspapers<span data-f="where"></span>')
-        self._article('s-2222222222', 'No paper at all', LONG_TEXT, paper=None, repository='',
-                      date='1884')
-        self._run()
-        self.assertNotIn('unknown', self.card().lower())
-        self.assertNotIn('None', self.card())
-
-    def test_a_placeholder_publisher_falls_back_to_the_holder(self):
-        self._article('s-1111111111', 'Kept in a scrapbook', LONG_TEXT, paper='unknown')
-        self._run()
-        self.assertIn('family scrapbook', self.card())
-
-    def test_the_featured_pool_has_no_more_than_one_clipping_per_lead_person(self):
-        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
-        self._article('s-1111111111', 'Thomas first', LONG_TEXT, date='1883', people=(THOMAS,))
-        self._article('s-2222222222', 'Thomas again', LONG_TEXT, date='1884', people=(THOMAS,))
-        self._article('s-3333333333', 'Thomas a third time', LONG_TEXT, date='1885', people=(THOMAS,))
-        self._article('s-4444444444', 'Caleb once', LONG_TEXT, date='1886', people=(CALEB,))
-        self._run()
-        self.assertEqual([a['title'] for a in self.featured_data()], ['Thomas first', 'Caleb once'])
-
-    def _news(self) -> str:
-        m = re.search(r'<div class="home-news">.*?</ul>', self.home(), re.S)
-        return m.group(0) if m else ''
-
-    def test_the_newspaper_rows_are_clippings_with_text(self):
-        # An index entry: a title and a date, no words of the article.
-        self._article('s-1111111111', 'Index entry only', None, date='1890', scan=False)
-        self._article('s-2222222222', 'A real clipping', _words(40), date='1885', people=(THOMAS,))
-        self._run()
-        news = self._news()
-        self.assertNotIn('Index entry only', news)
-        self.assertIn('A real clipping', news)
-        self.assertIn('Index entry only', self._read('stories.html'))   # the full list keeps it
-
-    def test_the_newspaper_rows_pick_by_score_not_by_newest_date(self):
-        # Three bare, newer typed-up notices (no picture, no claim on anyone)
-        # against an older clipping with its picture and a claim on Thomas.
-        for n, year in enumerate(('1990', '1991', '1992'), 1):
-            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Bare notice {n}', _words(80),
-                          date=year, scan=False)
-        self._article('s-aaaaaaaaaa', 'Full clipping', _words(80), date='1880', people=(THOMAS,))
-        self._seed_claim('c-aaaaaaaaaa', 's-aaaaaaaaaa', 'birth', 'born', date_edtf='1850',
-                         persons=(THOMAS,), roles={THOMAS: 'child'})
-        self._run()
-        news = self._news()
-        self.assertIn('Full clipping', news)
-        self.assertEqual(len(re.findall(r'Bare notice \d', news)), 2)
-        # Rows still read newest first.
-        self.assertLess(news.index('Bare notice 3'), news.index('Full clipping'))
-
-    def test_modern_index_entries_lose_to_typed_clippings(self):
-        # Three derivative index entries, newer, one line of text, an accepted
-        # claim each; three 220-word clippings with no scan.
-        for n in (1, 2, 3):
-            sid = f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}'
-            self._article(sid, f'Index entry {n}', 'Hartley, Thomas - Obituary Records.',
-                          date=f'202{n}', people=(THOMAS,), scan=False)
-            self.conn.execute("UPDATE sources SET source_class = 'derivative' WHERE id = ?", (sid,))
-            self._seed_claim(f'c-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', sid, 'birth', 'born',
-                             date_edtf='1850', persons=(THOMAS,), roles={THOMAS: 'child'})
-        for n in (4, 5, 6):
-            self._seed_person(f'p-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Person {n}', surname='Hartley')
-            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Typed clipping {n}', LONG_TEXT,
-                          date=f'188{n}', scan=False, people=(f'p-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}',))
-        self._run()
-        news = self._news()
-        self.assertEqual(len(re.findall(r'Typed clipping \d', news)), 3)
-        self.assertNotIn('Index entry', news)
-
-    def test_short_typed_notices_still_fill_the_rows_when_nothing_beats_them(self):
-        for n in (1, 2, 3):
-            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Short notice {n}', _words(10),
-                          date=f'188{n}', scan=False)
-        self._run()
-        self.assertEqual(len(re.findall(r'Short notice \d', self._news())), 3)
-
-    def test_a_clipping_with_a_picture_but_no_words_is_not_an_index_entry(self):
-        self._article('s-1111111111', 'Picture only', None, date='1880')
-        self._article('s-2222222222', 'Index row', None, date='1990', scan=False)
-        self._run()
-        news = self._news()
-        self.assertIn('Picture only', news)
-        self.assertNotIn('Index row', news)
-
-    def test_equal_scores_break_by_newest_then_id_and_two_builds_agree(self):
-        for n in range(1, 6):
-            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Same {n}', _words(40), date='1885')
-        self._run()
-        first = self._news()
-        self.assertEqual([n for n in '12345' if f'Same {n}' in first], ['1', '2', '3'])
-        self._run()
-        self.assertEqual(self._news(), first)
-
-    def test_three_notices_naming_the_same_parents_still_fill_three_rows(self):
-        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
-        for n, year in enumerate(('1883', '1884', '1885'), 1):
-            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Wedding {n}', _words(40), date=year,
-                          people=(THOMAS, CALEB))
-        self._run()
-        news = self._news()
-        for n in (1, 2, 3):
-            self.assertIn(f'Wedding {n}', news)
-
-    def test_a_much_written_about_ancestor_takes_one_row_and_the_others_get_theirs(self):
-        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
-        self._seed_person(MARGARET, 'Margaret Hartley', surname='Hartley')
-        for n, year in enumerate(('1880', '1881', '1882', '1883', '1884'), 1):
-            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Thomas {n}', _words(40), date=year,
-                          people=(THOMAS,))
-        self._article('s-aaaaaaaaaa', 'Caleb once', _words(40), date='1870', people=(CALEB,))
-        self._article('s-bbbbbbbbbb', 'Margaret once', _words(40), date='1860', people=(MARGARET,))
-        self._run()
-        news = self._news()
-        self.assertEqual(len(re.findall(r'Thomas \d', news)), 1)
-        self.assertIn('Thomas 5', news)               # his newest
-        self.assertIn('Caleb once', news)
-        self.assertIn('Margaret once', news)
-        # Newest first, as the rows always read.
-        self.assertLess(news.index('Thomas 5'), news.index('Caleb once'))
-        self.assertLess(news.index('Caleb once'), news.index('Margaret once'))
-
-    def test_the_lead_person_is_the_subject_of_the_most_claims_not_everyone_named(self):
-        # Two notices naming Thomas first, but one is about Caleb (the claim's
-        # subject): their leads differ, so neither is ranked behind the other.
-        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
-        self._article('s-1111111111', 'About Thomas', LONG_TEXT, date='1883', people=(THOMAS, CALEB))
-        self._article('s-2222222222', 'About Caleb', LONG_TEXT, date='1884', people=(THOMAS, CALEB))
-        self._seed_claim('c-1111111111', 's-1111111111', 'residence', 'lived here',
-                         persons=(THOMAS, CALEB), roles={THOMAS: 'subject', CALEB: 'mentioned'})
-        self._seed_claim('c-2222222222', 's-2222222222', 'residence', 'lived there',
-                         persons=(THOMAS, CALEB), roles={THOMAS: 'mentioned', CALEB: 'subject'})
-        self._run()
-        self.assertEqual([a['title'] for a in self.featured_data()], ['About Thomas', 'About Caleb'])
-
-
-class FeaturedArticlePrivacyTests(_Home):
-    """An article resting on a private record or naming a living, unknown or
-    restricted person is never picked, on the page or in its list."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
-        self._seed_person(LIVE, 'Living Larry', living='true', surname='Larry')
-        self._seed_person(SECRET, 'Sealed Sam', surname='Sam',
-                          frontmatter_extra='restricted: by-request')
-        self._config()
-        self._article('s-1111111111', 'Open article', LONG_TEXT, people=(THOMAS,))
-
-    def _check_only_open(self):
-        home = self.home()
-        for title in ('Names the living', 'Restricted article', 'Names the sealed',
-                      'Unknown status article'):
-            self.assertNotIn(title, home)
-        self.assertIn('Open article', home)
-
-    def test_living_restricted_and_by_request_articles_stay_out(self):
-        self._seed_person('p-ffffffffff', 'Unknown Una', living='unknown', surname='Una')
-        self._article('s-2222222222', 'Names the living', LONG_TEXT, people=(LIVE,))
-        self._article('s-3333333333', 'Restricted article', LONG_TEXT, restricted=1)
-        self._article('s-4444444444', 'Names the sealed', LONG_TEXT, people=(SECRET,))
-        self._article('s-5555555555', 'Unknown status article', LONG_TEXT,
-                      people=('p-ffffffffff',))
-        self._run()
-        self._check_only_open()
-        self.assertIsNone(self.featured_data())
-
-    def test_an_article_kept_for_a_dead_mans_census_line_still_stays_out(self):
-        # A record whose page is kept because a claim about the dead is shown
-        # with the living son unnamed still prints the son's name in its words.
-        # (The dead father is not Thomas, so one-per-person cannot be what
-        # keeps the article out.)
-        self._seed_person(MARGARET, 'Margaret Hartley', surname='Hartley')
-        self._article('s-2222222222', 'Names the living', LONG_TEXT, people=(MARGARET, LIVE))
-        self._seed_claim('c-2222222222', 's-2222222222', 'census', 'Household',
-                         persons=(MARGARET, LIVE), roles={MARGARET: 'head', LIVE: 'household_member'})
-        self._run()
-        self._check_only_open()
-
-    def test_the_owners_preview_features_any_long_article(self):
-        self._article('s-2222222222', 'Names the living', LONG_TEXT, people=(LIVE,))
-        self._run(linked=True)
-        self.assertEqual(len(self.featured_data()), 2)
-
 
 class FeaturedPersonTests(_Home):
-    """The featured ancestor: the owner's choice, else the home person when
-    they have died, else the home person's nearest ancestor who has died."""
+    """The featured ancestor: only the owner's choice (`site.featured_person`).
+    Nothing is picked by who the root person is."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -496,8 +138,8 @@ class FeaturedPersonTests(_Home):
         m = re.search(r'<div class="home-ancestor".*?</div>\s*</div>', self.home(), re.S)
         return m.group(0) if m else ''
 
-    def test_a_dead_home_person_is_featured_with_years_and_their_line(self):
-        self._config()
+    def test_the_chosen_person_is_featured_with_years_and_their_line(self):
+        self._config('  featured_person: p-aaaaaaaaaa\n')
         self._run()
         card = self.card()
         self.assertIn('Featured ancestor', card)
@@ -510,6 +152,18 @@ class FeaturedPersonTests(_Home):
                       f'src="assets/placeholders/{site.placeholder_picture(THOMAS, "M")}.svg" alt="">', card)
         self.assertNotIn('No photo yet', card)
         self.assertNotIn('s-9999999999', card)   # a citation has nowhere to point here
+
+    def test_nobody_is_featured_unless_the_owner_chooses_someone(self):
+        # A dead home person, and a living one with a dead parent, make no difference.
+        self._seed_person(LIVE, 'Living Larry', living='true', surname='Hartley')
+        self._parent(LIVE, THOMAS)
+        for root in (THOMAS, LIVE):
+            with self.subTest(root):
+                self._config(root=root)
+                res = self._run()
+                self.assertEqual(self.card(), '')
+                self.assertNotIn('Featured ancestor', self.home())
+                self.assertFalse(any('site.featured_person' in m for m in res['messages']))
 
     def test_a_linked_summary_keeps_its_links_outside_any_other_link(self):
         # "Father of [[p-…|Nell Quill]]": a link inside a card that is itself
@@ -537,15 +191,6 @@ class FeaturedPersonTests(_Home):
         self.assertIn('Caleb Hartley', self.card())
         self.assertIn('A farmer in Easton.', self.card())
 
-    def test_a_living_home_person_hands_off_to_the_nearest_dead_ancestor(self):
-        self._seed_person(LIVE, 'Living Larry', living='true', surname='Hartley')
-        self._parent(LIVE, THOMAS)
-        self._config(root=LIVE)
-        self._run()
-        card = self.card()
-        self.assertIn('Thomas Hartley', card)
-        self.assertNotIn('Living Larry', self.home())
-
     def test_a_living_or_private_choice_is_passed_over_with_a_warning(self):
         self._seed_person(LIVE, 'Living Larry', living='true', surname='Larry')
         self._seed_person(SECRET, 'Sealed Sam', surname='Sam',
@@ -556,27 +201,11 @@ class FeaturedPersonTests(_Home):
                 self._config(f'  featured_person: {chosen}\n')
                 res = self._run()
                 self.assertNotIn(name, self.home())
-                self.assertIn('Thomas Hartley', self.card())
+                self.assertEqual(self.card(), '')
                 warned = [m for m in res['messages'] if 'site.featured_person' in m]
                 self.assertEqual(len(warned), 1, res['messages'])
+                self.assertIn('no featured ancestor', warned[0])
                 self.assertNotIn(name, warned[0])
-
-    def test_the_warning_says_who_is_featured_instead(self):
-        # A dead home person is featured himself: the warning must not say
-        # an ancestor was chosen.
-        self._seed_person(LIVE, 'Living Larry', living='true', surname='Larry')
-        self._config(f'  featured_person: {LIVE}\n')
-        res = self._run()
-        warned = [m for m in res['messages'] if 'site.featured_person' in m]
-        self.assertIn('featuring the home person instead', warned[0])
-        self.assertNotIn('ancestor', warned[0])
-        # A living home person hands off to his nearest dead ancestor.
-        self._seed_person('p-ffffffffff', 'Living Lou', living='true', surname='Hartley')
-        self._parent('p-ffffffffff', THOMAS)
-        self._config(f'  featured_person: {LIVE}\n', root='p-ffffffffff')
-        res = self._run()
-        warned = [m for m in res['messages'] if 'site.featured_person' in m]
-        self.assertIn("home person's nearest ancestor who has died", warned[0])
 
     def test_a_stub_can_be_featured_and_opens_her_page(self):
         # A stub has a page like anyone the shared site shows.
@@ -587,13 +216,6 @@ class FeaturedPersonTests(_Home):
         self.assertIn('persons/p-ffffffffff.html', self.card())
         self.assertFalse(any('site.featured_person' in m for m in res['messages']),
                          res['messages'])
-
-    def test_no_one_to_feature_leaves_the_card_out(self):
-        self._seed_person(LIVE, 'Living Larry', living='true', surname='Larry')
-        self._config(root=LIVE)
-        self._run()
-        self.assertEqual(self.card(), '')
-        self.assertNotIn('Living Larry', self.home())
 
 
 class FamilyLineTests(_Home):
@@ -680,10 +302,10 @@ class WaysInTests(_Home):
         self.assertEqual(m.group(1), '1')
         self.assertIn('All 1 place', self.home())
 
-    def test_search_examples_are_names_on_the_page(self):
+    def test_the_search_box_has_no_suggested_searches(self):
         self._run()
-        self.assertIn('<span>Try:</span> <a class="pill" href="search.html?q=Hartley">Hartley</a>',
-                      self.home())
+        self.assertIn('id="home-q"', self.home())
+        self.assertNotIn('Try:', self.home())
         self._config('  search: false\n')
         self._run()
         self.assertNotIn('Try:', self.home())
@@ -919,6 +541,11 @@ class HomeTopTests(_Home):
         self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
         self._born(THOMAS, 1840)
 
+    def _config(self, site_yaml: str = '', root: str = THOMAS) -> None:
+        # The featured ancestor is the owner's choice only: these tests are
+        # about the featured picture, so Thomas is chosen.
+        super()._config(f'  featured_person: {THOMAS}\n' + site_yaml, root)
+
     def _hero_config(self, hero_yaml: str, size=(1600, 900)) -> None:
         from PIL import Image
         img = self.archive_root / 'photos' / 'reunion.jpg'
@@ -926,7 +553,7 @@ class HomeTopTests(_Home):
         Image.new('RGB', size, (120, 90, 60)).save(img)
         (self.archive_root / 'fha.yaml').write_text(
             f'roots:\n  photos: photos\nroot_person: {THOMAS}\nsite:\n  home_person: {THOMAS}\n'
-            f'  hero:\n{hero_yaml}', encoding='utf-8')
+            f'  featured_person: {THOMAS}\n  hero:\n{hero_yaml}', encoding='utf-8')
 
     def test_no_drawing_hangs_over_the_title(self):
         self._config()
@@ -1067,6 +694,11 @@ class HomeTopBalanceTests(_Home):
         self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
         self._born(THOMAS, 1840)
 
+    def _config(self, site_yaml: str = '', root: str = THOMAS) -> None:
+        # The featured ancestor is the owner's choice only: these tests are
+        # about the featured picture, so Thomas is chosen.
+        super()._config(f'  featured_person: {THOMAS}\n' + site_yaml, root)
+
     def _home_md(self, text: str) -> None:
         (self.archive_root / 'notes').mkdir(parents=True, exist_ok=True)
         (self.archive_root / 'notes' / 'home.md').write_text(text, encoding='utf-8')
@@ -1150,12 +782,6 @@ class HomeDeltaTests(_Home):
         self.assertEqual(len(drawn), 3)
         self.assertEqual(len(set(drawn)), 3, drawn)
 
-    def test_the_name_boxes_say_short_words_and_take_the_width(self):
-        template = (ROOT / 'tools' / 'templates' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn("'A name'", template)
-        self.assertIn("'Another name'", template)
-        self.assertRegex(self.CSS, r'\.home-family-pick \.ctl-picker \{ flex: 1 1 100%;')
-
     def test_four_periods_share_a_line_on_a_phone(self):
         self.assertRegex(self.CSS, r'@media \(max-width: 40rem\) \{ \.home-way-time \.period-bar li '
                                    r'\{ min-width: calc\(25% - 1px\); \} \}')
@@ -1173,21 +799,191 @@ class HomeDeltaTests(_Home):
         self.assertFalse(home_md.lstrip().startswith('#'))
 
 
-class FeaturedOpeningTests(_Home):
-    def test_a_first_line_in_capitals_or_the_title_is_skipped(self):
+class HomeFamilyFirstTests(_Home):
+    """#851: the home page is the same whoever the root person is, carries no
+    search hints, no Graves / "Are you family?" / Discoveries, and no
+    newspaper section of its own; the week's clippings ride in "This week in
+    the family" (data/calendar-data.js, `news`)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._place(FAIRVIEW, 'Fairview')
         self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._seed_person(MARGARET, 'Margaret Cole', surname='Cole')
+        self._parent(THOMAS, CALEB)
+        self._born(THOMAS, 1840)
+        self._born(CALEB, 1812)
+        self._at(THOMAS, FAIRVIEW, 1880)
+
+    def _data(self) -> dict:
+        text = (self.out_dir / 'data' / 'calendar-data.js').read_text(encoding='utf-8')
+        return json.loads(text[len('window.FHA_CALENDAR = '):].rstrip().rstrip(';'))
+
+    def test_there_are_no_suggested_searches(self):
         self._config()
+        self._run()
+        self.assertIn('id="home-q"', self.home())
+        self.assertNotIn('Try:', self.home())
+        self.assertNotIn('home-examples', self.home())
+
+    def test_the_page_is_the_same_whoever_the_root_person_is(self):
+        # Nothing on the home page is chosen, ranked or worded by closeness
+        # to the root person: change the root and the page does not change.
+        self._born(MARGARET, '1850-06-14')
+        self._born(THOMAS, '1840-06-15')
+        self._config('  calendar: true\n')
+        self._run()
+        first = self.home()
+        data = (self.out_dir / 'data' / 'calendar-data.js').read_text(encoding='utf-8')
+        self._config('  calendar: true\n', root=MARGARET)
+        self._run()
+        self.assertEqual(self.home(), first)
+        self.assertEqual((self.out_dir / 'data' / 'calendar-data.js').read_text(encoding='utf-8'), data)
+
+    def test_no_featured_ancestor_is_chosen_for_the_root_person(self):
+        self._config()
+        self._run()
+        self.assertNotIn('Featured ancestor', self.home())
+        self.assertNotIn('home-ancestor"', self.home())
+
+    def test_equal_family_lines_run_in_name_order_not_root_first(self):
+        self._seed_person(LIVE, 'Zed Zimmer', surname='Zimmer')
+        self._seed_person('p-ffffffffff', 'Zoe Zimmer', surname='Zimmer')
+        self._seed_person('p-gggggggggg', 'Abe Able', surname='Able')
+        self._seed_person('p-hhhhhhhhhh', 'Ann Able', surname='Able')
+        self._config(root='p-gggggggggg')
+        self._run()
+        section = re.search(r'<ul class="pcards home-lines".*?</ul>', self.home(), re.S).group(0)
+        self.assertLess(section.index('Able'), section.index('Zimmer'))
+        self._config(root='p-ffffffffff')
+        self._run()
+        section = re.search(r'<ul class="pcards home-lines".*?</ul>', self.home(), re.S).group(0)
+        self.assertLess(section.index('Able'), section.index('Zimmer'))
+
+    def test_the_owners_tagline_is_the_only_opening_line(self):
+        self._config('  hero:\n    tagline: "Our people, since 1840."\n')
+        self._run()
+        self.assertIn('<p class="home-lede">Our people, since 1840.</p>', self.home())
+        self._config()
+        self._run()
+        self.assertNotIn('home-lede', self.home())
+
+    def test_graves_are_you_family_and_discoveries_are_off_the_home_page(self):
+        self._config()
+        self._seed_source('s-bbbbbbbbbb', 'Burial register', source_type='burial', people=(THOMAS,))
+        self._seed_claim('c-bbbbbbbbbb', 's-bbbbbbbbbb', 'burial', 'buried at Fairview',
+                         date_edtf='1900-05-05', persons=(THOMAS,), roles={THOMAS: 'subject'})
+        self._run()
+        home = self.home()
+        for gone in ('Graves to visit', 'home-graves', 'Are you family', 'home-family-box',
+                     'home-discoveries', 'All discoveries', 'disc-cards'):
+            self.assertNotIn(gone, home)
+        # Their own pages stay.
+        self.assertTrue((self.out_dir / 'discoveries.html').is_file())
+
+    def test_no_newspaper_section_is_on_the_home_page(self):
+        self._article('s-1111111111', 'Hunters return', LONG_TEXT, people=(THOMAS,))
+        self._config()
+        self._run()
+        home = self.home()
+        for gone in ('From the newspapers', 'featured-article', 'fha-featured-data', 'home-news'):
+            self.assertNotIn(gone, home)
+
+    # - the week's clippings -
+
+    def _news(self) -> list:
+        return self._data().get('news', [])
+
+    def test_a_clipping_dated_to_the_day_rides_in_the_calendar_data_as_a_card(self):
+        self._article('s-1111111111', 'Hunters return', LONG_TEXT, people=(THOMAS,),
+                      date='1883-12-20')
+        self._config('  calendar: true\n')
+        self._run()
+        news = self._news()
+        self.assertEqual(len(news), 1)
+        md, year, title, paper, when, excerpt, href = news[0]
+        self.assertEqual((md, year, title, paper), ('12-20', 1883, 'Hunters return', 'Fairview Champion'))
+        self.assertEqual(when, '20 December 1883')
+        self.assertIn('The hunting party came home', excerpt)
+        self.assertLess(len(excerpt), len(LONG_TEXT))
+        self.assertEqual(href, 'sources/s-1111111111.html')
+        panel = re.search(r'<section id="this-month".*?</section>', self.home(), re.S).group(0)
+        self.assertIn('id="cal-news"', panel)
+        self.assertIn('hidden', panel[panel.index('id="cal-news"'):][:120])
+
+    def test_a_year_only_or_month_only_clipping_has_no_day_to_fall_on(self):
+        self._article('s-1111111111', 'Year only', LONG_TEXT, date='1883')
+        self._article('s-2222222222', 'Month only', LONG_TEXT, date='1883-12')
+        self._config('  calendar: true\n')
+        self._run()
+        self.assertFalse((self.out_dir / 'data' / 'calendar-data.js').exists())
+        self.assertNotIn('cal-news', self.home())
+
+    def test_clippings_without_a_week_have_no_box(self):
+        self._config('  calendar: true\n')
+        self._run()
+        self.assertNotIn('cal-news', self.home())
+
+    def test_a_card_quotes_the_record_without_the_ai_notice_or_file_header(self):
+        text = ('# NEWSPAPER CLIPPING\n\nRead and typed out from the clipping by an AI pass.\n\n'
+                + LONG_TEXT)
+        self._article('s-1111111111', 'Hunters return', text, people=(THOMAS,))
+        self._config('  calendar: true\n')
+        self._run()
+        excerpt = self._news()[0][5]
+        self.assertTrue(excerpt.startswith('The hunting party'), excerpt)
+
+    def test_a_first_line_in_capitals_or_the_title_is_not_quoted_again(self):
+        self._config('  calendar: true\n')
         for n, first in enumerate(('HOME FROM THE MARSH CREEK.', 'Hunters return')):
             with self.subTest(first):
-                sid = f's-11111111{n}1'
-                self._article(sid, 'Hunters return', f'{first}\n{LONG_TEXT}', date=f'188{n}')
-                self._run()
-                data = {a['title'] + a['date']: a for a in (self.featured_data() or [])}
-                opening = re.search(r'<p class="featured-opening" data-f="opening">(.*?)</p>',
-                                    self.home(), re.S).group(1)
-                if data:
-                    opening = data[f'Hunters return188{n}']['opening']
-                self.assertTrue(opening.startswith('The hunting party'), opening)
+                self._article('s-11111111%d1' % n, 'Hunters return', f'{first}\n{LONG_TEXT}',
+                              date=f'188{n}-12-20')
+        self._run()
+        excerpts = [n[5] for n in self._news()]
+        self.assertEqual(len(excerpts), 2)
+        for excerpt in excerpts:
+            self.assertTrue(excerpt.startswith('The hunting party'), excerpt)
+
+    def test_a_clipping_with_no_words_on_file_still_gets_a_card_without_an_excerpt(self):
+        self._article('s-1111111111', 'Picture only', None, people=(THOMAS,))
+        self._config('  calendar: true\n')
+        self._run()
+        news = self._news()
+        self.assertEqual([n[2] for n in news], ['Picture only'])
+        self.assertEqual(news[0][5], '')
+
+    def test_an_index_entry_made_from_another_record_is_not_a_card(self):
+        self._article('s-1111111111', 'Index entry', LONG_TEXT, people=(THOMAS,))
+        self.conn.execute("UPDATE sources SET source_class = 'derivative' WHERE id = ?",
+                          ('s-1111111111',))
+        self._article('s-2222222222', 'Real clipping', LONG_TEXT, people=(THOMAS,))
+        self._config('  calendar: true\n')
+        self._run()
+        self.assertEqual([n[2] for n in self._news()], ['Real clipping'])
+
+    def test_living_restricted_and_private_clippings_are_never_cards(self):
+        self._seed_person(SECRET, 'Sealed Sam', surname='Sam', frontmatter_extra='restricted: by-request')
+        self._seed_person(LIVE, 'Living Larry', living='true', surname='Larry')
+        self._article('s-1111111111', 'Open article', LONG_TEXT, people=(THOMAS,))
+        self._article('s-2222222222', 'Names the living', LONG_TEXT, people=(LIVE,))
+        self._article('s-3333333333', 'Restricted article', LONG_TEXT, restricted=1)
+        self._article('s-4444444444', 'Names the sealed', LONG_TEXT, people=(SECRET,))
+        self._config('  calendar: true\n')
+        self._run()
+        text = (self.out_dir / 'data' / 'calendar-data.js').read_text(encoding='utf-8')
+        self.assertEqual([n[2] for n in self._news()], ['Open article'])
+        for gone in ('Names the living', 'Restricted article', 'Names the sealed'):
+            self.assertNotIn(gone, text)
+
+    def test_a_clipping_alone_is_enough_for_the_week_panel(self):
+        # No family dates at all, one clipping: the data file still carries it.
+        self._article('s-1111111111', 'Hunters return', LONG_TEXT, people=(THOMAS,))
+        self._config('  calendar: true\n')
+        self._run()
+        self.assertEqual(self._data()['events'], [])
+        self.assertIn('data/calendar-data.js', self.home())
 
 
 @unittest.skipUnless(HAS_NODE, 'node is not installed')
@@ -1201,23 +997,6 @@ class HomeScriptTests(unittest.TestCase):
             raise AssertionError(r.stderr)
         return json.loads(r.stdout)
 
-    def test_pick_stays_in_range_and_avoids_the_current_one(self):
-        out = self._run(
-            'const rs = [0, 0.5, 0.999999, 1];'
-            'console.log(JSON.stringify({'
-            ' any: rs.map(x => H.pick(3, -1, () => x)),'
-            ' avoid: rs.map(x => H.pick(3, Math.min(2, Math.floor(x * 3)), () => x)),'
-            ' one: H.pick(1, 0, () => 0.7), none: H.pick(0, -1)}));')
-        self.assertEqual(out['any'], [0, 1, 2, 2])
-        self.assertEqual(out['avoid'], [1, 2, 0, 0])
-        self.assertEqual(out['one'], 0)
-        self.assertEqual(out['none'], -1)
-
-    def test_words_reads_as_the_page_does(self):
-        out = self._run('console.log(JSON.stringify([H.words(1), H.words(1820)]));')
-        self.assertEqual(out, ['1 word', '1,820 words'])
-
-
     def test_the_pickers_say_why_they_cannot_help(self):
         out = self._run('console.log(JSON.stringify(['
                         ' H.familyNote("p-1", "p-1", false, false),'
@@ -1229,13 +1008,13 @@ class HomeScriptTests(unittest.TestCase):
     # - the family calendar's week (TOOLING 12, "This week in the family") -
 
     @staticmethod
-    def _rec(md, kind='birth', year=1850, direct=0, who='Ada'):
-        """A test event: one person of its own, in or out of the direct line."""
-        return [md, kind, year, direct, who]
+    def _rec(md, kind='birth', year=1850, who='Ada'):
+        """A test event: one person of its own."""
+        return [md, kind, year, who]
 
     def _week(self, today, recs):
         """The ordered `md` and `who` of what the panel would show on `today`."""
-        people = [[r[4], f'persons/{n}.html', r[3]] for n, r in enumerate(recs)]
+        people = [[r[3], f'persons/{n}.html'] for n, r in enumerate(recs)]
         events = [[r[0], r[1], r[2], [n]] for n, r in enumerate(recs)]
         return self._run(
             f'const t = new Date({today[0]}, {today[1] - 1}, {today[2]});'
@@ -1277,38 +1056,29 @@ class HomeScriptTests(unittest.TestCase):
 
     def test_the_rows_are_shown_in_calendar_order_then_year_then_name(self):
         recs = [self._rec('06-14', who='plain-early'),
-                self._rec('06-20', direct=1, who='line-late'),
-                self._rec('06-16', direct=1, year=1900, who='line-b'),
-                self._rec('06-16', direct=1, year=1850, who='line-z'),
-                self._rec('06-16', direct=1, year=1850, who='line-a')]
+                self._rec('06-20', who='late'),
+                self._rec('06-16', year=1900, who='b'),
+                self._rec('06-16', year=1850, who='z'),
+                self._rec('06-16', year=1850, who='a')]
         self.assertEqual(self._week((2026, 6, 15), recs),
-                         ['06-14 plain-early', '06-16 line-a', '06-16 line-z', '06-16 line-b',
-                          '06-20 line-late'])
+                         ['06-14 plain-early', '06-16 a', '06-16 z', '06-16 b', '06-20 late'])
 
-    def test_todays_events_come_first_then_the_direct_line_then_the_nearest(self):
+    def test_todays_events_come_first_then_the_nearest_with_no_one_ranked_by_kinship(self):
         # Seven fit besides the two of today: the cap picks by that rule
-        # (today, direct line, nearness), and the page then shows them by date.
+        # (today, nearness), and the page then shows them by date.
         recs = [self._rec('06-15', who='today-a'), self._rec('06-15', who='today-b')]
-        recs += [self._rec(f'06-{d}', direct=1, who=f'line{d}') for d in (17, 18, 19, 20, 21, 22)]
+        recs += [self._rec(f'06-{d}', who=f'later{d}') for d in (17, 18, 19, 20, 21, 22)]
         recs += [self._rec('06-16', who='near'), self._rec('06-12', who='far')]
         got = self._week((2026, 6, 15), recs)
         self.assertEqual(len(got), 8)
-        self.assertEqual(got[:2], ['06-15 today-a (today)', '06-15 today-b (today)'])
-        self.assertIn('06-22 line22', got)          # the direct line outranks nearness
-        self.assertNotIn('06-16 near', got)
-        self.assertNotIn('06-12 far', got)
-
-    def test_eight_direct_line_events_later_in_the_week_do_not_push_out_todays(self):
-        recs = [self._rec('06-15', who='today')]
-        recs += [self._rec(f'06-{d}', direct=1, who=f'line{d}') for d in range(16, 24)][:7]
-        recs += [self._rec('06-22', direct=1, who='line-extra'), self._rec('06-21', direct=1, who='x')]
-        got = self._week((2026, 6, 15), recs)
-        self.assertEqual(len(got), 8)
-        self.assertIn('06-15 today (today)', got)
+        self.assertIn('06-15 today-a (today)', got)
+        self.assertIn('06-15 today-b (today)', got)
+        self.assertIn('06-16 near', got)
+        self.assertNotIn('06-22 later22', got)
 
     def test_more_than_eight_events_today_are_cut_to_eight(self):
         recs = [self._rec('06-15', who=f't{n}') for n in range(10)]
-        recs.append(self._rec('06-22', direct=1, who='line'))
+        recs.append(self._rec('06-22', who='later'))
         got = self._week((2026, 6, 15), recs)
         self.assertEqual(len(got), 8)
         self.assertTrue(all(g.endswith('(today)') for g in got), got)
@@ -1316,6 +1086,40 @@ class HomeScriptTests(unittest.TestCase):
     def test_nothing_in_the_window_is_an_empty_list(self):
         self.assertEqual(self._week((2026, 6, 15), [self._rec('01-01')]), [])
         self.assertEqual(self._week((2026, 6, 15), []), [])
+
+    # - the clippings of the week (#851) -
+
+    def _news_week(self, today, md_titles, max_cards=None):
+        news = [[md, 1883, title, 'Fairview Champion', '1 January 1883', 'words', f's/{n}.html']
+                for n, (md, title) in enumerate(md_titles)]
+        arg = '' if max_cards is None else f', {max_cards}'
+        return self._run(
+            f'const t = new Date({today[0]}, {today[1] - 1}, {today[2]});'
+            f'const r = H.newsWeek({json.dumps({"news": news})}, t{arg});'
+            'console.log(JSON.stringify(r.map(x => x[2])));')
+
+    def test_the_week_shows_at_most_three_clippings_in_date_order(self):
+        got = self._news_week((2026, 6, 15), [
+            ('06-20', 'late'), ('06-14', 'before'), ('06-16', 'near'), ('06-22', 'last'),
+            ('06-12', 'first')])
+        self.assertEqual(len(got), 3)
+        self.assertEqual(got, ['first', 'before', 'near'])   # the nearest three, by date
+
+    def test_todays_clipping_is_kept_and_other_weeks_are_left_out(self):
+        got = self._news_week((2026, 6, 15), [
+            ('06-15', 'today'), ('06-16', 'a'), ('06-17', 'b'), ('06-18', 'c'),
+            ('07-30', 'far'), ('06-11', 'too early'), ('06-23', 'too late')])
+        self.assertIn('today', got)
+        self.assertNotIn('far', got)
+        self.assertNotIn('too early', got)
+        self.assertNotIn('too late', got)
+
+    def test_no_clipping_this_week_is_an_empty_list(self):
+        self.assertEqual(self._news_week((2026, 6, 15), [('01-01', 'new year')]), [])
+        self.assertEqual(self._news_week((2026, 6, 15), []), [])
+
+    def test_a_29_february_clipping_counts_as_the_28th_in_a_year_without_one(self):
+        self.assertEqual(self._news_week((2027, 2, 27), [('02-29', 'leap')]), ['leap'])
 
     def test_a_line_reads_date_year_kind_and_people(self):
         out = self._run('console.log(JSON.stringify(['

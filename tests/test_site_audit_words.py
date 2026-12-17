@@ -236,7 +236,7 @@ class ExampleSiteTests(unittest.TestCase):
         self.assertIn('3 July 2026 Proved the parents', text)
         self.assertNotIn('2026-07-03', text)
         self.assertRegex(text, r'See: Thomas Edward Hartley · Parents of Thomas Edward Hartley')
-        self.assertIn('3 July 2026', _words(self.page('index.html')))
+        self.assertNotIn('Proved the parents', _words(self.page('index.html')))   # not on the home page (#851)
 
     def test_place_history_shows_the_note_without_the_day_it_was_typed(self):
         text = _words(self.page(f'places/{FAIRVIEW_EA}.html'))

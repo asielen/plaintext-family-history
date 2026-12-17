@@ -95,26 +95,18 @@ _STORY_EDIT = 'A story\'s words: `fha story edit NAME --text "..."`; to share it
 
 TRACE: dict[str, dict[str, Trace]] = {
     'home': {
-        'featured-article': _t(
-            'Which story is picked: `fha site set featured_article_min_words N`. Its words: the '
-            'newspaper source\'s transcript (the transcribe-source skill).',
-            Feed(TOOLS, 'newspaper', 'a newspaper source with a transcript, one story per person, picked by the tools'),
-            Feed(SETTING, 'featured_article_min_words', 'how long a story must be to be picked')),
         'family-lines': _t(
             'A family name\'s words: edit notes/surnames/NAME.md. The cards follow the people.',
             Feed(TOOLS, 'surnames', 'the family names of the people on the site'),
             Feed(NOTE, 'notes/surnames/', 'the words for each family name, in notes/surnames/')),
-        'other-ways': _t(TOOLS_EDIT, Feed(TOOLS, 'links', 'the map, time bar, charts and graves pages')),
-        'home-stories': _t(_STORY_EDIT, _STORIES,
-                           Feed(TOOLS, 'newspaper', 'newspaper sources with a transcript, one per person')),
+        'other-ways': _t(TOOLS_EDIT, Feed(TOOLS, 'links', 'the map, time bar and charts pages')),
+        'home-stories': _t(_STORY_EDIT, _STORIES),
         'this-week': _t(FACT_EDIT, Feed(CLAIMS, 'dated', 'accepted claims whose date falls this week')),
         'recently-added': _t(TOOLS_EDIT, Feed(TOOLS, 'created', 'the records added most lately')),
         'this-month': _t(FACT_EDIT + ' To turn the panel off: `fha site set calendar false`.',
                          Feed(CLAIMS, 'dated', 'accepted claims dated to the day, shown for the week around today'),
+                         Feed(TOOLS, 'newspaper', 'newspaper sources dated to the day, up to three shown for the week around today'),
                          Feed(SETTING, 'calendar', 'the calendar switch')),
-        'home-discoveries': _t(
-            '`fha confirm discovery --list`, then `fha confirm discovery --edit N "new words"`.',
-            Feed(NOTE, 'notes/discoveries.md', 'your discoveries log')),
         'people': _t(TOOLS_EDIT, Feed(TOOLS, 'people', 'everyone in the index')),
     },
     'person': {

@@ -379,6 +379,14 @@ ul.home-recent .icon { flex: none; margin-top: 0.2em; color: var(--muted); }
 .cal-mark { flex: none; width: 1.4rem; height: 1.4rem; }
 .home-foot .cal-date { display: block; color: var(--muted); font-size: var(--text-xs); }
 .home-foot .cal-today .cal-date { color: var(--ink); font-weight: 700; }
+ul.cal-news { list-style: none; padding: 0; margin: var(--space-3) 0; display: grid; gap: var(--space-3); }
+ul.cal-news[hidden] { display: none; }
+.cal-news-card { border: 1px solid var(--rule); background: var(--surface); padding: var(--space-3); }
+.cal-news-card .page-kind { margin: 0 0 var(--space-1); }
+.cal-news-card h3 { font-size: var(--text-base); margin: 0 0 var(--space-1); }
+.cal-news-card h3 a { color: var(--ink); text-decoration: none; }
+.cal-news-card h3 a:hover { color: var(--link); }
+.cal-news-excerpt { font-family: var(--font-serif); font-size: var(--text-sm); line-height: 1.6; margin: 0; color: var(--ink); }
 ul.disc-cards { list-style: none; padding: 0; margin: 0 0 var(--space-5); display: grid; gap: var(--space-4); max-width: 52rem; }
 .disc-card { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: var(--space-4); align-items: start;
              border-top: 1px solid var(--rule); padding-top: var(--space-3); }

@@ -181,8 +181,8 @@ class DiscoveryCardTests(_Site):
         # The record that proves it: no scan, so its record tag.
         self.assertIn(f'<a class="disc-pic is-tag" href="sources/{CENSUS}.html"', first)
         self.assertIn('assets/symbols/record-census.svg', first)
-        # The home page's foot shows the same cards.
-        self.assertIn('Proved the parents of Thomas Hartley', self._read('index.html'))
+        # The home page does not carry them (#851).
+        self.assertNotIn('Proved the parents of Thomas Hartley', self._read('index.html'))
 
     def test_a_living_person_in_an_entry_is_never_named(self):
         self.discoveries(f'# Discoveries\n- 2026-07-03: Found a cousin: [[{LIVE}]] lives nearby. '
