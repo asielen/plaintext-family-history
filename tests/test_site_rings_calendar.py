@@ -312,7 +312,7 @@ class CalendarTests(_Base):
         self.assertEqual(sorted(by_day), ['06-14', '06-17', '12-31'])
         md, kind, year, who = by_day['06-14']
         self.assertEqual((kind, year), ('birth', 1850))
-        self.assertEqual(data['people'][who[0]], ['Ada Example', f'persons/{ME}.html', 0])
+        self.assertEqual(data['people'][who[0]], ['Ada Example', f'persons/{ME}.html'])
         # No repeated markup in the data: names and addresses, nothing else.
         text = self.data_file().read_text(encoding='utf-8')
         self.assertNotIn('<a', text)
@@ -365,7 +365,7 @@ class CalendarTests(_Base):
         self.assertFalse(self.data_file().exists(), 'a file from the calendar being on was left behind')
         self.assertNotIn('calendar-data.js', self.page('index.html'))
 
-    def test_the_people_in_the_direct_line_are_marked(self):
+    def test_no_one_is_marked_or_ranked_by_kinship_to_the_root_person(self):
         self.seed_year()
         self.claim('c-5555555555', 's-1111111111', 'relationship', None, [DAD, ME],
                    roles={DAD: 'parent', ME: 'child'})
@@ -375,8 +375,11 @@ class CalendarTests(_Base):
         self.config(f'root_person: {ME}\n' + BOTH_ON)
         self.build()
         data = self.calendar_data()
-        direct = {e[0]: max(data['people'][i][2] for i in e[3]) for e in data['events']}
-        self.assertEqual(direct, {'06-14': 1, '06-17': 1, '12-31': 0})
+        self.assertTrue(all(len(p) == 2 for p in data['people']), data['people'])
+        first = self.data_file().read_text(encoding='utf-8')
+        self.config(f'root_person: {DAD}\n' + BOTH_ON)
+        self.build()
+        self.assertEqual(self.data_file().read_text(encoding='utf-8'), first)
 
     def test_the_panel_links_the_whole_calendar_and_names_no_date_without_script(self):
         self.seed_year()

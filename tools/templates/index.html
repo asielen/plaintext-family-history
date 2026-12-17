@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% from "_figures.html" import drawn_map, period_bar %}
 {% from "_icons.html" import icon %}
-{% from "_discovery.html" import discovery_card %}
 {% import "_parts.html" as parts %}
 {% block title %}{{ site_title }}{% endblock %}
 {% block content %}
@@ -47,7 +46,6 @@
         <input id="home-q" name="q" type="search" placeholder="Name, place or record" autocomplete="off">
         <button type="submit" class="home-search-go">Search</button>
       </form>
-      {% if examples %}<p class="home-examples"><span>Try:</span> {% for x in examples %}<a class="pill" href="search.html?q={{ x | urlencode }}">{{ x }}</a>{% endfor %}</p>{% endif %}
       {% endif %}
       {#- His own words (notes/home.md) under the search box, beside the
           featured ancestor, with any photo he placed in them, so the two
@@ -82,26 +80,6 @@
   {% endif %}
 
 
-  {% if featured_article %}
-  {#- One article of `featured_min_words` words or more that has a scan (T2),
-      picked at random by vendor/fha-home.js from the list below; the build
-      shows the oldest, so the page is whole without script and in print. -#}
-  {% set fa = featured_article %}
-  {{ section_open('featured-article', 'featured-article', {'data-featured': true, 'aria-labelledby': 'featured-title'}) }}
-    <a class="featured-pic" href="{{ fa.href }}" data-f="pic" tabindex="-1" aria-hidden="true"><img src="{{ fa.thumb }}" alt="" data-f="thumb" loading="lazy"></a>
-    <div class="featured-text">
-      <p class="page-kind">From the newspapers<span data-f="where">{% if fa.where %} &middot; {{ fa.where }}{% endif %}</span><span data-f="date">{% if fa.date %} &middot; {{ fa.date }}{% endif %}</span></p>
-      <h2 class="section-heading" id="featured-title"><a href="{{ fa.href }}" data-f="title">{{ fa.title }}</a></h2>
-      <p class="featured-opening" data-f="opening">{{ fa.opening }}</p>
-      <p class="featured-unchecked" data-f="unchecked"{% if not fa.unchecked %} hidden{% endif %}>{{ fa.unchecked_line }}</p>
-      <p class="featured-people" data-f="people"{% if not fa.people %} hidden{% endif %}>{{ fa.people }}</p>
-      <p class="featured-more"><a href="{{ fa.href }}" data-f="read">Read it</a> <span class="featured-words" data-f="words">{{ '{:,}'.format(fa.words) }} words</span>
-        {%- if featured_articles %} <button type="button" class="ctl" data-featured-another hidden>Show another</button>{% endif %}</p>
-    </div>
-    {% if featured_articles %}<script type="application/json" id="fha-featured-data">{{ featured_articles }}</script>{% endif %}
-  </section>
-  {% endif %}
-
   {% if family_lines %}
   {{ section_open('family-lines', 'home-section') }}
     <h2 class="section-heading">Start with a family line</h2>
@@ -123,12 +101,11 @@
 
   {% set by_place = place_count > 0 %}
   {% set main_ways = by_place or periods %}
-  {% set side_ways = has_charts or graves or has_related %}
+  {% set side_ways = has_charts %}
   {% if main_ways or side_ways %}
   {#- The other ways in, in two columns that fill each other's height: the
-      map and the time bar on the left, the chart buttons, the graves and
-      "Are you family?" stacked on the right. A part with nothing to show is
-      left out, and the heading with them. -#}
+      map and the time bar on the left, the chart buttons on the right. A
+      part with nothing to show is left out, and the heading with them. -#}
   {{ section_open('other-ways', 'home-section') }}
     <h2 class="section-heading">Or explore another way</h2>
     <div class="home-ways{% if not (main_ways and side_ways) %} is-one{% endif %}">
@@ -165,57 +142,23 @@
         </ul>
       </div>
       {% endif %}
-      {% if graves %}
-      <div class="home-way">
-        <h3>Graves to visit</h3>
-        <a class="home-graves" href="graves.html">{% if graves_charm %}<img src="{{ graves_charm }}" alt="" width="46" height="52" loading="lazy">{% endif %}
-          <span>{{ graves }} family {{ 'grave' if graves == 1 else 'graves' }}{% if graves_places %} in {{ graves_places }} {{ 'place' if graves_places == 1 else 'places' }}{% endif %}, with where to find each one</span></a>
-      </div>
-      {% endif %}
-      {% if has_related %}
-      {#- "Are you family?" (T6): two names, and the button opens the
-          How-related page with both chosen. The pickers need the script
-          (vendor/fha-home.js); without it the link below does the same.
-          It makes no promise about what the person pages say: only the
-          How-related page says how two people are related. -#}
-      <div class="home-way home-family-box">
-        <h3>Are you family?</h3>
-        <p>Pick two people to see how they are related.</p>
-        {% if has_related %}
-        <div class="home-family-pick" data-family hidden>
-          {{ parts.picker('a', 'First person', 'A name', ns='fam-') }}
-          {{ parts.picker('b', 'Second person', 'Another name', ns='fam-') }}
-          <button type="button" class="ctl" data-family-go disabled>Show how</button>
-          <p class="note home-family-note" data-family-note aria-live="polite"></p>
-        </div>
-        <p data-family-fallback><a href="related.html">How are two people related?</a></p>
-        {% endif %}
-      </div>
-      {% endif %}
       </div>
       {% endif %}
     </div>
   </section>
   {% endif %}
 
-  {% if home_story or news_rows %}
+  {% if home_story %}
   {{ section_open('home-stories', 'home-section') }}
     <h2 class="section-heading">Stories</h2>
-    <div class="home-stories{% if not (home_story and news_rows) %} is-one{% endif %}">
-      {% if home_story %}{% set s = home_story %}
+    <div class="home-stories is-one">
+      {% set s = home_story %}
       {#- The mock-up's wide card (T7): the picture at the left. -#}
       <ul class="pcards is-wide home-story" data-size="l">
         <li>{{ parts.card(s.href, s.title, sub=s.sub, picture=s.picture.src if s.picture else none,
                           drawn=s.picture.drawn if s.picture else false, focus=s.picture.focus if s.picture else none, fit='whole' if s.picture and s.picture.drawn else 'cover',
                           text=s.summary) }}</li>
       </ul>
-      {% endif %}
-      {% if news_rows %}
-      <div class="home-news">
-        <h3>From the newspapers</h3>
-        <ul class="rrows">{% for r in news_rows %}{{ parts.record_row(r) }}{% endfor %}</ul>
-      </div>
-      {% endif %}
     </div>
     {% if has_stories %}<p><a href="stories.html">All stories &amp; events</a></p>{% endif %}
   </section>
@@ -233,16 +176,25 @@
     {% for e in wk.events %}<li class="cal-{{ e.type }}"><span class="cal-date">{{ e.date }}</span> - {{ e.html }} - {{ e.ago }}</li>
     {% endfor %}
   </ul>
-  {% else %}
+  {% elif not wk.news %}
   <p class="empty">Nothing on file for {{ wk.first }} to {{ wk.last }}. Only dates recorded
   to the day (1880-06-14) can be placed on the calendar; a year alone, or an "about", cannot.</p>
+  {% endif %}
+  {% if wk.news %}
+  <ul class="cal-news">
+    {% for n in wk.news %}<li class="cal-news-card"><p class="page-kind">{{ [n[3], n[4]] | select | join(' · ') }}</p>
+      <h3><a href="{{ n[6] }}">{{ n[2] }}</a></h3>{% if n[5] %}
+      <p class="cal-news-excerpt">{{ n[5] }}</p>{% if n[7] %}
+      <p class="cal-news-unchecked">{{ n[7] }}</p>{% endif %}{% endif %}</li>
+    {% endfor %}
+  </ul>
   {% endif %}
   </section>
   {% endif -%}
 
-  {% if recent or calendar or discovery_cards %}
-  {#- The foot of the page in three columns (T8): what is new, this month
-      in the family's past, and the latest discoveries. -#}
+  {% if recent or calendar %}
+  {#- The foot of the page in two columns (T8): what is new, and this week
+      in the family's past with the week's clippings. -#}
   <div class="home-foot">
     {% if recent %}
     {{ section_open('recently-added') }}
@@ -258,7 +210,8 @@
     {% if calendar %}
     {#- fha.yaml `site: calendar: true` (TOOLING §12). The site is a snapshot
         and cannot know today, so the page holds no date and no data:
-        vendor/fha-home.js lists the week around today from
+        vendor/fha-home.js lists the week around today, and up to three
+        newspaper clippings printed on the week's days of any year, from
         data/calendar-data.js. Without it the section is its heading and the
         link. -#}
     {{ section_open('this-month', 'family-calendar') }}
@@ -266,18 +219,11 @@
     {% if calendar.count %}
     <ul class="family-calendar-events" id="cal-week" hidden></ul>
     <p class="note" data-cal-empty hidden>No family dates fall in the week around today.</p>
+    <ul class="cal-news" id="cal-news" hidden></ul>
     {% endif %}
     <p><a href="calendar.html" data-cal-link>The whole family calendar</a></p>
     </section>
     {% endif -%}
-
-    {% if discovery_cards %}
-    {{ section_open('home-discoveries') }}
-      <h2 class="section-heading">Discoveries</h2>
-      <ul class="disc-cards is-small">{% for d in discovery_cards %}{{ discovery_card(d, small=true) }}{% endfor %}</ul>
-      <p><a href="discoveries.html">All discoveries</a></p>
-    </section>
-    {% endif %}
   </div>
   {% endif %}
 
@@ -310,9 +256,9 @@
   </section>
   {% endif %}
 </article>
-{#- The home page's own script (the article picker, the family pickers)
-    loads once the words are on the screen (vendor/fha-site.js). -#}
-{% if calendar and calendar.count %}<script type="fha/lazy" data-src="data/calendar-data.js"></script>{% endif %}{% if featured_articles or has_related or (calendar and calendar.count) %}<script type="fha/lazy" data-src="vendor/fha-home.js" data-near=".featured-article, .home-family-box{% if calendar and calendar.count %}, .family-calendar{% endif %}"></script>{% endif %}
+{#- The home page's own script (the week's dates and clippings) loads once
+    the words are on the screen (vendor/fha-site.js). -#}
+{% if calendar and calendar.count %}<script type="fha/lazy" data-src="data/calendar-data.js"></script><script type="fha/lazy" data-src="vendor/fha-home.js" data-near=".family-calendar"></script>{% endif %}
 {% endblock %}
 {#- The footer's counts (T10): only the home page shows them, so a quick
     build that rebuilds only some pages never leaves a stale count on the

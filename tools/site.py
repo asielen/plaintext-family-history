@@ -162,7 +162,7 @@ CODE MAP
     _site_contact_email        - fha.yaml `site: contact_email`: the address behind
                                  the Questions and Records differ pages' "Tell me
                                  what you know" links
-    _featured_min_words        - fha.yaml `site: featured_article_min_words`
+    _featured_min_words        - fha.yaml `site: featured_article_min_words` (unused now)
     _ancestry_tree_setting     - fha.yaml `site: ancestry_tree`: the tree a bare
                                  Ancestry person number is in (SPEC A.7)
     _word_count, _opening_lines - a transcription's words; its first few as one line
@@ -323,14 +323,13 @@ CODE MAP
       ._home_pedigree_depth    - #115: site.home_pedigree_generations, clamped
       ._build_home_pedigree    - #115: resolve the redaction-safe hub, build
                                  and render the home page's ancestor pedigree
-      .build_index_page        - home page: the ways in (featured ancestor and
-                                 article, family lines, by place, by time, by
-                                 chart), notes/home.md and the optional panels
-      ._featured_person / ._featured_articles: the home page's featured
-          ancestor (site.featured_person, else the home person's nearest
-          ancestor who has died) and the newspaper articles long enough to
-          feature (site.featured_article_min_words), from the newspaper
-          records that pass the shared gates (._public_newspapers)
+      .build_index_page        - home page: the ways in (featured ancestor,
+                                 family lines, by place, by time, by chart),
+                                 notes/home.md and the optional panels
+      ._featured_person / ._week_news: the home page's featured ancestor
+          (only site.featured_person) and the clippings dated to a day,
+          shown by "This week in the family", from the newspaper records
+          that pass the shared gates (._public_newspapers)
       ._family_lines / ._home_places_ranked / ._birth_periods: "Start with a
           family line", "By place" and "By time" (._group_place_ties: where
           a family name's people are found, and from when)
@@ -1043,25 +1042,22 @@ _FAN_YEARS_SCALE = 0.85
 _HOME_PEDIGREE_GENERATIONS_DEFAULT = 5
 _HOME_PEDIGREE_GENERATIONS_MAX = 8
 
-# The home page's ways in (TOOLING §12, "Home"). A newspaper article is
-# featured only when its transcription runs to `site.featured_article_min_words`
-# (default below); the card quotes its first words. "Start with a family line"
+# The home page's ways in (TOOLING §12, "Home"). "Start with a family line"
 # shows the family names with the most people, "By place" the places with the
-# most people, and "By time" one page per half century of births.
+# most people, and "By time" one page per half century of births. "This week
+# in the family" carries the clippings dated to the week's days (a card quotes
+# the first words of the article, `_WEEK_NEWS_OPENING_WORDS`).
 _FEATURED_MIN_WORDS_DEFAULT = 150
-_FEATURED_OPENING_WORDS = 45
+_WEEK_NEWS_OPENING_WORDS = 40
 _HOME_FAMILY_LINES = 4
 _HOME_LINE_PLACES = 4
 _HOME_PLACES = 6
 _HOME_MAP_PINS = 12      # the home map draws the places with the most people
 _BIRTH_PERIOD_YEARS = 50
-_HOME_NEWS_MIN_WORDS = 60   # words a clipping's text needs to earn the home page's word points
-_HOME_STORIES = 3        # short newspaper stories (best scoring) beside the home story card
 _STORIES_FOLD_PAST = 10  # a person with more newspaper stories than this gets the fold
 _STORY_MIN_WORDS = 60     # words a clipping's text needs to show under a person's Stories (#838)
 _STORIES_FOLD_SHOW = 8   # and sees this many until she opens the rest
 _HOME_RECENT = 6         # "Recently added" lines in the home page's foot
-_HOME_DISCOVERIES = 3    # discovery cards in the home page's foot
 
 # "Stories & events" (stories.html): a section gets the shared filter bar and
 # pages only past this many items; under it the list is simply all there.
@@ -4872,25 +4868,6 @@ def _article_words(text: str) -> str:
         if any(ln.strip() for ln in lines):
             kept.append('\n'.join(lines))
     return '\n\n'.join(kept)
-
-
-def _one_per_person(items: list[dict], *, fill: bool = True) -> list[dict]:
-    """`items` ranked so no one leads more than one pick: the first item of
-    each lead person (`lead`, the person it is mostly about, or None), in
-    their order, then, with `fill`, the items passed over, in their order,
-    so a list is never shorter than without the rule. An item with no lead
-    is its own person. Only the first few are shown, so a much-written-about
-    ancestor takes one slot and the rest go to others."""
-    seen: set = set()
-    firsts, rest = [], []
-    for item in items:
-        lead = item['lead']
-        if lead is not None and lead in seen:
-            rest.append(item)
-            continue
-        seen.add(lead)
-        firsts.append(item)
-    return firsts + rest if fill else firsts
 
 
 def _without_printed_headline(text: str, title: str) -> str:
@@ -11023,8 +11000,8 @@ class _SiteBuilder:
         # unless fha.yaml says `timeline_record_pictures: true`.
         self.timeline_record_pictures, timeline_pictures_warning = _site_switch(
             site_cfg, 'timeline_record_pictures')
-        # The home page's featured newspaper article: only an article whose
-        # transcription runs to this many words qualifies (TOOLING §12, "Home").
+        # `featured_article_min_words`: read and checked, but the home page
+        # features no article now (TOOLING §12, "Home").
         self.featured_min_words, featured_warning = _featured_min_words(site_cfg)
         # The tree a bare Ancestry person number is in, for "Elsewhere".
         self.ancestry_tree, ancestry_warning = _ancestry_tree_setting(site_cfg)
@@ -16003,7 +15980,7 @@ class _SiteBuilder:
         on this build shows no transcription either, since the words would say
         what the withheld recording does.
 
-        Read once per source per build: the home page's featured article
+        Read once per source per build: the home page's week of clippings
         asks again, and a damaged marker must warn once, not twice."""
         return self._memo(self._source_texts_cache, sid, lambda: self._read_source_texts(sid))
 
@@ -33276,7 +33253,7 @@ class _SiteBuilder:
         """The Stories index's "Short newspaper stories": every newspaper
         source the site lists, oldest first, as [{'title', 'href', 'date',
         'paper'}], `paper` the newspaper it was printed in (`_paper_or_holder`).
-        Held to the featured article's gates (`_public_newspapers`), so a
+        Held to the same gates as the home page's clippings (`_public_newspapers`), so a
         record naming someone living, even unnamed on its page, is not here.
         Built once per page folder; each caller gets its own copy. `only`:
         just those records (a person's, already through the gates), in the
@@ -33427,88 +33404,6 @@ class _SiteBuilder:
                         'text': f'{n["title"]} {n["paper"]} {names.get(sid, "")}'})
             rows.append(row)
         return rows
-
-    def _home_newspaper_rows(self, page_dir: Path) -> list[dict]:
-        """The home page's "From the newspapers": the best-scoring clippings,
-        not the newest. An index entry (no words of the article and no
-        picture of it), or a derivative record, is left to the Stories page.
-        A clipping scores 4 for the article's words on file (at least
-        `_HOME_NEWS_MIN_WORDS` of the article's own words; a shorter
-        notice keeps its place, without the points), 2 for its picture, 1 for an accepted
-        claim about someone who has a page; equal scores go to the newer
-        date, then to the lower id, so two builds show the same rows. One
-        per person, so one much-written-about ancestor does not take every
-        row; the rows shown read newest first."""
-        stories = self._newspaper_stories(page_dir)
-        rows = self._newspaper_rows(page_dir)
-        claimed: set[str] = set()
-        leads = self._clipping_leads([n['sid'] for n in stories], claimed)
-        scored = []
-        for n, row in zip(stories, rows):
-            if str(self.source_meta[n['sid']]['source_class'] or '').strip().lower() == 'derivative':
-                continue   # an index entry made from another record
-            text = self._source_texts(n['sid'])[0]
-            if not (text or row['thumb']):
-                continue
-            words = bool(text) and _article_word_count(_article_words(text['text'])) >= _HOME_NEWS_MIN_WORDS
-            score = 4 * words + 2 * bool(row['thumb']) + (n['sid'] in claimed)
-            scored.append((score, dict(row, lead=leads.get(n['sid'])), n['sid']))
-        scored.sort(key=lambda t: (-t[0], -int(t[1]['year'] or 0), t[2]))
-        picks = _one_per_person([r for _s, r, _sid in scored])[:_HOME_STORIES]
-        sid_of = {id(r): sid for _s, r, sid in scored}
-        picks.sort(key=lambda r: (-int(r['year'] or 0), sid_of[id(r)]))
-        for r in picks:
-            del r['lead']
-        return picks
-
-    def _clipping_leads(self, sids, claimed: set | None = None) -> dict[str, int | None]:
-        """For each record, who it is mostly about, as a position in the
-        search file's people: the shown person who is the subject
-        (`claim_subjects`) of the most accepted claims the site shows on
-        it; ties go to the one named first; with no such claim, the first
-        of the record's `people:`. None when it names no one shown. `claimed`,
-        when given, gains each record that has such an accepted claim."""
-        people = self._search_entries()['people']
-        person_at = {_href_id(e['href']): i for i, e in enumerate(people)}
-
-        def at(pid):
-            meta = self.person_meta.get(pid)
-            return person_at.get(self._shown_row(meta)['id']) if meta is not None else None
-
-        status = self._status_sql("status = 'accepted'")
-        out: dict[str, int | None] = {}
-        for sid in sids:
-            counts: dict[int, int] = {}
-            for c in self.conn.execute(
-                    f'SELECT id, type, source_id, status FROM claims WHERE source_id = ? {status} '
-                    'ORDER BY id', (sid,)).fetchall():
-                if self._withholds(lambda: (
-                        not self._claim_row_is_publishable(c['id'], c['source_id'], c['status'])
-                        or self._claim_verdicts.get(c['id']) == CLAIM_WITHHELD)):
-                    continue
-                shown = self._shown_claim_people(c['id'])
-                pairs = claim_role_pairs(
-                    (r['person_id'], r['role']) for r in self.conn.execute(
-                        'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
-                        'ORDER BY position', (c['id'],)))
-                for pid in claim_subjects(c['type'], pairs):
-                    pos = at(pid) if pid in shown else None
-                    if pos is not None:
-                        counts[pos] = counts.get(pos, 0) + 1
-            if counts:
-                if claimed is not None:
-                    claimed.add(sid)
-                top = max(counts.values())
-                out[sid] = next(pos for pos, n in counts.items() if n == top)   # first named
-                continue
-            out[sid] = None
-            for r in self.conn.execute(
-                    'SELECT person_id FROM source_people WHERE source_id = ? ORDER BY rowid', (sid,)):
-                pos = at(r['person_id'])
-                if pos is not None:
-                    out[sid] = pos
-                    break
-        return out
 
     def build_stories_index(self) -> None:
         """`stories.html`, "Stories & events" (decision 15): the owner's
@@ -33732,16 +33627,16 @@ class _SiteBuilder:
         return f'{position(cx, (height * 3 / 2) / width):.0f}% 50%'
 
     def _featured_person(self, page_dir: Path) -> dict | None:
-        """The home page's "Featured ancestor": `site.featured_person` when
-        the site may show them, else the home person when they have died,
-        else the home person's nearest ancestor who has died (`_apex_ancestor`,
-        the rule the family-tree numbers use for a living home person). Only
-        someone with a page on this build is featured, so the card always
-        opens a page.
+        """The home page's "Featured ancestor": only the person the owner
+        chose with `site.featured_person`, when the site may show them. With
+        none chosen the page features no one: nothing on the home page is
+        picked by who the root person or home person is, so a relative sees
+        the same page whoever the archive was started from. Only someone with
+        a page on this build is featured, so the card always opens a page.
 
         A chosen person the build cannot feature (not in the index, living,
         of unknown status, private, or without a page yet) is passed over
-        with a warning naming the setting, and the fallback is used. The
+        with a warning naming the setting, and the page features no one. The
         warning names no one: the owner's terminal is private, but the
         reason is the same whoever it is.
 
@@ -33762,26 +33657,12 @@ class _SiteBuilder:
             elif self._shown_row(meta)['id'] not in self.person_pages:
                 problem = ('has no page on the site yet. Give them a full record with '
                            '`fha person promote`')
-            if not problem:
-                chosen = self._shown_row(meta)['id']
-        else:
-            problem = None
-        if chosen is None:
-            seed = self._home_seed()
-            found = self._apex_ancestor(seed) if seed else None
-            if found is not None and self._shown_row(self.person_meta[found])['id'] in self.person_pages:
-                chosen = self._shown_row(self.person_meta[found])['id']
             if problem:
-                # Say what the page shows instead, in the words of the rule.
-                if chosen is None:
-                    instead = 'the homepage has no featured ancestor'
-                elif seed and chosen == self._shown_row(self.person_meta[seed])['id']:
-                    instead = 'featuring the home person instead'
-                else:
-                    instead = "featuring the home person's nearest ancestor who has died instead"
                 self.messages.append(
                     f'WARNING: fha.yaml site.featured_person {fmt_id_display(pid)} {problem}; '
-                    f'{instead}.')
+                    'the homepage has no featured ancestor.')
+            else:
+                chosen = self._shown_row(meta)['id']
         if chosen is None:
             return None
         row = self.person_meta[chosen]
@@ -33858,70 +33739,57 @@ class _SiteBuilder:
         self._newspapers_cache = out
         return out
 
-    def _featured_articles(self, page_dir: Path) -> list[dict]:
-        """The newspaper articles the home page may feature, oldest first.
+    def _week_news(self, page_dir: Path) -> list[list]:
+        """The clippings "This week in the family" may show, as one short
+        record each for `data/calendar-data.js` (`news`):
+        `[month-day "12-20", year, title, paper, "20 December 1883",
+        excerpt, page address, note]`, `note` the short "not yet checked"
+        line for an unchecked AI reading and '' otherwise.
 
-        A relative opening the site sees one real piece of the family's
-        history in its own words, picked at random each time the page opens.
-        An article qualifies when it is one of `_public_newspapers` and the
-        transcription its page prints (`_source_texts`: private fences already
-        cut on a shared build, the file's own header already left out) runs to
-        `site.featured_article_min_words`. A scan with no transcript has no
-        word count and never qualifies. An article must also have a scan its
-        page shows (the clipping), whose small copy (`_record_thumb`) is the
-        card's picture: the card shows the real thing. A transcription marked
-        as an unchecked AI reading is quoted, with `unchecked` set so the card
-        says so under the excerpt. `people` names those
-        the record's row names (the search file's own names, so no one the
-        site leaves out). The browser picks from this list; the build
-        renders the first one, so the page is complete without script and
-        two builds of one archive are identical."""
+        A relative opening the home page on 20 December sees the clippings
+        printed on 20 December in any year, in the clipping's own words. A
+        record qualifies when it is one of `_public_newspapers` (private,
+        living, unknown and restricted people already left out on a shared
+        build), is not an index entry made from another record (a derivative
+        source), and is dated to the day: a year or a month alone has no
+        day to fall on. The excerpt is the first `_WEEK_NEWS_OPENING_WORDS`
+        words of the article itself (`_article_words`, the transcriber's
+        heading, notice and page labels left out, and the headline the paper
+        printed when the title repeats it); an unchecked AI reading is quoted
+        too, with its note; a clipping with no transcription has an empty
+        excerpt and is still a card. The paper is `_paper_or_holder`. Ordered by day of
+        the year, then year, then id, so two builds write the same file."""
         out = []
-        entries = self._search_entries()
-        names = {_href_id(e['href']): _people_words(e, entries['people']) for e in entries['sources']}
-        leads = self._clipping_leads(self._public_newspapers())
         for sid in self._public_newspapers():
             row = self.source_meta[sid]
+            if str(row['source_class'] or '').strip().lower() == 'derivative':
+                continue
+            m = re.fullmatch(r'(\d{4})-(\d{2})-(\d{2})', str(row['date_edtf'] or '').strip())
+            if not m:
+                continue
+            year, month, day = (int(g) for g in m.groups())
+            try:
+                datetime.date(year, month, day)
+            except ValueError:
+                continue
             transcript, _translation = self._source_texts(sid)
-            if not transcript:
-                continue
-            # The article's own words: the transcriber's heading, notice and
-            # page labels are not counted or quoted.
-            article = _article_words(transcript['text'])
-            words = _article_word_count(article)
-            if words < self.featured_min_words:
-                continue
-            thumb = self._record_thumb(sid, page_dir)
-            if not thumb:
-                continue
-            out.append({
-                'thumb': thumb, 'people': names.get(sid, ''),
-                'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
-                # A link typed into the title or the paper's name reads as
-                # words, a linked living or restricted person as the redaction
-                # label (`_plain_line`); the card and its list print text.
-                'title': self._plain_line(row['title']) or fmt_id_display(sid),
-                'date': _humanize_edtf(row['date_edtf']) if row['date_edtf'] else '',
-                # The paper it was printed in (`newspaper:`), else, on a
-                # record from before that field, its `repository:`.
-                'where': self._paper_or_holder(sid),
-                'opening': _opening_lines(_without_printed_headline(article, row['title'] or ''),
-                                          _FEATURED_OPENING_WORDS),
-                'words': words,
-                # An AI reading no one has checked is quoted, and the card
-                # says so under the excerpt (owner ruling).
-                'unchecked': bool(transcript['unchecked']),
-                'unchecked_line': transcript['home_line'],
-                'sort': (str(row['date_min'] or '9999'), sid),
-                'lead': leads.get(sid),
-            })
-        out.sort(key=lambda a: a['sort'])
-        # One clipping per lead person, the oldest: a pick at random is
-        # not a slot to fill, so the others are not added back.
-        out = _one_per_person(out, fill=False)
-        for a in out:
-            del a['sort'], a['lead']
-        return out
+            excerpt = ''
+            note = ''
+            if transcript:
+                title = row['title'] or ''
+                excerpt = _opening_lines(
+                    _without_printed_headline(_article_words(transcript['text']), title),
+                    _WEEK_NEWS_OPENING_WORDS)
+                # An AI reading no one has checked is quoted with the short
+                # note the source page's home line uses (owner ruling).
+                note = transcript['home_line'] if transcript['unchecked'] else ''
+            out.append(([f'{month:02d}-{day:02d}', year,
+                         self._plain_line(row['title']) or fmt_id_display(sid),
+                         self._paper_or_holder(sid),
+                         _humanize_edtf(row['date_edtf']), excerpt,
+                         _rel_href(self.sources_dir / _page_filename(sid), page_dir), note], sid))
+        out.sort(key=lambda t: (t[0][0], t[0][1], t[1]))
+        return [rec for rec, _sid in out]
 
     def _paper_name(self, sid: str) -> str:
         """The newspaper a source was printed in, from its `newspaper:`
@@ -33963,9 +33831,8 @@ class _SiteBuilder:
         earliest birth, else the earliest death). Each opens its surname
         page. Built from `_surname_groups`, so a name only private people
         carry is never here; the counts are of people the site shows. Names
-        that tie on the count put the home person's own name first, then
-        `root_person`'s, so the Hartley archive never leaves out the Hartleys
-        because B, C and D come first in the alphabet.
+        that tie on the count run A to Z: the lines never depend on who the
+        root person or home person is.
 
         Each card's picture (T3) is the chosen portrait of the earliest-born
         person in the line who has one (a person with no birth year comes
@@ -33977,15 +33844,9 @@ class _SiteBuilder:
         home page) is passed over, and each one chosen is added to it, so
         no face shows twice on the page."""
         used = used if used is not None else set()
-        home = self._home_seed()
-        root = normalize_id(str(self.fha_config.get('root_person', '')))
-
-        def own_name_first(g) -> int:
-            return 0 if home and home in g['pids'] else (1 if root and root in g['pids'] else 2)
-
         groups = sorted(self._surname_groups(),
-                        key=lambda g: (-len(g['pids']), own_name_first(g),
-                                       fold_accents(g['display']).lower(), g['slug']))
+                        key=lambda g: (-len(g['pids']), fold_accents(g['display']).lower(),
+                                       g['slug']))
         lines = []
         for grp in groups[:_HOME_FAMILY_LINES]:
             vitals = [self._vitals_cached(pid) for pid in grp['pids']]
@@ -34328,12 +34189,15 @@ class _SiteBuilder:
         People, Places and Sources indexes do that).
 
         In order: the banner (`site.hero`), the family line over the site's
-        name and one sentence, a search box with example searches, the
-        featured ancestor (`_featured_person`), one newspaper article picked
-        at random in the browser (`_featured_articles`), the family lines
-        (`_family_lines`), the other ways in (by place, by time, by chart,
-        "Are you family?"), the owner's own words from `notes/home.md`, then
-        the optional panels behind their switches. The workbench keeps its
+        name and one sentence (the owner's `hero.tagline` is the only
+        opening line), a search box, the featured ancestor the owner chose
+        (`_featured_person`), the family lines (`_family_lines`), the other
+        ways in (by place, by time, by chart), the owner's own words from
+        `notes/home.md`, the first story, what was added lately, then the
+        optional panels behind their switches ("This week in the family",
+        with the week's clippings, `_week_news`). Nothing here is chosen or
+        ranked by who the root person is; graves, "Are you family?" and
+        the discoveries have their own pages and are not on this one. The workbench keeps its
         A to Z of everyone, with the "+" that makes a record for a name the
         claims use. No family chart: that is on charts.html."""
         self._page_label = 'index.html'
@@ -34380,8 +34244,6 @@ class _SiteBuilder:
                                   key=lambda p: (p['name'].lower(), p['href'] or ''))}
                 for letter in sorted(by_letter)
             ]
-
-        _body, entries = self._read_discoveries()
 
         # Homepage intro: notes/home.md (markdown, human + AI curated) when present,
         # else a default line. Its [[links]] and ![[S-id|caption]] embeds resolve
@@ -34507,14 +34369,8 @@ class _SiteBuilder:
         periods = _period_bar([{'label': p['label'], 'href': p['file'],
                                  'count': len(p['people'])}
                                for p in self._birth_periods()])
-        # "Try:" searches: the first family names and places shown above,
-        # which the search box is sure to find.
-        examples = ([line['name'] for line in family_lines[:2]]
-                    + [p['name'] for p in home_places[:2]]) if self.show_search else []
-        featured_articles = self._featured_articles(page_dir)
         # "Stories" (T7): the first written story in the Stories & events
-        # page's order as a wide picture card, then the newest short
-        # newspaper stories as record rows.
+        # page's order as a wide picture card.
         story_slugs = [s for s, _v in self._sorted_stories()][:1]
         home_story = (self._story_cards(story_slugs, page_dir) or [None])[0]
         if (home_story and home_story.get('picture')
@@ -34523,7 +34379,6 @@ class _SiteBuilder:
             home_story['picture'] = {
                 'src': self._drawn_picture_href(story_standin(story_slugs[0], used_pictures), page_dir),
                 'drawn': True}
-        news_rows = self._home_newspaper_rows(page_dir)
         # "Recently added" (T8): the newest records, people and events from
         # What's new's own months, behind its gates, so nothing here is
         # something the shared pages do not show. The month each was added
@@ -34543,9 +34398,6 @@ class _SiteBuilder:
         if len({d for month in self._whats_new(page_dir)[0] for d in month['new_days']}) < 2:
             recent = []
         recent = recent[:_HOME_RECENT]
-        # The discoveries in the foot (T8), newest first, as cards (Z1).
-        discovery_cards = self._discovery_cards(entries[-_HOME_DISCOVERIES:], page_dir)
-        graves = self._graves()
         # The footer's counts on the home page (T10, "Everyone" moved here):
         # people as the search file lists them (so no one withheld is
         # counted), and the places, records and photos that have pages.
@@ -34565,23 +34417,15 @@ class _SiteBuilder:
             # page when there is one and the masthead keeps the archive's
             # name; else the h1 is the name and the masthead leaves it out.
             'masthead_name': bool(hero_title),
-            'featured_article': featured_articles[0] if featured_articles else None,
-            'featured_articles': (self._site_json(featured_articles)
-                                  if len(featured_articles) > 1 else None),
-            'featured_min_words': self.featured_min_words,
             'family_lines': family_lines,
             'family_name_count': len(self._surname_groups()), 'home_places': home_places,
             'home_map': self._home_place_map(ranked_places),
             'place_count': len(self.place_pages), 'periods': periods,
-            'examples': examples,
-            'home_story': home_story, 'news_rows': news_rows,
+            'home_story': home_story,
             'has_stories': self._stories_page_built(),
-            'recent': recent, 'discovery_cards': discovery_cards,
+            'recent': recent,
             'counts': counts, 'nav_current': 'home',
             'has_charts': self._charts_page_built(),
-            'graves': sum(len(g['rows']) for g in graves),
-            'graves_places': sum(1 for g in graves if g['registered']),
-            'graves_charm': self._symbol_href('page-graves', page_dir) if graves else None,
             'has_whats_new': self.show_whats_new,
             'statistics': self.show_statistics,
             # The workbench shows this week instead of the shared site's month
@@ -34607,25 +34451,26 @@ class _SiteBuilder:
         the browser from `data/calendar-data.js` (`window.FHA_CALENDAR`,
         a script, so it loads from a USB stick), one short record per event,
         `[month-day, kind, year, [who], where, [see]]` pointing into one list of people
-        (`[name, page address, direct line]`) and one of places (the town
+        (`[name, page address]`) and one of places (the town
         a private address reads as, `_calendar_event_place`) and of event pages
         (`_calendar_event_pages`: "see Hartley-Cole wedding"), and without script the panel
         is its heading and its link to the calendar page. An event
         known only to its month cannot sit in a week and is left to the
         calendar page. Each event is checked against this site's own privacy
         rules (`_calendar_event_is_shown`), not the engine's flags alone, so
-        what the page carries is what the calendar page may show.
+        what the page carries is what the calendar page may show. No one is
+        marked or ranked by how near they are to the root person: the week
+        reads the same whoever the archive was started from.
 
-        "Direct line" is the home person's (or the anchor's) ancestors by the
-        family numbering (`_person_ancestor_number`), so the panel can put
-        them first without saying how anyone is related."""
-        anchor = self._kinship_anchor()
+        The same file carries `news`, the clippings of `_week_news`, which
+        the script shows as up to three cards for the days of the week in
+        any year; a file is written when there is an event or a clipping."""
         people: list[list] = []
         slot_of: dict[str, int] = {}
 
         def person_slot(pid: str) -> int:
             """The person's one entry in the list every event points into:
-            `[name, page address or '', 1 for the direct line]`. A person has
+            `[name, page address or '']`. A person has
             a birth, a marriage, a death and a burial; the name and address
             are written once, not once an event."""
             if pid not in slot_of:
@@ -34634,8 +34479,7 @@ class _SiteBuilder:
                 slot_of[pid] = len(people)
                 people.append([
                     html.unescape(re.sub(r'<[^>]+>', '', shown)),
-                    html.unescape(link.group(1)) if link else '',
-                    1 if (pid == anchor or self._person_ancestor_number(pid) is not None) else 0])
+                    html.unescape(link.group(1)) if link else ''])
             return slot_of[pid]
 
         places: list[str] = []
@@ -34670,16 +34514,18 @@ class _SiteBuilder:
                 if see:
                     record += [None] * (5 - len(record)) + [see]
                 events.append(record)
-        if not events:
+        news = self._week_news(page_dir)
+        if not events and not news:
             return {'count': 0}
         marks = {t: self._symbol_href(m, page_dir) for t, m in
                  (('birth', 'mark-born'), ('baptism', 'mark-baptised'),
                   ('marriage', 'mark-married'), ('death', 'mark-died'),
                   ('burial', 'mark-buried'), ('immigration', 'mark-sailed'))}
         self._write_data_js('calendar-data.js', 'FHA_CALENDAR',
-                            {'marks': marks, 'people': people, 'places': places, 'pages': pages, 'events': events},
+                            {'marks': marks, 'people': people, 'places': places, 'pages': pages, 'events': events,
+                             'news': news},
                             'the home page cannot list the dates near today')
-        return {'count': len(events)}
+        return {'count': len(events) + len(news)}
 
     def build_wall_calendar_page(self) -> None:
         """Write calendar.html: a relative can see the whole year of family
@@ -34886,9 +34732,20 @@ class _SiteBuilder:
             entry = self._calendar_event_entry(ev, page_dir)
             entry['ago'] = calendar_years_ago_phrase(ev['years_ago'])
             entries.append(entry)
+        # The week's clippings, as on the shared home page (`_week_news`):
+        # printed on one of these seven days in any year, at most three,
+        # today's first. The workbench applies none of the shared gates.
+        days = {}
+        for i in range(7):
+            d = today + datetime.timedelta(days=i)
+            days[f'{d.month:02d}-{d.day:02d}'] = i
+            if (d.month, d.day) == (2, 28) and d.year % 4:
+                days['02-29'] = i
+        news = sorted((n for n in self._week_news(page_dir) if n[0] in days),
+                      key=lambda n: (days[n[0]], n[1]))[:3]
         return {'first': f'{today.day} {_MONTH_NAMES[today.month - 1]}',
                 'last': f'{last.day} {_MONTH_NAMES[last.month - 1]}',
-                'events': entries}
+                'events': entries, 'news': news}
 
     # - rendering plumbing -
 
@@ -37716,12 +37573,7 @@ class _SiteBuilder:
             for rid in ids:
                 if plan is None or f'{kind}:{rid}' in plan.rebuild:
                     pages[folder / _page_filename(rid)] = _BEING_BUILT_PAGE % ''
-        home = self._home_seed()
-        link = ''
-        if home and normalize_id(home) in self.person_pages:
-            link = (f'<p><a href="persons/{_page_filename(home)}">Start with the home '
-                    "person's page. It is among the first person pages finished.</a></p>\n")
-        pages[self.out_dir / 'index.html'] = _BEING_BUILT_PAGE % link
+        pages[self.out_dir / 'index.html'] = _BEING_BUILT_PAGE % ''
         for path, text in pages.items():
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)

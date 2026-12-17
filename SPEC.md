@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.85, 2026-12-17**
+**Version 2.86, 2026-12-17**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -609,10 +609,10 @@ site:                         # `fha site` presentation
                               #   published, the homepage has no banner photo
   home_person: p-xxxxxxxxxx   # whose pedigree the family chart page shows (default: root_person)
   home_pedigree_generations: 5   # generations of that pedigree (default 5, at most 8)
-  featured_person: p-xxxxxxxxxx   # the homepage's featured ancestor (default: the home person
-                              #   when dead, else their nearest ancestor who has died)
-  featured_article_min_words: 150   # how long a newspaper transcription must be for the homepage
-                              #   to feature it (default 150)
+  featured_person: p-xxxxxxxxxx   # the homepage's featured ancestor (default: none; nothing on the
+                              #   homepage is chosen by who the root or home person is)
+  featured_article_min_words: 150   # no longer used (the homepage features no article); still
+                              #   read so an older fha.yaml raises no warning
   ancestry_tree: "382013742308"   # the owner's Ancestry tree number: a person whose
                               #   external_ids ancestry: is a person number alone is linked
                               #   there (A.7); without it such a person gets no Ancestry link
