@@ -19235,9 +19235,22 @@ class _SiteBuilder:
         row = {'rule': rule, 'when': when, 'year': int(when[:4]) if when[:4].isdigit() else None,
                'records': n, 'claims': [c['id'] for c in claims if c['id']], 'entry': e,
                'seq': len(rows), **extra}
-        if row['year'] is not None:      # a date no year reads from makes no row
+        if row['year'] is not None and not self._milestone_only_name(ctx['pid'], e['value']):
+            # A date no year reads from makes no row; nor does a line that
+            # says only whose page it is (#847).
             rows.append(row)
         return row
+
+    def _milestone_only_name(self, pid: str, words) -> bool:
+        """Whether a row's words are only the person's own name or one of
+        their name variants, as an event with a living companion reads when
+        the page may not quote it (`_unworded_claim_html`): "after 1991
+        Mary Hartley" tells her own page nothing, so the row is left out."""
+        text = ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', str(words or ''))).split())
+        if not text:
+            return False
+        key = same_name_key(text)
+        return any(key == same_name_key(n) for n in self._names_written(pid))
 
     def _milestone_cites(self, r, claims: list, page_dir: Path) -> tuple:
         """(the citation, how many records) for a row standing for `claims`
