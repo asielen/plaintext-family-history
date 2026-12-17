@@ -9371,12 +9371,20 @@ _ROLE_WORDS = {
 }
 
 
-# The roles "People named" says on its own. Any other word (kin words, in-law
-# words, "mentioned", "giver") is told against another person in its claim, so
-# pooled across claims it misleads; a kin tie shows only against the main person.
-_PEOPLE_NAMED_ROLES = frozenset({
-    'speaker', 'head', 'household_member', 'deceased', 'informant', 'witness',
-    'named_for'})
+# Roles "People named" leaves out: a kin word is told against another person in
+# its claim, so pooled across claims it misleads (a kin tie shows only against
+# the record's main person), and "mentioned" or "giver" is bookkeeping. Every
+# other role (physician, officiant, grantor, godparent) shows as written.
+_PEOPLE_NAMED_HIDDEN_ROLES = frozenset({
+    'parent', 'child', 'spouse', 'sibling', 'grandparent', 'grandchild',
+    'cousin', 'uncle', 'aunt', 'nephew', 'niece', 'mentioned', 'giver',
+    'subject'})
+
+
+def _people_named_role_hidden(role: str) -> bool:
+    word = str(role).strip().lower().replace('_', '-')
+    return (word in _PEOPLE_NAMED_HIDDEN_ROLES or word.endswith('-in-law')
+            or word.startswith(('step-', 'half-', 'great-')))
 
 
 def _role_words(roles) -> str:
@@ -14507,7 +14515,7 @@ class _SiteBuilder:
         out = []
         for key in order:
             kind, ident = key
-            role = _role_words(r for r in roles[key] if r in _PEOPLE_NAMED_ROLES)
+            role = _role_words(r for r in roles[key] if not _people_named_role_hidden(r))
             if ties.get(key):
                 main_name = html.unescape(re.sub(r'<[^>]+>', '', self._person_link(main[1], page_dir)))
                 sex = self._person_sex(key[1])

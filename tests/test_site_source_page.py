@@ -1396,6 +1396,24 @@ class PeopleNamedTests(_SourcePage):
         self.assertNotIn('<small>Child', named)
         self.assertNotIn('Parent', named)
 
+    def test_roles_that_say_who_did_what_still_show(self):
+        # A deed tells seller from buyer; a birth names the physician and the
+        # godparent; a wedding the officiant.
+        self.seed_census()
+        for n, (pid, role) in enumerate(((MARGARET, 'physician'), (ROLAND, 'officiant'),
+                                         (THOMAS, 'grantor'))):
+            self.claim(f'c-uuuuuuuuu{n}', CENSUS, 'event', '1940', [pid], roles={pid: role})
+        self.person(STUB, 'Stella Stubb', tier='stub')
+        self.claim('c-vvvvvvvvv0', CENSUS, 'event', '1940', [STUB], roles={STUB: 'grantee'})
+        self.claim('c-vvvvvvvvv1', CENSUS, 'event', '1940', [STUB], roles={STUB: 'godparent'})
+        self.build()
+        page = self.page()
+        named = page[page.index('<section id="people-named"'):]
+        named = named[:named.index('</ul>')]
+        for word in ('Household member, physician', 'household member, officiant', 'Head of household, grantor',
+                     'Grantee, godparent'):
+            self.assertIn(word, named)
+
     def test_no_tie_is_drawn_to_a_person_the_page_withholds(self):
         # The living lodger is the main person's child in this claim; the
         # shared page never says so and never names him.
