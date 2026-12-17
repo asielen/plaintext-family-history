@@ -16,9 +16,12 @@ never stored (a layer-3 generated view, SPEC §3 / Part IV):
                 Two people related more than one way hear every line
                 ("double first cousin", or "and also ... second cousin,
                 through another line").
-  By marriage:  only when there is no blood answer: wife, brother-in-law,
-                stepmother, adoptive father, uncle by marriage. A step tie
-                the dates cannot settle gets a second line saying so.
+  By marriage:  only when there is no blood answer, or when a husband, wife
+                or close in-law (parent-, grandparent-, child-, grandchild-,
+                sibling- or co-in-law) is also a blood relative beyond a first
+                cousin: wife, brother-in-law, stepmother, adoptive father,
+                uncle by marriage. A step tie the dates cannot settle gets a
+                second line saying so.
   Path:         the shortest readable chain between the two over ALL
                 relationship edges (parent / child / spouse / sibling /
                 friend / associate / neighbor), e.g. "your brother's
@@ -45,8 +48,8 @@ command around it:
     common ancestor or a couple), nearest first, named by generation and
     removal (`kinship_word`), with its half state, the double word for two
     full routes at one cousin degree and, when half is open, a note;
-    and, only when there is no blood route, the tie by marriage
-    (`marriage_answer`), whose step-parent date rule reads each person's
+    and the tie by marriage (`marriage_answer`), given only when there is no
+    blood route or when a spouse or close in-law is also a distant cousin, whose step-parent date rule reads each person's
     birth and death dates (`person_life_dates`).
   * `kinship_path` is a BFS over the adjacency, rendered hop by hop.
 """
@@ -255,6 +258,11 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
     return Result(ok=True, exit_code=EXIT_CLEAN, data=data)
 
 
+_EVERYONE_KEYS = ('pid', 'name', 'kind', 'relationship', 'half', 'half_relationship', 'certain',
+                  'gens_a', 'gens_b', 'double', 'routes', 'also', 'also_half',
+                  'also_half_relationship', 'also_routes', 'also_double')
+
+
 def _everyone_result(archive_root: Path, fha_config: dict, conn, graph, pid: str,
                      vital_cache: dict) -> Result:
     """The list behind `fha relate P --all`: everyone related to `pid`, blood
@@ -267,11 +275,9 @@ def _everyone_result(archive_root: Path, fha_config: dict, conn, graph, pid: str
         merged = set()
     rows = kinship_relatives(graph, pid, skip=merged,
                              life=lambda p: person_life_dates(conn, p, vital_cache))
-    keys = ('pid', 'name', 'kind', 'relationship', 'half', 'half_relationship', 'certain',
-            'gens_a', 'gens_b', 'double', 'routes')
     data = {
         'person': pid, 'person_name': graph.people[pid]['name'],
-        'relatives': [{k: r[k] for k in keys} for r in rows],
+        'relatives': [{k: r.get(k) for k in _EVERYONE_KEYS} for r in rows],
         'counts': {'blood': sum(1 for r in rows if r['kind'] == 'blood'),
                    'by_marriage': sum(1 for r in rows if r['kind'] != 'blood')},
         # What each line says, hedge included ("sister (may be half-sister)").
@@ -295,8 +301,14 @@ def _row_words(row: dict) -> str:
         words += f" (may be {row['half_relationship']})"
     if not row['certain']:
         words += ' (dates not all recorded)'
-    routes = row.get('routes') or []
-    extra = routes[2 if row.get('double') else 1:]
+    if row.get('also'):
+        words += f", also {row['also']}"
+        if row.get('also_half') is None and row.get('also_half_relationship'):
+            words += f" (may be {row['also_half_relationship']})"
+    # A cousin line beside a marriage lists its own further lines.
+    routes = (row.get('also_routes') if row.get('also') else row.get('routes')) or []
+    double = row.get('also_double') if row.get('also') else row.get('double')
+    extra = routes[2 if double else 1:]
     for r in extra[:_MAX_EXTRA_ROUTES]:
         words += f'; and also {_route_word(r)}, through another line'
     more = len(extra) - _MAX_EXTRA_ROUTES
