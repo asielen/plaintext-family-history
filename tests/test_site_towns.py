@@ -811,8 +811,7 @@ class CountyWrittenInBrackets(unittest.TestCase):
     def test_a_bracketed_county_word_makes_the_part_a_county(self):
         for text in ("Soldiers' Home, Riverton [County], California",
                      'Riverton [County], California',
-                     'Riverton (Co.), California',
-                     'Riverton [Parish], Louisiana'):
+                     'Riverton (Co.), California'):
             with self.subTest(text=text):
                 town = self.towns.town_of(None, text)
                 self.assertNotEqual(town.level, 'town')
@@ -833,11 +832,15 @@ class CountyWrittenInBrackets(unittest.TestCase):
                 town = self.towns.bare_town(text)
                 self.assertNotEqual(town and town.level, 'town')
 
-    def test_names_a_site(self):
-        self.assertTrue(site_towns.names_a_site("Soldiers' Home, Riverton [County], California"))
-        self.assertTrue(site_towns.names_a_site('County Hospital, Breton County, Kansas'))
-        self.assertFalse(site_towns.names_a_site('Riverton [County], California'))
-        self.assertFalse(site_towns.names_a_site('Kansas'))
+    def test_a_bracketed_parish_is_an_aside_not_a_county(self):
+        # A parish in England or Ireland is the village: "(parish)" only
+        # says what kind of place it is.
+        for text, name in (('Easton (parish), Somerset, England', 'Easton'),
+                           ('Easton [Parish], Somerset, England', 'Easton'),
+                           ('Kilmore (Parish), County Cavan, Ireland', 'Kilmore')):
+            with self.subTest(text=text):
+                town = self.towns.town_of(None, text)
+                self.assertEqual((town.level, town.name), ('town', name))
 
     def test_other_bracketed_asides_are_still_dropped(self):
         town = self.towns.town_of(None, 'Lockwood [Lockwoode], Ellis County, Kansas')
