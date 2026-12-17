@@ -1214,7 +1214,9 @@ class RedesignedSourcePageTests(_SourcePage):
         self.conn.execute("UPDATE claims SET place_text = 'Fairview' WHERE id = 'c-bbbbbbbbbb'")
         self.build()
         page = self.page(CENSUS)
-        self.assertRegex(page, r'<dd>[^<]*(Columbus, Ohio · Fairview|Fairview · Columbus, Ohio)')
+        # The household lived in Columbus in 1850; Fairview is where a birth was.
+        self.assertRegex(page, r'Place</dt><dd>Columbus, Ohio</dd>')
+        self.assertRegex(page, r'Places mentioned</dt><dd>Fairview</dd>')
 
     def test_a_line_nothing_is_compared_with_has_no_mark(self):
         self.seed_births()
