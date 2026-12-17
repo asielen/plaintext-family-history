@@ -2852,7 +2852,10 @@ class TranscriptWorkingNotesTests(unittest.TestCase):
         # The same headings over an archive id or research words are reported.
         # Ordinary words a book's notes or a corrections box use are not signs.
         for heading, body in (('## Notes', '3. The claim to the land was never settled.\n'),
-                              ('## Corrections', 'The date was corrected in a later edition.\n')):
+                              ('## Corrections', 'The date was corrected in a later edition.\n'),
+                              ('## Notes', 'Reported by the Indian agent at Fort Sill.\n'),
+                              ('## Notes', 'Sold through the land agent in 1872.\n'),
+                              ('## Notes', 'The case was reviewed by the court in 1890.\n')):
             with self.subTest(heading=heading):
                 self.assertEqual(self._w211(f'{self.WORDS}\n{heading}\n\n{body}'), [])
         for body in ('Claim c-0000000001 corrected.\n', 'Same as [[p-0000000002]].\n',

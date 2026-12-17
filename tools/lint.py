@@ -7596,7 +7596,7 @@ _W211_NOTES_ALWAYS_RE = re.compile(
 _W211_NOTES_BARE_RE = re.compile(r'notes?|corrections?|editors?\s+notes?')
 _W211_ID_RE = re.compile(r'(?<![\w-])[cps]-[0-9a-hjkmnp-tv-z]{10}(?![\w-])', re.I)
 _W211_RESEARCH_WORDS_RE = re.compile(
-    r'\b(?:the archive|agent|reviewed|todo|check against|re-?read)\b', re.I)
+    r'\b(?:the archive|(?:reviewed|drafted|checked|read) by (?:the |an )?agent|agent[- ]drafted|ai[- ]draft|todo|check against|re-?read)\b', re.I)
 # What starts the record's words again after a misplaced notes heading: a page
 # label ("[Page 2]", "[Front]") or a page heading ("## Page 2").
 _W211_PAGE_START_RE = re.compile(
