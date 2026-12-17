@@ -1036,6 +1036,35 @@ class HomeFamilyFirstTests(_Home):
         for excerpt in excerpts:
             self.assertTrue(excerpt.startswith('The hunting party'), excerpt)
 
+    def test_the_workbench_week_shows_the_same_clipping_cards(self):
+        import unittest.mock
+        self._article('s-1111111111', 'Hunters return', LONG_TEXT, people=(THOMAS,),
+                      date='1883-12-20')
+        self._article('s-2222222222', 'Far off', LONG_TEXT, people=(THOMAS,), date='1883-03-01')
+        self._config()
+        with unittest.mock.patch.object(site, '_today', return_value='2026-12-18'):
+            self._run(linked=True, workbench=True)
+        home = self.home()
+        panel = home[home.index('id="this-week"'):]
+        self.assertIn('class="cal-news-card"', panel)
+        self.assertIn('Hunters return', panel)
+        self.assertIn('Fairview Champion', panel)
+        self.assertNotIn('Far off', panel)
+
+    # Depends on the person-scales branch (and #903's reader-words helper):
+    # `_article_words` must drop whole-line bracketed editorial notes. Remove
+    # the expectedFailure once that has merged and this branch has merged master.
+    @unittest.expectedFailure
+    def test_a_transcribers_bracketed_header_lines_are_not_the_excerpt(self):
+        text = ('[Transcription of an obituary - FICTIONAL DOCUMENT for the example archive]\n'
+                '[Fairview Gazette, 4 March 1948, page 2]\n\n' + LONG_TEXT)
+        self._article('s-1111111111', 'Obituary', text, people=(THOMAS,))
+        self._config('  calendar: true\n')
+        self._run()
+        excerpt = self._news()[0][5]
+        self.assertTrue(excerpt.startswith('The hunting party'), excerpt)
+        self.assertNotIn('Transcription of', excerpt)
+
     def test_a_clipping_with_no_words_on_file_still_gets_a_card_without_an_excerpt(self):
         self._article('s-1111111111', 'Picture only', None, people=(THOMAS,))
         self._config('  calendar: true\n')

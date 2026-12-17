@@ -33803,9 +33803,20 @@ class _SiteBuilder:
             entry = self._calendar_event_entry(ev, page_dir)
             entry['ago'] = calendar_years_ago_phrase(ev['years_ago'])
             entries.append(entry)
+        # The week's clippings, as on the shared home page (`_week_news`):
+        # printed on one of these seven days in any year, at most three,
+        # today's first. The workbench applies none of the shared gates.
+        days = {}
+        for i in range(7):
+            d = today + datetime.timedelta(days=i)
+            days[f'{d.month:02d}-{d.day:02d}'] = i
+            if (d.month, d.day) == (2, 28) and d.year % 4:
+                days['02-29'] = i
+        news = sorted((n for n in self._week_news(page_dir) if n[0] in days),
+                      key=lambda n: (days[n[0]], n[1]))[:3]
         return {'first': f'{today.day} {_MONTH_NAMES[today.month - 1]}',
                 'last': f'{last.day} {_MONTH_NAMES[last.month - 1]}',
-                'events': entries}
+                'events': entries, 'news': news}
 
     # - rendering plumbing -
 
@@ -36622,12 +36633,7 @@ class _SiteBuilder:
             for rid in ids:
                 if plan is None or f'{kind}:{rid}' in plan.rebuild:
                     pages[folder / _page_filename(rid)] = _BEING_BUILT_PAGE % ''
-        home = self._home_seed()
-        link = ''
-        if home and normalize_id(home) in self.person_pages:
-            link = (f'<p><a href="persons/{_page_filename(home)}">Start with the home '
-                    "person's page. It is among the first person pages finished.</a></p>\n")
-        pages[self.out_dir / 'index.html'] = _BEING_BUILT_PAGE % link
+        pages[self.out_dir / 'index.html'] = _BEING_BUILT_PAGE % ''
         for path, text in pages.items():
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
