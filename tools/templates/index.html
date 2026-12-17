@@ -109,7 +109,7 @@
         moved, from when, and how many. -#}
     <ul class="pcards home-lines" data-size="m" style="--lines: {{ family_lines | length }}">
       {% for line in family_lines %}<li>{{ parts.card(line.href, line.name,
-          sub=(line.places | join(' → ')) ~ (' · ' if line.places and line.first else '') ~ (('from ' ~ line.first) if line.first else ''),
+          sub=(line.places | join(' → ' if line.ordered else ' · ')) ~ (' · ' if line.places and line.first else '') ~ (('from ' ~ line.first) if line.first else ''),
           picture=none if line.focus else line.picture,
           pictures=[{'src': line.picture, 'focus': line.focus}] if line.focus else none,
           drawn=line.drawn, fit='whole' if line.drawn else 'cover',
