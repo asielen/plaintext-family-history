@@ -625,6 +625,35 @@ class FamilyLineTests(_Home):
         self.assertNotIn('→', sub)
         self.assertRegex(sub, r'Easton · Fairview|Fairview · Easton')
 
+    def test_route_never_points_against_the_only_move(self):
+        # The only person in both towns went Fairview then Easton.
+        self._place(FAIRVIEW, 'Fairview')
+        self._place(EASTON, 'Easton')
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._at(THOMAS, EASTON, 1840)
+        self._at(CALEB, FAIRVIEW, 1850)
+        self._at(CALEB, EASTON, 1860)
+        self._at(CALEB, EASTON, 1870)
+        self._config()
+        self._run()
+        sub = self._line_sub()
+        self.assertNotIn('Easton → Fairview', sub)
+        self.assertNotIn('→', sub)
+
+    def test_towns_with_one_name_are_told_apart_by_state(self):
+        self._place(FAIRVIEW, 'Springfield, Illinois')
+        self._place(EASTON, 'Springfield, Missouri')
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._at(THOMAS, FAIRVIEW, 1850)
+        self._at(THOMAS, EASTON, 1860)
+        self._config()
+        self._run()
+        sub = self._line_sub()
+        self.assertNotIn('Springfield → Springfield', sub)
+        self.assertIn('Springfield, Illinois', sub)
+        self.assertIn('Springfield, Missouri', sub)
+
     def test_a_name_only_living_people_carry_is_not_a_line(self):
         self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
         self._seed_person(LIVE, 'Living Larry', living='true', surname='Larrimore')

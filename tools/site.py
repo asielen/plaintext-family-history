@@ -32602,8 +32602,9 @@ class _SiteBuilder:
         route: the towns are listed by how many people lived there, then by
         name, with no arrow."""
         homes: dict[str, set[str]] = {}
-        first: dict[str, int] = {}
+        since: dict[tuple[str, str], int] = {}   # (town key, person) -> first year there
         names: dict[str, str] = {}
+        states: dict[str, str] = {}
         for pid in pids:
             for box in self._person_town_boxes(pid):
                 town = box.town
@@ -32612,30 +32613,53 @@ class _SiteBuilder:
                 key = '|'.join(town.key)
                 homes.setdefault(key, set()).add(pid)
                 names.setdefault(key, town.name)
-                first[key] = min(first.get(key, box.lo), box.lo)
+                states.setdefault(key, town.state or '')
+                since[(key, pid)] = min(since.get((key, pid), box.lo), box.lo)
+        # A bare "Madison" is the one "Madison, Wisconsin" when only one
+        # town of that name carries a state.
+        for bare in [k for k in homes if not k.split('|')[1]]:
+            same = [k for k in homes if k != bare and k.split('|')[0] == bare.split('|')[0]
+                    and k.split('|')[1]]
+            if len(same) == 1:
+                homes[same[0]] |= homes.pop(bare)
+                for (k, pid), yr in list(since.items()):
+                    if k == bare:
+                        del since[(k, pid)]
+                        since[(same[0], pid)] = min(since.get((same[0], pid), yr), yr)
         if not homes:
             return [], True
+        first = {k: min(since[(k, p)] for p in homes[k]) for k in homes}
         keep = sorted(homes, key=lambda k: (-len(homes[k]), names[k].lower(), k))[:_HOME_LINE_PLACES]
-        by_count = [names[k] for k in keep]
+        # Two towns of one name are told apart by their state.
+        taken: dict[str, int] = {}
+        for k in keep:
+            taken[names[k].lower()] = taken.get(names[k].lower(), 0) + 1
+        label = {k: (f'{names[k]}, {states[k]}' if taken[names[k].lower()] > 1 and states[k]
+                     else names[k]) for k in keep}
+        by_count = [label[k] for k in keep]
         if len(keep) < 2:
             return by_count, True
+        if len(set(by_count)) < len(by_count):
+            return by_count, False
         keep.sort(key=lambda k: (first[k], names[k].lower(), k))
         if len({first[k] for k in keep}) < len(keep):
             return by_count, False
         shown = set(pids)
-        kin: set[tuple[str, str]] = set()
+        parents: set[tuple[str, str]] = set()   # (parent, child)
         for r in self.conn.execute(
                 "SELECT person_id, other_id FROM relationships WHERE rel = 'parent'"):
-            a, b = normalize_id(str(r['person_id'])), normalize_id(str(r['other_id']))
-            if a in shown and b in shown:
-                kin.add((a, b))
-                kin.add((b, a))
+            child, parent = normalize_id(str(r['person_id'])), normalize_id(str(r['other_id']))
+            if child in shown and parent in shown:
+                parents.add((parent, child))
         for here, there in zip(keep, keep[1:]):
-            joined = (homes[here] & homes[there]
-                      or any((a, b) in kin for a in homes[here] for b in homes[there]))
-            if not joined:
+            # One person went from here to there, or a parent was here
+            # before a child was there.
+            went = any(since[(here, p)] < since[(there, p)] for p in homes[here] & homes[there])
+            handed = any((a, b) in parents and since[(here, a)] < since[(there, b)]
+                         for a in homes[here] for b in homes[there])
+            if not (went or handed):
                 return by_count, False
-        return [names[k] for k in keep], True
+        return [label[k] for k in keep], True
 
     def _picture_origin(self, href: str | None, page_dir: Path) -> str | None:
         """The original file behind a picture a page links (`href`), when
