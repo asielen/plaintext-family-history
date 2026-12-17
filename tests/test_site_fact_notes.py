@@ -266,6 +266,20 @@ class FactNotesPageTests(base._Base):
         self.assertIn('<script src="../vendor/fha-facts.js" defer></script>', page)
         self.assertLess(page.index('id="fact-notes"'), page.index('id="records"'))
 
+    def test_a_place_only_record_is_not_listed_as_supporting_a_day(self):
+        # A census that says only "Kansas" fits the 3 March 1840 version, but
+        # it gives no day, so the note must not print it under that date.
+        self.seed()
+        self.dated('c-eeeeeeeeee', OBIT, '1838', '1838-01-01', '1838-12-31', confidence='low')
+        self.source(CENSUS2, '1860 census', source_type='census', date='1860')
+        self.dated('c-cccccccccc', CENSUS2, '', None, None, place='Kansas')
+        self.build()
+        note = _note(self.person_page(), 'birth')
+        self.assertRegex(note, r'<span class="fact-version">3 March 1840, Kansas</span>: '
+                               r'<a href="[^"]+">Easton birth register</a>, '
+                               r'<a href="[^"]+">1850 census</a>\.')
+        self.assertRegex(note, r'Gives the place only: <a href="[^"]+">1860 census</a>\.')
+
     def test_a_settled_fact_names_the_ruling_and_lists_the_version_set_aside(self):
         self.seed()
         self.dated('c-eeeeeeeeee', OBIT, '1838', '1838-01-01', '1838-12-31', status='disputed',
