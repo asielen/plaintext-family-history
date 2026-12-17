@@ -295,6 +295,8 @@ def _row_words(row: dict) -> str:
         words += f" (may be {row['half_relationship']})"
     if not row['certain']:
         words += ' (dates not all recorded)'
+    if row.get('also'):
+        words += f", also {row['also']}"
     routes = row.get('routes') or []
     extra = routes[2 if row.get('double') else 1:]
     for r in extra[:_MAX_EXTRA_ROUTES]:

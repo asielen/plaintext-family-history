@@ -28881,6 +28881,30 @@ def _marriage_answer(graph: KinshipGraph, a: str, b: str, *,
     return ranked[4] if ranked else None
 
 
+_KIN_CLOSE_BLOOD_GENS = frozenset({(1, 1), (1, 2), (2, 1), (2, 2)})
+
+
+def _kin_marriage_over_blood(graph: KinshipGraph, a: str, b: str, blood: dict, *,
+                             life: Callable[[str], Any] | None = None) -> dict | None:
+    """The tie by marriage that stands in front of a blood tie, or None.
+
+    A husband or wife, or a parent-, child- or sibling-in-law, is who that
+    person is to the family first. When the couple also share a remote
+    ancestor ("seventh cousin once removed", common in a deep tree) the
+    close marriage tie wins and the blood word follows as the second fact.
+    Blood wins whenever it is near: a lineal tie, a sibling, an aunt, an
+    uncle, a niece, a nephew or a first cousin (a cousin marriage is both,
+    and the nearer tie keeps the word it has always had)."""
+    ga, gb = blood['gens_a'], blood['gens_b']
+    if min(ga, gb) < 1 or (ga, gb) in _KIN_CLOSE_BLOOD_GENS:
+        return None
+    ranked = _marriage_ranked(graph, a, b, life=life)
+    if ranked and (ranked[4]['kind'] == 'spouse'
+                   or (ranked[4]['kind'] == 'in-law' and ranked[0] <= 3)):
+        return ranked[4]
+    return None
+
+
 def _marriage_ranked(graph: KinshipGraph, a: str, b: str, *,
                      life: Callable[[str], Any] | None = None) -> tuple | None:
     """The winning tie by marriage with its rank, (cost, rank, gens, via,
@@ -29096,9 +29120,12 @@ def kinship_answer(graph: KinshipGraph, a: str, b: str, *,
                    life: Callable[[str], Any] | None = None) -> dict:
     """Both answers `fha relate` prints: {'blood': blood_answer(...),
     'by_marriage': marriage_answer(...)}; by_marriage is None whenever there
-    is a blood answer."""
+    is a blood answer, except that a husband, wife or close in-law who is
+    also a distant blood relative (beyond a first cousin) is given both:
+    the marriage tie is who they are, the blood tie follows."""
     blood = blood_answer(graph, a, b)
-    by_marriage = None if blood else _marriage_answer(graph, a, b, life=life)
+    by_marriage = (_kin_marriage_over_blood(graph, a, b, blood, life=life) if blood
+                   else _marriage_answer(graph, a, b, life=life))
     return {'blood': blood, 'by_marriage': by_marriage}
 
 
@@ -29137,10 +29164,19 @@ def kinship_relatives(graph: KinshipGraph, pid: str, *,
 
     blood_rows: list[dict] = []
     blood_ids: set[str] = set()
+    # A husband, wife or close in-law who is also a distant blood relative is
+    # listed by the marriage, with the blood word as `also`.
+    over: dict[str, tuple[tuple, dict]] = {}
     for x in sorted(blood_kin(pid)):
         ans = blood_answer(graph, x, pid)
         if not ans:
             continue
+        if (min(ans['gens_a'], ans['gens_b']) >= 1
+                and (ans['gens_a'], ans['gens_b']) not in _KIN_CLOSE_BLOOD_GENS):
+            ranked = _marriage_ranked(graph, x, pid, life=life)
+            if ranked and _kin_marriage_over_blood(graph, x, pid, ans, life=life):
+                over[x] = (ranked, ans)
+                continue
         blood_ids.add(x)
         blood_rows.append({
             'pid': x, 'name': name_of(x), 'kind': 'blood',
@@ -29189,13 +29225,17 @@ def kinship_relatives(graph: KinshipGraph, pid: str, *,
             ans = ranked[4]
             ties.append((ranked[0], ans['kind'] != 'spouse',
                          name_of(y).casefold(), y, ans))
+    for y, (ranked, _blood) in over.items():
+        ans = ranked[4]
+        ties.append((ranked[0], ans['kind'] != 'spouse', name_of(y).casefold(), y, ans))
     ties.sort(key=lambda t: t[:4])
     marriage_rows = [{
         'pid': y, 'name': name_of(y), 'kind': 'by-marriage',
         'relationship': ans['relationship'], 'half': False,
         'half_relationship': None, 'certain': ans['certain'],
         'hedge': ans['hedge'], 'gens_a': None, 'gens_b': None,
-        'note': None, 'double': False, 'routes': []}
+        'note': None, 'double': False, 'routes': [],
+        'also': over[y][1]['relationship'] if y in over else None}
         for _, _, _, y, ans in ties]
     return [r for r in blood_rows + marriage_rows if r['pid'] not in skip]
 
@@ -29257,6 +29297,9 @@ def kin_relationship(graph: KinshipGraph, anchor_pid: str, pid: str, *,
       path   the chain from the anchor's side, hop words joined by "'s", no
              names ("father's father's mother", "father's wife"); '' for
              kind 'none'
+      also   only when a husband, wife or close in-law is also a distant
+             blood relative (beyond a first cousin): the blood word
+             ("seventh cousin once removed"), second to `words`
 
     Neither `words` nor `path` ever carries a name. `life` feeds the
     step-parent date rule (`marriage_answer`); without it every derived step
@@ -29265,15 +29308,19 @@ def kin_relationship(graph: KinshipGraph, anchor_pid: str, pid: str, *,
     if anchor_pid == pid:
         return none
     blood = blood_answer(graph, pid, anchor_pid)
-    if not blood:
-        bm = _marriage_answer(graph, pid, anchor_pid, life=life)
+    bm = (_kin_marriage_over_blood(graph, pid, anchor_pid, blood, life=life) if blood
+          else _marriage_answer(graph, pid, anchor_pid, life=life))
+    if bm or not blood:
         if not bm:
             return none
         kind = {'spouse': 'marriage', 'in-law': 'marriage', 'by-marriage': 'marriage',
                 'step': 'step'}.get(bm['kind'], 'social')
-        return {'words': bm['relationship'],
-                'note': None if bm['certain'] else 'marriage dates not recorded',
-                'kind': kind, 'path': bm['path']}
+        out = {'words': bm['relationship'],
+               'note': None if bm['certain'] else 'marriage dates not recorded',
+               'kind': kind, 'path': bm['path']}
+        if blood:
+            out['also'] = blood['relationship']
+        return out
     path = "'s ".join(_kin_blood_line(graph, anchor_pid, pid, blood['common_ancestors'][0]))
     # An open half tie keeps the plain word ("brother"); the caveat is the
     # note, which a page may print or leave out.

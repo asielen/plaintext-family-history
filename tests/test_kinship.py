@@ -876,6 +876,77 @@ class MarriageAnswerTests(unittest.TestCase):
         self.assertIsNone(_lib.marriage_answer(g, 'x', 'x'))
 
 
+def _remote_cousins(depth_a: int, depth_b: int, extra_people=None, spouses=()):
+    """Two lines down from one remote ancestor 'anc': 'a0'..'a{depth_a-1}'
+    and 'b0'..'b{depth_b-1}', where a{k} is a child of a{k-1}. The last of
+    each line is the person; their gens are (depth_a, depth_b)."""
+    sexes = {'anc': 'M'}
+    parents = []
+    for tag, depth in (('a', depth_a), ('b', depth_b)):
+        for k in range(depth):
+            sexes[f'{tag}{k}'] = 'M'
+            parents.append((f'{tag}{k}', 'anc' if k == 0 else f'{tag}{k - 1}', None))
+    sexes.update(extra_people or {})
+    return sexes, parents
+
+
+class MarriageBeforeDistantBloodTests(unittest.TestCase):
+    """A husband, wife or close in-law who is also a distant blood cousin is
+    called what the family calls them; the cousin fact follows."""
+
+    def test_a_wife_who_is_a_seventh_cousin_once_removed_is_a_wife(self):
+        sexes, parents = _remote_cousins(8, 9)
+        sexes['a7'] = 'F'
+        g = _mg(sexes, parents=parents, spouses=[('a7', 'b8', None, None)])
+        self.assertEqual(_lib.blood_answer(g, 'a7', 'b8')['relationship'],
+                         'seventh cousin once removed')
+        r = kin_relationship(g, 'b8', 'a7')
+        self.assertEqual((r['words'], r['kind'], r['path'], r['also']),
+                         ('wife', 'marriage', 'wife', 'seventh cousin once removed'))
+        r = kin_relationship(g, 'a7', 'b8')
+        self.assertEqual((r['words'], r['also']), ('husband', 'seventh cousin once removed'))
+        both = _lib.kinship_answer(g, 'a7', 'b8')
+        self.assertEqual(both['blood']['relationship'], 'seventh cousin once removed')
+        self.assertEqual(both['by_marriage']['relationship'], 'wife')
+
+    def test_a_father_in_law_who_is_a_sixth_cousin_is_a_father_in_law(self):
+        sexes, parents = _remote_cousins(7, 7)
+        sexes.update({'w': 'F'})
+        parents.append(('w', 'a6', None))          # a6 is w's father
+        g = _mg(sexes, parents=parents, spouses=[('w', 'b6', None, None)])
+        # a6 is b6's sixth cousin by blood, and the father of b6's wife.
+        self.assertIn('sixth cousin', _lib.blood_answer(g, 'a6', 'b6')['relationship'])
+        r = kin_relationship(g, 'b6', 'a6')
+        self.assertEqual((r['words'], r['kind'], r['also']),
+                         ('father-in-law', 'marriage', _lib.blood_answer(g, 'a6', 'b6')['relationship']))
+
+    def test_a_first_cousin_who_married_in_stays_a_first_cousin(self):
+        # Near blood keeps its word, as before: a cousin marriage is both
+        # and the nearer tie is the blood one.
+        sexes, parents = _remote_cousins(2, 2)
+        sexes['a1'] = 'F'
+        g = _mg(sexes, parents=parents, spouses=[('a1', 'b1', None, None)])
+        r = kin_relationship(g, 'b1', 'a1')
+        self.assertEqual((r['words'], r['kind']), ('first cousin', 'blood'))
+        self.assertNotIn('also', r)
+        self.assertIsNone(_lib.kinship_answer(g, 'a1', 'b1')['by_marriage'])
+
+    def test_a_distant_cousin_who_is_not_married_in_stays_a_cousin(self):
+        sexes, parents = _remote_cousins(8, 9)
+        g = _mg(sexes, parents=parents)
+        r = kin_relationship(g, 'b8', 'a7')
+        self.assertEqual((r['words'], r['kind']), ('seventh cousin once removed', 'blood'))
+        self.assertNotIn('also', r)
+
+    def test_the_reunion_list_puts_the_wife_among_the_marriages(self):
+        sexes, parents = _remote_cousins(8, 9)
+        sexes['a7'] = 'F'
+        g = _mg(sexes, parents=parents, spouses=[('a7', 'b8', None, None)])
+        rows = {r['pid']: r for r in _lib.kinship_relatives(g, 'b8')}
+        self.assertEqual((rows['a7']['kind'], rows['a7']['relationship'], rows['a7']['also']),
+                         ('by-marriage', 'wife', 'seventh cousin once removed'))
+
+
 class KinRelationshipByMarriageTests(unittest.TestCase):
     """A page reads a tie by marriage as one short label with its kind, and a
     step tie the dates cannot settle carries the dates note."""

@@ -720,10 +720,26 @@
     return ranked ? ranked[4] : null;
   }
 
-  /* Both answers `fha relate` prints: by marriage only with no blood line. */
+  /* A husband, wife or close in-law who is also a distant blood relative
+   * (beyond a first cousin) keeps the marriage tie in front, the blood word
+   * second (`_kin_marriage_over_blood`). */
+  function marriageOverBlood(g, a, b, blood, life) {
+    var ga = blood.gens_a, gb = blood.gens_b;
+    if (Math.min(ga, gb) < 1) return null;
+    if ((ga <= 2 && gb <= 2)) return null;
+    var ranked = marriageRanked(g, a, b, life);
+    if (ranked && (ranked[4].kind === 'spouse' || (ranked[4].kind === 'in-law' && ranked[0] <= 3))) {
+      return ranked[4];
+    }
+    return null;
+  }
+
+  /* Both answers `fha relate` prints: by marriage only with no blood line,
+   * except a husband, wife or close in-law who is also a distant cousin. */
   function kinshipAnswer(g, a, b, life) {
     var blood = bloodAnswer(g, a, b);
-    var ranked = blood ? null : marriageRanked(g, a, b, life);
+    if (blood) return { blood: blood, by_marriage: marriageOverBlood(g, a, b, blood, life) };
+    var ranked = marriageRanked(g, a, b, life);
     return { blood: blood, by_marriage: ranked ? ranked[4] : null };
   }
 
@@ -779,6 +795,9 @@
   function describe(g, a, b, life) {
     if (a === b) return { kind: 'same' };
     var ans = kinshipAnswer(g, b, a, life);
+    if (ans.blood && ans.by_marriage) {
+      return { kind: 'marriage', marriage: ans.by_marriage, also: ans.blood.relationship };
+    }
     if (ans.blood) return { kind: 'blood', blood: ans.blood };
     if (ans.by_marriage) return { kind: 'marriage', marriage: ans.by_marriage };
     var path = kinshipPath(g, a, b);
@@ -836,6 +855,7 @@
       out += '<p class="relate-words"><b>' + B + '</b> is ' + A + '\'s <b>' + esc(m.relationship) + '</b>' +
         (m.explain && m.explain !== m.relationship ? ' (' + esc(m.explain) + ')' : '') + '.</p>';
       if (m.hedge) out += '<p class="note">' + esc(m.hedge) + '</p>';
+      if (d.also) out += '<p class="note">They are also ' + esc(d.also) + ' by blood.</p>';
     } else {
       out += '<p class="relate-words"><b>' + B + '</b> is ' + A + '\'s ' +
         esc(d.path.path.map(function (h) { return h.label; }).join('\'s ')) + '.</p>' +
