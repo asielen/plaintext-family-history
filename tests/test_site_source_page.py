@@ -1414,6 +1414,18 @@ class PeopleNamedTests(_SourcePage):
                      'Grantee, godparent'):
             self.assertIn(word, named)
 
+    def test_kin_words_in_any_spelling_never_show_as_a_role(self):
+        self.assertTrue(site._people_named_role_hidden('mother in law'))
+        for word in ('grandmother', 'Mother in law', 'brother', 'stepson', 'step-son',
+                     'step son', 'half sister', 'halfbrother', 'great aunt',
+                     'great-grandfather', 'granddaughter', 'nephew', 'niece', 'uncle',
+                     'cousin', 'husband', 'wife', 'son', 'daughter', 'father', 'mother',
+                     'sister', 'grandson', 'grandfather', 'aunt', 'mentioned', 'giver'):
+            self.assertTrue(site._people_named_role_hidden(word), word)
+        for word in ('physician', 'officiant', 'grantor', 'grantee', 'godparent',
+                     'witness', 'head', 'household_member'):
+            self.assertFalse(site._people_named_role_hidden(word), word)
+
     def test_no_tie_is_drawn_to_a_person_the_page_withholds(self):
         # The living lodger is the main person's child in this claim; the
         # shared page never says so and never names him.

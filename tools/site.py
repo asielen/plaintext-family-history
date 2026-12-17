@@ -9377,14 +9377,18 @@ _ROLE_WORDS = {
 # other role (physician, officiant, grantor, godparent) shows as written.
 _PEOPLE_NAMED_HIDDEN_ROLES = frozenset({
     'parent', 'child', 'spouse', 'sibling', 'grandparent', 'grandchild',
-    'cousin', 'uncle', 'aunt', 'nephew', 'niece', 'mentioned', 'giver',
-    'subject'})
+    'cousin', 'uncle', 'aunt', 'nephew', 'niece', 'brother', 'sister',
+    'husband', 'wife', 'son', 'daughter', 'father', 'mother',
+    'mentioned', 'giver', 'subject'})
 
 
 def _people_named_role_hidden(role: str) -> bool:
-    word = str(role).strip().lower().replace('_', '-')
-    return (word in _PEOPLE_NAMED_HIDDEN_ROLES or word.endswith('-in-law')
-            or word.startswith(('step-', 'half-', 'great-')))
+    """Is this role a kin word or bookkeeping, in any spelling: "mother in
+    law", "mother-in-law", "stepson", "step son", "grandmother"?"""
+    word = re.sub(r'[\s_-]+', '-', str(role).strip().lower())
+    flat = word.replace('-', '')
+    return (word in _PEOPLE_NAMED_HIDDEN_ROLES or flat.endswith('inlaw')
+            or word.startswith(('step', 'grand', 'great', 'half')))
 
 
 def _role_words(roles) -> str:
