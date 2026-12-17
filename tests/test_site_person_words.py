@@ -255,7 +255,8 @@ class PersonPageWordsTests(_Base):
         page = self._read(f'persons/{TOM}.html')
         lived = page[page.index('id="fact-lived-in"'):]
         lived = lived[:lived.index('</dd>')]
-        self.assertIn('Madison', lived)
+        # Madison is only his birthplace (#834).
+        self.assertNotIn('Madison', lived)
         self.assertIn('Fairview', lived)
         self.assertNotIn('Hilltop', lived)
 

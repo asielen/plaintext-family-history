@@ -748,6 +748,32 @@ class FlipToPrivateTests(FlipTests):
         self.assert_each_site_as_alone()
 
 
+class TranscriberNotesTests(_BothCase):
+    """A transcript with working notes under `## Transcriber's notes`: the
+    preview shows them and the family site does not, so its record page is
+    "different" (never handed over) and each site equals its own build."""
+
+    SID = 's-ge9ac9h64p'
+    REL = ('documents/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p/'
+           '1883-hunters-return-fairview_s-ge9ac9h64p.txt')
+
+    def prepare_archive(self) -> None:
+        path = self.root / self.REL
+        text = path.read_text(encoding='utf-8')
+        path.write_text(text.rstrip('\n') + "\n\n## Transcriber's notes\n\n"
+                        'Claim c-0000000001 was re-read; zz-working-note.\n',
+                        encoding='utf-8', newline='\n')
+
+    def test_the_notes_page_is_never_handed_over(self):
+        out = self.both()
+        self.assertNotIn(f's:{self.SID}', out['both']['taken_keys'])
+        shared = (self.shared_out / 'sources' / f'{self.SID}.html').read_text(encoding='utf-8')
+        linked = (self.linked_out / 'sources' / f'{self.SID}.html').read_text(encoding='utf-8')
+        self.assertNotIn('zz-working-note', shared)
+        self.assertIn('zz-working-note', linked)
+        self.assert_each_site_as_alone()
+
+
 class CommandTests(unittest.TestCase):
     """What `fha site --both` refuses, and how it runs in the background and
     shows in the status view."""

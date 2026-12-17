@@ -310,6 +310,8 @@ from _lib import (
     resolve_path,
     check_transcript_markers,
     source_text_files,
+    split_transcript_notes,
+    private_fence_spans,
     resolve_root_arg,
     resolve_root_generation,
     root_generation_seed_position,
@@ -438,8 +440,12 @@ configure_utf8_stdout()
 #                                   archive holds no words for (no transcript)
 #    _check_transcript_markers   - W209: a transcript's draft marker the family site would
 #                                   read as damaged and leave the whole transcription off for
+#    _transcript_notes_outside_heading - W211: working notes (a notes-like last
+#                                   section, a claim id) the site prints as the record's words
 #    _check_range_start_dates    - W212: a source dated the first year of a year range in
 #                                   its own title (the collection's start, not the record's)
+#    _check_newspaper_citations  - W213: a newspaper source whose `citation:` leaves out the
+#                                   paper, the date or a page its Notes hold (#858)
 #    _check_private_fences       - W210: a private fence line missing its `-->`, or a
 #                                   closing fence line with no fence open (#827)
 #    _check_evidence_paths      - W137: a claim/prose cites a photos- or documents-
@@ -5224,12 +5230,15 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
 
     # W124: accepted claims resting on evidence nobody has written out
     _check_untranscribed_evidence(registry, findings)
-    # W209: a transcript the site would leave off for a damaged draft marker
+    # W209: a transcript the site would leave off for a damaged draft marker;
+    # W211: working notes in one that the site would print as its words
     _check_transcript_markers(registry, findings)
     _check_same_record_two_sites(registry, findings)
     _check_evidence_paths(registry, findings)
     # W212: a source dated the start year of a year range in its own title
     _check_range_start_dates(registry, findings)
+    # W213: a newspaper citation that leaves out the paper, date or page
+    _check_newspaper_citations(registry, findings)
 
     # W136: an accepted death, but the person is still treated as living
     _check_died_but_living(registry, findings, alias_map)
@@ -7548,7 +7557,8 @@ def _check_transcript_markers(registry: Registry, findings: list[Finding]) -> No
     """W209: read the files a source page prints the words of (the same ones
     the site reads: `_lib.source_text_files`) and report each whose draft
     marker is damaged, with the file and the line. W210 too: a broken
-    private fence in a transcript, read the same way as in a record."""
+    private fence in a transcript, read the same way as in a record. W211:
+    working notes outside the `## Transcriber's notes` heading."""
     records = {_path_key(p) for p in registry.source_paths.values()}
     for sid, meta in sorted(registry.source_meta.items()):
         rows = [{'path': str(f.get('file', '')), 'role': str(f.get('role', '') or '')}
@@ -7564,11 +7574,95 @@ def _check_transcript_markers(registry: Registry, findings: list[Finding]) -> No
             if marks.problem is not None:
                 findings.append(Finding('W', 'W209', path,
                     f'{fmt_id_display(sid)}, {marks.problem}'))
+            notes = _transcript_notes_outside_heading(text, sid)
+            if notes is not None:
+                findings.append(Finding('W', 'W211', path, f'{fmt_id_display(sid)}, {notes}'))
             if _path_key(path) not in records:
                 records.add(_path_key(path))     # one report for a file two sources list
                 _check_private_fences(text, path, findings)
 
 
+# ── W211: working notes the family site would print as the record's words ───
+#
+# A "Transcriber's notes" heading ends a transcript's printed words (SPEC 16c,
+# `_lib.split_transcript_notes`), but files written before that rule end their
+# notes under other headings, and the site prints them. This points at plain
+# signs, kept narrow so a record's own words are rarely named:
+#   - the LAST heading of the printed words names notes about the work
+#     ("Research notes", "Working notes", "Notes on the transcription"), or is
+#     a bare "Notes", "Corrections" or "Editor's note" over a section holding
+#     an archive id or archive-workflow words ("the archive", "agent",
+#     "reviewed", "TODO", "check against", "re-read"): a document's own footnotes or a newspaper's
+#     corrections box has neither, and would otherwise be named every run;
+#   - an archive id (`c-`, `p-` or `s-` and ten characters) stands in the
+#     printed words, other than the source's own id (a transcript's title line
+#     carries it);
+#   - the notes heading is not at the end: nothing of the record comes before
+#     it, or a page label or page heading comes after it. The site then prints
+#     little or none of the transcript (it cuts from the heading down, failing
+#     closed), so lint says to move the notes.
+# Text the shared copies already cut (a private fence) is not read.
+
+_W211_HEADING_RE = re.compile(r'^[ ]{0,3}(#{1,6})[ \t]+(.*?)[ \t]*$', re.M)
+_W211_NOTES_ALWAYS_RE = re.compile(
+    r'(?:research|working|transcript)\s+notes?|notes?\s+on\s+the\s+transcri(?:pt|ption)')
+_W211_NOTES_BARE_RE = re.compile(r'notes?|corrections?|editors?\s+notes?')
+_W211_ID_RE = re.compile(r'(?<![\w-])[cps]-[0-9a-hjkmnp-tv-z]{10}(?![\w-])', re.I)
+_W211_RESEARCH_WORDS_RE = re.compile(
+    r'\b(?:the archive|(?:reviewed|drafted|checked|read) by (?:the |an )?agent|agent[- ]drafted|ai[- ]draft|todo|check against|re-?read)\b', re.I)
+# What starts the record's words again after a misplaced notes heading: a page
+# label ("[Page 2]", "[Front]") or a page heading ("## Page 2").
+_W211_PAGE_START_RE = re.compile(
+    r'^[ ]{0,3}(?:\[(?:page|front|back)\b[^\]\n]*\]|#{1,6}[ \t]+page\b.*)[ \t]*$', re.I | re.M)
+
+
+def _transcript_notes_outside_heading(text: str, sid: str = '') -> str | None:
+    """W211's sentence for a transcript, or None: `line N: ...` naming the
+    first sign (a misplaced notes heading, a notes-like last section, an
+    archive id) and the fix (`## Transcriber's notes`, as the last section)."""
+    words, notes = split_transcript_notes(text)
+    fix = ('Everything from a "## Transcriber\'s notes" heading to the end of the file stays '
+           'off the family site and every shared copy, so put working notes under that '
+           'heading, as the last section. If these are the record\'s own words, leave them.')
+    if notes:
+        at = words.count('\n') + 1
+        after = _W211_PAGE_START_RE.search(notes, notes.find('\n') + 1 if '\n' in notes else len(notes))
+        before = re.sub(r'<!--.*?-->', '', words, flags=re.S)
+        before = _W211_HEADING_RE.sub('', before).strip()
+        if after is not None or not before:
+            where = (f'the record\'s words go on after it (line {at + notes.count(chr(10), 0, after.start())})'
+                     if after is not None else 'nothing of the record comes before it')
+            return (f'line {at}: the transcriber\'s notes heading is not at the end of the file: {where}. '
+                    'The family site leaves out everything from that heading down, so it prints '
+                    'little or none of this transcript. Move the notes to the end of the file.')
+    fenced = private_fence_spans(words) if '<!--' in words else []
+
+    def shown(pos: int) -> bool:
+        return not any(start <= pos < end for start, end in fenced)
+
+    def line_of(pos: int) -> int:
+        return words.count('\n', 0, pos) + 1
+
+    own = sid.lower()
+    headings = [h for h in _W211_HEADING_RE.finditer(words) if shown(h.start())]
+    if headings:
+        last = headings[-1]
+        title = last.group(2).rstrip('#').strip().rstrip(':').strip()
+        plain = re.sub(r'\s+', ' ', re.sub(r"['\u2019]", '', title).lower())
+        section = words[last.end():]
+        evidence = (any(m.group(0).lower() != own for m in _W211_ID_RE.finditer(section))
+                    or _W211_RESEARCH_WORDS_RE.search(section))
+        if (_W211_NOTES_ALWAYS_RE.fullmatch(plain)
+                or (_W211_NOTES_BARE_RE.fullmatch(plain) and evidence)):
+            return (f'line {line_of(last.start())}: the last section, "{title}", reads like working '
+                    "notes about the transcription, and the family site prints it as part of the "
+                    f"record's words. {fix}")
+    for found in _W211_ID_RE.finditer(words):
+        if shown(found.start()) and found.group(0).lower() != own:
+            return (f'line {line_of(found.start())}: an archive ID ({found.group(0)}) stands in the '
+                    'words the family site prints from this transcript, which reads like a working '
+                    f'note. {fix}')
+    return None
 # ── W212: a source dated the first year of the range in its title (#835) ────
 #
 # "U.S., School Catalogs, 1765-1935" filed with `source_date: 1765` is dated
@@ -7611,6 +7705,57 @@ def _check_range_start_dates(registry: Registry, findings: list[Finding]) -> Non
                 f'in `source_date:` (`{span}`). If it was made on '
                 'one date of its own, put that date there.'))
             break
+
+
+# ── W213: a newspaper citation without the paper, date or page (#858) ───────
+#
+# The citation is the one string a relative copies. A clipping captured as
+# "J. Hartley Clerk, 1853. Newspapers.com. https://..." names none of what the
+# capture knew: the paper (`newspaper:`), the date (`source_date:`) and the page
+# its Notes record ("Page 3"). Report only: the citation is the owner's text.
+
+# The printed page, as the capture writes it into the Notes: right after the
+# date ("December 20, 1883, Page 3, via Newspapers.com"). A "page N" anywhere
+# else is something else (the image's own number, "Newspapers.com page
+# 5550001", another book), so it is not read.
+_NOTES_PAGE_RE = re.compile(r'\b\d{4},?\s+(?:page|pg\.|p\.)\s*(\d+)\b', re.I)
+_CITE_PAGE_RE = re.compile(
+    r'\b(?:pages?|pp?|pg)\b\.?:?\s*(?:no\.?\s*)?\d+|(?<![\d:])\d{1,3}:\d{1,2}(?![\d:])', re.I)
+_FENCED_RE = re.compile(r'```.*?```', re.S)
+
+
+def _lead_the_off(name: str) -> str:
+    """A paper's name for comparing: lower case, one space, no leading "The "."""
+    text = ' '.join(name.split()).casefold()
+    return text[4:] if text.startswith('the ') else text
+
+
+def _check_newspaper_citations(registry: Registry, findings: list[Finding]) -> None:
+    """W213: a `source_type: newspaper` source with a `citation:` that does not
+    name its `newspaper:`, does not carry the year of its `source_date:`, or
+    lacks the page its Notes give ("Page 3"). A source with no citation at all
+    is not reported here; neither is one with no `newspaper:`."""
+    for sid, meta in sorted(registry.source_meta.items()):
+        if str(meta.get('source_type') or '').strip().lower() != 'newspaper':
+            continue
+        citation = ' '.join(str(meta.get('citation') or '').split())
+        if not citation:
+            continue
+        missing: list[str] = []
+        paper = newspaper_name(meta.get('newspaper'))
+        if paper and _lead_the_off(paper) not in _lead_the_off(citation):
+            missing.append(f'the paper ({paper})')
+        year = re.match(r'\d{4}', str(meta.get('source_date') or '').strip())
+        if year and year.group(0) not in citation:
+            missing.append('the date')
+        page = _NOTES_PAGE_RE.search(_FENCED_RE.sub('', registry.source_bodies.get(sid, '')))
+        if page and not _CITE_PAGE_RE.search(citation):
+            missing.append(f'the page (p. {page.group(1)}, from its Notes)')
+        if missing:
+            findings.append(Finding('W', 'W213', registry.source_paths.get(sid, Path(sid)),
+                f'{fmt_id_display(sid)} is a newspaper clipping whose citation leaves out '
+                f'{", ".join(missing)}. Write it as "Clip title," Paper, date, p. N; '
+                'Newspapers.com (URL : accessed date), so what a relative copies names them.'))
 
 
 # ── W137: evidence pointed at by folder path, not by its source ID (#249) ────
