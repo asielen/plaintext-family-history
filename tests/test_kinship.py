@@ -947,6 +947,25 @@ class MarriageBeforeDistantBloodTests(unittest.TestCase):
                          ('by-marriage', 'wife', 'seventh cousin once removed'))
 
 
+class DistantWifeKeepsHerOtherTiesTests(unittest.TestCase):
+    """A wife who is also a distant cousin still brings her own relatives
+    into the reunion list, and the list carries the cousin word."""
+
+    def test_her_first_husband_stays_on_the_list(self):
+        sexes, parents = _remote_cousins(8, 9)
+        sexes.update({'a7': 'F', 'h1': 'M'})
+        g = _mg(sexes, parents=parents,
+                spouses=[('a7', 'b8', None, None), ('a7', 'h1', None, None)])
+        rows = {r['pid']: r for r in _lib.kinship_relatives(g, 'b8')}
+        self.assertEqual(rows['a7']['relationship'], 'wife')
+        self.assertIn('h1', rows)
+        self.assertEqual(rows['h1']['kind'], 'by-marriage')
+
+    def test_relate_all_json_carries_also(self):
+        import relate
+        self.assertIn('also', relate._EVERYONE_KEYS)
+
+
 class KinRelationshipByMarriageTests(unittest.TestCase):
     """A page reads a tie by marriage as one short label with its kind, and a
     step tie the dates cannot settle carries the dates note."""

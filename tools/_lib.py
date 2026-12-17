@@ -28886,9 +28886,17 @@ _KIN_CLOSE_BLOOD_GENS = frozenset({(1, 1), (1, 2), (2, 1), (2, 2)})
 
 def _kin_marriage_over_blood(graph: KinshipGraph, a: str, b: str, blood: dict, *,
                              life: Callable[[str], Any] | None = None) -> dict | None:
-    """The tie by marriage that stands in front of a blood tie, or None.
+    """The answer of `_kin_ranked_over_blood`, or None."""
+    ranked = _kin_ranked_over_blood(graph, a, b, blood, life=life)
+    return ranked[4] if ranked else None
 
-    A husband or wife, or a parent-, child- or sibling-in-law, is who that
+
+def _kin_ranked_over_blood(graph: KinshipGraph, a: str, b: str, blood: dict, *,
+                           life: Callable[[str], Any] | None = None) -> tuple | None:
+    """The ranked tie by marriage (`_marriage_ranked`) that stands in front
+    of a blood tie, or None.
+
+    A husband or wife, or a parent-, grandparent-, child-, grandchild-, sibling- or co-in-law, is who that
     person is to the family first. When the couple also share a remote
     ancestor ("seventh cousin once removed", common in a deep tree) the
     close marriage tie wins and the blood word follows as the second fact.
@@ -28901,7 +28909,7 @@ def _kin_marriage_over_blood(graph: KinshipGraph, a: str, b: str, blood: dict, *
     ranked = _marriage_ranked(graph, a, b, life=life)
     if ranked and (ranked[4]['kind'] == 'spouse'
                    or (ranked[4]['kind'] == 'in-law' and ranked[0] <= 3)):
-        return ranked[4]
+        return ranked
     return None
 
 
@@ -29171,12 +29179,10 @@ def kinship_relatives(graph: KinshipGraph, pid: str, *,
         ans = blood_answer(graph, x, pid)
         if not ans:
             continue
-        if (min(ans['gens_a'], ans['gens_b']) >= 1
-                and (ans['gens_a'], ans['gens_b']) not in _KIN_CLOSE_BLOOD_GENS):
-            ranked = _marriage_ranked(graph, x, pid, life=life)
-            if ranked and _kin_marriage_over_blood(graph, x, pid, ans, life=life):
-                over[x] = (ranked, ans)
-                continue
+        ranked = _kin_ranked_over_blood(graph, x, pid, ans, life=life)
+        if ranked:
+            over[x] = (ranked, ans)
+            continue
         blood_ids.add(x)
         blood_rows.append({
             'pid': x, 'name': name_of(x), 'kind': 'blood',
@@ -29193,7 +29199,7 @@ def kinship_relatives(graph: KinshipGraph, pid: str, *,
     # parents of any kind and their other children, anyone with a step,
     # adoptive or foster tie to him or his parents, and step-siblings.
     cands: set[str] = set()
-    for y in blood_ids | {pid}:
+    for y in blood_ids | over.keys() | {pid}:
         cands |= set(graph.spouses.get(y, {}))
     for s in graph.spouses.get(pid, {}):
         cands.add(s)
@@ -29211,7 +29217,7 @@ def kinship_relatives(graph: KinshipGraph, pid: str, *,
     for par in graph.genetic_parents.get(pid, ()):
         for q in graph.spouses.get(par, {}):
             cands |= graph.genetic_children(q)
-    cands -= blood_ids | {pid}
+    cands -= blood_ids | over.keys() | {pid}
 
     # Nearest tie first, by the cost `fha relate` itself ranks ties with (a
     # spouse or recorded tie 1, a spouse's parent 2, a spouse's first cousin
