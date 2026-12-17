@@ -263,6 +263,16 @@ class FeaturedArticleTests(_Home):
         self.assertEqual(words, "Married at the bride's home.")
         self.assertTrue(unchecked)
 
+    def test_a_record_sentence_with_a_notice_word_is_never_cut(self):
+        notice = 'Read and typed out from c.jpg by an AI pass. '
+        for sentence in ('The estate was not yet checked by the appraisers.',
+                         'The deed was entered as evidence of record on May 2, 1891.'):
+            words, unchecked = site._reader_header(notice + sentence)
+            self.assertEqual(words, sentence)
+            self.assertFalse(unchecked)
+        words, _u = site._reader_header(notice + 'The deed was entered as evidence of record.')
+        self.assertTrue(words)
+
     def test_only_known_role_labels_are_dropped(self):
         header = '# Transcript - Deed [s-1111111111]\n\nRead and typed out from d.jpg by an AI pass.\n\n'
         self.assertEqual(site._reader_words(header + '[Seal]\n\nSigned.'), '[Seal]\n\nSigned.')

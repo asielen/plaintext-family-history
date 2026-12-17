@@ -4568,9 +4568,10 @@ _TR_ROLE_LABELS = frozenset({'clipping', 'article', 'transcript', 'transcription
 _TR_ROLE_LABEL_RE = re.compile(r'\[\s*([A-Za-z][A-Za-z ]{0,24})\s*\]')
 # The sentences of a notice: they say an AI pass or a program read the picture.
 _TR_NOTICE_SENTENCE_RE = re.compile(
-    r'read and typed out|machine-extracted|ai[- ]transcri|ai[- ]generated|ai pass|evidence of record|'
-    r'index into it|substitute for it|uncertain readings|marked in line|not yet checked|'
-    r'unreviewed|derived working copy|text layer', re.I)
+    r'\s*(?:read and typed out from|typed out from|transcribed (?:from|by)|machine-extracted|'
+    r'ai[- ]transcri|ai[- ]generated|the image is the evidence|this text is an index into it|'
+    r'uncertain readings are marked|not yet checked(?:\s+(?:by|against)|\s*[.;]?\s*$)|a derived working copy|'
+    r'unreviewed)', re.I)
 _TR_UNCHECKED_SAY_RE = re.compile(r'not yet checked|unreviewed|no one has checked|unchecked', re.I)
 _TR_SENTENCE_SPLIT_RE = re.compile(r'(?<=[.;!?])[ \t]+|\n')
 
@@ -4611,13 +4612,11 @@ def _reader_header(text: str) -> tuple[str, bool]:
                 pos = nxt
                 continue
             label = _TR_FULL_TEXT_LABEL_RE.search(sentence)
-            if label and _TR_NOTICE_SENTENCE_RE.search(sentence[:label.start()]):
+            if label and _TR_NOTICE_SENTENCE_RE.match(sentence):
                 dropped.append(sentence[:label.end()])
                 pos += label.end()
                 break
-            if label and not dropped:
-                break
-            if not _TR_NOTICE_SENTENCE_RE.search(sentence):
+            if not _TR_NOTICE_SENTENCE_RE.match(sentence):
                 break
             dropped.append(sentence)
             pos = nxt
