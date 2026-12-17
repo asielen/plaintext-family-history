@@ -285,6 +285,14 @@ class FeaturedArticleTests(_Home):
                     'in line: `[illegible]`, `[sic]`.\n\nMarried at the bride\'s home.')
         self.assertEqual(site._reader_header(one_line)[0], "Married at the bride's home.")
 
+    def test_a_notice_line_with_no_full_stop_keeps_the_lines_under_it(self):
+        poem = 'In memory of Ruth\nWho fell asleep\nAged 81.'
+        words, _u = site._reader_header('Read and typed out from poem.jpg by an AI pass\n' + poem)
+        self.assertEqual(words, poem)
+        ledger = '1891 May 2 Hartley J.'
+        words, unchecked = site._reader_header('AI transcription (m, 2026-11-23)\n' + ledger)
+        self.assertEqual(words, ledger)
+
     def test_only_known_role_labels_are_dropped(self):
         header = '# Transcript - Deed [s-1111111111]\n\nRead and typed out from d.jpg by an AI pass.\n\n'
         self.assertEqual(site._reader_words(header + '[Seal]\n\nSigned.'), '[Seal]\n\nSigned.')
