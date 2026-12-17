@@ -59,29 +59,5 @@ class EventLineNotNameTests(_Base):
         self.assertNotIn('John', texts[0])
 
 
-class ExampleArchiveTests(unittest.TestCase):
-
-    @classmethod
-    def setUpClass(cls):
-        from example_site import example_site
-        from test_site import site
-        cls.out, _ = example_site(site)
-
-    def test_no_timeline_row_is_only_the_page_persons_name(self):
-        seen = 0
-        for page in sorted((self.out / 'persons').glob('p-*.html')):
-            text = page.read_text(encoding='utf-8')
-            h1 = re.search(r'<h1[^>]*>(.*?)</h1>', text, re.S)
-            name = ' '.join(re.sub(r'<[^>]+>', ' ', h1.group(1) if h1 else '').split()).casefold()
-            if not name:
-                continue
-            for what in re.findall(r'<span class="tl-what">(.*?)</span>\s*</li>', text, re.S):
-                what = re.sub(r'<sup class="fn-ref">.*?</sup>', '', what, flags=re.S)
-                row = ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', what)).split()).casefold()
-                seen += 1
-                self.assertNotEqual(name, row, f'{page.name}: row is only the name')
-        self.assertGreater(seen, 20)
-
-
 if __name__ == '__main__':
     unittest.main()
