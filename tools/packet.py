@@ -3044,6 +3044,9 @@ def _copy_text_file_for_sharing(src: Path, dest_dir: Path, *, messages: list[str
             "for working notes or private notes, and left it out. Open it in a text editor, "
             'save it again as UTF-8 (in Notepad: File, Save as, Encoding: UTF-8), then build the '
             'packet again.')
+        redaction_notes.append(f'{src.name} was left out: it is not saved as UTF-8 text, so '
+                               'it could not be checked for notes that stay home. It stays in '
+                               'your archive.')
         return None
     except OSError:
         return _copy_into(src, dest_dir, messages=messages)

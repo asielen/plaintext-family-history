@@ -1896,6 +1896,9 @@ class PacketTests(unittest.TestCase):
         warned = [m for m in result['messages'] if 'letter-transcript_s-1111111111.txt' in m]
         self.assertEqual(len(warned), 1, result['messages'])
         self.assertIn('UTF-8', warned[0])
+        # The relative reading the packet learns a file stayed home.
+        readme = (result['packet_dir'] / 'README.txt').read_text(encoding='utf-8')
+        self.assertIn('letter-transcript_s-1111111111.txt was left out', readme)
 
     def test_a_transcript_with_nothing_to_cut_ships_byte_identical(self):
         text = '# Transcript\r\n\r\n[Page 1]\r\nDear sister.\r\n<!-- AI-DRAFT 2026-12-01 m -->\r\n'
