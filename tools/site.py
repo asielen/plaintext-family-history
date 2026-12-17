@@ -9249,8 +9249,25 @@ def _reliability_words(source_class: str | None, information: set[str]) -> str:
     return kind or (info[:1].upper() + info[1:])
 
 
+_TOLD_LATER_YEARS = 20     # a telling this much after its facts says so (#862)
+
+
+def _years_told_later(source_date, claim_dates) -> int | None:
+    """How long after its facts a record was made, to the nearest five
+    years, when that is more than `_TOLD_LATER_YEARS`: a reminiscence
+    printed when the man was 96, about events 75 years before. Measured
+    from the latest dated fact the page shows, so a record that also tells
+    of recent events reads as it did; None when either side has no year."""
+    written = _year_of(source_date)
+    facts = [y for y in (_year_of(d) for d in claim_dates) if y]
+    if not written or not facts:
+        return None
+    gap = written - max(facts)
+    return 5 * round(gap / 5) if gap > _TOLD_LATER_YEARS else None
+
+
 def _record_kind_words(source_class: str | None, information: set[str],
-                       source_type: str | None = None) -> str:
+                       source_type: str | None = None, years_later: int | None = None) -> str:
     """The same two facts as `_reliability_words`, for a relative on the
     shared site, who does not know "secondhand information": what kind of
     record it is and who gave what it says, on one line for the "Kind of
@@ -9271,7 +9288,10 @@ def _record_kind_words(source_class: str | None, information: set[str],
             }.get(str(source_class or '').strip().lower(), '')
     known = {i for i in information if i in ('primary', 'secondary')}
     if known == {'primary'}:
-        info = 'told by people who were there'
+        # A telling long after the facts is not the same as a notice printed
+        # the week it happened, though both are firsthand.
+        info = (f'told by someone who was there, about {years_later} years later'
+                if years_later else 'told by people who were there')
     elif known == {'secondary'}:
         info = 'told by people who heard it from others'
     elif known:
@@ -14216,22 +14236,33 @@ class _SiteBuilder:
         # as its public parent (`_shared_place`), and counts it once with
         # that parent, so two private addresses in one town read "Fairview".
         places: list = []
-        seen_places: set = set()
+        seen_places: dict = {}
         place_parts: list[tuple] = []
+        place_ids: list[str] = []      # the registry id of each, '' for plain text
+        place_here: list[bool] = []    # a fact of the record's own date puts someone there
+        source_year = _year_of(row['date_edtf'])
         for c in shown_rows:
             text, lid = self._shared_place(c['place_text'], c['place_id'])
             key = (lid or '', '' if lid else (text or '').strip())
-            if key == ('', '') or key in seen_places:
+            if key == ('', ''):
                 continue
-            seen_places.add(key)
+            here = bool(source_year) and c['type'] in ('residence', 'census') \
+                and _year_of(c['date_edtf']) == source_year
+            if key in seen_places:
+                if here:
+                    place_here[seen_places[key]] = True
+                continue
+            seen_places[key] = len(places)
             places.append(self._place_html(None if lid else text, lid, page_dir))
             place_parts.append(claim_place_parts(self._place_label(text, lid)))
+            place_ids.append(lid or '')
+            place_here.append(here)
         # The most exact place only: "New York" is left out when another
         # fact of the record is at "Easton, Washington County, New York".
-        places = [p for i, p in enumerate(places)
-                  if not any(j != i and len(o) > len(place_parts[i]) and place_parts[i]
-                             and o[len(o) - len(place_parts[i]):] == place_parts[i]
-                             for j, o in enumerate(place_parts))]
+        kept = [i for i in range(len(places))
+                if not any(j != i and len(o) > len(place_parts[i]) and place_parts[i]
+                           and o[len(o) - len(place_parts[i]):] == place_parts[i]
+                           for j, o in enumerate(place_parts))]
         # Where the record itself is set, when it says (`places:`, SPEC §14):
         # a census taken in Fairview is a Fairview record, even though the
         # birthplaces it gives are in New York. Named as the registry names
@@ -14242,8 +14273,32 @@ class _SiteBuilder:
             _text, lid = self._shared_place(None, r['place_id'])
             if lid and lid in self.place_meta and lid not in set_in:
                 set_in.append(lid)
+        # "Place" is where the record was made: the record's own `places:`,
+        # else where its facts at its own date put the people (a census
+        # household's residence), else the one place all its facts name.
+        # Every other place it names is "Places mentioned" (#872).
         if set_in:
-            places = [self._place_html(None, lid, page_dir) for lid in set_in]
+            set_html = [self._place_html(None, lid, page_dir) for lid in set_in]
+            set_parts = [claim_place_parts(self._place_label(None, lid)) for lid in set_in]
+            mentioned = [places[i] for i in kept
+                         if place_ids[i] not in set_in and place_parts[i] not in set_parts]
+            places = set_html
+        else:
+            # Chosen before the most-exact cut dropped anything, and from
+            # the household's own residence or census facts only: a census
+            # at "Breton County" is not placed at the Fairview a child was
+            # born in, though that is the more exact place.
+            def within(i, j):    # place i is the same as or inside place j
+                return bool(place_parts[j]) and len(place_parts[i]) >= len(place_parts[j]) and (
+                    place_parts[i][len(place_parts[i]) - len(place_parts[j]):] == place_parts[j])
+            home = [j for j in range(len(places)) if place_here[j]]
+            here = [i for i in home
+                    if not any(j != i and within(j, i) and len(place_parts[j]) > len(place_parts[i])
+                               for j in home)]
+            if not here and len(kept) == 1:
+                here = kept
+            mentioned = [places[i] for i in kept if i not in here and i not in home]
+            places = [places[i] for i in here]
         source_type = row['source_type'] or ''
         argument = (self._proof_argument_html(record_body, row['path'], page_dir)
                     if source_type == 'proof-argument' else [])
@@ -14297,6 +14352,8 @@ class _SiteBuilder:
                 (pictures, transcript, translation), their_words, 'scans differ')
         # Who gave the facts the page shows, for how far to trust it.
         information = {str(c['information'] or '').strip().lower() for c in shown_rows}
+        years_later = _years_told_later(
+            row['date_edtf'], [c['date_max'] or c['date_edtf'] for c in shown_rows])
 
         ctx = {
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
@@ -14312,11 +14369,13 @@ class _SiteBuilder:
             # The owner reads the genealogist's terms; a relative on the
             # shared site reads what kind of record it is and who said it.
             'reliability': self._slot(
-                shared=lambda: _record_kind_words(row['source_class'], information, source_type),
+                shared=lambda: _record_kind_words(row['source_class'], information, source_type,
+                                                  years_later),
                 linked=lambda: _reliability_words(row['source_class'], information)),
             'reliability_label': self._slot(shared=lambda: 'Kind of record',
                                             linked=lambda: 'Reliability'),
             'places': [self._markup(str(p)) for p in places],
+            'places_mentioned': [self._markup(str(p)) for p in mentioned],
             'source_class': row['source_class'] or '', 'claims': claims, 'files': listed,
             'preview_files': preview_listed,
             'players': players,
