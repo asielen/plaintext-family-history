@@ -342,8 +342,9 @@ class BuiltProbeTests(_Base):
         self._seed_claim('c-0000000002', 's-1111111111', 'death', 'Died', date_edtf='1910',
                          place_text='Fairview', persons=(self.P,), roles={self.P: 'deceased'})
         self._run(linked=False)
-        self.assertEqual(dict(_facts(self._read(f'persons/{self.P}.html')))['Lived in'],
-                         'Easton')
+        # Born in Easton and nothing more there: a birthplace, not a home
+        # (#834), so there is no Lived in at all.
+        self.assertNotIn('Lived in', dict(_facts(self._read(f'persons/{self.P}.html'))))
 
     def test_a_job_in_another_town_is_not_a_home(self):
         # Delta audit S1, the homes probe: censuses at Fairview in 1870 and
@@ -488,11 +489,13 @@ class BuiltProbeTests(_Base):
         self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
         rows = [('c-0000000001', 'residence', 'Living at Hartley Farm', '1868', 'Hartley Farm'),
                 ('c-0000000002', 'residence', 'Living at Hartley Farm', '1870', 'Hartley Farm'),
-                ('c-0000000003', 'event', 'Attended a church service', '1872',
+                # Two records in Fairview on different dates make it a home;
+                # an event would not (#846).
+                ('c-0000000003', 'occupation', "Sexton at St. Mark's", '1872',
                  "St. Mark's Church, Fairview"),
                 ('c-0000000004', 'residence', 'Living at Hall Farm', '1873', 'Hall Farm'),
                 ('c-0000000005', 'residence', 'Living at Hall Farm', '1880', 'Hall Farm'),
-                ('c-0000000007', 'event', 'Joined the Fairview lodge', '1885',
+                ('c-0000000007', 'occupation', 'Secretary of the Fairview lodge', '1885',
                  'Masonic Hall, Fairview')]
         for cid, kind, value, year, place in rows:
             self._seed_claim(cid, 's-1111111111', kind, value, date_edtf=year,
