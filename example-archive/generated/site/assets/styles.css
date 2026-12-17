@@ -1568,6 +1568,8 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .flag-low { color: var(--muted); }
 .flag-low::before { content: "\2248\00a0"; }
 .flag-unconfirmed { color: var(--status-review-fg); font-style: italic; }
+.flag-identity { color: var(--status-review-fg); white-space: normal; }
+.identity-question { font-family: var(--font-sans); font-size: var(--text-xs); color: var(--muted); }
 .fha-tree { overflow: hidden; border: none; background: none; border-radius: 0; padding: 0; }
 .fha-tree-viewport { position: relative; overflow: hidden; width: 100%; }
 .fha-tree-controls { position: absolute; top: var(--space-2); right: var(--space-2);
