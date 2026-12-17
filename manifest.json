@@ -1859,7 +1859,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "4341e830720c690736a799bc3738a6b2fd549ca84f8f8d203087e5de32242c7a",
+      "sha256": "05cbe3c29ec437f06c6912e6c8030c7ae26499a62260d698aaabdf2006b3d219",
       "spec_version": "2.82",
       "src": "tools/site.py"
     },
@@ -1936,7 +1936,7 @@
     {
       "path": ".fha/tools/site_milestones.py",
       "category": "operating",
-      "sha256": "442247af7bae7cac5151b1b23f1ca6d07b6c8a502224abdb06247440e4bd8110",
+      "sha256": "be86710c69f27a8215d0d1b8f24c3a826e2d0e55778dc5559c5c9c22524410b4",
       "spec_version": "2.82",
       "src": "tools/site_milestones.py"
     },
@@ -2798,7 +2798,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "6d5b16ed967306ad26dcc0ea9ac5f6d989c0cd02af86c59c76ffd82ad0a84cf1",
+      "sha256": "f47887600758e50d40e855f7a23f3e9f03eaa2147a37ff9e5df839f39f633a2c",
       "spec_version": "2.82",
       "src": "TOOLING.md"
     },
