@@ -216,7 +216,7 @@
     {
       "path": ".agents/skills/write-biography/SKILL.md",
       "category": "operating",
-      "sha256": "0d7dde22fe19ca9c04c8734ecebfb815f696d43feee29128600c8a77556e72c0",
+      "sha256": "1f8a635ac6fcc7247142f4c3641142df37d814deb7182b5dd28900e1d51cba2d",
       "spec_version": "2.85",
       "src": ".claude/skills/write-biography/SKILL.md"
     },
@@ -410,7 +410,7 @@
     {
       "path": ".claude/skills/write-biography/SKILL.md",
       "category": "operating",
-      "sha256": "0d7dde22fe19ca9c04c8734ecebfb815f696d43feee29128600c8a77556e72c0",
+      "sha256": "1f8a635ac6fcc7247142f4c3641142df37d814deb7182b5dd28900e1d51cba2d",
       "spec_version": "2.85"
     },
     {
