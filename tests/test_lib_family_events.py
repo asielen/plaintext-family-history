@@ -214,6 +214,32 @@ class FamilyLifeEventsTests(unittest.TestCase):
         self.assertEqual(sum(1 for cid, _ in rows if cid == 'c-pm'), 1)
         self.assertEqual(len(rows), len(set(rows)))
 
+    def _infant_who_died_a_day_after_birth(self):
+        # #866: the interview says October 1916, the death index says the
+        # 29th; the baby was born the 28th.
+        baby = 'p-j000000001'
+        self.person(baby, 'Jane Cole', 'F')
+        self.claim('c-jb', 's-10', 'birth', '1916-10-28', {baby: 'child', M: 'parent'})
+        self.claim('c-jd1', 's-11', 'death', '1916-10~', {baby: 'deceased'})
+        self.claim('c-jd2', 's-12', 'death', '1916-10-29', {baby: 'deceased'})
+        self.parent(baby, M, 'c-jb')
+        return baby
+
+    def test_a_childs_death_row_uses_the_day_exact_date(self):
+        baby = self._infant_who_died_a_day_after_birth()
+        died = [e for e in self.events()['events']
+                if e['relative_id'] == baby and e['type'] == 'death']
+        self.assertEqual([e['date_edtf'] for e in died], ['1916-10-29'])
+
+    def test_a_childs_death_never_sorts_before_their_birth(self):
+        baby = self._infant_who_died_a_day_after_birth()
+        # Only the vague record is on hand: the month-wide death still
+        # reads after the 28th, not before it.
+        self.conn.execute("DELETE FROM claim_persons WHERE claim_id='c-jd2'")
+        self.conn.execute("DELETE FROM claims WHERE id='c-jd2'")
+        order = [e['type'] for e in self.events()['events'] if e['relative_id'] == baby]
+        self.assertEqual(order, ['birth', 'death'])
+
     def test_own_marriage_not_a_family_row(self):
         self.person('p-h000000001', 'John Cole', 'M')
         self.claim('c-mm', 's-8', 'marriage', '1893', {M: 'spouse', 'p-h000000001': 'spouse'})
