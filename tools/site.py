@@ -443,6 +443,7 @@ from _lib import (
     TRANSCRIPT_TEXT_SUFFIXES,  # the typed-text kinds a record's words are read from
     source_text_files,  # which attached files a source page prints the words of
     transcript_words_for_publication,  # a transcript's words, its draft markers read
+    transcript_review_state,   # checked by a person, an AI draft, or neither
     split_transcript_notes,    # where a transcript's working notes start (SPEC §16c)
     transcript_working_notes,  # those notes, for the owner's preview only
     format_size,
@@ -4562,23 +4563,25 @@ _TR_TITLE_LINE_RE = re.compile(
     re.I)
 # A role label the file puts under its notice: "[Clipping]". A reading mark
 # (`[illegible]`, `[torn]`, `[word?]`) is the words' own, never a label.
+_TR_ROLE_LABELS = frozenset({'clipping', 'article', 'transcript', 'transcription', 'text',
+                             'newspaper clipping', 'letter', 'document', 'record'})
 _TR_ROLE_LABEL_RE = re.compile(r'\[\s*([A-Za-z][A-Za-z ]{0,24})\s*\]')
-_TR_MARK_WORDS = frozenset({'illegible', 'torn', 'cut off', 'faded', 'sic', 'unclear', 'struck',
-                            'note', 'blank', 'missing', 'crossed out'})
+# The sentences of a notice: they say an AI pass or a program read the picture.
+_TR_NOTICE_SENTENCE_RE = re.compile(
+    r'read and typed out|machine-extracted|ai[- ]transcri|ai[- ]generated|ai pass|evidence of record|'
+    r'index into it|substitute for it|uncertain readings|marked in line|not yet checked|'
+    r'unreviewed|derived working copy|text layer', re.I)
+_TR_UNCHECKED_SAY_RE = re.compile(r'not yet checked|unreviewed|no one has checked|unchecked', re.I)
+_TR_SENTENCE_SPLIT_RE = re.compile(r'(?<=[.;!?])[ \t]+|\n')
 
 
-def _reader_words(text: str) -> str:
-    """A companion transcript's words without its header, for a page's reader
-    and for the home card: the title line that repeats the record's title with
-    its id, the paragraph saying an AI pass read the picture (and the legend of
-    marks inside it) and a role label like `[Clipping]`. The page says in its
-    own words that a computer read it (`unchecked`); what is left is what the
-    clipping, letter or register says. Only the file's own header goes, and
-    only before its first words: the same lines further down are the record's.
-    A document's own heading ("# Letter from Ruth") and a lone mark in its
-    words ("[illegible]") stay."""
+def _reader_header(text: str) -> tuple[str, bool]:
+    """`(words, says_unchecked)`: `_reader_words`, and whether the notice it
+    took off says no one has checked the reading, for a file whose only
+    disclosure is that sentence (no `<!-- AI-DRAFT -->` marker)."""
     lines = (text or '').replace('\r\n', '\n').replace('\r', '\n').split('\n')
     i, n = 0, len(lines)
+    unchecked = False
 
     def skip_blank():
         nonlocal i
@@ -4595,21 +4598,61 @@ def _reader_words(text: str) -> str:
         while j < n and lines[j].strip():
             j += 1
         para = '\n'.join(lines[i:j])
-        if _word_count(para) <= 120 or _TR_FULL_TEXT_LABEL_RE.search(para):
-            label = _TR_FULL_TEXT_LABEL_RE.search(para)
-            if label and para[label.end():].strip():
-                # The notice and the words run on in one paragraph.
-                lines[i:j] = [para[label.end():]]
+        # Only the notice's own sentences go; the record's words that follow
+        # in the same paragraph stay. A sentence that holds the label
+        # "Full text of the clipping:" ends the notice at the label.
+        pos, dropped = 0, []
+        while pos < len(para):
+            m = _TR_SENTENCE_SPLIT_RE.search(para, pos)
+            end = m.start() if m else len(para)
+            nxt = m.end() if m else len(para)
+            sentence = para[pos:end]
+            if not sentence.strip():
+                pos = nxt
+                continue
+            label = _TR_FULL_TEXT_LABEL_RE.search(sentence)
+            if label and _TR_NOTICE_SENTENCE_RE.search(sentence[:label.start()]):
+                dropped.append(sentence[:label.end()])
+                pos += label.end()
+                break
+            if label and not dropped:
+                break
+            if not _TR_NOTICE_SENTENCE_RE.search(sentence):
+                break
+            dropped.append(sentence)
+            pos = nxt
+        if dropped:
+            unchecked = bool(_TR_UNCHECKED_SAY_RE.search(' '.join(dropped)))
+            rest = para[pos:]
+            if not dropped[-1].rstrip().endswith(':'):
+                label = _TR_FULL_TEXT_LABEL_RE.match(rest.lstrip())
+                if label:
+                    rest = rest.lstrip()[label.end():]
+            if rest.strip():
+                lines[i:j] = rest.split('\n')
             else:
                 i = j
                 skip_blank()
-    if i < n:
+    if i < n and lines[i].strip() and i > start:
         label = _TR_ROLE_LABEL_RE.fullmatch(lines[i].strip())
-        if (label and label.group(1).strip().lower() not in _TR_MARK_WORDS
-                and not _transcript_page_key(lines[i]) and i > start
+        if (label and label.group(1).strip().lower() in _TR_ROLE_LABELS
                 and (i + 1 >= n or not lines[i + 1].strip())):
             i += 1
-    return '\n'.join(lines[i:])
+            skip_blank()
+    return '\n'.join(lines[i:]), unchecked
+
+
+def _reader_words(text: str) -> str:
+    """A companion transcript's words without its header, for a page's reader
+    and for the home card: the title line that repeats the record's title with
+    its id, the sentences saying an AI pass read the picture (and the legend of
+    marks inside them) and a known role label like `[Clipping]`. The page says
+    in its own words that a computer read it (`unchecked`); what is left is what
+    the clipping, letter or register says. Only the file's own header goes, and
+    only before its first words, and never a word of the record that shares a
+    paragraph with the notice. A document's own heading ("# Letter from Ruth"),
+    its own `[Seal]` line and a lone mark in its words ("[illegible]") stay."""
+    return _reader_header(text)[0]
 
 
 # The marks a transcript uses and what each means, for the small print under
@@ -15117,7 +15160,13 @@ class _SiteBuilder:
             # The companion file's own header (its title with the record's id,
             # the line saying an AI pass read it, a role label) is not the
             # record's words on any site (`_reader_words`).
-            kept = _reader_words(re.sub(r'<!--.*?-->', '', kept, flags=re.S)).strip()
+            kept, says_unchecked = _reader_header(re.sub(r'<!--.*?-->', '', kept, flags=re.S))
+            kept = kept.strip()
+            # A file whose only disclosure is its own sentence ("not yet
+            # checked") is an unchecked reading too, unless a person has
+            # accepted it (`<!-- AI-ACCEPTED -->`).
+            unchecked = marks.unchecked or (says_unchecked
+                                            and transcript_review_state(text) == 'unmarked')
             # Working notes under `## Transcriber's notes` are never in
             # `kept`; the preview shows them apart, labelled, and the family
             # site leaves them out (in `fha site --both` the page differs).
@@ -15138,7 +15187,7 @@ class _SiteBuilder:
                     "words, so the record's page shows none of them (a title at most). Move "
                     'the notes to the end of the file, then rebuild.')
             if kept:
-                out[slot] = {'text': kept, 'unchecked': marks.unchecked, 'path': rel,
+                out[slot] = {'text': kept, 'unchecked': unchecked, 'path': rel,
                              'notes': notes, 'legend': _reader_legend(kept)}
         return out['transcript'], out['translation']
 

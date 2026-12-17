@@ -236,6 +236,38 @@ class FeaturedArticleTests(_Home):
         self.assertNotIn('featured-unchecked" data-f="unchecked" hidden', card)
         self.assertIn('220 words', card)
 
+    def test_a_notice_with_no_marker_still_labels_the_reading_unchecked(self):
+        # The file's own sentence was the only disclosure: stripping it must
+        # not leave relatives an AI reading with no note.
+        text = ('AI transcription (some-model, 2026-11-23); not yet checked by a person against '
+                'the image. Full text of the clipping: ' + LONG_TEXT + '\n')
+        self._article('s-1111111111', 'Hunters return', text)
+        self._run()
+        self.assertTrue(self._opening().startswith('The hunting party came home'))
+        self.assertNotRegex(self.card(), r'<p class="featured-unchecked"[^>]*\bhidden\b')
+
+    def test_a_checked_notice_does_not_label_it_unchecked(self):
+        text = ('Read and typed out from c.jpg by an AI pass; not yet checked.\n\n' + LONG_TEXT
+                + '\n<!-- AI-ACCEPTED 2026-12-01 some-model (accepted 2026-12-02) -->\n')
+        self._article('s-1111111111', 'Hunters return', text)
+        self._run()
+        self.assertRegex(self.card(), r'<p class="featured-unchecked"[^>]*\bhidden\b')
+
+    def test_notice_and_words_in_one_paragraph_keep_the_words(self):
+        words, unchecked = site._reader_header(
+            'Read and typed out from c.jpg by an AI pass. Married at the bride\'s home, last week.')
+        self.assertEqual(words, "Married at the bride's home, last week.")
+        self.assertFalse(unchecked)
+        words, unchecked = site._reader_header(
+            'AI transcription; not yet checked.\nMarried at the bride\'s home.')
+        self.assertEqual(words, "Married at the bride's home.")
+        self.assertTrue(unchecked)
+
+    def test_only_known_role_labels_are_dropped(self):
+        header = '# Transcript - Deed [s-1111111111]\n\nRead and typed out from d.jpg by an AI pass.\n\n'
+        self.assertEqual(site._reader_words(header + '[Seal]\n\nSigned.'), '[Seal]\n\nSigned.')
+        self.assertEqual(site._reader_words(header + '[Clipping]\n\nSigned.'), 'Signed.')
+
     def test_a_checked_reading_has_no_disclosure_line(self):
         self._article('s-1111111111', 'Hunters return', LONG_TEXT)
         self._run()
