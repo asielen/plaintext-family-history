@@ -69,7 +69,7 @@ Write it plainly, the way a capable colleague would:
 
 ## The contract (non-negotiable)
 
-1. **Your suggestions are not facts.** Every claim you draft gets `status: suggested`. Only the human moves a claim to `accepted`, and only with a `reviewed:` date.
+1. **Your suggestions are not facts.** Every claim you draft gets `status: suggested`. Only the human moves a claim to `accepted`, and only with a `reviewed:` date. If the owner gives you a standing rule to accept a class of claims, pass `--reviewed-by "<your name> (agent)"` (for example `claude (agent)`) on every such `fha claim`, so the site says an AI reviewed the fact and no person has yet.
 2. **Sessions are an interface, never memory.** Anything to keep is written into archive records in SPEC formats before the session ends. Never rely on conversation history as a store of record.
 3. **Never modify original content.** The only allowed original-file changes are the spec-defined documents-root processing rename (via `fha process`), the `fha process refile` cross-root correction move (SPEC §12.1's sanctioned correction, renamed at the crossing), and embedded metadata writes performed through `fha` tools. Photos are NEVER renamed while they live in the photos root.
 4. **Never edit generated content.** Files (or sections) beginning `<!-- GENERATED ... -->` are rebuilt by tools; regenerate, don't patch.
