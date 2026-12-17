@@ -2252,12 +2252,12 @@ class UncheckedTranscriptHitTests(unittest.TestCase):
 
     def test_the_mark_explains_itself_once(self) -> None:
         _, out = self._search('Hartlee')
-        self.assertIn('A computer wrote these words; no one has checked them yet', out)
+        self.assertIn('marks words a computer wrote that no one has checked yet', out)
         self.assertNotIn('off a picture', out)
         # Once for the whole result list, not once per hit: two of these five
         # results are marked, and repeating the paragraph between them would
         # bury the results it is warning about.
-        self.assertEqual(out.count('no one has checked them yet'), 1)
+        self.assertEqual(out.count('no one has checked yet'), 1)
 
     def test_nothing_is_said_when_every_hit_is_trustworthy(self) -> None:
         # Only the checked and the unmarked transcripts match this one.

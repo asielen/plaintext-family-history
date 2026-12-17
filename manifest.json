@@ -1509,7 +1509,7 @@
     {
       "path": ".fha/tools/find.py",
       "category": "operating",
-      "sha256": "9d82b64c2f6474ebce6dc440cdbbe81d7b394ac8864c86342a3accbe4b51d89f",
+      "sha256": "e073c62429701822d58223ef2dd69f39988b7ffb5a8c314655eef6819bfd63da",
       "spec_version": "2.83",
       "src": "tools/find.py"
     },
