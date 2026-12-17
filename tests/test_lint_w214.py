@@ -140,12 +140,24 @@ class W214Tests(unittest.TestCase):
         self.question(A, on_a)
         self.assertEqual(self.w214(), [])
 
-    def test_a_closed_question_does_not_quiet_it(self) -> None:
+    def test_an_answered_question_keeps_it_quiet(self) -> None:
+        # He looked at the pair and settled it: a correct same-day death
+        # must not warn again forever after.
+        self.person(A, 'Thomas Hartley')
+        self.person(C, 'Thomas Hartley')
+        self.claim(A, '1761-03-02')
+        self.claim(C, '1761-03-02')
+        for status in ('answered', 'closed (not pursuing)', 'resolved'):
+            with self.subTest(status=status):
+                self.question(A, 'S-0000000001', status=status)
+                self.assertEqual(self.w214(), [])
+
+    def test_a_question_about_another_record_does_not_quiet_it(self) -> None:
         self.person(A, 'Thomas Hartley')
         self.person(C, 'Thomas Hartley')
         on_a = self.claim(A, '1761-03-02')
         self.claim(C, '1761-03-02')
-        self.question(A, 'S-0000000001', status='answered')
+        self.question(A, 'S-0000000099', status='answered')
         self.assertTrue(any(on_a.lower() in f.message.lower() for f in self.w214()))
 
     def test_message_says_an_open_question_quiets_it(self) -> None:
