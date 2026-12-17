@@ -329,6 +329,39 @@ class FeaturedArticleTests(_Home):
         self.assertIn('A real clipping', news)
         self.assertIn('Index entry only', self._read('stories.html'))   # the full list keeps it
 
+    def test_the_newspaper_rows_pick_by_score_not_by_newest_date(self):
+        # Three bare, newer typed-up notices (no picture, no claim on anyone)
+        # against an older clipping with its picture and a claim on Thomas.
+        for n, year in enumerate(('1990', '1991', '1992'), 1):
+            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Bare notice {n}', _words(40),
+                          date=year, scan=False)
+        self._article('s-aaaaaaaaaa', 'Full clipping', _words(40), date='1880', people=(THOMAS,))
+        self._seed_claim('c-aaaaaaaaaa', 's-aaaaaaaaaa', 'birth', 'born', date_edtf='1850',
+                         persons=(THOMAS,), roles={THOMAS: 'child'})
+        self._run()
+        news = self._news()
+        self.assertIn('Full clipping', news)
+        self.assertEqual(len(re.findall(r'Bare notice \d', news)), 2)
+        # Rows still read newest first.
+        self.assertLess(news.index('Bare notice 3'), news.index('Full clipping'))
+
+    def test_a_clipping_with_a_picture_but_no_words_is_not_an_index_entry(self):
+        self._article('s-1111111111', 'Picture only', None, date='1880')
+        self._article('s-2222222222', 'Index row', None, date='1990', scan=False)
+        self._run()
+        news = self._news()
+        self.assertIn('Picture only', news)
+        self.assertNotIn('Index row', news)
+
+    def test_equal_scores_break_by_newest_then_id_and_two_builds_agree(self):
+        for n in range(1, 6):
+            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Same {n}', _words(40), date='1885')
+        self._run()
+        first = self._news()
+        self.assertEqual([n for n in '12345' if f'Same {n}' in first], ['1', '2', '3'])
+        self._run()
+        self.assertEqual(self._news(), first)
+
     def test_three_notices_naming_the_same_parents_still_fill_three_rows(self):
         self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
         for n, year in enumerate(('1883', '1884', '1885'), 1):
