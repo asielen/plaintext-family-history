@@ -309,6 +309,10 @@
     <span class="wb-later">timeline entries are claims - the form asks which source it comes from.</span></p>
   {% endif %}
 
+  {#- A drafted biography the owner has not accepted stays off the page; the
+      preview says one is waiting (#839). Never on the family site. -#}
+  {% if person.draft_waiting %}{% call owner_only() %}<p class="note draft-waiting">A drafted biography is waiting for your review. To accept it, run <code>fha confirm draft {{ person.display_id }}</code>.</p>{% endcall %}{% endif %}
+
   {#- Life story (#606): the written biography, as written. -#}
   {% if person.biography_html or workbench %}
   {{ section_open('life-story') }}

@@ -500,6 +500,7 @@ from _lib import (
     home_moved_section_links, home_moved_section_message,
     public_prose_sections,
     prose_section,
+    biography_draft_waiting,
     read_household,
     place_page_orphan_region_ends,
     claim_subjects,
@@ -15779,6 +15780,7 @@ class _SiteBuilder:
             'last_updated_long': _long_date(self._person_last_reviewed(pid)),
             'burial_visit': self._burial_visit(pid, page_dir),
             'biography_html': self._markup(biography_html) if biography_html else None,
+            'draft_waiting': bool(self._page_draft_waiting),
             'stories_html': self._markup(stories_html) if stories_html else None,
             # The owner's written stories that mention this person (SPEC §17e),
             # only those this build gives a page (`_story_views`), with their
@@ -18694,6 +18696,7 @@ class _SiteBuilder:
         rendering on a publication path, and the prose returns the moment
         the marker is repaired (or the draft accepted) and the site rebuilt."""
         self._page_friends_text = None
+        self._page_draft_waiting = False
         self._page_embeds = []
         try:
             rec = read_record(self.archive_root / row['path'],
@@ -18738,6 +18741,10 @@ class _SiteBuilder:
         # build (P2 codex finding, round 7, PR #30 - the round-5 fix here
         # already protected a pending AI-DRAFT the same way).
         bio_as_written = (_extract_section(body, 'Biography') or '').strip()
+        # A draft left off the page is told to the owner's preview only (the
+        # person template's `owner_only` block); nothing here reaches a
+        # family site.
+        self._page_draft_waiting = biography_draft_waiting(bio_as_written)
         # Research Notes' pre-fence content, captured for the SAME reason and
         # at the SAME point as bio_as_written above, plus one more: the
         # unfilled-placeholder check just below (person_section_is_unfilled)
