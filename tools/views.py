@@ -7399,7 +7399,7 @@ class _ReportPrivacy:
         with no accepted claim behind it, is cut (`export_tie_ok`)."""
         out: dict[str, dict] = {}
         for r in self.conn.execute(
-                f'SELECT r.person_id, r.other_id, r.claim_id, r.date_start, c.subtype, c.source_id, '
+                f'SELECT r.person_id, r.other_id, r.claim_id, r.date_start, c.subtype, c.source_id, c.date_max, '
                 f'{tie_date_open_sql("r", "c")[0]} AS date_open, '
                 f'{tie_date_open_sql("r", "c")[1]} AS date_void '
                 'FROM relationships r LEFT JOIN claims c ON c.id = r.claim_id '
@@ -7427,7 +7427,11 @@ class _ReportPrivacy:
                 info['sources'].add(r['source_id'])
             start = r['date_start'] or None
             # An open "before 1914" (stored from year 1) never outranks a
-            # tie with a date of its own, so two wives order by their weddings.
+            # tie with a date of its own, so two wives order by their weddings;
+            # on its own it sits at the bound it names, not before every year.
+            if start and start.startswith('0001-') and r['date_max'] \
+                    and not str(r['date_max']).startswith('9999-'):
+                start = str(r['date_max'])
             if r['date_void']:
                 start = None
             if start and (info['date'] is None

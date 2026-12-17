@@ -1778,3 +1778,28 @@ for _name in [n for n in vars(TwoMarriagesTests) if n.isupper()]:
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CouplesInOrderTests(unittest.TestCase):
+    """The research links take the first husband or wife (tools/site.py)."""
+
+    def _row(self, other, start, open_=False, date_max=None, claim='c-1'):
+        return {'other_id': other, 'date_start': start, 'open': open_,
+                'date_max': date_max, 'claim_id': claim}
+
+    def test_an_open_first_marriage_stays_ahead_of_a_dated_second(self):
+        from test_site import site
+        rows = [self._row('p-second', '1920-01-01', claim='c-2'),
+                self._row('p-first', '0001-01-01', True, '1914-12-31', 'c-1')]
+        self.assertEqual([r['other_id'] for r in site._couples_in_order(rows)],
+                         ['p-first', 'p-second'])
+
+    def test_within_a_couple_the_dated_record_is_the_one_used(self):
+        from test_site import site
+        rows = [self._row('p-first', '0001-01-01', True, '1914-12-31', 'c-0'),
+                self._row('p-first', '1913-07-30', claim='c-1'),
+                self._row('p-second', '1920-01-01', claim='c-2'),
+                self._row('p-none', '', claim='c-3')]
+        got = site._couples_in_order(rows)
+        self.assertEqual([r['other_id'] for r in got], ['p-first', 'p-second', 'p-none'])
+        self.assertEqual(got[0]['claim_id'], 'c-1')

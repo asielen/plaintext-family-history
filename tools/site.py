@@ -5715,6 +5715,28 @@ def _marriage_year_words(date_edtf: str | None, start: str) -> str:
     return _plain_year(date_edtf).replace(' (unconfirmed)', '')
 
 
+def _couples_in_order(rows: list) -> list:
+    """One row per husband or wife, in the order of their marriages: within a
+    couple the record with a day or year of its own is the one used (an
+    open "before 1914" only when it is all there is), then the couples run
+    by that date, an open one placed by the bound it names ("before 1914"
+    at 1914), and undated ones last. A first marriage "before 1914" stays
+    ahead of a second dated 1920. `rows` have other_id, date_start, `open`
+    and date_max."""
+    def when(r) -> str:
+        start = str(r['date_start'] or '')
+        if start.startswith('0001-'):
+            end = str(r['date_max'] or '')
+            return '' if end.startswith('9999-') else (end or start)
+        return start
+    by: dict = {}
+    for r in rows:
+        by.setdefault(r['other_id'], []).append(r)
+    chosen = [min(_bounded_first(rs), key=lambda r: (when(r), str(r['claim_id'] or '')))
+              for rs in by.values()]
+    return sorted(chosen, key=lambda r: (not when(r), when(r), r['other_id']))
+
+
 def _bounded_first(rows: list) -> list:
     """`rows` (each with an `open` flag, `tie_date_open_sql`), but with the
     open-ended ones ("married before 1914", "after 1900") dropped when any
@@ -16794,12 +16816,11 @@ class _SiteBuilder:
                 subject[f'{role}_surname'] = sn
         spouses = self.conn.execute(
             "SELECT r.other_id, r.claim_id, c.source_id, c.type, c.date_min, c.date_max, "
-            "c.place_id, c.place_text FROM relationships r LEFT JOIN claims c ON c.id = r.claim_id "
-            "WHERE r.person_id = ? AND r.rel = 'spouse' "
-            f"ORDER BY NULLIF(r.date_start, '') IS NULL, {tie_date_open_sql('r', 'c')[0]}, "
-            "r.date_start, r.other_id",
+            f"c.place_id, c.place_text, r.date_start, {tie_date_open_sql('r', 'c')[0]} AS open "
+            "FROM relationships r LEFT JOIN claims c ON c.id = r.claim_id "
+            "WHERE r.person_id = ? AND r.rel = 'spouse'",
             (pid,)).fetchall()
-        for sp in spouses:
+        for sp in _couples_in_order(spouses):
             srow = self.person_meta.get(sp['other_id'])
             if srow is None or not self._research_person_ok(sp['other_id'], deceased_only=True):
                 continue
@@ -30304,9 +30325,13 @@ class _SiteBuilder:
             # reads meaning into their sequence.
             if rel == 'spouse':
                 is_open, fully_open = tie_date_open_sql('r', 'c')
-                bounded = (f"MIN(CASE WHEN {is_open} OR {fully_open} THEN NULL "
-                           "ELSE NULLIF(r.date_start, '') END)")
-                first = f"COALESCE({bounded}, MIN(CASE WHEN {fully_open} THEN NULL ELSE NULLIF(r.date_start, '') END))"
+                # A couple's date is its record with a day or year of its own;
+                # one open at the early end ("before 1914") is placed at the
+                # bound it names, so it keeps its place among the marriages.
+                when = ("CASE WHEN r.date_start LIKE '0001-%' THEN COALESCE(c.date_max, r.date_start) "
+                        "ELSE NULLIF(r.date_start, '') END")
+                bounded = f"MIN(CASE WHEN {is_open} OR {fully_open} THEN NULL ELSE {when} END)"
+                first = f"COALESCE({bounded}, MIN(CASE WHEN {fully_open} THEN NULL ELSE {when} END))"
                 query = ("SELECT r.other_id AS other_id FROM relationships r "
                          "LEFT JOIN claims c ON c.id = r.claim_id "
                          f"WHERE r.person_id = ? AND r.rel = ? GROUP BY r.other_id "
