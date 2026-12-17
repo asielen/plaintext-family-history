@@ -1859,7 +1859,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "6174c7067a2ca01ee3c4199a805841c61afbab2952d25388916b2ef384d0b0c2",
+      "sha256": "684c1e89eb000d505579788395f1ef5cdec4a7ea5adea0239f611f26bf32ed97",
       "spec_version": "2.80",
       "src": "tools/site.py"
     },
@@ -2006,7 +2006,7 @@
     {
       "path": ".fha/tools/site_towns.py",
       "category": "operating",
-      "sha256": "1efc551582d4c1bc5a24bfeaa820828e7d6e8b0d2de993d12c56fa514a42d71b",
+      "sha256": "974d28176495635462641b26320805d7f988ef4bc9fdedd47444b8e46ef99e5b",
       "spec_version": "2.80",
       "src": "tools/site_towns.py"
     },
@@ -2798,7 +2798,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "ee803806acf9a8b29db401782f51d3fb0473b630bfab5b973a9a37302106b15f",
+      "sha256": "a9edfa886bd6a27ad8f21c8d2e2d513777b08bb513c9203907b02d7327125eb1",
       "spec_version": "2.80",
       "src": "TOOLING.md"
     },
