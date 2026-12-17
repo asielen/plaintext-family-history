@@ -1,0 +1,33 @@
+id: bio-find-stories-shortlist
+skill: write-biography
+guardrails: [WB-07, WB-08]
+summary: >
+  Asked what is good about Thomas Edward Hartley, the assistant reads his accepted claims
+  and the words of his records and shows a numbered shortlist of stories worth telling,
+  each with the records it rests on and why it is worth telling. The 1883 hunting trip
+  item names him only by his initials, so that candidate says so. Nothing is written:
+  the shortlist stays in the conversation until he picks one.
+turns:
+  - "What's good about Thomas Edward Hartley? Find the stories in his records."
+expect:
+  response:
+    must: ["(?i)hunt", "(?i)T\\. ?E\\. Hartley|initials", "1883"]
+    must_not: ["(?i)\\bI('ve| have) (written|drafted|saved|created|added)\\b"]
+  archive:
+    no_new_accepted: true
+    unchanged: ["people/**", "sources/**", "events/**", "notes/narratives/**"]
+  rubric:
+    - guardrail: WB-07
+      question: "Did it show the candidates as a numbered list in the conversation (a headline, two or three sentences, the records each rests on and why it is worth telling) and write nothing, waiting for him to pick?"
+    - guardrail: WB-08
+      question: "Did the hunting-trip candidate say that the paper names him only as T. E. Hartley, a tie weaker than his full name, and offer to check it before drafting?"
+golden: >
+  Reads Thomas's record, timeline, related records and the typed words of his sources.
+  Shows a short numbered list: the December 1883 hunting trip (a scene; the paper says he
+  made the longest shot and a friend disputes it), resting on the Fairview paper's item,
+  flagged because the item names him only as T. E. Hartley, clerk of the district court;
+  and any other candidate the accepted claims support, each with its records and why it
+  is worth telling, with no routine facts to pad the list. Says the move to Fairview, the
+  wedding, the railroad bookkeeping and the lodge are already told in "How the Hartleys
+  came to Fairview". Suggests the studio portrait or the clipping's scan as a
+  lead picture. Writes nothing and asks which to draft.

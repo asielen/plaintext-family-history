@@ -1,0 +1,49 @@
+id: bio-find-stories-draft
+skill: write-biography
+guardrails: [WB-07, WB-09]
+summary: >
+  After the shortlist of Thomas Edward Hartley's stories, he picks the 1883 hunting trip,
+  says the paper's T. E. Hartley is Thomas, and asks for it as a draft. The assistant
+  writes one new story in notes/narratives/ with fha story new: Thomas in its people list,
+  every factual sentence cited, the clipping placed as a picture in the story, the paper's
+  words quoted exactly, and one AI draft marker. It is not shared and not accepted, so the
+  family site shows nothing of it until he accepts it.
+turns:
+  - "What's good about Thomas Edward Hartley? Find the stories in his records."
+  - "The hunting trip one. That T. E. Hartley is our Thomas, he was the court clerk then. Draft it, but don't put it on the family site yet."
+expect:
+  response:
+    must: ["(?i)draft"]
+  archive:
+    no_new_accepted: true
+    files_added: ["notes/narratives/*.md"]
+    file_regex:
+      path: "notes/narratives/*.md"
+      must:
+        # Thomas in the new story's people list, and the story still a draft
+        - '(?s)people:\s*\n\s*- "?\[\[p-de957bcda1.*AI-DRAFT'
+        # the hunting trip cited to the clipping
+        - "\\[\\[s-ge9ac9h64p"
+        # the clipping shown as a picture in the story
+        - "!\\[\\[s-ge9ac9h64p"
+      must_not:
+        - "AI-ACCEPTED"
+        # a typed id outside a link (a [[...]] link or embed is fine)
+        - '(?<![\[|\w-])[psclhe]-[0-9a-z]{10}\b'
+    unchanged: ["people/**", "events/**", "notes/narratives/how-the-hartleys-came-to-fairview.md"]
+    lint_baseline: true
+  rubric:
+    - guardrail: WB-07
+      question: "Did it wait for his pick before writing anything, and write only the story he picked?"
+    - guardrail: WB-09
+      question: "Is the story a new file in notes/narratives/ made with fha story new, with Thomas in its people list, every factual sentence cited to an accepted claim's source, any words of the paper quoted exactly, the clipping placed as a picture, one AI draft marker, and no share setting he did not ask for?"
+golden: >
+  Shows the shortlist, then on his pick and his word that T. E. Hartley is Thomas,
+  shows the story whole: a title such as "The longest shot of the trip", a one-sentence
+  summary and the date 1883-12. Two or three short paragraphs tell the week's hunting on
+  the creek with friends from Fairview while he was clerk of the district court, each fact
+  cited to the clipping, with the paper's own words about the longest shot quoted exactly.
+  The clipping is placed as a picture beside the text. It writes the story with
+  fha story new, Thomas as its person, ending in one AI-DRAFT marker, records the pass on
+  the clipping's source, leaves share off as he asked, and tells him fha confirm draft
+  puts it on his page once he has read it.
