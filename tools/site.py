@@ -1058,6 +1058,7 @@ _BIRTH_PERIOD_YEARS = 50
 _HOME_NEWS_MIN_WORDS = 60   # words a clipping's text needs to earn the home page's word points
 _HOME_STORIES = 3        # short newspaper stories (best scoring) beside the home story card
 _STORIES_FOLD_PAST = 10  # a person with more newspaper stories than this gets the fold
+_STORY_MIN_WORDS = 60     # words a clipping's text needs to show under a person's Stories (#838)
 _STORIES_FOLD_SHOW = 8   # and sees this many until she opens the rest
 _HOME_RECENT = 6         # "Recently added" lines in the home page's foot
 _HOME_DISCOVERIES = 3    # discovery cards in the home page's foot
@@ -4613,6 +4614,48 @@ def _opening_lines(text: str, limit: int) -> str:
 # the article's.
 _TR_NOTICE_RE = re.compile(r'\s*(?:read and typed out from|machine-extracted from)', re.I)
 _TR_ID_TAG_RE = re.compile(r'[ \t]*\[[a-z]-[0-9a-z]{10}\]')
+_TR_NOTE_LINE_RE = re.compile(r'^\s*\[[^\[\]]*\]\s*$')
+_TR_BRACKET_RE = re.compile(r'\[([^\[\]\n]*)\]')
+_TR_BARE_MARK_RE = re.compile(r'\s*(?:illegible|sic|unclear|blank|torn|\.{2,}|\u2026)?\s*', re.I)
+# How many lines at either end of a transcription its header and footer notes
+# may start within ("MARRIED." above two bracketed lines is still a header).
+_TR_NOTE_EDGE = 3
+
+
+def _drop_transcriber_notes(lines: list[str]) -> list[str]:
+    """`lines` without the transcriber's header and footer notes: a line that
+    is exactly one bracket group, in a run of such lines (blank lines
+    between allowed) that begins within the first few lines of the text or
+    ends within the last few. A bracketed line in the middle of the article
+    is the article's own, and so is a text with nothing else in it."""
+    full = [i for i, ln in enumerate(lines) if ln.strip()]
+    pos = {i: n for n, i in enumerate(full)}
+    notes = [i for i in full if _TR_NOTE_LINE_RE.match(lines[i])]
+    if not notes:
+        return lines
+    runs: list[list[int]] = []
+    for i in notes:
+        if runs and pos[i] == pos[runs[-1][-1]] + 1:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    n = len(full)
+    drop = {i for run in runs
+            if pos[run[0]] < _TR_NOTE_EDGE or pos[run[-1]] >= n - _TR_NOTE_EDGE for i in run}
+    kept = [ln for i, ln in enumerate(lines) if i not in drop]
+    return kept if _word_count('\n'.join(kept)) else lines
+
+
+def _article_word_count(text: str) -> int:
+    """How many words an article holds, as the 60-word and home-card rules
+    count them: `_word_count` of the text, with each bracketed mark that
+    holds a reading ("[Hartlee?]", "[unclear: Cole or Coe]") as one word
+    and a bare "[illegible]" or "[sic]" as none. The quoted text is left as
+    written; only the count reads the marks this way."""
+    def one(m: re.Match) -> str:
+        return ' ' if _TR_BARE_MARK_RE.fullmatch(m.group(1)) else ' x '
+    return _word_count(_TR_BRACKET_RE.sub(one, text or ''))
+
 # The same notice as an AI pass words it in its own file, which can open with
 # "AI transcription (model, date); not yet checked ..." and then label the
 # words: "Full text of the clipping:".
@@ -4803,12 +4846,17 @@ def _reader_legend(text: str) -> str:
 def _article_words(text: str) -> str:
     """A transcription's own words for the home card, without what the
     transcriber added around them: its headings, its notice that an AI
-    pass read the picture, the page labels, rules and bracketed record
-    ids. The source page shows those as headings and page marks beside the
-    words (`_transcript_to_html`); the card quotes the article, so it
-    leaves them out, by the same tests of what is a heading or a page."""
+    pass read the picture, the page labels, rules, the bracketed notes at
+    its head and foot ("[Transcription of a clipping ...]", "[end of
+    transcription]") and bracketed record ids. The source page shows those
+    as headings and page marks beside the words (`_transcript_to_html`);
+    the card quotes the article, so it leaves them out, by the same tests
+    of what is a heading or a page. Marks inside the article ("[Hartlee?]",
+    "[illegible]") stay as written: they are part of what is quoted."""
     kept: list[str] = []
-    paragraphs = re.split(r'\n[ \t]*\n', (text or '').replace('\r\n', '\n').replace('\r', '\n'))
+    whole = (text or '').replace('\r\n', '\n').replace('\r', '\n')
+    whole = '\n'.join(_drop_transcriber_notes(whole.split('\n')))
+    paragraphs = re.split(r'\n[ \t]*\n', whole)
     for para in paragraphs:
         if not kept and _TR_NOTICE_RE.match(para) and _word_count(para) <= 120:
             continue
@@ -9025,10 +9073,11 @@ def _search_data_js(data: dict, name: str = 'FHA_SEARCH') -> str:
 # pages by the same number.
 _INDEX_PAGE_SIZE = 50
 # A person page's Records table: rows a page, the choices offered and the
-# one it opens on (owner, 9 December 2026). A list no longer than the
-# smallest page has no filter bar.
-_RECORDS_PAGE_SIZES = (10, 25, 50)
-_RECORDS_PAGE_SIZE = 25
+# one it opens on (owner, 9 December 2026; 15 a page since #838, the length
+# past which the list folds). A list no longer than the smallest page has no
+# filter bar.
+_RECORDS_PAGE_SIZES = (15, 25, 50)
+_RECORDS_PAGE_SIZE = 15
 # A page's photo strip (person, place, event): one row this many CSS pixels
 # tall (9rem), each picture as wide as its own shape allows between 1:2 and
 # 2:1, the owner's clamp (the gallery's too).
@@ -16789,9 +16838,13 @@ class _SiteBuilder:
         # undated line (any tie with no date) is not on the page outside the
         # workbench, so it never does. The workbench keeps every section for its editing links.
         thin = not (biography_html or stories_html or lived or boxes or written_stories
-                    or newspaper_rows or photos or related_photos or recordings
+                    or newspaper_stories or photos or related_photos or recordings
                     or any(g['entries'] for g in timeline))
         short = thin and not self.workbench
+        # A person with fewer accepted facts of their own than the promotion
+        # threshold gets the short layout (#838): no Life
+        # at a glance that would only say the one thing Key facts says.
+        few_facts = self._person_has_few_facts(pid)
         if short:
             timeline = []
             undated = []
@@ -16802,6 +16855,22 @@ class _SiteBuilder:
                     'hi': p['hi'],
                     'entries': p['entries']}
                    for p in self._person_periods(pid, timeline, boxes, page_dir)]
+        # One line that Key facts already gives (a birth, a death, a marriage)
+        # and no town that spans years: the section would only say it again,
+        # so it is left out. A home, a job or a span of years in a town says
+        # more than Key facts does, so it keeps the section.
+        glance = [e for g in timeline for e in g['entries']]
+        # Only the person's own vital, and only when Key facts shows it: a
+        # relative's birth (a mother's line for her daughter) is not there.
+        shown = {r['label'] for r in summary if not r.get('missing')}
+        own_vital = lambda e: (e.get('type') in _VITAL_LABELS  # noqa: E731
+                               and e.get('kind') not in ('family', 'event', 'context')
+                               and not e.get('family_tie')
+                               and _VITAL_LABELS[e['type']] in shown)
+        if (few_facts and not self.workbench
+                and len(glance) <= 1 and all(own_vital(e) for e in glance)
+                and all(p['lo'] == p['hi'] for p in periods)):
+            timeline, undated, boxes, periods = [], [], [], []
         # #130: whether this page shows the "low confidence" and/or
         # "unconfirmed" badges at all - person.html's own legend paragraph
         # only earns its place on a page that actually carries one of them
@@ -17082,22 +17151,29 @@ class _SiteBuilder:
 
     def _fold_newspaper_rows(self, rows: list[dict]) -> tuple[list[dict], dict | None]:
         """A person's newspaper rows as the Stories section shows them: (the
-        rows it lists, the fold or None). Ten or fewer, as they come. More
-        than ten, an index entry (a title and a date, no article words on
-        file) leaves Stories, since it stays in Records at the foot of the
-        page, unless that would leave nothing (then they all stay). What is
-        left is the count the heading gives. `fold` is {'count', 'decades'}
-        when more than eight remain: the rows are one list, the eight picked
-        by `_pick_in_view` left plain and every other row marked `rest`
-        (the stylesheet hides those only while the control is closed), and
-        `decades` the decades the list has, each with the id of its first
-        row (set on the rows). With eight or fewer left it is {'count'}
-        alone: shown whole, no control. The rows are already the ones this
-        build may show, so the count is theirs, and a shared build never
-        counts one it withholds."""
-        if len(rows) <= _STORIES_FOLD_PAST:
-            return rows, None
-        kept = [r for r in rows if self._source_texts(_href_id(r['href']))[0]] or rows
+        rows it lists, the fold or None). A clipping shows under Stories
+        only when it is long enough to read as a story: its transcript's own
+        words (`_article_words`, without the headings and the AI notice the
+        transcriber added) number `_STORY_MIN_WORDS` or more. A short
+        notice, and an index entry with no transcript, stay in Records at
+        the foot of the page, on every page whatever the count; a page with
+        no clipping long enough has no newspaper part. Ten or fewer of what
+        is left, as they come. More than ten, `fold` is {'count',
+        'decades'} when more than eight remain: the rows are one list, the
+        eight picked by `_pick_in_view` left plain and every other row marked
+        `rest` (the stylesheet hides those only while the control is
+        closed), and `decades` the decades the list has, each with the id of
+        its first row (set on the rows). With eight or fewer left it is
+        {'count'} alone: shown whole, no control. The rows are already the
+        ones this build may show, so the count is theirs, and a shared build
+        never counts one it withholds."""
+        kept = []
+        for r in rows:
+            text = self._source_texts(_href_id(r['href']))[0]
+            if text and _article_word_count(_article_words(text['text'])) >= _STORY_MIN_WORDS:
+                kept.append(r)
+        if len(kept) <= _STORIES_FOLD_PAST:
+            return kept, None
         if len(kept) <= _STORIES_FOLD_SHOW:
             return kept, {'count': len(kept)}
         in_view = _pick_in_view([r['decade'] != 'undated' for r in kept])
@@ -20043,6 +20119,24 @@ class _SiteBuilder:
              'raw': lookup.get(e.strip(), e)}
             for e in split_log_entries(display_section or '')]
 
+    def _person_has_few_facts(self, pid: str) -> bool:
+        """True when the person has fewer accepted facts of their own than
+        fha.yaml `promotion: claims_threshold` (default 5, the number the
+        report already uses for "this stub has earned a page"). A relative
+        opening a page that holds one line should not be handed a menu and
+        a "Life at a glance" that repeat it (#838)."""
+        promo = self.fha_config.get('promotion')
+        raw = promo.get('claims_threshold', 5) if isinstance(promo, dict) else 5
+        try:
+            threshold = int(raw)
+        except (TypeError, ValueError):
+            threshold = 5
+        n = self.conn.execute(
+            "SELECT COUNT(DISTINCT c.id) FROM claim_persons cp JOIN claims c "
+            "ON c.id = cp.claim_id WHERE cp.person_id = ? AND c.status = 'accepted'",
+            (pid,)).fetchone()[0]
+        return n < threshold
+
     def _person_questions_more(self, pid: str, shown: int) -> dict | None:
         """{'count', 'href'} for the quiet "All 9 open questions" link under
         a person's Open questions (plan I3): the open questions about them
@@ -22884,6 +22978,14 @@ class _SiteBuilder:
                 'sort_date': mid.replace('-', '') if year else '', 'first_day': lo})
             rows.append(row)
         rows.sort(key=lambda r: (r['sort_date'] or '99999999', r['first_day'], r['num']))
+        # Records that only mention the person (no fact of theirs on them)
+        # fold under "Also linked" (#838), once at least one record does say
+        # something about them; the list's pager and filters work on the rest.
+        also = [r for r in rows if not r['facts']]
+        if also and len(also) < len(rows):
+            rows = [r for r in rows if r['facts']]
+        else:
+            also = []
         kinds: dict[str, int] = {}
         for r in rows:
             if r['kind']:
@@ -22902,6 +23004,7 @@ class _SiteBuilder:
         decades = sorted({r['decade'] for r in rows if r['decade'] != 'undated'})
         all_rows = rows + restricted
         return {
+            'also': also,
             'rows': all_rows,
             'kinds': [{'value': k, 'label': k, 'count': kinds[k]}
                       for k in sorted(kinds, key=lambda k: (-kinds[k], _index_plain(k)))],
@@ -33347,7 +33450,7 @@ class _SiteBuilder:
             text = self._source_texts(n['sid'])[0]
             if not (text or row['thumb']):
                 continue
-            words = bool(text) and _word_count(_article_words(text['text'])) >= _HOME_NEWS_MIN_WORDS
+            words = bool(text) and _article_word_count(_article_words(text['text'])) >= _HOME_NEWS_MIN_WORDS
             score = 4 * words + 2 * bool(row['thumb']) + (n['sid'] in claimed)
             scored.append((score, dict(row, lead=leads.get(n['sid'])), n['sid']))
         scored.sort(key=lambda t: (-t[0], -int(t[1]['year'] or 0), t[2]))
@@ -33785,7 +33888,7 @@ class _SiteBuilder:
             # The article's own words: the transcriber's heading, notice and
             # page labels are not counted or quoted.
             article = _article_words(transcript['text'])
-            words = _word_count(article)
+            words = _article_word_count(article)
             if words < self.featured_min_words:
                 continue
             thumb = self._record_thumb(sid, page_dir)

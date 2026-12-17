@@ -161,7 +161,8 @@ class StubPagesOnSharedBuildsTests(_StubBase):
         page = self._read(f'persons/{CLARA}.html')
         self.assertNotIn('thin-invite', page)
         self.assertIn('Key facts', page)
-        self.assertIn('Life at a glance', page)
+        # One birth line, and Key facts says it: no Life at a glance (#838).
+        self.assertNotIn('Life at a glance', page)
 
     def test_the_thin_page_asks_nothing(self):
         # A person page presents; asks belong on the Questions page, even

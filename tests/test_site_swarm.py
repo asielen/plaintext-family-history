@@ -400,7 +400,7 @@ class SwarmPrivacyTests(_SwarmBase):
 
 class SwarmPageTests(_SwarmBase):
 
-    def test_the_chart_sits_under_the_family_tree_with_its_own_heading(self):
+    def test_the_chart_is_a_section_of_its_own_after_the_family_tree(self):
         self._seed_person(T, 'Thomas Hartley', surname='Hartley')
         self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
         self._spouses(T, W)
@@ -408,10 +408,11 @@ class SwarmPageTests(_SwarmBase):
         self._run(linked=False)
         page = self._read(f'persons/{T}.html')
         family = page.index('<section id="family"')
-        heading = page.index('>Who shares records with Thomas Hartley</h3>')
+        heading = page.index('>Who shares records with Thomas Hartley</h2>')
         self.assertLess(family, heading)
         self.assertLess(page.index('class="ptree-body"'), heading)
-        self.assertLess(heading, page.index('</section>', family))
+        # Not inside the Family section: that section closes before the chart.
+        self.assertLess(page.index('</section>', family), heading)
         # Loaded once the page's words are on the screen (fha-site.js).
         near = '.family-tree, .swarm, .person-map'
         self.assertIn(f'<script type="fha/lazy" data-src="../vendor/d3.min.js" data-near="{near}"></script>', page)

@@ -45,7 +45,18 @@
     conflicts: ['⚠', 'Differs from this page']
   };
 
+  // A footnote that points at a record under "Also linked" opens that fold,
+  // so the link lands on the row and not on a closed heading.
+  function openAlso() {
+    var also = document.querySelector('details.records-also');
+    var id = decodeURIComponent((window.location.hash || '').replace(/^#/, ''));
+    var row = id && document.getElementById(id);
+    if (also && row && also.contains(row)) also.open = true;
+  }
+
   function start() {
+    openAlso();
+    window.addEventListener('hashchange', openAlso);
     var box = document.querySelector('[data-records]');
     if (!box) return;
     var panel = box.querySelector('.says');

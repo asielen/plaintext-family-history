@@ -180,14 +180,14 @@ class ScriptTests(_ByDate):
 
     def test_it_sets_oldest_first_from_the_first_page(self):
         self.many()
-        # The reader had chosen newest first, on page 2, of 10 a page.
-        out = self.probe(anchor='#rec.page=2&rec.size=10&rec.sort=new')
+        # The reader had chosen newest first, on page 2, of 25 a page.
+        out = self.probe(anchor='#rec.page=2&rec.size=25&rec.sort=new')
         self.assertEqual(out['before']['sort'], 'new')
         self.assertNotEqual(out['before']['first'], 'fn-1')
         self.assertEqual(out['after']['sort'], 'old')
         self.assertEqual(out['after']['first'], 'fn-1')
-        self.assertEqual(out['after']['hash'], '#rec.size=10')     # her page size stays
-        self.assertEqual(out['after']['shown'], 10)
+        self.assertEqual(out['after']['hash'], '#rec.size=25')     # her page size stays
+        self.assertEqual(out['after']['shown'], 25)
 
     def test_it_clears_a_filter_so_every_record_is_there(self):
         self.many()
@@ -195,7 +195,7 @@ class ScriptTests(_ByDate):
         self.assertEqual(out['before']['sort'], 'kind')
         self.assertEqual(out['after']['sort'], 'old')
         self.assertEqual(out['after']['hash'], '')
-        self.assertEqual(out['after']['shown'], 25)
+        self.assertEqual(out['after']['shown'], 15)
 
     def test_it_takes_the_reader_to_the_records(self):
         self.many()

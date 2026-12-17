@@ -366,6 +366,13 @@ class DropOrderTests(unittest.TestCase):
 class _Seeded(_Base):
     """A seeded archive: Thomas Hartley, born 1840, and what is said of him."""
 
+    def setUp(self):
+        super().setUp()
+        # These tests read the timeline's rows, so the person gets the full
+        # layout whatever the count of their facts (#838).
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\npromotion:\n  claims_threshold: 1\n', encoding='utf-8')
+
     def _claim(self, cid, sid, ctype, value, **kw):
         self._seed_claim(cid, sid, ctype, value, **kw)
         if kw.get('date_edtf'):
