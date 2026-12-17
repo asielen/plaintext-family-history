@@ -55,7 +55,10 @@
     var people = nodes.map(function (d) {
       var c = {};
       for (var k in d) if (Object.prototype.hasOwnProperty.call(d, k)) c[k] = d[k];
-      c.total = (d.s || 0) + (d.p || 0);
+      // `w` weighs each shared record by how much it says about the two
+      // of them (a fact naming both counts in full, a crowded interview
+      // for less); a chart drawn without it counts records and photos.
+      c.total = typeof d.w === 'number' ? d.w : (d.s || 0) + (d.p || 0);
       return c;
     });
     var max = 1;

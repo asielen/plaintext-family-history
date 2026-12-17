@@ -468,6 +468,7 @@ class OneLinePerEventTests(unittest.TestCase):
         'unconfirmed': ({}, {'unconfirmed': True}),
         'parked': ({'unconfirmed': True, 'parked': '2026-11-01'}, {'parked': '2026-12-01'}),
         'confidence': ({}, {'confidence': 'low'}),
+        'identity': ({}, {'identity': True}),
     }
 
     def test_every_part_of_the_line_is_checked(self):
@@ -603,7 +604,9 @@ class OneLinePerEventPageTests(base._Base):
 
     def setUp(self):
         super().setUp()
-        self.config(f'root_person: {base.THOMAS}\n')
+        # These tests read the timeline's rows, so the person gets the full
+        # layout whatever the count of their facts (#838).
+        self.config(f'root_person: {base.THOMAS}\npromotion:\n  claims_threshold: 1\n')
         self.person(base.THOMAS, 'Thomas Edward Hartley', sex='M')
 
     def line(self, cid, sid, ctype, date, persons, words, place, roles=None):

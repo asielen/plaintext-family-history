@@ -273,7 +273,7 @@ The same ordering guides which problems get fixed first: a confident wrong answe
 
 **Privacy tiers.** *The rule:* two flags, no tier system. `living` (`true`, `false` or `unknown`) drives redaction, and `unknown` counts as living, so a newly created person is private until someone says otherwise. `restricted` marks a source, a claim, a person, a single name or a place to keep out of what leaves the archive. On a place it hides the place: shared output names the nearest public place above it instead (the town, not the house) and gives it no page, links or map pin. A place is matched by its id or its whole written path, never by a name alone, and words the owner typed that spell no registered place print as written, since a human's typing is taken as meant. Two restricted types can never be overridden by a flag: `dna` (only with `--include-dna` on top of `--include-restricted`) and `by-request` (a person who asked to be left out). *Why:* a flag appears only where it applies, on the exact thing it protects. Uncertainty is safe by default. *Rejected:* a ladder of privacy levels, and choosable privacy modes on family packets. Public output follows one fixed rule set, and a family packet follows its own fixed rules.
 
-**Source-debt IDs.** *The rule:* a useful sentence still waiting for its source is marked `(TODO: import source)`. The linter lists every marker. *Why:* a marked sentence is uncited, and uncited prose already reads as story or context, never fact. So the marker needs no ID and no special export rule. *Rejected:* giving each missing source its own ID to track.
+**Source-debt IDs.** *The rule:* a useful sentence still waiting for its source is marked `(TODO: import source)`. The linter lists every marker. *Why:* a marked sentence is uncited, and uncited prose already reads as story or context, never fact. So the marker needs no ID. The family site leaves it out, because a relative has no use for a note to the researcher, and the owner's preview keeps it so he sees what is still owed. *Rejected:* giving each missing source its own ID to track.
 
 ---
 
@@ -852,3 +852,15 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Ending the notes at the next heading.** A heading inside the notes would then print the rest of them; cutting to the end of the file fails closed, and the notes go last.
 - **Guessing notes from their words (ids, "corrected", dates).** A guess either prints notes it missed or cuts the record's own words. The guess is lint's job, as a warning the owner reads, not the site's.
 - **Requiring a private fence around the notes.** A fence also keeps them home, but one missing its `-->` hides everything after it, and an agent writing notes forgets the fence more easily than a heading.
+
+## 44. Links between records read what the records say about one person
+
+**The rule.** Three links between records weigh what the records say. "Same place and time" on a source page leaves out a fact whose dates span more than ten years, lists the record written nearest in time first, and calls a record written more than 25 years apart "Same place" only. "Earlier record" and "Later record" step through the records of the page's main person, the one most of its facts are about. The chart of who shares records counts a fact naming both people in full, counts a record that only names them both for less when it names more than ten people, and draws nobody tied only by such a record to a person whose life did not overlap theirs.
+
+**Why.** On a real archive a four-line notice of 1853 listed a 1936 reminiscence as "Same place and time", because one of its facts spanned a whole decade at the town; the previous and next links stepped from a birth certificate to a stranger's enlistment; and a minor person's chart drew thirty-five people from one long interview, one of them dead before the person was born. Each link read a record as one block. A fact, a person and the number of people named say how close two records or two people are.
+
+**Rejected.**
+
+- **Dropping every record that names many people.** A census of a large household or a long letter can name a dozen family members, all close; counting such a record for less keeps them on the chart, smaller.
+- **Relabelling a wide fact "Same place".** The section would fill with every record at the town; a fact that covers a decade relates nothing in time.
+- **Dropping people whose lives did not overlap even when a fact names both.** "Named for his grandfather" is a real tie, and a father who died months before his son's birth shares the birth record.

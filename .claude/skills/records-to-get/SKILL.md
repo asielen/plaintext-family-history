@@ -17,7 +17,7 @@ Research keeps finding records the archive cannot get for free: a death certific
 
 ## When this runs
 
-"Add Thomas's death certificate to the list", "what should I order next?", "what do I still have to send for?", "the death certificate came", "I sent the letter to the county", "put the list on the family site so the cousins can help", "make a page of the records we're looking for". `process-source`, `research-next` and `write-records-request` hand off here when they find a record to get or one is sent.
+"Add Thomas's death certificate to the list", "what should I order next?", "what do I still have to send for?", "the death certificate came", "I sent the letter to the county", "put the list on the family site so the cousins can help", "make a page of the records we're looking for". `process-source`, `research-next`, `write-records-request` and `write-biography` (from a short page's "What would settle it") hand off here when they find a record to get or one is sent.
 
 ## The contract for this skill (state it before you start)
 

@@ -21,6 +21,7 @@ The pages are built from a synthetic .cache/index.sqlite the way
 tests/test_site_search.py does. Invented names only.
 """
 
+import html
 import json
 import re
 import shutil
@@ -40,8 +41,9 @@ site = base.site
 SOURCE_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-source.js'
 FIELDS_DIR = ROOT / 'tools' / 'census_fields'
 
-THOMAS, MARGARET, LIVE, UNK, SECRET, QUIET, STUB = (
-    base.THOMAS, base.MARGARET, base.LIVE, base.UNK, base.SECRET, base.QUIET, base.STUB)
+THOMAS, MARGARET, LIVE, UNK, SECRET, QUIET, STUB, EDITH = (
+    base.THOMAS, base.MARGARET, base.LIVE, base.UNK, base.SECRET, base.QUIET, base.STUB,
+    base.EDITH)
 ROLAND = 'p-kkkkkkkkkk'       # Thomas and Margaret's son, deceased
 CENSUS = 's-dddddddddd'
 
@@ -329,6 +331,37 @@ class TranscriptionTests(_SourcePage):
             self.assertNotIn('&lt;!--', page)
         self.assertEqual(self.damage_warnings(shared) + self.damage_warnings(linked), [])
 
+    HEADER = ('# Transcript - Letter from Ruth [s-eeeeeeeeee]\n\n'
+              'Read and typed out from letter.jpg by an AI pass. The image is the evidence of '
+              'record; this text is an index into it, not a substitute for it. Uncertain readings '
+              'are marked in line: `[illegible]`, `[word?]`, `[unclear: a or b]`, `[sic]`.\n\n'
+              '[Letter]\n\n')
+
+    def test_the_companion_files_header_is_not_printed_as_the_words(self):
+        # A reader sees the disclosure the site writes, then the letter: not
+        # the title again with an archive id, the file's name or its role.
+        self.put_transcript(self.HEADER + 'Dear sister, the wheat is in.\n\n' + self.OPEN + '\n')
+        _s, shared_page, _l, linked_page = self.both_sites()
+        for page in (shared_page, linked_page):
+            box = re.search(r'<div class="transcript" data-text-body="transcript"[^>]*>(.*?)</div>',
+                            page, re.S).group(1)
+            self.assertIn('Dear sister, the wheat is in.', box)
+            for stray in ('Transcript - ', 's-eeeeeeeeee', 'letter.jpg', 'Read and typed out',
+                          'evidence of record', '[Letter]', 'Uncertain readings'):
+                self.assertNotIn(stray, box)
+            self.assertEqual(page.count(self.NOTE), 1)
+
+    def test_the_legend_shows_only_when_a_mark_is_in_the_words(self):
+        self.put_transcript(self.HEADER + 'Dear sister, the wheat is in.\n')
+        _s, plain, _l, _lp = self.both_sites()
+        self.assertNotIn('tr-legend', plain)
+        self.put_transcript(self.HEADER + 'Dear [Hartlee?], the wheat is in. Some [illegible] words.\n')
+        _s, marked, _l, _lp = self.both_sites()
+        legend = re.search(r'<p class="note tr-legend">(.*?)</p>', marked, re.S).group(1)
+        self.assertIn('[illegible]', legend)
+        self.assertIn('[word?]', legend)
+        self.assertNotIn('[sic]', legend)
+
     def test_a_marker_on_the_first_line_shows_with_the_note_too(self):
         self.put_transcript(f'{self.OPEN}\nDear sister, the wheat is in.\n')
         _s, shared_page, _l, linked_page = self.both_sites()
@@ -499,7 +532,8 @@ class TranscriptionTests(_SourcePage):
         out = self.root / 'linked'
         self.build(linked=True, out=out)
         self.assertIn('We moved to Fairview', self.page('s-eeeeeeeeee', out=out))
-        self.assertIn(self.NOTE, self.page('s-eeeeeeeeee', out=out))
+        # The record holds a recording and no picture, so the line says so (#871).
+        self.assertIn('A computer wrote this from the recording.', self.page('s-eeeeeeeeee', out=out))
 
     def test_the_forms_a_person_might_write_never_show_without_the_note(self):
         # Each shows WITH the note (a well-formed unchecked reading) or is
@@ -723,6 +757,107 @@ class TranscriptionTests(_SourcePage):
         self.assertNotIn('id="transcription"', page)
 
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
+class DisclosureSaysWhatTests(_SourcePage):
+    """The line above an AI reading says what the record holds (#871): a
+    picture, a website's index entry with no picture, or a recording."""
+
+    SID = 's-eeeeeeeeee'
+    OPEN = '<!-- AI-DRAFT 2026-12-01 some-model - not yet checked -->'
+    IMAGE_LINE = 'A computer read this from the image. No one has checked it against the original yet.'
+    INDEX_LINE = ("A computer laid this out from the website's index entry. The original record "
+                  'has not been seen, and no one has checked this yet.')
+    RECORDING_LINE = 'A computer wrote this from the recording. No one has checked it against the recording yet.'
+
+    def setUp(self):
+        super().setUp()
+        self.seed_couple()
+        self.source(self.SID, 'Hartley death index entry', source_type='death-record', date='1920')
+        self.birth('c-eeeeeeeeee', self.SID, MARGARET, '1845')
+
+    def put(self, text, *others):
+        self.file(self.SID, 'documents/index/entry-transcript_s-eeeeeeeeee.md', 'transcript', text=text)
+        for rel, role in others:
+            self.file(self.SID, rel, role)
+
+    def note(self, page):
+        found = re.search(r'<p class="note unchecked-note">(.*?)</p>', page, re.S)
+        return html.unescape(found.group(1)) if found else None
+
+    def test_an_index_entry_with_no_picture_says_it_was_laid_out_from_the_index(self):
+        self.put(f'Margaret Hartley, died 1920, Fairview.\n\n{self.OPEN}\n',
+                 ('documents/index/entry-site-data_s-eeeeeeeeee.json', 'site-data'),
+                 ('documents/index/entry-page_s-eeeeeeeeee.html', 'webpage'))
+        self.build()
+        page = self.page(self.SID)
+        self.assertEqual(self.note(page), self.INDEX_LINE)
+        self.assertNotIn('from the image', page)
+
+    def test_a_record_with_its_picture_keeps_the_image_line(self):
+        self.put(f'Margaret Hartley, died 1920, Fairview.\n\n{self.OPEN}\n',
+                 ('documents/index/entry-record_s-eeeeeeeeee.jpg', 'record'),
+                 ('documents/index/entry-site-data_s-eeeeeeeeee.json', 'site-data'))
+        self.build()
+        self.assertEqual(self.note(self.page(self.SID)), self.IMAGE_LINE)
+
+    def test_a_reading_of_a_recording_says_it_was_written_from_the_recording(self):
+        self.put(f'Margaret: We came in the spring.\n\n{self.OPEN}\n',
+                 ('documents/interviews/talk_s-eeeeeeeeee.mp3', 'recording'))
+        self.build(linked=True)
+        page = self.page(self.SID)
+        self.assertEqual(self.note(page), self.RECORDING_LINE)
+        self.assertNotIn('from the image', page)
+
+    NEUTRAL_LINE = 'A computer wrote this. No one has checked it yet.'
+
+    def test_a_page_copy_is_an_index_entry_whatever_its_role(self):
+        for role in ('', 'record'):
+            with self.subTest(role=role):
+                self.conn.execute('DELETE FROM source_files WHERE source_id = ?', (self.SID,))
+                self.put(f'Margaret Hartley, died 1920.\n\n{self.OPEN}\n',
+                         ('documents/index/entry_s-eeeeeeeeee.html', role))
+                self.build()
+                self.assertEqual(self.note(self.page(self.SID)), self.INDEX_LINE)
+
+    def test_a_webp_or_jfif_picture_is_a_picture(self):
+        for name in ('entry_s-eeeeeeeeee.webp', 'entry_s-eeeeeeeeee.jfif'):
+            with self.subTest(name=name):
+                self.conn.execute('DELETE FROM source_files WHERE source_id = ?', (self.SID,))
+                self.put(f'Margaret Hartley, died 1920.\n\n{self.OPEN}\n',
+                         ('documents/index/' + name, 'record'),
+                         ('documents/index/entry-site-data_s-eeeeeeeeee.json', 'site-data'))
+                self.build()
+                self.assertEqual(self.note(self.page(self.SID)), self.IMAGE_LINE)
+
+    def test_a_recording_with_a_picture_claims_neither(self):
+        self.put(f'Margaret: We came in the spring.\n\n{self.OPEN}\n',
+                 ('documents/interviews/talk_s-eeeeeeeeee.mp3', 'recording'),
+                 ('documents/interviews/cover_s-eeeeeeeeee.jpg', 'front'))
+        self.build(linked=True)
+        self.assertEqual(self.note(self.page(self.SID)), self.NEUTRAL_LINE)
+
+    def test_a_file_list_that_says_nothing_keeps_the_image_line(self):
+        self.put(f'Margaret Hartley, died 1920, Fairview.\n\n{self.OPEN}\n')
+        self.build()
+        self.assertEqual(self.note(self.page(self.SID)), self.IMAGE_LINE)
+
+    def test_a_checked_or_typed_index_entry_prints_no_line(self):
+        accepted = '<!-- AI-ACCEPTED 2026-12-01 some-model (accepted 2026-12-02) -->'
+        for body in (f'Margaret Hartley, died 1920.\n\n{accepted}\n', 'Margaret Hartley, died 1920.\n'):
+            with self.subTest(body=body):
+                self.conn.execute('DELETE FROM source_files WHERE source_id = ?', (self.SID,))
+                self.put(body, ('documents/index/entry-site-data_s-eeeeeeeeee.json', 'site-data'))
+                self.build()
+                self.assertIsNone(self.note(self.page(self.SID)))
+
+    def test_the_home_card_line_follows_what_the_record_holds(self):
+        self.assertEqual(site._unchecked_home_line('image'), 'AI transcription, not yet checked.')
+        self.assertEqual(site._unchecked_home_line(''), 'AI transcription, not yet checked.')
+        self.assertEqual(site._unchecked_home_line('index'),
+                         "AI copy of a website's index entry, not yet checked.")
+        self.assertEqual(site._unchecked_home_line('recording'),
+                         'AI transcription of the recording, not yet checked.')
+
+
 class ReadAlongsideTests(_SourcePage):
     """A long letter of several pages: each page heading in the transcription
     finds its page of the scan, by the label the record gives the file, and
@@ -1449,6 +1584,48 @@ class RedesignedSourcePageTests(_SourcePage):
         self.assertIn('Wedding notice', step[:step.index('step-next')])
         self.assertIn('Obituary', step[step.index('step-next'):])
 
+    def test_earlier_and_later_step_through_the_main_persons_own_records(self):
+        # Edith's school notice falls between Thomas's wedding notice and his
+        # census, but it says nothing of him: his census steps past it.
+        self.seed_census()
+        self.person(EDITH, 'Edith Cole')
+        for sid, title, date, who in (('s-gggggggggg', 'Wedding notice', '1930', THOMAS),
+                                      ('s-schoolnote', 'School notice', '1935', EDITH),
+                                      ('s-hhhhhhhhhh', 'Obituary', '1950', THOMAS)):
+            self.source(sid, title, source_type='newspaper', date=date)
+            self.claim('c-' + sid[2:], sid, 'residence', date, [who])
+            self.conn.execute('UPDATE sources SET date_min = ? WHERE id = ?', (date + '-01-01', sid))
+        self.conn.execute("UPDATE sources SET date_min = '1940-04-01' WHERE id = ?", (CENSUS,))
+        self.build()
+        page = self.page()
+        step = page[page.index('<nav class="source-step"'):]
+        step = step[:step.index('</nav>')]
+        self.assertNotIn('School notice', step)
+        self.assertIn('Wedding notice', step[:step.index('step-next')])
+        self.assertIn('Obituary', step[step.index('step-next'):])
+        self.assertIn('Earlier record about Thomas Edward Hartley', step)
+        self.assertIn('Later record about Thomas Edward Hartley', step)
+        # Edith has no other record, so her notice has no neighbours at all.
+        self.assertNotIn('class="source-step"', self.page('s-schoolnote'))
+
+    def test_a_living_person_is_never_the_one_a_shared_page_steps_through(self):
+        # Most of the lodge roll is about the living lodger; the shared page
+        # steps through Thomas's records and never names the lodger.
+        self.seed_census()
+        self.source('s-lodgeroll1', 'Lodge roll', source_type='other', date='1945')
+        self.claim('c-lodgeroll1', 's-lodgeroll1', 'residence', '1945', [LIVE])
+        self.claim('c-lodgeroll2', 's-lodgeroll1', 'occupation', '1945', [LIVE])
+        self.claim('c-lodgeroll3', 's-lodgeroll1', 'residence', '1945', [THOMAS])
+        self.conn.execute("UPDATE sources SET date_min = '1945-01-01' WHERE id = 's-lodgeroll1'")
+        self.conn.execute("UPDATE sources SET date_min = '1940-04-01' WHERE id = ?", (CENSUS,))
+        self.build()
+        page = self.page('s-lodgeroll1')
+        step = page[page.index('<nav class="source-step"'):]
+        step = step[:step.index('</nav>')]
+        self.assertIn('Earlier record about Thomas Edward Hartley', step)
+        self.assertIn('1940 census', step)
+        self.assertNotIn('Livesey', page)
+
     def test_the_citation_is_a_soft_box_with_an_icon_copy_button(self):
         self.seed_census()
         self.build()
@@ -1772,6 +1949,64 @@ class SamePlaceAndTimeTests(_SourcePage):
         self.build()
         rel = self.related('s-letterlett')
         self.assertLess(rel.index('Zed record'), rel.index('Abe record'))
+
+    def seed_notices(self):
+        """A four-line notice of October 1853 at the Hartley farm, a notice
+        of the next year there, and a 1936 reminiscence whose one fact at
+        the farm spans 185X to 1861 (his parents lived there for years)."""
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.person(MARGARET, 'Margaret Cole')
+        self.place(self.HOUSE, 'Hartley farm')
+        self.conn.execute("UPDATE places SET kind = 'farm' WHERE id = ?", (self.HOUSE,))
+        for sid, title, year, fact in (('s-notice1853', 'Notice, October 1853', '1853', '1853-10'),
+                                       ('s-notice1854', 'Notice, May 1854', '1854', '1854-05'),
+                                       ('s-memoir1936', 'Reminiscence, 1936', '1936', '185X/1861')):
+            self.source(sid, title, source_type='newspaper', date=year)
+            self.claim('c-' + sid[2:], sid, 'residence', fact, [THOMAS])
+        self.conn.execute("UPDATE claims SET date_min = '1850-01-01', date_max = '1861-12-31' "
+                          "WHERE id = 'c-memoir1936'")
+        self.conn.execute('UPDATE claims SET place_id = ?', (self.HOUSE,))
+
+    def test_a_fact_spanning_many_years_is_not_the_same_time_as_everything(self):
+        self.seed_notices()
+        self.build()
+        rel = self.related('s-notice1853')
+        self.assertIn('Notice, May 1854', rel)
+        self.assertNotIn('Reminiscence, 1936', rel)
+        self.assertNotIn('Notice, October 1853', self.related('s-memoir1936'))
+
+    def test_a_paper_written_decades_later_is_the_same_place_only(self):
+        # The reminiscence's fact at the farm is "185X", nine years wide, so
+        # it is near the 1853 notice; but it was written in 1936, so the row
+        # says "Same place", never "Same place and time".
+        self.seed_notices()
+        self.conn.execute("UPDATE claims SET date_min = '1850-01-01', date_max = '1859-12-31' "
+                          "WHERE id = 'c-memoir1936'")
+        self.build()
+        rel = self.related('s-notice1853')
+        rows = dict(re.findall(r'>([^<]+)</a><small class="rrow-line">([^<]+?) · ', rel))
+        self.assertEqual(rows.get('Notice, May 1854'), 'Same place and time')
+        self.assertEqual(rows.get('Reminiscence, 1936'), 'Same place')
+        self.assertEqual(dict(re.findall(
+            r'>([^<]+)</a><small class="rrow-line">([^<]+?) · ',
+            self.related('s-memoir1936'))).get('Notice, October 1853'), 'Same place')
+
+    def test_the_nearest_paper_comes_first_when_both_facts_are_near(self):
+        # A 1900 record with a fact of 1853 at the farm, and an 1855 record
+        # with a fact of 1856 there: the paper written two years later
+        # comes before the one written fifty years later.
+        self.seed_notices()
+        for sid, title, year, fact in (('s-late190000', 'Recollection, 1900', '1900', '1853'),
+                                       ('s-near185500', 'Letter, 1855', '1855', '1856')):
+            self.source(sid, title, source_type='letter', date=year)
+            self.claim('c-' + sid[2:], sid, 'residence', fact, [THOMAS])
+            self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?',
+                              (self.HOUSE, 'c-' + sid[2:]))
+        self.build()
+        rel = self.related('s-notice1853')
+        self.assertLess(rel.index('Notice, May 1854'), rel.index('Letter, 1855'))
+        self.assertLess(rel.index('Letter, 1855'), rel.index('Recollection, 1900'))
 
 
 class RelatedPassTests(_SourcePage):

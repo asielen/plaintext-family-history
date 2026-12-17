@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.84, 2026-12-17**
+**Version 2.86, 2026-12-17**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -807,6 +807,9 @@ created: 2026-06-10
 > stating what this file is and who writes it. Every tool-scaffolded document
 > opens with one.
 
+## Summary
+(optional; a reader's introduction to a long source, with a ### Chapters list)
+
 ## Claims
 (fenced YAML block - §8.4 schema)
 
@@ -831,6 +834,8 @@ Tools write the frontmatter keys in the order shown above (`id`, `aliases`, `tit
 The `files:` inventory documents roles and provenance for humans. Each entry's keys are written `file`, `role`, `copy`, `is_primary`, `original_filename`, then any others. **The main file.** Exactly one entry carries `is_primary: true`: the file a reader should open first (a photo's front, a letter's first page, a single-file source's one file). It is the only way a record says which file is main; `role:` says what a file *is* (`front`, `page-2`, `transcript`) and is omitted when there is nothing to say. `fha source set-primary` moves the mark. Each file may carry an optional `status:`, omitted means present; **`missing-fixture`** marks a deliberately absent placeholder, allowed **only** under `example-archive/` and `tests/fixtures/` (warning-level there); a `missing` file in a real archive is an error. For documents-root files the link has three carriers (filename, inventory, and the embedded `SOURCE:` keyword where the format holds metadata: TIFF, JPEG, PNG, PDF); for photos-root files, two (inventory + keyword, since photos-root filenames never change). Tooling verifies the carriers agree.
 
 **Newspapers.** A newspaper source may name the paper it was printed in as `newspaper:`, one line of text (`newspaper: Fairview Champion`). `repository:` stays where the clipping is kept or was found (a family scrapbook, a library, a website), and the citation still names the paper in its own words; the tools read the paper's name from `newspaper:` and never take it out of the citation. The family site shows it on the source's page and wherever it lists the article; where it lists the article, a newspaper source with no `newspaper:` shows its `repository:` instead, since a capture made before the field existed wrote the paper there. `repository:` keeps its meaning, and a capture that knows the paper writes `newspaper:`.
+
+**Summary.** `## Summary` (optional) is a reader's introduction to a long source, such as a recording session: prose saying who speaks with whom and on what occasion, and under `### Chapters` one list line per part, `- Part 2, 00:14:32: The wedding` (part N is the Nth recording in `files:` order, left out when the source has one; the time is written as in an `anchor:`). It is prose (§18): AI-DRAFT and private markers work as in §16c, and public output shows it above the claims with a linked living or unknown person anonymized, as an event's story is (§21a). It retells the source's words, so it is withheld wherever they are: a source whose recording the shared output may not play (§19) shows neither its transcript nor its summary there. Quotes stay in `quotes:` (A.10).
 
 **Languages.** A source whose evidence is not in English carries `original_language:` (BCP-47 / ISO-639: `de`, `la`). It tells a reader the original needs reading in that language, says which language a `transcript` is written in (a transcript is always in the original language), and marks the source as wanting a `translation`, an English rendering filed as a derivative beside the original, the same way a corrected transcript is. A file's role says its language, so `files:` entries carry none.
 
@@ -882,7 +887,7 @@ rows:
 - An AI that fills the block from the page images marks the section with `<!-- AI-DRAFT … -->` until a human has checked it against the page, as for a transcript (§16c); unlike a transcript, which is shown with a note, public output leaves an unchecked household block out.
 - Public output applies the claim rules of §21 row by row. A row whose person is living, unknown or restricted, or does not resolve to a person (which counts as living, as everywhere in §21), shows nothing of them: no name, link, answers or line number, and no placeholder or count, so a reader cannot tell that a row was left out.
 
-**Draft-prose markers.** `(TODO: import source)` is the recognized marker for useful factual prose awaiting its source; the linter lists every one. A marked sentence is uncited, so it already reads as story or context (§18) and needs no export rule of its own.
+**Draft-prose markers.** `(TODO: import source)` is the recognized marker for useful factual prose awaiting its source; the linter lists every one. A marked sentence is uncited, so it already reads as story or context (§18). The family site leaves the marker out (any `(TODO …)` parenthetical with TODO in capitals; a lowercase "todo" in brackets is ordinary text), and the owner's own preview shows it, so he can see what still needs a source.
 
 ## 15. Places
 

@@ -588,9 +588,16 @@ class StoriesSplitTests(_Person):
             f'share: true\npeople:\n  - "[[{THOMAS}]]"\n---\n\n# Going west\n\nWords.\n',
             encoding='utf-8')
 
-    def clipping(self) -> None:
+    def clipping(self, words: int = 120, text: str | None = None) -> None:
+        """A clipping with a transcript of `words` words (a story is 60 or more)."""
         self._seed_source('s-4444444444', 'Hunters return', source_type='newspaper',
                           people=(THOMAS,))
+        rel = 'documents/newspaper/hunters.txt'
+        path = self.archive_root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text if text is not None else 'The hunters came home with a good catch. ' * (words // 8 + 1), encoding='utf-8')
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          ('s-4444444444', rel, 'transcript'))
 
     def stories_section(self) -> str:
         page = self.page()
@@ -634,6 +641,45 @@ class StoriesSplitTests(_Person):
         self._run()
         self.assertEqual(self.stories_section(), '')
 
+    def test_a_short_notice_stays_in_records_and_a_long_article_shows_under_stories(self):
+        self.thomas()
+        self.clipping(words=20)
+        self._run()
+        self.assertEqual(self.stories_section(), '')
+        self.assertIn('Hunters return', self.page())     # in Records
+
+    HEADER = ('[Transcription of a newspaper clipping - an invented sample document]\n'
+              '[Fairview Champion, Fairview, Kansas, March 1871; page 3]\n\n')
+
+    def test_bracketed_editorial_lines_do_not_make_a_notice_a_story(self):
+        # 45 words of notice under a bracketed header and a closing note: Records only.
+        body = ' '.join(f'word{i}' for i in range(45))
+        self.thomas()
+        self.clipping(text=self.HEADER + body + '\n\n[end of transcription]')
+        self._run()
+        self.assertEqual(self.stories_section(), '')
+        self.assertIn('Hunters return', self.page())
+
+    def test_illegible_marks_are_not_words_toward_a_story(self):
+        body = ' '.join(f'word{i}' for i in range(55)) + ' [illegible]' * 5
+        self.thomas()
+        self.clipping(text=self.HEADER + body + '\n\n[end of transcription]')
+        self._run()
+        self.assertEqual(self.stories_section(), '')
+
+    def test_seventy_words_under_a_bracketed_header_are_a_story(self):
+        body = ' '.join(f'word{i}' for i in range(70))
+        self.thomas()
+        self.clipping(text=self.HEADER + body + '\n\n[end of transcription]')
+        self._run()
+        self.assertIn('Hunters return', self.stories_section())
+
+    def test_a_clipping_of_sixty_words_or_more_shows_under_stories(self):
+        self.thomas()
+        self.clipping(words=120)
+        self._run()
+        self.assertIn('Hunters return', self.stories_section())
+
     def test_a_clipping_about_someone_else_is_not_listed(self):
         self.thomas()
         self._seed_person(SON, 'Calvin Hartley', surname='Hartley')
@@ -657,9 +703,11 @@ class ElsewhereTests(_Person):
         self.thomas()
         self.ids(wikitree='Hartley-6084', familysearch='KWCD-4PQ', findagrave='900000001',
                  ancestry='382013742308/192837465')
-        # One dated line, so the page has a timeline to sit above.
-        self._seed_claim('c-2000000009', REG, 'occupation', 'Farmer', date_edtf='1880',
-                         persons=(THOMAS,))
+        # Five dated lines (the promotion threshold), so the page has a
+        # timeline to sit above.
+        for i in range(5):
+            self._seed_claim(f'c-200000000{i}', REG, 'occupation', f'Farmer {i}',
+                             date_edtf=str(1880 + i), persons=(THOMAS,))
         self._run()
         line = self.elsewhere()
         for url in ('https://www.wikitree.com/wiki/Hartley-6084',
@@ -773,3 +821,139 @@ class ElsewhereTests(_Person):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class StoriesHeadingTests(_Person):
+    """With a life story on the page, the Stories section is "Other stories"."""
+
+    def clipping(self, words: int = 120, text: str | None = None) -> None:
+        """A clipping with a transcript of `words` words (a story is 60 or more)."""
+        self._seed_source('s-4444444444', 'Hunters return', source_type='newspaper',
+                          people=(THOMAS,))
+        rel = 'documents/newspaper/hunters.txt'
+        path = self.archive_root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text if text is not None else 'The hunters came home with a good catch. ' * (words // 8 + 1), encoding='utf-8')
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          ('s-4444444444', rel, 'transcript'))
+
+    def life_story(self) -> None:
+        path = next((self.archive_root / 'people').glob(f'*{THOMAS}.md'))
+        path.write_text(path.read_text(encoding='utf-8') + '\n## Biography\n\nHe farmed near Fairview.\n',
+                        encoding='utf-8')
+
+    def heading(self) -> str:
+        return re.search(r'<section id="stories".*?<h2 class="section-heading"[^>]*>([^<]*)',
+                         self.page(), re.S).group(1).strip()
+
+    def test_stories_is_called_other_stories_beside_a_life_story(self):
+        self.thomas()
+        self.life_story()
+        self.clipping()
+        self._run()
+        self.assertEqual(self.heading(), 'Other stories')
+
+    def test_stories_keeps_its_name_with_no_life_story(self):
+        self.thomas()
+        self.clipping()
+        self._run()
+        self.assertEqual(self.heading(), 'Stories')
+
+
+class PersonScalesTests(_Person):
+    """The person page by how much is known (#838): the order of sections, the
+    short layout under the promotion threshold, the shared-records chart
+    wherever a source is shared, and notes that are only what the file says."""
+
+    NOTES = ('\n## Research Notes\n\n- Not the Thomas Hartley of Easton.\n'
+             '\n## Open Questions\n\n- Who was his mother?\n')
+
+    def seed_rich(self, n=6, ctype='residence'):
+        self.thomas()
+        path = next((self.archive_root / 'people').glob(f'*{THOMAS}.md'))
+        path.write_text(path.read_text(encoding='utf-8') + self.NOTES, encoding='utf-8')
+        self._seed_person(SON, 'Calvin Hartley', surname='Hartley')
+        self.conn.execute('INSERT INTO source_people(source_id, person_id) VALUES (?,?)', (REG, SON))
+        for i in range(n):
+            self.at(f'c-90000000{i:02d}', REG, ctype, f'farmer {i}', str(1870 + i), FAIRVIEW)
+
+    def ids(self) -> list[str]:
+        return re.findall(r'<section id="([\w-]+)"', self.page())
+
+    def test_notes_and_questions_sit_between_the_shared_chart_and_records(self):
+        self.seed_rich()
+        self._run()
+        ids = self.ids()
+        order = [ids.index(i) for i in ('shared-records', 'notes-research', 'notes-questions', 'records')]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(ids.index('records'), len(ids) - 1)
+
+    def test_the_shared_chart_is_its_own_section_not_inside_family(self):
+        self.seed_rich()
+        self._run()
+        page = self.page()
+        if '<section id="family"' in page:
+            family = page[page.index('<section id="family"'):]
+            family = family[:family.index('</section>')]
+            self.assertNotIn('Who shares records', family)
+        self.assertRegex(page, r'<h2 class="section-heading"[^>]*>Who shares records with Thomas Hartley</h2>')
+
+    def test_a_person_with_few_facts_keeps_the_menu_when_the_page_has_sections_enough(self):
+        # The menu follows how many sections the page shows, not the fact count.
+        self.seed_rich(n=1, ctype='birth')
+        self._run()
+        page = self.page()
+        self.assertIn('class="page-menu"', page)
+        self.assertNotIn('href="#timeline"', page)
+
+    def test_a_person_with_few_facts_and_few_sections_has_no_menu(self):
+        self.seed_rich(n=1, ctype='birth')
+        path = next((self.archive_root / 'people').glob(f'*{THOMAS}.md'))
+        path.write_text(path.read_text(encoding='utf-8').replace(self.NOTES, ''), encoding='utf-8')
+        self._run()
+        page = self.page()
+        self.assertNotIn('class="page-menu"', page)
+        self.assertNotIn('<section id="timeline"', page)
+        # The chart stays: Thomas shares a record with someone.
+        self.assertIn('<section id="shared-records"', page)
+
+    def test_a_relatives_birth_line_is_not_dropped_as_if_it_were_key_facts(self):
+        # Thomas is known only from his son's birth record: the one line on
+        # his page is the son's birth, which Key facts does not give.
+        self.thomas()
+        self._seed_person(SON, 'Calvin Hartley', surname='Hartley')
+        self._seed_claim('c-9100000001', REG, 'birth', 'Calvin birth entry', persons=(SON, THOMAS),
+                         date_edtf='1870', place_text='Fairview', roles={SON: 'child', THOMAS: 'parent'})
+        self._seed_rel(SON, 'parent', THOMAS, claim_id='c-9100000001')
+        self._seed_rel(THOMAS, 'child', SON, claim_id='c-9100000001')
+        self._run()
+        page = self.page()
+        self.assertIn('<section id="timeline"', page)
+        self.assertIn('tl-family', page)
+
+    def test_a_single_home_line_keeps_its_glance(self):
+        # A home says more than Key facts does, so the section stays.
+        self.seed_rich(n=1)
+        self._run()
+        self.assertIn('<section id="timeline"', self.page())
+
+    def test_a_person_with_enough_facts_keeps_the_glance(self):
+        self.seed_rich(n=6)
+        self._run()
+        self.assertIn('<section id="timeline"', self.page())
+
+    def test_the_threshold_is_the_promotion_one(self):
+        self.seed_rich(n=3)
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\nsite: {}\npromotion:\n  claims_threshold: 2\n', encoding='utf-8')
+        self._run()
+        self.assertIn('<section id="timeline"', self.page())
+
+    def test_nothing_is_written_for_a_file_with_no_notes(self):
+        self.seed_rich(n=1)
+        path = next((self.archive_root / 'people').glob(f'*{THOMAS}.md'))
+        path.write_text(path.read_text(encoding='utf-8').replace(self.NOTES, ''), encoding='utf-8')
+        self._run()
+        page = self.page()
+        self.assertNotIn('Research notes', page)
+        self.assertNotIn('Open questions', page)

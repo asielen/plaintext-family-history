@@ -269,6 +269,82 @@ class SwarmCountTests(_SwarmBase):
         self.assertEqual(self._noscript_list().count('<li>'), 60)
 
 
+class SwarmWeightTests(_SwarmBase):
+    """A long interview or a county history names dozens of people once
+    each. Being named in the same fact counts in full; being named in the
+    same crowded record counts for less, and two people whose lives did not
+    overlap are not linked by such a record at all."""
+
+    CROWD = [f'p-{i:02d}nbr00000' for i in range(20)]
+    ANN, OLD = 'p-cccccccccc', 'p-dddddddddd'
+
+    def _seed(self):
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(self.ANN, 'Ann Cole', surname='Cole', sex='F')
+        self._seed_person(self.OLD, 'Old Ned Easton', surname='Easton')
+        for i, pid in enumerate(self.CROWD):
+            self._seed_person(pid, f'Fairview Neighbour {i:02d}', surname=f'Neighbour{i:02d}')
+        # Two long interviews name Thomas and twenty neighbours each.
+        for sid in ('s-1111111111', 's-2222222222'):
+            self._seed_source(sid, 'Oral history', source_type='interview',
+                              people=[T] + self.CROWD)
+        # One letter has a fact naming Thomas and Ann together.
+        self._seed_source('s-3333333333', 'A letter', source_type='letter')
+        self._seed_claim('c-3333333333', 's-3333333333', 'note', 'Thomas wrote to Ann',
+                         persons=(T, self.ANN))
+
+    def _life(self, cid, pid, ctype, year):
+        sid = 's-' + cid[2:]
+        self._seed_source(sid, f'{ctype} record', source_type='vital-record')
+        self._seed_claim(cid, sid, ctype, f'{ctype} {year}', date_edtf=year, persons=(pid,))
+        self.conn.execute('UPDATE claims SET date_max = ? WHERE id = ?', (f'{year}-12-31', cid))
+
+    def test_a_shared_fact_outweighs_two_crowded_records(self):
+        self._seed()
+        self._run(linked=False)
+        names = [n['n'] for n in self._swarm()['nodes']]
+        self.assertEqual(names[0], 'Ann Cole')
+        nodes = self._by_name()
+        # The counts stay what they are: two shared sources.
+        self.assertEqual(nodes['Fairview Neighbour 00']['s'], 2)
+        self.assertLess(nodes['Fairview Neighbour 00']['w'], nodes['Ann Cole']['w'])
+
+    def test_people_whose_lives_did_not_overlap_share_no_crowded_record(self):
+        self._seed()
+        self._seed_source('s-4444444444', 'County history', source_type='book',
+                          people=[T, self.OLD])
+        self._life('c-5555555555', self.OLD, 'death', '1850')
+        self._life('c-6666666666', T, 'birth', '1880')
+        self._run(linked=False)
+        self.assertNotIn('Old Ned Easton', self._by_name())
+        self.assertNotIn('Old Ned Easton', self._noscript_list())
+
+    def test_a_sealed_death_record_does_not_decide_who_is_drawn(self):
+        # Ned's only death record is sealed: the shared chart cannot know
+        # when he died, so the county history still links him to Thomas.
+        self._seed()
+        self._seed_source('s-4444444444', 'County history', source_type='book',
+                          people=[T, self.OLD])
+        self._seed_source('s-5555555555', 'Sealed death record', source_type='vital-record',
+                          restricted=1)
+        self._seed_claim('c-5555555555', 's-5555555555', 'death', 'death 1850',
+                         date_edtf='1850', persons=(self.OLD,))
+        self.conn.execute("UPDATE claims SET date_max = '1850-12-31' WHERE id = 'c-5555555555'")
+        self._life('c-6666666666', T, 'birth', '1880')
+        self._run(linked=False)
+        self.assertIn('Old Ned Easton', self._by_name())
+
+    def test_a_fact_naming_both_keeps_them_linked_across_the_years(self):
+        self._seed()
+        self._seed_source('s-4444444444', 'County history', source_type='book')
+        self._seed_claim('c-4444444444', 's-4444444444', 'note', 'Named for his grandfather',
+                         persons=(T, self.OLD))
+        self._life('c-5555555555', self.OLD, 'death', '1850')
+        self._life('c-6666666666', T, 'birth', '1880')
+        self._run(linked=False)
+        self.assertIn('Old Ned Easton', self._by_name())
+
+
 class SwarmLinkTests(_SwarmBase):
 
     def test_a_bubble_links_only_a_page_the_site_built(self):
@@ -324,7 +400,7 @@ class SwarmPrivacyTests(_SwarmBase):
 
 class SwarmPageTests(_SwarmBase):
 
-    def test_the_chart_sits_under_the_family_tree_with_its_own_heading(self):
+    def test_the_chart_is_a_section_of_its_own_after_the_family_tree(self):
         self._seed_person(T, 'Thomas Hartley', surname='Hartley')
         self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
         self._spouses(T, W)
@@ -332,10 +408,11 @@ class SwarmPageTests(_SwarmBase):
         self._run(linked=False)
         page = self._read(f'persons/{T}.html')
         family = page.index('<section id="family"')
-        heading = page.index('>Who shares records with Thomas Hartley</h3>')
+        heading = page.index('>Who shares records with Thomas Hartley</h2>')
         self.assertLess(family, heading)
         self.assertLess(page.index('class="ptree-body"'), heading)
-        self.assertLess(heading, page.index('</section>', family))
+        # Not inside the Family section: that section closes before the chart.
+        self.assertLess(page.index('</section>', family), heading)
         # Loaded once the page's words are on the screen (fha-site.js).
         near = '.family-tree, .swarm, .person-map'
         self.assertIn(f'<script type="fha/lazy" data-src="../vendor/d3.min.js" data-near="{near}"></script>', page)

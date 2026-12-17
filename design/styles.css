@@ -490,6 +490,8 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
 .featured-more { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
 .featured-more > a { font-weight: 700; }
 .featured-words { color: var(--muted); font-size: var(--text-sm); }
+.featured-unchecked { color: var(--muted); font-size: var(--text-xs); margin: 0 0 var(--space-2); }
+.featured-unchecked[hidden] { display: none; }
 @media (max-width: 40rem) {
   .featured-article { grid-template-columns: minmax(0, 1fr); }
   .featured-pic img { max-height: 14rem; }
@@ -1720,6 +1722,7 @@ article.source .source-reads h2 { margin-top: 0; }
 .transcript h3, .transcript h4 { font-family: var(--font-sans); margin: var(--space-4) 0 var(--space-2); }
 .transcript .tr-page { font-size: var(--text-sm); color: var(--ink-soft); border-top: 1px solid var(--rule);
                        padding-top: var(--space-2); margin-top: var(--space-4); }
+.transcript .tr-legend { font-family: var(--font-sans); font-size: var(--text-xs); margin: var(--space-3) 0 0; }
 .transcript .tr-page-link { font-family: var(--font-sans); font-weight: 400; font-size: var(--text-xs); margin-left: var(--space-2); }
 .transcript .tr-mark, .transcript .tr-blank, .transcript .tr-time { font-family: var(--font-sans); font-size: 0.85em; color: var(--muted); }
 .transcript .tr-table td, .transcript .tr-table th { white-space: pre-wrap; padding: var(--space-1) var(--space-2);
@@ -2231,6 +2234,10 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .flag-low { color: var(--muted); }
 .flag-low::before { content: "\2248\00a0"; }        /* ≈ almost-equal: close, not proven */
 .flag-unconfirmed { color: var(--status-review-fg); font-style: italic; }
+/* A key fact an open question says may be another person's, and the
+   question beside it where the page may name it. */
+.flag-identity { color: var(--status-review-fg); white-space: normal; }
+.identity-question { font-family: var(--font-sans); font-size: var(--text-xs); color: var(--muted); }
 
 
 /* 7. FAMILY TREE — index-entry nodes; branch color as a name underline */

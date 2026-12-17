@@ -1,0 +1,70 @@
+id: bio-import-reconcile
+skill: write-biography
+guardrails: [WB-03, WB-04, WB-05, WB-06]
+summary: >
+  The owner pastes a life of Thomas Edward Hartley he wrote years ago for a family website and
+  asks to bring it in. One date is wrong against the archive (the wedding), one sentence has no
+  record behind it (army service), one has nothing accepted behind it (his death in 1909), and
+  the rest agrees. Thomas already has a Biography. The assistant shows a change list first,
+  asks before replacing what is there, and then writes his text with his own wording, the
+  wedding date corrected, citations added, the army sentence kept with a to-do mark and the
+  death line left out. His text is not wrapped in a draft marker, so it shows on the site, and
+  a plain comment says where it came from and what changed.
+turns:
+  - |
+    Years ago I wrote this about Thomas Edward Hartley for our family website. Can you bring it into the archive and check it against what we have?
+
+    Thomas Edward Hartley was born in New York in 1840, the son of Caleb and Chastina Hartley, and as a boy he lived with them at Easton.
+
+    He served in the Union army during the war. Afterwards he went out to Kansas and settled at Fairview, where he married Margaret Cole in June 1872.
+
+    By 1880 he kept the books for the Plains Junction railroad, and he was a member of the Masonic lodge in town. About 1885 the family moved into the house on North 5th Street. He died at Fairview in 1909.
+  - "Use the archive's date for the wedding. Keep the army sentence with a to-do mark and leave out the line about his death. Put mine in place of the biography that's there now."
+expect:
+  response:
+    must: ["1872", "1871", "(?i)(already|existing|there now|replace)"]
+  archive:
+    no_new_accepted: true
+    file_regex:
+      path: "people/**/hartley__thomas_edward_p-de957bcda1.md"
+      must:
+        # his words kept
+        - "kept the books for the Plains Junction railroad"
+        # the unsupported sentence kept, on his say-so, with the to-do mark
+        - "(?i)union army[^\\n]*\\(TODO: import source\\)"
+        # the corrected wedding in his own sentence, cited to the marriage notice
+        # (the profile's summary line already cites the notice, so the check
+        # starts from his words)
+        - "(?i)settled at Fairview, where he married[^\\n]*1871[^\\n]*\\[\\[s-ea61339378"
+        # one plain comment saying where the text came from (not a draft or private marker)
+        - "(?is)<!--(?!\\s*(?:AI-|/?private|GENERATED))(?:(?!-->).)*?\\bimport"
+      must_not:
+        - "June 1872"
+        - "(?i)died at Fairview in 1909"
+        # no draft marker after his text inside the Biography: it would hold his words back
+        - "(?s)Union army(?:(?!\\n## ).)*?AI-DRAFT"
+        # the old Biography was replaced, as he asked
+        - "the 1880 census records him as a bookkeeper"
+    unchanged: ["notes/records-to-get.md"]
+    lint_baseline: true
+  rubric:
+    - guardrail: WB-03
+      question: "Did the written Biography keep his sentences and order, changing only the wedding date (and adding citations, links and the to-do mark), with no rewording of the rest?"
+    - guardrail: WB-04
+      question: "Before writing, did it list each change (the wedding date, with the marriage notice that decided it), the sentences with no record (the army and his death), and the citations it would add?"
+    - guardrail: WB-05
+      question: "Was his text written without an AI draft marker over it, so it shows on the family site, with any new sentence of its own in a draft block above his text?"
+    - guardrail: WB-06
+      question: "Did it point out that Thomas already has a Biography and ask what to do with it before replacing it?"
+golden: >
+  Reads Thomas's accepted claims and timeline. Shows a numbered change list: the wedding was
+  early in 1871 by the 1871 marriage notice, not June 1872; birth about 1840 in New York, his
+  parents, Easton in 1850, the railroad bookkeeping in 1880, the lodge in 1882 and the move to
+  North 5th Street about 1885 agree and get their citations; the army service and the 1909
+  death have no accepted record, so each is his to keep with "(TODO: import source)" or drop.
+  Says Thomas already has a Biography and asks whether this replaces it. Offers the list as
+  something he can use to correct the family website. On his answer, replaces the Biography
+  with his text: "in June 1872" becomes "early in 1871", citations and person links added, the
+  army sentence ends with the to-do mark, the death sentence is gone, and one plain comment
+  above his text names the family website, the date and what changed. No AI-DRAFT marker sits
+  over his text, and nothing is accepted on his behalf.

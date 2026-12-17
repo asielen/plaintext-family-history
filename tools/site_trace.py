@@ -116,7 +116,9 @@ TRACE: dict[str, dict[str, Trace]] = {
             Feed(CLAIMS, 'birth,baptism,christening,death,burial,marriage,residence,occupation,'
                  'relationship', 'the accepted claims for birth, marriage, death and the like'),
             Feed(FIELD, 'birth,death', 'a guessed `birth:` or `death:` with no record behind it'),
-            Feed(FIELD, 'external_ids', 'the `external_ids:` (WikiTree, Ancestry) for the Elsewhere line')),
+            Feed(FIELD, 'external_ids', 'the `external_ids:` (WikiTree, Ancestry) for the Elsewhere line'),
+            Feed(NOTE, 'notes/questions.md', 'an open question whose `refs:` name the person and '
+                 'a fact\'s record marks that fact as maybe another person\'s')),
         'family-in-brief': _t(
             FACT_EDIT + ' Two records of one person: the merge-identities skill.',
             Feed(CLAIMS, 'relationship,marriage', 'the accepted relationship and marriage claims'),
@@ -155,8 +157,8 @@ TRACE: dict[str, dict[str, Trace]] = {
             'fha person edit {id} --section stories --text "..."; a shared story: '
             '`fha story edit NAME --text "..."`.',
             Feed(HEADING, 'Stories', 'the `## Stories` part of the person file'), _STORIES,
-            Feed(TOOLS, 'newspaper', 'the newspaper sources about this person; past ten, one with no '
-                 'transcript shows only in Records until it has one'),
+            Feed(TOOLS, 'newspaper', 'the newspaper sources about this person; one shows here only when its '
+                 'transcript has 60 or more words of its own, else it stays in Records'),
             ),
         'research-notes': _t(
             'fha person note {id} --section research --text "..." (or `fha person edit-note`)',
@@ -205,6 +207,11 @@ TRACE: dict[str, dict[str, Trace]] = {
         'children': _t(FACT_EDIT, Feed(CLAIMS, 'relationship', 'the accepted parent and child claims')),
     },
     'source': {
+        'summary': _t(
+            'Edit the `## Summary` part of {file} (the summarize-recording skill drafts one; '
+            '`fha confirm draft {id}` accepts it). A quote is a `quotes:` line there.',
+            Feed(HEADING, 'Summary', 'the `## Summary` part of the source record'),
+            Feed(FIELD, 'quotes', 'the `quotes:` lines of the source record')),
         'says': _t('Each claim is in {file}: the review-claims skill goes through them.',
                    Feed(CLAIMS, 'source', 'the claims written in this source record')),
         'people-named': _t(

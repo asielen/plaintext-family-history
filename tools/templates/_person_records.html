@@ -59,8 +59,9 @@
 {%- macro records_section(person, root_prefix) -%}
 {%- set rec = person.records %}
 {%- set n = rec.rows | length %}
+{%- set total = n + (rec.also | length) %}
 {{ section_open('records', page='person') }}
-<div class="sect-head"><h2 class="section-heading">Records</h2>{% if n %}<span class="sect-count">{{ '{:,}'.format(n) }} {{ 'record' if n == 1 else 'records' }}</span>{% endif %}</div>
+<div class="sect-head"><h2 class="section-heading">Records</h2>{% if n %}<span class="sect-count">{{ '{:,}'.format(total) }} {{ 'record' if total == 1 else 'records' }}</span>{% endif %}</div>
 {%- if n %}
 <div class="records-x" data-records>
 {%- if rec.bar %}
@@ -70,7 +71,7 @@
         search={'label': 'Search the records', 'placeholder': 'Search titles, where held, what they say',
                 'short': 'Search records'},
         pills={'key': 'type', 'label': 'Kind of record', 'options': rec.kinds, 'all_count': n},
-        sizes=[10, 25, 50], size=rec.page_size, ns='rec', count=rec.count_text) %}
+        sizes=[15, 25, 50], size=rec.page_size, ns='rec', count=rec.count_text) %}
     {%- if rec.decades | length > 1 %}
     {{ parts.dropdown('decade', 'Decade', rec.decades, any='Any decade', icon_name='date') }}
     {%- endif %}
@@ -112,6 +113,15 @@
   <p class="says-legend"><span aria-hidden="true">✓</span> agrees with this page · <span aria-hidden="true">⚠</span> differs · <span aria-hidden="true">~</span> agrees, says less · no mark: a fact this page has nothing to compare with, such as a home or a family tie</p>
 </aside>
 </div>
+{#- Records that only name the person, folded away from the ones that say
+    something about them (#838). -#}
+{%- if rec.also %}
+<details class="records-also" id="records-also">
+  <summary class="ctl">Also linked ({{ '{:,}'.format(rec.also | length) }})</summary>
+  <ul class="rrows">{{ _rows(rec.also) }}
+  </ul>
+</details>
+{%- endif %}
 {%- if rec.bar %}
 <script src="{{ root_prefix }}/vendor/fha-index.js" defer></script>
 {%- endif %}

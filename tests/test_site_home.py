@@ -1051,10 +1051,6 @@ class HomeFamilyFirstTests(_Home):
         self.assertIn('Fairview Champion', panel)
         self.assertNotIn('Far off', panel)
 
-    # Depends on the person-scales branch (and #903's reader-words helper):
-    # `_article_words` must drop whole-line bracketed editorial notes. Remove
-    # the expectedFailure once that has merged and this branch has merged master.
-    @unittest.expectedFailure
     def test_a_transcribers_bracketed_header_lines_are_not_the_excerpt(self):
         text = ('[Transcription of an obituary - FICTIONAL DOCUMENT for the example archive]\n'
                 '[Fairview Gazette, 4 March 1948, page 2]\n\n' + LONG_TEXT)

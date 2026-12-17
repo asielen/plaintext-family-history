@@ -7,12 +7,38 @@
 {#- A transcription or translation, formatted from the record's own words
     (`_transcript_to_html`), in the record's language and its direction. -#}
 {% macro text_block(t, lang, dir, which) -%}
-<div class="transcript" data-text-body="{{ which }}"{% if lang %} lang="{{ lang }}"{% endif %}{% if dir %} dir="{{ dir }}"{% endif %}>{% if t.unchecked %}<p class="note unchecked-note">{% if which == 'transcript' %}A computer read this from the image. No one has checked it against the original yet.{% else %}A computer wrote this translation. No one has checked it yet.{% endif %}</p>{% endif %}{{ t.html }}{% if t.notes_html %}<aside class="transcript-notes"><p class="note transcript-notes-label">Transcriber's notes: working notes kept with this file. They are not part of the record, and the family site leaves them out.</p>{{ t.notes_html }}</aside>{% endif %}</div>
+<div class="transcript" data-text-body="{{ which }}"{% if lang %} lang="{{ lang }}"{% endif %}{% if dir %} dir="{{ dir }}"{% endif %}>{% if t.unchecked %}<p class="note unchecked-note">{{ t.unchecked_note }}</p>{% endif %}{{ t.html }}{% if t.legend %}<p class="note tr-legend">{{ t.legend }}</p>{% endif %}{% if t.notes_html %}<aside class="transcript-notes"><p class="note transcript-notes-label">Transcriber's notes: working notes kept with this file. They are not part of the record, and the family site leaves them out.</p>{{ t.notes_html }}</aside>{% endif %}</div>
 {%- endmacro %}
 {#- The two sections that sit beside the scan when the record has one (and
     under the frame otherwise, or when the table has more columns than the
     column can hold), so they are drawn from one place. -#}
-{% macro says_section() -%}
+{#- What a long record is, above what it says: who talks with whom and on
+    what occasion, its chapters (a time plays from there when the recording
+    plays here) and a line or two in the speaker's own words
+    (`_source_summary`). -#}
+{% macro summary_section() -%}
+  {%- if source.summary %}{% set s = source.summary %}
+  {{ section_open('summary') }}
+  <h2 class="section-heading">{{ s.heading }}</h2>
+  {% if s.intro %}<div class="prose">{{ s.intro }}</div>{% endif %}
+  {% if s.chapters %}
+  <h3>Chapters</h3>
+  <ol class="chapters">
+    {% for c in s.chapters %}
+    <li>{% if c.time %}<span class="chapter-at">{% if c.part %}Part {{ c.part }}, {% endif %}{% if c.play %}<a class="play-from" href="{{ c.play.href }}#t={{ c.play.seconds }}" data-audio="{{ c.play.audio_id }}" data-t="{{ c.play.seconds }}">{{ c.time }}</a>{% else %}{{ c.time }}{% endif %}</span> {% endif %}{{ c.title }}</li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+  {% if s.quotes %}
+  <h3>In their own words</h3>
+  {% for q in s.quotes %}
+  <blockquote class="voice-quote">"{{ q.text }}" {{ q.who }}{% if q.play %} <a class="play-from" href="{{ q.play.href }}#t={{ q.play.seconds }}" data-audio="{{ q.play.audio_id }}" data-t="{{ q.play.seconds }}">hear it</a>{% endif %}</blockquote>
+  {% endfor %}
+  {% endif %}
+  </section>
+  {%- endif %}
+{%- endmacro %}
+{%- macro says_section() -%}
   {% if source.claims or workbench %}
   {{ section_open('says') }}
   <h2 class="section-heading">What this record says</h2>
@@ -28,7 +54,7 @@
     {% for c in source.claims %}
       <tr id="{{ c.row_id }}"{% if workbench and c.parked %} class="wb-parked"{% elif workbench and c.status == 'suggested' %} class="wb-suggested"{% endif %}>
         <td class="claim-mark{% if c.mark %} mark-{{ c.mark }}{% endif %}">{% if c.mark %}{% set m = source.marks[c.mark] %}<span aria-hidden="true" title="{{ m.words }}">{{ m.sign }}</span><span class="visually-hidden">{{ m.words }}</span>{% endif %}</td>
-        <td>{{ c.value }}{% if c.status == 'accepted' and c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}
+        <td>{{ c.value }}{% if c.status == 'accepted' and c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{% if c.identity %} <span class="claim-flag flag-identity">may belong to a different person of this name</span>{% endif %}
           {{- c.detail }}
           {%- if c.instead %}<span class="say-instead">{{ c.instead.who }}&rsquo;s page has {% if c.instead.date or c.instead.place %}{{ c.instead.date }}{% if c.instead.date and c.instead.place %} in {% endif %}{{ c.instead.place }}{% else %}a different record{% endif %}.</span>{% endif %}
           {%- if c.back_html %}<span class="row-back">{{ c.back_html }}</span>{% endif %}</td>
@@ -82,9 +108,25 @@
 {%- endmacro %}
 {#- The Files list. Each site lists its own (`build_source_page`): the family
     site its web copies, the preview every file, linking the original. -#}
+{#- On a record with a recording, the copies made from it fold under a
+    closed line, so the recording and its words lead
+    (`_mark_made_from_recording`). -#}
 {%- macro files_section(files) %}
   {{ section_open('files', page='source') }}
   <h2 class="section-heading">Files</h2>
+  {%- set lead = files | rejectattr('made') | list %}{% set more = files | selectattr('made') | list %}
+  {%- if lead %}
+  {{ file_list(lead) }}
+  {%- endif %}
+  {%- if more %}
+  <details class="files-more">
+    <summary>{{ more | length }} more file{{ 's' if more | length != 1 else '' }} made from the recordings</summary>
+    {{ file_list(more) }}
+  </details>
+  {%- endif %}
+  </section>
+  {% endmacro %}
+{%- macro file_list(files) -%}
   <ul class="files">
     {% for f in files %}
     <li{% if not f.thumb_href %} class="file-text"{% endif %}>
@@ -99,8 +141,7 @@
     </li>
     {% endfor %}
   </ul>
-  </section>
-  {% endmacro %}
+  {%- endmacro %}
 {#- What it reads (P2): the record's own words, with a switch when there is
     a translation too (both, one under the other, without script). A page
     heading that found its page of the scan says "See page 2"; with script
@@ -163,7 +204,7 @@
     frame: `side` is the family site's, drawn there alone (`shared_only`),
     and the preview's place for them under the frame is its own
     (`owner_only`), so one render holds both. -#}
-{% set side = has_record and not words_here and has_facts and not (workbench or source.has_play) and (source.claims | length) <= 5 and (source.people_named | length) <= 5 %}
+{% set side = has_record and not words_here and has_facts and not (workbench or source.has_play or source.summary) and (source.claims | length) <= 5 and (source.people_named | length) <= 5 %}
 {% set facts_below = words_here and has_facts %}
 <article class="source">
   {#- Two columns in one frame (P3): the title, the facts and the citation
@@ -244,12 +285,12 @@
       its words, and before the words in the page. -#}
   {% if facts_below %}
   <div class="source-facts">
-  {{ says_section() }}
+  {{ summary_section() }}{{ says_section() }}
   {{ people_section() }}
   </div>
   {% elif side %}{% call shared_only() %}
   <div class="source-facts">
-  {{ says_section() }}
+  {{ summary_section() }}{{ says_section() }}
   {{ people_section() }}
   </div>
   {% endcall %}{% endif %}
@@ -310,10 +351,10 @@
   {% endif %}
 
   {% if not (side or facts_below) %}
-  {{ says_section() }}
+  {{ summary_section() }}{{ says_section() }}
   {{ people_section() }}
   {% elif side %}{% call owner_only() %}
-  {{ says_section() }}
+  {{ summary_section() }}{{ says_section() }}
   {{ people_section() }}
   {% endcall %}{% endif %}
 
@@ -353,11 +394,11 @@
   {% include "_recording_script.html" %}{% endif %}
 
   {% if source.step %}
-  <nav class="source-step" aria-label="Records in date order">
+  <nav class="source-step" aria-label="{% if source.step.about %}Records about {{ source.step.about }}{% else %}Records{% endif %} in date order">
     {#- The arrow keeps to its own side of the title, so a long title never
         leaves it alone on a line. -#}
-    {% if source.step.prev %}<a class="step-prev" rel="prev" href="{{ source.step.prev.href }}"><small>Earlier record</small><span class="step-line">{{ icon('prev') }}<span>{{ source.step.prev.date }}{% if source.step.prev.date %}, {% endif %}{{ source.step.prev.title }}</span></span></a>{% endif %}
-    {% if source.step.next %}<a class="step-next" rel="next" href="{{ source.step.next.href }}"><small>Later record</small><span class="step-line"><span>{{ source.step.next.date }}{% if source.step.next.date %}, {% endif %}{{ source.step.next.title }}</span>{{ icon('next') }}</span></a>{% endif %}
+    {% if source.step.prev %}<a class="step-prev" rel="prev" href="{{ source.step.prev.href }}"><small>Earlier record{% if source.step.about %} about {{ source.step.about }}{% endif %}</small><span class="step-line">{{ icon('prev') }}<span>{{ source.step.prev.date }}{% if source.step.prev.date %}, {% endif %}{{ source.step.prev.title }}</span></span></a>{% endif %}
+    {% if source.step.next %}<a class="step-next" rel="next" href="{{ source.step.next.href }}"><small>Later record{% if source.step.about %} about {{ source.step.about }}{% endif %}</small><span class="step-line"><span>{{ source.step.next.date }}{% if source.step.next.date %}, {% endif %}{{ source.step.next.title }}</span>{{ icon('next') }}</span></a>{% endif %}
   </nav>
   {% endif %}
 

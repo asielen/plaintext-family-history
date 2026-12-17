@@ -69,8 +69,8 @@ SECTIONS: dict[str, dict[str, str]] = {
         'stories': 'Stories that mention the person',
         'research-notes': 'Research notes (the workbench only)',
         'open-questions': 'Open questions (the workbench only)',
-        'notes-research': 'Research notes, at the foot of the page',
-        'notes-questions': 'Open questions, at the foot of the page',
+        'notes-research': 'Research notes, above Records',
+        'notes-questions': 'Open questions, above Records',
         'question-log': 'The questions that name the person (the workbench only)',
         'research-links': 'Searches on other websites (the workbench only)',
         'family': 'The family tree',
@@ -84,6 +84,7 @@ SECTIONS: dict[str, dict[str, str]] = {
         'children': 'The children',
     },
     'source': {
+        'summary': 'What a long record is: who talks with whom, its chapters and quotes',
         'says': 'What the record says (its claims)',
         'people-named': 'The people the record names',
         'files': 'The record\'s files',

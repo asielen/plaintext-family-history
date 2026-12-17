@@ -75,6 +75,20 @@ class TownBoxRuleTests(unittest.TestCase):
                  mark('1886-01-01', HOME, MILLBROOK), mark('1890-01-01', HOME, MILLBROOK)]
         self.assertEqual(boxes(marks), [('Millbrook', 1880, None)])
 
+    def test_a_state_record_in_the_towns_own_state_stays_in_it(self):
+        # The soldiers' home record names only its county and California,
+        # the state Easton is in (#836): no move.
+        easton = town('Easton', 'California')
+        marks = [mark('1904-01-01', HOME, easton), mark('1907-01-01', HOME, state('California')),
+                 mark('1910-01-01', HOME, easton)]
+        self.assertEqual(boxes(marks, 1920), [('Easton', 1904, 1920)])
+        # A residence that names only another state is still a stay there.
+        ohio = town('Easton', 'Ohio')
+        plain = [mark('1904-01-01', HOME, ohio), mark('1907-01-01', HOME, state('California')),
+                 mark('1910-01-01', HOME, ohio)]
+        self.assertEqual(boxes(plain, 1920), [('Easton', 1904, 1907), ('California', 1907, 1910),
+                                              ('Easton', 1910, 1920)])
+
     def test_a_county_record_between_two_towns_stays_with_the_town_before(self):
         marks = [mark('1880-06-01', CENSUS, MILLBROOK),
                  mark('1885-01-01', HOME, state('Kansas')),
@@ -546,6 +560,67 @@ class LivedInEvidenceTests(unittest.TestCase):
         page = self._page([('residence', 'Living in Troyes', '1976', 'Troyes, France')])
         self.assertEqual(self._lived(page), 'Troyes')
         self.assertEqual(self._boxes(page), ['Troyes 1976'])
+
+
+class InstitutionInACountyTests(unittest.TestCase):
+    """A residence written as an institution and its county ("Soldiers'
+    Home, Riverton [County], California") names no town: it sits with the
+    town in its own state and never splits the long stay at the home in
+    two (#836). A county or state record in another state is still a stay
+    there, and a bracketed parish abroad is still a village."""
+
+    def _page(self, records, places=()):
+        from test_site import _Base
+
+        class Probe(_Base):
+            def runTest(self):
+                pass
+        probe = Probe()
+        probe.setUp()
+        try:
+            pid = 'p-aaaaaaaaaa'
+            probe._seed_person(pid, 'Thomas Hartley', surname='Hartley')
+            probe._seed_source('s-1111111111', 'Home register', source_type='other', people=(pid,))
+            for lid, name, hierarchy in places:
+                probe.conn.execute('INSERT INTO places(id, name, hierarchy) VALUES (?,?,?)',
+                                   (lid, name, hierarchy))
+            for n, (ctype, date, where) in enumerate(records, 1):
+                cid = f'c-{n:010d}'
+                lid = where if str(where).startswith('l-') else None
+                probe._seed_claim(cid, 's-1111111111', ctype, 'Living there', date_edtf=date,
+                                  place_text=None if lid else where, persons=(pid,))
+                if lid:
+                    probe.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', (lid, cid))
+            probe._run(linked=False)
+            return probe._read(f'persons/{pid}.html')
+        finally:
+            probe.tearDown()
+
+    def test_one_easton_box_from_1904(self):
+        page = self._page([('residence', '1904', 'l-hs0wwyd15z'),
+                           ('residence', '1907', "Soldiers' Home, Riverton [County], California"),
+                           ('residence', '1910', 'l-hs0wwyd15z')],
+                          [('l-hs0wwyd15z', 'Easton', 'Easton, Riverton County, California, USA')])
+        self.assertEqual(LivedInEvidenceTests._boxes(page), ['Easton 1904 to 1910'])
+        self.assertEqual(LivedInEvidenceTests._lived(page), 'Easton')
+        self.assertNotIn('Riverton 1907', page)
+
+    def test_years_at_a_hospital_in_another_state_are_a_stay_there(self):
+        hospital = 'State Hospital, Riverton County, California'
+        page = self._page([('census', '1900', 'Easton, Ohio'),
+                           ('residence', '1902', hospital), ('residence', '1905', hospital),
+                           ('census', '1910', hospital), ('residence', '1913', hospital),
+                           ('census', '1920', 'Easton, Ohio')])
+        self.assertEqual([b.split()[0] for b in LivedInEvidenceTests._boxes(page)],
+                         ['Easton', 'California', 'Easton'])
+
+    def test_a_bracketed_parish_abroad_is_still_its_village(self):
+        for written in ('Easton (parish), Somerset, England', 'Easton [Parish], Somerset, England'):
+            with self.subTest(written=written):
+                page = self._page([('census', '1841', written), ('census', '1851', written),
+                                   ('census', '1861', 'Wells, Somerset, England')])
+                self.assertEqual(LivedInEvidenceTests._boxes(page),
+                                 ['Easton 1841 to 1861', 'Wells 1861'])
 
 
 class BusyManPageTests(unittest.TestCase):
