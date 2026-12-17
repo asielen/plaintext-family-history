@@ -7619,8 +7619,20 @@ def _check_range_start_dates(registry: Registry, findings: list[Finding]) -> Non
 # capture knew: the paper (`newspaper:`), the date (`source_date:`) and the page
 # its Notes record ("Page 3"). Report only: the citation is the owner's text.
 
-_NOTES_PAGE_RE = re.compile(r'\b(?:page|p\.)\s*(\d+)\b', re.I)
-_CITE_PAGE_RE = re.compile(r'\b(?:page|pp?\.)\s*\d+|\bpages?\s+\d+', re.I)
+# The printed page, as the capture writes it into the Notes: right after the
+# date ("December 20, 1883, Page 3, via Newspapers.com"). A "page N" anywhere
+# else is something else (the image's own number, "Newspapers.com page
+# 5550001", another book), so it is not read.
+_NOTES_PAGE_RE = re.compile(r'\b\d{4},?\s+(?:page|pg\.|p\.)\s*(\d+)\b', re.I)
+_CITE_PAGE_RE = re.compile(
+    r'\b(?:pages?|pp?|pg)\b\.?:?\s*(?:no\.?\s*)?\d+|(?<![\d:])\d{1,3}:\d{1,2}(?![\d:])', re.I)
+_FENCED_RE = re.compile(r'```.*?```', re.S)
+
+
+def _lead_the_off(name: str) -> str:
+    """A paper's name for comparing: lower case, one space, no leading "The "."""
+    text = ' '.join(name.split()).casefold()
+    return text[4:] if text.startswith('the ') else text
 
 
 def _check_newspaper_citations(registry: Registry, findings: list[Finding]) -> None:
@@ -7634,15 +7646,14 @@ def _check_newspaper_citations(registry: Registry, findings: list[Finding]) -> N
         citation = ' '.join(str(meta.get('citation') or '').split())
         if not citation:
             continue
-        cite = citation.casefold()
         missing: list[str] = []
         paper = newspaper_name(meta.get('newspaper'))
-        if paper and ' '.join(paper.split()).casefold() not in cite:
+        if paper and _lead_the_off(paper) not in _lead_the_off(citation):
             missing.append(f'the paper ({paper})')
         year = re.match(r'\d{4}', str(meta.get('source_date') or '').strip())
         if year and year.group(0) not in citation:
             missing.append('the date')
-        page = _NOTES_PAGE_RE.search(registry.source_bodies.get(sid, ''))
+        page = _NOTES_PAGE_RE.search(_FENCED_RE.sub('', registry.source_bodies.get(sid, '')))
         if page and not _CITE_PAGE_RE.search(citation):
             missing.append(f'the page (p. {page.group(1)}, from its Notes)')
         if missing:

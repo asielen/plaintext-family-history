@@ -93,6 +93,31 @@ class LintTests(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn('page', found[0].message)
 
+    def test_the_add_ons_image_page_number_is_not_the_printed_page(self):
+        self.assertEqual(self._w213('"Home," Fairview Champion, 20 Dec 1883.',
+                         '\n## Notes\n\nNewspapers.com page 5550001, 1200 x 3000 pixels\n'), [])
+
+    def test_a_page_of_some_other_book_in_the_notes_is_not_the_printed_page(self):
+        self.assertEqual(self._w213('"Home," Fairview Champion, 20 Dec 1883.',
+                         '\n## Notes\n\nSee also the family Bible, page 12.\n'), [])
+
+    def test_other_ways_to_write_the_page_count(self):
+        for cite in ('"Home," Fairview Champion, 20 Dec 1883, pg. 3.',
+                     'Newspaper: Fairview Champion; Date: 20 Dec 1883; Page: 3.',
+                     '"Home," Fairview Champion, 20 Dec 1883, page no. 3.',
+                     '"Home," Fairview Champion, 20 Dec 1883, 3:2.'):
+            with self.subTest(cite=cite):
+                self.assertEqual(self._w213(cite,
+                    '\n## Notes\n\nFairview Champion, December 20, 1883, Page 3, via Newspapers.com\n'), [])
+
+    def test_a_leading_the_in_the_paper_name_is_ignored(self):
+        text = self.original.replace('newspaper: Fairview Champion', 'newspaper: The Fairview Champion')
+        self.path.write_bytes(text.encode('utf-8'))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            index_mod.build_index(self.root, {})
+            findings, _ = lint._run_lint_core(self.root, {})
+        self.assertEqual([f for f in findings if f.code == 'W213'], [])
+
     def test_a_full_citation_is_not(self):
         self.assertEqual(self._w213('"Home," Fairview Champion, 20 Dec 1883, p. 3.'), [])
 
