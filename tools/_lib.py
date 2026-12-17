@@ -3940,11 +3940,50 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # `persons:` leaves out, so a shared site counts them as named (SPEC §21). A
 # v22 index has no table, and a living informant named only there would let
 # the record's words publish; bump to force the rebuild.
-INDEX_SCHEMA_VERSION = 23
+# 24: claims.reviewed_by, who made the review decision (SPEC §8.4), so the
+# site can say "reviewed by AI, not yet checked by a person" instead of
+# "Facts last checked". A v23 index has no column, so bump to force the rebuild.
+INDEX_SCHEMA_VERSION = 24
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
 PHOTOINDEX_SCHEMA_VERSION = 2
+
+
+_AGENT_MARK_RE = re.compile(r'\(agent\)', re.IGNORECASE)
+_AGENT_NAME_RE = re.compile(
+    r'\s*(claude|codex|chatgpt|gpt|gemini|copilot|sonnet|opus|haiku|fable)(?![A-Za-z])(.*)$',
+    re.IGNORECASE | re.DOTALL)
+_AGENT_FOLLOW_RE = re.compile(r'\(|-bot\b|(?:opus|sonnet|haiku|fable)\b|v?\d', re.IGNORECASE)
+
+
+def reviewer_is_agent(reviewed_by: Any) -> bool:
+    """Whether a claim's `reviewed_by:` names an AI agent rather than a person.
+
+    SPEC §8.4: an agent writes its name followed by `(agent)` ("claude
+    (agent)"), and that is the form every tool reads. Values typed by hand
+    before that are read too, but only when they cannot be a person's name:
+    a model family as the first word (claude, codex, gpt, chatgpt, gemini,
+    copilot, sonnet, opus, haiku, fable) followed by "(", a model word or a
+    version number, or `-bot`: "claude (owner rule ...)", "Claude Opus",
+    "GPT-4o", "codex-bot". "Claude Dupont", "Claude", "Gemini Patel" and "Ai
+    Tanaka" are people. Blank or absent (an older claim) is not an agent:
+    nothing says who decided.
+    """
+    value = str(reviewed_by or '').strip()
+    if not value:
+        return False
+    if _AGENT_MARK_RE.search(value):
+        return True
+    m = _AGENT_NAME_RE.match(value)
+    if m is None:
+        return False
+    rest = m.group(2).strip()
+    if m.group(1).lower() in ('gpt', 'chatgpt') and rest[:1] == '-':
+        return True
+    return _AGENT_FOLLOW_RE.match(rest) is not None
+
+
 CACHE_SCHEMA_KEY = 'schema_version'
 
 # The `meta` row `fha photoindex` stamps with the fha.yaml settings the catalog
