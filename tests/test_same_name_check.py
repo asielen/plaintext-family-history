@@ -67,6 +67,25 @@ class AttachingSkillsRunTheCheckTests(unittest.TestCase):
                 self.assertIn('same-name-check', text)
                 self.assertIn('a death, burial or marriage', text)
 
+    def test_the_check_searches_first_given_name_and_surname_and_the_surname_alone(self) -> None:
+        # `fha find --sounds-like "Thomas Edward Hartley"` finds only Thomas
+        # Edward; "Thomas Hartley" also finds the Easton Thomas with no middle
+        # name. A middle name in the query hides the neighbour the check is for.
+        for name in ('process-source', 'review-claims', 'same-name-check'):
+            with self.subTest(skill=name):
+                text = re.sub(r'\s+', ' ', (SKILLS / name / 'SKILL.md').read_text(encoding='utf-8'))
+                self.assertIn('first given name and surname only', text)
+                self.assertIn('fha find --sounds-like "<first given name> <surname>"', text)
+                self.assertIn('fha find --sounds-like "<surname>"', text)
+                self.assertIn('a middle name shuts out the record that has none', text)
+
+    def test_the_check_speaks_of_two_people_not_two_men(self) -> None:
+        # The rule covers a woman's marriage and burial too.
+        for name in ('process-source', 'review-claims', 'same-name-check'):
+            with self.subTest(skill=name):
+                text = (SKILLS / name / 'SKILL.md').read_text(encoding='utf-8')
+                self.assertNotIn('two men', text)
+
 
 class SkillCommandsExistTests(unittest.TestCase):
     def test_every_command_and_flag_in_the_skill_exists(self) -> None:
