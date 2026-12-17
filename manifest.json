@@ -6,7 +6,7 @@
     {
       "path": ".agents/skills/README.md",
       "category": "operating",
-      "sha256": "794939448abf7cca401f3a8709be36a33bf2c7ff8d02c36d6cb3553adc35a54d",
+      "sha256": "cf63155e56700f1344783c3222bc22b85b8a2c0b62b75af22572a8783abf966c",
       "spec_version": "2.85",
       "src": ".claude/skills/README.md"
     },
@@ -216,7 +216,7 @@
     {
       "path": ".agents/skills/write-biography/SKILL.md",
       "category": "operating",
-      "sha256": "a0ea5f209d86a73fb46c48e60a7730c1977a298a04aeacc5e0a88d29eff02e28",
+      "sha256": "0d7dde22fe19ca9c04c8734ecebfb815f696d43feee29128600c8a77556e72c0",
       "spec_version": "2.85",
       "src": ".claude/skills/write-biography/SKILL.md"
     },
@@ -230,7 +230,7 @@
     {
       "path": ".claude/skills/README.md",
       "category": "operating",
-      "sha256": "794939448abf7cca401f3a8709be36a33bf2c7ff8d02c36d6cb3553adc35a54d",
+      "sha256": "cf63155e56700f1344783c3222bc22b85b8a2c0b62b75af22572a8783abf966c",
       "spec_version": "2.85"
     },
     {
@@ -410,7 +410,7 @@
     {
       "path": ".claude/skills/write-biography/SKILL.md",
       "category": "operating",
-      "sha256": "a0ea5f209d86a73fb46c48e60a7730c1977a298a04aeacc5e0a88d29eff02e28",
+      "sha256": "0d7dde22fe19ca9c04c8734ecebfb815f696d43feee29128600c8a77556e72c0",
       "spec_version": "2.85"
     },
     {
@@ -2824,7 +2824,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "e39ef5ad5795e58c4bdef02ae6421c83e11b86f69648003c21523745d3c3972b",
+      "sha256": "a961ee1474f856db06aa8a7f83e47c7b29c3e949e6dfbb56738a6adcedb1c670",
       "spec_version": "2.85",
       "src": "TOOLING.md"
     },
