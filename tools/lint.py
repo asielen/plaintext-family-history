@@ -440,6 +440,8 @@ configure_utf8_stdout()
 #                                   read as damaged and leave the whole transcription off for
 #    _check_range_start_dates    - W212: a source dated the first year of a year range in
 #                                   its own title (the collection's start, not the record's)
+#    _check_newspaper_citations  - W213: a newspaper source whose `citation:` leaves out the
+#                                   paper, the date or a page its Notes hold (#858)
 #    _check_private_fences       - W210: a private fence line missing its `-->`, or a
 #                                   closing fence line with no fence open (#827)
 #    _check_evidence_paths      - W137: a claim/prose cites a photos- or documents-
@@ -5230,6 +5232,8 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     _check_evidence_paths(registry, findings)
     # W212: a source dated the start year of a year range in its own title
     _check_range_start_dates(registry, findings)
+    # W213: a newspaper citation that leaves out the paper, date or page
+    _check_newspaper_citations(registry, findings)
 
     # W136: an accepted death, but the person is still treated as living
     _check_died_but_living(registry, findings, alias_map)
@@ -7606,6 +7610,46 @@ def _check_range_start_dates(registry: Registry, findings: list[Finding]) -> Non
                 f'in `source_date:` (`{span}`). If it was made on '
                 'one date of its own, put that date there.'))
             break
+
+
+# ── W213: a newspaper citation without the paper, date or page (#858) ───────
+#
+# The citation is the one string a relative copies. A clipping captured as
+# "J. Hartley Clerk, 1853. Newspapers.com. https://..." names none of what the
+# capture knew: the paper (`newspaper:`), the date (`source_date:`) and the page
+# its Notes record ("Page 3"). Report only: the citation is the owner's text.
+
+_NOTES_PAGE_RE = re.compile(r'\b(?:page|p\.)\s*(\d+)\b', re.I)
+_CITE_PAGE_RE = re.compile(r'\b(?:page|pp?\.)\s*\d+|\bpages?\s+\d+', re.I)
+
+
+def _check_newspaper_citations(registry: Registry, findings: list[Finding]) -> None:
+    """W213: a `source_type: newspaper` source with a `citation:` that does not
+    name its `newspaper:`, does not carry the year of its `source_date:`, or
+    lacks the page its Notes give ("Page 3"). A source with no citation at all
+    is not reported here; neither is one with no `newspaper:`."""
+    for sid, meta in sorted(registry.source_meta.items()):
+        if str(meta.get('source_type') or '').strip().lower() != 'newspaper':
+            continue
+        citation = ' '.join(str(meta.get('citation') or '').split())
+        if not citation:
+            continue
+        cite = citation.casefold()
+        missing: list[str] = []
+        paper = newspaper_name(meta.get('newspaper'))
+        if paper and ' '.join(paper.split()).casefold() not in cite:
+            missing.append(f'the paper ({paper})')
+        year = re.match(r'\d{4}', str(meta.get('source_date') or '').strip())
+        if year and year.group(0) not in citation:
+            missing.append('the date')
+        page = _NOTES_PAGE_RE.search(registry.source_bodies.get(sid, ''))
+        if page and not _CITE_PAGE_RE.search(citation):
+            missing.append(f'the page (p. {page.group(1)}, from its Notes)')
+        if missing:
+            findings.append(Finding('W', 'W213', registry.source_paths.get(sid, Path(sid)),
+                f'{fmt_id_display(sid)} is a newspaper clipping whose citation leaves out '
+                f'{", ".join(missing)}. Write it as "Clip title," Paper, date, p. N; '
+                'Newspapers.com (URL : accessed date), so what a relative copies names them.'))
 
 
 # ── W137: evidence pointed at by folder path, not by its source ID (#249) ────

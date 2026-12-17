@@ -12,6 +12,7 @@ import urllib.parse
 from datetime import datetime
 
 from capture import (
+    _today,
     domain_of,
     first_nonempty,
     meta_content,
@@ -65,6 +66,12 @@ def _parse_full_date(text: str | None) -> tuple[str | None, str | None]:
             continue
         return d.isoformat(), f'{d.day} {d.strftime("%b")} {d.year}'
     return None, None
+
+
+def _accessed_phrase() -> str:
+    """Today as `7 Aug 1884`, the way a citation writes an access date."""
+    day = datetime.strptime(_today(), '%Y-%m-%d').date()
+    return f'{day.day} {day.strftime("%b")} {day.year}'
 
 
 def _clip_id(url: str | None) -> str | None:
@@ -125,10 +132,13 @@ def extract(html: str, url: str | None) -> dict:
         citation_bits.append(cite_date)
     if page_no:
         citation_bits.append(f'p. {page_no}')
+    # "Title," Paper, date, p. N; Newspapers.com (URL : accessed date). The
+    # paper, date and page are what a relative copying this needs most, so
+    # they sit in the citation itself, not only in the Notes (#858).
     citation = ', '.join(citation_bits)
-    citation = (citation + '. ' if citation else '') + 'Newspapers.com.'
-    if url:
-        citation += f' {url}'
+    citation = (citation + '; ' if citation else '') + 'Newspapers.com'
+    accessed = _accessed_phrase()
+    citation += f' ({url} : accessed {accessed}).' if url else f' (accessed {accessed}).'
 
     external_links = [{'url': url}] if url else []
     clip_id = _clip_id(url)

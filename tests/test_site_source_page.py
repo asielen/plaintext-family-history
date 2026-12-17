@@ -1039,6 +1039,18 @@ class HeadTests(_SourcePage):
         self.assertIn('Held at</dt><dd>Fairview Champion</dd>', page)
         self.assertNotIn('Published in', page)
 
+    def test_a_held_at_of_unknown_prints_no_row(self):
+        # A relative never reads "Held at: unknown": the row is left out (#858).
+        self.seed_couple()
+        self.source('s-eeeeeeeeee', 'Wedding notice', source_type='newspaper', date='1866')
+        self.conn.execute("UPDATE sources SET repository = 'unknown' WHERE id = 's-eeeeeeeeee'")
+        self.claim('c-eeeeeeeeee', 's-eeeeeeeeee', 'marriage', '1866', [THOMAS, MARGARET],
+                   roles={THOMAS: 'spouse', MARGARET: 'spouse'})
+        self.build()
+        page = self.page('s-eeeeeeeeee')
+        self.assertNotIn('Held at', page)
+        self.assertNotIn('>unknown<', page)
+
     def test_the_scan_pages_through_every_picture_main_image_first(self):
         self.seed_couple()
         for name, role, primary in (('back.jpg', 'back', 0), ('front.jpg', 'front', 0),
