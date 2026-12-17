@@ -70,6 +70,23 @@ class ProseCommentTests(unittest.TestCase):
             self.assertIn('Public line.', out)
             self.assertNotIn('&lt;!--', out)
 
+    def test_a_stray_opener_never_swallows_the_paragraphs_below_it(self):
+        # An unclosed "<!--" in one paragraph must not run on to a later
+        # comment's "-->" and take the paragraphs between them off the page.
+        out = _render('Tom noted <!-- see the letter.\n\nHe served in the Union army.\n\n'
+                      f'{COMMENT}\n\nHe kept the books.')
+        self.assertIn('He served in the Union army.', out)
+        self.assertIn('see the letter', out)
+        self.assertIn('He kept the books.', out)
+        self.assertNotIn('imported', out)
+
+    def test_a_comment_over_lines_with_no_blank_line_is_hidden(self):
+        out = _render('He farmed.\n<!-- imported from a Word file,\nwedding year corrected -->\nHe died.')
+        self.assertNotIn('imported', out)
+        self.assertNotIn('wedding year', out)
+        self.assertIn('He farmed.', out)
+        self.assertIn('He died.', out)
+
     def test_text_that_only_looks_like_a_comment_opener_is_kept(self):
         # No closing "-->": not a comment, so the words still print.
         out = _render('He wrote <!-- and never finished.')

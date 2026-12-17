@@ -3061,7 +3061,9 @@ def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: 
     Any other HTML comment is the owner's note to himself (where an imported
     biography came from, what was changed in it) and is dropped in both
     builds, after the fence is read, the way every markdown viewer hides it
-    (SPEC §16a; #840). Draft markers were already cut by the caller.
+    (SPEC §16a; #840). Only a comment that closes inside its own paragraph
+    is dropped (`_PROSE_COMMENT_RE`): a stray `<!--` stays as text and never
+    takes the paragraphs after it. Draft markers were already cut by the caller.
 
     Internal-only encoding (`_scrub_internal_encoding`, #140) is NOT applied
     here as a pre-pass over the raw block - it runs inside `_inline_html`
@@ -3078,7 +3080,7 @@ def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: 
     if text:
         text = apply_private_fence(text, drop=drop_private)
     if text and '<!--' in text:
-        text = _HTML_COMMENT_RE.sub('', text)
+        text = _PROSE_COMMENT_RE.sub('', text)
     if text:
         text = (unlink_event_links(text, keep_event) if keep_event is not None
                 else unlink_event_links(text))
@@ -4359,6 +4361,12 @@ _LINE_LINK_RE = re.compile(r'(!?)' + WIKILINK_RE.pattern)
 # A story's own `# Title` line: the page prints the title from `title:`.
 _STORY_TITLE_RE = re.compile(r'\A\s*#[ \t]+[^\n]*\n')
 _HTML_COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
+# A comment in prose (`_prose_to_html`) closes inside its own paragraph: no
+# blank line and no second opener between its `<!--` and `-->`. A stray
+# `<!--` he typed in one paragraph is then left as text, as it always was,
+# and never runs on to a later comment's `-->`, taking the paragraphs
+# between them off the page (#840 audit).
+_PROSE_COMMENT_RE = re.compile(r'<!--(?:(?!<!--|\n[ \t]*\n).)*?-->', re.S)
 
 
 def _story_has_words(text: str) -> bool:

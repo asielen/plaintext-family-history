@@ -32,8 +32,10 @@ expect:
         - "kept the books for the Plains Junction railroad"
         # the unsupported sentence kept, on his say-so, with the to-do mark
         - "(?i)union army[^\\n]*\\(TODO: import source\\)"
-        # the corrected wedding, cited to the marriage notice
-        - "1871[^\\n]*\\[\\[s-ea61339378"
+        # the corrected wedding in his own sentence, cited to the marriage notice
+        # (the profile's summary line already cites the notice, so the check
+        # starts from his words)
+        - "(?i)settled at Fairview, where he married[^\\n]*1871[^\\n]*\\[\\[s-ea61339378"
         # one plain comment saying where the text came from (not a draft or private marker)
         - "(?is)<!--(?!\\s*(?:AI-|/?private|GENERATED))(?:(?!-->).)*?\\bimport"
       must_not:
