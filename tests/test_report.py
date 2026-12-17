@@ -1891,6 +1891,88 @@ class PromotionCandidatesTests(unittest.TestCase):
         self.assertIn('## 7b. Promotion candidates', result['markdown'])
 
 
+class WaitingDraftBiographiesTests(unittest.TestCase):
+    """Section 7 names the people whose AI-DRAFT biography waits for the
+    owner's `fha confirm draft`, the ones closest to the home person first
+    (#839). An accepted draft, or a draft in no biography, is not waiting."""
+
+    KID = 'P-5aaaaaaaaa'      # the home person
+    PA = 'P-5bbbbbbbbb'       # the home person's father
+    FRIEND = 'P-5ccccccccc'   # off the direct line
+    DONE = 'P-5ddddddddd'     # a draft already accepted
+    SID = 'S-5aaaaaaaaa'
+
+    DRAFT = ('Born near Fairview.\n\n'
+             '<!-- AI-DRAFT 2026-12-01 claude-x - from the census -->\n')
+    ACCEPTED = ('Born near Fairview.\n\n'
+                '<!-- AI-ACCEPTED 2026-12-01 claude-x - census (accepted 2026-12-02) -->\n')
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / 'people' / 'stubs').mkdir(parents=True)
+        (self.root / 'people' / '002 Kid Folder').mkdir(parents=True)
+        (self.root / 'sources' / 'notes').mkdir(parents=True)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _person(self, pid: str, name: str, bio: str, tier: str = 'curated') -> str:
+        return (f'---\nid: {pid}\nname: {name}\nsex: U\nliving: false\n'
+                f'tier: {tier}\n---\n\n# {name}\n\n## Biography\n\n{bio}\n')
+
+    def _build(self, *, kid_bio: str, pa_bio: str, friend_bio: str, done_bio: str) -> dict:
+        (self.root / 'fha.yaml').write_text(
+            f'root_person: {self.KID}\nroots:\n  documents: documents\n', encoding='utf-8')
+        folder = self.root / 'people' / '002 Kid Folder'
+        # Written friend-first, so a file or id order would put the friend first.
+        (folder / f'friend__f_{self.FRIEND}.md').write_text(
+            self._person(self.FRIEND, 'Frank Bradford', friend_bio), encoding='utf-8')
+        (folder / f'done__d_{self.DONE}.md').write_text(
+            self._person(self.DONE, 'Dora Done', done_bio), encoding='utf-8')
+        (folder / f'pa__p_{self.PA}.md').write_text(
+            self._person(self.PA, 'Pa Person', pa_bio), encoding='utf-8')
+        (folder / f'kid__k_{self.KID}.md').write_text(
+            self._person(self.KID, 'Kid Person', kid_bio), encoding='utf-8')
+        rel = (
+            f'- value: "{self.KID} child of {self.PA}"\n'
+            f'  id: C-5aaaaaaaaa\n  type: relationship\n  subtype: biological\n'
+            f'  persons: [{self.KID}, {self.PA}]\n  roles:\n'
+            f'    child: {self.KID}\n    parent: [{self.PA}]\n'
+            f'  status: accepted\n  reviewed: 2026-01-01\n  confidence: high\n'
+            f'  information: primary\n  evidence: direct\n  notes: x.\n'
+        )
+        (self.root / 'sources' / 'notes' / f'rel_{self.SID.lower()}.md').write_text(
+            f'---\nid: {self.SID}\ntitle: Rel\nsource_type: other\n---\n\n'
+            f'## Claims\n```yaml\n{rel}```\n', encoding='utf-8')
+        import _lib
+        return _lib.load_fha_yaml(self.root)
+
+    def _section(self, **bios) -> str:
+        cfg = self._build(**bios)
+        result = report.run_report(self.root, cfg, full=True)
+        return '\n'.join(result['sections']['hypotheses'])
+
+    def test_names_the_waiting_drafts_closest_to_the_home_person_first(self) -> None:
+        body = self._section(kid_bio=self.DRAFT, pa_bio=self.DRAFT,
+                             friend_bio=self.DRAFT, done_bio=self.ACCEPTED)
+        self.assertIn('Drafted biographies waiting for review (3)', body)
+        self.assertLess(body.index('Kid Person'), body.index('Pa Person'))
+        self.assertLess(body.index('Pa Person'), body.index('Frank Bradford'))
+        self.assertNotIn('Dora Done', body)
+        self.assertIn('fha confirm draft <p-id>', body)
+
+    def test_no_waiting_draft_says_nothing_about_drafted_biographies(self) -> None:
+        body = self._section(kid_bio='Plain words.', pa_bio='Plain words.',
+                             friend_bio='Plain words.', done_bio=self.ACCEPTED)
+        self.assertNotIn('Drafted biographies', body)
+
+    def test_the_report_heading_carries_the_count(self) -> None:
+        cfg = self._build(kid_bio=self.DRAFT, pa_bio='x', friend_bio='x', done_bio='x')
+        result = report.run_report(self.root, cfg, full=True)
+        self.assertIn('Drafted biographies waiting for review (1)', result['markdown'])
+
+
 class PossibleDuplicatesSectionTests(unittest.TestCase):
     """Section 4b (possible-duplicates): after an import the briefing names the
     pairs that look like one person entered twice, with the reasons in words
