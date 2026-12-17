@@ -85,7 +85,9 @@ class TownBoxRuleTests(unittest.TestCase):
         marks = [mark('1838-03-14', BIRTH, state('Ohio')), mark('1838-03-14', BIRTH, ASHFORD),
                  mark('1840-01-01', BIRTH, state('Ohio')),
                  mark('1865-01-01', HOME, MILLBROOK), mark('1870-06-01', CENSUS, MILLBROOK)]
-        self.assertEqual(boxes(marks), [('Ashford', 1838, 1865), ('Millbrook', 1865, None)])
+        # The Ohio records join Ashford; only births put him there, so the
+        # box ends at the last of them (#834).
+        self.assertEqual(boxes(marks), [('Ashford', 1838, 1840), ('Millbrook', 1865, None)])
 
     def test_a_single_visit_elsewhere_opens_no_box(self):
         marks = [mark('1870-06-01', CENSUS, MILLBROOK),
@@ -221,9 +223,37 @@ class TownBoxRuleTests(unittest.TestCase):
         self.assertEqual(boxes(marks), [('Ashford', 1920, None)])
 
     def test_a_birth_long_before_the_next_town_is_its_own_box(self):
+        # Its own box, but only for the birth year: nothing says he grew up
+        # there (#834).
         bergen = town('Bergen', 'Ohio')
         marks = [mark('1900-05-02', BIRTH, bergen), mark('1920-01-05', CENSUS, ASHFORD)]
-        self.assertEqual(boxes(marks), [('Bergen', 1900, 1920), ('Ashford', 1920, None)])
+        self.assertEqual(boxes(marks), [('Bergen', 1900, 1900), ('Ashford', 1920, None)])
+        self.assertEqual([b.lived for b in town_boxes(marks)], [False, True])
+
+    def test_a_birth_and_a_distant_death_is_no_lifelong_box(self):
+        # #834: born in Millbrook, died in Stowbridge, nothing else. The
+        # Millbrook box is the birth year only, and says no one lived there.
+        marks = [mark('1702-12-13', BIRTH, MILLBROOK), mark('1761-10-27', DEATH, STOWBRIDGE)]
+        self.assertEqual(boxes(marks, 1761), [('Millbrook', 1702, 1702)])
+        self.assertFalse(town_boxes(marks, 1761)[0].lived)
+
+    def test_a_birth_box_ends_at_the_last_record_placing_him_there(self):
+        # Born in Millbrook and married there; nothing else says he lived
+        # there, so the box runs to the wedding, not to the next town.
+        marks = [mark('1840-02-01', BIRTH, MILLBROOK), mark('1862-05-01', OTHER, MILLBROOK),
+                 mark('1880-06-01', CENSUS, STOWBRIDGE)]
+        self.assertEqual(boxes(marks), [('Millbrook', 1840, 1862), ('Stowbridge', 1880, None)])
+        self.assertEqual([b.lived for b in town_boxes(marks)], [False, True])
+
+    def test_a_birth_then_a_home_in_the_same_town_is_a_box_as_before(self):
+        marks = [mark('1840-02-01', BIRTH, MILLBROOK), mark('1880-06-01', HOME, MILLBROOK)]
+        self.assertEqual(boxes(marks, 1890), [('Millbrook', 1840, 1890)])
+        self.assertTrue(town_boxes(marks, 1890)[0].lived)
+
+    def test_born_and_died_in_one_town_lived_there(self):
+        marks = [mark('1840-02-01', BIRTH, MILLBROOK), mark('1901-05-01', DEATH, MILLBROOK)]
+        self.assertEqual(boxes(marks, 1901), [('Millbrook', 1840, 1901)])
+        self.assertTrue(town_boxes(marks, 1901)[0].lived)
 
     def test_the_papers_at_home_date_the_move_later(self):
         # The Millbrook paper still has him at home in 1881, after the 1880
@@ -268,7 +298,7 @@ class TownBoxRuleTests(unittest.TestCase):
         # but the first Millbrook record of his own is the 1860 census.
         marks = [mark('1850-03-01', BIRTH, STOWBRIDGE), mark('1851-01-01', NEWS, MILLBROOK),
                  mark('1860-06-01', CENSUS, MILLBROOK)]
-        self.assertEqual(boxes(marks), [('Stowbridge', 1850, 1860), ('Millbrook', 1860, None)])
+        self.assertEqual(boxes(marks), [('Stowbridge', 1850, 1850), ('Millbrook', 1860, None)])
 
     def test_the_first_box_never_opens_at_a_newspaper_item(self):
         marks = [mark('1849-05-01', OTHER, STOWBRIDGE), mark('1852-01-01', NEWS, MILLBROOK),
@@ -364,6 +394,17 @@ class TimelinePeriodsTests(unittest.TestCase):
                                 (['Living in Stowbridge'], 'Stowbridge', 1890, 1906)])
         self.assertEqual(self._laid(entries, boxes)[1:], [])
 
+    def test_lines_after_a_closed_box_sit_outside_until_the_next_box(self):
+        # A birth-town box closes at the birth year (#834): the years until
+        # the next town are in no box.
+        boxes = [dict(self._box('Bergen', '1900 1900-05-02', 1900, 1900), closed=True),
+                 self._box('Ashford', '1920 1920-01-05', 1920, 1950)]
+        entries = [self._line(1, 1900, '1900 1900-05-02'), self._line(2, 1900, '1900 1900-09-01'),
+                   self._line(3, 1912), self._line(4, 1930)]
+        self.assertEqual(self._laid(entries, boxes),
+                         [([1, 2], 'Bergen', 1900, 1900), ([3], None, None, None),
+                          ([4], 'Ashford', 1920, 1950)])
+
     def test_with_no_boxes_one_plain_period_holds_every_dated_line(self):
         self.assertEqual(self._laid([self._line(1, 1870), {'n': 2, 'year': None}], []),
                          [([1], None, None, None)])
@@ -405,6 +446,84 @@ class NewspaperMarkTests(unittest.TestCase):
                            ('event', 'Spoke at the Topeka fair', '1893')])
         self.assertIn('Clerk at the Topeka mill', page)
         self.assertNotIn('class="tl-place', page)
+
+
+class LivedInEvidenceTests(unittest.TestCase):
+    """Only records that can say someone lived somewhere make a town a home
+    (#834, #846): a birth alone gives a box for the birth year and no
+    "Lived in"; an event (a trip, a visit) never opens a box."""
+
+    def _page(self, claims):
+        from test_site import _Base
+
+        class Probe(_Base):
+            def runTest(self):
+                pass
+        probe = Probe()
+        probe.setUp()
+        try:
+            pid = 'p-aaaaaaaaaa'
+            probe._seed_person(pid, 'Thomas Hartley', surname='Hartley')
+            probe._seed_source('s-1111111111', 'Family papers', source_type='other',
+                               people=(pid,))
+            for n, (ctype, value, date, where, *sub) in enumerate(claims, 1):
+                probe._seed_claim(f'c-{n:010d}', 's-1111111111', ctype, value,
+                                  date_edtf=date, place_text=where, persons=(pid,),
+                                  subtype=sub[0] if sub else None)
+            probe._run(linked=False)
+            return probe._read(f'persons/{pid}.html')
+        finally:
+            probe.tearDown()
+
+    @staticmethod
+    def _boxes(page):
+        out = []
+        for m in re.finditer(r'<p class="tl-place(?![^"]*tl-place-none)[^"]*">(.*?)</p>', page, re.S):
+            out.append(' '.join(re.sub(r'<[^>]+>', ' ', m.group(1)).split()).replace('In ', '', 1))
+        return out
+
+    @staticmethod
+    def _lived(page):
+        m = re.search(r'<dt id="fact-lived-in">.*?</dt>\s*<dd>(.*?)</dd>', page, re.S)
+        return ' '.join(re.sub(r'<[^>]+>', ' ', m.group(1)).split()) if m else ''
+
+    def test_a_birth_and_a_distant_death_say_nowhere_was_home(self):
+        page = self._page([('birth', 'Born', '1702-12-13', 'Fairview, Kansas'),
+                           ('death', 'Died', '1761-10-27', 'Easton, Kansas')])
+        self.assertEqual(self._lived(page), '')
+        self.assertEqual(self._boxes(page), ['Fairview 1702'])
+        self.assertIn('Easton', page)   # the death line is still there
+
+    def test_a_birth_and_a_home_forty_years_on_in_that_town_is_a_box_as_before(self):
+        page = self._page([('birth', 'Born', '1840-02-01', 'Fairview, Kansas'),
+                           ('residence', 'Living in Fairview', '1880', 'Fairview, Kansas'),
+                           ('death', 'Died', '1890-03-01', 'Fairview, Kansas')])
+        self.assertEqual(self._lived(page), 'Fairview')
+        self.assertEqual(self._boxes(page), ['Fairview 1840 to 1890'])
+
+    def test_a_birth_and_censuses_elsewhere_are_unchanged(self):
+        page = self._page([('birth', 'Born', '1840-02-01', 'Fairview, Kansas'),
+                           ('census', 'In the census', '1841', 'Easton, Kansas'),
+                           ('census', 'In the census', '1850', 'Easton, Kansas')])
+        self.assertEqual(self._lived(page), 'Easton')
+        self.assertEqual(self._boxes(page), ['Easton 1840 to 1850'])
+
+    def test_events_abroad_open_no_box_and_no_lived_in(self):
+        page = self._page([
+            ('residence', 'Living in Fairview', '1962', 'Fairview, Kansas'),
+            ('event', 'A student from Troyes stayed with her', '1976', 'Troyes, France (1977 visit)',
+             'visit'),
+            ('event', 'Trip to France', '1977', 'Troyes, France', 'trip'),
+            ('residence', 'Living in Fairview', '1979', 'Fairview, Kansas')])
+        self.assertEqual(self._lived(page), 'Fairview')
+        self.assertEqual(len(self._boxes(page)), 1)
+        self.assertTrue(self._boxes(page)[0].startswith('Fairview 1962'))
+        self.assertIn('Troyes', page)   # still on the timeline
+
+    def test_a_residence_abroad_is_a_box_as_before(self):
+        page = self._page([('residence', 'Living in Troyes', '1976', 'Troyes, France')])
+        self.assertEqual(self._lived(page), 'Troyes')
+        self.assertEqual(self._boxes(page), ['Troyes 1976'])
 
 
 class BusyManPageTests(unittest.TestCase):

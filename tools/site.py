@@ -7664,7 +7664,9 @@ def timeline_periods(entries: list[dict], boxes: list[dict], home_line=None) -> 
       timeline's own sort key (`when`, "1880 1880-06-01"), so a box opens
       between two lines of one year exactly where its first record sits.
     - A line dated before the first box, or after the death that closes
-      the last (its `end`, else its year), sits outside every box.
+      the last (its `end`, else its year), sits outside every box. So does
+      a line after a `closed` box's last year (a birthplace no other
+      record makes a home, #834) and before the next box opens.
     - Each box is drawn once: the lines go down the page in the timeline's
       order, and a line whose date would put it back in an earlier box (a
       decade heading placed it later) stays in the box the lines have
@@ -7678,7 +7680,8 @@ def timeline_periods(entries: list[dict], boxes: list[dict], home_line=None) -> 
 
     `boxes` are dicts {'start' (the sort key of the box's first record),
     'lo', 'hi', ...}, oldest first; the last may carry an 'end', the sort
-    key of the last day the death could be on. `entries` carry a `year`
+    key of the last day the death could be on, and any may be 'closed',
+    holding no line after its `hi` year. `entries` carry a `year`
     (None for an undated line, which no period holds) and a `when`. With
     no boxes, one period holds every dated line.
 
@@ -7702,6 +7705,8 @@ def timeline_periods(entries: list[dict], boxes: list[dict], home_line=None) -> 
             at = after
         else:
             at = max([-1] + [i for i, b in enumerate(boxes) if b['start'] <= when(e)])
+            if 0 <= at < after - 1 and boxes[at].get('closed') and e['year'] > boxes[at]['hi']:
+                at += 0.5   # between a closed box and the next: in no box
         reached = max(at, reached)
         placed.append((e, reached))
     if home_line is not None:
@@ -7714,7 +7719,7 @@ def timeline_periods(entries: list[dict], boxes: list[dict], home_line=None) -> 
                 continue
             pos = next((n for n, (_e, j) in enumerate(placed) if j > i), len(placed))
             placed.insert(pos, (line, i))
-    placed = [(e, i if 0 <= i < after else None) for e, i in placed]
+    placed = [(e, i if 0 <= i < after and i == int(i) else None) for e, i in placed]
     out: list[dict] = []
     for e, i in placed:
         if out and out[-1]['_i'] == i:
@@ -7812,7 +7817,12 @@ def _set_aside_opening_name(text: str, names_by_person: dict[str, list[str]]
 # The records that say where a person lived, and so open a stay under
 # Lived in on their own (TOOLING §12). Records of any other
 # kind open one only when, at one place, they run over two or more years.
+# A birth opens a stay on the strip and the life map, but a stay only a
+# birth gives is a birthplace, never a "Lived in" town (#834).
 _HOME_CLAIM_TYPES = frozenset(('residence', 'census', 'birth', 'death'))
+# A place written as a visit or a trip ("Troyes, France (1977 visit)") is
+# never a home, whatever the record (#846).
+_VISIT_PLACE_RE = re.compile(r"\b(?:visit(?:s|ed|ing)?|trips?)\b", re.IGNORECASE)
 # The records that may place a person in a stay at all: the home records
 # above, and the person's own job and marriage.
 _STAY_CLAIM_TYPES = _HOME_CLAIM_TYPES | {'marriage', 'occupation'}
@@ -10535,6 +10545,9 @@ class _SiteBuilder:
         # The claims that mark a stay on each person's strip, for their
         # places map (`_person_place_spans` with `homes`).
         self._stay_claims: dict[str, set] = {}
+        # The places among those stays only a birth makes one (#834): a
+        # birthplace, never a Lived in town.
+        self._birth_only_stays: dict[str, set] = {}
         self._place_parents: set[str] | None = None
         # `_search_organizations`'s memo, read by the place pages and the search file.
         self._organizations_cache: list[dict] | None = None
@@ -17223,8 +17236,9 @@ class _SiteBuilder:
         # (`_person_town_boxes`), in their order, so Key facts and the
         # timeline never name different towns: a house, a ward or a street
         # a record gives is the town it is in, and a visit is no stay.
-        # With no box (every place the records give is a state or a
-        # country) it reads the stays themselves (`_person_places_lived`),
+        # With no box (no place the records give reads as a town, a state
+        # or a country) it reads the stays themselves, less a birthplace no
+        # other record makes a home (`_person_places_lived`),
         # each as the town it is in (`_town_of`), else its state, then its
         # country.
         places: list[str] = []
@@ -17233,11 +17247,15 @@ class _SiteBuilder:
             last = None
             for box in boxes:
                 key = box.town.key or box.town.name
-                if box.town.name and key != last:
+                # A birthplace nothing else makes a home is no Lived in
+                # town (#834): its box is there, its name is not here.
+                if box.town.name and box.lived and key != last:
                     last = key
                     places.append(self._town_html(box.town, page_dir))
         stays: list[site_towns.Town] = []
-        for text, lid in ((s['raw'] for s in lived) if not places else ()):
+        born_only = self._birth_only_stays.get(pid, set())
+        for text, lid in ((s['raw'] for s in lived if s['key'] not in born_only)
+                          if not boxes else ()):
             town = self._town_of(lid, text)
             if town.name and (not stays or (town.key or town.name) != (stays[-1].key or stays[-1].name)):
                 stays.append(town)
@@ -20542,7 +20560,7 @@ class _SiteBuilder:
         put the person there.
 
         Returns [{'key', 'short' (Markup), 'start', 'lo', 'hi' (None for an
-        open last box), 'claims'}]."""
+        open last box), 'claims', 'lived', 'closed'}]."""
         out = []
         for b in self._person_town_boxes(pid):
             name = _escape(b.town.name)
@@ -20550,14 +20568,18 @@ class _SiteBuilder:
             if lid and lid in self.place_pages:
                 href = html.escape(_rel_href(self.places_dir / _page_filename(lid), page_dir), quote=True)
                 name = f'<a href="{href}">{name}</a>'
+            # A birthplace no other record makes a home closes at its last
+            # record there (`closed`): the years until the next town sit in
+            # no box (#834).
             out.append({'key': b.town.key, 'short': self._markup(name), 'start': b.start,
-                        'lo': b.lo, 'hi': b.hi, 'last': b.last, 'claims': list(b.claims)})
+                        'lo': b.lo, 'hi': b.hi, 'last': b.last, 'claims': list(b.claims),
+                        'lived': b.lived, 'closed': not b.lived})
         # The last box ends at the death: a line after it (the funeral a
         # week later) sits outside every box.
         died = self._family_events(pid).get('death') or {}
         years = (self._claim_years(died['date_edtf'], died.get('date_min'))
                  if died.get('date_edtf') else None)
-        if out and years and died.get('date_max'):
+        if out and out[-1]['lived'] and years and died.get('date_max'):
             out[-1]['end'] = f'{years[1]:04d} {died["date_max"]}'
         return out
 
@@ -20577,10 +20599,11 @@ class _SiteBuilder:
         place as this build names it, `_shared_place`): on a shared build no
         restricted claim, no claim on a withheld source and none withheld for
         a living person's sake, so a box never names a town only a withheld
-        record gives. A burial, a military record (a posting), and a name,
-        tie or note give no mark; nor does someone else's record (her son's
-        birth, a job he was the employer on) or one that only mentions the
-        person. A census (or a residence from a census record) and a
+        record gives. A burial, a military record (a posting), a name, tie
+        or note, an `event` claim (a trip, a visit) and any record whose
+        place is written as a visit or a trip give no mark; nor does
+        someone else's record (her son's birth, a job he was the employer
+        on) or one that only mentions the person. A census (or a residence from a census record) and a
         residence or directory entry are home records, a residence from a
         newspaper too; the person's own birth and death are kept apart
         (`town_boxes` says when each opens a town), and their own marriage
@@ -20624,6 +20647,10 @@ class _SiteBuilder:
             ctype = str(r['type'] or '').strip().lower()
             stype = str(r['source_type'] or '').strip().lower()
             if ctype in _NO_BOX_TYPES:
+                continue
+            if ctype == 'event' or _VISIT_PLACE_RE.search(str(r['place_text'] or '')):
+                # A trip, a visit, a party: never a home, however many
+                # years apart (#846). Its line sits in the box of its date.
                 continue
             if died_by and str(r['date_min'] or '') > died_by:
                 continue   # after the death: the funeral, the estate sale
@@ -20817,6 +20844,8 @@ class _SiteBuilder:
                 continue
             if homes and not _is_home_record(r['type'], r['source_type']):
                 continue
+            if homes and _VISIT_PLACE_RE.search(str(r['place_text'] or '')):
+                continue   # "Troyes, France (1977 visit)" is never a home (#846)
             if homes and r['type'] not in _VITAL_LABELS and pid not in claim_subjects(
                     r['type'], claim_role_pairs(
                         (p['person_id'], p['role']) for p in self.conn.execute(
@@ -20874,7 +20903,7 @@ class _SiteBuilder:
                           'when': r['date_min'] or '',
                           'home': (r['type'] in _HOME_CLAIM_TYPES
                                    or str(r['source_type'] or '').strip().lower() == 'directory'),
-                          'cid': r['id'],
+                          'cid': r['id'], 'birth': r['type'] == 'birth',
                           'label': (text if own_words and lid == (r['place_id'] or None)
                                     else None, lid)})
         if homes:
@@ -20893,15 +20922,22 @@ class _SiteBuilder:
                     runs[-1].append(m)
                 else:
                     runs.append([m])
-            marks = [m for run in runs
-                     if any(m['home'] for m in run)
-                     or max(m['hi'] for m in run) > min(m['lo'] for m in run)
-                     for m in run]
+            def stay(run):
+                return (any(m['home'] for m in run)
+                        or max(m['hi'] for m in run) > min(m['lo'] for m in run))
+            runs = [run for run in runs if stay(run)]
+            marks = [m for run in runs for m in run]
             if fold_addresses:
                 self._stay_claims[pid] = {m['cid'] for m in marks}
+                # A place whose every stay is one only its birth makes is a
+                # birthplace, not a Lived in town (#834).
+                kept = {run[0]['key'] for run in runs
+                        if (rest := [m for m in run if not m['birth']]) and stay(rest)}
+                self._birth_only_stays[pid] = {run[0]['key'] for run in runs} - kept
         for m in marks:
             m.pop('home', None)
             m.pop('cid', None)
+            m.pop('birth', None)
         spans = place_spans(marks)
         self._place_spans_cache[memo_key] = spans
         return spans
