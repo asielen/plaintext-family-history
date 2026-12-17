@@ -841,7 +841,19 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Taking every visitor's record off the timeline.** A church would lose its funerals, a port its arrivals and a park its reunions: those happened there, whoever came.
 - **A separate "Visitors" section.** A second named section for a line of names adds a heading, a menu item and a section name to learn, for less than one line.
 
-## 43. Links between records read what the records say about one person
+## 43. A transcript's working notes end at one heading
+
+**The rule.** A transcript keeps notes about the work under `## Transcriber's notes` (or `## Notes on this transcript`), as its last section. Everything from that heading to the end of the file stays off every shared copy; the owner's preview shows it after the words, labelled as not part of the record. `fha lint` (W211) points at notes kept under any other heading, or a claim id in the printed words.
+
+**Why.** Transcripts were ending with sections about the work: claim ids, a correction history, remarks comparing one person's page with another's, at times a living relative's name. The site printed them as the record's words. One fixed heading lets a person and an agent both write notes beside the words, and lets every tool cut them with one rule that fits in a sentence.
+
+**Rejected.**
+
+- **Ending the notes at the next heading.** A heading inside the notes would then print the rest of them; cutting to the end of the file fails closed, and the notes go last.
+- **Guessing notes from their words (ids, "corrected", dates).** A guess either prints notes it missed or cuts the record's own words. The guess is lint's job, as a warning the owner reads, not the site's.
+- **Requiring a private fence around the notes.** A fence also keeps them home, but one missing its `-->` hides everything after it, and an agent writing notes forgets the fence more easily than a heading.
+
+## 44. Links between records read what the records say about one person
 
 **The rule.** Three links between records weigh what the records say. "Same place and time" on a source page leaves out a fact whose dates span more than ten years, lists the record written nearest in time first, and calls a record written more than 25 years apart "Same place" only. "Earlier record" and "Later record" step through the records of the page's main person, the one most of its facts are about. The chart of who shares records counts a fact naming both people in full, counts a record that only names them both for less when it names more than ten people, and draws nobody tied only by such a record to a person whose life did not overlap theirs.
 

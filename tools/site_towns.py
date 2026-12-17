@@ -1078,7 +1078,9 @@ class Mark:
     counts at and `reach` the last year it covers (a residence "1913/1919"
     reaches 1919). `kind` is one of CENSUS, HOME (a residence or directory
     entry), BIRTH, DEATH, OTHER, NEWS (a newspaper item). `town` is the place read as a town
-    (`TownReader.town_of`, as the build names it)."""
+    (`TownReader.town_of`, as the build names it). `stay` says whether a
+    date over years means years there (a job, a residence "1913/1919"),
+    not one day the records cannot pin down (a wedding "1860/1862")."""
 
     when: str
     year: int
@@ -1086,6 +1088,7 @@ class Mark:
     kind: str
     town: Town
     claim_id: str = ''
+    stay: bool = True
 
 
 @dataclass
@@ -1098,7 +1101,10 @@ class Box:
     there that put the person in the town in this box, oldest first, which
     `fha site trace` names and a box with no line of its own cites. `last`
     is the last year those records reach, so an open last box runs at
-    least that far."""
+    least that far. `lived` is False for a birthplace no other record makes
+    a home (take the birth away and the records there no longer put the
+    person in the town, and none runs over years): that box ends at its last record there, the birth
+    year for a birth alone, and Key facts' Lived in leaves it out."""
 
     town: Town
     start: str
@@ -1106,6 +1112,7 @@ class Box:
     hi: int | None
     claims: list[str]
     last: int = 0
+    lived: bool = True
 
 
 def town_boxes(marks: Iterable[Mark], death_year: int | None = None) -> list[Box]:
@@ -1150,7 +1157,10 @@ def town_boxes(marks: Iterable[Mark], death_year: int | None = None) -> list[Box
          opens the next town's box.
       6. Each stay left is a box, opening at its first record that is no
          newspaper item and running to the next box's opening record, the
-         last to the death year.
+         last to the death year. A stay only its birth establishes (take
+         the birth away and its own records no longer put the person there,
+         and none of them runs over years) is a birthplace, not a home: its box ends at its last record (the
+         birth year, for a birth alone) and is marked not `lived`.
 
     Pure: the records come in, the boxes go out, so the rule is tested on
     its own (tests/test_site_place_boxes.py)."""
@@ -1258,15 +1268,28 @@ def town_boxes(marks: Iterable[Mark], death_year: int | None = None) -> list[Box
         named = [m.town for m in own if m.town.key == key] or [first.town]
         label = next((t for t in named if t.place_id), named[0])
         nxt = _opening(stays[n + 1]) if n + 1 < len(stays) else None
-        if nxt is not None:
-            hi: int | None = max(nxt.year, first.year)
+        last = max(max(m.reach, m.year) for m in own)
+        rest = [m for m in own if m.kind != BIRTH]
+        # Without the birth: a home record, records on two dates, or one
+        # record over years there, a newspaper's too (the obituary's
+        # teacher there from 1978 to 2012).
+        home = (_establishes({'marks': rest})
+                or any(m.reach > m.year and m.stay for m in rest))
+        hi: int | None
+        if not home:
+            # Born here, and nothing after says they stayed: the box ends at
+            # the last record placing them here, never at the next town or
+            # the death (#834).
+            hi = last if nxt is None else max(min(last, nxt.year), first.year)
+        elif nxt is not None:
+            hi = max(nxt.year, first.year)
         elif death_year is not None:
             hi = max(death_year, first.year)
         else:
             hi = None
         boxes.append(Box(label, first.when, first.year, hi,
                          list(dict.fromkeys(m.claim_id for m in own if m.claim_id)),
-                         max(max(m.reach, m.year) for m in own)))
+                         last, home))
     return boxes
 
 

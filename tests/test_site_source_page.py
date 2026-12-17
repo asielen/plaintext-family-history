@@ -215,6 +215,10 @@ class HouseholdPrivacyTests(_SourcePage):
         self.assertEqual(re.findall(r'id="(answers-\d+)"', page),
                          ['answers-1', 'answers-2', 'answers-3'])
         main = page[page.index('<main'):page.index('</main>')]
+        # The household says nothing of who was left out. The one line under
+        # "What this record says" (a claim kept without its sentence, #869)
+        # names no one and is the only mention of anything private.
+        main = main.replace('Some details are kept private in this copy.', '')
         self.assertNotRegex(main, r'(?i)left out|withheld|living person|private')
 
     def test_the_owners_preview_shows_everyone(self):
@@ -326,6 +330,37 @@ class TranscriptionTests(_SourcePage):
             self.assertNotIn('&lt;!--', page)
         self.assertEqual(self.damage_warnings(shared) + self.damage_warnings(linked), [])
 
+    HEADER = ('# Transcript - Letter from Ruth [s-eeeeeeeeee]\n\n'
+              'Read and typed out from letter.jpg by an AI pass. The image is the evidence of '
+              'record; this text is an index into it, not a substitute for it. Uncertain readings '
+              'are marked in line: `[illegible]`, `[word?]`, `[unclear: a or b]`, `[sic]`.\n\n'
+              '[Letter]\n\n')
+
+    def test_the_companion_files_header_is_not_printed_as_the_words(self):
+        # A reader sees the disclosure the site writes, then the letter: not
+        # the title again with an archive id, the file's name or its role.
+        self.put_transcript(self.HEADER + 'Dear sister, the wheat is in.\n\n' + self.OPEN + '\n')
+        _s, shared_page, _l, linked_page = self.both_sites()
+        for page in (shared_page, linked_page):
+            box = re.search(r'<div class="transcript" data-text-body="transcript"[^>]*>(.*?)</div>',
+                            page, re.S).group(1)
+            self.assertIn('Dear sister, the wheat is in.', box)
+            for stray in ('Transcript - ', 's-eeeeeeeeee', 'letter.jpg', 'Read and typed out',
+                          'evidence of record', '[Letter]', 'Uncertain readings'):
+                self.assertNotIn(stray, box)
+            self.assertEqual(page.count(self.NOTE), 1)
+
+    def test_the_legend_shows_only_when_a_mark_is_in_the_words(self):
+        self.put_transcript(self.HEADER + 'Dear sister, the wheat is in.\n')
+        _s, plain, _l, _lp = self.both_sites()
+        self.assertNotIn('tr-legend', plain)
+        self.put_transcript(self.HEADER + 'Dear [Hartlee?], the wheat is in. Some [illegible] words.\n')
+        _s, marked, _l, _lp = self.both_sites()
+        legend = re.search(r'<p class="note tr-legend">(.*?)</p>', marked, re.S).group(1)
+        self.assertIn('[illegible]', legend)
+        self.assertIn('[word?]', legend)
+        self.assertNotIn('[sic]', legend)
+
     def test_a_marker_on_the_first_line_shows_with_the_note_too(self):
         self.put_transcript(f'{self.OPEN}\nDear sister, the wheat is in.\n')
         _s, shared_page, _l, linked_page = self.both_sites()
@@ -390,6 +425,92 @@ class TranscriptionTests(_SourcePage):
                     self.assertNotIn('AI-DRAFT', page)
                     self.assertNotIn('&lt;!--', page)
                 self.assertEqual(self.damage_warnings(shared) + self.damage_warnings(linked), [])
+
+    NOTES_LABEL = "Transcriber's notes: working notes kept with this file."
+    WITH_NOTES = ('> My parents were living in Fairview, so I stayed at home.\n\n'
+                  "## Transcriber's notes\n\n"
+                  'Claim c-0000000001 joined two separate sentences; corrected 2026-08-16.\n'
+                  'The archive has no siblings for him. Same mistake as the conflation found '
+                  "on John Hartley's page.\n")
+
+    def test_working_notes_never_reach_the_family_site(self):
+        # The issue's repro: the claim id and the research remark are not on
+        # the shared page, the record's words are.
+        self.put_transcript(self.WITH_NOTES)
+        _s, shared_page, _l, linked_page = self.both_sites()
+        self.assertIn('My parents were living in Fairview', shared_page)
+        for words in ('c-0000000001', 'siblings for him', "Transcriber's notes",
+                      'Transcriber&#39;s notes', 'corrected 2026-08-16'):
+            self.assertNotIn(words, shared_page)
+        self.assertNotIn('transcript-notes', shared_page)
+
+    def test_the_owner_preview_shows_the_notes_under_a_label_after_the_words(self):
+        self.put_transcript(self.WITH_NOTES)
+        _s, _sp, _l, linked_page = self.both_sites()
+        self.assertIn('c-0000000001', linked_page)
+        self.assertIn('siblings for him', linked_page)
+        label = linked_page.replace('&#39;', "'").index(self.NOTES_LABEL)
+        page = linked_page.replace('&#39;', "'")
+        self.assertLess(page.index('My parents were living'), label)
+        self.assertLess(label, page.index('c-0000000001'))
+        self.assertIn('not part of the record', page)
+        # The notes sit inside the words' own box, so the text switch hides
+        # them with their transcription.
+        box = page[page.index('data-text-body="transcript"'):]
+        self.assertLess(box.index('c-0000000001'), box.index('</aside>'))
+
+    def test_notes_inside_a_private_fence_cut_everything_after_on_the_family_site(self):
+        self.put_transcript('Dear sister, the wheat is in.\n<!-- private -->\n'
+                            "## Transcriber's notes\nAunt owes us money.\n<!-- /private -->\n"
+                            'Remark after the fence.\n')
+        _s, shared_page, _l, linked_page = self.both_sites()
+        self.assertIn('Dear sister, the wheat is in.', shared_page)
+        self.assertNotIn('owes us money', shared_page)
+        self.assertNotIn('Remark after the fence', shared_page)
+        self.assertIn('Remark after the fence', linked_page)
+
+    def test_notes_before_the_words_leave_them_off_with_a_build_warning(self):
+        # Fail closed: nothing after the heading prints, and the build says
+        # why the record lost its words, and what to do.
+        self.put_transcript("**Transcriber's notes:**\nAunt Rose Smith (living).\n\n"
+                            '[Page 1]\nDear sister, the wheat is in.\n')
+        shared = self.build()
+        page = self.page('s-eeeeeeeeee')
+        self.assertNotIn('Aunt Rose', page)
+        self.assertNotIn('Dear sister', page)
+        warned = [m for m in shared['messages'] if "Transcriber's notes" in m]
+        self.assertEqual(len(warned), 1, shared['messages'])
+        self.assertIn('letter-transcript_s-eeeeeeeeee.md', warned[0])
+        self.assertIn('end of the file', warned[0])
+
+    def test_notes_after_only_a_title_still_warn(self):
+        self.put_transcript("# Letter of 1880\n\n## Transcriber's notes\n\nRe-read.\n\n"
+                            '[Page 1]\nDear sister, the wheat is in.\n')
+        shared = self.build()
+        warned = [m for m in shared['messages'] if "Transcriber's notes" in m]
+        self.assertEqual(len(warned), 1, shared['messages'])
+
+    def test_near_miss_note_headings_never_reach_the_family_site(self):
+        for heading in ('**Transcriber\'s notes**', "Transcriber's notes:", "## Transcriber's note",
+                        "Transcriber's notes\n---", "[Transcriber's notes]",
+                        "## Transcriber's notes (2025)", 'Transcription notes'):
+            with self.subTest(heading=heading):
+                self.conn.execute('DELETE FROM source_files')
+                self.put_transcript(f'Dear sister, the wheat is in.\n\n{heading}\n\n'
+                                    'Aunt Rose Smith (living).\n')
+                self.build()
+                page = self.page('s-eeeeeeeeee')
+                self.assertIn('Dear sister, the wheat is in.', page)
+                self.assertNotIn('Aunt Rose', page)
+
+    def test_an_unchecked_reading_with_notes_keeps_its_note_and_drops_the_notes(self):
+        self.put_transcript(f'Dear sister, the wheat is in.\n\n{self.OPEN}\n\n'
+                            "## Notes on this transcript\n\nc-0000000001 re-read.\n")
+        shared, shared_page, _l, _lp = self.both_sites()
+        self.assertIn(self.NOTE, shared_page)
+        self.assertIn('Dear sister, the wheat is in.', shared_page)
+        self.assertNotIn('c-0000000001', shared_page)
+        self.assertEqual(self.damage_warnings(shared), [])
 
     def test_a_private_fence_in_a_draft_pair_is_cut_on_the_shared_site_only(self):
         self.put_transcript(f'{self.OPEN}\nDear sister.\n<!-- private -->Aunt owes us money.'
@@ -1040,6 +1161,18 @@ class HeadTests(_SourcePage):
         self.assertIn('Held at</dt><dd>Fairview Champion</dd>', page)
         self.assertNotIn('Published in', page)
 
+    def test_a_held_at_of_unknown_prints_no_row(self):
+        # A relative never reads "Held at: unknown": the row is left out (#858).
+        self.seed_couple()
+        self.source('s-eeeeeeeeee', 'Wedding notice', source_type='newspaper', date='1866')
+        self.conn.execute("UPDATE sources SET repository = 'unknown' WHERE id = 's-eeeeeeeeee'")
+        self.claim('c-eeeeeeeeee', 's-eeeeeeeeee', 'marriage', '1866', [THOMAS, MARGARET],
+                   roles={THOMAS: 'spouse', MARGARET: 'spouse'})
+        self.build()
+        page = self.page('s-eeeeeeeeee')
+        self.assertNotIn('Held at', page)
+        self.assertNotIn('>unknown<', page)
+
     def test_the_scan_pages_through_every_picture_main_image_first(self):
         self.seed_couple()
         for name, role, primary in (('back.jpg', 'back', 0), ('front.jpg', 'front', 0),
@@ -1215,7 +1348,9 @@ class RedesignedSourcePageTests(_SourcePage):
         self.conn.execute("UPDATE claims SET place_text = 'Fairview' WHERE id = 'c-bbbbbbbbbb'")
         self.build()
         page = self.page(CENSUS)
-        self.assertRegex(page, r'<dd>[^<]*(Columbus, Ohio · Fairview|Fairview · Columbus, Ohio)')
+        # The household lived in Columbus in 1850; Fairview is where a birth was.
+        self.assertRegex(page, r'Place</dt><dd>Columbus, Ohio</dd>')
+        self.assertRegex(page, r'Places mentioned</dt><dd>Fairview</dd>')
 
     def test_a_line_nothing_is_compared_with_has_no_mark(self):
         self.seed_births()
@@ -1258,7 +1393,7 @@ class RedesignedSourcePageTests(_SourcePage):
         named = named[:named.index('</ul>')]
         self.assertNotIn('Livesey', named)
         self.assertEqual(named.count('<li class="prow">'), 3)
-        self.assertIn('<small>Head of household, parent</small>', named)
+        self.assertIn('<small>Head of household</small>', named)
 
     def test_a_person_row_with_no_page_is_plain_words_and_not_a_link(self):
         import jinja2
@@ -1396,6 +1531,126 @@ class RedesignedSourcePageTests(_SourcePage):
         self.assertRegex(page, r'data-cite-copy hidden><button type="button" class="ib" aria-label="Copy the citation"')
 
 
+class SaysRowWordsTests(_SourcePage):
+    """The "What this record says" rows name the kind of fact (#861) and,
+    where the family site holds a sentence back, say so instead of printing a
+    bare name as if it were the fact (#869)."""
+
+    def _says(self, page):
+        says = page[page.index('<section id="says"'):]
+        return says[:says.index('</table>')]
+
+    def _row(self, page, cid_value):
+        says = self._says(page)
+        start = says.rindex('<tr', 0, says.index(cid_value))
+        return says[start:says.index('</tr>', start)]
+
+    def test_an_event_is_named_by_its_subtype_and_an_office_by_what_it_is(self):
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.source(CENSUS, 'Town record', source_type='other', date='1880')
+        for n, (sub, value) in enumerate([('education', 'Studied at Fairview Academy'),
+                                          ('photograph', 'Photographed in Easton'),
+                                          ('social-security-application', 'Applied for a card')]):
+            cid = f'c-event{n}'
+            self.claim(cid, CENSUS, 'event', '1880', [THOMAS])
+            self.conn.execute('UPDATE claims SET subtype = ?, value = ? WHERE id = ?',
+                              (sub, value, cid))
+        self.claim('c-office', CENSUS, 'relationship', '1881', [THOMAS])
+        self.conn.execute("UPDATE claims SET subtype = 'member-of', "
+                          "value = 'clerk of the board of trustees' WHERE id = 'c-office'")
+        self.claim('c-member', CENSUS, 'relationship', '1882', [THOMAS])
+        self.conn.execute("UPDATE claims SET subtype = 'member-of', "
+                          "value = 'member, Fairview Masonic Lodge' WHERE id = 'c-member'")
+        self.build()
+        page = self.page(CENSUS)
+        self.assertNotIn('<span class="say-type">Event</span>', page)
+        edu = self._row(page, 'Studied at Fairview Academy')
+        self.assertIn('<span class="say-type">Education</span>', edu)
+        self.assertIn('for <a', edu)
+        photo = self._row(page, 'Photographed in Easton')
+        self.assertIn('<span class="say-type">Photograph</span>', photo)
+        self.assertRegex(photo, r'say-who">of <a')
+        self.assertIn('<span class="say-type">Social security application</span>',
+                      self._row(page, 'Applied for a card'))
+        office = self._row(page, 'clerk of the board of trustees')
+        self.assertIn('<span class="say-type">Office held</span>', office)
+        self.assertRegex(office, r'say-who">by <a')
+        self.assertIn('<span class="say-type">Membership</span>',
+                      self._row(page, 'Fairview Masonic Lodge'))
+
+    def test_only_the_role_itself_makes_a_membership_an_office(self):
+        word = lambda v: site._claim_supports_word('relationship', 'member-of', v)  # noqa: E731
+        self.assertEqual(word('clerk of the board of trustees'), 'Office held')
+        self.assertEqual(word('served as treasurer of the lodge'), 'Office held')
+        self.assertEqual(word('President, Fairview Library Society'), 'Office held')
+        for plain in ('member, Fairview Masonic Lodge No. 12, raised Master Mason 1882',
+                      'member of Elder Street Methodist Church',
+                      'member, Grand Army of the Republic, Post 12 (Commander Hall post)',
+                      'member, Fairview Masonic Lodge'):
+            with self.subTest(plain):
+                self.assertEqual(word(plain), 'Membership')
+
+    def test_the_set_aside_list_names_a_claim_by_its_kind_with_the_value(self):
+        import inspect
+        self.assertIn("_claim_supports_word(r['type'], r['subtype'], r['value'])",
+                      inspect.getsource(site._SiteBuilder))
+
+    def _seed_funerals(self):
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.person(MARGARET, 'Margaret Cole')
+        self.person(LIVE, 'Walter Livesey', living='true', sex='M')
+        self.source(CENSUS, 'Interview', source_type='interview', date='1970')
+        # A funeral that names only the dead: shown as written.
+        self.claim('c-funeralaa', CENSUS, 'event', '1970', [MARGARET], roles={MARGARET: 'subject'})
+        # One whose mourner is still living: kept, without its sentence.
+        self.claim('c-funeralbb', CENSUS, 'event', '1971', [THOMAS, LIVE],
+                   roles={THOMAS: 'subject', LIVE: 'witness'})
+        self.claim('c-funeralcc', CENSUS, 'event', '1972', [THOMAS, LIVE],
+                   roles={THOMAS: 'subject', LIVE: 'witness'})
+        for cid, value in (('c-funeralaa', 'Margaret Cole funeral service was held at Grace Chapel'),
+                           ('c-funeralbb', 'Thomas Hartley funeral, Walter Livesey carried the casket'),
+                           ('c-funeralcc', 'Thomas Hartley memorial, Walter Livesey spoke')):
+            self.conn.execute("UPDATE claims SET subtype = 'funeral', value = ? WHERE id = ?",
+                              (value, cid))
+
+    def test_a_held_back_sentence_is_not_replaced_by_a_bare_name(self):
+        self._seed_funerals()
+        self.build()
+        page = self.page(CENSUS)
+        self.assertIn('Margaret Cole funeral service was held at Grace Chapel', page)
+        says = self._says(page)
+        self.assertNotIn('Livesey', page)
+        self.assertNotIn('carried the casket', page)
+        rows = says.split('<tr id=')[1:]
+        funeral_rows = [r for r in rows if 'Thomas Edward Hartley' in r]
+        self.assertEqual(len(funeral_rows), 2)
+        for row in funeral_rows:
+            # The words of the kind come first; the name is only who it is for.
+            self.assertRegex(row, r'<td>\s*Funeral')
+            self.assertNotRegex(row, r'<td>\s*<a')
+        # Said once for the page, not on every row.
+        self.assertEqual(page.count('Some details are kept private in this copy.'), 1)
+        # The row that was shown whole needs no apology.
+        self.assertNotIn('Some details', self._row(page, 'Grace Chapel'))
+
+    def test_the_owner_preview_shows_every_sentence_and_no_note(self):
+        self._seed_funerals()
+        out = self.root / 'linked'
+        self.build(linked=True, out=out)
+        page = self.page(out=out)
+        self.assertIn('Walter Livesey carried the casket', page)
+        self.assertNotIn('kept private in this copy', page)
+
+    def test_a_page_with_nothing_held_back_has_no_note(self):
+        self._seed_funerals()
+        self.conn.execute("DELETE FROM claims WHERE id IN ('c-funeralbb', 'c-funeralcc')")
+        self.conn.execute("DELETE FROM claim_persons WHERE claim_id IN ('c-funeralbb', 'c-funeralcc')")
+        self.build()
+        self.assertNotIn('kept private in this copy', self.page(CENSUS))
+
+
 class PeopleNamedTests(_SourcePage):
     def test_everyone_the_page_may_name_with_their_part_and_tie(self):
         self.seed_census()
@@ -1408,15 +1663,85 @@ class PeopleNamedTests(_SourcePage):
         named = page[page.index('<section id="people-named"'):]
         named = named[:named.index('</ul>')]
         self.assertIn('Head of household', named)
-        # The part in this record only, never how they are kin to anyone.
-        self.assertIn('<small>Child, household member</small>', named)
-        self.assertNotIn('son</', named)
+        # The part in this record, and a tie only to the record's main person.
+        self.assertIn('<small>Son of Thomas Edward Hartley, household member</small>', named)
         # A stub has a page like anyone the shared site shows.
         self.assertIn(f'<a href="../persons/{STUB}.html">Stella Stubb</a>', named)
         self.assertNotIn('Not in the tree yet', named)
         for hidden in ('Livesey', 'Walter', LIVE):
             self.assertNotIn(hidden, page)
         self.assertEqual(named.count('<li class="prow">'), 4)   # Thomas, Margaret, Roland, Stella
+
+    def test_a_role_is_told_relative_to_the_records_main_person_or_not_at_all(self):
+        # Thomas heads the census. Roland is his son; a claim that calls
+        # Margaret "mentioned, giver" and a "mother-in-law" says nothing a
+        # reader can use, and no word is pooled from another claim's other end.
+        self.seed_census()
+        self.claim('c-rrrrrrrrrr', CENSUS, 'event', '1940', [MARGARET],
+                   roles={MARGARET: 'mentioned'})
+        self.claim('c-ssssssssss', CENSUS, 'relationship', '1940', [MARGARET, ROLAND],
+                   roles={MARGARET: 'mother-in-law', ROLAND: 'giver'})
+        self.build()
+        page = self.page()
+        named = page[page.index('<section id="people-named"'):]
+        named = named[:named.index('</ul>')]
+        self.assertNotIn('entioned', named)
+        self.assertNotIn('in-law', named.lower())
+        self.assertNotIn('iver', named)
+        self.assertIn('<small>Head of household</small>', named)
+        self.assertIn('<small>Son of Thomas Edward Hartley, household member</small>', named)
+        self.assertIn('<small>Household member</small>', named)
+        self.assertNotIn('<small>Child', named)
+        self.assertNotIn('Parent', named)
+
+    def test_roles_that_say_who_did_what_still_show(self):
+        # A deed tells seller from buyer; a birth names the physician and the
+        # godparent; a wedding the officiant.
+        self.seed_census()
+        for n, (pid, role) in enumerate(((MARGARET, 'physician'), (ROLAND, 'officiant'),
+                                         (THOMAS, 'grantor'))):
+            self.claim(f'c-uuuuuuuuu{n}', CENSUS, 'event', '1940', [pid], roles={pid: role})
+        self.person(STUB, 'Stella Stubb', tier='stub')
+        self.claim('c-vvvvvvvvv0', CENSUS, 'event', '1940', [STUB], roles={STUB: 'grantee'})
+        self.claim('c-vvvvvvvvv1', CENSUS, 'event', '1940', [STUB], roles={STUB: 'godparent'})
+        self.build()
+        page = self.page()
+        named = page[page.index('<section id="people-named"'):]
+        named = named[:named.index('</ul>')]
+        for word in ('Household member, physician', 'household member, officiant', 'Head of household, grantor',
+                     'Grantee, godparent'):
+            self.assertIn(word, named)
+
+    def test_kin_words_in_any_spelling_never_show_as_a_role(self):
+        self.assertTrue(site._people_named_role_hidden('mother in law'))
+        for word in ('grandmother', 'Mother in law', 'brother', 'stepson', 'step-son',
+                     'step son', 'half sister', 'halfbrother', 'great aunt',
+                     'great-grandfather', 'granddaughter', 'nephew', 'niece', 'uncle',
+                     'cousin', 'husband', 'wife', 'son', 'daughter', 'father', 'mother',
+                     'sister', 'grandson', 'grandfather', 'aunt', 'mentioned', 'giver',
+                     'first cousin', 'Second Cousin', 'cousins', 'brothers', 'children',
+                     'first cousin once removed', 'great-great-grandmother', 'step-children',
+                     'foster son', 'adopted daughter', 'adoptive mother', 'twin brother',
+                     'eldest son'):
+            self.assertTrue(site._people_named_role_hidden(word), word)
+        for word in ('physician', 'officiant', 'grantor', 'grantee', 'godparent',
+                     'witness', 'head', 'household_member', 'grand master', 'Grand Juror',
+                     'grand marshal', 'steward', 'godmother', 'bride', 'groom', 'widow',
+                     'great speaker', 'great chief', 'sponsor', 'godparent', 'godfather', 'godson'):
+            self.assertFalse(site._people_named_role_hidden(word), word)
+
+    def test_no_tie_is_drawn_to_a_person_the_page_withholds(self):
+        # The living lodger is the main person's child in this claim; the
+        # shared page never says so and never names him.
+        self.seed_census()
+        self.claim('c-tttttttttt', CENSUS, 'relationship', '1940', [LIVE, THOMAS],
+                   roles={LIVE: 'child', THOMAS: 'parent'})
+        self.build()
+        page = self.page()
+        self.assertNotIn('Livesey', page)
+        self.assertNotIn('Walter', page)
+        named = page[page.index('<section id="people-named"'):]
+        self.assertEqual(named[:named.index('</ul>')].count('<li class="prow">'), 3)
 
 
 class PeopleNotInTheTreeTests(_SourcePage):
