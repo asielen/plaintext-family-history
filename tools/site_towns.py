@@ -1078,7 +1078,9 @@ class Mark:
     counts at and `reach` the last year it covers (a residence "1913/1919"
     reaches 1919). `kind` is one of CENSUS, HOME (a residence or directory
     entry), BIRTH, DEATH, OTHER, NEWS (a newspaper item). `town` is the place read as a town
-    (`TownReader.town_of`, as the build names it)."""
+    (`TownReader.town_of`, as the build names it). `stay` says whether a
+    date over years means years there (a job, a residence "1913/1919"),
+    not one day the records cannot pin down (a wedding "1860/1862")."""
 
     when: str
     year: int
@@ -1086,6 +1088,7 @@ class Mark:
     kind: str
     town: Town
     claim_id: str = ''
+    stay: bool = True
 
 
 @dataclass
@@ -1271,7 +1274,7 @@ def town_boxes(marks: Iterable[Mark], death_year: int | None = None) -> list[Box
         # record over years there, a newspaper's too (the obituary's
         # teacher there from 1978 to 2012).
         home = (_establishes({'marks': rest})
-                or any(m.reach > m.year for m in rest))
+                or any(m.reach > m.year and m.stay for m in rest))
         hi: int | None
         if not home:
             # Born here, and nothing after says they stayed: the box ends at

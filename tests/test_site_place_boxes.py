@@ -256,6 +256,14 @@ class TownBoxRuleTests(unittest.TestCase):
         self.assertEqual(boxes(marks, 2015), [('Millbrook', 1955, 2015)])
         self.assertTrue(town_boxes(marks, 2015)[0].lived)
 
+    def test_an_uncertain_wedding_date_is_no_stay_in_the_birth_town(self):
+        # "1860/1862" is one wedding on an unknown day, not two years there.
+        wed = Mark('1860 1860-01-01', 1860, 1862, OTHER, MILLBROOK, 'c-wed', stay=False)
+        marks = [mark('1840-02-01', BIRTH, MILLBROOK), wed,
+                 mark('1870-06-01', CENSUS, STOWBRIDGE), mark('1880-06-01', CENSUS, STOWBRIDGE)]
+        self.assertEqual([b.lived for b in town_boxes(marks, 1890)], [False, True])
+        self.assertEqual(boxes(marks, 1890)[0], ('Millbrook', 1840, 1862))
+
     def test_born_and_died_in_one_town_lived_there(self):
         marks = [mark('1840-02-01', BIRTH, MILLBROOK), mark('1901-05-01', DEATH, MILLBROOK)]
         self.assertEqual(boxes(marks, 1901), [('Millbrook', 1840, 1901)])
@@ -525,6 +533,14 @@ class LivedInEvidenceTests(unittest.TestCase):
         self.assertEqual(len(self._boxes(page)), 1)
         self.assertTrue(self._boxes(page)[0].startswith('Fairview 1962'))
         self.assertIn('Troyes', page)   # still on the timeline
+
+    def test_an_uncertain_wedding_date_in_the_birth_town_is_no_home(self):
+        page = self._page([('birth', 'Born', '1840', 'Fairview, Kansas'),
+                           ('marriage', 'Married', '1860/1862', 'Fairview, Kansas'),
+                           ('census', 'In the census', '1870', 'Easton, Kansas'),
+                           ('census', 'In the census', '1880', 'Easton, Kansas'),
+                           ('death', 'Died', '1890', 'Easton, Kansas')])
+        self.assertEqual(self._lived(page), 'Easton')
 
     def test_a_residence_abroad_is_a_box_as_before(self):
         page = self._page([('residence', 'Living in Troyes', '1976', 'Troyes, France')])

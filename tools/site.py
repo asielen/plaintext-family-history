@@ -7823,6 +7823,10 @@ _HOME_CLAIM_TYPES = frozenset(('residence', 'census', 'birth', 'death'))
 # A place written as a visit or a trip ("Troyes, France (1977 visit)") is
 # never a home, whatever the record (#846).
 _VISIT_PLACE_RE = re.compile(r"\b(?:visit(?:s|ed|ing)?|trips?)\b", re.IGNORECASE)
+# The records whose date over years ("1978/2012") means years spent at the
+# place; any other record so dated happened once on a day not pinned down
+# (a wedding "1860/1862").
+_SPAN_CLAIM_TYPES = frozenset(('residence', 'census', 'occupation', 'education'))
 # The records that may place a person in a stay at all: the home records
 # above, and the person's own job and marriage.
 _STAY_CLAIM_TYPES = _HOME_CLAIM_TYPES | {'marriage', 'occupation'}
@@ -20689,7 +20693,8 @@ class _SiteBuilder:
             else:
                 kind = site_towns.OTHER
             marks.append(site_towns.Mark(when, year, max(reach, year), kind, town,
-                                         normalize_id(str(r['id']))))
+                                         normalize_id(str(r['id'])),
+                                         ctype in _SPAN_CLAIM_TYPES))
         # A lone name joins the town of that name his other records place
         # in a state, when they name just one.
         full: dict[str, set] = {}
@@ -20701,7 +20706,8 @@ class _SiteBuilder:
                 same = full.get(m.town.key[0], set())
                 if len({t.key for t in same}) == 1:
                     town = min(same, key=lambda t: (not t.place_id, t.place_id or '', t.name))
-                    marks[n] = site_towns.Mark(m.when, m.year, m.reach, m.kind, town, m.claim_id)
+                    marks[n] = site_towns.Mark(m.when, m.year, m.reach, m.kind, town, m.claim_id,
+                                               m.stay)
         death = life['death'][1] if life['death'] else None
         boxes = site_towns.town_boxes(marks, death)
         self._town_boxes_cache[pid] = boxes
@@ -20904,6 +20910,7 @@ class _SiteBuilder:
                           'home': (r['type'] in _HOME_CLAIM_TYPES
                                    or str(r['source_type'] or '').strip().lower() == 'directory'),
                           'cid': r['id'], 'birth': r['type'] == 'birth',
+                          'span': r['type'] in _SPAN_CLAIM_TYPES,
                           'label': (text if own_words and lid == (r['place_id'] or None)
                                     else None, lid)})
         if homes:
@@ -20932,12 +20939,15 @@ class _SiteBuilder:
                 # A place whose every stay is one only its birth makes is a
                 # birthplace, not a Lived in town (#834).
                 kept = {run[0]['key'] for run in runs
-                        if (rest := [m for m in run if not m['birth']]) and stay(rest)}
+                        if any(m['home'] and not m['birth'] for m in run)
+                        or any(m['span'] and m['hi'] > m['lo'] for m in run)
+                        or len({m['lo'] for m in run if not m['birth']}) >= 2}
                 self._birth_only_stays[pid] = {run[0]['key'] for run in runs} - kept
         for m in marks:
             m.pop('home', None)
             m.pop('cid', None)
             m.pop('birth', None)
+            m.pop('span', None)
         spans = place_spans(marks)
         self._place_spans_cache[memo_key] = spans
         return spans
