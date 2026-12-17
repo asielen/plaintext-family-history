@@ -31994,7 +31994,8 @@ class _SiteBuilder:
         not the newest. An index entry (no words of the article and no
         picture of it), or a derivative record, is left to the Stories page.
         A clipping scores 4 for the article's words on file (at least
-        `_HOME_NEWS_MIN_WORDS`), 2 for its picture, 1 for an accepted
+        `_HOME_NEWS_MIN_WORDS` of the article's own words; a shorter
+        notice keeps its place, without the points), 2 for its picture, 1 for an accepted
         claim about someone who has a page; equal scores go to the newer
         date, then to the lower id, so two builds show the same rows. One
         per person, so one much-written-about ancestor does not take every
@@ -32008,9 +32009,9 @@ class _SiteBuilder:
             if str(self.source_meta[n['sid']]['source_class'] or '').strip().lower() == 'derivative':
                 continue   # an index entry made from another record
             text = self._source_texts(n['sid'])[0]
-            words = bool(text) and len(text['text'].split()) >= _HOME_NEWS_MIN_WORDS
-            if not (words or row['thumb']):
+            if not (text or row['thumb']):
                 continue
+            words = bool(text) and _word_count(_article_words(text['text'])) >= _HOME_NEWS_MIN_WORDS
             score = 4 * words + 2 * bool(row['thumb']) + (n['sid'] in claimed)
             scored.append((score, dict(row, lead=leads.get(n['sid'])), n['sid']))
         scored.sort(key=lambda t: (-t[0], -int(t[1]['year'] or 0), t[2]))

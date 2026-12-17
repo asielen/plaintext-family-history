@@ -364,6 +364,13 @@ class FeaturedArticleTests(_Home):
         self.assertEqual(len(re.findall(r'Typed clipping \d', news)), 3)
         self.assertNotIn('Index entry', news)
 
+    def test_short_typed_notices_still_fill_the_rows_when_nothing_beats_them(self):
+        for n in (1, 2, 3):
+            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Short notice {n}', _words(10),
+                          date=f'188{n}', scan=False)
+        self._run()
+        self.assertEqual(len(re.findall(r'Short notice \d', self._news())), 3)
+
     def test_a_clipping_with_a_picture_but_no_words_is_not_an_index_entry(self):
         self._article('s-1111111111', 'Picture only', None, date='1880')
         self._article('s-2222222222', 'Index row', None, date='1990', scan=False)
