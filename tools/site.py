@@ -3264,6 +3264,44 @@ def _transcript_list(run: list[str]) -> tuple[bool, list[tuple[str | None, list[
     return (ordered, items) if len(items) >= 2 else None
 
 
+_TR_QUOTE_RE = re.compile(r'^\s{0,3}>[ \t]?(.*)$')
+
+
+def _transcript_quote(run: list[str], play: dict | None) -> str | None:
+    """A run of lines that all start with `>` as a `<blockquote>` (a verbatim
+    extract the transcriber set apart), else None. A bare `>` line continues
+    the quote into a new paragraph; `>>` nests. Inside, words get the same
+    reading and escaping as any other line."""
+    if not run or not all(_TR_QUOTE_RE.match(r) for r in run):
+        return None
+    inner = [_TR_QUOTE_RE.match(r).group(1) for r in run]
+    parts: list[str] = []
+    para: list[str] = []
+    nested: list[str] = []
+
+    def flush():
+        if para:
+            parts.append('<p>' + '\n'.join(_transcript_inline(t, play) for t in para) + '</p>')
+            para.clear()
+        if nested:
+            parts.append(_transcript_quote(nested, play))
+            nested.clear()
+
+    for t in inner:
+        if not t.strip():
+            flush()
+        elif _TR_QUOTE_RE.match(t):
+            if para:
+                flush()
+            nested.append(t)
+        else:
+            if nested:
+                flush()
+            para.append(t)
+    flush()
+    return '<blockquote>' + ''.join(parts) + '</blockquote>'
+
+
 def _transcript_to_html(text: str, *, play: dict | None = None,
                         page_link=None, id_prefix: str = 'tr') -> tuple[str, list[dict]]:
     """A transcription as HTML, and the pages its headings mark.
@@ -3278,7 +3316,8 @@ def _transcript_to_html(text: str, *, play: dict | None = None,
     paragraph is its lines with their breaks; a blank line starts a new one.
     A transcript is evidence, so Markdown is read only where it is plain: a
     heading (`_transcript_heading`), a run of lines that is all list
-    (`_transcript_list`) or all `| a | b |` table rows, and a rule. A run in
+    (`_transcript_list`) or all `| a | b |` table rows, a run that is all
+    `>` lines (a blockquote, `_transcript_quote`), and a rule. A run in
     which two or more lines line up columns with spaces (a gap of three or
     more, or a tab) is kept exactly as typed (`<pre class="tr-columns">`),
     so each answer stays under its heading. A run of
@@ -3333,6 +3372,10 @@ def _transcript_to_html(text: str, *, play: dict | None = None,
                 break
             run.append(lines[i].rstrip())
             i += 1
+        quote = _transcript_quote(run, play)
+        if quote:
+            blocks.append(quote)
+            continue
         if len(run) >= 2 and all(r.lstrip().startswith('|') for r in run):
             rows = [r.strip() for r in run]
             has_head = _TR_TABLE_SEP_RE.match(rows[1])

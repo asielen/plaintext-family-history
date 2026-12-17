@@ -816,6 +816,26 @@ class TranscriptRenderTests(unittest.TestCase):
         _, pages = self.render('## p. 2055\na\n\n## Page 3\nb\n\n[sheet 10]\nc\n\n## Folio 4v\nd\n\n## Chapter 2\ne\n')
         self.assertEqual([p['key'] for p in pages], ['2055', '3', '10', '4v'])
 
+    def test_greater_than_lines_are_a_blockquote_not_literal_marks(self):
+        # #856: a verbatim extract set apart with ">" showed the marks.
+        html, _ = self.render('> **75 Years Ago**\n> *Campus Days as Reviewed by One Who Was There*\n'
+                              '> **by John Hartley**\n')
+        self.assertEqual(html, '<blockquote><p><strong>75 Years Ago</strong>\n'
+                               '<em>Campus Days as Reviewed by One Who Was There</em>\n'
+                               '<strong>by John Hartley</strong></p></blockquote>')
+        self.assertNotIn('&gt;', html)
+
+    def test_a_blockquote_continues_across_a_quoted_blank_line_and_nests(self):
+        html, _ = self.render('> First.\n>\n> Second.\n>> Inner.\n\nAfter.')
+        self.assertIn('<blockquote><p>First.</p><p>Second.</p>'
+                      '<blockquote><p>Inner.</p></blockquote></blockquote>', html)
+        self.assertIn('<p>After.</p>', html)
+
+    def test_a_blockquote_never_lets_html_through(self):
+        html, _ = self.render('> <script>x</script> & more\n')
+        self.assertNotIn('<script>', html)
+        self.assertIn('&lt;script&gt;', html)
+
     def test_a_plain_whisper_transcript_reads_as_paragraphs(self):
         html, pages = self.render('[00:00:01] Hello.\n[00:00:04] We came in 1920.\n\nThen the war.')
         self.assertEqual(html.count('<p>'), 2)
