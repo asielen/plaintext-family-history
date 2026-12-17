@@ -55,11 +55,25 @@ class PublicationCutTests(unittest.TestCase):
                         "###### Transcriber's notes", "## Notes on this transcript",
                         "## notes on this transcript", "## Transcriber's notes ##",
                         "##   Transcriber's   notes  ", "   ## Transcriber's notes",
-                        "## Transcriber's notes:"):
+                        "## Transcriber's notes:", "**Transcriber's notes**",
+                        "**Transcriber's notes:**", "**Transcriber's notes**:",
+                        "Transcriber's notes:", "Transcriber's notes",
+                        "## Transcriber's notes (2025)", "[Transcriber's notes]",
+                        "## Transcriber's note", "## Transcriber notes", "Transcription notes:",
+                        "## Transcribers' notes", "__Notes on this transcription__",
+                        "*Transcriber's notes*", "## [Transcriber's notes]:"):
             with self.subTest(heading=heading):
                 kept = self.words(f'{WORDS}\n{heading}\n\n{NOTES_BODY}')
                 self.assertIn('Fairview', kept)
                 self.assertNotIn('c-0000000001', kept)
+
+    def test_a_setext_heading_is_cut_with_its_underline(self):
+        for rule in ('---', '==='):
+            with self.subTest(rule=rule):
+                text = f"{WORDS}\nTranscriber's notes\n{rule}\n\nAunt Rose Smith (living).\n"
+                kept = self.words(text)
+                self.assertIn('Fairview', kept)
+                self.assertNotIn('Aunt Rose', kept)
 
     def test_crlf_line_ends(self):
         text = ISSUE_REPRO.replace('\n', '\r\n')
@@ -67,7 +81,8 @@ class PublicationCutTests(unittest.TestCase):
 
     def test_other_headings_are_not_the_cut(self):
         for heading in ('## Notes', "## Transcriber's notes on page 2", '####### Transcriber\'s notes',
-                        "Transcriber's notes", "## The transcriber's notes were lost"):
+                        "## The transcriber's notes were lost", 'Notes', '**Notes**',
+                        "The transcriber's notes were lost:", "Transcriber's notes said so."):
             with self.subTest(heading=heading):
                 kept = self.words(f'{WORDS}\n{heading}\n\nStill the record.\n')
                 self.assertIn('Still the record.', kept)
@@ -143,6 +158,10 @@ class SplitTests(unittest.TestCase):
         self.assertNotIn('<!--', notes)
         self.assertNotIn("Transcriber's notes", notes)
         self.assertEqual(_lib.transcript_working_notes(WORDS), '')
+
+    def test_preview_notes_drop_a_setext_underline(self):
+        notes = _lib.transcript_working_notes(f"{WORDS}Transcriber's notes\n---\nRe-read.\n")
+        self.assertEqual(notes, 'Re-read.')
 
 
 if __name__ == '__main__':

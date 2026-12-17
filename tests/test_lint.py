@@ -2830,23 +2830,63 @@ class TranscriptWorkingNotesTests(unittest.TestCase):
 
     WORDS = 'Thomas Hartley came home to Fairview.\n'
 
-    def test_a_trailing_notes_like_section_is_reported_with_its_line(self) -> None:
-        for heading in ('## Notes', '## Transcriber notes', "## Transcribers' notes",
-                        "## Transcriber's note", '### Research notes', '## Corrections',
-                        '## Working notes', '## Notes on the transcription', '## NOTES:'):
+    def test_a_trailing_research_notes_section_is_reported_with_its_line(self) -> None:
+        # Headings that only ever name notes about the work need no more evidence.
+        for heading in ('### Research notes', '## Working notes', '## Notes on the transcription',
+                        '## Research Notes:'):
             with self.subTest(heading=heading):
-                found = self._w211(f'{self.WORDS}\n{heading}\n\nRe-read page 2.\n')
+                found = self._w211(f'{self.WORDS}\n{heading}\n\nCheck the 1880 census.\n')
                 self.assertEqual(len(found), 1, [f.message for f in found])
                 self.assertEqual(found[0].severity, 'W')
                 self.assertIn('line 3', found[0].message)
                 self.assertIn("## Transcriber's notes", found[0].message)   # the fix
                 self.assertIn('harkness-chart-transcript_', found[0].path)
 
-    def test_a_claim_id_in_the_printed_words_is_reported(self) -> None:
-        found = self._w211(f'{self.WORDS}Claim c-0000000001 was corrected.\n')
-        self.assertEqual(len(found), 1, [f.message for f in found])
-        self.assertIn('line 2', found[0].message)
-        self.assertIn('c-0000000001', found[0].message)
+    def test_a_bare_notes_or_corrections_section_needs_a_sign_of_research(self) -> None:
+        # A document's own footnotes or a newspaper's corrections box is clean.
+        for heading in ('## Notes', '## Corrections', "## Editor's note", '## NOTES:'):
+            for body in ('1. See the county history, p. 12.\n',
+                         "The Gazette regrets an error in Tuesday's paper.\n"):
+                with self.subTest(heading=heading, body=body):
+                    self.assertEqual(self._w211(f'{self.WORDS}\n{heading}\n\n{body}'), [])
+        # The same headings over an archive id or research words are reported.
+        for body in ('Claim c-0000000001 corrected.\n', 'Same as [[p-0000000002]].\n',
+                     'See s-0000000003 too.\n', 'Corrected 2026-08-16 after a re-read.\n',
+                     'The archive has no siblings for him.\n',
+                     'Same conflation as on his page.\n'):
+            with self.subTest(body=body):
+                found = self._w211(f'{self.WORDS}\n## Notes\n\n{body}')
+                self.assertEqual(len(found), 1, [f.message for f in found])
+                self.assertIn('line 3', found[0].message)
+
+    def test_an_archive_id_in_the_printed_words_is_reported(self) -> None:
+        for some_id in ('c-0000000001', 'p-0000000002', 's-0000000003'):
+            with self.subTest(some_id=some_id):
+                found = self._w211(f'{self.WORDS}Record {some_id} was corrected.\n')
+                self.assertEqual(len(found), 1, [f.message for f in found])
+                self.assertIn('line 2', found[0].message)
+                self.assertIn(some_id, found[0].message)
+
+    def test_the_sources_own_id_in_its_title_line_is_clean(self) -> None:
+        self.assertEqual(self._w211(
+            f'# Transcript - Harkness chart [{_W124_SID.lower()}]\n\n{self.WORDS}'), [])
+
+    def test_notes_heading_before_the_words_is_reported(self) -> None:
+        # Fail closed cuts everything after it; lint says to move the notes.
+        for text in (f"## Transcriber's notes\n\nRe-read.\n\n[Page 1]\n{self.WORDS}",
+                     f"# Transcript\n\nRead from the scan.\n\n**Transcriber's notes**\n\n"
+                     f"Re-read.\n\n## Page 2\n\n{self.WORDS}",
+                     f"Transcriber's notes:\nRe-read.\n\n{self.WORDS}"):
+            with self.subTest(text=text):
+                found = self._w211(text)
+                self.assertEqual(len(found), 1, [f.message for f in found])
+                self.assertIn('end', found[0].message)
+
+    def test_near_miss_headings_are_now_cut_so_lint_is_clean(self) -> None:
+        for heading in ('## Transcriber notes', "## Transcriber's note", '**Transcriber\'s notes**',
+                        "Transcriber's notes (2025)", 'Transcription notes:'):
+            with self.subTest(heading=heading):
+                self.assertEqual(self._w211(f'{self.WORDS}\n{heading}\n\nc-0000000001\n'), [])
 
     def test_notes_under_the_agreed_heading_are_clean(self) -> None:
         for heading in ("## Transcriber's notes", '## Notes on this transcript'):
@@ -2860,14 +2900,16 @@ class TranscriptWorkingNotesTests(unittest.TestCase):
         self.assertEqual(self._w211(f'## Notes\n\nA page heading.\n\n## Page 2\n\n{self.WORDS}'), [])
         self.assertEqual(self._w211(f'{self.WORDS}\n## Notes from the war\n\nStill the record.\n'), [])
         self.assertEqual(self._w211(f'{self.WORDS}See section c-12 of the deed.\n'), [])
+        self.assertEqual(self._w211(f'{self.WORDS}\n## Notes\n\nx\n'), [])
 
     def test_a_section_the_shared_copies_already_cut_is_clean(self) -> None:
         self.assertEqual(self._w211(
             f'{self.WORDS}<!-- private -->\n## Notes\n\nc-0000000001\n<!-- /private -->\n'), [])
 
     def test_only_the_files_the_site_prints_are_read(self) -> None:
-        self.assertEqual(self._w211(f'{self.WORDS}\n## Notes\n\nx\n', role='front'), [])
-        self.assertEqual(len(self._w211(f'{self.WORDS}\n## Notes\n\nx\n', role='translation')), 1)
+        text = f'{self.WORDS}\n## Research notes\n\nx\n'
+        self.assertEqual(self._w211(text, role='front'), [])
+        self.assertEqual(len(self._w211(text, role='translation')), 1)
 
 
 class UntranscribedEvidenceTests(unittest.TestCase):

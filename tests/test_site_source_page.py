@@ -433,6 +433,33 @@ class TranscriptionTests(_SourcePage):
         self.assertNotIn('Remark after the fence', shared_page)
         self.assertIn('Remark after the fence', linked_page)
 
+    def test_notes_before_the_words_leave_them_off_with_a_build_warning(self):
+        # Fail closed: nothing after the heading prints, and the build says
+        # why the record lost its words, and what to do.
+        self.put_transcript("**Transcriber's notes:**\nAunt Rose Smith (living).\n\n"
+                            '[Page 1]\nDear sister, the wheat is in.\n')
+        shared = self.build()
+        page = self.page('s-eeeeeeeeee')
+        self.assertNotIn('Aunt Rose', page)
+        self.assertNotIn('Dear sister', page)
+        warned = [m for m in shared['messages'] if "Transcriber's notes" in m]
+        self.assertEqual(len(warned), 1, shared['messages'])
+        self.assertIn('letter-transcript_s-eeeeeeeeee.md', warned[0])
+        self.assertIn('end of the file', warned[0])
+
+    def test_near_miss_note_headings_never_reach_the_family_site(self):
+        for heading in ('**Transcriber\'s notes**', "Transcriber's notes:", "## Transcriber's note",
+                        "Transcriber's notes\n---", "[Transcriber's notes]",
+                        "## Transcriber's notes (2025)", 'Transcription notes'):
+            with self.subTest(heading=heading):
+                self.conn.execute('DELETE FROM source_files')
+                self.put_transcript(f'Dear sister, the wheat is in.\n\n{heading}\n\n'
+                                    'Aunt Rose Smith (living).\n')
+                self.build()
+                page = self.page('s-eeeeeeeeee')
+                self.assertIn('Dear sister, the wheat is in.', page)
+                self.assertNotIn('Aunt Rose', page)
+
     def test_an_unchecked_reading_with_notes_keeps_its_note_and_drops_the_notes(self):
         self.put_transcript(f'Dear sister, the wheat is in.\n\n{self.OPEN}\n\n'
                             "## Notes on this transcript\n\nc-0000000001 re-read.\n")

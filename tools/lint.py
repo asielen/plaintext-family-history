@@ -7561,7 +7561,7 @@ def _check_transcript_markers(registry: Registry, findings: list[Finding]) -> No
             if marks.problem is not None:
                 findings.append(Finding('W', 'W209', path,
                     f'{fmt_id_display(sid)}, {marks.problem}'))
-            notes = _transcript_notes_outside_heading(text)
+            notes = _transcript_notes_outside_heading(text, sid)
             if notes is not None:
                 findings.append(Finding('W', 'W211', path, f'{fmt_id_display(sid)}, {notes}'))
             if _path_key(path) not in records:
@@ -7571,50 +7571,84 @@ def _check_transcript_markers(registry: Registry, findings: list[Finding]) -> No
 
 # ── W211: working notes the family site would print as the record's words ───
 #
-# A `## Transcriber's notes` heading ends a transcript's printed words (SPEC
-# 16c, `_lib.split_transcript_notes`), but files written before that rule end
-# their notes under other headings, and the site prints them. This points at
-# the two plain signs, kept narrow so a record's own words are rarely named:
-# the LAST heading of the printed words reads as notes about the work, or a
-# claim id (`c-` and ten characters) stands in those words. Text the shared
-# copies already cut (a private fence) is not read.
+# A "Transcriber's notes" heading ends a transcript's printed words (SPEC 16c,
+# `_lib.split_transcript_notes`), but files written before that rule end their
+# notes under other headings, and the site prints them. This points at plain
+# signs, kept narrow so a record's own words are rarely named:
+#   - the LAST heading of the printed words names notes about the work
+#     ("Research notes", "Working notes", "Notes on the transcription"), or is
+#     a bare "Notes", "Corrections" or "Editor's note" over a section holding
+#     an archive id or research words ("claim", "corrected", "the archive",
+#     "conflation", "re-read"): a document's own footnotes or a newspaper's
+#     corrections box has neither, and would otherwise be named every run;
+#   - an archive id (`c-`, `p-` or `s-` and ten characters) stands in the
+#     printed words, other than the source's own id (a transcript's title line
+#     carries it);
+#   - the notes heading is not at the end: nothing of the record comes before
+#     it, or a page label or page heading comes after it. The site then prints
+#     little or none of the transcript (it cuts from the heading down, failing
+#     closed), so lint says to move the notes.
+# Text the shared copies already cut (a private fence) is not read.
 
 _W211_HEADING_RE = re.compile(r'^[ ]{0,3}(#{1,6})[ \t]+(.*?)[ \t]*$', re.M)
-_W211_NOTES_WORDS_RE = re.compile(
-    r'(?:(?:transcribers?|transcription|transcript|research|working|editors?)\s+)?notes?'
-    r'|corrections?'
-    r'|notes?\s+on\s+(?:the|this)\s+transcri(?:pt|ption)')
-_W211_CLAIM_ID_RE = re.compile(r'(?<![\w-])c-[0-9a-hjkmnp-tv-z]{10}(?![\w-])', re.I)
+_W211_NOTES_ALWAYS_RE = re.compile(
+    r'(?:research|working|transcript)\s+notes?|notes?\s+on\s+the\s+transcri(?:pt|ption)')
+_W211_NOTES_BARE_RE = re.compile(r'notes?|corrections?|editors?\s+notes?')
+_W211_ID_RE = re.compile(r'(?<![\w-])[cps]-[0-9a-hjkmnp-tv-z]{10}(?![\w-])', re.I)
+_W211_RESEARCH_WORDS_RE = re.compile(
+    r'\b(?:claims?|corrected|the archive|conflat\w*|re-?read)\b', re.I)
+# What starts the record's words again after a misplaced notes heading: a page
+# label ("[Page 2]", "[Front]") or a page heading ("## Page 2").
+_W211_PAGE_START_RE = re.compile(
+    r'^[ ]{0,3}(?:\[(?:page|front|back)\b[^\]\n]*\]|#{1,6}[ \t]+page\b.*)[ \t]*$', re.I | re.M)
 
 
-def _transcript_notes_outside_heading(text: str) -> str | None:
+def _transcript_notes_outside_heading(text: str, sid: str = '') -> str | None:
     """W211's sentence for a transcript, or None: `line N: ...` naming the
-    first sign (a notes-like last heading, else a claim id) in the words the
-    family site prints, and the fix (`## Transcriber's notes`)."""
-    words, _notes = split_transcript_notes(text)
+    first sign (a misplaced notes heading, a notes-like last section, an
+    archive id) and the fix (`## Transcriber's notes`, as the last section)."""
+    words, notes = split_transcript_notes(text)
+    fix = ('Everything from a "## Transcriber\'s notes" heading to the end of the file stays '
+           'off the family site and every shared copy, so put working notes under that '
+           'heading, as the last section. If these are the record\'s own words, leave them.')
+    if notes:
+        at = words.count('\n') + 1
+        after = _W211_PAGE_START_RE.search(notes, notes.find('\n') + 1 if '\n' in notes else len(notes))
+        before = re.sub(r'<!--.*?-->', '', words, flags=re.S)
+        before = _W211_HEADING_RE.sub('', before).strip()
+        if after is not None or not before:
+            where = (f'the record\'s words go on after it (line {at + notes.count(chr(10), 0, after.start())})'
+                     if after is not None else 'nothing of the record comes before it')
+            return (f'line {at}: the transcriber\'s notes heading is not at the end of the file: {where}. '
+                    'The family site leaves out everything from that heading down, so it prints '
+                    'little or none of this transcript. Move the notes to the end of the file.')
     fenced = private_fence_spans(words) if '<!--' in words else []
 
     def shown(pos: int) -> bool:
         return not any(start <= pos < end for start, end in fenced)
 
+    def line_of(pos: int) -> int:
+        return words.count('\n', 0, pos) + 1
+
+    own = sid.lower()
     headings = [h for h in _W211_HEADING_RE.finditer(words) if shown(h.start())]
-    fix = ('Everything from a "## Transcriber\'s notes" heading to the end of the file stays '
-           'off the family site and every shared copy, so put working notes under that '
-           'heading, as the last section. If these are the record\'s own words, leave them.')
     if headings:
         last = headings[-1]
         title = last.group(2).rstrip('#').strip().rstrip(':').strip()
-        plain = re.sub(r"['’]", '', title).lower()
-        if _W211_NOTES_WORDS_RE.fullmatch(re.sub(r'\s+', ' ', plain)):
-            line = words.count('\n', 0, last.start()) + 1
-            return (f'line {line}: the last section, "{title}", reads like working notes about '
-                    "the transcription, and the family site prints it as part of the record's "
-                    f'words. {fix}')
-    for found in _W211_CLAIM_ID_RE.finditer(words):
-        if shown(found.start()):
-            line = words.count('\n', 0, found.start()) + 1
-            return (f'line {line}: a claim ID ({found.group(0)}) stands in the words the family '
-                    f'site prints from this transcript, which reads like a working note. {fix}')
+        plain = re.sub(r'\s+', ' ', re.sub(r"['\u2019]", '', title).lower())
+        section = words[last.end():]
+        evidence = (any(m.group(0).lower() != own for m in _W211_ID_RE.finditer(section))
+                    or _W211_RESEARCH_WORDS_RE.search(section))
+        if (_W211_NOTES_ALWAYS_RE.fullmatch(plain)
+                or (_W211_NOTES_BARE_RE.fullmatch(plain) and evidence)):
+            return (f'line {line_of(last.start())}: the last section, "{title}", reads like working '
+                    "notes about the transcription, and the family site prints it as part of the "
+                    f"record's words. {fix}")
+    for found in _W211_ID_RE.finditer(words):
+        if shown(found.start()) and found.group(0).lower() != own:
+            return (f'line {line_of(found.start())}: an archive ID ({found.group(0)}) stands in the '
+                    'words the family site prints from this transcript, which reads like a working '
+                    f'note. {fix}')
     return None
 
 

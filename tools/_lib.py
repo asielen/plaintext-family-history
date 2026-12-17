@@ -21304,7 +21304,7 @@ def check_transcript_markers(text: str) -> TranscriptMarkers:
 # correction history, the claim ids it touched, a research remark, at times a
 # living relative's name. Those are the owner's, not the record's, so one
 # heading ends the words any shared copy may print: `Transcriber's notes` or
-# `Notes on this transcript`, at any heading level, any case, with a straight
+# `Notes on this transcript` (the forms below), in any case, with a straight
 # or curly apostrophe. Everything from it to the end of the file is notes,
 # even a later heading, because the rule must fit in a sentence and over-
 # cutting a document's tail costs a reader less than printing a note. The
@@ -21312,9 +21312,21 @@ def check_transcript_markers(text: str) -> TranscriptMarkers:
 # so a heading inside a `<!-- private -->` fence still ends the words. Lint
 # W211 points at a trailing section that looks like notes under some other
 # heading, so an existing archive can find its own.
+#
+# A line that is only the heading words counts, however it is dressed: a
+# Markdown heading (`##`, or the plain line a setext `---`/`===` underlines),
+# bold or italic, in brackets, with a trailing colon or a parenthesis
+# ("(2025)"). The words: "Transcriber's notes" (also Transcriber,
+# Transcribers', Transcription; note or notes) or "Notes on this transcript"
+# (or transcription). A bare "Notes" is not one: real documents have it.
+_TRANSCRIPT_NOTES_WORDS = (
+    r"(?:transcriber(?:['’]s|s['’]?)?|transcription)[ \t]+notes?"
+    r'|notes?[ \t]+on[ \t]+this[ \t]+transcri(?:pt|ption)')
 _TRANSCRIPT_NOTES_HEADING_RE = re.compile(
-    r"^[ ]{0,3}#{1,6}[ \t]+(?:transcriber['’]s[ \t]+notes|notes[ \t]+on[ \t]+this[ \t]+transcript)"
-    r'[ \t]*:?(?:[ \t]+#+)?[ \t]*\r?$', re.I | re.M)
+    r'^[ ]{0,3}(?:#{1,6}[ \t]+)?(?:\*\*|__|\*|_)?\[?[ \t]*'
+    rf'(?:{_TRANSCRIPT_NOTES_WORDS})'
+    r'[ \t]*(?:\([^()\n]*\))?[ \t]*\]?[ \t]*:?[ \t]*(?:\*\*|__|\*|_)?[ \t]*:?(?:[ \t]+#+)?[ \t]*\r?$',
+    re.I | re.M)
 
 
 def split_transcript_notes(text: str) -> tuple[str, str]:
@@ -21339,6 +21351,7 @@ def transcript_working_notes(text: str) -> str:
     if not notes:
         return ''
     body = notes.split('\n', 1)[1] if '\n' in notes else ''
+    body = re.sub(r'\A[ \t]*(?:-{3,}|={3,})[ \t]*\r?(?:\n|\Z)', '', body)   # a setext underline
     return _BLANK_RUN_RE.sub('\n\n', re.sub(r'<!--.*?-->', '', body, flags=re.S)).strip()
 
 

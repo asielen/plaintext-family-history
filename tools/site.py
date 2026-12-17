@@ -14928,10 +14928,18 @@ class _SiteBuilder:
             # `kept`; the preview shows them apart, labelled, and the family
             # site leaves them out (in `fha site --both` the page differs).
             notes = ''
+            before, after = split_transcript_notes(text)
+            has_notes = bool(after)
             if self._for_preview():
                 notes = transcript_working_notes(text)
-            elif split_transcript_notes(text)[1]:
+            elif has_notes:
                 self._held_back('transcript working notes')
+            if has_notes and not re.sub(r'<!--.*?-->', '', before, flags=re.S).strip():
+                # Failing closed left the page with no words at all: say why.
+                self.messages.append(
+                    f"WARNING: {rel} has a \"Transcriber's notes\" heading before any of its "
+                    "words, so the record's page shows none of them. Move the notes to the end of "
+                    'the file, then rebuild.')
             if kept:
                 out[slot] = {'text': kept, 'unchecked': marks.unchecked, 'path': rel,
                              'notes': notes}
