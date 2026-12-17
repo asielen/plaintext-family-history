@@ -45,7 +45,9 @@ from _lib import (  # noqa: E402
     TRANSCRIPT_TEXT_SUFFIXES,
     TEXT_COMPANION_ROLES,
     file_entry_carries_text,
+    split_transcript_notes,
     strip_unaccepted_drafts,
+    transcript_words_for_publication,
 )
 from _lib import _AI_DRAFT_MARK_RE  # noqa: E402
 
@@ -229,6 +231,18 @@ class MarkerContractTest(unittest.TestCase):
                       'headings inside the body no longer leak - if the stripper '
                       'changed, re-derive the "no headings" rule rather than '
                       'deleting this test')
+
+    def test_the_documented_notes_heading_is_the_one_shared_copies_cut(self):
+        """The working-notes section the skill shows is cut by the tools'
+        own rule (SPEC 16c), so its notes never print as the record's words."""
+        notes = next(b for b in fenced_blocks(self.skill)
+                     if b.lstrip().startswith("## Transcriber's notes"))
+        whole = self.template + '\n' + notes
+        self.assertEqual(split_transcript_notes(whole), (self.template + '\n', notes))
+        kept, marks = transcript_words_for_publication(whole, drop_private=True)
+        self.assertTrue(marks.unchecked)
+        self.assertIn('[Page 1]', kept)
+        self.assertNotIn(notes.strip().splitlines()[-1], kept)
 
     def test_the_skill_states_both_placement_rules(self):
         self.assertIn('last non-blank line', self.skill)

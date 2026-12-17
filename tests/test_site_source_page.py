@@ -390,6 +390,92 @@ class TranscriptionTests(_SourcePage):
                     self.assertNotIn('&lt;!--', page)
                 self.assertEqual(self.damage_warnings(shared) + self.damage_warnings(linked), [])
 
+    NOTES_LABEL = "Transcriber's notes: working notes kept with this file."
+    WITH_NOTES = ('> My parents were living in Fairview, so I stayed at home.\n\n'
+                  "## Transcriber's notes\n\n"
+                  'Claim c-0000000001 joined two separate sentences; corrected 2026-08-16.\n'
+                  'The archive has no siblings for him. Same mistake as the conflation found '
+                  "on John Hartley's page.\n")
+
+    def test_working_notes_never_reach_the_family_site(self):
+        # The issue's repro: the claim id and the research remark are not on
+        # the shared page, the record's words are.
+        self.put_transcript(self.WITH_NOTES)
+        _s, shared_page, _l, linked_page = self.both_sites()
+        self.assertIn('My parents were living in Fairview', shared_page)
+        for words in ('c-0000000001', 'siblings for him', "Transcriber's notes",
+                      'Transcriber&#39;s notes', 'corrected 2026-08-16'):
+            self.assertNotIn(words, shared_page)
+        self.assertNotIn('transcript-notes', shared_page)
+
+    def test_the_owner_preview_shows_the_notes_under_a_label_after_the_words(self):
+        self.put_transcript(self.WITH_NOTES)
+        _s, _sp, _l, linked_page = self.both_sites()
+        self.assertIn('c-0000000001', linked_page)
+        self.assertIn('siblings for him', linked_page)
+        label = linked_page.replace('&#39;', "'").index(self.NOTES_LABEL)
+        page = linked_page.replace('&#39;', "'")
+        self.assertLess(page.index('My parents were living'), label)
+        self.assertLess(label, page.index('c-0000000001'))
+        self.assertIn('not part of the record', page)
+        # The notes sit inside the words' own box, so the text switch hides
+        # them with their transcription.
+        box = page[page.index('data-text-body="transcript"'):]
+        self.assertLess(box.index('c-0000000001'), box.index('</aside>'))
+
+    def test_notes_inside_a_private_fence_cut_everything_after_on_the_family_site(self):
+        self.put_transcript('Dear sister, the wheat is in.\n<!-- private -->\n'
+                            "## Transcriber's notes\nAunt owes us money.\n<!-- /private -->\n"
+                            'Remark after the fence.\n')
+        _s, shared_page, _l, linked_page = self.both_sites()
+        self.assertIn('Dear sister, the wheat is in.', shared_page)
+        self.assertNotIn('owes us money', shared_page)
+        self.assertNotIn('Remark after the fence', shared_page)
+        self.assertIn('Remark after the fence', linked_page)
+
+    def test_notes_before_the_words_leave_them_off_with_a_build_warning(self):
+        # Fail closed: nothing after the heading prints, and the build says
+        # why the record lost its words, and what to do.
+        self.put_transcript("**Transcriber's notes:**\nAunt Rose Smith (living).\n\n"
+                            '[Page 1]\nDear sister, the wheat is in.\n')
+        shared = self.build()
+        page = self.page('s-eeeeeeeeee')
+        self.assertNotIn('Aunt Rose', page)
+        self.assertNotIn('Dear sister', page)
+        warned = [m for m in shared['messages'] if "Transcriber's notes" in m]
+        self.assertEqual(len(warned), 1, shared['messages'])
+        self.assertIn('letter-transcript_s-eeeeeeeeee.md', warned[0])
+        self.assertIn('end of the file', warned[0])
+
+    def test_notes_after_only_a_title_still_warn(self):
+        self.put_transcript("# Letter of 1880\n\n## Transcriber's notes\n\nRe-read.\n\n"
+                            '[Page 1]\nDear sister, the wheat is in.\n')
+        shared = self.build()
+        warned = [m for m in shared['messages'] if "Transcriber's notes" in m]
+        self.assertEqual(len(warned), 1, shared['messages'])
+
+    def test_near_miss_note_headings_never_reach_the_family_site(self):
+        for heading in ('**Transcriber\'s notes**', "Transcriber's notes:", "## Transcriber's note",
+                        "Transcriber's notes\n---", "[Transcriber's notes]",
+                        "## Transcriber's notes (2025)", 'Transcription notes'):
+            with self.subTest(heading=heading):
+                self.conn.execute('DELETE FROM source_files')
+                self.put_transcript(f'Dear sister, the wheat is in.\n\n{heading}\n\n'
+                                    'Aunt Rose Smith (living).\n')
+                self.build()
+                page = self.page('s-eeeeeeeeee')
+                self.assertIn('Dear sister, the wheat is in.', page)
+                self.assertNotIn('Aunt Rose', page)
+
+    def test_an_unchecked_reading_with_notes_keeps_its_note_and_drops_the_notes(self):
+        self.put_transcript(f'Dear sister, the wheat is in.\n\n{self.OPEN}\n\n'
+                            "## Notes on this transcript\n\nc-0000000001 re-read.\n")
+        shared, shared_page, _l, _lp = self.both_sites()
+        self.assertIn(self.NOTE, shared_page)
+        self.assertIn('Dear sister, the wheat is in.', shared_page)
+        self.assertNotIn('c-0000000001', shared_page)
+        self.assertEqual(self.damage_warnings(shared), [])
+
     def test_a_private_fence_in_a_draft_pair_is_cut_on_the_shared_site_only(self):
         self.put_transcript(f'{self.OPEN}\nDear sister.\n<!-- private -->Aunt owes us money.'
                             '<!-- /private -->\n<!-- /AI-DRAFT -->\n')
