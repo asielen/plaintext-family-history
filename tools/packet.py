@@ -219,7 +219,8 @@ CODE MAP
     _LeftOut                      - who the packet leaves out, and the test for naming them
     _left_out_claim               - a claim naming them: kept, withheld whole, or copied without them
     _claim_entry_text             - an unworded claim written back as its `- ` entry
-    _strip_left_out_people        - a record copy's `people:` list minus left-out people
+    _strip_left_out_people        - a record copy's `people:` and `named_as:` lists minus
+                                    left-out people
     _anonymize_source_links       - a source copy's links to left-out people as [Restricted Person]
     _keeping_spacing              - the shared anonymizer, keeping a piece's own blank space
     _drop_household_rows          - a `## Household` block minus the rows of left-out people
@@ -3203,10 +3204,10 @@ def _strip_left_out_people(text: str, anonymize: Callable[[str], str]) -> str | 
     meta = parse_frontmatter_strict(text)
     people = meta.get('people') if isinstance(meta, dict) else None
     if people is None:
-        return text
+        return _strip_left_out_named_as(text, left)
     entries = people if isinstance(people, list) else [people]
     if not any(left(e) for e in entries):
-        return text
+        return _strip_left_out_named_as(text, left)
     stripped = _strip_frontmatter_list_entries(fm.group(1), 'people', left)
     if stripped is not None and stripped[1]:
         new_text = text[:fm.start(1)] + stripped[0] + text[fm.end(1):]
@@ -3219,12 +3220,50 @@ def _strip_left_out_people(text: str, anonymize: Callable[[str], str]) -> str | 
     kept = kept if isinstance(kept, list) else ([] if kept is None else [kept])
     if any(left(e) for e in kept):
         return None
+    return _strip_left_out_named_as(new_text, left)
+
+
+def _named_as_entry_left(entry, left: Callable[[object], bool]) -> bool:
+    """A `named_as:` entry (SPEC §14) goes with its person: its printed name
+    and what tied it to him say who he is as surely as his link. An entry
+    whose person cannot be read (no `person:`, not a mapping) goes too, since
+    nothing says it is about someone the packet keeps."""
+    if not isinstance(entry, dict):
+        return True
+    refs = link_field_refs(entry.get('person'))
+    raw = entry.get('person')
+    return (not refs or left(raw)
+            or any(left(r) or left(f'[[{r}]]') for r in refs))
+
+
+def _strip_left_out_named_as(text: str, left: Callable[[object], bool]) -> str | None:
+    """A record copy minus its `named_as:` entries (SPEC §14) about a person
+    the packet leaves out, with no placeholder, the way `people:` loses them.
+    The key is rewritten as a plain list of the entries kept (an empty list
+    when none is), checked by reading the frontmatter back; None when that
+    cannot be done safely, so the caller leaves the record out."""
+    fm = FRONT_RE.match(text)
+    meta = parse_frontmatter_strict(text) if fm else None
+    raw = meta.get('named_as') if isinstance(meta, dict) else None
+    if raw is None:
+        return text
+    entries = raw if isinstance(raw, list) else [raw]
+    kept = [e for e in entries if not _named_as_entry_left(e, left)]
+    if len(kept) == len(entries):
+        return text
+    new_text = _rewrite_people_key(text, fm, kept, key='named_as')
+    if new_text is None:
+        return None
+    after = parse_frontmatter_strict(new_text)
+    again = after.get('named_as') if isinstance(after, dict) else None
+    if any(_named_as_entry_left(e, left) for e in (again or [])):
+        return None
     return new_text
 
 
-def _rewrite_people_key(text: str, fm, kept: list) -> str | None:
-    """`text` with its frontmatter `people:` key, however it was written,
-    replaced by a plain list of `kept`. The key's lines are its own line and
+def _rewrite_people_key(text: str, fm, kept: list, key: str = 'people') -> str | None:
+    """`text` with its frontmatter `people:` key (or `key:`), however it was
+    written, replaced by a plain list of `kept`. The key's lines are its own line and
     every indented or `- ` line under it, up to the next top-level key.
     None when the result does not read back as the same fields with `kept`
     as the list, so nothing else in the frontmatter can have moved."""
@@ -3232,14 +3271,14 @@ def _rewrite_people_key(text: str, fm, kept: list) -> str | None:
     nl = '\r\n' if '\r\n' in fm_text else '\n'
     lines = fm_text.split('\n')
     start = next((k for k, line in enumerate(lines)
-                  if re.match(r'people\s*:', line)), None)
+                  if re.match(rf'{re.escape(key)}\s*:', line)), None)
     if start is None:
         return None
     end = start + 1
     while end < len(lines) and (lines[end][:1] in (' ', '\t', '-', '\r')
                                 or not lines[end].strip()):
         end += 1
-    block = yaml.safe_dump({'people': kept}, allow_unicode=True, sort_keys=False,
+    block = yaml.safe_dump({key: kept}, allow_unicode=True, sort_keys=False,
                            default_flow_style=False, width=4096).rstrip('\n')
     block = block.replace('\n', nl)
     if nl == '\r\n':
@@ -3251,13 +3290,13 @@ def _rewrite_people_key(text: str, fm, kept: list) -> str | None:
     if not isinstance(after, dict):
         return None
     expected = dict(before)
-    expected['people'] = kept
+    expected[key] = kept
     return new_text if after == expected else None
 
 
 def _people_list_warning(name: str) -> str:
     return (f'WARNING: {name} lists a relative who is kept out of this packet in its '
-            'people: list, written in a way that could not be safely taken out, so the '
+            'people: or named_as: list, written in a way that could not be safely taken out, so the '
             'record was left out of sources/. It stays in your archive; run `fha lint` '
             'on it, then rebuild the packet.')
 

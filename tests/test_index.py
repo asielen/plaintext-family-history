@@ -1735,8 +1735,9 @@ class IndexSchemaVersionBumpTests(unittest.TestCase):
         # a name marked private in another name field bumped 17 -> 18;
         # places.restricted bumped 18 -> 19; claims.value_org bumped 19 -> 20;
         # places.kind bumped 20 -> 21; record_privacy bumped 21 -> 22;
-        # claim_role_people bumped 22 -> 23; claims.reviewed_by bumped 23 -> 24.)
-        self.assertEqual(index.INDEX_SCHEMA_VERSION, 24)
+        # claim_role_people bumped 22 -> 23; claims.reviewed_by bumped 23 -> 24; the
+        # reader fields, copies and names as written (SPEC §14, A.6) bumped 24 -> 25.)
+        self.assertEqual(index.INDEX_SCHEMA_VERSION, 25)
 
     def test_v6_stamped_cache_reads_as_old_schema(self) -> None:
         status, _detail = sqlite_cache_schema_status(

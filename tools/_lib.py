@@ -3223,7 +3223,7 @@ CLAIM_SUBTYPE_WORDS: frozenset[str] = RELATIONSHIP_NATURES | frozenset({
     'anniversary', 'birthday', 'graduation', 'confirmation', 'bar-mitzvah',
     'bat-mitzvah', 'funeral', 'memorial', 'reunion', 'party', 'visit', 'trip',
     'voyage', 'illness', 'accident', 'award', 'ordination', 'retirement',
-    'social-security-application',
+    'social-security-application', 'authorship',
 })
 
 
@@ -3457,7 +3457,7 @@ _CLAIM_MARKER_KEYS: frozenset[str] = frozenset({'id', 'type', 'value', 'persons'
 SOURCE_TYPES: frozenset[str] = frozenset({
     'census', 'vital-record', 'newspaper', 'photo', 'interview', 'letter',
     'military-record', 'land-record', 'probate', 'directory', 'dna', 'book',
-    'website', 'artifact', 'proof-argument', 'ephemera', 'other',
+    'website', 'artifact', 'creative-work', 'proof-argument', 'ephemera', 'other',
 })
 
 EDTF_EXAMPLE_TEXT = 'like 1880, 1880-06-15, or 188X for "the 1880s"'
@@ -4071,7 +4071,11 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # 24: claims.reviewed_by, who made the review decision (SPEC §8.4), so the
 # site can say "reviewed by AI, not yet checked by a person" instead of
 # "Facts last checked". A v23 index has no column, so bump to force the rebuild.
-INDEX_SCHEMA_VERSION = 24
+# 25: sources.display_title/display_note, `source_copies` and `source_named_as`
+# (SPEC §14, Appendix A.6): the title and note written for relatives, the
+# other copies of one record, and how a record prints a person's name. A v24
+# index has none of them, so bump to force the rebuild.
+INDEX_SCHEMA_VERSION = 25
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
@@ -15196,11 +15200,12 @@ def append_file_entry_to_record(record_text: str, entry_lines: list[str]) -> str
 # extensions. `fha lint --format` sorts by it and `fha source merge` places a
 # key it adds by it.
 SOURCE_FRONTMATTER_KEY_ORDER: tuple[str, ...] = (
-    'id', 'aliases', 'title', 'source_type', 'source_date', 'source_class',
-    'subtype', 'original_language', 'repository', 'newspaper', 'citation', 'people',
-    'places', 'restricted', 'site', 'provenance', 'external_links', 'files', 'ai_passes',
-    'merged_from', 'created',
-    'rights', 'physical_location', 'original', 'tested_person', 'provider', 'test_type',
+    'id', 'aliases', 'title', 'display_title', 'display_note', 'source_type', 'source_date',
+    'source_class', 'subtype', 'original_language', 'repository', 'newspaper', 'citation',
+    'people', 'places', 'named_as', 'restricted', 'site', 'provenance', 'external_links',
+    'files', 'ai_passes', 'merged_from', 'created',
+    'rights', 'physical_location', 'original', 'copy_of', 'tested_person', 'provider',
+    'test_type',
 )
 
 
@@ -15216,6 +15221,149 @@ def newspaper_name(value: object) -> str | None:
     if not text or '\n' in text:
         return None
     return text
+
+
+# ── What a source says to relatives, and how it relates to others ────────────
+#
+# Five optional source fields (SPEC §14, Appendix A.6). A relative reads a
+# source's `display_title:` and `display_note:`; `named_as:` says how the
+# record prints each person's name and what tied the name to them; `copy_of:`
+# joins copies of one record held in two offices, which count as one piece of
+# evidence (SPEC §8.5). Each reader below is the one every tool uses, so lint,
+# the index and the site cannot read a field two ways.
+
+def source_display_title(meta: dict) -> str | None:
+    """A source's `display_title:` (SPEC §14), the title written for
+    relatives, as one line of text, or None when absent, empty or not one
+    line (lint's W193 names those). Readers fall back to `title:`."""
+    return newspaper_name((meta or {}).get('display_title'))
+
+
+def source_display_note(meta: dict) -> str | None:
+    """A source's `display_note:` (SPEC §14), a sentence or two written for
+    relatives, as one paragraph (line breaks a folded YAML block keeps are
+    read as spaces), or None when absent, empty, or a list or mapping (lint's
+    W193 names those)."""
+    value = (meta or {}).get('display_note')
+    if isinstance(value, (list, dict, bool)):
+        return None
+    text = optional_scalar(value)
+    return ' '.join(text.split()) if text else None
+
+
+def source_copy_of(meta: dict) -> tuple[list[str], list[str]]:
+    """A source's `copy_of:` (SPEC Appendix A.6) as (ids, not_ids).
+
+    `ids` are the s-ids it names, normalized, in order, each once; one id, a
+    list, and the `[[s-…|Title]]` link form are all read. `not_ids` holds
+    every entry, as written, that is not an s-id (a title typed instead, a
+    person's id), for lint's W215. Whether each id names a source the
+    archive holds is the caller's question."""
+    ids: list[str] = []
+    not_ids: list[str] = []
+    for ref in link_field_refs((meta or {}).get('copy_of')):
+        if id_type_of(ref) == 'S' and is_valid_id(normalize_id(ref)):
+            sid = normalize_id(ref)
+            if sid not in ids:
+                ids.append(sid)
+        else:
+            not_ids.append(ref)
+    return ids, not_ids
+
+
+# SPEC §14's `identified_by:` words, spelled one way: what ties the name a
+# record prints to the person. Another word is valid free text.
+IDENTIFIED_BY_WORDS: tuple[str, ...] = (
+    'full-name', 'initials', 'surname-only', 'place', 'date', 'age', 'occupation',
+    'relative', 'household', 'handwriting', 'face', 'family',
+)
+# Other spellings of a listed word, which lint's W216 asks to write one way.
+# Plurals and singulars are worked out in `identified_by_near_miss`.
+_IDENTIFIED_BY_SPELLINGS: dict[str, str] = {
+    'fullname': 'full-name', 'full': 'full-name',
+    'surname': 'surname-only', 'last-name': 'surname-only', 'last-name-only': 'surname-only',
+    'family-name': 'surname-only', 'initial': 'initials', 'job': 'occupation',
+    'hand': 'handwriting', 'hand-writing': 'handwriting', 'signature-hand': 'handwriting',
+}
+NAMED_AS_KEYS: tuple[str, ...] = ('person', 'as_written', 'identified_by')
+
+
+def identified_by_word(value: Any) -> str:
+    """One `identified_by:` word as every reader compares it: trimmed,
+    lower-cased, spaces and underscores read as hyphens (`Full Name` is
+    `full-name`)."""
+    return re.sub(r'[\s_]+', '-', str(value or '').strip().lower()).strip('-')
+
+
+def identified_by_near_miss(word: Any) -> str | None:
+    """The SPEC §14 `identified_by:` word that `word` is another spelling
+    of (`initial` -> `initials`, `surname` -> `surname-only`, `places` ->
+    `place`), or None when it is a listed word or a word of its own."""
+    w = identified_by_word(word)
+    if not w or w in IDENTIFIED_BY_WORDS:
+        return None
+    if w in _IDENTIFIED_BY_SPELLINGS:
+        return _IDENTIFIED_BY_SPELLINGS[w]
+    for listed in IDENTIFIED_BY_WORDS:
+        if w in (listed + 's', listed.rstrip('s')):
+            return listed
+    return None
+
+
+def source_named_as(meta: dict) -> tuple[list[dict], list[str]]:
+    """A source's `named_as:` (SPEC §14) as (entries, problems).
+
+    Each entry is {'person': the person reference as written (link wrapper
+    stripped, so a bare id or a name for the caller to resolve), 'as_written':
+    the printed name with runs of spaces closed up, 'identified_by': the
+    words, each through `identified_by_word`}. A single mapping is read as a
+    one-entry list, and a bare `identified_by: initials` as one word.
+    `problems` says in plain words what could not be read: a value that is not
+    a list of entries, an entry with no `person:` or an empty `as_written:`, a
+    key the tools do not read, an `identified_by:` that is not words. An entry
+    with no person is left out of `entries`; one with a problem otherwise is
+    kept."""
+    raw = (meta or {}).get('named_as')
+    if raw is None:
+        return [], []
+    if isinstance(raw, dict):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return [], ['`named_as:` should be a list, one entry per person, each with '
+                    '`person:` and `as_written:`']
+    entries: list[dict] = []
+    problems: list[str] = []
+    for n, item in enumerate(raw, 1):
+        if not isinstance(item, dict):
+            problems.append(f'entry {n} of `named_as:` is not a `person:` / `as_written:` pair')
+            continue
+        refs = link_field_refs(item.get('person'))
+        unknown = [str(k) for k in item if str(k) not in NAMED_AS_KEYS]
+        if unknown:
+            problems.append(
+                f'entry {n} of `named_as:` has {", ".join(f"`{k}:`" for k in unknown)}, which '
+                'the tools do not read; the keys are `person:`, `as_written:` and `identified_by:`')
+        as_written = item.get('as_written')
+        text = '' if isinstance(as_written, (list, dict, bool)) else (optional_scalar(as_written) or '')
+        if not refs:
+            problems.append(f'entry {n} of `named_as:` has no `person:`')
+            continue
+        if not text:
+            problems.append(f'entry {n} of `named_as:` has an empty `as_written:`; write the '
+                            'name exactly as the record prints it')
+        words_raw = item.get('identified_by')
+        if words_raw is None:
+            words_raw = []
+        elif not isinstance(words_raw, list):
+            words_raw = [words_raw]
+        if any(isinstance(w, (list, dict, bool)) for w in words_raw):
+            problems.append(f'entry {n} of `named_as:` has an `identified_by:` that is not a '
+                            'list of words, like `identified_by: [initials, place]`')
+            words_raw = [w for w in words_raw if not isinstance(w, (list, dict, bool))]
+        words = [w for w in dict.fromkeys(identified_by_word(w) for w in words_raw) if w]
+        entries.append({'person': refs[0], 'as_written': ' '.join(text.split()),
+                        'identified_by': words})
+    return entries, problems
 
 
 # The optional sections a person's own page can turn on (SPEC §9
@@ -25320,9 +25468,11 @@ PERSON_FREE_TEXT_FIELDS = {
     'tags': TEXT, 'gender': TEXT, 'merge_reason': TEXT, 'summary': TEXT,
 }
 SOURCE_FREE_TEXT_FIELDS = {
-    'aliases': TEXT, 'title': TEXT, 'subtype': TEXT, 'repository': TEXT,
+    'aliases': TEXT, 'title': TEXT, 'display_title': TEXT, 'display_note': TEXT,
+    'subtype': TEXT, 'repository': TEXT,
     'newspaper': TEXT, 'citation': TEXT, 'provenance': TEXT, 'provider': TEXT,
     'files': {'note': TEXT},
+    'named_as': {'as_written': TEXT},
     'rights': {'holder': TEXT},
     'physical_location': {'holder': TEXT},
     'original': {'repository': TEXT, 'locator': TEXT, 'cost': TEXT},

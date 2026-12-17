@@ -3699,6 +3699,31 @@ class ByRequestRelativeInACopiedSourceTests(unittest.TestCase):
         self.assertIn('people:\n  - "[[p-de957bcda1|Thomas Edward Hartley]]"\n', copy)
         self.assertNotIn('Restricted Person', copy)
 
+    def test_his_named_as_entry_is_left_out_without_a_trace(self) -> None:
+        # SPEC §14 `named_as:` holds how the census prints his name. The
+        # entry goes with him; Thomas's own entry stays as written.
+        self._write_census('people:\n', (
+            'named_as:\n'
+            f'  - person: {self.WILBUR}\n'
+            '    as_written: "Pellow, Wilbur Q., boarder"\n'
+            '    identified_by: [full-name, household]\n'
+            f'  - person: "[[{self.THOMAS}|Thomas Edward Hartley]]"\n'
+            '    as_written: "Hartley, T. E."\n'
+            '    identified_by: [initials, household]\n'
+            'people:\n'))
+        everything, copy, _readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertIn('as_written: Hartley, T. E.', copy)
+        self.assertNotIn('Restricted Person', copy[:copy.index('\n---\n', 4)])
+
+    def test_a_named_as_list_of_only_him_leaves_no_entry(self) -> None:
+        self._write_census('people:\n', (
+            f'named_as: [{{person: "[[{self.WILBUR}|Wilbur Quentin Pellow]]", '
+            'as_written: "W. Q. Pellow"}]\npeople:\n'))
+        everything, copy, _readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertNotIn('as_written', copy)
+
     def test_a_claim_naming_him_stays_without_him(self) -> None:
         # Living as well: not even the README's living-relatives caution names him.
         person = next(self.root.rglob(f'*{self.WILBUR}.md'))

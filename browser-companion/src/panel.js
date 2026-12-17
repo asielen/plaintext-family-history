@@ -51,6 +51,7 @@
     ['book', 'Book'],
     ['website', 'Website'],
     ['artifact', 'Artifact'],
+    ['creative-work', 'Creative work (a poem, song or drawing)'],
     ['proof-argument', 'Proof argument'],
     ['ephemera', 'Ephemera'],
     ['other', 'Other'],
