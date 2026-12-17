@@ -998,6 +998,81 @@ class SeveralMarriagesTests(_TreeBase):
             self.assertIn('>m. about 1909<', svg)
             self.assertIn('>m. before 1920<', svg)
 
+    def test_an_open_before_date_never_beats_the_exact_wedding(self):
+        # #863: "by 1914 they were married" and a wedding on 30 July 1913.
+        # The index stores the open date's start as year 1, so it sorted
+        # first and the Family section said "Married before 1914".
+        self._seed_person('p-aaaaaaaaaa', 'John Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Mary Cole', surname='Cole', sex='F')
+        self._seed_source('s-1111111111', 'Register', source_type='vital-record')
+        for cid, date, low in (('c-1111111111', '1913-07-30', '1913-07-30'),
+                               ('c-0000000000', '[..1914]', '0001-01-01')):
+            self._seed_claim(cid, 's-1111111111', 'marriage', 'Married', date_edtf=date,
+                             persons=('p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                             roles={'p-aaaaaaaaaa': 'spouse', 'p-bbbbbbbbbb': 'spouse'})
+            self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', low, claim_id=cid)
+        self._run(linked=False)
+        hour = self._hour('p-aaaaaaaaaa')
+        self.assertIn('short="m. 1913"', hour)
+        self.assertNotIn('before 1914', hour)
+        data = tree_data(self._page('p-aaaaaaaaaa'))
+        self.assertEqual(data['people']['p-aaaaaaaaaa']['sp'], [['p-bbbbbbbbbb', '1913']])
+        self.assertIn('Married 1913', self._tree('p-aaaaaaaaaa'))
+        self.assertNotIn('before 1914', self._tree('p-aaaaaaaaaa'))
+
+    def _couple_with(self, *records):
+        """John Hartley and Mary Cole with one marriage claim per
+        (edtf, date_start, date_min, date_max)."""
+        self._seed_person('p-aaaaaaaaaa', 'John Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Mary Cole', surname='Cole', sex='F')
+        self._seed_source('s-1111111111', 'Register', source_type='vital-record')
+        for n, (edtf, start, lo, hi) in enumerate(records):
+            cid = f'c-{n + 1:010d}'
+            self._seed_claim(cid, 's-1111111111', 'marriage', 'Married', date_edtf=edtf,
+                             date_min=lo, persons=('p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                             roles={'p-aaaaaaaaaa': 'spouse', 'p-bbbbbbbbbb': 'spouse'})
+            self.conn.execute('UPDATE claims SET date_max = ? WHERE id = ?', (hi, cid))
+            self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', start, claim_id=cid)
+
+    def test_an_open_after_date_never_beats_the_exact_wedding(self):
+        self._couple_with(('1913-07-30', '1913-07-30', '1913-07-30', '1913-07-30'),
+                          ('[1900..]', '1900-01-01', '1900-01-01', '9999-12-31'))
+        self._run(linked=False)
+        self.assertIn('short="m. 1913"', self._hour('p-aaaaaaaaaa'))
+        data = tree_data(self._page('p-aaaaaaaaaa'))
+        self.assertEqual(data['people']['p-aaaaaaaaaa']['sp'], [['p-bbbbbbbbbb', '1913']])
+        tree = self._tree('p-aaaaaaaaaa')
+        self.assertIn('Married 1913', tree)
+        self.assertNotIn('after 1900', tree)
+
+    def test_a_date_the_index_cannot_parse_still_dates_the_marriage(self):
+        # "Spring 1913" is stored from year 1 to year 9999 like an open date,
+        # but it is written text, not "../..": the Family section and the
+        # charts both say 1913.
+        self._couple_with(('Spring 1913', '0001-01-01', '0001-01-01', '9999-12-31'))
+        self._run(linked=False)
+        tree = self._tree('p-aaaaaaaaaa')
+        data = tree_data(self._page('p-aaaaaaaaaa'))
+        sp = data['people']['p-aaaaaaaaaa']['sp'][0][1]
+        self.assertTrue(sp)
+        self.assertIn(f'Married {sp}', tree)
+
+    def test_a_marriage_open_at_both_ends_counts_as_undated(self):
+        # "First marriage: Mary Cole." with no year, before "Married 1915,
+        # his second marriage": a date that says nothing is no date.
+        self._couple_with(('../..', '0001-01-01', '0001-01-01', '9999-12-31'))
+        self._seed_person('p-cccccccccc', 'Second Wife', surname='Webb', sex='F')
+        self._seed_claim('c-2222222222', 's-1111111111', 'marriage', 'Married', date_edtf='1915',
+                         persons=('p-aaaaaaaaaa', 'p-cccccccccc'),
+                         roles={'p-aaaaaaaaaa': 'spouse', 'p-cccccccccc': 'spouse'})
+        self._spouses('p-aaaaaaaaaa', 'p-cccccccccc', '1915-01-01', claim_id='c-2222222222')
+        self._run(linked=False)
+        tree = self._tree('p-aaaaaaaaaa')
+        plain = re.sub(r'<[^>]+>', '', tree[tree.index('class="ptree-plain"'):tree.index('</ul>')])
+        self.assertIn('Married 1915', plain)
+        self.assertNotIn('first marriage', plain.lower())
+        self.assertNotIn('0001', self._hour('p-aaaaaaaaaa'))
+
     def test_two_marriages_read_first_to_second_left_to_right(self):
         # The owner (#773): with two marriages the first husband or wife is
         # on the person's left and the second on the right. "Before 1920"
@@ -1703,3 +1778,37 @@ for _name in [n for n in vars(TwoMarriagesTests) if n.isupper()]:
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CouplesInOrderTests(unittest.TestCase):
+    """The research links take the first husband or wife (tools/site.py)."""
+
+    def _row(self, other, start, open_=False, date_max=None, claim='c-1'):
+        return {'other_id': other, 'date_start': start, 'open': open_,
+                'date_max': date_max, 'claim_id': claim}
+
+    def test_an_open_first_marriage_stays_ahead_of_a_dated_second(self):
+        from test_site import site
+        rows = [self._row('p-second', '1920-01-01', claim='c-2'),
+                self._row('p-first', '0001-01-01', True, '1914-12-31', 'c-1')]
+        self.assertEqual([r['other_id'] for r in site._couples_in_order(rows)],
+                         ['p-first', 'p-second'])
+
+    def test_within_a_couple_the_dated_record_is_the_one_used(self):
+        from test_site import site
+        rows = [self._row('p-first', '0001-01-01', True, '1914-12-31', 'c-0'),
+                self._row('p-first', '1913-07-30', claim='c-1'),
+                self._row('p-second', '1920-01-01', claim='c-2'),
+                self._row('p-none', '', claim='c-3')]
+        got = site._couples_in_order(rows)
+        self.assertEqual([r['other_id'] for r in got], ['p-first', 'p-second', 'p-none'])
+        self.assertEqual(got[0]['claim_id'], 'c-1')
+
+    def test_an_undated_mention_never_speaks_for_a_couple_with_a_dated_wedding(self):
+        from test_site import site
+        rows = [self._row('p-first', '', claim='c-0'),
+                self._row('p-first', '1913-07-30', claim='c-1'),
+                self._row('p-second', '1920-01-01', claim='c-2')]
+        got = site._couples_in_order(rows)
+        self.assertEqual([r['other_id'] for r in got], ['p-first', 'p-second'])
+        self.assertEqual(got[0]['claim_id'], 'c-1')
