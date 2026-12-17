@@ -602,6 +602,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    check_transcript_markers, transcript_words_for_publication - the ONE judge of a
 #                                 transcript's draft marker (one line, or an opening and a
 #                                 closing line, are well formed); site, lint W209, process --more
+#    split_transcript_notes, transcript_working_notes - a `## Transcriber's notes`
+#                                 heading ends a transcript's publishable words (SPEC 16c)
 #    source_text_files         - which attached files a source page prints the words of
 #    GENERATED_PREFIX, is_generated_text, is_generated_file - GENERATED-header ownership test
 #    generated_marker_date, generated_text_differs - the date in a GENERATED marker
@@ -21178,6 +21180,20 @@ def unaccepted_draft_spans(text: str) -> list[tuple[int, int]]:
     return _draft_cuts(text) if 'AI-DRAFT' in text else []
 
 
+def biography_draft_waiting(section: str | None) -> bool:
+    """Is an AI-drafted biography waiting for the owner's `fha confirm draft`?
+    `section` is the text under a profile's `## Biography` heading. True when
+    it holds an unaccepted `<!-- AI-DRAFT … -->` span; an accepted draft, a
+    section with no draft, and a damaged marker (which the site warns about
+    on its own) are False. The site's preview note and the report's list of
+    waiting drafts both ask this."""
+    if not section or 'AI-DRAFT' not in section:
+        return False
+    if strip_unaccepted_drafts(section)[1] is not None:
+        return False
+    return bool(unaccepted_draft_spans(section))
+
+
 def strip_unaccepted_drafts(text: str) -> tuple[str, str | None]:
     """Remove unaccepted AI draft prose - and every AI provenance marker -
     from prose that is about to be published. Returns `(text, problem)`.
@@ -21458,6 +21474,80 @@ def check_transcript_markers(text: str) -> TranscriptMarkers:
                              bool(closers), unchecked)
 
 
+# ── A transcript's working notes (SPEC section 16c) ─────────────────────────
+# Whoever types out a record often ends the file with notes about the work: a
+# correction history, the claim ids it touched, a research remark, at times a
+# living relative's name. Those are the owner's, not the record's, so one
+# heading ends the words any shared copy may print: `Transcriber's notes` or
+# `Notes on this transcript` (the forms below), in any case, with a straight
+# or curly apostrophe. Everything from it to the end of the file is notes,
+# even a later heading, because the rule must fit in a sentence and over-
+# cutting a document's tail costs a reader less than printing a note. The
+# heading is found on the text as written, before fences or markers are read,
+# so a heading inside a `<!-- private -->` fence still ends the words. Lint
+# W211 points at a trailing section that looks like notes under some other
+# heading, so an existing archive can find its own.
+#
+# A line that is only the heading words counts, however it is dressed: a
+# Markdown heading (`##`, or the plain line a setext `---`/`===` underlines),
+# bold or italic, in brackets, with a trailing colon, full stop or dash, or a parenthesis
+# ("(2025)"). The words: "Transcriber's notes" (also Transcriber,
+# Transcribers', Transcription; note or notes) or "Notes on this transcript"
+# (or transcription). A bare "Notes" is not one: real documents have it.
+_TRANSCRIPT_NOTES_WORDS = (
+    r"(?:transcriber(?:['\u2019]s|s['\u2019]?)?|transcription) notes?"
+    r'|notes? on this transcri(?:pt|ption)')
+# Matched against ONE line with its whitespace runs squeezed to one space and
+# its ends trimmed (`_squeezed_line`), so no two optional parts can share a run
+# of spaces: matching stays linear however many spaces a line holds.
+_TRANSCRIPT_NOTES_LINE_RE = re.compile(
+    r'(?:#{1,6} )?(?:\*\*|__|\*|_)?\[? ?'
+    rf'(?:{_TRANSCRIPT_NOTES_WORDS})'
+    r' ?(?:\([^()]*\))? ?\]? ?[:.\-\u2013\u2014]? ?(?:\*\*|__|\*|_)? ?[:.\-\u2013\u2014]?(?: #+)?',
+    re.I)
+
+
+def _squeezed_line(line: str) -> str | None:
+    """`line` as `_TRANSCRIPT_NOTES_LINE_RE` reads it, or None when it cannot
+    be a heading: indented four or more spaces or by a tab (a code block), or
+    without the word "note" (most lines, skipped cheaply)."""
+    if 'note' not in line.lower():
+        return None
+    indent = len(line) - len(line.lstrip(' \t'))
+    if indent > 3 or '\t' in line[:indent]:
+        return None
+    return re.sub(r'[ \t]+', ' ', line.strip(' \t\r'))
+
+
+def split_transcript_notes(text: str) -> tuple[str, str]:
+    """`(words, notes)`: a transcript cut at its first working-notes heading
+    (the comment above). `notes` starts with that heading and runs to the end
+    of the file; it is '' when there is no such heading, and then `words` is
+    the text unchanged."""
+    text = text or ''
+    pos = 0
+    for line in text.split('\n'):
+        squeezed = _squeezed_line(line)
+        if squeezed is not None and _TRANSCRIPT_NOTES_LINE_RE.fullmatch(squeezed):
+            return text[:pos], text[pos:]
+        pos += len(line) + 1
+    return text, ''
+
+
+def transcript_working_notes(text: str) -> str:
+    """The working notes of a transcript as the owner's preview shows them,
+    under its own label and never as the record's words: the notes' body
+    without the heading, with every HTML comment (draft markers, private fence
+    lines) taken out and a fence's words kept, since the preview is the
+    owner's. '' when the file has none. Never call this for a shared copy."""
+    _words, notes = split_transcript_notes(text)
+    if not notes:
+        return ''
+    body = notes.split('\n', 1)[1] if '\n' in notes else ''
+    body = re.sub(r'\A[ \t]*(?:-{3,}|={3,})[ \t]*\r?(?:\n|\Z)', '', body)   # a setext underline
+    return _BLANK_RUN_RE.sub('\n\n', re.sub(r'<!--.*?-->', '', body, flags=re.S)).strip()
+
+
 def transcript_words_for_publication(text: str, *, drop_private: bool) -> tuple[str, TranscriptMarkers]:
     """The words of a transcript a page may print, and what was found.
 
@@ -21467,11 +21557,17 @@ def transcript_words_for_publication(text: str, *, drop_private: bool) -> tuple[
     section 16c: drafts and fences are judged together), so a marker line can
     never hide a fence from the cut. A draft marker cuts nothing here:
     `markers.unchecked` says the page must label the words as not yet checked.
-    `kept` is empty, with `markers.problem` set, when a marker is damaged."""
+    `kept` is empty, with `markers.problem` set, when a marker is damaged.
+
+    `kept` never holds the transcript's working notes (`split_transcript_notes`),
+    on any build: the preview shows them apart, labelled
+    (`transcript_working_notes`). The markers are judged on the whole file, so
+    a draft marker below the notes still labels the words unchecked."""
     marks = check_transcript_markers(text)
     if marks.problem is not None:
         return '', marks
-    fenced = apply_private_fence(text or '', drop=drop_private)
+    words, _notes = split_transcript_notes(text)
+    fenced = apply_private_fence(words, drop=drop_private)
     spans = sorted(m.span() for rx in (_T_OPEN_RE, _T_CLOSE_RE)
                    for m in _marker_matches(rx, fenced))
     parts: list[str] = []
