@@ -15,7 +15,8 @@
                            the page's photo strip, its own shapes, "+N more"
     sources_list(sources)  the numbered Sources list footnotes point into
     cite_line(title, site_title, last_updated)
-                           how to cite the page, and when its facts were checked -#}
+                           how to cite the page, and when its facts were checked
+                           (last_updated is the whole sentence, `_checked_line`) -#}
 {% from "_icons.html" import label_mark %}
 {% import "_parts.html" as parts %}
 
@@ -82,5 +83,5 @@
 
 {%- macro cite_line(title, site_title, last_updated) -%}
 <p class="cite-page">Cite this page: "{{ title }}." {{ site_title }}.
-  {%- if last_updated %} Facts last checked {{ last_updated }}.{% endif %}</p>
+  {%- if last_updated %} {{ last_updated }}{% endif %}</p>
 {%- endmacro %}

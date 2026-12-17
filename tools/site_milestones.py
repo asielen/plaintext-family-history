@@ -69,6 +69,11 @@ _SENTENCE_WORDS = frozenset((
 ))
 # Words ending in "-ed" that start a job, not a sentence ("hired man").
 _JOB_ED_WORDS = frozenset(('hired',))
+# A finite verb inside the candidate words means they are a sentence ("Cole
+# worked as a bookkeeper"), never the name of a job.
+_FINITE_VERBS = frozenset(('worked', 'served', 'employed', 'listed', 'appeared', 'lived', 'held',
+                           'became', 'kept', 'operated', 'ran', 'said', 'reported', 'noted',
+                           'earned', 'made', 'took', 'moved', 'joined', 'sold', 'owned'))
 _SENTENCE_ANYWHERE = frozenset(('is', 'was', 'were', 'are', 'has', 'had', 'have', 'will',
                                 'would', 'that', 'his', 'her', 'their'))
 
@@ -126,7 +131,73 @@ _JOB_WORD_RE = re.compile(r'\b(' + '|'.join(_JOB_WORDS) + r')s?\b', re.IGNORECAS
 _JOB_END_RE = re.compile(r'\s*[,;(:]\s*|\s+-\s+|\s+(?:in|at|for|near)\s+', re.IGNORECASE)
 
 
-def job_phrase(value: str | None, names=(), sentences: bool = True) -> str | None:
+def _initials_lead(text: str, names) -> int:
+    """How many characters of `text` are the person's name written with
+    initials ("J. Q. Hartley", "J.Q. Hartley", "J. Hartley"): initials with
+    stops, then one of the person's surnames (the last word of a name of two
+    words or more, or a name of one word). 0 when the words do not open so."""
+    surnames = {w for n in (str(n or '').split() for n in names)
+                for w in (n[-1:] if len(n) > 1 else n)}
+    if not surnames:
+        return 0
+    m = re.match(r'(?:[A-Z]\.\s*)+(?:' + '|'.join(re.escape(w) for w in sorted(surnames)) + r')\b',
+                 text)
+    return m.end() if m else 0
+
+
+_TITLE_RE = re.compile(r'(?:Dr|Rev|Mr|Mrs|Miss|Capt|Col|Hon)\.?\s+')
+_SURNAME_VERB_RE = re.compile(r"\s+[A-Z][a-z'-]+(?=\s+(?:" + '|'.join(sorted(
+    _FINITE_VERBS | {'was', 'is'})) + r")\b)")
+_SURNAME_COMMA_RE = re.compile(r"\s+([A-Z][a-z'-]+)(?=\s*,)")
+_SUFFIX_RE = re.compile(r'^(?:,?\s*(?:Sr|Jr)\b\.?|\s+(?:II|III|IV)\b)')
+
+
+def _past_name(raw: str, surnames=frozenset()) -> str:
+    """The words after a name taken off: a suffix ("Sr.", "III") and a
+    married surname ("Cole" in "Mary Hartley Cole, bookkeeper") go too. A
+    capitalised word before a comma is a surname only when it is one the
+    person is known by or a spouse's (`surnames`, lower case), so "Thomas
+    Hartley Sailor, Millbrook" keeps "Sailor"; before a verb ("Cole worked
+    as ...") it is the subject of a sentence, unless it is a job word."""
+    raw = _SUFFIX_RE.sub('', raw)
+    m = _SURNAME_VERB_RE.match(raw)
+    if m and not _JOB_WORD_RE.fullmatch(m.group(0).strip()):
+        return raw[m.end():]
+    m = _SURNAME_COMMA_RE.match(raw)
+    if m and m.group(1).casefold() in surnames:
+        return raw[m.end():]
+    return raw
+
+
+def _take_name_off(text: str, names) -> tuple[str, bool]:
+    """(the words after the person's name, whether the value was only the
+    name written with initials). The name may follow a title ("Dr.", "Rev.",
+    "Mrs.") and be written in full, as one of `names`, or as initials and a
+    surname; a surname they are known by or a spouse's after it ("Mary Hartley Cole, bookkeeper",
+    "Mary Hartley Cole worked as ...") goes with it. A value that is only
+    the name in full is left whole (John Miller's "miller" stays his job)."""
+    surnames = frozenset(w.casefold() for n in (str(n or '').split() for n in names)
+                         for w in (n[-1:] if len(n) > 1 else n))
+    title = _TITLE_RE.match(text)
+    body = text[title.end():] if title else text
+    for name in sorted((str(n) for n in names if n), key=len, reverse=True):
+        if body.lower().startswith(name.lower()) and not body[len(name):len(name) + 1].isalnum():
+            raw = body[len(name):]
+            raw = _past_name(raw, surnames)
+            rest = raw.lstrip(' ,:-')
+            if rest:
+                return rest, False
+    lead = _initials_lead(body, names)
+    if lead:
+        raw = body[lead:]
+        raw = _past_name(raw, surnames)
+        rest = raw.lstrip(' ,:-')
+        return rest, not rest
+    return text, False
+
+
+def job_phrase(value: str | None, names=(), sentences: bool = True,
+               subtype: str | None = None) -> str | None:
     """The job an occupation claim gives, in a few words, or None.
 
     SPEC §8.4 keeps an occupation's job in the claim's `value:`, first
@@ -146,17 +217,21 @@ def job_phrase(value: str | None, names=(), sentences: bool = True) -> str | Non
     "keeping house", "retired") and a relation ("son of a miller") give
     none. The job is lower-cased at its start, so "Miller" and "miller" are
     one job (`job_key` joins other spellings); an initialism keeps its
-    capitals ("US Marshal", "M.D.")."""
+    capitals ("US Marshal", "M.D.").
+
+    The name is also taken off in its initial forms ("J. Q. Hartley, newly
+    elected Clerk of the District Court"), and when the value is no more
+    than the name, the claim's `subtype` (a hyphened job, "school-teacher")
+    stands for the job, else there is none. A married surname written after
+    the name ("Mary Hartley Cole worked as a bookkeeper") goes with it, and
+    words holding a finite verb ("worked", "served") are never a job."""
     text = ' '.join(str(value or '').split())
     own_words: set[str] = set()
     for name in names:
         own_words |= {w.casefold() for w in str(name or '').split()}
-    for name in sorted((str(n) for n in names if n), key=len, reverse=True):
-        if text.lower().startswith(name.lower()) and not text[len(name):len(name) + 1].isalnum():
-            rest = text[len(name):].lstrip(' ,:-')
-            if rest:
-                text = rest
-                break
+    text, name_only = _take_name_off(text, names)
+    if name_only:
+        text = ' '.join(str(subtype or '').replace('-', ' ').split())
     plain = ' '.join(re.sub(r"[^a-z' -]", ' ', text.lower()).split())
     if any(plain == w or plain.startswith(w + ' ') for w in _NON_JOBS) or \
             'own means' in plain or _RELATION_OF_RE.match(text):
@@ -171,6 +246,7 @@ def job_phrase(value: str | None, names=(), sentences: bool = True) -> str | Non
         if (first not in _SENTENCE_WORDS
                 and (not first.endswith('ed') or first in _JOB_ED_WORDS)
                 and not _SENTENCE_ANYWHERE & lowered and not _RELATION_WORDS & lowered
+                and not _FINITE_VERBS & lowered
                 and all(re.fullmatch(r"[A-Za-z][A-Za-z'.&-]*", w) for w in words)):
             return head if _initialism(head) else head[:1].lower() + head[1:]
     if sentences:
@@ -259,13 +335,7 @@ def org_of(value: str | None, names=()) -> str | None:
     member, Fairview Masonic Lodge No. 12 (1882 roster)" gives "Fairview
     Masonic Lodge No. 12" (the person's name, "member" and a closing
     bracket taken off)."""
-    text = ' '.join(str(value or '').split())
-    for name in sorted((str(n) for n in names if n), key=len, reverse=True):
-        if text.lower().startswith(name.lower()) and not text[len(name):len(name) + 1].isalnum():
-            rest = text[len(name):].lstrip(' ,:-')
-            if rest:
-                text = rest
-                break
+    text, _only = _take_name_off(' '.join(str(value or '').split()), names)
     text = _MEMBER_LEAD_RE.sub('', text)
     text = re.sub(r'\s*\([^)]*\)\s*$', '', text).strip(' .,;:-')
     return text or None
@@ -282,7 +352,9 @@ _HIGHER_RE = re.compile(r'\b(university|college|seminary|institute|polytechnic|c
                         r'normal school)\b', re.IGNORECASE)
 _GRADUATED_RE = re.compile(r'\b(graduat\w*|degree|diploma|[BM]\.?[AS]\.?|Ph\.?D\.?|M\.?D\.?|'
                            r'LL\.?B\.?|bachelor\w*|master\w*|doctor\w*)\b', re.IGNORECASE)
-_LEAD_VERB_RE = re.compile(r'^.*?\b(?:from|at|of)\s+', re.IGNORECASE)
+_FROM_AT_RE = re.compile(r'\b(?:from|at)\s+', re.IGNORECASE)
+_DEGREE_NAME_RE = re.compile(r"\b((?:bachelor|master|doctor)(?:'s)?\s+of\s+[A-Za-z ]+?)"
+                             r"(?:\s+degree)?\s*$", re.IGNORECASE)
 
 
 def school_of(value: str | None) -> dict | None:
@@ -304,12 +376,24 @@ def school_of(value: str | None) -> dict | None:
     part = next((p for p in parts if _SCHOOL_RE.search(p)), None)
     if part is None:
         return None
-    school = (_LEAD_VERB_RE.sub('', part, count=1)
-              if re.search(r'\b(?:from|at)\s+', part, re.IGNORECASE) else part)
+    school, lead_degree = part, None
+    # What follows the last "from" or "at" that leads to a school's name ("a
+    # master of arts degree from the University of Ohio", "attended school at
+    # Fairview Academy"); the words before it may name the degree, and a year
+    # after the school is no part of it. With none leading to a name, what
+    # follows the first "from" or "at".
+    cuts = list(_FROM_AT_RE.finditer(part))
+    named = [m for m in cuts if _SCHOOL_RE.search(part[m.end():])]
+    cut = named[-1] if named else (cuts[0] if cuts else None)
+    if cut:
+        school = part[cut.end():]
+        degree_named = _DEGREE_NAME_RE.search(part[:cut.start()])
+        lead_degree = degree_named.group(1) if degree_named else None
+    school = re.sub(r'\s+(?:in\s+)?\d{4}\s*$', '', school).strip(' .')
     others = [p for p in parts if p is not part and not _SCHOOL_RE.search(p)
               and not re.fullmatch(r'(?:in\s+)?\d{4}', p)
               and not re.match(r'(?i)(?:graduated|attended|studied)\b', p)]
-    degree = others[0] if others else None
+    degree = others[0] if others else lead_degree
     return {'school': school, 'degree': degree,
             'rank': 2 if _HIGHER_RE.search(school) else 1,
             'graduated': bool(_GRADUATED_RE.search(text))}
