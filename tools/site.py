@@ -1049,7 +1049,8 @@ _HOME_LINE_PLACES = 4
 _HOME_PLACES = 6
 _HOME_MAP_PINS = 12      # the home map draws the places with the most people
 _BIRTH_PERIOD_YEARS = 50
-_HOME_STORIES = 3        # newest short newspaper stories beside the home story card
+_HOME_NEWS_MIN_WORDS = 60   # words a clipping's text needs to earn the home page's word points
+_HOME_STORIES = 3        # short newspaper stories (best scoring) beside the home story card
 _STORIES_FOLD_PAST = 10  # a person with more newspaper stories than this gets the fold
 _STORIES_FOLD_SHOW = 8   # and sees this many until she opens the rest
 _HOME_RECENT = 6         # "Recently added" lines in the home page's foot
@@ -4853,7 +4854,7 @@ def _wanted_kwargs(archive_root: Path, fha_config: dict, conn: sqlite3.Connectio
         resolve=lambda rel: resolve_path(rel, fha_config, archive_root),
         image_suffixes=_IMAGE_SUFFIXES, photo_suffixes=_PHOTO_SUFFIXES,
         full_px=_DERIVATIVE_MAX_PX, thumb_px=_THUMB_MAX_PX,
-        scan_rank=_scan_rank, hero_ref=ref,
+        scan_order=_scan_order, hero_ref=ref,
         hero_find=lambda r: _find_hero_picture(archive_root, fha_config, r),
         hero_edge=hero_edge,
         chosen_refs=lambda: _hand_placed_picture_refs(conn, archive_root),
@@ -8918,10 +8919,59 @@ def _index_range_text(first: int, last: int, total: int, everything: int,
 
 
 def _scan_rank(is_primary, role) -> int:
-    """Where one of a record's pictures comes in its scans: the image the
-    record names as its main one first (`is_primary`), then its front, then
-    the rest in the record's order (the caller keeps that order)."""
-    return 0 if is_primary else 1 if str(role or '').strip().lower() == 'front' else 2
+    """Where one of a record's pictures comes in its scans: a newspaper
+    clipping first (a capture lists the annotated composite, the clipping
+    pasted over a thumbnail of the page, as the main image, but the item
+    is small there and the clipping is what the reader came for), then the
+    image the record names as its main one (`is_primary`), then its front,
+    then the rest in the record's order (the caller keeps that order)."""
+    base = _scan_variant(role)[0]
+    return (0 if base == 'clipping' else 1 if is_primary
+            else 2 if base == 'front' else 3)
+
+
+def _scan_order(files) -> list[int]:
+    """The order a record's pictures take in its viewer, as indexes into
+    `files` (pairs of `is_primary` and `role`): by `_scan_rank`, so a clipping
+    first, then the main image the owner chose, then the front; and among
+    the rest, when every role carries a page number (`page-10`), by that
+    number, a page before its rescans and copies, else the record's order.
+    The viewer's pages, the picture a list shows for the record and the one
+    the site makes full size all take the first of these, so they agree."""
+    ranks = [_scan_rank(p, r) for p, r in files]
+    pages = [re.fullmatch(r'page-?(\d+)', _scan_variant(r)[0]) for _p, r in files]
+    by_page = bool(files) and all(pages) and min(ranks) >= 3
+    return sorted(range(len(files)), key=lambda i: (
+        ranks[i], (int(pages[i].group(1)), _scan_variant(files[i][1])[1]) if by_page else (0, 0), i))
+
+
+# What a capture's three newspaper pictures are, in the viewer's words, for a
+# record that has a clipping (the page's "Page 2" would suggest a document of
+# pages). Keyed by the role.
+_SCAN_ROLE_NAMES = {'clipping': 'The clipping', 'annotated': 'Where it sits on the page',
+                    'page': 'Full page'}
+# The same names as a transcript's page link says them ("See the full page").
+_SCAN_ROLE_LINKS = {'The clipping': 'See the clipping',
+                    'Where it sits on the page': 'See where it sits on the page',
+                    'Full page': 'See the full page'}
+
+# A role's tail that says "another scan of this one, not another page":
+# `-rescan-a`, `-jpg-copy`, `-copy-b-jpg-copy`.
+_SCAN_VARIANT_RE = re.compile(
+    r'(?:-(?:rescan|rescanned|copy|jpg|jpeg|tif|tiff|png|pdf)(?:-[a-z0-9](?=-|$))?)+$')
+
+
+def _scan_variant(role) -> tuple[str, int]:
+    """(the role without a rescan or copy tail, how far down it ranks among
+    scans of the same page): `page-3-rescan-a` is ('page-3', 1), a format
+    or numbered copy such as `page-3-jpg-copy` ('page-3', 10), a role with
+    no such tail (the page itself) (role, 0)."""
+    text = re.sub(r'[\s_]+', '-', str(role or '').strip().lower())
+    m = _SCAN_VARIANT_RE.search(text)
+    if not m or m.start() == 0:
+        return text, 0
+    tail = m.group(0)
+    return text[:m.start()], 1 if re.fullmatch(r'-rescan(?:ned)?(?:-[a-z0-9])?', tail) else 10
 
 
 # Claim types that are their own subject's dated happening, never a date
@@ -9244,8 +9294,25 @@ def _reliability_words(source_class: str | None, information: set[str]) -> str:
     return kind or (info[:1].upper() + info[1:])
 
 
+_TOLD_LATER_YEARS = 20     # a telling this much after its facts says so (#862)
+
+
+def _years_told_later(source_date, claim_dates) -> int | None:
+    """How long after its facts a record was made, to the nearest five
+    years, when that is more than `_TOLD_LATER_YEARS`: a reminiscence
+    printed when the man was 96, about events 75 years before. Measured
+    from the latest dated fact the page shows, so a record that also tells
+    of recent events reads as it did; None when either side has no year."""
+    written = _year_of(source_date)
+    facts = [y for y in (_year_of(d) for d in claim_dates) if y]
+    if not written or not facts:
+        return None
+    gap = written - max(facts)
+    return 5 * round(gap / 5) if gap > _TOLD_LATER_YEARS else None
+
+
 def _record_kind_words(source_class: str | None, information: set[str],
-                       source_type: str | None = None) -> str:
+                       source_type: str | None = None, years_later: int | None = None) -> str:
     """The same two facts as `_reliability_words`, for a relative on the
     shared site, who does not know "secondhand information": what kind of
     record it is and who gave what it says, on one line for the "Kind of
@@ -9266,7 +9333,10 @@ def _record_kind_words(source_class: str | None, information: set[str],
             }.get(str(source_class or '').strip().lower(), '')
     known = {i for i in information if i in ('primary', 'secondary')}
     if known == {'primary'}:
-        info = 'told by people who were there'
+        # A telling long after the facts is not the same as a notice printed
+        # the week it happened, though both are firsthand.
+        info = (f'told by someone who was there, about {years_later} years later'
+                if years_later else 'told by people who were there')
     elif known == {'secondary'}:
         info = 'told by people who heard it from others'
     elif known:
@@ -9471,6 +9541,49 @@ _ROLE_WORDS = {
     'parent': 'parent', 'spouse': 'spouse', 'informant': 'informant',
     'witness': 'witness', 'named_for': 'named for',
 }
+
+
+# Roles "People named" leaves out: a kin word is told against another person in
+# its claim, so pooled across claims it misleads (a kin tie shows only against
+# the record's main person), and "mentioned" or "giver" is bookkeeping. Every
+# other role (physician, officiant, grantor, godparent) shows as written.
+_PEOPLE_NAMED_HIDDEN_ROLES = frozenset({'mentioned', 'giver', 'subject'})
+
+# Kin words a role can end in ("foster son", "twin brother", "first cousin once
+# removed"), singular or plural, alone or compounded with step-, grand-, great-
+# or half-. Only the last word counts, so "grand master" and "grand juror" are
+# offices; the god- compounds (godmother, godparent) are offices too.
+_KIN_ROLE_WORDS = frozenset({
+    'mother', 'father', 'parent', 'son', 'daughter', 'child', 'children',
+    'brother', 'sister', 'sibling', 'aunt', 'uncle', 'nephew', 'niece',
+    'cousin', 'husband', 'wife', 'wives', 'spouse'})
+_KIN_ROLE_PREFIXES = ('step', 'grand', 'great', 'half')
+_REMOVED_WORDS = frozenset({'removed', 'once', 'twice', 'thrice'})
+
+
+def _people_named_role_hidden(role: str) -> bool:
+    """Is this role a kin word or bookkeeping, in any spelling: "mother in
+    law", "stepson", "foster son", "first cousins once removed"?"""
+    words = [w for w in re.split(r'[\s_-]+', str(role).strip().lower()) if w]
+    if not words:
+        return False
+    if ''.join(words) in _PEOPLE_NAMED_HIDDEN_ROLES or ''.join(words).endswith('inlaw'):
+        return True
+    while words and (words[-1] in _REMOVED_WORDS or re.fullmatch(r'\d+(?:st|nd|rd|th)?', words[-1])):
+        words.pop()
+    if not words or words[-1].startswith('god'):
+        return False
+    word = words[-1]
+    for _ in range(4):
+        if word in _KIN_ROLE_WORDS or (word.endswith('s') and word[:-1] in _KIN_ROLE_WORDS):
+            return True
+        for pre in _KIN_ROLE_PREFIXES:
+            if word.startswith(pre) and len(word) > len(pre):
+                word = word[len(pre):]
+                break
+        else:
+            return False
+    return False
 
 
 def _role_words(roles) -> str:
@@ -14180,22 +14293,33 @@ class _SiteBuilder:
         # as its public parent (`_shared_place`), and counts it once with
         # that parent, so two private addresses in one town read "Fairview".
         places: list = []
-        seen_places: set = set()
+        seen_places: dict = {}
         place_parts: list[tuple] = []
+        place_ids: list[str] = []      # the registry id of each, '' for plain text
+        place_here: list[bool] = []    # a fact of the record's own date puts someone there
+        source_year = _year_of(row['date_edtf'])
         for c in shown_rows:
             text, lid = self._shared_place(c['place_text'], c['place_id'])
             key = (lid or '', '' if lid else (text or '').strip())
-            if key == ('', '') or key in seen_places:
+            if key == ('', ''):
                 continue
-            seen_places.add(key)
+            here = bool(source_year) and c['type'] in ('residence', 'census') \
+                and _year_of(c['date_edtf']) == source_year
+            if key in seen_places:
+                if here:
+                    place_here[seen_places[key]] = True
+                continue
+            seen_places[key] = len(places)
             places.append(self._place_html(None if lid else text, lid, page_dir))
             place_parts.append(claim_place_parts(self._place_label(text, lid)))
+            place_ids.append(lid or '')
+            place_here.append(here)
         # The most exact place only: "New York" is left out when another
         # fact of the record is at "Easton, Washington County, New York".
-        places = [p for i, p in enumerate(places)
-                  if not any(j != i and len(o) > len(place_parts[i]) and place_parts[i]
-                             and o[len(o) - len(place_parts[i]):] == place_parts[i]
-                             for j, o in enumerate(place_parts))]
+        kept = [i for i in range(len(places))
+                if not any(j != i and len(o) > len(place_parts[i]) and place_parts[i]
+                           and o[len(o) - len(place_parts[i]):] == place_parts[i]
+                           for j, o in enumerate(place_parts))]
         # Where the record itself is set, when it says (`places:`, SPEC §14):
         # a census taken in Fairview is a Fairview record, even though the
         # birthplaces it gives are in New York. Named as the registry names
@@ -14206,8 +14330,32 @@ class _SiteBuilder:
             _text, lid = self._shared_place(None, r['place_id'])
             if lid and lid in self.place_meta and lid not in set_in:
                 set_in.append(lid)
+        # "Place" is where the record was made: the record's own `places:`,
+        # else where its facts at its own date put the people (a census
+        # household's residence), else the one place all its facts name.
+        # Every other place it names is "Places mentioned" (#872).
         if set_in:
-            places = [self._place_html(None, lid, page_dir) for lid in set_in]
+            set_html = [self._place_html(None, lid, page_dir) for lid in set_in]
+            set_parts = [claim_place_parts(self._place_label(None, lid)) for lid in set_in]
+            mentioned = [places[i] for i in kept
+                         if place_ids[i] not in set_in and place_parts[i] not in set_parts]
+            places = set_html
+        else:
+            # Chosen before the most-exact cut dropped anything, and from
+            # the household's own residence or census facts only: a census
+            # at "Breton County" is not placed at the Fairview a child was
+            # born in, though that is the more exact place.
+            def within(i, j):    # place i is the same as or inside place j
+                return bool(place_parts[j]) and len(place_parts[i]) >= len(place_parts[j]) and (
+                    place_parts[i][len(place_parts[i]) - len(place_parts[j]):] == place_parts[j])
+            home = [j for j in range(len(places)) if place_here[j]]
+            here = [i for i in home
+                    if not any(j != i and within(j, i) and len(place_parts[j]) > len(place_parts[i])
+                               for j in home)]
+            if not here and len(kept) == 1:
+                here = kept
+            mentioned = [places[i] for i in kept if i not in here and i not in home]
+            places = [places[i] for i in here]
         source_type = row['source_type'] or ''
         argument = (self._proof_argument_html(record_body, row['path'], page_dir)
                     if source_type == 'proof-argument' else [])
@@ -14237,8 +14385,11 @@ class _SiteBuilder:
         def listing(files, scans, preview: bool) -> list[dict]:
             if preview or self.workbench:
                 return list(files)
+            # A rescan or copy of a page the viewer shows is behind that
+            # page's "Other scans of this page", so not listed again.
+            held = [x for s in scans for x in (s, *s.get('others', []))]
             return [f for f in files if not f.get('audio_href')
-                    and not (any(f is s for s in scans) or f.get('path') in shown_texts)]
+                    and not (any(f is s for s in held) or f.get('path') in shown_texts)]
         listed = listing(files, scans, self._for_preview())
         if has_recording:
             # The files made from the recording sit behind a closed "more
@@ -14265,6 +14416,8 @@ class _SiteBuilder:
                 (pictures, transcript, translation), their_words, 'scans differ')
         # Who gave the facts the page shows, for how far to trust it.
         information = {str(c['information'] or '').strip().lower() for c in shown_rows}
+        years_later = _years_told_later(
+            row['date_edtf'], [c['date_max'] or c['date_edtf'] for c in shown_rows])
 
         ctx = {
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
@@ -14280,11 +14433,13 @@ class _SiteBuilder:
             # The owner reads the genealogist's terms; a relative on the
             # shared site reads what kind of record it is and who said it.
             'reliability': self._slot(
-                shared=lambda: _record_kind_words(row['source_class'], information, source_type),
+                shared=lambda: _record_kind_words(row['source_class'], information, source_type,
+                                                  years_later),
                 linked=lambda: _reliability_words(row['source_class'], information)),
             'reliability_label': self._slot(shared=lambda: 'Kind of record',
                                             linked=lambda: 'Reliability'),
             'places': [self._markup(str(p)) for p in places],
+            'places_mentioned': [self._markup(str(p)) for p in mentioned],
             'source_class': row['source_class'] or '', 'claims': claims, 'files': listed,
             'preview_files': preview_listed,
             'summary': summary,
@@ -14661,7 +14816,11 @@ class _SiteBuilder:
         """"People named" on a source page: everyone the shown claims name
         and everyone in the record's `people:` list, in that order, each
         once, with their part in the record in plain words (head of
-        household, witness), never how they are kin to anyone.
+        household, witness). Kin words show only against the record's main
+        person (who is heard, else who died, else the head of the household:
+        "Son of Thomas Edward Hartley"); a role told against someone else
+        in its claim ("mother-in-law", "giver") and bookkeeping ("mentioned")
+        are left out, and a person with no part to tell has no line.
 
         Someone with no page of their own is listed as plain words, no link:
         a person the record names but the tree has no record for, by the name
@@ -14681,29 +14840,59 @@ class _SiteBuilder:
                 roles[key] = []
             roles[key].extend(r for r in rs if r not in roles[key])
 
-        def add_person(pid: str, rs) -> None:
+        def add_person(pid: str, rs) -> tuple[str, str] | None:
             meta = self.person_meta.get(pid)
             if meta is None:
                 if pid in ghost_names:
                     add(('ghost', pid), rs)
-                return
+                    return ('ghost', pid)
+                return None
             if self._withholds(lambda: self._person_is_redacted(meta)):
-                return
-            add(('person', self._shown_row(meta)['id']), rs)
+                return None
+            key = ('person', self._shown_row(meta)['id'])
+            add(key, rs)
+            return key
 
         # Who is heard on the record's recordings (`speakers:`, SPEC A.10)
         # comes first, as "Speaker", so the list says who is talking.
+        main: tuple[str, str] | None = None
         for pid in (self.recordings.get(sid) or {}).get('speakers', []):
-            add_person(normalize_id(str(pid)), ('speaker',))
+            key = add_person(normalize_id(str(pid)), ('speaker',))
+            main = main or key
+        claim_keys: list[dict[tuple[str, str], tuple[str, ...]]] = []
         for c in shown_rows:
             shown = set(self._shown_claim_people(c['id']))
             pairs = claim_role_pairs(
                 (r['person_id'], r['role']) for r in self.conn.execute(
                     'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
                     'ORDER BY position', (c['id'],)))
+            here: dict[tuple[str, str], tuple[str, ...]] = {}
             for pid, rs in roles_by_person(pairs).items():
                 if pid in shown:
-                    add_person(pid, rs)
+                    key = add_person(pid, rs)
+                    if key:
+                        here[key] = tuple(rs)
+            claim_keys.append(here)
+        # The record's main person: who is heard, else who died, else the head
+        # of the household. A tie is told only to this one person.
+        for role in ('deceased', 'head'):
+            if main is None:
+                main = next((k for here in claim_keys for k, rs in here.items()
+                             if role in rs and k[0] == 'person'), None)
+        ties: dict[tuple[str, str], list[str]] = {}
+        if main is not None and main[0] == 'person':
+            for here in claim_keys:
+                mine = here.get(main)
+                if not mine:
+                    continue
+                for key, rs in here.items():
+                    if key == main or key[0] != 'person':
+                        continue
+                    kind = ('parent' if 'parent' in rs and 'child' in mine
+                            else 'child' if 'child' in rs and 'parent' in mine
+                            else 'spouse' if 'spouse' in rs and 'spouse' in mine else '')
+                    if kind and kind not in ties.setdefault(key, []):
+                        ties[key].append(kind)
         for r in self.conn.execute(
                 'SELECT person_id FROM source_people WHERE source_id = ? ORDER BY rowid', (sid,)):
             add_person(normalize_id(str(r['person_id'] or '')), ())
@@ -14722,7 +14911,12 @@ class _SiteBuilder:
         out = []
         for key in order:
             kind, ident = key
-            role = _role_words(roles[key])
+            role = _role_words(r for r in roles[key] if not _people_named_role_hidden(r))
+            if ties.get(key):
+                main_name = html.unescape(re.sub(r'<[^>]+>', '', self._person_link(main[1], page_dir)))
+                sex = self._person_sex(key[1])
+                told = ', '.join(f'{_family_word_for(k, sex)} of {main_name}' for k in ties[key])
+                role = f'{told}, {role}' if role else told
             role = role[:1].upper() + role[1:]
             row = self._person_row(ident, page_dir) if kind == 'person' else None
             if row is None:
@@ -15148,13 +15342,29 @@ class _SiteBuilder:
         kinds = [(s.get('kind') or '') for s in scans]
         sides = [k if k and not s.get('kind_by_type') and _SCAN_SIDE_RE.fullmatch(k.lower()) else ''
                  for k, s in zip(kinds, scans)]
+        # A captured clipping names its pictures for what they are, not as
+        # pages of a document (#859).
+        by_role = ({n: _SCAN_ROLE_NAMES[_scan_variant(s.get('role'))[0]]
+                    for n, s in enumerate(scans, 1) if _scan_variant(s.get('role'))[0] in _SCAN_ROLE_NAMES}
+                   if any(_scan_variant(s.get('role'))[0] == 'clipping' for s in scans) else {})
+        # Two pictures of one kind are told apart, never given one name.
+        kind_count = {name: list(by_role.values()).count(name) for name in by_role.values()}
+        kind_seen: dict[str, int] = {}
+        for n, name in list(by_role.items()):
+            if kind_count[name] > 1:
+                kind_seen[name] = kind_seen.get(name, 0) + 1
+                by_role[n] = (f'{name} {kind_seen[name]}' if name == 'Full page'
+                              else f'{name}, part {kind_seen[name]}')
         for n, s in enumerate(scans, 1):
             kind = (s.get('kind') or '').lower()
             side = sides[n - 1] if many and sides.count(sides[n - 1]) == 1 else ''
+            named = by_role.get(n) if many else None
+            if named:
+                side = ''
             # What the record says the page is, when that is more than the chip's
             # own "Page 2" ("Page, copy p2056"): never a bare "page" or "scan",
             # nor the side already named in the chip.
-            said = (bool(kind) and not s.get('kind_by_type') and not side
+            said = (bool(kind) and not s.get('kind_by_type') and not side and not named
                     and not re.fullmatch(r'(page|scan|image|picture|file)( \d+)?', kind))
             size = None
             if s.get('path'):
@@ -15162,10 +15372,14 @@ class _SiteBuilder:
                     size = _drawn_size(resolve_path(s['path'], self.fha_config, self.archive_root), 10**9, 10**9)
                 except Exception:  # noqa: BLE001 - a size is a detail; leave it out
                     size = None
-            label = side or (f'Page {n}' if many else 'The record')
-            alt = (f'{label} of {title}' if many else f'Scan of {title}') + (f', {kind}' if said else '')
+            label = named or side or (f'Page {s.get("page_no") or n}' if many else 'The record')
+            alt = (f'{title}, {label[:1].lower()}{label[1:]}' if named
+                   else f'{label} of {title}' if many else f'Scan of {title}') + (f', {kind}' if said else '')
             items.append({
                 'index': n, 'src': s['thumb_href'],
+                # The other scans of this page: rescans and format copies.
+                'others': [{'label': o.get('kind') or 'Another scan', 'href': o['link_href']}
+                           for o in s.get('others', []) if o.get('link_href')],
                 # What the Full size button opens when the page draws a copy.
                 'full': s['link_href'] if s['link_href'] != s['thumb_href'] else None,
                 'label': label,
@@ -15216,8 +15430,10 @@ class _SiteBuilder:
             if k is not None:
                 name = (pictures[k]['label'] if pictures and k < len(pictures) else f'Page {k + 1}')
                 words = ('See the scan' if len(scans) == 1
-                         else f'See {name[:1].lower()}{name[1:]}' if re.fullmatch(r'Page \d+', name)
-                         else f'See the {name.lower()}')
+                         else next((_SCAN_ROLE_LINKS[key] + name[len(key):].lower()
+                                    for key in _SCAN_ROLE_LINKS if name.startswith(key)), None)
+                         or (f'See {name[:1].lower()}{name[1:]}' if re.fullmatch(r'Page \d+', name) else None)
+                         or f'See the {name.lower()}')
                 return (f' <a class="tr-page-link" href="{html.escape(scans[k]["link_href"])}" '
                         f'{link_attrs} data-scan-goto="{k}">{words}</a>')
             if pdf and not scans:
@@ -15402,18 +15618,22 @@ class _SiteBuilder:
             # The page label the record gives the file (`copy: p2055`): a
             # transcription's page heading finds its page of the scan by it.
             entry['copy'] = f['copy']
+            entry['role'] = f['role']
             entries.append(entry)
             if is_image and entry.get('thumb_href'):
                 # The record's own main image first: without it, a record
                 # repaired by `fha source set-primary` still showed its back
                 # as the portrait, because the back was listed first (#210
                 # review).
+                entry['_primary'] = bool(f['is_primary'])
                 candidates.append((_scan_rank(f['is_primary'], f['role']), entry))
                 # An image is going into a shareable snapshot, past the
                 # living-person gate at the top of this loop.
                 self._warn_if_published_photo_went_unchecked()
         _name_files(entries, shared=not self._for_preview())
-        scans = [entry for _rank, entry in sorted(candidates, key=lambda c: c[0])]
+        picked = [entry for _rank, entry in candidates]
+        scans = self._one_scan_per_page(
+            [picked[i] for i in _scan_order([(e.get('_primary'), e.get('role')) for e in picked])])
         # Players are numbered in file order, so a link from another page
         # (`#play-rec-1-872`) always finds the same recording.
         n = 0
@@ -15424,6 +15644,49 @@ class _SiteBuilder:
                 self.recording_hrefs[(sid, rec['path'])] = rec['entry']['audio_href']
         self.recording_files[sid] = recordings
         return entries, scans
+
+    @staticmethod
+    def _one_scan_per_page(ordered: list[dict]) -> list[dict]:
+        """The viewer's pages out of a record's pictures, in order: one per
+        page the pictures show (#870). A rescan or a format copy of a page
+        (`page-3-rescan-a`, `page-3-jpg-copy`) is not a page of its own: it
+        joins the picture of that page (`page-3`), or the other copies of it
+        when the page itself is not among the files, and is kept on the
+        picture shown as `others`, for the viewer's "Other scans of this
+        page". Three pictures with one plain role (the pages of one
+        record) stay three pages. The picture shown for a page is the one
+        the record names as its main one, else the page itself, else a
+        rescan before a copy, else the first listed."""
+        slots: list[list[dict]] = []
+        by_base: dict[str, list[dict]] = {}
+        for entry in ordered:
+            base, weight = _scan_variant(entry.get('role'))
+            slot = by_base.get(base) if base else None
+            if slot is not None and (weight or not any(
+                    not _scan_variant(m.get('role'))[1] for m in slot)):
+                slot.append(entry)
+                continue
+            slot = [entry]
+            slots.append(slot)
+            if base and base not in by_base:
+                by_base[base] = slot
+        # Pages whose roles all carry a page number are named by it ("Page
+        # 10" is page 10, wherever it stands; `_scan_order` ordered them).
+        numbers = [re.fullmatch(r'page-?(\d+)', _scan_variant(m.get('role'))[0])
+                   for slot in slots for m in slot[:1]]
+        numbered = bool(numbers) and all(numbers) and \
+            len({int(x.group(1)) for x in numbers}) == len(numbers)
+        scans = []
+        for slot in slots:
+            best = min(enumerate(slot), key=lambda m: (not m[1].get('_primary'),
+                                                       _scan_variant(m[1].get('role'))[1], m[0]))[1]
+            if numbered:
+                best['page_no'] = int(re.fullmatch(r'page-?(\d+)', _scan_variant(slot[0].get('role'))[0]).group(1))
+            rest = [m for m in slot if m is not best]
+            if rest:
+                best['others'] = sorted(rest, key=lambda m: _scan_variant(m.get('role'))[1])
+            scans.append(best)
+        return scans
 
     def _source_file_withheld(self, path: str) -> bool:
         """Does a shared build keep this record's picture at home? Yes when
@@ -15508,10 +15771,13 @@ class _SiteBuilder:
         rows = self.conn.execute(
             'SELECT path, role, is_primary FROM source_files WHERE source_id = ? ORDER BY rowid',
             (sid,)).fetchall()
-        ranked = sorted((_scan_rank(f['is_primary'], f['role']), i, f['path'])
-                        for i, f in enumerate(rows)
-                        if f['path'] and Path(f['path']).suffix.lower() in _IMAGE_SUFFIXES)
-        for _rank, _i, path in ranked:
+        # Only the pictures the page's viewer can show take part in choosing
+        # the first, so the list's picture is the page the viewer opens on.
+        showable = []
+        for f in rows:
+            path = f['path']
+            if not path or Path(path).suffix.lower() not in _IMAGE_SUFFIXES:
+                continue
             if not linked and self._source_file_withheld(path):
                 continue
             try:
@@ -15519,8 +15785,11 @@ class _SiteBuilder:
             except Exception:  # noqa: BLE001 - an unresolvable file shows nothing
                 continue
             self._note_external(resolved)
-            if not resolved.is_file():
-                continue
+            if resolved.is_file():
+                showable.append((f, resolved))
+        for i in _scan_order([(f['is_primary'], f['role']) for f, _r in showable]):
+            f, resolved = showable[i]
+            path = f['path']
             if linked:
                 saved = self._preview_small_copy(resolved, _THUMB_MAX_PX)
                 if saved:
@@ -32403,28 +32672,45 @@ class _SiteBuilder:
         return rows
 
     def _home_newspaper_rows(self, page_dir: Path) -> list[dict]:
-        """The home page's "From the newspapers": the newest clippings that
-        have the article's words on file (an index entry, a title and a
-        date with no text, is left to the Stories page), one per person so
-        one much-written-about ancestor does not take every row."""
+        """The home page's "From the newspapers": the best-scoring clippings,
+        not the newest. An index entry (no words of the article and no
+        picture of it), or a derivative record, is left to the Stories page.
+        A clipping scores 4 for the article's words on file (at least
+        `_HOME_NEWS_MIN_WORDS` of the article's own words; a shorter
+        notice keeps its place, without the points), 2 for its picture, 1 for an accepted
+        claim about someone who has a page; equal scores go to the newer
+        date, then to the lower id, so two builds show the same rows. One
+        per person, so one much-written-about ancestor does not take every
+        row; the rows shown read newest first."""
         stories = self._newspaper_stories(page_dir)
         rows = self._newspaper_rows(page_dir)
-        leads = self._clipping_leads([n['sid'] for n in stories])
-        picks = [dict(row, lead=leads.get(n['sid']))
-                 for n, row in zip(stories, rows) if self._source_texts(n['sid'])[0]]
-        picks = sorted(picks, key=lambda r: (r['year'] or '0000'), reverse=True)
-        picks = sorted(_one_per_person(picks)[:_HOME_STORIES],
-                       key=lambda r: (r['year'] or '0000'), reverse=True)
+        claimed: set[str] = set()
+        leads = self._clipping_leads([n['sid'] for n in stories], claimed)
+        scored = []
+        for n, row in zip(stories, rows):
+            if str(self.source_meta[n['sid']]['source_class'] or '').strip().lower() == 'derivative':
+                continue   # an index entry made from another record
+            text = self._source_texts(n['sid'])[0]
+            if not (text or row['thumb']):
+                continue
+            words = bool(text) and _word_count(_article_words(text['text'])) >= _HOME_NEWS_MIN_WORDS
+            score = 4 * words + 2 * bool(row['thumb']) + (n['sid'] in claimed)
+            scored.append((score, dict(row, lead=leads.get(n['sid'])), n['sid']))
+        scored.sort(key=lambda t: (-t[0], -int(t[1]['year'] or 0), t[2]))
+        picks = _one_per_person([r for _s, r, _sid in scored])[:_HOME_STORIES]
+        sid_of = {id(r): sid for _s, r, sid in scored}
+        picks.sort(key=lambda r: (-int(r['year'] or 0), sid_of[id(r)]))
         for r in picks:
             del r['lead']
         return picks
 
-    def _clipping_leads(self, sids) -> dict[str, int | None]:
+    def _clipping_leads(self, sids, claimed: set | None = None) -> dict[str, int | None]:
         """For each record, who it is mostly about, as a position in the
         search file's people: the shown person who is the subject
         (`claim_subjects`) of the most accepted claims the site shows on
         it; ties go to the one named first; with no such claim, the first
-        of the record's `people:`. None when it names no one shown."""
+        of the record's `people:`. None when it names no one shown. `claimed`,
+        when given, gains each record that has such an accepted claim."""
         people = self._search_entries()['people']
         person_at = {_href_id(e['href']): i for i, e in enumerate(people)}
 
@@ -32453,6 +32739,8 @@ class _SiteBuilder:
                     if pos is not None:
                         counts[pos] = counts.get(pos, 0) + 1
             if counts:
+                if claimed is not None:
+                    claimed.add(sid)
                 top = max(counts.values())
                 out[sid] = next(pos for pos, n in counts.items() if n == top)   # first named
                 continue
@@ -32942,18 +33230,92 @@ class _SiteBuilder:
             born = [y for y in (_search_year(v.get('birth')) for v in vitals) if y]
             died = [y for y in (_search_year(v.get('death')) for v in vitals) if y]
             first = min(born) if born else (min(died) if died else '')
-            ties = self._group_place_ties(grp['pids'])
-            top = sorted(ties, key=lambda lid: (-len(ties[lid][0]),
-                                                (self.place_names.get(lid) or '').lower(),
-                                                lid))[:_HOME_LINE_PLACES]
-            top.sort(key=lambda lid: (ties[lid][1] is None, ties[lid][1] or 0,
-                                      (self.place_names.get(lid) or '').lower(), lid))
+            places, ordered = self._family_route(grp['pids'])
             lines.append({'name': grp['display'], 'href': f'surnames/{grp["slug"]}.html',
                           'count': len(grp['pids']), 'first': first,
                           **self._family_line_picture(grp, page_dir, used),
-                          'places': [self.place_names.get(lid) or fmt_id_display(lid)
-                                     for lid in top]})
+                          'places': places, 'ordered': ordered})
         return lines
+
+    def _family_route(self, pids: list[str]) -> tuple[list[str], bool]:
+        """The towns a family line is known at, for its home-page card, as
+        (names, in_order). A relative reading "Easton → Fairview" takes it
+        for the way the family moved, so an arrow is drawn only when the
+        records bear that out; otherwise the same towns are listed with
+        middots.
+
+        The places are the towns the line's people lived in (the boxes of
+        their pages, `_person_town_boxes`), one level only: a state, a
+        country or a place with no town is left out, and a cemetery, a
+        burial or a house never makes a stop because a box is a town and
+        a burial opens none. The (at most `_HOME_LINE_PLACES`) towns the most
+        people lived in are kept, ties by name.
+
+        They run in order of the first year anyone in the line lived there,
+        and the order is sound when no two of them share that year and each
+        town is joined to the next by a person who lived in both, or by a
+        parent and child (in the line) one in each. Anything less is not a
+        route: the towns are listed by how many people lived there, then by
+        name, with no arrow."""
+        homes: dict[str, set[str]] = {}
+        since: dict[tuple[str, str], int] = {}   # (town key, person) -> first year there
+        names: dict[str, str] = {}
+        states: dict[str, str] = {}
+        for pid in pids:
+            for box in self._person_town_boxes(pid):
+                town = box.town
+                if town.level != 'town' or not town.key or not town.name:
+                    continue
+                key = '|'.join(town.key)
+                homes.setdefault(key, set()).add(pid)
+                names.setdefault(key, town.name)
+                states.setdefault(key, town.state or '')
+                since[(key, pid)] = min(since.get((key, pid), box.lo), box.lo)
+        # A bare "Madison" is the one "Madison, Wisconsin" when only one
+        # town of that name carries a state.
+        for bare in [k for k in homes if not k.split('|')[1]]:
+            same = [k for k in homes if k != bare and k.split('|')[0] == bare.split('|')[0]
+                    and k.split('|')[1]]
+            if len(same) == 1:
+                homes[same[0]] |= homes.pop(bare)
+                for (k, pid), yr in list(since.items()):
+                    if k == bare:
+                        del since[(k, pid)]
+                        since[(same[0], pid)] = min(since.get((same[0], pid), yr), yr)
+        if not homes:
+            return [], True
+        first = {k: min(since[(k, p)] for p in homes[k]) for k in homes}
+        keep = sorted(homes, key=lambda k: (-len(homes[k]), names[k].lower(), k))[:_HOME_LINE_PLACES]
+        # Two towns of one name are told apart by their state.
+        taken: dict[str, int] = {}
+        for k in keep:
+            taken[names[k].lower()] = taken.get(names[k].lower(), 0) + 1
+        label = {k: (f'{names[k]}, {states[k]}' if taken[names[k].lower()] > 1 and states[k]
+                     else names[k]) for k in keep}
+        by_count = [label[k] for k in keep]
+        if len(keep) < 2:
+            return by_count, True
+        if len(set(by_count)) < len(by_count):
+            return by_count, False
+        keep.sort(key=lambda k: (first[k], names[k].lower(), k))
+        if len({first[k] for k in keep}) < len(keep):
+            return by_count, False
+        shown = set(pids)
+        parents: set[tuple[str, str]] = set()   # (parent, child)
+        for r in self.conn.execute(
+                "SELECT person_id, other_id FROM relationships WHERE rel = 'parent'"):
+            child, parent = normalize_id(str(r['person_id'])), normalize_id(str(r['other_id']))
+            if child in shown and parent in shown:
+                parents.add((parent, child))
+        for here, there in zip(keep, keep[1:]):
+            # One person went from here to there, or a parent was here
+            # before a child was there.
+            went = any(since[(here, p)] < since[(there, p)] for p in homes[here] & homes[there])
+            handed = any((a, b) in parents and since[(here, a)] < since[(there, b)]
+                         for a in homes[here] for b in homes[there])
+            if not (went or handed):
+                return by_count, False
+        return [label[k] for k in keep], True
 
     def _picture_origin(self, href: str | None, page_dir: Path) -> str | None:
         """The original file behind a picture a page links (`href`), when

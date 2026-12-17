@@ -348,18 +348,135 @@ class RecordPlacesTests(_Page):
         page = self.page('s-bbbbbbbbbb')
         facts = page[page.index('<dl class="meta">'):]
         facts = facts[:facts.index('</dl>')]
-        self.assertIn('Place</dt>', facts)
-        self.assertIn('Fairview', facts)
-        self.assertNotIn('New York', facts)
+        self.assertEqual(self.row(facts, 'Place'), 'Fairview')
+        self.assertNotIn('New York', self.row(facts, 'Place'))
 
-    def test_without_a_set_place_every_place_it_names_is_given(self):
+    def facts(self, sid) -> str:
+        page = self.page(sid)
+        facts = page[page.index('<dl class="meta">'):]
+        return facts[:facts.index('</dl>')]
+
+    def row(self, facts, label):
+        """The text of one fact row, or '' when the page has none."""
+        m = re.search(rf'<dt>(?:<[^>]+>)*{label}</dt><dd>(.*?)</dd>', facts, re.S)
+        return re.sub(r'<[^>]+>', '', m.group(1)) if m else ''
+
+    def test_places_it_names_with_no_place_of_its_own_are_only_mentioned(self):
+        # A birth in New York and a death in Fairview: the register does not
+        # say where it was made, so neither is called "the" Place.
         self.seed_places()
         self.build()
-        page = self.page('s-bbbbbbbbbb')
-        facts = page[page.index('<dl class="meta">'):]
-        facts = facts[:facts.index('</dl>')]
-        self.assertIn('Fairview', facts)
-        self.assertIn('New York', facts)
+        facts = self.facts('s-bbbbbbbbbb')
+        self.assertEqual(self.row(facts, 'Place'), '')
+        self.assertEqual(self.row(facts, 'Places'), '')
+        mentioned = self.row(facts, 'Places mentioned')
+        self.assertIn('Fairview', mentioned)
+        self.assertIn('New York', mentioned)
+
+    def test_a_census_is_placed_where_its_household_lived_not_where_they_were_born(self):
+        self.seed_places()
+        self.conn.execute("UPDATE sources SET date_edtf = '1920' WHERE id = 's-bbbbbbbbbb'")
+        self.claim('c-dddddddddd', 's-bbbbbbbbbb', 'residence', '1920', [THOMAS])
+        self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-dddddddddd'", (base.KANSAS,))
+        self.build()
+        facts = self.facts('s-bbbbbbbbbb')
+        self.assertEqual(self.row(facts, 'Place'), 'Fairview')
+        self.assertEqual(self.row(facts, 'Places mentioned'), 'New York')
+
+    def test_a_set_place_stays_the_place_and_the_rest_are_mentioned(self):
+        self.seed_places()
+        self.conn.execute('INSERT INTO source_places(source_id, place_id) VALUES (?,?)',
+                          ('s-bbbbbbbbbb', base.KANSAS))
+        self.build()
+        facts = self.facts('s-bbbbbbbbbb')
+        self.assertEqual(self.row(facts, 'Place'), 'Fairview')
+        self.assertEqual(self.row(facts, 'Places mentioned'), 'New York')
+
+    def test_a_set_place_is_not_mentioned_again_under_its_longer_name(self):
+        self.seed_places()
+        self.conn.execute("UPDATE claims SET place_text = 'Fairview, Kansas' WHERE place_id = ?",
+                          (base.KANSAS,))
+        self.conn.execute('INSERT INTO source_places(source_id, place_id) VALUES (?,?)',
+                          ('s-bbbbbbbbbb', base.KANSAS))
+        self.build()
+        facts = self.facts('s-bbbbbbbbbb')
+        self.assertEqual(self.row(facts, 'Place'), 'Fairview')
+        self.assertNotIn('Fairview', self.row(facts, 'Places mentioned'))
+
+    def test_a_household_town_stays_the_place_when_a_street_in_it_is_named_too(self):
+        self.seed_places()
+        self.conn.execute("UPDATE sources SET date_edtf = '1920' WHERE id = 's-bbbbbbbbbb'")
+        self.claim('c-dddddddddd', 's-bbbbbbbbbb', 'residence', '1920', [THOMAS])
+        self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-dddddddddd'", (base.KANSAS,))
+        self.claim('c-dddddddddc', 's-bbbbbbbbbb', 'occupation', '1920', [THOMAS])
+        self.conn.execute("UPDATE claims SET place_text = '36th Street, Fairview' "
+                          "WHERE id = 'c-dddddddddc'")
+        self.build()
+        facts = self.facts('s-bbbbbbbbbb')
+        self.assertEqual(self.row(facts, 'Place'), 'Fairview')
+        self.assertIn('New York', self.row(facts, 'Places mentioned'))
+
+    def test_a_census_county_is_not_replaced_by_a_birth_town_inside_it(self):
+        self.seed_places()
+        county = 'l-dddddddddd'
+        self.place(county, 'Breton County')
+        self.place('l-eeeeeeeeee', 'Fairview, Breton County', within=county)
+        self.conn.execute("UPDATE sources SET date_edtf = '1900' WHERE id = 's-bbbbbbbbbb'")
+        self.conn.execute("UPDATE claims SET place_id = 'l-eeeeeeeeee' WHERE id = 'c-bbbbbbbbbb'")
+        self.conn.execute("UPDATE claims SET place_id = NULL WHERE id = 'c-cccccccccc'")
+        self.claim('c-dddddddddd', 's-bbbbbbbbbb', 'residence', '1900', [THOMAS])
+        self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-dddddddddd'", (county,))
+        self.build()
+        facts = self.facts('s-bbbbbbbbbb')
+        self.assertEqual(self.row(facts, 'Place'), 'Breton County')
+        self.assertIn('Fairview', self.row(facts, 'Places mentioned'))
+
+    def test_a_record_naming_one_place_is_set_there(self):
+        self.seed_places()
+        self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-bbbbbbbbbb'", (base.KANSAS,))
+        self.build()
+        facts = self.facts('s-bbbbbbbbbb')
+        self.assertEqual(self.row(facts, 'Place'), 'Fairview')
+        self.assertEqual(self.row(facts, 'Places mentioned'), '')
+
+    def test_a_long_list_of_places_mentioned_folds_away(self):
+        self.seed_places()
+        for n in range(7):
+            lid = f'l-{n:010d}'
+            self.place(lid, f'Town {n}')
+            self.claim(f'c-ee{n:08d}', 's-bbbbbbbbbb', 'residence', '1900', [THOMAS])
+            self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', (lid, f'c-ee{n:08d}'))
+        self.build()
+        facts = self.facts('s-bbbbbbbbbb')
+        self.assertRegex(facts, r'Places mentioned</dt><dd><details[^>]*><summary>\d+ places</summary>')
+        self.assertIn('Town 6', facts)
+
+
+class RecordToldLaterTests(_Page):
+    """"Told by someone who was there" says how long after, when it was long."""
+
+    def reminiscence(self, written, lived):
+        self.seed_couple()
+        self.source('s-mmmmmmmmmm', 'Memories of college', source_type='memoir', date=written,
+                    extra='source_class: original')
+        self.claim('c-mmmmmmmmmm', 's-mmmmmmmmmm', 'education', lived, [THOMAS])
+        self.conn.execute("UPDATE claims SET information = 'primary' WHERE id = 'c-mmmmmmmmmm'")
+        self.conn.execute("UPDATE sources SET source_class = 'original' WHERE id = 's-mmmmmmmmmm'")
+        self.build()
+        page = self.page('s-mmmmmmmmmm')
+        return re.sub(r'<[^>]+>', '', page[page.index('Kind of record'):][:400])
+
+    def test_a_telling_long_after_says_how_long(self):
+        self.assertIn('Original record · told by someone who was there, about 75 years later',
+                      self.reminiscence('1990', '1915'))
+
+    def test_a_telling_the_same_year_reads_as_before(self):
+        text = self.reminiscence('1915', '1915')
+        self.assertIn('Original record · told by people who were there', text)
+        self.assertNotIn('years later', text)
+
+    def test_a_telling_a_few_years_on_reads_as_before(self):
+        self.assertNotIn('years later', self.reminiscence('1925', '1915'))
 
 
 class ScrollingBoxesTests(_Page):
