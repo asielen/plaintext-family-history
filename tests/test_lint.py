@@ -2814,6 +2814,62 @@ class TranscriptDraftMarkerTests(unittest.TestCase):
                 self.assertEqual(kept == '', marks.problem is not None)
 
 
+class TranscriptWorkingNotesTests(unittest.TestCase):
+    """W211: a transcript whose printed words end in what reads like the
+    transcriber's working notes, or carry a claim id, under some heading other
+    than the one that keeps notes off shared copies (`## Transcriber's notes`).
+    The family site prints such a section as the record's words."""
+
+    setUp = TranscriptDraftMarkerTests.setUp
+    _lint = TranscriptDraftMarkerTests._lint
+
+    def _w211(self, text: str, role: str = 'transcript') -> list:
+        self._lint(text, role)
+        findings, _ = lint._run_lint_core(self.root, {})
+        return [f for f in findings if f.code == 'W211']
+
+    WORDS = 'Thomas Hartley came home to Fairview.\n'
+
+    def test_a_trailing_notes_like_section_is_reported_with_its_line(self) -> None:
+        for heading in ('## Notes', '## Transcriber notes', "## Transcribers' notes",
+                        "## Transcriber's note", '### Research notes', '## Corrections',
+                        '## Working notes', '## Notes on the transcription', '## NOTES:'):
+            with self.subTest(heading=heading):
+                found = self._w211(f'{self.WORDS}\n{heading}\n\nRe-read page 2.\n')
+                self.assertEqual(len(found), 1, [f.message for f in found])
+                self.assertEqual(found[0].severity, 'W')
+                self.assertIn('line 3', found[0].message)
+                self.assertIn("## Transcriber's notes", found[0].message)   # the fix
+                self.assertIn('harkness-chart-transcript_', found[0].path)
+
+    def test_a_claim_id_in_the_printed_words_is_reported(self) -> None:
+        found = self._w211(f'{self.WORDS}Claim c-0000000001 was corrected.\n')
+        self.assertEqual(len(found), 1, [f.message for f in found])
+        self.assertIn('line 2', found[0].message)
+        self.assertIn('c-0000000001', found[0].message)
+
+    def test_notes_under_the_agreed_heading_are_clean(self) -> None:
+        for heading in ("## Transcriber's notes", '## Notes on this transcript'):
+            with self.subTest(heading=heading):
+                self.assertEqual(self._w211(
+                    f'{self.WORDS}\n{heading}\n\nClaim c-0000000001 fixed.\n\n## Notes\n\nMore.\n'), [])
+
+    def test_a_plain_transcript_and_a_section_that_is_not_last_are_clean(self) -> None:
+        self.assertEqual(self._w211(self.WORDS), [])
+        self.assertEqual(self._w211(f'# Transcript\n\n[Page 1]\n{self.WORDS}'), [])
+        self.assertEqual(self._w211(f'## Notes\n\nA page heading.\n\n## Page 2\n\n{self.WORDS}'), [])
+        self.assertEqual(self._w211(f'{self.WORDS}\n## Notes from the war\n\nStill the record.\n'), [])
+        self.assertEqual(self._w211(f'{self.WORDS}See section c-12 of the deed.\n'), [])
+
+    def test_a_section_the_shared_copies_already_cut_is_clean(self) -> None:
+        self.assertEqual(self._w211(
+            f'{self.WORDS}<!-- private -->\n## Notes\n\nc-0000000001\n<!-- /private -->\n'), [])
+
+    def test_only_the_files_the_site_prints_are_read(self) -> None:
+        self.assertEqual(self._w211(f'{self.WORDS}\n## Notes\n\nx\n', role='front'), [])
+        self.assertEqual(len(self._w211(f'{self.WORDS}\n## Notes\n\nx\n', role='translation')), 1)
+
+
 class UntranscribedEvidenceTests(unittest.TestCase):
     """W124: accepted claims resting on evidence the archive holds no words for.
 

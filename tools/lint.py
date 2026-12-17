@@ -310,6 +310,8 @@ from _lib import (
     resolve_path,
     check_transcript_markers,
     source_text_files,
+    split_transcript_notes,
+    private_fence_spans,
     resolve_root_arg,
     resolve_root_generation,
     root_generation_seed_position,
@@ -438,7 +440,9 @@ configure_utf8_stdout()
 #                                   archive holds no words for (no transcript)
 #    _check_transcript_markers   - W209: a transcript's draft marker the family site would
 #                                   read as damaged and leave the whole transcription off for
-#    _check_private_fences       - W210: a private fence line missing its `-->`, or a
+#    _transcript_notes_outside_heading - W211: working notes (a notes-like last
+#                                   section, a claim id) the site prints as the record's words
+#    _check_private_fences      - W210: a private fence line missing its `-->`, or a
 #                                   closing fence line with no fence open (#827)
 #    _check_evidence_paths      - W137: a claim/prose cites a photos- or documents-
 #                                   root file by path that no source owns (#249)
@@ -5222,7 +5226,8 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
 
     # W124: accepted claims resting on evidence nobody has written out
     _check_untranscribed_evidence(registry, findings)
-    # W209: a transcript the site would leave off for a damaged draft marker
+    # W209: a transcript the site would leave off for a damaged draft marker;
+    # W211: working notes in one that the site would print as its words
     _check_transcript_markers(registry, findings)
     _check_same_record_two_sites(registry, findings)
     _check_evidence_paths(registry, findings)
@@ -7539,7 +7544,8 @@ def _check_transcript_markers(registry: Registry, findings: list[Finding]) -> No
     """W209: read the files a source page prints the words of (the same ones
     the site reads: `_lib.source_text_files`) and report each whose draft
     marker is damaged, with the file and the line. W210 too: a broken
-    private fence in a transcript, read the same way as in a record."""
+    private fence in a transcript, read the same way as in a record. W211:
+    working notes outside the `## Transcriber's notes` heading."""
     records = {_path_key(p) for p in registry.source_paths.values()}
     for sid, meta in sorted(registry.source_meta.items()):
         rows = [{'path': str(f.get('file', '')), 'role': str(f.get('role', '') or '')}
@@ -7555,9 +7561,61 @@ def _check_transcript_markers(registry: Registry, findings: list[Finding]) -> No
             if marks.problem is not None:
                 findings.append(Finding('W', 'W209', path,
                     f'{fmt_id_display(sid)}, {marks.problem}'))
+            notes = _transcript_notes_outside_heading(text)
+            if notes is not None:
+                findings.append(Finding('W', 'W211', path, f'{fmt_id_display(sid)}, {notes}'))
             if _path_key(path) not in records:
                 records.add(_path_key(path))     # one report for a file two sources list
                 _check_private_fences(text, path, findings)
+
+
+# ── W211: working notes the family site would print as the record's words ───
+#
+# A `## Transcriber's notes` heading ends a transcript's printed words (SPEC
+# 16c, `_lib.split_transcript_notes`), but files written before that rule end
+# their notes under other headings, and the site prints them. This points at
+# the two plain signs, kept narrow so a record's own words are rarely named:
+# the LAST heading of the printed words reads as notes about the work, or a
+# claim id (`c-` and ten characters) stands in those words. Text the shared
+# copies already cut (a private fence) is not read.
+
+_W211_HEADING_RE = re.compile(r'^[ ]{0,3}(#{1,6})[ \t]+(.*?)[ \t]*$', re.M)
+_W211_NOTES_WORDS_RE = re.compile(
+    r'(?:(?:transcribers?|transcription|transcript|research|working|editors?)\s+)?notes?'
+    r'|corrections?'
+    r'|notes?\s+on\s+(?:the|this)\s+transcri(?:pt|ption)')
+_W211_CLAIM_ID_RE = re.compile(r'(?<![\w-])c-[0-9a-hjkmnp-tv-z]{10}(?![\w-])', re.I)
+
+
+def _transcript_notes_outside_heading(text: str) -> str | None:
+    """W211's sentence for a transcript, or None: `line N: ...` naming the
+    first sign (a notes-like last heading, else a claim id) in the words the
+    family site prints, and the fix (`## Transcriber's notes`)."""
+    words, _notes = split_transcript_notes(text)
+    fenced = private_fence_spans(words) if '<!--' in words else []
+
+    def shown(pos: int) -> bool:
+        return not any(start <= pos < end for start, end in fenced)
+
+    headings = [h for h in _W211_HEADING_RE.finditer(words) if shown(h.start())]
+    fix = ('Everything from a "## Transcriber\'s notes" heading to the end of the file stays '
+           'off the family site and every shared copy, so put working notes under that '
+           'heading, as the last section. If these are the record\'s own words, leave them.')
+    if headings:
+        last = headings[-1]
+        title = last.group(2).rstrip('#').strip().rstrip(':').strip()
+        plain = re.sub(r"['’]", '', title).lower()
+        if _W211_NOTES_WORDS_RE.fullmatch(re.sub(r'\s+', ' ', plain)):
+            line = words.count('\n', 0, last.start()) + 1
+            return (f'line {line}: the last section, "{title}", reads like working notes about '
+                    "the transcription, and the family site prints it as part of the record's "
+                    f'words. {fix}')
+    for found in _W211_CLAIM_ID_RE.finditer(words):
+        if shown(found.start()):
+            line = words.count('\n', 0, found.start()) + 1
+            return (f'line {line}: a claim ID ({found.group(0)}) stands in the words the family '
+                    f'site prints from this transcript, which reads like a working note. {fix}')
+    return None
 
 
 # ── W137: evidence pointed at by folder path, not by its source ID (#249) ────
