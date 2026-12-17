@@ -11,6 +11,10 @@ citation: >
   "Home from the Marsh Creek," Fairview Champion, Fairview, Kansas, 20 December 1883, p. 3 (fictional example record).
 people:
   - "[[p-de957bcda1|Thomas Edward Hartley]]"
+named_as:
+  - person: "[[p-de957bcda1|Thomas Edward Hartley]]"
+    as_written: "T. E. Hartley, clerk of the district court"
+    identified_by: [initials, place, occupation]
 places:
   - "[[l-7c1a9f4e22|Fairview]]"
 files:
