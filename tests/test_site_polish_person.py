@@ -162,6 +162,13 @@ class RangeIsNotALifespanTests(unittest.TestCase):
         self.assertEqual(self._years('1895-03/1895-05', '1945'),
                          'born March to May 1895, died 1945')
 
+    def test_a_qualified_range_keeps_its_doubt(self):
+        for birth in ('1895?/1896?', '1895~/1896', '1895/1896~'):
+            with self.subTest(birth):
+                got = self._years(birth, '1945')
+                self.assertEqual(got, 'born ' + site._humanize_edtf(birth) + ', died 1945')
+                self.assertRegex(got, r'about|unconfirmed')
+
     def test_a_plain_pair_is_still_a_span(self):
         self.assertEqual(self._years('1895', '1945-02-19'), '1895 to 19 February 1945')
 

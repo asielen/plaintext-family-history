@@ -34028,7 +34028,7 @@ class _SiteBuilder:
         # A side that is itself a range ("1880 to 1882") cannot be joined to
         # the other with another "to" (`_lifespan_words`); two years in a row
         # say "1895 or 1896", as the timeline does.
-        born, died = ((((site_milestones.milestone_date_words(v) if re.fullmatch(r'\d{4}[~?%]*/\d{4}[~?%]*', v) else None) or _humanize_edtf(v)) if v else '')
+        born, died = ((((site_milestones.milestone_date_words(v) if re.fullmatch(r'\d{4}/\d{4}', v) else None) or _humanize_edtf(v)) if v else '')
                       for v in (str(vitals.get(k) or '').strip() for k in ('birth', 'death')))
         return _lifespan_words(born, died)
 
