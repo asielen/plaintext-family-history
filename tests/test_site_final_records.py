@@ -392,6 +392,30 @@ class RecordPlacesTests(_Page):
         self.assertEqual(self.row(facts, 'Place'), 'Fairview')
         self.assertEqual(self.row(facts, 'Places mentioned'), 'New York')
 
+    def test_a_set_place_is_not_mentioned_again_under_its_longer_name(self):
+        self.seed_places()
+        self.conn.execute("UPDATE claims SET place_text = 'Fairview, Kansas' WHERE place_id = ?",
+                          (base.KANSAS,))
+        self.conn.execute('INSERT INTO source_places(source_id, place_id) VALUES (?,?)',
+                          ('s-bbbbbbbbbb', base.KANSAS))
+        self.build()
+        facts = self.facts('s-bbbbbbbbbb')
+        self.assertEqual(self.row(facts, 'Place'), 'Fairview')
+        self.assertNotIn('Fairview', self.row(facts, 'Places mentioned'))
+
+    def test_a_household_town_stays_the_place_when_a_street_in_it_is_named_too(self):
+        self.seed_places()
+        self.conn.execute("UPDATE sources SET date_edtf = '1920' WHERE id = 's-bbbbbbbbbb'")
+        self.claim('c-dddddddddd', 's-bbbbbbbbbb', 'residence', '1920', [THOMAS])
+        self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-dddddddddd'", (base.KANSAS,))
+        self.claim('c-dddddddddc', 's-bbbbbbbbbb', 'occupation', '1920', [THOMAS])
+        self.conn.execute("UPDATE claims SET place_text = '36th Street, Fairview' "
+                          "WHERE id = 'c-dddddddddc'")
+        self.build()
+        facts = self.facts('s-bbbbbbbbbb')
+        self.assertIn('Fairview', self.row(facts, 'Place'))
+        self.assertEqual(self.row(facts, 'Places mentioned'), 'New York')
+
     def test_a_record_naming_one_place_is_set_there(self):
         self.seed_places()
         self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-bbbbbbbbbb'", (base.KANSAS,))

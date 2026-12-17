@@ -14079,6 +14079,7 @@ class _SiteBuilder:
         places: list = []
         seen_places: dict = {}
         place_parts: list[tuple] = []
+        place_ids: list[str] = []      # the registry id of each, '' for plain text
         place_here: list[bool] = []    # a fact of the record's own date puts someone there
         source_year = _year_of(row['date_edtf'])
         for c in shown_rows:
@@ -14095,6 +14096,7 @@ class _SiteBuilder:
             seen_places[key] = len(places)
             places.append(self._place_html(None if lid else text, lid, page_dir))
             place_parts.append(claim_place_parts(self._place_label(text, lid)))
+            place_ids.append(lid or '')
             place_here.append(here)
         # The most exact place only: "New York" is left out when another
         # fact of the record is at "Easton, Washington County, New York".
@@ -14119,10 +14121,17 @@ class _SiteBuilder:
         if set_in:
             set_html = [self._place_html(None, lid, page_dir) for lid in set_in]
             set_parts = [claim_place_parts(self._place_label(None, lid)) for lid in set_in]
-            mentioned = [places[i] for i in kept if place_parts[i] not in set_parts]
+            mentioned = [places[i] for i in kept
+                         if place_ids[i] not in set_in and place_parts[i] not in set_parts]
             places = set_html
         else:
-            here = [i for i in kept if place_here[i]]
+            # Chosen before the most-exact cut dropped anything: a household
+            # at "Los Angeles" stays there when another fact is at a street in it.
+            def within(i, j):    # place i is the same as or inside place j
+                return bool(place_parts[j]) and len(place_parts[i]) >= len(place_parts[j]) and (
+                    place_parts[i][len(place_parts[i]) - len(place_parts[j]):] == place_parts[j])
+            home = [j for j in range(len(places)) if place_here[j]]
+            here = [i for i in kept if any(within(i, j) for j in home)]
             if not here and len(kept) == 1:
                 here = kept
             mentioned = [places[i] for i in kept if i not in here]
