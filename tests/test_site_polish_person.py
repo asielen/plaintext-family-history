@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -136,6 +137,83 @@ class PlainYearsOnThePageTests(_Base):
         self.assertIn('Thomas Hartley (born 1919, unconfirmed, died 1990)', cite)
         self.assertNotRegex(cite, r'\([^)]*\(')
         self.assertIn('Thomas Hartley (born 1919, unconfirmed, died 1990).', page)
+
+
+class RangeIsNotALifespanTests(unittest.TestCase):
+    """#868: a birth known only to a range never prints as a lifespan.
+    "1895 to 1896, died 19 February 1945" read as one year of life."""
+
+    def _years(self, birth, death):
+        class B:
+            def _vitals_cached(self, pid):
+                return {'birth': birth, 'death': death}
+        return site._SiteBuilder._exact_years(B(), 'p-x')
+
+    def test_the_lists_say_born_or(self):
+        self.assertEqual(self._years('1895/1896', '1945-02-19'),
+                         'born 1895 or 1896, died 19 February 1945')
+        self.assertEqual(self._years('[1895,1896]', '1945-02-19'),
+                         'born 1895 or 1896, died 19 February 1945')
+
+    def test_a_longer_range_keeps_its_born(self):
+        self.assertEqual(self._years('1895/1898', '1945'), 'born 1895 to 1898, died 1945')
+
+    def test_a_month_range_keeps_its_months(self):
+        self.assertEqual(self._years('1895-03/1895-05', '1945'),
+                         'born March to May 1895, died 1945')
+
+    def test_a_qualified_range_keeps_its_doubt(self):
+        for birth in ('1895?/1896?', '1895~/1896', '1895/1896~'):
+            with self.subTest(birth):
+                got = self._years(birth, '1945')
+                self.assertEqual(got, 'born ' + site._humanize_edtf(birth) + ', died 1945')
+                self.assertRegex(got, r'about|unconfirmed')
+
+    def test_a_plain_pair_is_still_a_span(self):
+        self.assertEqual(self._years('1895', '1945-02-19'), '1895 to 19 February 1945')
+
+    def test_the_person_page_and_the_lists_agree(self):
+        self.assertEqual(site._plain_lifespan({'birth': '1895/1896', 'death': '1945-02-19'}),
+                         'born 1895 or 1896, died 1945')
+
+    def test_the_family_sheet_agrees(self):
+        self.assertEqual(site._life_words({'birth': '1895/1896', 'death': '1945'}),
+                         'born 1895 or 1896, died 1945')
+        self.assertEqual(site._life_words({'birth': '1895', 'death': '1945'}), '1895 to 1945')
+
+
+class PeopleNamedRangeTests(_Base):
+    """#868 on a source page: the row beside "born in" keeps its "born"."""
+
+    def test_the_people_named_row_keeps_born_for_a_range(self):
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_source(SRC, 'Census', source_type='census', people=(TOM,))
+        self._seed_claim('c-0000000001', SRC, 'birth', 'Thomas Hartley born',
+                         date_edtf='1895/1896', date_min='1895-01-01', persons=(TOM,),
+                         roles={TOM: 'child'})
+        self._seed_claim('c-0000000002', SRC, 'death', 'Thomas Hartley died',
+                         date_edtf='1945-02-19', persons=(TOM,), roles={TOM: 'deceased'})
+        # The row's line says "born in Fairview": it used to take the
+        # years' own "born" off, leaving "1895 to 1896, died ...".
+        with unittest.mock.patch.object(site._SiteBuilder, '_distinguishing_line',
+                                        return_value='born in Fairview'):
+            self._run(linked=False)
+        page = self._read(f'sources/{SRC}.html')
+        row = re.search(r'<span class="prow-years">(.*?)</span>', page).group(1)
+        self.assertEqual(row, 'born 1895 or 1896, died 19 February 1945')
+
+    def test_a_lone_birth_still_drops_the_second_born(self):
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_source(SRC, 'Census', source_type='census', people=(TOM,))
+        self._seed_claim('c-0000000001', SRC, 'birth', 'Thomas Hartley born',
+                         date_edtf='1840~', date_min='1839-01-01', persons=(TOM,),
+                         roles={TOM: 'child'})
+        with unittest.mock.patch.object(site._SiteBuilder, '_distinguishing_line',
+                                        return_value='born in Fairview'):
+            self._run(linked=False)
+        page = self._read(f'sources/{SRC}.html')
+        self.assertEqual(re.search(r'<span class="prow-years">(.*?)</span>', page).group(1),
+                         'about 1840')
 
 
 def _lines(page: str) -> list[str]:
@@ -505,7 +583,7 @@ class FootOfThePageTests(_Base):
                          persons=(MAG,), roles={MAG: 'deceased'})
         self._seed_claim('c-0000000002', SRC, 'marriage', 'Thomas Hartley married Margaret Cole',
                          date_edtf='1871', persons=(TOM, MAG), roles={TOM: 'spouse', MAG: 'spouse'},
-                         status='suggested')
+                         status='rejected')
         self._seed_rel(TOM, 'spouse', MAG, claim_id='c-0000000001')
         self._seed_rel(MAG, 'spouse', TOM, claim_id='c-0000000001')
         self._run(linked=False)
@@ -518,6 +596,56 @@ class FootOfThePageTests(_Base):
         death = next(r for r in rows if 'Death certificate of Margaret Cole' in r)
         self.assertIn('About Margaret Cole', death)
         self.assertNotIn('Named in this record', death)
+
+    def _row_for(self, claim_status, linked=False, reviewed=None):
+        """Thomas's Records row for a record whose only claim about Margaret
+        is accepted and whose claim naming him has `claim_status` (None: no
+        claim names him)."""
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(MAG, 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_source(SRC, 'Town genealogy', source_type='book', people=(TOM, MAG))
+        self._seed_claim('c-0000000001', SRC, 'death', 'Margaret Cole died', date_edtf='1901',
+                         persons=(MAG,), roles={MAG: 'deceased'})
+        if claim_status:
+            self._seed_claim('c-0000000002', SRC, 'birth', 'Thomas Hartley born',
+                             date_edtf='1840', persons=(TOM,), roles={TOM: 'child'},
+                             status=claim_status, **({'reviewed': reviewed} if reviewed else {}))
+        self._run(linked=linked)
+        page = self._read(f'persons/{TOM}.html')
+        rows = re.findall(r'<li class="rrow[^"]*" id="fn-\d+".*?</li>', page, re.S)
+        return next(r for r in rows if 'Town genealogy' in r)
+
+    def _check_names_not_reviewed(self, linked):
+        row = self._row_for('suggested', linked=linked)
+        self.assertIn('Names Thomas, not reviewed yet', row)
+        self.assertNotIn('About Margaret', row)
+        self.assertNotRegex(row, r'(?i)please|let us know|if you know')
+
+    def test_a_suggested_claim_naming_him_says_so_on_the_family_site(self):
+        self._check_names_not_reviewed(False)
+
+    def test_a_suggested_claim_naming_him_says_so_in_the_preview(self):
+        self._check_names_not_reviewed(True)
+
+    def test_a_parked_suggested_claim_says_not_settled(self):
+        row = self._row_for('suggested', linked=True, reviewed='2026-12-01')
+        self.assertIn('Names Thomas, not settled yet', row)
+        self.assertNotIn('not reviewed yet', row)
+
+    def test_an_accepted_claim_naming_him_keeps_its_facts(self):
+        row = self._row_for('accepted')
+        self.assertNotIn('not reviewed yet', row)
+        self.assertNotIn('About Margaret', row)
+
+    def test_a_rejected_claim_naming_him_still_reads_about_someone_else(self):
+        row = self._row_for('rejected', linked=True)
+        self.assertIn('About Margaret Cole', row)
+        self.assertNotIn('not reviewed yet', row)
+
+    def test_no_claim_naming_him_still_reads_about_someone_else(self):
+        row = self._row_for(None)
+        self.assertIn('About Margaret Cole', row)
+        self.assertNotIn('not reviewed yet', row)
 
 
 class PersonStoriesTests(_Base):
