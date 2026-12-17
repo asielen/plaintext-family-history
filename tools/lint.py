@@ -7593,13 +7593,13 @@ def _check_range_start_dates(registry: Registry, findings: list[Finding]) -> Non
             if title[:m.start()].rstrip().endswith('(') and title[m.end():].lstrip().startswith(')'):
                 continue
             # The span as EDTF, from the title's own end year: "1765-1935" ->
-            # 1765/1935, "1942-45" -> 1942/1945, "1900-present" -> 1900/..
+            # 1765/1935, "1942-45" -> 1942/1945, "1900-present" -> [1900..]
             tail = re.findall(r'\d+', m.group(0)[4:])
             end = tail[-1] if tail else ''
             if len(end) == 2:  # "1898-14" ends in 1914, "1765-35" in 1835
                 end = str(int(date[:2] + end) + (100 if end < date[2:] else 0))
             span = (f'{date}/{end}' if len(end) == 4 else
-                    f'{date}/..')
+                    f'[{date}..]')
             findings.append(Finding('W', 'W212', registry.source_paths.get(sid, Path(sid)),
                 f'{fmt_id_display(sid)} is dated {date}, the first year of the years in its '
                 f'title ("{title}"). If the record covers all those years, write the span '

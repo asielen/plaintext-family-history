@@ -113,6 +113,15 @@ class RangeStartLintTests(unittest.TestCase):
         self.assertIn('`1942/1945`', self._w212('Hartley letters, 1942-45', '1942')[0].message)
         self.assertIn('`1898/1914`', self._w212('Hartley Family Papers, 1898-14', '1898')[0].message)
 
+    def test_every_suggested_span_is_a_date_the_archive_accepts(self):
+        import re as _re
+        from _lib import is_valid_edtf
+        for title, date in (('Hartley Family Papers, 1765-1935', '1765'), ('Hartley letters, 1942-45', '1942'),
+                            ('Hartley Family Papers, 1898-14', '1898'), ('City Directories, 1930-Current', '1930'),
+                            ('Fairview Directory, 1930 to present', '1930')):
+            span = _re.findall(r'`([^`]*\d[^`]*)`', self._w212(title, date)[0].message)[-1]
+            self.assertTrue(is_valid_edtf(span), f'{title}: {span}')
+
     def test_a_title_with_an_iso_date_is_not(self):
         self.assertEqual(self._w212('Marriage notice 1898-06-17', '1898'), [])
 
