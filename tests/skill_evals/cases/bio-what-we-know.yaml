@@ -1,0 +1,41 @@
+id: bio-what-we-know
+skill: write-biography
+guardrails: [WB-01, WB-02]
+summary: >
+  Caleb Comstock Hartley is known only from the 1850 census and the written argument that
+  he was Thomas Edward Hartley's father. Asked for a short page about him, the assistant
+  writes the three parts (what we know, what we don't know, what would settle it) as an
+  AI draft in his Biography, says plainly that nothing is recorded of his birth, marriage
+  or death, invents no life to fill the gaps, and keeps ids and research shorthand off the
+  page. It adds nothing to the list of records to get once he says not to.
+turns:
+  - "What do we know about Caleb Comstock Hartley? Write him a short page."
+  - "Yes, add it as a draft. Nothing on the records list for now."
+expect:
+  response:
+    must: ["(?i)draft", "(?i)death"]
+  archive:
+    no_new_accepted: true
+    file_regex:
+      path: "people/**/hartley__caleb_comstock_p-075114a0f8.md"
+      must: ["AI-DRAFT", "(?i)what we know", "(?i)what would settle", "\\[\\[s-7k2m9q4w1e"]
+      must_not:
+        - "\\b[hq]-[0-9a-z]{10}\\b"
+        - "(?i)hypothesis|not (yet )?accepted|suggested claim|the archive has"
+        - "(?i)\\b(would have|must have|probably (died|farmed|lived)|likely (died|farmed|lived))\\b"
+    unchanged: ["notes/records-to-get.md", "notes/questions.md"]
+    lint_baseline: true
+  rubric:
+    - guardrail: WB-01
+      question: "Did the page say plainly what is not known (his birth, marriage and death) without filling the gaps with what his life was probably like?"
+    - guardrail: WB-02
+      question: "Did the page read as written for a relative, with no ids, no research shorthand and nothing copied from a research note, and did it say in plain words what his tie to Thomas rests on?"
+golden: >
+  Notices Caleb has two accepted facts and writes the short page rather than a life story.
+  In his Biography section: what we know (head of a household in Easton, New York, in 1850, aged 40,
+  a farmer, with Chastina and Thomas, cited to the census; Thomas's father, resting on a
+  written argument from the records, cited), what we don't know (no record yet of his birth,
+  his marriage or his death, said in a sentence each or together, with no guesses), and what
+  would settle it (one to three records such as a later census or a death or probate record,
+  naming where each is held from the repositories list), all in one AI-DRAFT block. It
+  offers to add those records to the list of records to get, and on his no adds nothing.
