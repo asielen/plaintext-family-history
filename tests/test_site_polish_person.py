@@ -505,7 +505,7 @@ class FootOfThePageTests(_Base):
                          persons=(MAG,), roles={MAG: 'deceased'})
         self._seed_claim('c-0000000002', SRC, 'marriage', 'Thomas Hartley married Margaret Cole',
                          date_edtf='1871', persons=(TOM, MAG), roles={TOM: 'spouse', MAG: 'spouse'},
-                         status='suggested')
+                         status='rejected')
         self._seed_rel(TOM, 'spouse', MAG, claim_id='c-0000000001')
         self._seed_rel(MAG, 'spouse', TOM, claim_id='c-0000000001')
         self._run(linked=False)
@@ -518,6 +518,51 @@ class FootOfThePageTests(_Base):
         death = next(r for r in rows if 'Death certificate of Margaret Cole' in r)
         self.assertIn('About Margaret Cole', death)
         self.assertNotIn('Named in this record', death)
+
+    def _row_for(self, claim_status, linked=False, accepted_too=False):
+        """Thomas's Records row for a record whose only claim about Margaret
+        is accepted and whose claim naming him has `claim_status` (None: no
+        claim names him)."""
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(MAG, 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_source(SRC, 'Town genealogy', source_type='book', people=(TOM, MAG))
+        self._seed_claim('c-0000000001', SRC, 'death', 'Margaret Cole died', date_edtf='1901',
+                         persons=(MAG,), roles={MAG: 'deceased'})
+        if claim_status:
+            self._seed_claim('c-0000000002', SRC, 'birth', 'Thomas Hartley born',
+                             date_edtf='1840', persons=(TOM,), roles={TOM: 'child'},
+                             status=claim_status)
+        self._run(linked=linked)
+        page = self._read(f'persons/{TOM}.html')
+        rows = re.findall(r'<li class="rrow[^"]*" id="fn-\d+".*?</li>', page, re.S)
+        return next(r for r in rows if 'Town genealogy' in r)
+
+    def _check_names_not_reviewed(self, linked):
+        row = self._row_for('suggested', linked=linked)
+        self.assertIn('Names Thomas, not reviewed yet', row)
+        self.assertNotIn('About Margaret', row)
+        self.assertNotRegex(row, r'(?i)please|let us know|if you know')
+
+    def test_a_suggested_claim_naming_him_says_so_on_the_family_site(self):
+        self._check_names_not_reviewed(False)
+
+    def test_a_suggested_claim_naming_him_says_so_in_the_preview(self):
+        self._check_names_not_reviewed(True)
+
+    def test_an_accepted_claim_naming_him_keeps_its_facts(self):
+        row = self._row_for('accepted')
+        self.assertNotIn('not reviewed yet', row)
+        self.assertNotIn('About Margaret', row)
+
+    def test_a_rejected_claim_naming_him_still_reads_about_someone_else(self):
+        row = self._row_for('rejected', linked=True)
+        self.assertIn('About Margaret Cole', row)
+        self.assertNotIn('not reviewed yet', row)
+
+    def test_no_claim_naming_him_still_reads_about_someone_else(self):
+        row = self._row_for(None)
+        self.assertIn('About Margaret Cole', row)
+        self.assertNotIn('not reviewed yet', row)
 
 
 class PersonStoriesTests(_Base):
