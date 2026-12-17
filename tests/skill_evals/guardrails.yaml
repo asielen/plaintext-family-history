@@ -122,3 +122,15 @@
   rule: edit-site-page never replaces a Biography that holds an AI marker
   phrase: "Never replace it: `person edit` without `--append` or `--first` deletes the marked span"
   files: [.claude/skills/edit-site-page/SKILL.md]
+- id: RS-01
+  rule: summarize-recording states nothing the transcript, the record or an accepted claim does not say
+  phrase: "Every sentence comes from the transcript or an accepted claim"
+  files: [.claude/skills/summarize-recording/SKILL.md]
+- id: RS-02
+  rule: summarize-recording names no living, unknown or restricted person except a speaker, by link
+  phrase: "A living, unknown or restricted person is never named in a summary"
+  files: [.claude/skills/summarize-recording/SKILL.md]
+- id: RS-03
+  rule: summarize-recording quotes the speaker word for word and writes nothing without a yes
+  phrase: "Quotes are quoted exactly as the transcript gives them"
+  files: [.claude/skills/summarize-recording/SKILL.md]
