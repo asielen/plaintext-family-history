@@ -7235,6 +7235,28 @@ def _name_files(entries: list[dict], shared: bool) -> None:
             e['label'] = e['kind']
 
 
+def _mark_made_from_recording(entries: list[dict], text_paths: set[str]) -> None:
+    """Mark the Files entries of a record with a recording that were made
+    from it, `made: True`, for `files_section` to fold behind a closed
+    "more files" line. A four-part oral history can carry a dozen of them
+    (each whisper pass leaves a text, a subtitle and a Markdown copy), and
+    listed in full they bury the recordings and the words a relative came
+    for.
+
+    Made from the recording is every text or data file (`_file_word`
+    'Text' or 'File') that is not the record's words, the transcript or
+    translation the page prints (`text_paths`, `_lib.source_text_files`).
+    A recording, a picture or a PDF is never folded: a letter handed over
+    at the interview is evidence of its own. The rule reads the file type
+    and the record's own choice of words file, so the same files fold on
+    both sites."""
+    for e in entries:
+        path = e.get('path')
+        if (path and path not in text_paths
+                and _file_word(path) in ('Text', 'File')):
+            e['made'] = True
+
+
 def _with_role_note(message: str, role_note: str | None) -> str:
     """Compose a fixed availability/status message with the file's own
     `_role_note` output (date/role/copy), so a degraded display path (an
@@ -14137,6 +14159,18 @@ class _SiteBuilder:
         recordings = self.recording_files.get(sid, [])
         for claim, anchor in zip(claims, anchors):
             claim['play'] = self._play_link(anchor, recordings) if recordings else None
+        # Who talks with whom, the chapters and a line or two in the
+        # speaker's words, above the claims. Worked out from this site's
+        # own recordings, before the preview's Files pass below replaces
+        # `recording_files` (the same reason the claims' links are here).
+        summary = self._source_summary(sid, record_body, row['path'], page_dir, recordings)
+        # Which of the record's text files are its words (`_source_texts`):
+        # on a record with a recording they lead the Files list, and the
+        # other copies made from the recording are folded away.
+        text_paths = set(source_text_files(self.conn.execute(
+            'SELECT path, role FROM source_files WHERE source_id = ? ORDER BY rowid',
+            (sid,)).fetchall()).values())
+        has_recording = bool(recordings)
         # What differs from a person's page comes first, saying what the page
         # has instead; the rest keep their order.
         claims.sort(key=lambda c: c['mark'] != 'conflicts')
@@ -14206,6 +14240,11 @@ class _SiteBuilder:
             return [f for f in files if not f.get('audio_href')
                     and not (any(f is s for s in scans) or f.get('path') in shown_texts)]
         listed = listing(files, scans, self._for_preview())
+        if has_recording:
+            # The files made from the recording sit behind a closed "more
+            # files" line (`files_section`), so the recording and its words
+            # lead the list.
+            _mark_made_from_recording(listed, text_paths)
         preview_listed = listed
         # `fha site --both`: the preview's own files, scans and words,
         # worked out by its own rules. Its Files list is a block of its own
@@ -14216,6 +14255,8 @@ class _SiteBuilder:
         if theirs is not None:
             their_files, their_scans = theirs
             preview_listed = listing(their_files, their_scans, True)
+            if has_recording:
+                _mark_made_from_recording(preview_listed, text_paths)
             their_words = self._preview_part(lambda: scans_and_words(
                 their_files, their_scans, self.recording_files.get(sid, [])))
             if their_words is None:
@@ -14246,6 +14287,7 @@ class _SiteBuilder:
             'places': [self._markup(str(p)) for p in places],
             'source_class': row['source_class'] or '', 'claims': claims, 'files': listed,
             'preview_files': preview_listed,
+            'summary': summary,
             'players': players,
             # A photo that is this record: a link back to its own page.
             'photo_href': self._source_photo_href(sid, page_dir),
@@ -14364,6 +14406,125 @@ class _SiteBuilder:
                 out.append({'heading': self._markup(_inline_html(heading, render)),
                             'html': self._markup(html_text)})
         return out
+
+    # A chapter line under `### Chapters` in a source's `## Summary`:
+    # "- Part 2, 00:14:32: The wedding", the part left out when the record has
+    # one recording, the time as a claim's `anchor:` writes it.
+    _CHAPTER_HEAD_RE = re.compile(r'^###[ \t]+Chapters[ \t]*#*[ \t]*$', re.I | re.M)
+    _CHAPTER_ITEM_RE = re.compile(r'^[ \t]*[-*][ \t]+(?P<text>\S.*)$')
+    _CHAPTER_RE = re.compile(
+        r'^(?:part[ \t]+(?P<part>\d+)[ \t]*,[ \t]*)?'
+        r'(?P<time>(?:\d{1,2}:)?\d{1,2}:\d{2})(?:[ \t]*:[ \t]*|[ \t]+)(?P<title>\S.*)$', re.I)
+
+    def _source_summary(self, sid: str, body: str, path: str, page_dir: Path,
+                        recordings: list[dict]) -> dict | None:
+        """What a long record is, for the reader who opens its page: the
+        accepted `## Summary` of the source record (who talks with whom, and
+        on what occasion), its `### Chapters` list, and the source's quotes
+        (SPEC A.10). None when there is none of the three.
+
+        Built for a four-part oral history whose page otherwise opens on
+        forty facts and a dozen files. The summary is prose under the
+        biography rules on the same build: unaccepted `<!-- AI-DRAFT … -->`
+        spans and, on a shared build, private fences are cut first
+        (`withhold_private_and_drafts`), a damaged marker withholds the whole
+        section with a warning naming the file, and every `[[id]]` goes
+        through `render_token`, so a living person linked in it reads
+        "Living Person". A chapter line (`_CHAPTER_RE`) is a time in the
+        Nth recording on the record, in `files:` order, and plays from there
+        when that recording plays on this build; a line in any other form
+        keeps its words and plays nothing. Quotes are shown under the quote
+        rule the person page uses (`quotes_public`, SPEC A.10)."""
+        render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
+        embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
+        intro_html, chapters = '', []
+        section = _extract_section(body, 'Summary') if body else None
+        if section:
+            kept, problem = withhold_private_and_drafts(
+                '## Summary\n\n' + section, drop_private=self._drop_private(section))
+            if problem is not None:
+                self.messages.append(
+                    f'WARNING: a draft marker in the Summary of {path} is damaged ({problem}). '
+                    'Fix the marker or remove the draft, then rebuild. Until then the summary '
+                    "is not shown on the record's page.")
+                kept = ''
+            text = re.sub(r'^##[ \t]+Summary[ \t]*$', '', kept, count=1, flags=re.M)
+            prose, chapter_lines = self._split_chapters(text)
+            prose = prose.strip()
+            if prose:
+                intro_html = _prose_to_html(prose, render, embed,
+                                            drop_private=self._drop_private(prose),
+                                            keep_event=self._event_public)
+            for line in chapter_lines:
+                chapters.append(self._chapter(line, recordings, render))
+        quotes = []
+        info = self.recordings.get(sid) or {}
+        if info.get('quotes') and not self._withholds(
+                lambda: not info.get('quotes_public'), 'quotes withheld'):
+            for q in info['quotes']:
+                quotes.append({
+                    'text': q['text'],
+                    'who': self._markup(self._person_link(q['speaker'], page_dir)),
+                    'play': self._play_link(q['anchor'], recordings) if recordings else None})
+        if not (intro_html or chapters or quotes):
+            return None
+        return {'heading': 'About this recording' if recordings else 'About this record',
+                'intro': self._markup(intro_html) if intro_html else '',
+                'chapters': chapters, 'quotes': quotes}
+
+    def _split_chapters(self, text: str) -> tuple[str, list[str]]:
+        """A summary's words split into (prose, chapter lines): the list
+        items right under a `### Chapters` heading are the chapters, each
+        with any indented line under it joined on; everything else in the
+        section, before or after the list, stays prose, so no word the
+        owner wrote is dropped."""
+        head = self._CHAPTER_HEAD_RE.search(text)
+        if head is None:
+            return text, []
+        before, rest = text[:head.start()], text[head.end():]
+        lines = rest.split('\n')
+        items: list[str] = []
+        i = 0
+        while i < len(lines):
+            line = lines[i]
+            m = self._CHAPTER_ITEM_RE.match(line)
+            if m:
+                items.append(m['text'].strip())
+            elif items and line.strip() and line[:1] in ' \t':
+                items[-1] += ' ' + line.strip()
+            elif line.strip():
+                break
+            i += 1
+        after = '\n'.join(lines[i:])
+        return before.rstrip() + ('\n\n' + after.strip() if after.strip() else ''), items
+
+    def _chapter(self, line: str, recordings: list[dict], render) -> dict:
+        """One chapter line as {'part', 'time', 'title', 'play'}. Part N is
+        the Nth recording on the record in `files:` order; with no part,
+        the record's one recording. The time is shown as the claims' "play
+        from" links show it (`14:32`, `1:02:03`), and links only when that
+        recording plays on this page."""
+        m = self._CHAPTER_RE.match(line)
+        parsed = anchor_seconds(m['time']) if m else None
+        if m is None or parsed is None:
+            return {'part': None, 'time': '', 'play': None,
+                    'title': self._markup(_inline_html(line, render))}
+        seconds = parsed[1]
+        h, rest = divmod(seconds, 3600)
+        mins, secs = divmod(rest, 60)
+        shown = f'{h}:{mins:02d}:{secs:02d}' if h else f'{mins}:{secs:02d}'
+        part = int(m['part']) if m['part'] else None
+        rec = None
+        if part is not None and 1 <= part <= len(recordings):
+            rec = recordings[part - 1]
+        elif part is None and len(recordings) == 1:
+            rec = recordings[0]
+        play = None
+        if rec is not None and rec['entry'].get('audio_id'):
+            play = {'href': rec['entry']['audio_href'], 'audio_id': rec['entry']['audio_id'],
+                    'seconds': seconds}
+        return {'part': part, 'time': shown, 'play': play,
+                'title': self._markup(_inline_html(m['title'].strip(), render))}
 
     def _claim_marks(self, c, pairs, about: list[str]) -> dict[str, str]:
         """How one claim on a source page compares with the conclusion on

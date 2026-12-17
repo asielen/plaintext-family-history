@@ -97,8 +97,9 @@ class _Base(unittest.TestCase):
 
     def source(self, sid=SID, *, speakers=(GRANDPA, ASKER), recording_ok='true',
                people=(GRANDPA,), files=None, claims=None, extra='',
-               source_type='interview'):
-        """An interview source. `files` is a list of (path, original_filename)."""
+               source_type='interview', body=''):
+        """An interview source. `files` is a list of (path, original_filename),
+        or (path, original_filename, role); `body` follows the claims."""
         if files is None:
             files = [(self.recording(f'documents/interviews/{SESSION}/{SESSION}_{sid}.m4a'),
                       'grandpa-farm-stories.m4a')]
@@ -112,8 +113,10 @@ class _Base(unittest.TestCase):
         if recording_ok is not None:
             lines += ['rights:', f'  recording_ok: {recording_ok}']
         lines.append('files:')
-        for rel, original in files:
+        for rel, original, *role in files:
             lines.append(f'  - file: {rel}')
+            if role:
+                lines.append(f'    role: {role[0]}')
             if original:
                 lines.append(f'    original_filename: {original}')
         if extra:
@@ -136,6 +139,8 @@ class _Base(unittest.TestCase):
             if c.get('restricted'):
                 lines.append('  restricted: true')
         lines.append('```')
+        if body:
+            lines += ['', body.rstrip('\n')]
         path = self.root / 'sources' / source_type / f'interview_{sid}.md'
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
@@ -567,6 +572,150 @@ class PersonPageTests(_Base):
         self.build()
         self.build(out=other)
         self.assertEqual(self.person_page(), self.person_page(out=other))
+
+
+def _summary(marker='<!-- AI-ACCEPTED 2026-12-17 example-model, recording summary (accepted 2026-12-17) -->',
+             intro=f'Walter Hartley talks with his grandson [[{ASKER}|Thomas Hartley]] about the farm.',
+             chapters=('00:00: Growing up on the farm', '00:14:32: The new barn')) -> str:
+    """A `## Summary` section (TOOLING 12, "Source"): an introduction, a
+    `### Chapters` list, and the marker that says whether it is accepted."""
+    lines = ['## Summary', '', intro, '']
+    if chapters:
+        lines += ['### Chapters', ''] + [f'- {c}' for c in chapters] + ['']
+    lines.append(marker)
+    return '\n'.join(lines) + '\n'
+
+
+class SummaryTests(_Base):
+    """A long recording's page opens with what it is: who talks with whom,
+    its chapters and a line or two in the speaker's words, above "What this
+    record says" (TOOLING 12, "Source"). An unaccepted draft never shows."""
+
+    def test_an_accepted_summary_comes_before_what_this_record_says(self):
+        self.source(body=_summary())
+        self.build()
+        html = self.page()
+        self.assertIn('<section id="summary"', html)
+        self.assertIn('talks with his grandson', html)
+        self.assertLess(html.index('id="summary"'), html.index('What this record says'))
+        self.assertNotIn('AI-ACCEPTED', html)
+        # A chapter time plays from that minute of the recording.
+        self.assertIn('data-audio="rec-1" data-t="872">14:32</a>', html)
+        self.assertIn('The new barn', html)
+
+    def test_an_unaccepted_draft_shows_on_neither_site(self):
+        self.source(body=_summary(marker='<!-- AI-DRAFT 2026-12-17 example-model, recording summary -->'))
+        self.build()
+        self.assertNotIn('talks with his grandson', self.page())
+        self.assertNotIn('id="summary"', self.page())
+        self.build(linked=True)
+        self.assertNotIn('talks with his grandson', self.page())
+
+    def test_a_damaged_marker_withholds_the_summary_and_says_so(self):
+        self.source(body=_summary(marker='<!-- AI-DRAFT 2026-12-17 never closed'))
+        res = self.build()
+        self.assertNotIn('talks with his grandson', self.page())
+        self.assertTrue(any('Summary' in m and 'interview_' in m for m in res['messages']),
+                        res['messages'])
+
+    def test_a_living_person_linked_in_it_is_not_named_on_the_shared_site(self):
+        self.person(LIVE, 'Carol Hartley', living='true')
+        self.source(body=_summary(intro=f'Walter Hartley talks with [[{LIVE}|Carol Hartley]].'))
+        self.build()
+        html = self.page()
+        self.assertIn('Walter Hartley talks with', html)
+        self.assertNotIn('Carol', html)
+        self.assertIn('Living Person', html)
+
+    def test_a_part_number_finds_its_own_recording(self):
+        files = [(self.recording(f'documents/interviews/{SESSION}/{SESSION}_{SID}.m4a'), 'a.m4a'),
+                 (self.recording(f'documents/interviews/{SESSION}/{SESSION}-cars-audio_{SID}.m4a'), None)]
+        self.source(files=files, body=_summary(chapters=('Part 1, 00:00: The farm',
+                                                         'Part 2, 00:03:10: Cars',
+                                                         'Part 3, 00:01:00: No such tape')))
+        self.build()
+        html = self.page()
+        self.assertIn('data-audio="rec-2" data-t="190">3:10</a>', html)
+        self.assertIn('Part 2', html)
+        # A part with no recording keeps its words and plays nothing.
+        self.assertIn('No such tape', html)
+        self.assertNotIn('data-t="60"', html)
+
+    def test_a_withheld_recording_keeps_the_chapters_but_plays_nothing(self):
+        self.source(recording_ok=None, body=_summary())
+        self.build()
+        html = self.page()
+        self.assertIn('The new barn', html)
+        self.assertNotIn('data-t="872"', html)
+
+    def test_its_quotes_follow_the_quote_rule(self):
+        self.source(extra=_quotes((GRANDPA, QUOTE, '00:14:32')), body=_summary())
+        self.build()
+        html = self.page()
+        section = html[html.index('id="summary"'):html.index('What this record says')]
+        self.assertIn(QUOTE, section)
+        self.assertIn('Walter Hartley', section)
+
+    def test_a_living_speaker_keeps_the_quotes_home(self):
+        self.person(LIVE, 'Carol Hartley', living='true')
+        self.source(speakers=(GRANDPA, LIVE), extra=_quotes((GRANDPA, QUOTE, '00:14:32')),
+                    body=_summary())
+        self.build()
+        self.assertNotIn('locked the door', self.page())
+        self.build(linked=True)
+        self.assertIn('locked the door', self.page())
+
+    def test_quotes_alone_make_a_summary_and_no_summary_makes_none(self):
+        self.source(extra=_quotes((GRANDPA, QUOTE, None)))
+        self.build()
+        self.assertIn('id="summary"', self.page())
+        self.source()
+        self.build()
+        self.assertNotIn('id="summary"', self.page())
+
+
+class FilesFoldTests(_Base):
+    """On a record with a recording, the files made from it (other
+    transcription passes, subtitle and data copies) sit behind a closed
+    "more files" line, so the recording and its words lead."""
+
+    def _files(self):
+        def doc(name, text='words'):
+            path = self.root / f'documents/interviews/{SESSION}/{name}'
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+            return f'documents/interviews/{SESSION}/{name}'
+        return [(self.recording(f'documents/interviews/{SESSION}/{SESSION}_{SID}.m4a'), 'a.m4a'),
+                (doc(f'{SESSION}-transcript_{SID}.txt', 'The farm [00:14:32] was ours.'), None, 'transcript'),
+                (doc(f'{SESSION}-whisper-transcript_{SID}.md'), None, 'whisper-transcript'),
+                (doc(f'{SESSION}-whisper-srt_{SID}.srt'), None, 'whisper-srt')]
+
+    def test_the_preview_leads_with_the_recording_and_its_words(self):
+        self.source(files=self._files())
+        self.build(linked=True)
+        html = self.page()
+        files = html[html.index('id="files"'):]
+        fold = re.search(r'<details class="files-more">\s*<summary>(.*?)</summary>(.*?)</details>',
+                         files, re.S)
+        self.assertIsNotNone(fold, files)
+        self.assertIn('2 more files', fold.group(1))
+        self.assertIn('whisper-transcript', fold.group(2))
+        self.assertIn('whisper-srt', fold.group(2))
+        lead = files[:fold.start()]
+        self.assertIn(f'{SESSION}_{SID}.m4a', lead)
+        self.assertIn(f'{SESSION}-transcript_{SID}.txt', lead)
+
+    def test_the_shared_site_folds_them_closed(self):
+        self.source(files=self._files())
+        self.build()
+        html = self.page()
+        self.assertIn('<details class="files-more">', html)
+        self.assertNotIn('<details class="files-more" open', html)
+
+    def test_a_record_with_no_recording_folds_nothing(self):
+        self.source(files=self._files()[1:])
+        self.build(linked=True)
+        self.assertNotIn('files-more', self.page())
 
 
 class AnchorSecondsTests(unittest.TestCase):
