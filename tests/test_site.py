@@ -843,7 +843,9 @@ class PersonPageTests(_Base):
                          'Died at Fairview, Illinois, on 5 July 1891',
                          status='accepted', date_edtf='1891',
                          place_text='Lexington, Missouri', persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        # The workbench keeps every section; a shared page with this one fact
+        # is the short layout, which leaves the timeline to Key facts.
+        self._run(linked=True, workbench=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Died at Fairview, Illinois, on 5 July 1891', html)
         self.assertIn('in Lexington', html)   # the short name, after the word a town takes
