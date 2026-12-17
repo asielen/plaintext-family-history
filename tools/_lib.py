@@ -15280,7 +15280,7 @@ IDENTIFIED_BY_WORDS: tuple[str, ...] = (
 # Other spellings of a listed word, which lint's W216 asks to write one way.
 # Plurals and singulars are worked out in `identified_by_near_miss`.
 _IDENTIFIED_BY_SPELLINGS: dict[str, str] = {
-    'fullname': 'full-name', 'full': 'full-name', 'name': 'full-name',
+    'fullname': 'full-name', 'full': 'full-name',
     'surname': 'surname-only', 'last-name': 'surname-only', 'last-name-only': 'surname-only',
     'family-name': 'surname-only', 'initial': 'initials', 'job': 'occupation',
     'hand': 'handwriting', 'hand-writing': 'handwriting', 'signature-hand': 'handwriting',

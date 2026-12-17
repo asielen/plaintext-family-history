@@ -1744,8 +1744,9 @@ def _index_source(
                      (sid, other))
 
     # How the record prints each person's name (SPEC §14). The person is
-    # resolved the way `people:` is, merges followed; an entry naming nobody
-    # the alias map knows draws no row (lint's W216 names it).
+    # resolved the way `people:` is, merges followed: an id is kept even when
+    # no person has it, and a name the alias map does not know draws no row
+    # (lint's W216 names both).
     for position, entry in enumerate(source_named_as(meta)[0]):
         pids = [p for p in _resolve_link_field(entry['person'], alias_map)
                 if id_type_of(p) == 'P']

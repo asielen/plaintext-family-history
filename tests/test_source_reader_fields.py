@@ -132,6 +132,8 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(_lib.identified_by_near_miss('places'), 'place')
         self.assertIsNone(_lib.identified_by_near_miss('initials'))
         self.assertIsNone(_lib.identified_by_near_miss('signature'))
+        # A bare 'name' may be a surname-only match; never steer it to full-name.
+        self.assertIsNone(_lib.identified_by_near_miss('name'))
 
     def test_creative_work_is_a_source_type(self) -> None:
         self.assertIn('creative-work', _lib.SOURCE_TYPES)
