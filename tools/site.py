@@ -505,7 +505,7 @@ from _lib import (
     claim_subjects,
     claim_role_pairs,
     claim_place_parts,
-    place_within_chain,
+    place_is_coarser,
     roles_by_person,
     same_fact_records_disagree,
     fact_certainty,
@@ -14245,7 +14245,7 @@ class _SiteBuilder:
         if page_has and not has:
             return True
         if mine['place_id'] and page['place_id'] and mine['place_id'] != page['place_id']:
-            return normalize_id(str(mine['place_id'])) in place_within_chain(self.conn, page['place_id'])
+            return place_is_coarser(self.conn, normalize_id(str(mine['place_id'])), page['place_id'])
         if not mine['place_id'] and not page['place_id']:
             return len(claim_place_parts(mine['place_text'])) < len(claim_place_parts(page['place_text']))
         return False

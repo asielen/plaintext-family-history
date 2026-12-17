@@ -2204,26 +2204,63 @@ def place_within_chain(conn: Any, place_id: Any) -> list[str]:
     return chain
 
 
+def _place_parts_rule_out(pa: tuple[str, ...], pb: tuple[str, ...]) -> bool:
+    """Two written-out places, as `claim_place_parts`: do they rule each other
+    out? The shorter is the longer with some parts left off (the town, the
+    county, the country): "Kansas" against "Fairview, Breton County, Kansas,
+    USA" is the same place, written more coarsely."""
+    if not pa or not pb:
+        return False
+    short, long_ = sorted((pa, pb), key=len)
+    rest = iter(long_)
+    return not all(part in rest for part in short)
+
+
+def _registered_place_parts(conn: Any, place_id: Any) -> tuple[str, ...]:
+    """The full written name of a registered place (`hierarchy:`, else its
+    name), as `claim_place_parts`; empty when the index has neither."""
+    try:
+        row = conn.execute('SELECT hierarchy, name FROM places WHERE id=?',
+                           (str(place_id or ''),)).fetchone()
+    except sqlite3.Error:  # no places table, or one without those columns
+        return ()
+    return claim_place_parts(row[0] or row[1]) if row else ()
+
+
+def place_is_coarser(conn: Any, coarse_id: Any, fine_id: Any) -> bool:
+    """Is the first registered place a larger one the second sits in: by a
+    `within:` link, or, with none recorded, because its written hierarchy is
+    the second's with the smaller parts left off?"""
+    chain = place_within_chain(conn, fine_id)
+    if str(coarse_id) in chain[1:]:
+        return True
+    coarse, fine = _registered_place_parts(conn, coarse_id), _registered_place_parts(conn, fine_id)
+    return bool(coarse) and len(coarse) < len(fine) and not _place_parts_rule_out(coarse, fine)
+
+
 def claim_places_rule_out(conn: Any, a: Any, b: Any) -> bool:
     """Do two records name places that rule each other out? A coarser place is
     not a different one: a census that says only "New York" agrees with a
     birth record from Easton, New York, and Fairview agrees with Kansas.
     One registered place against one written-out place is never compared:
-    there is nothing safe to compare them by."""
+    there is nothing safe to compare them by.
+
+    Two registered places are related when one sits `within` the other. An
+    archive need not record `within:` at all, so when the chains do not
+    connect them the places' written hierarchies are compared the way two
+    written-out places are: Fairview, Breton County, Kansas, USA does not
+    rule out Kansas, USA, but it does rule out a town in another state."""
     if a['place_id'] and b['place_id']:
         ca, cb = place_within_chain(conn, a['place_id']), place_within_chain(conn, b['place_id'])
-        return ca[0] not in cb and cb[0] not in ca
+        if ca[0] in cb or cb[0] in ca:
+            return False
+        pa, pb = _registered_place_parts(conn, ca[0]), _registered_place_parts(conn, cb[0])
+        # A place with no written name to compare stays a different place.
+        return not (pa and pb) or _place_parts_rule_out(pa, pb)
     if a['place_id'] or b['place_id']:
         return False
-    pa, pb = claim_place_parts(a['place_text']), claim_place_parts(b['place_text'])
-    if not pa or not pb:
-        return False
-    short, long_ = sorted((pa, pb), key=len)
-    # The shorter is the longer with some parts left off (the town, the
-    # county, the country): "Kansas" against "Fairview, Breton County,
-    # Kansas, USA" is the same place, written more coarsely.
-    rest = iter(long_)
-    return not all(part in rest for part in short)
+    return _place_parts_rule_out(claim_place_parts(a['place_text']),
+                                 claim_place_parts(b['place_text']))
 
 
 def claim_places_match(a: Any, b: Any) -> bool:
