@@ -831,6 +831,18 @@ class TranscriptRenderTests(unittest.TestCase):
                       '<blockquote><p>Inner.</p></blockquote></blockquote>', html)
         self.assertIn('<p>After.</p>', html)
 
+    def test_a_quote_of_only_bare_marks_shows_nothing(self):
+        for text in ('>\n>\n', '>>\n', '> \n>\n'):
+            html, _ = self.render(text)
+            self.assertNotIn('<blockquote></blockquote>', html)
+            self.assertNotIn('<blockquote>', html)
+
+    def test_the_home_card_leaves_out_the_quote_marks(self):
+        words = site._article_words('> **75 Years Ago**\n> He came home in 1898.\n>\n> He married in 1902.')
+        self.assertNotIn('>', words)
+        self.assertEqual(site._opening_lines(words, 40),
+                         '**75 Years Ago** He came home in 1898. He married in 1902.')
+
     def test_a_blockquote_never_lets_html_through(self):
         html, _ = self.render('> <script>x</script> & more\n')
         self.assertNotIn('<script>', html)

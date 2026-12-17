@@ -3265,6 +3265,7 @@ def _transcript_list(run: list[str]) -> tuple[bool, list[tuple[str | None, list[
 
 
 _TR_QUOTE_RE = re.compile(r'^\s{0,3}>[ \t]?(.*)$')
+_TR_QUOTE_MARKS_RE = re.compile(r'^\s{0,3}(?:>[ \t]?)+')
 
 
 def _transcript_quote(run: list[str], play: dict | None) -> str | None:
@@ -3284,7 +3285,8 @@ def _transcript_quote(run: list[str], play: dict | None) -> str | None:
             parts.append('<p>' + '\n'.join(_transcript_inline(t, play) for t in para) + '</p>')
             para.clear()
         if nested:
-            parts.append(_transcript_quote(nested, play))
+            if inner_quote := _transcript_quote(nested, play):
+                parts.append(inner_quote)
             nested.clear()
 
     for t in inner:
@@ -3299,7 +3301,7 @@ def _transcript_quote(run: list[str], play: dict | None) -> str | None:
                 flush()
             para.append(t)
     flush()
-    return '<blockquote>' + ''.join(parts) + '</blockquote>'
+    return '<blockquote>' + ''.join(parts) + '</blockquote>' if parts else ''
 
 
 def _transcript_to_html(text: str, *, play: dict | None = None,
@@ -3373,8 +3375,9 @@ def _transcript_to_html(text: str, *, play: dict | None = None,
             run.append(lines[i].rstrip())
             i += 1
         quote = _transcript_quote(run, play)
-        if quote:
-            blocks.append(quote)
+        if quote is not None:
+            if quote:
+                blocks.append(quote)
             continue
         if len(run) >= 2 and all(r.lstrip().startswith('|') for r in run):
             rows = [r.strip() for r in run]
@@ -4535,6 +4538,7 @@ def _article_words(text: str) -> str:
                     or (lone and (_transcript_page_key(lone.group(1))
                                   or _TR_ID_TAG_RE.fullmatch(f'[{lone.group(1)}]')))):
                 continue
+            line = _TR_QUOTE_MARKS_RE.sub('', line)  # a quote's own words, not its marks
             lines.append(_TR_ID_TAG_RE.sub('', line))
         if any(ln.strip() for ln in lines):
             kept.append('\n'.join(lines))
