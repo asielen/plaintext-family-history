@@ -127,6 +127,45 @@ class SwarmGroupTests(_SwarmBase):
             self.assertIn(label, page)
 
 
+class SwarmSpouseBeforeCousinTests(_SwarmBase):
+    """A wife who is also a distant cousin is a wife, in immediate family
+    (#865); a first cousin who married in keeps the word she always had."""
+
+    def _line(self, tag, top, depth, last, name, sex):
+        """`depth` descendants of `top`, ending at `last`; returns the ids."""
+        ids, parent = [], top
+        for k in range(depth):
+            end = k == depth - 1
+            pid = last if end else f'p-line{tag}{k:05d}'
+            self._seed_person(pid, name if end else f'Line {tag}{k}',
+                              surname=name.split()[-1] if end else f'Line{tag}{k}',
+                              sex=sex if end else 'M')
+            self._parent(pid, parent)
+            ids.append(pid)
+            parent = pid
+        return ids
+
+    def _couple(self, depth_a, depth_b):
+        self._seed_person('p-zzzzzzzzzz', 'Remote Ancestor', surname='Ancestor', sex='M')
+        mine = self._line('a', 'p-zzzzzzzzzz', depth_a, T, 'Thomas Hartley', 'M')
+        hers = self._line('b', 'p-zzzzzzzzzz', depth_b, W, 'Margaret Cole', 'F')
+        self._spouses(T, W)
+        self._seed_source('s-1111111111', 'The family bible', source_type='bible',
+                          people=[T, W] + mine + hers)
+
+    def test_a_wife_who_is_a_seventh_cousin_once_removed_is_immediate_family(self):
+        self._couple(8, 9)
+        self._run(linked=False)
+        wife = self._by_name()['Margaret Cole']
+        self.assertEqual((wife['rel'], wife['g']), ('wife', 'immediate'))
+
+    def test_a_wife_who_is_a_first_cousin_keeps_that_word(self):
+        self._couple(2, 2)
+        self._run(linked=False)
+        wife = self._by_name()['Margaret Cole']
+        self.assertEqual((wife['rel'], wife['g']), ('first cousin', 'close'))
+
+
 class SwarmRaisedByTests(_SwarmBase):
     """A parent who raised the child is immediate family, whatever the
     paper calls the tie: adoptive, foster or step."""
