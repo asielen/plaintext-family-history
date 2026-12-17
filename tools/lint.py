@@ -220,6 +220,8 @@ from _lib import (
     person_restricted_names,
     person_other_name_entries,
     same_name_key,
+    person_name_key,
+    is_placeholder_name,
     alias_entry_key,
     sync_person_aliases,
     yaml_alias_entry,
@@ -446,6 +448,8 @@ configure_utf8_stdout()
 #                                   its own title (the collection's start, not the record's)
 #    _check_newspaper_citations  - W213: a newspaper source whose `citation:` leaves out the
 #                                   paper, the date or a page its Notes hold (#858)
+#    _check_namesake_deaths      - W214: an accepted death or burial dated as the death of
+#                                   another person with the same name
 #    _check_private_fences       - W210: a private fence line missing its `-->`, or a
 #                                   closing fence line with no fence open (#827)
 #    _check_evidence_paths      - W137: a claim/prose cites a photos- or documents-
@@ -5242,6 +5246,8 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
 
     # W136: an accepted death, but the person is still treated as living
     _check_died_but_living(registry, findings, alias_map)
+    # W214: an accepted death or burial dated as a namesake's death
+    _check_namesake_deaths(registry, findings, alias_map)
     _check_file_name_surnames(registry, findings)
 
     registry.lap('accepted claims (evidence and analysis)')
@@ -5474,6 +5480,91 @@ def _accepted_death_names(
                 first_claim.setdefault(
                     pid, (cid, ctype, None if named else death_reading_why(claim, pid, alias_map)))
     return first_claim
+
+
+def _check_namesake_deaths(
+    registry: Registry, findings: list[Finding], alias_map: dict[str, str],
+) -> None:
+    """W214: an accepted death or burial whose date is the death of a
+    namesake.
+
+    Several people of one name in one place are normal, and the owner keeps
+    them apart on purpose. A death date found on a tree page or in an index
+    is easily accepted on the wrong one of them, and the site then prints it
+    under that man's name. So when an accepted, non-negated death or burial
+    claim on person A carries exactly the date recorded as the death of a
+    different person B with the same name (an accepted death claim on B, or
+    B's `death:` field), the claim is named. Who died is
+    `_lib.claim_death_reading`, as for W136. The names are compared as
+    `_lib.person_name_key` compares them (case, accents and spacing aside);
+    the dates as written, so "1761" and "1761-03-02" do not match. Merged
+    records and placeholder names are skipped. One finding per claim,
+    naming every namesake it matches. The question that keeps the date off
+    the site until he decides is his to write, so the message offers it
+    alongside the dispute."""
+    def date_of(value) -> str:
+        return str(value).strip() if value not in (None, '') else ''
+
+    def active(pid: str) -> bool:
+        meta = registry.person_meta.get(pid)
+        return meta is not None and str(meta.get('status', '')).strip().lower() != 'merged'
+
+    ends: list[tuple[str, str, str, str, Path]] = []      # (pid, cid, type, date, path)
+    deaths: dict[str, dict[str, str]] = {}                 # pid -> {date: where}
+    for sid in sorted(registry.source_claims):
+        path = registry.source_paths.get(sid, Path(sid))
+        for claim in registry.source_claims[sid]:
+            if not isinstance(claim, dict):
+                continue
+            ctype = str(claim.get('type', '')).strip().lower()
+            if ctype not in DEATH_CLAIM_TYPES:
+                continue
+            if str(claim.get('status', '')).strip() != 'accepted':
+                continue
+            if str(claim.get('negated')).strip().lower() == 'true':
+                continue
+            date = date_of(claim.get('date'))
+            if not date:
+                continue
+            cid = str(claim.get('id') or '?')
+            reading = claim_death_reading(claim, alias_map)
+            for pid in list(reading.named) + list(reading.by_elimination):
+                ends.append((pid, cid, ctype, date, path))
+                if ctype == 'death':
+                    deaths.setdefault(pid, {}).setdefault(date, f'claim {cid}')
+    for pid, meta in registry.person_meta.items():
+        date = date_of(meta.get('death'))
+        if date:
+            deaths.setdefault(pid, {}).setdefault(date, 'its `death:` field')
+
+    by_name: dict[str, list[str]] = {}
+    for pid, meta in registry.person_meta.items():
+        name = str(meta.get('name') or '')
+        key = person_name_key(name)
+        if key and not is_placeholder_name(name) and active(pid):
+            by_name.setdefault(key, []).append(pid)
+
+    for pid, cid, ctype, date, path in ends:
+        if not active(pid):
+            continue
+        key = person_name_key(str(registry.person_meta[pid].get('name') or ''))
+        others = []
+        for other in sorted(by_name.get(key, ())):
+            where = deaths.get(other, {}).get(date)
+            if other == pid or where is None or where == f'claim {cid}':
+                continue
+            others.append(f'{_person_label(registry, other)}, in {where}')
+        if not others:
+            continue
+        shown = fmt_id_display(normalize_id(cid)) if cid != '?' else cid
+        findings.append(Finding('W', 'W214', path, (
+            f'Accepted {ctype} claim {shown} on {_person_label(registry, pid)} gives the date '
+            f'{date}, the date already recorded for the death of another person with the same '
+            f'name: {"; ".join(others)}. It may be the other person\'s record. Look at both. '
+            f'If it is not this person\'s, run `fha claim {shown} --status disputed`. If it '
+            'cannot be told yet, write an open question in notes/questions.md whose `refs:` '
+            'name this person and the record: the site then marks the fact and leaves it out '
+            'of the years under the name.')))
 
 
 # The lint code for each kind of date problem `_lib.one_person_problems`

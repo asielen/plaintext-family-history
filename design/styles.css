@@ -2226,6 +2226,10 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .flag-low { color: var(--muted); }
 .flag-low::before { content: "\2248\00a0"; }        /* ≈ almost-equal: close, not proven */
 .flag-unconfirmed { color: var(--status-review-fg); font-style: italic; }
+/* A key fact an open question says may be another person's, and the
+   question beside it where the page may name it. */
+.flag-identity { color: var(--status-review-fg); white-space: normal; }
+.identity-question { font-family: var(--font-sans); font-size: var(--text-xs); color: var(--muted); }
 
 
 /* 7. FAMILY TREE — index-entry nodes; branch color as a name underline */
