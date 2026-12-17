@@ -1077,6 +1077,160 @@ class HomeFamilyFirstTests(_Home):
         self.assertEqual(unchecked[7], 'AI transcription, not yet checked.')
         self.assertEqual(checked[7], '')
 
+    def _one_card(self, text: str) -> list:
+        self._article('s-1111111111', 'Hunters return', text, people=(THOMAS,))
+        self._config('  calendar: true\n')
+        self._run()
+        return self._news()[0]
+
+    def test_a_notice_with_no_marker_still_labels_the_reading_unchecked(self):
+        # The file's own sentence was the only disclosure: stripping it must
+        # not leave relatives an AI reading with no note.
+        text = ('AI transcription (some-model, 2026-11-23); not yet checked by a person against '
+                'the image. Full text of the clipping: ' + LONG_TEXT + '\n')
+        card = self._one_card(text)
+        self.assertTrue(card[5].startswith('The hunting party came home'), card[5])
+        self.assertEqual(card[7], 'AI transcription, not yet checked.')
+
+    def test_a_checked_notice_does_not_label_it_unchecked(self):
+        text = ('Read and typed out from c.jpg by an AI pass; not yet checked.\n\n' + LONG_TEXT
+                + '\n<!-- AI-ACCEPTED 2026-12-01 some-model (accepted 2026-12-02) -->\n')
+        self.assertEqual(self._one_card(text)[7], '')
+
+    def test_a_checked_reading_has_no_disclosure_line(self):
+        self.assertEqual(self._one_card(LONG_TEXT)[7], '')
+
+    def test_a_forty_word_notice_under_a_bracketed_header_is_records_only(self):
+        header = ('[Transcription of a newspaper clipping - an invented sample document]\n'
+                  '[Fairview Champion, Fairview, Kansas, March 1871; page 3]\n\n')
+        card = self._one_card(header + _words(45) + '\n\n[end of transcription]')
+        self.assertNotIn('Transcription of', card[5])
+        self.assertNotIn('Fairview Champion', card[5])
+
+    def test_notice_and_words_in_one_paragraph_keep_the_words(self):
+        words, unchecked = site._reader_header(
+            'Read and typed out from c.jpg by an AI pass. Married at the bride\'s home, last week.')
+        self.assertEqual(words, "Married at the bride's home, last week.")
+        self.assertFalse(unchecked)
+        words, unchecked = site._reader_header(
+            'AI transcription; not yet checked.\nMarried at the bride\'s home.')
+        self.assertEqual(words, "Married at the bride's home.")
+        self.assertTrue(unchecked)
+
+    def test_a_record_sentence_with_a_notice_word_is_never_cut(self):
+        notice = 'Read and typed out from c.jpg by an AI pass. '
+        for sentence in ('The estate was not yet checked by the appraisers.',
+                         'The deed was entered as evidence of record on May 2, 1891.'):
+            words, unchecked = site._reader_header(notice + sentence)
+            self.assertEqual(words, sentence)
+            self.assertFalse(unchecked)
+        words, _u = site._reader_header(notice + 'The deed was entered as evidence of record.')
+        self.assertTrue(words)
+
+    def test_the_skill_templates_wrapped_notice_goes_whole(self):
+        wrapped = ('# Transcript - Hunters return [s-1111111111]\n\n'
+                   'Read and typed out from clip.jpg by an AI pass. The image is the evidence of record; this text is an\n'
+                   'index into it, not a substitute for it. Uncertain readings are marked in line: `[illegible]`, `[word?]`,\n'
+                   '`[unclear: a or b]`, `[sic]`.\n\n[Page 1]\nMarried at the bride\'s home.\n')
+        words, _u = site._reader_header(wrapped)
+        self.assertEqual(words, "[Page 1]\nMarried at the bride's home.\n")
+        one_line = ('Read and typed out from clip.jpg by an AI pass. The image is the evidence of record; '
+                    'this text is an index into it, not a substitute for it. Uncertain readings are marked '
+                    'in line: `[illegible]`, `[sic]`.\n\nMarried at the bride\'s home.')
+        self.assertEqual(site._reader_header(one_line)[0], "Married at the bride's home.")
+
+    def test_a_notice_line_with_no_full_stop_keeps_the_lines_under_it(self):
+        poem = 'In memory of Ruth\nWho fell asleep\nAged 81.'
+        words, _u = site._reader_header('Read and typed out from poem.jpg by an AI pass\n' + poem)
+        self.assertEqual(words, poem)
+        ledger = '1891 May 2 Hartley J.'
+        words, unchecked = site._reader_header('AI transcription (m, 2026-11-23)\n' + ledger)
+        self.assertEqual(words, ledger)
+        # A notice line ending in a comma or a colon is no soft wrap when the
+        # next line starts with a capital or a digit: the record's first line
+        # stays.
+        ledger = '1891 May 2 Hartley J.\n3 bu. wheat\n'
+        self.assertEqual(site._reader_header('AI transcription (m, 2026-11-23):\n' + ledger)[0], ledger)
+        words, _u = site._reader_header('Read and typed out from poem.jpg by an AI pass,\n' + poem)
+        self.assertEqual(words, poem)
+
+    def test_only_known_role_labels_are_dropped(self):
+        header = '# Transcript - Deed [s-1111111111]\n\nRead and typed out from d.jpg by an AI pass.\n\n'
+        self.assertEqual(site._reader_words(header + '[Seal]\n\nSigned.'), '[Seal]\n\nSigned.')
+        self.assertEqual(site._reader_words(header + '[Clipping]\n\nSigned.'), 'Signed.')
+
+    def test_the_reader_words_drop_the_header_in_the_forms_tools_write(self):
+        article = 'DIED.-At the home of her son, Mrs. Cole, aged 80 years.'
+        header = ('# Transcript - Cole death notice [s-1111111111]\n\n'
+                  'Read and typed out from clip.jpg by an AI pass.\n\n[Clipping]\n\n')
+        self.assertEqual(site._reader_words(header + article).strip(), article)
+        run_in = ('AI transcription (some-model, 2026-11-23); not yet checked by a person '
+                  'against the image. Full text of the clipping: ' + article)
+        self.assertEqual(site._reader_words(run_in).strip(), article)
+        # A document's own heading and a lone mark are its words.
+        letter = '# Letter from Ruth\n\n[illegible] the wheat is in.'
+        self.assertEqual(site._reader_words(letter), letter)
+
+    def test_bracketed_header_and_footer_notes_are_not_the_articles_words(self):
+        header = ('[Transcription of a newspaper clipping - an invented sample document]\n'
+                  '[Fairview Champion, Fairview, Kansas, March 1871; page 3]\n\n')
+        count = site._article_word_count
+        self.assertEqual(count(site._article_words(header + _words(45))), 45)
+        # A heading line above the notes does not make them the article's.
+        self.assertEqual(count(site._article_words('MARRIED.\n' + header + _words(45) + '\n\n[end of transcription]')), 46)
+        self.assertEqual(count(site._article_words(header + _words(70) + '\n\n[end of transcription]')), 70)
+
+    def test_a_bare_mark_counts_as_no_word_and_a_reading_as_one(self):
+        count = site._article_word_count
+        marked = _words(55) + ' [illegible] [illegible] [sic] [illegible]\n\n[end of transcription]'
+        self.assertEqual(count(site._article_words(marked)), 55)
+        self.assertEqual(count('Mr. [Hartlee?] was elected clerk'), 5)
+        self.assertEqual(count('Miss [unclear: Cole or Coe] of Fairview'), 4)
+
+    def test_quoted_text_keeps_its_marks_and_its_bracketed_lines(self):
+        words = site._article_words
+        self.assertEqual(words('Mr. [Hartlee?] was elected clerk'), 'Mr. [Hartlee?] was elected clerk')
+        self.assertEqual(words('Miss [unclear: Cole or Coe] of Fairview'), 'Miss [unclear: Cole or Coe] of Fairview')
+        line = '[illegible] the farm of Mr. Cole was sold at auction [sic]'
+        self.assertEqual(words(line), line)
+        # A whole text that is one bracketed line is kept as it was.
+        self.assertEqual(words('[Torn at the fold]'), '[Torn at the fold]')
+        # A bracketed line in the middle of the article is the article's own.
+        mid = '\n'.join([_words(10)] * 5 + ['[a note from the editor]'] + [_words(10)] * 5)
+        self.assertIn('[a note from the editor]', words(mid))
+
+    def test_a_notice_is_skipped_only_before_the_articles_own_words(self):
+        notice = 'Read and typed out from clip.jpg by an AI pass. The image is the evidence of record.'
+        article = 'The jury found the evidence of record plain and the deed void.'
+        self.assertEqual(site._article_words(f'# Transcript\n\n{notice}\n\n{article}'), article)
+        # The same words inside a short article are the article's own.
+        short = f'Court notice.\n\n{article}'
+        self.assertEqual(site._article_words(short), short)
+        # The text a PDF dump starts with is a notice too.
+        dump = ('# Extracted text - Hunters [s-1111111111]\n\nMachine-extracted from the embedded '
+                'text layer of clip.pdf by `fha source extract`. A derived working copy.\n\n' + article)
+        self.assertEqual(site._article_words(dump), article)
+
+    def test_the_card_excerpt_starts_at_the_articles_own_words(self):
+        # A typed-up record carries the transcriber's heading, its notice
+        # that a program read it, a bracketed id and page labels; none of
+        # that is the article.
+        text = ('# Transcript - Hunters return [s-1111111111]\n\n'
+                'Read and typed out from clipping.jpg by an AI pass. The image is the evidence of '
+                'record; this text is an index into it, not a substitute for it.\n\n'
+                '[Page 1]\n[s-1111111111]\n\n' + LONG_TEXT + '\n')
+        excerpt = self._one_card(text)[5]
+        self.assertTrue(excerpt.startswith('The hunting party came home'), excerpt)
+        for stray in ('Transcript', 'AI pass', 'evidence', 's-1111111111', 'Page 1'):
+            self.assertNotIn(stray, excerpt)
+
+    def test_a_first_line_in_capitals_or_the_title_is_skipped(self):
+        for n, first in enumerate(('HOME FROM THE MARSH CREEK.', 'Hunters return')):
+            with self.subTest(first):
+                excerpt = self._one_card(f'{first}\n{LONG_TEXT}')[5]
+                self.assertTrue(excerpt.startswith('The hunting party'), excerpt)
+                self.conn.execute('DELETE FROM sources')
+
     def test_a_clipping_with_no_words_on_file_still_gets_a_card_without_an_excerpt(self):
         self._article('s-1111111111', 'Picture only', None, people=(THOMAS,))
         self._config('  calendar: true\n')
