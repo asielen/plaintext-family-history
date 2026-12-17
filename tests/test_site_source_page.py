@@ -329,6 +329,37 @@ class TranscriptionTests(_SourcePage):
             self.assertNotIn('&lt;!--', page)
         self.assertEqual(self.damage_warnings(shared) + self.damage_warnings(linked), [])
 
+    HEADER = ('# Transcript - Letter from Ruth [s-eeeeeeeeee]\n\n'
+              'Read and typed out from letter.jpg by an AI pass. The image is the evidence of '
+              'record; this text is an index into it, not a substitute for it. Uncertain readings '
+              'are marked in line: `[illegible]`, `[word?]`, `[unclear: a or b]`, `[sic]`.\n\n'
+              '[Letter]\n\n')
+
+    def test_the_companion_files_header_is_not_printed_as_the_words(self):
+        # A reader sees the disclosure the site writes, then the letter: not
+        # the title again with an archive id, the file's name or its role.
+        self.put_transcript(self.HEADER + 'Dear sister, the wheat is in.\n\n' + self.OPEN + '\n')
+        _s, shared_page, _l, linked_page = self.both_sites()
+        for page in (shared_page, linked_page):
+            box = re.search(r'<div class="transcript" data-text-body="transcript"[^>]*>(.*?)</div>',
+                            page, re.S).group(1)
+            self.assertIn('Dear sister, the wheat is in.', box)
+            for stray in ('Transcript - ', 's-eeeeeeeeee', 'letter.jpg', 'Read and typed out',
+                          'evidence of record', '[Letter]', 'Uncertain readings'):
+                self.assertNotIn(stray, box)
+            self.assertEqual(page.count(self.NOTE), 1)
+
+    def test_the_legend_shows_only_when_a_mark_is_in_the_words(self):
+        self.put_transcript(self.HEADER + 'Dear sister, the wheat is in.\n')
+        _s, plain, _l, _lp = self.both_sites()
+        self.assertNotIn('tr-legend', plain)
+        self.put_transcript(self.HEADER + 'Dear [Hartlee?], the wheat is in. Some [illegible] words.\n')
+        _s, marked, _l, _lp = self.both_sites()
+        legend = re.search(r'<p class="note tr-legend">(.*?)</p>', marked, re.S).group(1)
+        self.assertIn('[illegible]', legend)
+        self.assertIn('[word?]', legend)
+        self.assertNotIn('[sic]', legend)
+
     def test_a_marker_on_the_first_line_shows_with_the_note_too(self):
         self.put_transcript(f'{self.OPEN}\nDear sister, the wheat is in.\n')
         _s, shared_page, _l, linked_page = self.both_sites()
