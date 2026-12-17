@@ -4668,6 +4668,57 @@ def _reader_words(text: str) -> str:
     return _reader_header(text)[0]
 
 
+def _reading_basis(files) -> str:
+    """What the record holds that an AI reading was made from, from its
+    `source_files` rows: 'image' (a picture or scan of the record), 'recording'
+    (audio or video and no picture), 'index' (only a saved website page or its
+    data, no picture and no recording: an index entry), or '' when the files do
+    not say (none of those, or a picture and a recording together). The
+    disclosure line is chosen from this, never guessed (#871). A website's
+    own page copy or data file is never "the image", whatever its suffix."""
+    image = recording = index = False
+    for f in files:
+        role = (f['role'] or '').strip().lower()
+        suffix = Path(f['path'] or '').suffix.lower()
+        if role in ('site-data', 'webpage') or suffix in ('.json', '.html', '.htm', '.xhtml'):
+            index = index or role in ('site-data', 'webpage')
+        elif suffix in _IMAGE_SUFFIXES or suffix == '.pdf':
+            image = image or role not in ('extracted-text', 'transcript', 'transcription', 'translation')
+        elif suffix in _RECORDING_SUFFIXES:
+            recording = True
+    if image and not recording:
+        return 'image'
+    if recording and not image:
+        return 'recording'
+    if index and not image and not recording:
+        return 'index'
+    return ''
+
+
+def _unchecked_note(basis: str, which: str = 'transcript') -> str:
+    """The line above the words of an AI reading no one has checked, on a
+    source page: it says what the reading was made from. A translation's line
+    is the same whatever the record holds. A basis the record does not state
+    keeps the line the page always had."""
+    if which != 'transcript':
+        return 'A computer wrote this translation. No one has checked it yet.'
+    if basis == 'index':
+        return ("A computer laid this out from the website's index entry. The original record "
+                'has not been seen, and no one has checked this yet.')
+    if basis == 'recording':
+        return 'A computer wrote this from the recording. No one has checked it against the recording yet.'
+    return 'A computer read this from the image. No one has checked it against the original yet.'
+
+
+def _unchecked_home_line(basis: str) -> str:
+    """The same disclosure, short, under the home page's featured article."""
+    if basis == 'index':
+        return "AI copy of a website's index entry, not yet checked."
+    if basis == 'recording':
+        return 'AI transcription of the recording, not yet checked.'
+    return 'AI transcription, not yet checked.'
+
+
 # The marks a transcript uses and what each means, for the small print under
 # the words (`_reader_legend`): only the ones the words hold are explained.
 _TR_LEGEND = (
@@ -15501,8 +15552,13 @@ class _SiteBuilder:
                     "words, so the record's page shows none of them (a title at most). Move "
                     'the notes to the end of the file, then rebuild.')
             if kept:
+                # The line above an unchecked reading says what the record
+                # holds that it was read from (#871).
+                basis = _reading_basis(files)
                 out[slot] = {'text': kept, 'unchecked': unchecked, 'path': rel,
-                             'notes': notes, 'legend': _reader_legend(kept)}
+                             'notes': notes, 'legend': _reader_legend(kept),
+                             'unchecked_note': _unchecked_note(basis, 'transcript' if slot == 'transcript' else 'translation'),
+                             'home_line': _unchecked_home_line(basis)}
         return out['transcript'], out['translation']
 
     def _source_file_entries(self, sid: str, page_dir: Path) -> tuple[list[dict], list[dict]]:
@@ -33129,6 +33185,7 @@ class _SiteBuilder:
                 # An AI reading no one has checked is quoted, and the card
                 # says so under the excerpt (owner ruling).
                 'unchecked': bool(transcript['unchecked']),
+                'unchecked_line': transcript['home_line'],
                 'sort': (str(row['date_min'] or '9999'), sid),
                 'lead': leads.get(sid),
             })

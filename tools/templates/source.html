@@ -7,7 +7,7 @@
 {#- A transcription or translation, formatted from the record's own words
     (`_transcript_to_html`), in the record's language and its direction. -#}
 {% macro text_block(t, lang, dir, which) -%}
-<div class="transcript" data-text-body="{{ which }}"{% if lang %} lang="{{ lang }}"{% endif %}{% if dir %} dir="{{ dir }}"{% endif %}>{% if t.unchecked %}<p class="note unchecked-note">{% if which == 'transcript' %}A computer read this from the image. No one has checked it against the original yet.{% else %}A computer wrote this translation. No one has checked it yet.{% endif %}</p>{% endif %}{{ t.html }}{% if t.legend %}<p class="note tr-legend">{{ t.legend }}</p>{% endif %}{% if t.notes_html %}<aside class="transcript-notes"><p class="note transcript-notes-label">Transcriber's notes: working notes kept with this file. They are not part of the record, and the family site leaves them out.</p>{{ t.notes_html }}</aside>{% endif %}</div>
+<div class="transcript" data-text-body="{{ which }}"{% if lang %} lang="{{ lang }}"{% endif %}{% if dir %} dir="{{ dir }}"{% endif %}>{% if t.unchecked %}<p class="note unchecked-note">{{ t.unchecked_note }}</p>{% endif %}{{ t.html }}{% if t.legend %}<p class="note tr-legend">{{ t.legend }}</p>{% endif %}{% if t.notes_html %}<aside class="transcript-notes"><p class="note transcript-notes-label">Transcriber's notes: working notes kept with this file. They are not part of the record, and the family site leaves them out.</p>{{ t.notes_html }}</aside>{% endif %}</div>
 {%- endmacro %}
 {#- The two sections that sit beside the scan when the record has one (and
     under the frame otherwise, or when the table has more columns than the

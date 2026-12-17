@@ -21,6 +21,7 @@ The pages are built from a synthetic .cache/index.sqlite the way
 tests/test_site_search.py does. Invented names only.
 """
 
+import html
 import json
 import re
 import shutil
@@ -530,7 +531,8 @@ class TranscriptionTests(_SourcePage):
         out = self.root / 'linked'
         self.build(linked=True, out=out)
         self.assertIn('We moved to Fairview', self.page('s-eeeeeeeeee', out=out))
-        self.assertIn(self.NOTE, self.page('s-eeeeeeeeee', out=out))
+        # The record holds a recording and no picture, so the line says so (#871).
+        self.assertIn('A computer wrote this from the recording.', self.page('s-eeeeeeeeee', out=out))
 
     def test_the_forms_a_person_might_write_never_show_without_the_note(self):
         # Each shows WITH the note (a well-formed unchecked reading) or is
@@ -754,6 +756,79 @@ class TranscriptionTests(_SourcePage):
         self.assertNotIn('id="transcription"', page)
 
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
+class DisclosureSaysWhatTests(_SourcePage):
+    """The line above an AI reading says what the record holds (#871): a
+    picture, a website's index entry with no picture, or a recording."""
+
+    SID = 's-eeeeeeeeee'
+    OPEN = '<!-- AI-DRAFT 2026-12-01 some-model - not yet checked -->'
+    IMAGE_LINE = 'A computer read this from the image. No one has checked it against the original yet.'
+    INDEX_LINE = ("A computer laid this out from the website's index entry. The original record "
+                  'has not been seen, and no one has checked this yet.')
+    RECORDING_LINE = 'A computer wrote this from the recording. No one has checked it against the recording yet.'
+
+    def setUp(self):
+        super().setUp()
+        self.seed_couple()
+        self.source(self.SID, 'Hartley death index entry', source_type='death-record', date='1920')
+        self.birth('c-eeeeeeeeee', self.SID, MARGARET, '1845')
+
+    def put(self, text, *others):
+        self.file(self.SID, 'documents/index/entry-transcript_s-eeeeeeeeee.md', 'transcript', text=text)
+        for rel, role in others:
+            self.file(self.SID, rel, role)
+
+    def note(self, page):
+        found = re.search(r'<p class="note unchecked-note">(.*?)</p>', page, re.S)
+        return html.unescape(found.group(1)) if found else None
+
+    def test_an_index_entry_with_no_picture_says_it_was_laid_out_from_the_index(self):
+        self.put(f'Margaret Hartley, died 1920, Fairview.\n\n{self.OPEN}\n',
+                 ('documents/index/entry-site-data_s-eeeeeeeeee.json', 'site-data'),
+                 ('documents/index/entry-page_s-eeeeeeeeee.html', 'webpage'))
+        self.build()
+        page = self.page(self.SID)
+        self.assertEqual(self.note(page), self.INDEX_LINE)
+        self.assertNotIn('from the image', page)
+
+    def test_a_record_with_its_picture_keeps_the_image_line(self):
+        self.put(f'Margaret Hartley, died 1920, Fairview.\n\n{self.OPEN}\n',
+                 ('documents/index/entry-record_s-eeeeeeeeee.jpg', 'record'),
+                 ('documents/index/entry-site-data_s-eeeeeeeeee.json', 'site-data'))
+        self.build()
+        self.assertEqual(self.note(self.page(self.SID)), self.IMAGE_LINE)
+
+    def test_a_reading_of_a_recording_says_it_was_written_from_the_recording(self):
+        self.put(f'Margaret: We came in the spring.\n\n{self.OPEN}\n',
+                 ('documents/interviews/talk_s-eeeeeeeeee.mp3', 'recording'))
+        self.build(linked=True)
+        page = self.page(self.SID)
+        self.assertEqual(self.note(page), self.RECORDING_LINE)
+        self.assertNotIn('from the image', page)
+
+    def test_a_file_list_that_says_nothing_keeps_the_image_line(self):
+        self.put(f'Margaret Hartley, died 1920, Fairview.\n\n{self.OPEN}\n')
+        self.build()
+        self.assertEqual(self.note(self.page(self.SID)), self.IMAGE_LINE)
+
+    def test_a_checked_or_typed_index_entry_prints_no_line(self):
+        accepted = '<!-- AI-ACCEPTED 2026-12-01 some-model (accepted 2026-12-02) -->'
+        for body in (f'Margaret Hartley, died 1920.\n\n{accepted}\n', 'Margaret Hartley, died 1920.\n'):
+            with self.subTest(body=body):
+                self.conn.execute('DELETE FROM source_files WHERE source_id = ?', (self.SID,))
+                self.put(body, ('documents/index/entry-site-data_s-eeeeeeeeee.json', 'site-data'))
+                self.build()
+                self.assertIsNone(self.note(self.page(self.SID)))
+
+    def test_the_home_card_line_follows_what_the_record_holds(self):
+        self.assertEqual(site._unchecked_home_line('image'), 'AI transcription, not yet checked.')
+        self.assertEqual(site._unchecked_home_line(''), 'AI transcription, not yet checked.')
+        self.assertEqual(site._unchecked_home_line('index'),
+                         "AI copy of a website's index entry, not yet checked.")
+        self.assertEqual(site._unchecked_home_line('recording'),
+                         'AI transcription of the recording, not yet checked.')
+
+
 class ReadAlongsideTests(_SourcePage):
     """A long letter of several pages: each page heading in the transcription
     finds its page of the scan, by the label the record gives the file, and
