@@ -8844,10 +8844,44 @@ def _index_range_text(first: int, last: int, total: int, everything: int,
 
 
 def _scan_rank(is_primary, role) -> int:
-    """Where one of a record's pictures comes in its scans: the image the
-    record names as its main one first (`is_primary`), then its front, then
-    the rest in the record's order (the caller keeps that order)."""
-    return 0 if is_primary else 1 if str(role or '').strip().lower() == 'front' else 2
+    """Where one of a record's pictures comes in its scans: a newspaper
+    clipping first (a capture lists the annotated composite, the clipping
+    pasted over a thumbnail of the page, as the main image, but the item
+    is small there and the clipping is what the reader came for), then the
+    image the record names as its main one (`is_primary`), then its front,
+    then the rest in the record's order (the caller keeps that order)."""
+    base = _scan_variant(role)[0]
+    return (0 if base == 'clipping' else 1 if is_primary
+            else 2 if base == 'front' else 3)
+
+
+# What a capture's three newspaper pictures are, in the viewer's words, for a
+# record that has a clipping (the page's "Page 2" would suggest a document of
+# pages). Keyed by the role.
+_SCAN_ROLE_NAMES = {'clipping': 'The clipping', 'annotated': 'Where it sits on the page',
+                    'page': 'Full page'}
+# The same names as a transcript's page link says them ("See the full page").
+_SCAN_ROLE_LINKS = {'The clipping': 'See the clipping',
+                    'Where it sits on the page': 'See where it sits on the page',
+                    'Full page': 'See the full page'}
+
+# A role's tail that says "another scan of this one, not another page":
+# `-rescan-a`, `-jpg-copy`, `-copy-b-jpg-copy`.
+_SCAN_VARIANT_RE = re.compile(
+    r'(?:-(?:rescan|rescanned|copy|jpg|jpeg|tif|tiff|png|pdf)(?:-[a-z0-9](?=-|$))?)+$')
+
+
+def _scan_variant(role) -> tuple[str, int]:
+    """(the role without a rescan or copy tail, how far down it ranks among
+    scans of the same page): `page-3-rescan-a` is ('page-3', 1), a format
+    or numbered copy such as `page-3-jpg-copy` ('page-3', 10), a role with
+    no such tail (the page itself) (role, 0)."""
+    text = re.sub(r'[\s_]+', '-', str(role or '').strip().lower())
+    m = _SCAN_VARIANT_RE.search(text)
+    if not m or m.start() == 0:
+        return text, 0
+    tail = m.group(0)
+    return text[:m.start()], 1 if re.fullmatch(r'-rescan(?:ned)?(?:-[a-z0-9])?', tail) else 10
 
 
 # Claim types that are their own subject's dated happening, never a date
@@ -14113,8 +14147,11 @@ class _SiteBuilder:
         def listing(files, scans, preview: bool) -> list[dict]:
             if preview or self.workbench:
                 return list(files)
+            # A rescan or copy of a page the viewer shows is behind that
+            # page's "Other scans of this page", so not listed again.
+            held = [x for s in scans for x in (s, *s.get('others', []))]
             return [f for f in files if not f.get('audio_href')
-                    and not (any(f is s for s in scans) or f.get('path') in shown_texts)]
+                    and not (any(f is s for s in held) or f.get('path') in shown_texts)]
         listed = listing(files, scans, self._for_preview())
         preview_listed = listed
         # `fha site --both`: the preview's own files, scans and words,
@@ -14891,13 +14928,21 @@ class _SiteBuilder:
         kinds = [(s.get('kind') or '') for s in scans]
         sides = [k if k and not s.get('kind_by_type') and _SCAN_SIDE_RE.fullmatch(k.lower()) else ''
                  for k, s in zip(kinds, scans)]
+        # A captured clipping names its pictures for what they are, not as
+        # pages of a document (#859).
+        by_role = ({n: _SCAN_ROLE_NAMES[_scan_variant(s.get('role'))[0]]
+                    for n, s in enumerate(scans, 1) if _scan_variant(s.get('role'))[0] in _SCAN_ROLE_NAMES}
+                   if any(_scan_variant(s.get('role'))[0] == 'clipping' for s in scans) else {})
         for n, s in enumerate(scans, 1):
             kind = (s.get('kind') or '').lower()
             side = sides[n - 1] if many and sides.count(sides[n - 1]) == 1 else ''
+            named = by_role.get(n) if many else None
+            if named:
+                side = ''
             # What the record says the page is, when that is more than the chip's
             # own "Page 2" ("Page, copy p2056"): never a bare "page" or "scan",
             # nor the side already named in the chip.
-            said = (bool(kind) and not s.get('kind_by_type') and not side
+            said = (bool(kind) and not s.get('kind_by_type') and not side and not named
                     and not re.fullmatch(r'(page|scan|image|picture|file)( \d+)?', kind))
             size = None
             if s.get('path'):
@@ -14905,10 +14950,14 @@ class _SiteBuilder:
                     size = _drawn_size(resolve_path(s['path'], self.fha_config, self.archive_root), 10**9, 10**9)
                 except Exception:  # noqa: BLE001 - a size is a detail; leave it out
                     size = None
-            label = side or (f'Page {n}' if many else 'The record')
-            alt = (f'{label} of {title}' if many else f'Scan of {title}') + (f', {kind}' if said else '')
+            label = named or side or (f'Page {n}' if many else 'The record')
+            alt = (f'{title}, {label[:1].lower()}{label[1:]}' if named
+                   else f'{label} of {title}' if many else f'Scan of {title}') + (f', {kind}' if said else '')
             items.append({
                 'index': n, 'src': s['thumb_href'],
+                # The other scans of this page: rescans and format copies.
+                'others': [{'label': o.get('kind') or 'Another scan', 'href': o['link_href']}
+                           for o in s.get('others', []) if o.get('link_href')],
                 # What the Full size button opens when the page draws a copy.
                 'full': s['link_href'] if s['link_href'] != s['thumb_href'] else None,
                 'label': label,
@@ -14959,6 +15008,7 @@ class _SiteBuilder:
             if k is not None:
                 name = (pictures[k]['label'] if pictures and k < len(pictures) else f'Page {k + 1}')
                 words = ('See the scan' if len(scans) == 1
+                         else _SCAN_ROLE_LINKS[name] if name in _SCAN_ROLE_LINKS
                          else f'See {name[:1].lower()}{name[1:]}' if re.fullmatch(r'Page \d+', name)
                          else f'See the {name.lower()}')
                 return (f' <a class="tr-page-link" href="{html.escape(scans[k]["link_href"])}" '
@@ -15117,18 +15167,21 @@ class _SiteBuilder:
             # The page label the record gives the file (`copy: p2055`): a
             # transcription's page heading finds its page of the scan by it.
             entry['copy'] = f['copy']
+            entry['role'] = f['role']
             entries.append(entry)
             if is_image and entry.get('thumb_href'):
                 # The record's own main image first: without it, a record
                 # repaired by `fha source set-primary` still showed its back
                 # as the portrait, because the back was listed first (#210
                 # review).
+                entry['_primary'] = bool(f['is_primary'])
                 candidates.append((_scan_rank(f['is_primary'], f['role']), entry))
                 # An image is going into a shareable snapshot, past the
                 # living-person gate at the top of this loop.
                 self._warn_if_published_photo_went_unchecked()
         _name_files(entries, shared=not self._for_preview())
-        scans = [entry for _rank, entry in sorted(candidates, key=lambda c: c[0])]
+        scans = self._one_scan_per_page(
+            [entry for _rank, entry in sorted(candidates, key=lambda c: c[0])])
         # Players are numbered in file order, so a link from another page
         # (`#play-rec-1-872`) always finds the same recording.
         n = 0
@@ -15139,6 +15192,41 @@ class _SiteBuilder:
                 self.recording_hrefs[(sid, rec['path'])] = rec['entry']['audio_href']
         self.recording_files[sid] = recordings
         return entries, scans
+
+    @staticmethod
+    def _one_scan_per_page(ordered: list[dict]) -> list[dict]:
+        """The viewer's pages out of a record's pictures, in order: one per
+        page the pictures show (#870). A rescan or a format copy of a page
+        (`page-3-rescan-a`, `page-3-jpg-copy`) is not a page of its own: it
+        joins the picture of that page (`page-3`), or the other copies of it
+        when the page itself is not among the files, and is kept on the
+        picture shown as `others`, for the viewer's "Other scans of this
+        page". Three pictures with one plain role (the pages of one
+        record) stay three pages. The picture shown for a page is the one
+        the record names as its main one, else the page itself, else a
+        rescan before a copy, else the first listed."""
+        slots: list[list[dict]] = []
+        by_base: dict[str, list[dict]] = {}
+        for entry in ordered:
+            base, weight = _scan_variant(entry.get('role'))
+            slot = by_base.get(base) if base else None
+            if slot is not None and (weight or not any(
+                    not _scan_variant(m.get('role'))[1] for m in slot)):
+                slot.append(entry)
+                continue
+            slot = [entry]
+            slots.append(slot)
+            if base and base not in by_base:
+                by_base[base] = slot
+        scans = []
+        for slot in slots:
+            best = min(enumerate(slot), key=lambda m: (not m[1].get('_primary'),
+                                                       _scan_variant(m[1].get('role'))[1], m[0]))[1]
+            rest = [m for m in slot if m is not best]
+            if rest:
+                best['others'] = sorted(rest, key=lambda m: _scan_variant(m.get('role'))[1])
+            scans.append(best)
+        return scans
 
     def _source_file_withheld(self, path: str) -> bool:
         """Does a shared build keep this record's picture at home? Yes when
