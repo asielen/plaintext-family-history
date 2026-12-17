@@ -77,6 +77,14 @@ class PublicationCutTests(unittest.TestCase):
                 self.assertIn('Fairview', kept)
                 self.assertNotIn('Aunt Rose', kept)
 
+    def test_a_long_run_of_spaces_reads_fast(self):
+        import time
+        for tail in ('', 'x', ' more words', '(2025', '**'):
+            text = WORDS + "Transcriber's notes" + ' ' * 200 + tail + '\n' + 'y' * 50 + '\n'
+            started = time.monotonic()
+            _lib.split_transcript_notes(text)
+            self.assertLess(time.monotonic() - started, 0.2, repr(tail))
+
     def test_crlf_line_ends(self):
         text = ISSUE_REPRO.replace('\n', '\r\n')
         self.assertNotIn('c-0000000001', self.words(text))

@@ -3032,11 +3032,20 @@ def _copy_text_file_for_sharing(src: Path, dest_dir: Path, *, messages: list[str
     words, not the claim ids and research remarks kept beside them.
 
     A file with neither ships as a byte-identical copy, as every other file
-    does. One that is not UTF-8 cannot be read for either, and ships as it is:
-    the tools write UTF-8, so such a file came from elsewhere whole."""
+    does. One that is not UTF-8 cannot be read for either, so it stays home
+    (failing closed: its notes or fences would ship unread), with a warning
+    saying how to convert it. An unreadable file is left to `_copy_into`,
+    which reports it."""
     try:
         text = read_text_exact(src)
-    except (OSError, UnicodeError):
+    except UnicodeError:
+        messages.append(
+            f'WARNING: {src.name} is not saved as UTF-8 text, so the packet could not check it '
+            "for working notes or private notes, and left it out. Open it in a text editor, "
+            'save it again as UTF-8 (in Notepad: File, Save as, Encoding: UTF-8), then build the '
+            'packet again.')
+        return None
+    except OSError:
         return _copy_into(src, dest_dir, messages=messages)
     words, notes = split_transcript_notes(text)
     fenced = bool(_PRIVATE_MARK_RE.search(words))

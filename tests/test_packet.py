@@ -1882,6 +1882,21 @@ class PacketTests(unittest.TestCase):
         self.assertNotIn(b'owes us money', copied)
         self.assertNotIn(b'private -->', copied)
 
+    def test_a_transcript_not_in_utf8_stays_home_with_a_warning(self):
+        # It cannot be read for notes or fences, so it is not copied at all.
+        self._seed_person()
+        rel = 'documents/letters/letter-transcript_s-1111111111.txt'
+        self._seed_source('s-1111111111', 'Letter', asset_rel=rel)
+        (self.archive_root / rel).write_bytes(
+            "Jos\u00e9 came home.\n\n## Transcriber's notes\n\nc-0000000001\n".encode('cp1252'))
+        self._commit_fresh()
+        result = packet.run_packet(self.archive_root, 'p-aaaaaaaaaa', self.out_dir, no_photos=True)
+        self.assertEqual(result['status'], 'ok')
+        self.assertFalse((result['packet_dir'] / 'files' / 'letter-transcript_s-1111111111.txt').exists())
+        warned = [m for m in result['messages'] if 'letter-transcript_s-1111111111.txt' in m]
+        self.assertEqual(len(warned), 1, result['messages'])
+        self.assertIn('UTF-8', warned[0])
+
     def test_a_transcript_with_nothing_to_cut_ships_byte_identical(self):
         text = '# Transcript\r\n\r\n[Page 1]\r\nDear sister.\r\n<!-- AI-DRAFT 2026-12-01 m -->\r\n'
         _result, copied = self._transcript_packet(text)

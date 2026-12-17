@@ -21359,14 +21359,28 @@ def check_transcript_markers(text: str) -> TranscriptMarkers:
 # Transcribers', Transcription; note or notes) or "Notes on this transcript"
 # (or transcription). A bare "Notes" is not one: real documents have it.
 _TRANSCRIPT_NOTES_WORDS = (
-    r"(?:transcriber(?:['’]s|s['’]?)?|transcription)[ \t]+notes?"
-    r'|notes?[ \t]+on[ \t]+this[ \t]+transcri(?:pt|ption)')
-_TRANSCRIPT_NOTES_HEADING_RE = re.compile(
-    r'^[ ]{0,3}(?:#{1,6}[ \t]+)?(?:\*\*|__|\*|_)?\[?[ \t]*'
+    r"(?:transcriber(?:['\u2019]s|s['\u2019]?)?|transcription) notes?"
+    r'|notes? on this transcri(?:pt|ption)')
+# Matched against ONE line with its whitespace runs squeezed to one space and
+# its ends trimmed (`_squeezed_line`), so no two optional parts can share a run
+# of spaces: matching stays linear however many spaces a line holds.
+_TRANSCRIPT_NOTES_LINE_RE = re.compile(
+    r'(?:#{1,6} )?(?:\*\*|__|\*|_)?\[? ?'
     rf'(?:{_TRANSCRIPT_NOTES_WORDS})'
-    r'[ \t]*(?:\([^()\n]*\))?[ \t]*\]?[ \t]*[:.\-\u2013\u2014]?[ \t]*(?:\*\*|__|\*|_)?[ \t]*[:.\-\u2013\u2014]?'
-    r'(?:[ \t]+#+)?[ \t]*\r?$',
-    re.I | re.M)
+    r' ?(?:\([^()]*\))? ?\]? ?[:.\-\u2013\u2014]? ?(?:\*\*|__|\*|_)? ?[:.\-\u2013\u2014]?(?: #+)?',
+    re.I)
+
+
+def _squeezed_line(line: str) -> str | None:
+    """`line` as `_TRANSCRIPT_NOTES_LINE_RE` reads it, or None when it cannot
+    be a heading: indented four or more spaces or by a tab (a code block), or
+    without the word "note" (most lines, skipped cheaply)."""
+    if 'note' not in line.lower():
+        return None
+    indent = len(line) - len(line.lstrip(' \t'))
+    if indent > 3 or '\t' in line[:indent]:
+        return None
+    return re.sub(r'[ \t]+', ' ', line.strip(' \t\r'))
 
 
 def split_transcript_notes(text: str) -> tuple[str, str]:
@@ -21375,10 +21389,13 @@ def split_transcript_notes(text: str) -> tuple[str, str]:
     of the file; it is '' when there is no such heading, and then `words` is
     the text unchanged."""
     text = text or ''
-    found = _TRANSCRIPT_NOTES_HEADING_RE.search(text)
-    if found is None:
-        return text, ''
-    return text[:found.start()], text[found.start():]
+    pos = 0
+    for line in text.split('\n'):
+        squeezed = _squeezed_line(line)
+        if squeezed is not None and _TRANSCRIPT_NOTES_LINE_RE.fullmatch(squeezed):
+            return text[:pos], text[pos:]
+        pos += len(line) + 1
+    return text, ''
 
 
 def transcript_working_notes(text: str) -> str:
