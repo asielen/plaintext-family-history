@@ -3040,7 +3040,7 @@ def _scrub_internal_encoding(text: str, next_char: str | None = None) -> str:
 
 
 def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: bool = False,
-                   keep_event=None, numbered: bool = False) -> str:
+                   keep_event=None, numbered: bool = False, drop_todo: bool | None = None) -> str:
     """Convert a simple markdown block to HTML using only the stdlib.
 
     The profile prose format is deliberately simple (TOOLING §12: "headings,
@@ -3059,6 +3059,17 @@ def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: 
     <!-- /private -->` fenced prose before rendering; the linked preview keeps
     the content and only removes the marker comments.
 
+    Any other HTML comment is the owner's note to himself (where an imported
+    biography came from, what was changed in it) and is dropped in both
+    builds, after the fence is read, the way every markdown viewer hides it
+    (SPEC §16a; #840). Only a comment that closes inside its own paragraph
+    is dropped (`_PROSE_COMMENT_RE`): a stray `<!--` stays as text and never
+    takes the paragraphs after it. Draft markers were already cut by the caller.
+
+    `drop_todo` (by default the same as `drop_private`: the family site)
+    takes out his "(TODO: import source)" marks (`_strip_todo_marks`, SPEC
+    §14); the preview keeps them so he sees what still needs a source.
+
     Internal-only encoding (`_scrub_internal_encoding`, #140) is NOT applied
     here as a pre-pass over the raw block - it runs inside `_inline_html`
     instead, per literal-text span, after markdown links/tokens/bold are
@@ -3073,6 +3084,10 @@ def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: 
     """
     if text:
         text = apply_private_fence(text, drop=drop_private)
+    if text and '<!--' in text:
+        text = _PROSE_COMMENT_RE.sub('', text)
+    if text and (drop_private if drop_todo is None else drop_todo):
+        text = _strip_todo_marks(text)
     if text:
         text = (unlink_event_links(text, keep_event) if keep_event is not None
                 else unlink_event_links(text))
@@ -4353,6 +4368,40 @@ _LINE_LINK_RE = re.compile(r'(!?)' + WIKILINK_RE.pattern)
 # A story's own `# Title` line: the page prints the title from `title:`.
 _STORY_TITLE_RE = re.compile(r'\A\s*#[ \t]+[^\n]*\n')
 _HTML_COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
+# A comment in prose (`_prose_to_html`) closes inside its own paragraph: no
+# blank line and no second opener between its `<!--` and `-->`. A stray
+# `<!--` he typed in one paragraph is then left as text, as it always was,
+# and never runs on to a later comment's `-->`, taking the paragraphs
+# between them off the page (#840 audit).
+_PROSE_COMMENT_RE = re.compile(r'<!--(?:(?!<!--|\n[ \t]*\n).)*?-->', re.S)
+# His "(TODO: import source)" mark, or any "(TODO …)" parenthetical (SPEC
+# §14), with TODO in capitals: a lowercase "todo" in brackets is a word
+# (Spanish or Portuguese "all") and stays. One level of brackets may sit
+# inside the mark ("(TODO: check the (1880) census)"). The family site
+# leaves it out with the spaces before it; a mark in a code span is the
+# scaffold's own wording and stays, as lint reads it (`_TODO_SOURCE_RE`).
+_BARE_LIST_MARK_RE = re.compile(r'\s*(?:[-*+]|\d{1,3}[.)])?\s*')
+_TODO_MARK_RE = re.compile(
+    r'[ \t]*(?<!`)\(\s*TODO\b(?:[^()\n]|\([^()\n]*\))*\)(?!`)')
+
+
+def _strip_todo_marks(text: str) -> str:
+    """`text` without its "(TODO …)" marks, for the family site (SPEC §14).
+    A line left holding only spaces is emptied, so a paragraph that was only
+    a mark leaves no empty paragraph; a mark at the start of a line takes the
+    space after it too."""
+    if not text or 'TODO' not in text:
+        return text
+    out = []
+    for line in text.split('\n'):
+        cut = _TODO_MARK_RE.sub('', line)
+        if cut != line and _BARE_LIST_MARK_RE.fullmatch(cut):
+            cut = ''   # a list item that was only a mark
+        if cut != line:
+            lead = line[:len(line) - len(line.lstrip())]
+            cut = lead + cut[len(lead):].lstrip() if cut.strip() else ''
+        out.append(cut)
+    return '\n'.join(out)
 
 
 def _story_has_words(text: str) -> bool:
@@ -16333,7 +16382,8 @@ class _SiteBuilder:
         def prose_html(text: str):
             # Drafts and private fences are already cut by the reader.
             out = _prose_to_html(text, render, embed, drop_private=True,
-                                 keep_event=self._event_public)
+                                 keep_event=self._event_public,
+                                 drop_todo=self._drop_todo(text))
             return self._markup(out) if out else None
 
         # The summary is the owner's own `summary:` line (SPEC §15a), as on a
@@ -19775,7 +19825,8 @@ class _SiteBuilder:
         self._page_friends_text = (_extract_section(body, 'Friends & Family')
                                    if body and problem is None else None)
         note_lists = tuple(
-            [self._markup(_inline_html(item, render)) for item in _note_items(text)]
+            [self._markup(_inline_html(item, render)) for item in _note_items(
+                _strip_todo_marks(text) if text and self._drop_todo(text) else text)]
             for text in (research, open_qs))
         if not self.workbench and problem is None:
             # The foot shows four lines of each (plan I); say what it left
@@ -32665,6 +32716,9 @@ class _SiteBuilder:
                 # The family site hid a person the preview names.
                 self._held_back('a person hidden in a line')
             text = shown
+            if self._drop_todo(text):
+                # His "(TODO …)" marks stay on the preview only (SPEC §14).
+                text = _strip_todo_marks(text).strip()
 
         def words(m: re.Match) -> str:
             if m.group(1):
@@ -36542,6 +36596,17 @@ class _SiteBuilder:
             return False
         if text and '<!--' in str(text) and _PRIVATE_MARK_RE.search(str(text)):
             self._held_back('private fence')
+        self._drop_todo(text)
+        return True
+
+    def _drop_todo(self, text) -> bool:
+        """Does this site take the "(TODO …)" marks out of `text`? The family
+        site does, the preview keeps them (SPEC §14). In `fha site --both`,
+        prose holding a mark counts a miss on the family site."""
+        if self._for_preview():
+            return False
+        if text and _TODO_MARK_RE.search(str(text)):
+            self._held_back('todo mark')
         return True
 
     def _status_sql(self, shared: str, preview: str = '') -> str:

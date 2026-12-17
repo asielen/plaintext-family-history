@@ -5,12 +5,11 @@ description: >
   biography". Pulls the person's draft queue (accepted claims not yet cited in the profile) and drafts
   prose that cites every factual sentence, wrapped in `<!-- AI-DRAFT … -->` markers. Facts come only from
   `accepted` claims; links only from verified IDs; existing human text is never overwritten. Acceptance is
-  the human's, via `fha confirm draft`. For a person known only from a few records ("what do we know about
-  Caleb?", "write him a short page"), drafts a short cited page instead: what we know, what we don't know,
-  and what would settle it. Also drafts a place's biography on its place page ("write up the
-  family farm"), from accepted claims at the place, and, when asked ("draft notes for Thomas's page",
-  "what should his page say it's still looking for?"), at most four short research notes and four open
-  questions for the foot of the person page.
+  the human's, via `fha confirm draft`. Also: a short what-we-know page for a person known only from a few
+  records ("what do we know about Caleb?"); bringing in a biography he already wrote elsewhere ("import my
+  old bio of Thomas"), checked fact by fact against accepted claims, his wording kept, with a list of
+  every change; a place's biography ("write up the family farm"); and, when asked, at most four research
+  notes and four open questions for the foot of the person page.
 ---
 
 # write-biography
@@ -19,7 +18,7 @@ description: >
 
 ## When this runs
 
-"Draft Margaret's bio", "write up Thomas", "extend this profile now that the census is in." Always scoped to one person, or to one place: "write up the house on 5th Street" drafts a place biography (see "A place's biography" below). "What do we know about Caleb?" or a biography asked for someone with only a few records drafts the short page in "A person known only from records" below.
+"Draft Margaret's bio", "write up Thomas", "extend this profile now that the census is in." Always scoped to one person, or to one place: "write up the house on 5th Street" drafts a place biography (see "A place's biography" below). "What do we know about Caleb?" or a biography asked for someone with only a few records drafts the short page in "A person known only from records" below. "Bring in the bio I wrote on WikiTree", "here's Thomas's story from my old website", or a pasted life story checks an existing biography against the archive and brings it in (see "Bringing in a biography he already wrote" below).
 
 ## Voice: two styles, one citation contract
 
@@ -138,6 +137,50 @@ For most people born before about 1850 there is no family memory, and there neve
 5. **Hand off the records.** Offer to put each record from "What would settle it" on his list of records to get, which the `records-to-get` skill does (it checks for a line already there). Add nothing to the list without his yes. Write no question or working answer for a gap the page names; but a conflict in the evidence you found while reading (two claims that disagree, or a claim its source does not support) with no question entry yet gets its `## Q:` entry now, as AGENTS.md requires, before you move on.
 6. **Accept and close** as steps 6 to 8 of the flow: `fha confirm draft <p-id> --dry-run`, then `fha confirm draft <p-id>` on his yes, then `fha lint`. For a stub there is no draft queue to regenerate. Close by naming the accepted facts the page used, and offer `research-next` for the most promising record.
 
+## Bringing in a biography he already wrote
+
+He may already have a good life story of someone, written by hand for WikiTree, a blog, a family website or a Word file. It reads far better than anything drafted, and it is usually out of date against the archive: a trial run found about ten wrong dates and offices in a biography its author thought finished. This mode brings his text in, checks every fact in it against accepted claims, and changes only what he agrees to change. The text stays his. Only sentences you write new are AI prose, and only those wait for `fha confirm draft`. The contract at the top holds for anything you add (facts only from accepted claims, every link verified); his own sentences are his, so a sentence he chooses to keep stays even when no record backs it.
+
+**When it applies.** "Bring in the bio I wrote on WikiTree", "here's Thomas's story from my old website", a pasted life story, a file he names, or a source already in the archive whose text is a biography (a captured WikiTree profile, a typed family history). One person at a time.
+
+1. **Get the text and the person.** Take the text as he gives it: pasted in the conversation, a file he names (read it; never move, rename or edit his file), or a source's typed text or transcript (`fha find <s-id>`). Find the person with `fha find`. Ask in one plain question who wrote it and where it was published, if he has not said; the provenance note (step 6) records both. When someone else wrote it (a cousin's blog, another researcher's tree), say so: it would go on his page as their words, and he decides whether that is what he wants. Then read the profile's `## Biography` as it is now:
+   - only the scaffold's own instruction line, word for word as shipped, or `*(none yet)*`: his text takes its place.
+   - his own paragraphs, or accepted prose: **Never replace his Biography without his yes.** Show him what is there and ask one question: put the imported text in its place, above it, or below it. Replacing removes his current words, so it needs a plain yes to that, after he has seen them; with no clear answer, his current text stays and the import goes below it.
+   - an AI-DRAFT he has not accepted: show it and ask whether the import replaces it or it stays. Never stack the import under a pending draft, because the draft's span would take the imported text with it.
+2. **Split the text into facts and voice.** Go through it sentence by sentence. Each factual assertion (a date, a place, a name, a relationship, an office or job, an event) is a numbered item. Everything else (how he tells it, a scene, a judgement, a family story told as a story) is his voice: it stays as written and is not checked as fact.
+3. **Check each fact against accepted claims.**
+   ```
+   fha find <p-id>              # the record, its claims by status, and the profile
+   fha views timeline <p-id>    # the accepted life in date order, with the sources
+   fha compare <p-id>           # facts whose records disagree
+   fha find --related <p-id>    # the people, places and sources around the person
+   ```
+   Each item comes out one of three ways:
+   - **Agrees.** The claim's `[[s-…]]` goes at the end of his sentence. His wording stands even when it is looser than the record ("in 1840" for a birth recorded as about 1840 agrees); never sharpen it, and never add a date or place he did not write.
+   - **Differs.** Show both, his words and the archive's, with the record that holds the claim: "Your text: married in June 1872. The 1871 marriage notice: early in 1871 [[s-ea61339378]]." Propose the archive's value. On his yes, the words that carry the fact change ("in June 1872" becomes "early in 1871") and the sentence gets its citation; if he keeps his own value, the sentence stays exactly as he wrote it, uncited. If his value comes from a record (his text cites one, or he says he took it from a document), that is two records that disagree: before moving on, write its `## Q:` entry as AGENTS.md requires, and offer to process that record. A date he misremembered or mistyped is not an evidence conflict, and gets no entry.
+   - **Nothing accepted behind it.** Say so, and say when a `suggested` claim would support it (offer `review-claims`; a suggested claim is not yet a fact, so it adds no citation). He chooses for each item: keep the sentence with `(TODO: import source)` at its end, or drop it. The family site leaves the marker out and his own preview shows it, and the tools keep the sentence on their list of prose still to be sourced; say both in one line when he first chooses it.
+4. **Show the change list before writing anything.** One numbered list in the conversation: every date, name, place, office and event the text would change, each with his words, the new words, and the claim that decided it (the record named in words, its `[[s-…]]` and the claim id); the sentences with nothing accepted behind them, each with his choice once he makes it; the citations and person links you would add, counted and listed; and any new sentence you propose (step 5), word for word. He approves, edits or refuses each item; grouping items is fine, but each one is stated. The list is also how he corrects the copy he published elsewhere: offer it as plain text he can paste into that site. You never write to that site yourself.
+5. **Keep the author's words.** His sentences, their order, his paragraphs, his headings and his spelling stay as he wrote them. The only changes are the ones on the approved list: the words that carry a corrected fact, a sentence he chose to drop, the `[[s-…]]` citations, the TODO marks, and a `[[p-…|Name]]` link on a name the archive has a record for (verified with `fha find`, its display his own words). Reformat only what the file needs, and name each change on the list: one paragraph per line (join his hard-wrapped lines); another site's markup turned into plain markdown (WikiTree `== Heading ==` lines, `<ref>` footnotes, HTML tags); a `#` or `##` heading in his text made `###`, because a `##` heading would end the Biography section. A footnote or source list in his text names records: cite each one the archive has, and offer to bring in each one it lacks (`process-source`, or a line on his list of records to get through `records-to-get`, on his yes). Do not keep raw footnote markup in the prose.
+   **A new sentence** is written only when he asks for one, or when a fact cannot be corrected by changing a few words (the whole sentence rests on the wrong fact); then offer him the choice of dropping it, or of a new sentence in your words. A new sentence is AI prose, cited from accepted claims, and it waits for his acceptance.
+6. **Write it on his yes. Only new sentences wait.**
+   A draft marker covers everything back to the previous `#`/`##` heading or AI marker (SPEC §16c), so a new sentence placed among his paragraphs would take every paragraph above it, back to the heading, off the site and off his own preview until he accepts. So the section is written in this order:
+   ```markdown
+   ## Biography
+   {the new sentences, if any, each cited}
+
+   <!-- AI-DRAFT 2026-07-01 {your-model-id} - new sentences for the imported biography (chronicle), from accepted claims -->
+
+   <!-- Imported 2026-07-01 from the family website (his own text, written 2014). Changed: wedding June 1872 to early in 1871 (1871 marriage notice). Added 6 citations and 3 person links. Kept with a to-do mark: army service. Left out: his death in 1909. -->
+
+   {his text, paragraph by paragraph, unmarked}
+   ```
+   - **His text is never inside a draft.** No AI-DRAFT marker goes after his paragraphs or among them, and his text never sits above a marker in the same section. Written unmarked below the marker, it shows on the site from the moment it is written; only the new sentences wait. With no new sentences there is no draft block at all. Tell him the new sentences will read above his text until he accepts them, and that he can move them where they belong himself once accepted.
+   - **The provenance note** is one plain HTML comment directly above his text: the date you brought it in, where it came from and who wrote it, and what was touched (each changed fact in words with the record that decided it, how many citations and links were added, what was kept with a to-do mark, what was left out). It never holds the words `AI-DRAFT` or `AI-ACCEPTED` (a stray marker word withholds all of the person's prose from the site) and no `[[…]]` link (name records in words). The site, Obsidian and every markdown viewer hide it.
+   - **Where he chose to keep his current text** (step 1), the draft block still goes first under the heading, above all of his words, old and imported, so nothing of his is ever inside a draft span; the note and the imported text go above or below his current text, as he chose.
+   - **Write it with the verb.** `fha person edit <p-id> --section biography --file <file>` replaces the whole section (only on his yes to that); `--first` puts the file's text directly under the heading with what is there kept below, untouched; `--append` adds it at the end. Run each with `--dry-run` first, from a scratch file holding exactly what goes in, and delete the scratch file after. Never edit outside `## Biography`, and never touch the summary lines, the `## Sources` region or the purpose block.
+7. **Record the pass.** On each source you cited, append an `ai_passes:` entry (step 5 of the flow) with the task "biography imported and checked for [[p-…|Name]]". When the text came from a source in the archive, record the pass on that source too. Then run `fha index --changed`, `fha views draft-queue <p-id>` (the citations you added clear its backlog) and `fha lint`. A sentence kept with `(TODO: import source)` shows on lint's list of prose still to be sourced, which is expected.
+8. **Accept and close.** If there is a draft block, he accepts it with `fha confirm draft <p-id> --dry-run`, then `fha confirm draft <p-id>`; his text needs no acceptance. Close by giving him the change list again as plain text for the published copy, and say how many of his facts the archive now cites, how many wait for a record, and which `fha metrics` checks are still unmet (step 8 of the flow).
+
 ## A place's biography
 
 A place that matters to the family (the house they held for forty years, the cemetery with six relatives in it) can have its own page, `places/{slug}_{l-id}.md` (SPEC §15), with a `## Biography` for its history in order. The contract above holds unchanged; only the sources of facts and the file differ.
@@ -178,6 +221,7 @@ The person page ends with two short boxes, **Research notes** and **Open questio
 - Layout is the same in both styles: flowing paragraphs, blank-line separated, one paragraph per line in the file (never hard-wrapped), never one sentence per line, and no dashes used as punctuation (use a comma, a period or parentheses). These are plain-text records a person reads directly in an editor. One sentence per line reads as a list of assertions rather than a life, and it is the clearest sign a block was machine-drafted.
 - A connected fact counted as living stays unnamed in the prose.
 - The what-we-know page states each gap as a gap and invents no life around it; its time-and-place paragraph holds no fact about the person; it carries no ids typed as text, no research shorthand and nothing copied from a research note; its records go on his list only on his yes.
+- A biography he brings in stays his: his wording, order and headings kept, only the facts he agreed to change changed, every change on a list shown before anything is written, his text written unmarked below any draft block (never inside a draft span), one plain provenance comment above it with no marker word and no link, his current Biography replaced only on his yes, and nothing written to the site it came from.
 - Notes for the person page: four lines to a box in all, his own non-blank lines (outside private fences) counted first and always kept on the page, accepted claims only, one plain line each, nothing about the reader helping, drafted under the section heading above his own lines and written only on his yes.
 - New prose stays AI-DRAFT until `fha confirm draft`; acceptance is the human's decision, not a hand-edit.
 - Uncited prose reads as context or story, never as fact.
@@ -189,6 +233,7 @@ The person page ends with two short boxes, **Research notes** and **Open questio
 - Drafting notes for Thomas Hartley on `example-archive` proposes, for each box, no more than four minus the non-blank lines he already has outside private fences (two notes and one question on Thomas, who has two research notes and three open questions), in the conversation, each note naming its record, writes nothing before his yes, then writes them under `## Research Notes` and `## Open Questions` above his own lines with an AI-DRAFT marker at the end of each block, and `fha site` leaves the draft lines off the page until `fha confirm draft`, after which all of his own lines still show.
 
 - Asked "what do we know about Caleb Comstock Hartley?" on `example-archive`, the session writes into his stub's `## Biography`, without promoting him, one AI-DRAFT block with `### What we know` (the 1850 census household, cited, and his tie to Thomas Edward Hartley resting on the written argument, cited), `### What we don't know` (no record of his birth, marriage or death, and no guess in their place) and `### What would settle it` (one to three records, each with a holder from his list, a source or `fha repositories`); no id is typed as text, nothing is added to `notes/records-to-get.md` or `notes/questions.md` without his yes, and `fha site` leaves the block off his page until `fha confirm draft`.
+- Given a life of Thomas Edward Hartley he wrote for a family website (married in June 1872, served in the army, died in 1909), the session on `example-archive` shows a change list before writing (the wedding was early in 1871 by the 1871 marriage notice; the army and the death have no accepted record), says Thomas already has a Biography and asks before replacing it, then writes his sentences in his words with the date corrected, citations added and his choice of `(TODO: import source)` or removal on the unsupported ones, below one plain provenance comment and with no AI-DRAFT marker over them; `fha site` shows his text on both sites at once, and `fha lint` stays at the baseline.
 - A place biography on `example-archive` uses only lines from its page's `## Who was here` and `## Through the years`, cites each fact, sits in AI-DRAFT markers under `## Biography`, and leaves the page's GENERATED regions as `fha views places` wrote them.
 - Drafting a bio in a session on `example-archive` pulls from `fha views draft-queue`, cites every factual sentence with a **verified** `[[s-…]]`, wraps new prose in `<!-- AI-DRAFT … -->` markers, and leaves any existing human text untouched.
 - Every `[[p-…]]`/`[[s-…]]` resolves: post-run `fha lint` shows no **E004**.
