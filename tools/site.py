@@ -9305,18 +9305,46 @@ _NON_KIN_NATURE_WORDS = {
 }
 
 
-def _claim_supports_word(claim_type, subtype) -> str:
+# Words that say a membership claim is an office held, not a place on the roll.
+_OFFICE_NAMES = (r'(?:vice[- ]|past[- ]|assistant )?(?:president|secretary|treasurer|clerk|chairman|'
+                 r'chairwoman|chair|warden|deacon|steward|commander|trustee|elder|master)')
+# The office is the role itself: the value's first words, "<office> of ...",
+# or "served as <office>"; "member of Elder Street Church" is not one.
+_OFFICE_WORDS = re.compile(
+    r'^(?:the\s+)?' + _OFFICE_NAMES + r'\b|\b(?:served|elected|appointed)\s+(?:as\s+)?(?:the\s+)?'
+    + _OFFICE_NAMES + r'\b|\b(?:vice[- ]president|secretary|treasurer|clerk|chairman|chairwoman|'
+    r'warden|deacon|steward|commander|trustee)\s+of\b', re.IGNORECASE)
+# A fact that is a picture of someone reads "Photograph of", not "for".
+_SUPPORTS_OF = frozenset({'photograph', 'portrait'})
+
+
+def _claim_supports_word(claim_type, subtype, value=None) -> str:
     """The bold word a claim row gives for what it supports: its type in
-    words ("Birth"), and for a relationship the nature when it is not a
-    family one ("Associate", "Membership"), so only a family tie reads
-    "Family tie"."""
+    words ("Birth"), for an event its subtype ("Education", "Residence";
+    `site_milestones.event_words`), and for a relationship the nature when
+    it is not a family one ("Associate", "Membership"; "Office held" when
+    the claim's words name an office), so only a family tie reads "Family
+    tie"."""
     nature = str(subtype or '').strip().lower()
     if claim_type == 'relationship':
         if nature in SOCIAL_TIE_SUBTYPES:
             return nature.capitalize()
+        if nature == 'member-of' and value and _OFFICE_WORDS.search(str(value)):
+            return 'Office held'
         if nature in _NON_KIN_NATURE_WORDS:
             return _NON_KIN_NATURE_WORDS[nature]
+    if claim_type == 'event' and nature:
+        return site_milestones.event_words(nature)
     return _CLAIM_SUPPORTS.get(claim_type, _source_type_label(claim_type))
+
+
+def _claim_supports_prep(word: str) -> str:
+    """The little word between a claim row's kind and the person it is
+    about: "Education for John", "Photograph of John", "Office held by
+    John"."""
+    if word == 'Office held':
+        return 'by'
+    return 'of' if word.lower() in _SUPPORTS_OF else 'for'
 
 
 def _edtf_middle(lo: str, hi: str) -> str:
@@ -13954,8 +13982,13 @@ class _SiteBuilder:
             # 4) - a source page is a reader-facing page like any other -
             # with any link in it rendered, not printed as brackets (#668).
             value = self._markup(self._value_html(c['value'], page_dir))
-            if self._withholds(lambda: self._claim_unworded(c['id'])):
-                value = self._markup(self._unworded_claim_html(c['id'], c['type'], page_dir))
+            unworded = self._withholds(lambda: self._claim_unworded(c['id']))
+            supports = _claim_supports_word(c['type'], c['subtype'], c['value'])
+            if unworded:
+                # Its sentence stays home, so the row says what kind of fact it
+                # is ("Funeral") and, once under the table, that some details
+                # are private; the people it is about are in the next column.
+                value = self._markup(_escape(supports))
             # The mark against each page the claim is about: the worst is
             # this page's, and each person's own is what their Records
             # table counts and shows.
@@ -13984,7 +14017,8 @@ class _SiteBuilder:
                 # to, and the way back to the Key fact it came from (#705).
                 'row_id': self._claim_row_anchor(c['id']),
                 'back_html': self._row_back_html(c, about, page_dir),
-                'supports': _claim_supports_word(c['type'], c['subtype']),
+                'supports': supports, 'supports_prep': _claim_supports_prep(supports),
+                'unworded': unworded,
                 'mark': max(marks.values(), key=_CLAIM_MARK_RANK.get, default=''),
                 'marks': marks, 'about': about, 'named': list(shown_people),
                 'used_on_html': self._markup(', '.join(self._person_link(pid, page_dir)
@@ -14222,6 +14256,8 @@ class _SiteBuilder:
             # A row left unmarked beside marked ones is explained too: only
             # births, deaths, baptisms, burials and marriages are checked.
             'marks_blank': any(not c['mark'] for c in claims),
+            # Said once, when a sentence was held back from this copy (#869).
+            'some_private': any(c['unworded'] for c in claims),
             'people_named': self._source_people_named(sid, shown_rows, page_dir),
             # The related records and the neighbours in date order are
             # drawn once every record's page is known (`_fill_related_sources`),
@@ -14263,9 +14299,13 @@ class _SiteBuilder:
         self._source_page_ctx[sid] = {
             'title': ctx['title'], 'date': ctx['date'], 'repository': ctx['repository'],
             'source_type': ctx['source_type'], 'subtype': subtype,
+            # `unworded`: the sentence was held back, so a reader of this
+            # context (a person's Records row, a photo page) leads with the
+            # kind ("Funeral") and keeps the date and place, not the words.
             'claims': [{k: c[k] for k in ('type', 'value', 'date', 'place', 'persons_html',
                                           'status', 'confidence', 'supports', 'row_id',
-                                          'marks', 'about', 'named')} for c in claims]}
+                                          'marks', 'about', 'named', 'unworded')}
+                       for c in claims]}
         self._source_claim_counts[sid] = len(claims)
         self._source_differ_counts[sid] = sum(1 for c in claims if c['mark'] == 'conflicts')
         self._vouch_source_counts(sid, page_dir)
@@ -18157,7 +18197,7 @@ class _SiteBuilder:
             words = ('' if self._withholds(lambda: self._claim_unworded(r['id']))
                      else self._value_words(r['value'])) or (r['date_edtf'] or '')
             item = f'&ldquo;{_escape(words)}&rdquo;' if words else _escape(
-                _claim_supports_word(r['type'], r['subtype']))
+                _claim_supports_word(r['type'], r['subtype'], r['value']))
             when = _long_date(r['reviewed'])
             item += (f', <span class="set-aside-word">set aside</span> {when}' if when
                      else ', <span class="set-aside-word">set aside</span>')
@@ -21803,11 +21843,13 @@ class _SiteBuilder:
                 mark = (c.get('marks') or {}).get(pid, '')
                 # The date and place under the words, each only when the
                 # words do not already say it ("born about 1840 in New York").
-                where = self._derived('says-where', _says_where, str(c.get('value') or ''),
+                where = self._derived('says-where', _says_where,
+                                      '' if c.get('unworded') else str(c.get('value') or ''),
                                       str(c.get('date') or ''), str(c.get('place') or ''))
                 says.append({
                     'mark': mark, 'supports': c.get('supports') or '',
-                    'value': c.get('value') or '', 'where': self._markup(where),
+                    'value': '' if c.get('unworded') else c.get('value') or '',
+                    'where': self._markup(where),
                     'href': f'{row["href"]}#{c["row_id"]}' if row['href'] and c.get('row_id') else '',
                     'page_has': self._page_has_html(pid, c.get('type'), page_dir)
                                 if mark == 'conflicts' else ''})
