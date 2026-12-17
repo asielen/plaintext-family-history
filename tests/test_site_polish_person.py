@@ -158,6 +158,10 @@ class RangeIsNotALifespanTests(unittest.TestCase):
     def test_a_longer_range_keeps_its_born(self):
         self.assertEqual(self._years('1895/1898', '1945'), 'born 1895 to 1898, died 1945')
 
+    def test_a_month_range_keeps_its_months(self):
+        self.assertEqual(self._years('1895-03/1895-05', '1945'),
+                         'born March to May 1895, died 1945')
+
     def test_a_plain_pair_is_still_a_span(self):
         self.assertEqual(self._years('1895', '1945-02-19'), '1895 to 19 February 1945')
 

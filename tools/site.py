@@ -22281,9 +22281,13 @@ class _SiteBuilder:
         children = by_nature('child')
         # A child the tree draws as a Private box is counted, not named
         # ("Father of Jane and one not shown"), as Key facts counts them.
-        unseen_kids = self._private_children(pid, page_dir)
-        for nature in unseen_kids:
-            children.setdefault(nature, [])
+        # Every such child folds into the plain count, whatever the tie: the
+        # Private box says nothing of an adoption or a fostering, so neither
+        # may the sentence.
+        total_unseen = sum(self._private_children(pid, page_dir).values())
+        unseen_kids = {None: total_unseen} if total_unseen else {}
+        if total_unseen:
+            children.setdefault(None, [])
         rank = {s: i for i, s in enumerate(spouses)}
         for nature in nature_order(children):
             if nature == 'step':
@@ -33934,7 +33938,7 @@ class _SiteBuilder:
         # A side that is itself a range ("1880 to 1882") cannot be joined to
         # the other with another "to" (`_lifespan_words`); two years in a row
         # say "1895 or 1896", as the timeline does.
-        born, died = (((site_milestones.milestone_date_words(v) or _humanize_edtf(v)) if v else '')
+        born, died = ((((site_milestones.milestone_date_words(v) if re.fullmatch(r'\d{4}[~?%]*/\d{4}[~?%]*', v) else None) or _humanize_edtf(v)) if v else '')
                       for v in (str(vitals.get(k) or '').strip() for k in ('birth', 'death')))
         return _lifespan_words(born, died)
 

@@ -1377,6 +1377,20 @@ class PrivateChildCountTests(_TreeBase):
         self.assertNotIn('not shown', facts)
         self.assertNotIn('not shown', self._text(self.TOM, 'family-sentences'))
 
+    def test_a_hidden_adopted_child_carries_no_tie_word(self):
+        self._family()
+        self.conn.execute("DELETE FROM relationships WHERE person_id = ? AND rel = 'parent'",
+                          (self.GUS,))
+        self._seed_rel(self.GUS, 'parent', self.TOM, claim_id='c-adopt00001')
+        self._seed_claim('c-adopt00001', 's-' + self.GUS[2:], 'relationship', 'Adopted',
+                         persons=(self.TOM, self.GUS), subtype='adoptive',
+                         roles={self.TOM: 'parent', self.GUS: 'child'})
+        self._run(linked=False)
+        text = self._text(self.TOM, 'family-sentences')
+        for word in ('Adoptive', 'adoptive', 'Foster', 'Guardian'):
+            self.assertNotIn(word, text[:400])
+        self.assertIn('one not shown', text)
+
     def test_only_private_children_are_a_bare_count(self):
         self._family()
         self.conn.execute("UPDATE persons SET living = 'true' WHERE id = ?", (self.JANE,))
