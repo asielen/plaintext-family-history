@@ -1285,7 +1285,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "1fbb0cc090dda20770f48032efaec0c5129963fc484f391af42bdc23203d0268",
+      "sha256": "ec65fb52525af819a57a1631b739e5a0a4e2ccc9c9c327d084dcb42f767f8879",
       "spec_version": "2.82",
       "src": "tools/_lib.py"
     },
@@ -1621,7 +1621,7 @@
     {
       "path": ".fha/tools/relate.py",
       "category": "operating",
-      "sha256": "73b36cf0c0bce1fca61ef1b07764e1c0d00703b15dce02561b5ef9366c4dd5df",
+      "sha256": "6af46b0218c70842054b9301a6dea87b36c86b9bdbc7709740d260fc45e6ff70",
       "spec_version": "2.82",
       "src": "tools/relate.py"
     },
@@ -2496,7 +2496,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-relate.js",
       "category": "operating",
-      "sha256": "4837e44b7f67b37ae98e355f4c4501ea4e7d538db442f27398829dd150370d0c",
+      "sha256": "65e8ecc7b1cd0d197adeaa33f9440d996cf294a535a8da52cfbe47a5dd0423d1",
       "spec_version": "2.82",
       "src": "tools/templates/vendor/fha-relate.js"
     },
