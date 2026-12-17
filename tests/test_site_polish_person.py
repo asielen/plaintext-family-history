@@ -519,7 +519,7 @@ class FootOfThePageTests(_Base):
         self.assertIn('About Margaret Cole', death)
         self.assertNotIn('Named in this record', death)
 
-    def _row_for(self, claim_status, linked=False, accepted_too=False):
+    def _row_for(self, claim_status, linked=False, reviewed=None):
         """Thomas's Records row for a record whose only claim about Margaret
         is accepted and whose claim naming him has `claim_status` (None: no
         claim names him)."""
@@ -531,7 +531,7 @@ class FootOfThePageTests(_Base):
         if claim_status:
             self._seed_claim('c-0000000002', SRC, 'birth', 'Thomas Hartley born',
                              date_edtf='1840', persons=(TOM,), roles={TOM: 'child'},
-                             status=claim_status)
+                             status=claim_status, **({'reviewed': reviewed} if reviewed else {}))
         self._run(linked=linked)
         page = self._read(f'persons/{TOM}.html')
         rows = re.findall(r'<li class="rrow[^"]*" id="fn-\d+".*?</li>', page, re.S)
@@ -548,6 +548,11 @@ class FootOfThePageTests(_Base):
 
     def test_a_suggested_claim_naming_him_says_so_in_the_preview(self):
         self._check_names_not_reviewed(True)
+
+    def test_a_parked_suggested_claim_says_not_settled(self):
+        row = self._row_for('suggested', linked=True, reviewed='2026-12-01')
+        self.assertIn('Names Thomas, not settled yet', row)
+        self.assertNotIn('not reviewed yet', row)
 
     def test_an_accepted_claim_naming_him_keeps_its_facts(self):
         row = self._row_for('accepted')
