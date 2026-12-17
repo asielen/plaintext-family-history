@@ -143,6 +143,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    tie_date_open_sql,
     claim_date_order_sql,
     PARKED_CLAIM_SQL,
     AmbiguousCoupleFolderError,  # two couple folders share a prefix; refuse, don't guess,
@@ -4398,10 +4399,11 @@ def _collect_edges(
     if not rels:
         return []
     placeholders = ','.join('?' * len(rels))
+    is_open, fully_open = tie_date_open_sql('r', 'c')
     rows = conn.execute(
         f"""
         SELECT DISTINCT r.rel, r.other_id, r.claim_id, r.date_start, r.date_end, c.subtype,
-               c.confidence,
+               c.confidence, {is_open} AS date_open, {fully_open} AS date_void,
                EXISTS(SELECT 1 FROM relationships r2 WHERE r2.claim_id = r.claim_id
                       AND r2.rel IN ('parent', 'child')) AS records_parentage
         FROM relationships r LEFT JOIN claims c ON r.claim_id = c.id
@@ -4429,7 +4431,11 @@ def _collect_edges(
             'subtype': nature(row),
             'genetic': is_genetic_parent_subtype(nature(row)),
             'confidence': row['confidence'] or None,
-            'date_start': row['date_start'] or None,
+            # A date open at both ends says nothing: undated. One open at an
+            # end ("by 1914", "after 1900") is flagged so nothing reads its
+            # stand-in start (year 1) or its bound as the wedding's date.
+            'date_start': None if row['date_void'] else (row['date_start'] or None),
+            'date_open': bool(row['date_open']) and not row['date_void'],
             'date_end': row['date_end'] or None,
         }
         for row in rows
@@ -4448,6 +4454,8 @@ def _merge_edge(edges: dict[tuple, dict], edge: dict) -> None:
     if kept is None:
         edges[ekey] = edge
         return
+    if kept.get('date_open') and not edge.get('date_open') and edge.get('date_start'):
+        kept['date_start'], kept['date_open'] = edge['date_start'], False
     confidence = stronger_confidence(kept['confidence'], edge['confidence'])
     if not kept.get('genetic', True) and edge.get('genetic', True):
         edges[ekey] = kept = edge
@@ -6239,7 +6247,7 @@ def _canvas_for_family(conn: sqlite3.Connection, archive_root: Path,
             edge = {'id': eid, 'fromNode': f'n-{pid}', 'toNode': f'n-{e["to"]}',
                     'fromSide': 'right', 'toSide': 'left', 'toEnd': 'none'}
             year = (e['date_start'] or '')[:4]
-            if year.isdigit():
+            if year.isdigit() and not e.get('date_open'):
                 edge['label'] = f'married {year}'
             edges[eid] = edge
     _canvas_event_cards(conn, archive_root, placed, nodes, edges)
@@ -7391,7 +7399,9 @@ class _ReportPrivacy:
         with no accepted claim behind it, is cut (`export_tie_ok`)."""
         out: dict[str, dict] = {}
         for r in self.conn.execute(
-                'SELECT r.person_id, r.other_id, r.claim_id, r.date_start, c.subtype, c.source_id '
+                f'SELECT r.person_id, r.other_id, r.claim_id, r.date_start, c.subtype, c.source_id, c.date_max, '
+                f'{tie_date_open_sql("r", "c")[0]} AS date_open, '
+                f'{tie_date_open_sql("r", "c")[1]} AS date_void '
                 'FROM relationships r LEFT JOIN claims c ON c.id = r.claim_id '
                 'WHERE r.person_id = ? AND r.rel = ?', (pid, rel)):
             if not export_tie_ok(self.conn, r, self.privacy, self.lookup, unclaimed_ok=False):
@@ -7416,8 +7426,18 @@ class _ReportPrivacy:
             if r['source_id']:
                 info['sources'].add(r['source_id'])
             start = r['date_start'] or None
-            if start and (info['date'] is None or start < info['date']):
-                info['date'] = start
+            # An open "before 1914" (stored from year 1) never outranks a
+            # tie with a date of its own, so two wives order by their weddings;
+            # on its own it sits at the bound it names, not before every year.
+            if start and start.startswith('0001-') and r['date_max'] \
+                    and not str(r['date_max']).startswith('9999-'):
+                start = str(r['date_max'])
+            if r['date_void']:
+                start = None
+            if start and (info['date'] is None
+                          or (bool(r['date_open']) == info.get('open', False) and start < info['date'])
+                          or (info.get('open', False) and not r['date_open'])):
+                info['date'], info['open'] = start, bool(r['date_open'])
             if rel in ('parent', 'child'):
                 info['subtypes'].append((r['subtype'] or '').strip().lower())
         return out
