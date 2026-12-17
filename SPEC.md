@@ -882,7 +882,7 @@ rows:
 - An AI that fills the block from the page images marks the section with `<!-- AI-DRAFT … -->` until a human has checked it against the page, as for a transcript (§16c); unlike a transcript, which is shown with a note, public output leaves an unchecked household block out.
 - Public output applies the claim rules of §21 row by row. A row whose person is living, unknown or restricted, or does not resolve to a person (which counts as living, as everywhere in §21), shows nothing of them: no name, link, answers or line number, and no placeholder or count, so a reader cannot tell that a row was left out.
 
-**Draft-prose markers.** `(TODO: import source)` is the recognized marker for useful factual prose awaiting its source; the linter lists every one. A marked sentence is uncited, so it already reads as story or context (§18). The family site leaves the marker out (any `(TODO …)` parenthetical, in any case), and the owner's own preview shows it, so he can see what still needs a source.
+**Draft-prose markers.** `(TODO: import source)` is the recognized marker for useful factual prose awaiting its source; the linter lists every one. A marked sentence is uncited, so it already reads as story or context (§18). The family site leaves the marker out (any `(TODO …)` parenthetical with TODO in capitals; a lowercase "todo" in brackets is ordinary text), and the owner's own preview shows it, so he can see what still needs a source.
 
 ## 15. Places
 

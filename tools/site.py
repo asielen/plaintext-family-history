@@ -4373,12 +4373,15 @@ _HTML_COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
 # and never runs on to a later comment's `-->`, taking the paragraphs
 # between them off the page (#840 audit).
 _PROSE_COMMENT_RE = re.compile(r'<!--(?:(?!<!--|\n[ \t]*\n).)*?-->', re.S)
-# His "(TODO: import source)" mark, or any "(TODO …)" parenthetical, in any
-# case (SPEC §14). The family site leaves it out with the spaces before it;
-# a mark in a code span is the scaffold's own wording and stays, as lint
-# reads it (`_TODO_SOURCE_RE`).
+# His "(TODO: import source)" mark, or any "(TODO …)" parenthetical (SPEC
+# §14), with TODO in capitals: a lowercase "todo" in brackets is a word
+# (Spanish or Portuguese "all") and stays. One level of brackets may sit
+# inside the mark ("(TODO: check the (1880) census)"). The family site
+# leaves it out with the spaces before it; a mark in a code span is the
+# scaffold's own wording and stays, as lint reads it (`_TODO_SOURCE_RE`).
 _BARE_LIST_MARK_RE = re.compile(r'\s*(?:[-*+]|\d{1,3}[.)])?\s*')
-_TODO_MARK_RE = re.compile(r'[ \t]*(?<!`)\(\s*TODO\b[^()\n]*\)(?!`)', re.I)
+_TODO_MARK_RE = re.compile(
+    r'[ \t]*(?<!`)\(\s*TODO\b(?:[^()\n]|\([^()\n]*\))*\)(?!`)')
 
 
 def _strip_todo_marks(text: str) -> str:
@@ -4386,7 +4389,7 @@ def _strip_todo_marks(text: str) -> str:
     A line left holding only spaces is emptied, so a paragraph that was only
     a mark leaves no empty paragraph; a mark at the start of a line takes the
     space after it too."""
-    if not text or 'todo' not in text.lower():
+    if not text or 'TODO' not in text:
         return text
     out = []
     for line in text.split('\n'):
@@ -32428,6 +32431,9 @@ class _SiteBuilder:
                 # The family site hid a person the preview names.
                 self._held_back('a person hidden in a line')
             text = shown
+            if self._drop_todo(text):
+                # His "(TODO …)" marks stay on the preview only (SPEC §14).
+                text = _strip_todo_marks(text).strip()
 
         def words(m: re.Match) -> str:
             if m.group(1):
