@@ -111,6 +111,7 @@ class RangeStartLintTests(unittest.TestCase):
     def test_the_message_span_uses_the_titles_own_end_year(self):
         self.assertIn('`1765/1935`', self._w212('Hartley Family Papers, 1765-1935', '1765')[0].message)
         self.assertIn('`1942/1945`', self._w212('Hartley letters, 1942-45', '1942')[0].message)
+        self.assertIn('`1898/1914`', self._w212('Hartley Family Papers, 1898-14', '1898')[0].message)
 
     def test_a_title_with_an_iso_date_is_not(self):
         self.assertEqual(self._w212('Marriage notice 1898-06-17', '1898'), [])
