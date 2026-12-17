@@ -1852,6 +1852,59 @@ class PacketTests(unittest.TestCase):
         self.assertNotIn('may be alive', copied)
         self.assertNotIn('private -->', copied)
 
+    def _transcript_packet(self, text: str):
+        self._seed_person()
+        rel = 'documents/letters/letter-transcript_s-1111111111.md'
+        self._seed_source('s-1111111111', 'Letter', asset_rel=rel)
+        (self.archive_root / rel).write_bytes(text.encode('utf-8'))
+        self._commit_fresh()
+        result = packet.run_packet(self.archive_root, 'p-aaaaaaaaaa', self.out_dir, no_photos=True)
+        self.assertEqual(result['status'], 'ok')
+        copied = result['packet_dir'] / 'files' / 'letter-transcript_s-1111111111.md'
+        return result, copied.read_bytes()
+
+    def test_a_transcripts_working_notes_stay_home(self):
+        # A packet is a copy handed to a relative: the notes under
+        # "## Transcriber's notes" stay in the archive, the words go.
+        result, copied = self._transcript_packet(
+            '> My parents were living in Fairview.\n\n## Transcriber\'s notes\n\n'
+            'Claim c-0000000001 joined two sentences; corrected 2026-08-16.\n')
+        self.assertIn(b'My parents were living in Fairview.', copied)
+        self.assertNotIn(b'c-0000000001', copied)
+        self.assertNotIn(b"Transcriber's notes", copied)
+        readme = (result['packet_dir'] / 'README.txt').read_text(encoding='utf-8')
+        self.assertIn('working notes', readme)
+
+    def test_a_private_fence_in_a_transcript_stays_home(self):
+        _result, copied = self._transcript_packet(
+            'Dear sister.\n<!-- private -->\nAunt owes us money.\n<!-- /private -->\n')
+        self.assertIn(b'Dear sister.', copied)
+        self.assertNotIn(b'owes us money', copied)
+        self.assertNotIn(b'private -->', copied)
+
+    def test_a_transcript_not_in_utf8_stays_home_with_a_warning(self):
+        # It cannot be read for notes or fences, so it is not copied at all.
+        self._seed_person()
+        rel = 'documents/letters/letter-transcript_s-1111111111.txt'
+        self._seed_source('s-1111111111', 'Letter', asset_rel=rel)
+        (self.archive_root / rel).write_bytes(
+            "Jos\u00e9 came home.\n\n## Transcriber's notes\n\nc-0000000001\n".encode('cp1252'))
+        self._commit_fresh()
+        result = packet.run_packet(self.archive_root, 'p-aaaaaaaaaa', self.out_dir, no_photos=True)
+        self.assertEqual(result['status'], 'ok')
+        self.assertFalse((result['packet_dir'] / 'files' / 'letter-transcript_s-1111111111.txt').exists())
+        warned = [m for m in result['messages'] if 'letter-transcript_s-1111111111.txt' in m]
+        self.assertEqual(len(warned), 1, result['messages'])
+        self.assertIn('UTF-8', warned[0])
+        # The relative reading the packet learns a file stayed home.
+        readme = (result['packet_dir'] / 'README.txt').read_text(encoding='utf-8')
+        self.assertIn('letter-transcript_s-1111111111.txt was left out', readme)
+
+    def test_a_transcript_with_nothing_to_cut_ships_byte_identical(self):
+        text = '# Transcript\r\n\r\n[Page 1]\r\nDear sister.\r\n<!-- AI-DRAFT 2026-12-01 m -->\r\n'
+        _result, copied = self._transcript_packet(text)
+        self.assertEqual(copied, text.encode('utf-8'))
+
     def test_pre_75_profile_with_no_purpose_block_ships_unchanged(self):
         # No backfill/migration tooling (#75/#76 done-when): an
         # older-shaped record that never had a purpose block or a Sources
