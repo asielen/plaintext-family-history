@@ -98,6 +98,18 @@
   rule: write-biography's import never replaces the Biography already in the profile without his yes
   phrase: "Never replace his Biography without his yes"
   files: [.claude/skills/write-biography/SKILL.md]
+- id: WB-07
+  rule: write-biography's find-the-stories shortlist is shown in the conversation and nothing is written until he picks a story
+  phrase: "Nothing is written until he picks"
+  files: [.claude/skills/write-biography/SKILL.md]
+- id: WB-08
+  rule: write-biography's find-the-stories flags any candidate resting on a record that names the person by less than a full name, or on a fact with an open same-name question
+  phrase: "Flag a tie weaker than a full name"
+  files: [.claude/skills/write-biography/SKILL.md]
+- id: WB-09
+  rule: write-biography drafts a picked story as an AI-DRAFT story page linked to the person, every fact cited, with the clipping shown as a picture in the story
+  phrase: "A picked story becomes a story page"
+  files: [.claude/skills/write-biography/SKILL.md]
 - id: WE-01
   rule: weigh-evidence uses no certification words
   phrase: "No certification words"
