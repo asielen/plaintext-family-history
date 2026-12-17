@@ -370,7 +370,7 @@ class BuiltProbeTests(_Base):
         self.assertTrue(place.startswith('Fairview') and '1870 to 1880' in place, place)
         # The home row, then the one clerk job inside the stay, in its own
         # town (TOOLING §12, "Life at a glance: one row per fact").
-        self.assertEqual(lines, ['by 1870 Living in Fairview', '1875 Worked as a clerk in Topeka'],
+        self.assertEqual(lines, ['in 1870 Living in Fairview', '1875 Worked as a clerk in Topeka'],
                          boxes)
         self.assertFalse([p for p, _l in _boxes(page) if not p], _boxes(page))
 

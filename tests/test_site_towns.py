@@ -799,6 +799,54 @@ class PlaceBoxReviewFindings(unittest.TestCase):
         self.assertEqual(towns.bare_town('Madison').name, 'Madison')
 
 
+class CountyWrittenInBrackets(unittest.TestCase):
+    """A county is never read as the town of that name, however it is
+    written (#836): "Soldiers' Home, Riverton [County], California" names a
+    home in Riverton County, not the city of Riverton, so it gives no town
+    and the man's stay at the home is not split by a move to Riverton."""
+
+    def setUp(self):
+        self.towns = site_towns.TownReader(REGISTRY, ALT_NAMES)
+
+    def test_a_bracketed_county_word_makes_the_part_a_county(self):
+        for text in ("Soldiers' Home, Riverton [County], California",
+                     'Riverton [County], California',
+                     'Riverton (Co.), California'):
+            with self.subTest(text=text):
+                town = self.towns.town_of(None, text)
+                self.assertNotEqual(town.level, 'town')
+                self.assertEqual(town.county.split()[0], 'Riverton')
+
+    def test_an_institution_with_only_a_county_and_state_gives_no_town(self):
+        for text in ("Soldiers' Home, Riverton County, California",
+                     'County Hospital, Breton County, Kansas',
+                     'State Prison, Riverton Co., Ohio'):
+            with self.subTest(text=text):
+                town = self.towns.town_of(None, text)
+                self.assertEqual(town.level, 'state')
+
+    def test_a_lone_county_is_never_the_registered_town_of_that_name(self):
+        # Riverton, Ohio is a registered town: "Riverton County" is not it.
+        for text in ('Riverton County', 'Riverton [County]'):
+            with self.subTest(text=text):
+                town = self.towns.bare_town(text)
+                self.assertNotEqual(town and town.level, 'town')
+
+    def test_a_bracketed_parish_is_an_aside_not_a_county(self):
+        # A parish in England or Ireland is the village: "(parish)" only
+        # says what kind of place it is.
+        for text, name in (('Easton (parish), Somerset, England', 'Easton'),
+                           ('Easton [Parish], Somerset, England', 'Easton'),
+                           ('Kilmore (Parish), County Cavan, Ireland', 'Kilmore')):
+            with self.subTest(text=text):
+                town = self.towns.town_of(None, text)
+                self.assertEqual((town.level, town.name), ('town', name))
+
+    def test_other_bracketed_asides_are_still_dropped(self):
+        town = self.towns.town_of(None, 'Lockwood [Lockwoode], Ellis County, Kansas')
+        self.assertEqual((town.level, town.name), ('town', 'Lockwood'))
+
+
 class BothSitesShareTheReader(unittest.TestCase):
 
     def test_the_reader_made_on_first_use_is_not_watched(self):

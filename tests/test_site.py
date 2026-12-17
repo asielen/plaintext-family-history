@@ -6031,9 +6031,9 @@ class TimelinePlaceHistoryTests(_Base):
         self._seed((1856, 1875))
         self._run(linked=True)
         page = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
-        # The two residences are one home row, "by 1856" (TOOLING §12,
+        # The two residences are one home row, "in 1856" (TOOLING §12,
         # "Life at a glance: one row per fact"); the changes follow it.
-        self.assertLess(page.index('>by 1856<'), page.index('From 1858'))
+        self.assertLess(page.index('>in 1856<'), page.index('From 1858'))
         self.assertLess(page.index('From 1858'), page.index('From 1861'))
 
     def test_shared_site_shows_them_too_and_stays_the_same_build_to_build(self):

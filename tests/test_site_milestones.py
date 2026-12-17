@@ -741,7 +741,7 @@ class HomeRowTests(_Seeded):
                     place_text='Stowbridge', persons=(TOM,))
         lines = self._page()
         self.assertEqual(lines, ['14 March 1840 Born in Millbrook',
-                                 'by 1870 Living in Stowbridge (2 records)',
+                                 'in 1870 Living in Stowbridge (2 records)',
                                  '14 June 1870 Worked as a blacksmith in Stowbridge'])
 
 
@@ -1026,7 +1026,7 @@ class BusyManTests(_Busy):
             '14 March 1838 Born in Ashford (6 records)',
             '3 September 1862 Father Ezra Hartley died in Ashford',
             '12 June 1864 Married Sarah Ellen Cole in Ashford (5 records)',
-            'by 1865 Living in Millbrook (9 records)',
+            'in 1865 Living in Millbrook (9 records)',
             '8 February 1865 Daughter Clara Hartley born in Millbrook',
             '30 September 1868 Son Edwin Hartley born in Millbrook',
             '14 June 1870 Worked as a miller in Millbrook',
@@ -1035,7 +1035,7 @@ class BusyManTests(_Busy):
             '4 July 1875 Visited Pellham',
             '9 June 1880 Worked as a grocer in Millbrook',
             '5 October 1881 Married Harriet Dunn in Millbrook',
-            'by 1886 Living in Stowbridge (5 records)',
+            'in 1886 Living in Stowbridge (5 records)',
             '1890 Worked as a hardware dealer in Stowbridge',
             '1 June 1892 Worked as a postmaster in Stowbridge (2 records)',
             '20 April 1893 Married Nora Lindqvist in Stowbridge',
