@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.80, 2026-12-13**
+**Version 2.82, 2026-12-16**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -215,13 +215,16 @@ The silence is never left unsaid: tooling reports every accepted birth claim tha
   status: accepted               # required; §8.1 lifecycle
   confidence: high               # required; high | medium | low (§8.5). Tooling defaults by
                                  #   source_type (vital-record → high) and asks only when unclear
-  reviewed: 2026-06-10           # date of the human decision. Required on accepted, disputed,
+  reviewed: 2026-06-10           # date of the decision. Required on accepted, disputed,
                                  #   rejected and superseded; optional on suggested (a dated
                                  #   suggested claim means "looked at, still open", §8.1)
   reviewed_by: human             # optional; who made that decision - `human`, which a tool
                                  #   recording the decision writes by default, or a researcher's name when the archive
-                                 #   has several. Never guessed: an older claim without it simply
-                                 #   does not say
+                                 #   has several. When an agent accepts or reviews a claim (under
+                                 #   the owner's standing rule) it writes its name followed by
+                                 #   `(agent)`, e.g. `claude (agent)`; tools show such a review
+                                 #   as an AI review, never as a person's. Never guessed: an
+                                 #   older claim without it simply does not say
   notes: >                       # optional but EXPECTED - the context/detail behind the claim,
                                  #   2-3 sentences typically, a "novel" if the claim is dense;
                                  #   tooling warns when a non-vital/low-confidence claim

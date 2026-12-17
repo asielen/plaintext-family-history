@@ -627,6 +627,7 @@ from _lib import (
     walk_files,)
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
+from _lib import reviewer_is_agent  # noqa: E402 - `reviewed_by:` naming an AI agent
 import site_changes  # noqa: E402 - `fha site --changed`
 import site_css  # noqa: E402 - the owner's extra style sheets
 import site_journal  # noqa: E402 - the journal, the staging folder and resuming
@@ -1804,6 +1805,34 @@ def _long_date(iso: str | None) -> str:
     if not m or not 1 <= int(m.group(2)) <= 12:
         return ''
     return f'{int(m.group(3))} {_MONTH_NAMES[int(m.group(2)) - 1]} {m.group(1)}'
+
+
+def _checked_line(reviews, lead: str = 'Facts last checked') -> str | None:
+    """The sentence at a page's foot saying when its facts were checked, and
+    by whom (#853). `reviews` is [(day, reviewed_by)] for the accepted claims
+    the page draws on. A reader takes "checked" to mean a person looked, so
+    when an agent made the decision the line says so:
+
+    - every claim reviewed by an agent: "Facts reviewed by AI on <day>; not
+      yet checked by a person."
+    - some by an agent, some not: "Last checked by the family on <day>. Some
+      facts have only had an AI review." (the day a person last decided)
+    - none by an agent, `reviewed_by:` absent included: `lead` and the day,
+      as before.
+
+    None when there is no dated review. Reads only the records, so two
+    builds of one archive print the same line."""
+    agent = [d for d, by in reviews if _long_date(d) and reviewer_is_agent(by)]
+    other = [d for d, by in reviews if _long_date(d) and not reviewer_is_agent(by)]
+    words = _long_date
+    if not agent and not other:
+        return None
+    if not agent:
+        return f'{lead} {words(max(other))}.'
+    if not other:
+        return f'Facts reviewed by AI on {words(max(agent))}; not yet checked by a person.'
+    return (f'Last checked by the family on {words(max(other))}. '
+            'Some facts have only had an AI review.')
 
 
 # The word after a Key fact's record numbers, by `fact_certainty` level
@@ -15403,11 +15432,11 @@ class _SiteBuilder:
         story_html = prose_html(view.story) if view.story else None
 
         claims = []
-        last_reviewed: list[str] = []
+        last_reviewed: list[tuple[str, str | None]] = []
         for cid in view.claims:
             c = self.conn.execute(
                 'SELECT id, type, value, date_edtf, place_id, place_text, source_id, confidence, '
-                'status, reviewed FROM claims WHERE id = ?', (cid,)).fetchone()
+                'status, reviewed, reviewed_by FROM claims WHERE id = ?', (cid,)).fetchone()
             if c is None:
                 continue
             # One plain sentence per record, as a person page's own lines
@@ -15466,7 +15495,7 @@ class _SiteBuilder:
             })
             reviewed = str(c['reviewed'] or '').strip()
             if c['status'] == 'accepted' and re.fullmatch(r'\d{4}-\d{2}-\d{2}.*', reviewed):
-                last_reviewed.append(reviewed[:10])
+                last_reviewed.append((reviewed[:10], c['reviewed_by']))
 
         for sid in view.sources:      # every member record, cited or not, is listed
             if sid in self.source_meta and sid in self.source_pages:
@@ -15548,9 +15577,8 @@ class _SiteBuilder:
             'gallery': self._gallery_link(eid, page_dir),
             # The owner's written stories that mention this event (SPEC §17e).
             'stories': self._story_links(self._stories_mentioning('events', eid), page_dir),
-            # "Facts last checked 12 June 2026", the day in words.
-            'last_updated': (_long_date(max(last_reviewed)) or max(last_reviewed)
-                             if last_reviewed else None),
+            # "Facts last checked 12 June 2026", the day in words (or the AI wording).
+            'last_updated': _checked_line(last_reviewed),
         }
         self._write_page(self.events_dir / _page_filename(eid), 'event.html',
                          {'event': ctx, 'root_prefix': '..', 'nav_current': 'stories'})
@@ -15775,8 +15803,9 @@ class _SiteBuilder:
             'alt_plain': [a for a in alt_names if a.split(' ', 1)[0] not in ('né', 'née', 'later')],
             'given': _invite_name(row['name'] or ''),
             'thin': thin,
+            # The foot's whole sentence ("Facts last checked 12 June 2026.",
+            # or the AI wording of `_checked_line`).
             'last_updated': self._person_last_reviewed(pid),
-            'last_updated_long': _long_date(self._person_last_reviewed(pid)),
             'burial_visit': self._burial_visit(pid, page_dir),
             'biography_html': self._markup(biography_html) if biography_html else None,
             'stories_html': self._markup(stories_html) if stories_html else None,
@@ -16427,15 +16456,16 @@ class _SiteBuilder:
                 'met': result['met'], 'applicable': result['applicable']}
 
     def _person_last_reviewed(self, pid: str) -> str | None:
-        """The latest day an accepted claim about this person was reviewed,
-        for the page's "last updated" line: read from the records, so two
-        builds of one archive print the same date."""
+        """The page's "facts last checked" line (`_checked_line`): the
+        latest day an accepted claim about this person was reviewed, and
+        whether a person or an agent decided (#853). Read from the records,
+        so two builds of one archive print the same line."""
         rows = self.conn.execute(
-            'SELECT c.id, c.source_id, c.reviewed FROM claim_persons cp '
+            'SELECT c.id, c.source_id, c.reviewed, c.reviewed_by FROM claim_persons cp '
             'JOIN claims c ON cp.claim_id = c.id '
             "WHERE cp.person_id = ? AND c.status = 'accepted' AND c.reviewed IS NOT NULL",
             (pid,)).fetchall()
-        dates = []
+        reviews = []
         for r in rows:
             # A shared build counts only claims a page may show, with the
             # filters the Key facts rows use, so the date never tells a reader
@@ -16447,8 +16477,8 @@ class _SiteBuilder:
                 continue
             value = str(r['reviewed']).strip()
             if re.fullmatch(r'\d{4}-\d{2}-\d{2}.*', value):
-                dates.append(value[:10])
-        return max(dates) if dates else None
+                reviews.append((value[:10], r['reviewed_by']))
+        return _checked_line(reviews)
 
     def _person_header_meta(self, pid: str, display_name: str) -> tuple[list[str], list[str], str | None]:
         """Alternate-name lines and editorial tag pills for the page header, read
@@ -17575,6 +17605,9 @@ class _SiteBuilder:
             word = _FACT_WORDS.get(found['level'])
             # A note lists the records only when they differ; a settled one names the one it rests on.
             html_out = self._cite_line(cites, f'#note-{fkey}' if found['level'] == CERTAINTY_DISAGREE else '#records')
+            if self._fact_ai_only(found):
+                html_out += (' <span class="fact-ai" title="An AI accepted this fact; '
+                             'a person has not checked it yet.">AI review only</span>')
             if word:
                 note = self._fact_note(fkey, row['label'], picked, found, page_dir)
                 notes.append(note)
@@ -17587,6 +17620,20 @@ class _SiteBuilder:
             row.pop('folded_ids', None)
             row.pop('fact_key', None)
         return notes
+
+    def _fact_ai_only(self, found: dict) -> bool:
+        """Whether every record a Key fact cites was accepted by an agent and
+        by nobody else (`reviewed_by:`, `_lib.reviewer_is_agent`, #853): the
+        fact then carries a small "AI review only" mark, so a reader does
+        not take it as checked by a person. A record with no `reviewed_by:`
+        (an older one) counts as a person's."""
+        ids = [rec['id'] for rec in self._fact_cited(found) if rec.get('id')]
+        if not ids:
+            return False
+        marks = ','.join('?' * len(ids))
+        by = [r[0] for r in self.conn.execute(
+            f'SELECT reviewed_by FROM claims WHERE id IN ({marks})', ids)]
+        return bool(by) and all(reviewer_is_agent(b) for b in by)
 
     @staticmethod
     def _cite_line(cites: list[tuple], more_href: str) -> str:
@@ -22796,13 +22843,15 @@ class _SiteBuilder:
         return rows, private
 
     def _family_updated(self, husband: str, wife: str) -> str | None:
-        """The page's "last updated" date: the newest review date of an
+        """The page's "last updated" line: the newest review date of an
         accepted claim naming the husband or the wife that the build may
-        show. A date from the records, never the build's own date, so two
-        builds of one archive write the same page."""
-        best = None
+        show, and who made those reviews (`_checked_line`, #853). A date
+        from the records, never the build's own date, so two builds of one
+        archive write the same page."""
+        reviews = []
         for r in self.conn.execute(
-                "SELECT DISTINCT c.id, c.source_id, c.status, c.reviewed FROM claims c "
+                "SELECT DISTINCT c.id, c.source_id, c.status, c.reviewed, c.reviewed_by "
+                "FROM claims c "
                 "JOIN claim_persons cp ON cp.claim_id = c.id "
                 "WHERE cp.person_id IN (?, ?) AND c.status = 'accepted' "
                 "AND c.reviewed IS NOT NULL", (husband, wife)):
@@ -22810,10 +22859,8 @@ class _SiteBuilder:
                 continue
             if self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD:
                 continue
-            day = str(r['reviewed'])[:10]
-            if best is None or day > best:
-                best = day
-        return best
+            reviews.append((str(r['reviewed'])[:10], r['reviewed_by']))
+        return _checked_line(reviews, lead='Last updated')
 
     def build_family_pages(self) -> None:
         """Write `families/{key}.html`, one family group page per couple in
@@ -22858,7 +22905,7 @@ class _SiteBuilder:
                            'family_column': any(m.get('unwed') for c in children
                                                 for m in c['married']),
                            'child_count': len(children) + private, 'chart_href': chart_href,
-                           'updated': _long_date(self._family_updated(husband, wife))},
+                           'updated': self._family_updated(husband, wife)},
             })
 
     # - the Family section: one family tree, three views -
@@ -27380,7 +27427,8 @@ class _SiteBuilder:
         marks = ','.join('?' * len(scope))
         claim_rows = self.conn.execute(
             "SELECT c.id, c.type, c.value, c.date_edtf, c.date_min, c.date_max, c.place_id, "
-            "c.place_text, c.source_id, c.status, c.confidence, c.reviewed, c.value_org, c.subtype "
+            "c.place_text, c.source_id, c.status, c.confidence, c.reviewed, c.reviewed_by, "
+            "c.value_org, c.subtype "
             "FROM claims c "
             f"WHERE c.place_id IN ({marks}) AND COALESCE(c.negated, 0) = 0 "
             f"{place_status_filter} {living_filter} "
@@ -27929,15 +27977,16 @@ class _SiteBuilder:
 
     @staticmethod
     def _place_last_reviewed(claim_rows: list) -> str | None:
-        """The latest day an accepted claim the page shows was reviewed, for
-        its citation line. The rows are the page's own, already filtered for
-        the build, so the date never points at a hidden record."""
-        dates = []
+        """The citation line's "facts last checked" sentence (`_checked_line`)
+        from the accepted claims the page shows. The rows are the page's own,
+        already filtered for the build, so the date never points at a hidden
+        record."""
+        reviews = []
         for c in claim_rows:
             value = str(c['reviewed'] or '').strip()
             if c['status'] == 'accepted' and re.fullmatch(r'\d{4}-\d{2}-\d{2}.*', value):
-                dates.append(value[:10])
-        return max(dates) if dates else None
+                reviews.append((value[:10], c['reviewed_by']))
+        return _checked_line(reviews)
 
     def build_place_page(self, lid: str) -> None:
         """Render one place page (TOOLING §12, "Place"), laid out like a
@@ -28162,8 +28211,7 @@ class _SiteBuilder:
             'elsewhere': elsewhere,
             'gallery': self._gallery_link(lid, page_dir),
             'page_file': prose['page_file'],
-            'last_updated': (_long_date(self._place_last_reviewed(claim_rows))
-                             or self._place_last_reviewed(claim_rows)),
+            'last_updated': self._place_last_reviewed(claim_rows),
             # Workbench-only prefills (template gates on `workbench`): the
             # current values in exactly the plain shapes the edit modals and
             # `fha places set` speak - "lat, lon", one alias per line (a
