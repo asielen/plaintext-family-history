@@ -980,6 +980,29 @@ class DistantWifeKeepsHerOtherTiesTests(unittest.TestCase):
         for key in ('also_half', 'also_half_relationship'):
             self.assertIn(key, relate._EVERYONE_KEYS)
 
+    def test_every_cousin_line_follows_the_marriage_word(self):
+        # Second cousins through x and third cousins through y, and married:
+        # the wife keeps both lines, as a blood answer would list them.
+        sexes = {p: 'M' for p in ('x', 'a1', 'a2', 'b1', 'b2', 'y', 'ya1', 'ya2', 'yb1', 'yb2',
+                                  'yb3', 'b3', 'ya3', 'ma', 'mb')}
+        sexes.update({'a3': 'F', 'ma': 'F', 'mb': 'F'})
+        parents = [('a1', 'x', None), ('a2', 'a1', None), ('a3', 'a2', None),
+                   ('b1', 'x', None), ('b2', 'b1', None), ('b3', 'b2', None),
+                   ('ya1', 'y', None), ('ya2', 'ya1', None), ('ya3', 'ya2', None),
+                   ('yb1', 'y', None), ('yb2', 'yb1', None), ('yb3', 'yb2', None),
+                   ('a3', 'ma', None), ('b3', 'mb', None),
+                   ('ma', 'ya3', None), ('mb', 'yb3', None)]
+        g = _mg(sexes, parents=parents, spouses=[('a3', 'b3', None, None)])
+        blood = _lib.blood_answer(g, 'a3', 'b3')
+        self.assertGreater(len(blood['routes']), 1)
+        self.assertEqual(blood['gens_a'], 3)
+        row = {x['pid']: x for x in _lib.kinship_relatives(g, 'b3')}['a3']
+        self.assertEqual(row['relationship'], 'wife')
+        self.assertEqual(row['also_routes'], blood['routes'])
+        import relate
+        self.assertIn('through another line', relate._row_words(row))
+        self.assertIn('also_routes', relate._EVERYONE_KEYS)
+
     def test_relate_all_json_carries_also(self):
         import relate
         self.assertIn('also', relate._EVERYONE_KEYS)

@@ -981,7 +981,7 @@ class EveryoneTests(unittest.TestCase):
         self.assertEqual(set(d['data']['relatives'][0]),
                          {'pid', 'name', 'kind', 'relationship', 'half', 'half_relationship',
                           'certain', 'gens_a', 'gens_b', 'double', 'routes', 'also', 'also_half',
-                          'also_half_relationship'})
+                          'also_half_relationship', 'also_routes', 'also_double'})
 
     def test_all_obsidian_links(self):
         root = _build_family()

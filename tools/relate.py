@@ -260,7 +260,7 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
 
 _EVERYONE_KEYS = ('pid', 'name', 'kind', 'relationship', 'half', 'half_relationship', 'certain',
                   'gens_a', 'gens_b', 'double', 'routes', 'also', 'also_half',
-                  'also_half_relationship')
+                  'also_half_relationship', 'also_routes', 'also_double')
 
 
 def _everyone_result(archive_root: Path, fha_config: dict, conn, graph, pid: str,
@@ -305,8 +305,10 @@ def _row_words(row: dict) -> str:
         words += f", also {row['also']}"
         if row.get('also_half') is None and row.get('also_half_relationship'):
             words += f" (may be {row['also_half_relationship']})"
-    routes = row.get('routes') or []
-    extra = routes[2 if row.get('double') else 1:]
+    # A cousin line beside a marriage lists its own further lines.
+    routes = (row.get('also_routes') if row.get('also') else row.get('routes')) or []
+    double = row.get('also_double') if row.get('also') else row.get('double')
+    extra = routes[2 if double else 1:]
     for r in extra[:_MAX_EXTRA_ROUTES]:
         words += f'; and also {_route_word(r)}, through another line'
     more = len(extra) - _MAX_EXTRA_ROUTES

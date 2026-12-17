@@ -29283,6 +29283,9 @@ def kinship_relatives(graph: KinshipGraph, pid: str, *,
         'also': over[y][1]['relationship'] if y in over else None,
         # The cousin tie keeps its may-be-half doubt (half None).
         'also_half': over[y][1]['half'] if y in over else None,
+        # Every blood line, as the pair answer lists them.
+        'also_routes': over[y][1]['routes'] if y in over else [],
+        'also_double': over[y][1]['double'] if y in over else False,
         'also_half_relationship': (over[y][1]['half_relationship']
                                    if y in over and over[y][1]['half'] is None else None)}
         for _, _, _, y, ans in ties]
