@@ -7449,6 +7449,14 @@ _OPEN_BOUND_RE = re.compile(r'\[(\.\.)?(\d{4}(?:-\d{2}){0,2})(\.\.)?\]')
 _ONE_OF_RANGE_RE = re.compile(r'\[(\d{4}(?:-\d\d){0,2})\.\.(\d{4}(?:-\d\d){0,2})\]')
 
 
+def _unless_unknown(value: object) -> str:
+    """A field's words on one line, or '' when it holds none or only a
+    stand-in (`unknown`, `none`): a page leaves that row out and never
+    prints "Held at: unknown" (#858)."""
+    text = ' '.join(str(value or '').split())
+    return '' if is_placeholder_name(text) else text
+
+
 def _humanize_edtf(edtf: str | None) -> str:
     """A date in words for the site. `_lib.humanize_edtf`, the archive's one
     reader, with four things a relative on the site needs and the archive's
@@ -14077,7 +14085,7 @@ class _SiteBuilder:
         try:
             rec = read_record(self.archive_root / row['path'],
                                on_decode_error=_raise_friendly_decode_error)
-            citation = ' '.join(str(rec['meta'].get('citation', '') or '').split())
+            citation = _unless_unknown(rec['meta'].get('citation'))
             record_body = rec.get('body') or ''
             # The paper's name, from the record already read here, so the
             # home card and the Stories list do not read the file again.
@@ -14221,7 +14229,7 @@ class _SiteBuilder:
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
             'source_type': source_type, 'citation': citation,
             'kind_line': f'Source, {_source_type_label(source_type)}' if source_type else 'Source',
-            'date': self._date_html(row['date_edtf']), 'repository': row['repository'] or '',
+            'date': self._date_html(row['date_edtf']), 'repository': _unless_unknown(row['repository']),
             # `repository:` is where the record is kept or was found
             # (an archive, a website, "family collection"), for a newspaper
             # as for anything else: never the paper it was printed in, which
@@ -33803,7 +33811,7 @@ class _SiteBuilder:
                 entry['d'] = int(year) // 10 * 10
             # Where it is held or published, as its page says it: the
             # Sources index shows it on each card and sorts by it.
-            repository = ' '.join(str(row['repository'] or '').split())
+            repository = _unless_unknown(row['repository'])
             if repository:
                 entry['r'] = repository
             sources.append(entry)
@@ -34252,7 +34260,7 @@ class _SiteBuilder:
             'title': row['title'] or fmt_id_display(sid),
             'date': _humanize_edtf(date) if date else '',
             'kind': _source_type_label(row['source_type']),
-            'held': ' '.join(str(row['repository'] or '').split()),
+            'held': _unless_unknown(row['repository']),
             'people': '',
             'facts': self._source_claim_counts.get(sid, 0) if counts else 0,
             'differ': self._source_differ_counts.get(sid, 0) if counts else 0,
