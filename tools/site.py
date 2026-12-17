@@ -9491,6 +9491,10 @@ _SWARM_CROWD = 10
 # than this (a residence "185X/1861", a life summary) is not near anything in
 # time, so it relates no records (`_facts_at_place_here`).
 _SAME_TIME_SPAN = 10
+# ...and two records whose own dates are more than this many years apart (a
+# notice of 1853, a reminiscence of 1936) are "Same place", not "Same place
+# and time", however near their facts are: the later one looks back.
+_SAME_TIME_PAPERS = 25
 # The chart's four colour groups, nearest first, with the words its key uses.
 _SWARM_GROUPS = (('immediate', 'Immediate family'), ('close', 'Close family'),
                  ('family', 'Other family'), ('other', 'Other connections'))
@@ -14506,7 +14510,9 @@ class _SiteBuilder:
         there, by the facts' dates and not the papers'. A fact spanning more
         than `_SAME_TIME_SPAN` years (a long residence, a life summary) is
         near everything, so it relates nothing. Of these, the record whose
-        own date is nearest comes first, then the nearest fact. At a town,
+        own date is nearest comes first, then the nearest fact; one written
+        more than `_SAME_TIME_PAPERS` years from this one is "Same place",
+        not "Same place and time", since it looks back. At a town,
         county or state two records near in time say little, so there they
         are related only when the same person is named in both. A place a
         shared build withholds is never the link. `repository:` says where a record is
@@ -14567,7 +14573,10 @@ class _SiteBuilder:
                                                frozenset(mine)):
                 if other not in near_gap or d < near_gap[other]:
                     near_gap[other] = d
-                nearby.setdefault(other, 'Same place and time')
+                papers = gap(other)[0]
+                nearby.setdefault(other, 'Same place' if (
+                    year and papers != 9999 and papers > _SAME_TIME_PAPERS)
+                    else 'Same place and time')
         chosen: list[tuple[str, str]] = []
         for group in (found, household, nearby):
             # Nearest paper first, then nearest fact: two facts in the same
@@ -29716,7 +29725,8 @@ class _SiteBuilder:
         history): `_SWARM_CROWD` over the number it names. Two people tied
         only by such records, whose recorded lives did not overlap (one
         died before the other was born, `_lib.person_life_dates`), are not
-        drawn at all. Exact fractions, so the order never depends on the
+        drawn at all (`_family_life`: on a shared build only the birth and
+        death records it may show count). Exact fractions, so the order never depends on the
         order the sums were made in."""
         people_of, sources_of = self._shared_record_people()
         src: dict[str, int] = {}
@@ -29737,11 +29747,11 @@ class _SiteBuilder:
                     in_fact.add(other)
                 weight[other] = weight.get(other, Fraction(0)) + (1 if other in mates else crowd)
         pho = self._shared_photo_counts(pid)
-        _graph, life_cache = self._swarm_kin()
 
         def lived_apart(other: str) -> bool:
-            a = person_life_dates(self.conn, pid, life_cache)
-            b = person_life_dates(self.conn, other, life_cache)
+            # Read on a shared build only from the birth and death records
+            # the site may show, so a sealed record never decides who is drawn.
+            a, b = self._family_life(pid), self._family_life(other)
             for first, then in ((a, b), (b, a)):
                 died, born = first['died'], then['born']
                 if died and born and died[1] and born[0] and died[1] < born[0]:

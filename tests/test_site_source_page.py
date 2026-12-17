@@ -1548,6 +1548,22 @@ class SamePlaceAndTimeTests(_SourcePage):
         self.assertNotIn('Reminiscence, 1936', rel)
         self.assertNotIn('Notice, October 1853', self.related('s-memoir1936'))
 
+    def test_a_paper_written_decades_later_is_the_same_place_only(self):
+        # The reminiscence's fact at the farm is "185X", nine years wide, so
+        # it is near the 1853 notice; but it was written in 1936, so the row
+        # says "Same place", never "Same place and time".
+        self.seed_notices()
+        self.conn.execute("UPDATE claims SET date_min = '1850-01-01', date_max = '1859-12-31' "
+                          "WHERE id = 'c-memoir1936'")
+        self.build()
+        rel = self.related('s-notice1853')
+        rows = dict(re.findall(r'>([^<]+)</a><small class="rrow-line">([^<]+?) · ', rel))
+        self.assertEqual(rows.get('Notice, May 1854'), 'Same place and time')
+        self.assertEqual(rows.get('Reminiscence, 1936'), 'Same place')
+        self.assertEqual(dict(re.findall(
+            r'>([^<]+)</a><small class="rrow-line">([^<]+?) · ',
+            self.related('s-memoir1936'))).get('Notice, October 1853'), 'Same place')
+
     def test_the_nearest_paper_comes_first_when_both_facts_are_near(self):
         # A 1900 record with a fact of 1853 at the farm, and an 1855 record
         # with a fact of 1856 there: the paper written two years later

@@ -319,6 +319,21 @@ class SwarmWeightTests(_SwarmBase):
         self.assertNotIn('Old Ned Easton', self._by_name())
         self.assertNotIn('Old Ned Easton', self._noscript_list())
 
+    def test_a_sealed_death_record_does_not_decide_who_is_drawn(self):
+        # Ned's only death record is sealed: the shared chart cannot know
+        # when he died, so the county history still links him to Thomas.
+        self._seed()
+        self._seed_source('s-4444444444', 'County history', source_type='book',
+                          people=[T, self.OLD])
+        self._seed_source('s-5555555555', 'Sealed death record', source_type='vital-record',
+                          restricted=1)
+        self._seed_claim('c-5555555555', 's-5555555555', 'death', 'death 1850',
+                         date_edtf='1850', persons=(self.OLD,))
+        self.conn.execute("UPDATE claims SET date_max = '1850-12-31' WHERE id = 'c-5555555555'")
+        self._life('c-6666666666', T, 'birth', '1880')
+        self._run(linked=False)
+        self.assertIn('Old Ned Easton', self._by_name())
+
     def test_a_fact_naming_both_keeps_them_linked_across_the_years(self):
         self._seed()
         self._seed_source('s-4444444444', 'County history', source_type='book')
