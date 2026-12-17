@@ -3296,7 +3296,7 @@ def _rewrite_people_key(text: str, fm, kept: list, key: str = 'people') -> str |
 
 def _people_list_warning(name: str) -> str:
     return (f'WARNING: {name} lists a relative who is kept out of this packet in its '
-            'people: list, written in a way that could not be safely taken out, so the '
+            'people: or named_as: list, written in a way that could not be safely taken out, so the '
             'record was left out of sources/. It stays in your archive; run `fha lint` '
             'on it, then rebuild the packet.')
 
