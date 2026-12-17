@@ -852,3 +852,15 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Ending the notes at the next heading.** A heading inside the notes would then print the rest of them; cutting to the end of the file fails closed, and the notes go last.
 - **Guessing notes from their words (ids, "corrected", dates).** A guess either prints notes it missed or cuts the record's own words. The guess is lint's job, as a warning the owner reads, not the site's.
 - **Requiring a private fence around the notes.** A fence also keeps them home, but one missing its `-->` hides everything after it, and an agent writing notes forgets the fence more easily than a heading.
+
+## 44. Links between records read what the records say about one person
+
+**The rule.** Three links between records weigh what the records say. "Same place and time" on a source page leaves out a fact whose dates span more than ten years, lists the record written nearest in time first, and calls a record written more than 25 years apart "Same place" only. "Earlier record" and "Later record" step through the records of the page's main person, the one most of its facts are about. The chart of who shares records counts a fact naming both people in full, counts a record that only names them both for less when it names more than ten people, and draws nobody tied only by such a record to a person whose life did not overlap theirs.
+
+**Why.** On a real archive a four-line notice of 1853 listed a 1936 reminiscence as "Same place and time", because one of its facts spanned a whole decade at the town; the previous and next links stepped from a birth certificate to a stranger's enlistment; and a minor person's chart drew thirty-five people from one long interview, one of them dead before the person was born. Each link read a record as one block. A fact, a person and the number of people named say how close two records or two people are.
+
+**Rejected.**
+
+- **Dropping every record that names many people.** A census of a large household or a long letter can name a dozen family members, all close; counting such a record for less keeps them on the chart, smaller.
+- **Relabelling a wide fact "Same place".** The section would fill with every record at the town; a fact that covers a decade relates nothing in time.
+- **Dropping people whose lives did not overlap even when a fact names both.** "Named for his grandfather" is a real tie, and a father who died months before his son's birth shares the birth record.

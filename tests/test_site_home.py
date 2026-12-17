@@ -220,12 +220,107 @@ class FeaturedArticleTests(_Home):
         self._run()
         self.assertNotIn('Scan only', self.card())
 
-    def test_an_unchecked_ai_reading_does_not_count(self):
-        text = (_words(40) + '\n<!-- AI-DRAFT 2026-12-01 claude -->\n' + _words(300)
-                + '\n<!-- /AI-DRAFT -->\n')
-        self._article('s-1111111111', 'Mostly unchecked', text)
+    def test_an_unchecked_ai_reading_is_featured_with_a_line_under_the_excerpt(self):
+        # Owner ruling: a reading no one has checked shows, and says so under
+        # the excerpt, never in place of the clipping's first words.
+        text = ('# Transcript - Hunters return [s-1111111111]\n\n'
+                'AI transcription (some-model, 2026-11-23); not yet checked by a person against '
+                'the image.\n\n[Clipping]\n\n' + LONG_TEXT + '\n<!-- AI-DRAFT 2026-12-01 claude -->\n')
+        self._article('s-1111111111', 'Hunters return', text)
         self._run()
-        self.assertNotIn('Mostly unchecked', self.card())
+        opening = self._opening()
+        self.assertTrue(opening.startswith('The hunting party came home'), opening)
+        self.assertNotIn('AI transcription', opening)
+        card = self.card()
+        self.assertRegex(card, r'<p class="featured-unchecked"[^>]*>AI transcription, not yet checked\.</p>')
+        self.assertNotIn('featured-unchecked" data-f="unchecked" hidden', card)
+        self.assertIn('220 words', card)
+
+    def test_a_notice_with_no_marker_still_labels_the_reading_unchecked(self):
+        # The file's own sentence was the only disclosure: stripping it must
+        # not leave relatives an AI reading with no note.
+        text = ('AI transcription (some-model, 2026-11-23); not yet checked by a person against '
+                'the image. Full text of the clipping: ' + LONG_TEXT + '\n')
+        self._article('s-1111111111', 'Hunters return', text)
+        self._run()
+        self.assertTrue(self._opening().startswith('The hunting party came home'))
+        self.assertNotRegex(self.card(), r'<p class="featured-unchecked"[^>]*\bhidden\b')
+
+    def test_a_checked_notice_does_not_label_it_unchecked(self):
+        text = ('Read and typed out from c.jpg by an AI pass; not yet checked.\n\n' + LONG_TEXT
+                + '\n<!-- AI-ACCEPTED 2026-12-01 some-model (accepted 2026-12-02) -->\n')
+        self._article('s-1111111111', 'Hunters return', text)
+        self._run()
+        self.assertRegex(self.card(), r'<p class="featured-unchecked"[^>]*\bhidden\b')
+
+    def test_notice_and_words_in_one_paragraph_keep_the_words(self):
+        words, unchecked = site._reader_header(
+            'Read and typed out from c.jpg by an AI pass. Married at the bride\'s home, last week.')
+        self.assertEqual(words, "Married at the bride's home, last week.")
+        self.assertFalse(unchecked)
+        words, unchecked = site._reader_header(
+            'AI transcription; not yet checked.\nMarried at the bride\'s home.')
+        self.assertEqual(words, "Married at the bride's home.")
+        self.assertTrue(unchecked)
+
+    def test_a_record_sentence_with_a_notice_word_is_never_cut(self):
+        notice = 'Read and typed out from c.jpg by an AI pass. '
+        for sentence in ('The estate was not yet checked by the appraisers.',
+                         'The deed was entered as evidence of record on May 2, 1891.'):
+            words, unchecked = site._reader_header(notice + sentence)
+            self.assertEqual(words, sentence)
+            self.assertFalse(unchecked)
+        words, _u = site._reader_header(notice + 'The deed was entered as evidence of record.')
+        self.assertTrue(words)
+
+    def test_the_skill_templates_wrapped_notice_goes_whole(self):
+        wrapped = ('# Transcript - Hunters return [s-1111111111]\n\n'
+                   'Read and typed out from clip.jpg by an AI pass. The image is the evidence of record; this text is an\n'
+                   'index into it, not a substitute for it. Uncertain readings are marked in line: `[illegible]`, `[word?]`,\n'
+                   '`[unclear: a or b]`, `[sic]`.\n\n[Page 1]\nMarried at the bride\'s home.\n')
+        words, _u = site._reader_header(wrapped)
+        self.assertEqual(words, "[Page 1]\nMarried at the bride's home.\n")
+        one_line = ('Read and typed out from clip.jpg by an AI pass. The image is the evidence of record; '
+                    'this text is an index into it, not a substitute for it. Uncertain readings are marked '
+                    'in line: `[illegible]`, `[sic]`.\n\nMarried at the bride\'s home.')
+        self.assertEqual(site._reader_header(one_line)[0], "Married at the bride's home.")
+
+    def test_a_notice_line_with_no_full_stop_keeps_the_lines_under_it(self):
+        poem = 'In memory of Ruth\nWho fell asleep\nAged 81.'
+        words, _u = site._reader_header('Read and typed out from poem.jpg by an AI pass\n' + poem)
+        self.assertEqual(words, poem)
+        ledger = '1891 May 2 Hartley J.'
+        words, unchecked = site._reader_header('AI transcription (m, 2026-11-23)\n' + ledger)
+        self.assertEqual(words, ledger)
+        # A notice line ending in a comma or a colon is no soft wrap when the
+        # next line starts with a capital or a digit: the record's first line
+        # stays.
+        ledger = '1891 May 2 Hartley J.\n3 bu. wheat\n'
+        self.assertEqual(site._reader_header('AI transcription (m, 2026-11-23):\n' + ledger)[0], ledger)
+        words, _u = site._reader_header('Read and typed out from poem.jpg by an AI pass,\n' + poem)
+        self.assertEqual(words, poem)
+
+    def test_only_known_role_labels_are_dropped(self):
+        header = '# Transcript - Deed [s-1111111111]\n\nRead and typed out from d.jpg by an AI pass.\n\n'
+        self.assertEqual(site._reader_words(header + '[Seal]\n\nSigned.'), '[Seal]\n\nSigned.')
+        self.assertEqual(site._reader_words(header + '[Clipping]\n\nSigned.'), 'Signed.')
+
+    def test_a_checked_reading_has_no_disclosure_line(self):
+        self._article('s-1111111111', 'Hunters return', LONG_TEXT)
+        self._run()
+        self.assertRegex(self.card(), r'<p class="featured-unchecked"[^>]*\bhidden\b')
+
+    def test_the_reader_words_drop_the_header_in_the_forms_tools_write(self):
+        article = 'DIED.-At the home of her son, Mrs. Cole, aged 80 years.'
+        header = ('# Transcript - Cole death notice [s-1111111111]\n\n'
+                  'Read and typed out from clip.jpg by an AI pass.\n\n[Clipping]\n\n')
+        self.assertEqual(site._reader_words(header + article).strip(), article)
+        run_in = ('AI transcription (some-model, 2026-11-23); not yet checked by a person '
+                  'against the image. Full text of the clipping: ' + article)
+        self.assertEqual(site._reader_words(run_in).strip(), article)
+        # A document's own heading and a lone mark are its words.
+        letter = '# Letter from Ruth\n\n[illegible] the wheat is in.'
+        self.assertEqual(site._reader_words(letter), letter)
 
     def test_oldest_article_is_the_one_in_the_page_and_builds_match(self):
         self._article('s-2222222222', 'Later article', LONG_TEXT, date='1890-01-01')

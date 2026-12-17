@@ -7,7 +7,7 @@
 {#- A transcription or translation, formatted from the record's own words
     (`_transcript_to_html`), in the record's language and its direction. -#}
 {% macro text_block(t, lang, dir, which) -%}
-<div class="transcript" data-text-body="{{ which }}"{% if lang %} lang="{{ lang }}"{% endif %}{% if dir %} dir="{{ dir }}"{% endif %}>{% if t.unchecked %}<p class="note unchecked-note">{% if which == 'transcript' %}A computer read this from the image. No one has checked it against the original yet.{% else %}A computer wrote this translation. No one has checked it yet.{% endif %}</p>{% endif %}{{ t.html }}{% if t.notes_html %}<aside class="transcript-notes"><p class="note transcript-notes-label">Transcriber's notes: working notes kept with this file. They are not part of the record, and the family site leaves them out.</p>{{ t.notes_html }}</aside>{% endif %}</div>
+<div class="transcript" data-text-body="{{ which }}"{% if lang %} lang="{{ lang }}"{% endif %}{% if dir %} dir="{{ dir }}"{% endif %}>{% if t.unchecked %}<p class="note unchecked-note">{% if which == 'transcript' %}A computer read this from the image. No one has checked it against the original yet.{% else %}A computer wrote this translation. No one has checked it yet.{% endif %}</p>{% endif %}{{ t.html }}{% if t.legend %}<p class="note tr-legend">{{ t.legend }}</p>{% endif %}{% if t.notes_html %}<aside class="transcript-notes"><p class="note transcript-notes-label">Transcriber's notes: working notes kept with this file. They are not part of the record, and the family site leaves them out.</p>{{ t.notes_html }}</aside>{% endif %}</div>
 {%- endmacro %}
 {#- The two sections that sit beside the scan when the record has one (and
     under the frame otherwise, or when the table has more columns than the
@@ -394,11 +394,11 @@
   {% include "_recording_script.html" %}{% endif %}
 
   {% if source.step %}
-  <nav class="source-step" aria-label="Records in date order">
+  <nav class="source-step" aria-label="{% if source.step.about %}Records about {{ source.step.about }}{% else %}Records{% endif %} in date order">
     {#- The arrow keeps to its own side of the title, so a long title never
         leaves it alone on a line. -#}
-    {% if source.step.prev %}<a class="step-prev" rel="prev" href="{{ source.step.prev.href }}"><small>Earlier record</small><span class="step-line">{{ icon('prev') }}<span>{{ source.step.prev.date }}{% if source.step.prev.date %}, {% endif %}{{ source.step.prev.title }}</span></span></a>{% endif %}
-    {% if source.step.next %}<a class="step-next" rel="next" href="{{ source.step.next.href }}"><small>Later record</small><span class="step-line"><span>{{ source.step.next.date }}{% if source.step.next.date %}, {% endif %}{{ source.step.next.title }}</span>{{ icon('next') }}</span></a>{% endif %}
+    {% if source.step.prev %}<a class="step-prev" rel="prev" href="{{ source.step.prev.href }}"><small>Earlier record{% if source.step.about %} about {{ source.step.about }}{% endif %}</small><span class="step-line">{{ icon('prev') }}<span>{{ source.step.prev.date }}{% if source.step.prev.date %}, {% endif %}{{ source.step.prev.title }}</span></span></a>{% endif %}
+    {% if source.step.next %}<a class="step-next" rel="next" href="{{ source.step.next.href }}"><small>Later record{% if source.step.about %} about {{ source.step.about }}{% endif %}</small><span class="step-line"><span>{{ source.step.next.date }}{% if source.step.next.date %}, {% endif %}{{ source.step.next.title }}</span>{{ icon('next') }}</span></a>{% endif %}
   </nav>
   {% endif %}
 

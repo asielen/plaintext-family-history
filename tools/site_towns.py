@@ -33,7 +33,7 @@ the country and the state (a U.S. state or Canadian province by name or a
 common abbreviation, a colony or province by its own name; elsewhere the
 part before the country is the region). Hedges ("near", "abt.",
 "vicinity", a lower-case "rural") are dropped. Of the parts left, a county
-(written or registered as one) is never a town; a street address or rural
+(written or registered as one, "Riverton [County]" too) is never a town; a street address or rural
 route, a ward and a building (a cemetery, church, hotel, school) are never
 a town; a part with a site word that is also a common town ending or
 start (Park, Lake, Island, Fort, The) gives way only to a later part that
@@ -299,6 +299,11 @@ _AT_SEA_RE = re.compile(r"\b(?:at|on the)\s+(?:sea|the sea|the ocean)\b|\bon\s+b
                         r"|\ben\s+route\b|\bin\s+transit\b", re.IGNORECASE)
 # Words that join two places: the text names more than one, so no town.
 _MULTI_RE = re.compile(r"[;/]|\b(?:to|and|or|then|between)\b", re.IGNORECASE)
+# A county word written as an aside ("Riverton [County]", "Riverton (Co.)"):
+# the part is a county, so the word stays when other asides are dropped. Not
+# "(parish)": abroad that names the village itself ("Easton (parish),
+# Somerset, England").
+_BRACKETED_COUNTY_RE = re.compile(r"[\[(]\s*(county|co\.?)\s*[\])]", re.IGNORECASE)
 
 _SUB_TOWN_KINDS = frozenset(PLACE_KINDS) - {'country', 'state', 'county', 'township',
                                             'district', 'town'}
@@ -319,7 +324,10 @@ def _clean_part(part: str) -> str:
     [Colrain]", "(now West Virginia)"), a ward number dropped ("Portland Ward
     9" is Portland), a postal zone or ZIP code dropped ("Los Angeles 37",
     "CA 90274"), and a leading "at", "near" or "city of" and a trailing
-    "vicinity" dropped."""
+    "vicinity" dropped. A bracketed county word is kept as a word ("Riverton
+    [County]" is Riverton County), since it says the part is a county,
+    never the town of that name."""
+    part = _BRACKETED_COUNTY_RE.sub(r' \1', part)
     part = re.sub(r'\[[^\]]*\]|\([^)]*\)', ' ', part)
     part = re.sub(r'\b(?:ward|wd)\.?\s*\d+\b', ' ', part, flags=re.IGNORECASE)
     if not _NUMBERED_RE.search(part):
@@ -627,7 +635,9 @@ class TownReader:
         County registered is that county, so no town, and a farm registered
         within Fairview is Fairview. Several registered places of that name
         that read differently say nothing, and a name the registry does not
-        hold is read as a town (`bare_town`, the module function)."""
+        hold is read as a town (`bare_town`, the module function). A name
+        written as a county ("Riverton County", "Riverton [County]") is never
+        the registered town its other word names."""
         text = str(place_text or '').strip()
         key = place_part_key(text)
         if key and ',' not in text:
@@ -638,6 +648,8 @@ class TownReader:
                         if name.strip():
                             self._by_bare_name.setdefault(place_part_key(name), set()).add(lid)
             answers = {self._registry_town(lid) for lid in self._by_bare_name.get(key, ())}
+            if _names_a_county(_clean_part(text)):
+                answers = {t for t in answers if t.level != 'town'}
             if len(answers) == 1:
                 return next(iter(answers))
         return bare_town(text)
