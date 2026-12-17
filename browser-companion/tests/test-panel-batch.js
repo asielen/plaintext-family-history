@@ -3005,6 +3005,15 @@ test('a capture log from another downloader takes its done records out of the qu
   await until(() => /^Added|Skipped|already in the queue/.test(listsSay(p)), 'the ordinary list was read');
 });
 
+test('a list the helper could not read is still named when everything it did read was a capture log (#880 audit)', async () => {
+  const log = { kind: 'capture-log', site: 'Ancestry', entries: [{ key: '90009:9', state: 'done', bundle: 'b' }] };
+  const lists = { 'batch-add-a-log.json': JSON.stringify(log), 'batch-add-b.txt': CALVIN + '\n' };
+  const p = await openPanel({ url: CALVIN, respond: ancestrySite(), host: { lists, maxFiles: 1 }, storage: ON });
+  await until(() => /taken out of the queue/.test(listsSay(p)), 'the log was applied');
+  assert.match(listsSay(p), /0 ancestry records taken out of the queue as saved, 1 not in this queue/, 'a site written "Ancestry" is read as ancestry');
+  assert.match(listsSay(p), /batch-add-b\.txt was not read/, 'the list left unread is named');
+});
+
 test('a list that names a person for a record already queued adds the name to it; one already saved says it cannot (Codex PRRT_kwDOS6vm6c7AQPFN)', async () => {
   const L = ancLedger([CALVIN, ETHEL]);
   L.items['90002:2000001'].state = 'done';

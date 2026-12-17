@@ -1404,7 +1404,10 @@
       if (t.charAt(0) !== '{') return null;
       let o;
       try { o = JSON.parse(t); } catch (e) { return null; }
-      if (!o || o.kind !== 'capture-log' || !Array.isArray(o.entries) || !CB().SITES[o.site]) return null;
+      if (!o || o.kind !== 'capture-log' || !Array.isArray(o.entries)) return null;
+      // A script may write the site as "Ancestry" or "FamilySearch".
+      o.site = String(o.site || '').trim().toLowerCase();
+      if (!CB().SITES[o.site]) return null;
       return o;
     }
 
@@ -1454,11 +1457,18 @@
         if (lg) logs.push({ f, lg }); else rest.push(f);
       }
       let logSay = '';
-      for (const { f, lg } of logs) logSay += (logSay ? ' ' : '') + await applyCaptureLog(f, lg, canWrite);
+      for (const { f, lg } of logs) {
+        logSay += (logSay ? ' ' : '') + await applyCaptureLog(f, lg, canWrite);
+        if (f.encoding) logSay += ' ' + f.name + ' was not saved as UTF-8, so it was read as Windows text.';
+      }
       if (logs.length) {
         files = rest;
         if (!files.length) {
-          listSay(logSay, 'ok');
+          // A list or log the helper could not read is still named, so its
+          // records are not left queued without her knowing.
+          let said = logSay;
+          for (const s of skipped || []) said += ' ' + s.name + ' was not read: ' + s.reason + '.';
+          listSay(said, skipped && skipped.length ? 'warn' : 'ok');
           return;
         }
       }
