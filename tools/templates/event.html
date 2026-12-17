@@ -150,7 +150,7 @@
   <h2 class="section-heading">What the records say</h2>
   <ul class="event-claims">
     {% for c in event.claims %}
-    <li>{% if c.date %}<b class="ec-date">{{ c.date }}</b> {% endif %}<span class="ec-what">{{ c.value }}{% if c.place %} at {{ c.place }}{% endif %}{{ c.source_html }}{% if c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</span></li>
+    <li>{% if c.date %}<b class="ec-date">{{ c.date }}</b> {% endif %}<span class="ec-what">{{ c.value }}{% if c.place %} at {{ c.place }}{% endif %}{{ c.source_html }}{% if c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{% if c.identity %} <span class="claim-flag flag-identity">may belong to a different person of this name</span>{% endif %}</span></li>
     {% endfor %}
   </ul>
   </section>

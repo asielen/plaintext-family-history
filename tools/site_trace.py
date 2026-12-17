@@ -124,7 +124,9 @@ TRACE: dict[str, dict[str, Trace]] = {
             Feed(CLAIMS, 'birth,baptism,christening,death,burial,marriage,residence,occupation,'
                  'relationship', 'the accepted claims for birth, marriage, death and the like'),
             Feed(FIELD, 'birth,death', 'a guessed `birth:` or `death:` with no record behind it'),
-            Feed(FIELD, 'external_ids', 'the `external_ids:` (WikiTree, Ancestry) for the Elsewhere line')),
+            Feed(FIELD, 'external_ids', 'the `external_ids:` (WikiTree, Ancestry) for the Elsewhere line'),
+            Feed(NOTE, 'notes/questions.md', 'an open question whose `refs:` name the person and '
+                 'a fact\'s record marks that fact as maybe another person\'s')),
         'family-in-brief': _t(
             FACT_EDIT + ' Two records of one person: the merge-identities skill.',
             Feed(CLAIMS, 'relationship,marriage', 'the accepted relationship and marriage claims'),

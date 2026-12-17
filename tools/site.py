@@ -596,6 +596,8 @@ from _lib import (
     open_index_db,
     parse_filename,
     parse_questions,
+    IDENTITY_QUESTION_TYPES,
+    identity_open_vitals,
     question_state,
     path_to_alias,
     person_section_is_unfilled,
@@ -7813,8 +7815,8 @@ def _shown_line(e: dict) -> tuple:
     """Everything a reader sees on one of the person's own timeline lines
     (person.html), except its record numbers: the drawn mark, the date as
     printed, the kind word, the sentence, the place when the line adds it,
-    the age, the "listen" link, and the unconfirmed, parked and
-    low-confidence flags. Spacing aside, two lines with the same parts look
+    the age, the "listen" link, and the unconfirmed, parked, low-confidence
+    and maybe-a-namesake flags. Spacing aside, two lines with the same parts look
     the same on the page, but for how the sentence writes the name it opens
     with when that is one of the line's own people (`value_key`)."""
     def words(v):
@@ -7832,7 +7834,7 @@ def _shown_line(e: dict) -> tuple:
                 f"{e.get('place_prep') or ''} {e.get('place_short') or e.get('place') or ''}"),
             words(e.get('age_text')), listen, unconfirmed,
             words(e.get('parked')) if unconfirmed else '',
-            e.get('confidence') == 'low' and not unconfirmed)
+            e.get('confidence') == 'low' and not unconfirmed, bool(e.get('identity')))
 
 
 def _merge_agreeing_lines(entries: list[dict], shown=_shown_line) -> list[dict]:
@@ -8103,6 +8105,8 @@ def timeline_periods(entries: list[dict], boxes: list[dict], home_line=None) -> 
       the box off).
     - A last box with no known end (`hi` None: no recorded death) runs to
       its last line, or to the last year its own records reach (`last`).
+      A line marked `identity` (a record an open question says may be a
+      namesake's) does not count.
 
     `boxes` are dicts {'start' (the sort key of the box's first record),
     'lo', 'hi', ...}, oldest first; the last may carry an 'end', the sort
@@ -8159,8 +8163,11 @@ def timeline_periods(entries: list[dict], boxes: list[dict], home_line=None) -> 
             continue
         b = boxes[i]
         p['lo'] = b['lo']
+        # A line that may be a namesake's record (`identity`) sits in the
+        # box but never stretches its years.
         p['hi'] = b['hi'] if b.get('hi') is not None else max(
-            [b['lo'], b.get('last') or 0] + [e['year'] for e in p['entries']])
+            [b['lo'], b.get('last') or 0]
+            + [e['year'] for e in p['entries'] if not e.get('identity')])
     return out
 
 
@@ -11212,6 +11219,9 @@ class _SiteBuilder:
         # build_person_page for why this never reaches a public/standalone
         # build).
         self.person_questions: dict[str, list[dict]] = {}
+        # claim id -> person id -> the open questions that say this vital
+        # may be another person's (`_load_identity_open`), every build.
+        self._identity_open: dict[str, dict[str, list[dict]]] = {}
         # A research file's OWN pid -> whether that FILE's origin check
         # passes (person-level by-request OR a filename/frontmatter id
         # mismatch, `_origin_frontmatter_id_mismatches`) - memoized so a
@@ -11608,6 +11618,7 @@ class _SiteBuilder:
         # same treatment rather than a narrower, workbench-only carve-out.
         if self.linked:
             self._load_open_questions()
+        self._load_identity_open()
 
         self._load_events()
 
@@ -12704,6 +12715,120 @@ class _SiteBuilder:
                 'Open it and save it again choosing UTF-8, then run `fha '
                 'site` again.'
             )
+
+    def _load_identity_open(self) -> None:
+        """Find the accepted vital facts an open question says may be another
+        person's (`_lib.identity_open_vitals`, TOOLING §12 "A fact that may
+        be another person's"), once per build, in every build.
+
+        A relative reading "1702 to 1761, aged 58" under a man's name takes
+        the death as settled and copies it into a tree, even when the owner
+        has written down that the death record may be a namesake's. So the
+        page marks such a fact and leaves it out of the years, the age, the
+        charts and the end of the last place box (`_identity_open_for`).
+
+        Only whether such a question exists is read here, never its words:
+        what the mark may say about the question is decided where it is drawn
+        (`_identity_mark`), under the same rules as the questions themselves.
+
+        For a quick build, every question that names a person and one of
+        their vital records, open or not, files that person under the
+        question's file (`question_refs`): opening, closing or deleting it
+        rebuilds their page and their family's."""
+        undecodable: list[Path] = []
+        questions = parse_questions(self.archive_root, on_decode_error=undecodable.append)
+        if undecodable and not (self.linked or self.show_questions):
+            # (Those builds read the same files and warn about them already.)
+            for path in undecodable:
+                try:
+                    rel = path.relative_to(self.archive_root).as_posix()
+                except ValueError:
+                    rel = path.as_posix()
+                self.messages.append(
+                    f"WARNING: could not read {rel} (this file isn't saved as UTF-8 text); "
+                    'a key fact its open questions put in doubt is shown unmarked. Open it, '
+                    'save it again as UTF-8, then run `fha site` again.')
+        if not questions:
+            return
+        people: dict[str, list[str]] = {}
+        facts: dict[str, tuple[str, str]] = {}
+        types = sorted(IDENTITY_QUESTION_TYPES)
+        try:
+            for r in self.conn.execute(
+                    'SELECT c.id, c.type, c.source_id, cp.person_id FROM claims c '
+                    'JOIN claim_persons cp ON cp.claim_id = c.id '
+                    "WHERE c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
+                    f"AND c.type IN ({','.join('?' * len(types))}) ORDER BY c.id, cp.position",
+                    types):
+                facts[r['id']] = (r['type'], r['source_id'])
+                people.setdefault(r['id'], []).append(r['person_id'])
+        except sqlite3.DatabaseError:
+            return
+        claims = [(cid, t, sid, people[cid]) for cid, (t, sid) in facts.items()]
+        self._identity_open = identity_open_vitals(questions, claims)
+        as_if_open = {k: {**v, 'status': 'open'} for k, v in questions.items()}
+        for by_person in identity_open_vitals(as_if_open, claims).values():
+            for pid, infos in by_person.items():
+                for info in infos:
+                    self.question_refs.setdefault(info.get('file') or '', set()).add(pid)
+
+    def _identity_open_for(self, pid: str, cid) -> list[dict]:
+        """The open questions that say `pid`'s vital claim `cid` may belong to
+        a different person of the same name, or [] (`_load_identity_open`)."""
+        return self._identity_open.get(normalize_id(str(cid or '')), {}).get(normalize_id(pid), [])
+
+    def _identity_open_any(self, cid) -> bool:
+        """Whether an open question says accepted vital claim `cid` may be a
+        namesake's, for anyone it names: a line about a record on a place,
+        event or source page, which is not one person's page, is marked."""
+        return normalize_id(str(cid or '')) in self._identity_open
+
+    def _identity_mark(self, pid: str, cid, page_dir: Path) -> dict | None:
+        """What a key fact or timeline line resting on an open identity
+        question says beside it, or None when no open question touches it.
+
+        {'question_html': the question's heading, or '', 'href': a link to
+        it, or ''}. The words themselves ("may belong to a different person
+        of this name") are the template's. The question is named only where
+        the question itself may be shown: in the owner's preview and
+        workbench, a question this build files on the person's page
+        (`person_questions`), linked to the page's question log in the
+        workbench; on the family site, a question on its Questions page
+        (`share: family`, `_shared_questions`), linked there. Anywhere else
+        the mark stands alone, with no words of the question and no link."""
+        infos = self._identity_open_for(pid, cid)
+        if not infos:
+            return None
+
+        def heading(info: dict):
+            return self._markup(_inline_html(
+                info['heading'].strip(),
+                lambda tok, disp=None: self.render_token(tok, page_dir, disp)))
+
+        def linked_heading(info: dict, href: str) -> dict:
+            # A heading that links people of its own is shown as plain words
+            # inside the one link to the question (no link inside a link).
+            shown = heading(info)
+            if href:
+                shown = self._markup(_escape(html.unescape(re.sub(r'<[^>]+>', '', str(shown)))))
+            return {'question_html': shown, 'href': href}
+
+        if self.linked:
+            mine = self.person_questions.get(normalize_id(pid), [])
+            for info in infos:
+                if info in mine:
+                    return linked_heading(info, '#question-log' if self.workbench else '')
+            return {'question_html': '', 'href': ''}
+        if self.show_questions:
+            keys = {(info.get('file'), info['heading']) for info in infos}
+            for n, shared in enumerate(self._shared_questions(), start=1):
+                key = (shared.get('file'), shared.get('heading'))
+                if key in keys:
+                    info = next(i for i in infos if (i.get('file'), i['heading']) == key)
+                    return linked_heading(
+                        info, _rel_href(self.out_dir / 'questions.html', page_dir)
+                        + f'#question-{n}')
+        return {'question_html': '', 'href': ''}
 
     def _question_origin_is_by_request(self, info: dict) -> bool:
         """True when `info`'s home file is a person's own research companion
@@ -14440,6 +14565,8 @@ class _SiteBuilder:
                 'place': place_html,
                 'persons_html': self._markup(persons_html), 'status': c['status'],
                 'confidence': c['confidence'] or '',
+                # A fact an open question says may be a namesake's (`_identity_open_any`).
+                'identity': c['status'] == 'accepted' and self._identity_open_any(c['id']),
                 # Looked at, still open (SPEC §8.1): tinted in the workbench.
                 'parked': (c['reviewed'] or '') if c['status'] == 'suggested' else '',
                 # Workbench-only: the C-id drives the inline claim actions. Never
@@ -16454,6 +16581,8 @@ class _SiteBuilder:
                 'source_html': (self._markup(self._source_link(c['source_id'], page_dir))
                                 if c['source_id'] else ''),
                 'confidence': c['confidence'] or '',
+                # A record an open question says may be a namesake's.
+                'identity': self._identity_open_any(c['id']),
             })
             reviewed = str(c['reviewed'] or '').strip()
             if c['status'] == 'accepted' and re.fullmatch(r'\d{4}-\d{2}-\d{2}.*', reviewed):
@@ -16693,8 +16822,10 @@ class _SiteBuilder:
                            for e in entries)),
             'unconfirmed': any(e.get('unconfirmed') for e in entries),
             'parked': any(e.get('unconfirmed') and e.get('parked') for e in entries),
+            'identity': (any(row_out.get('identity') for row_out in summary)
+                         or any(e.get('identity') for e in entries)),
         }
-        has_qa_badges = qa_labels['low'] or qa_labels['unconfirmed']
+        has_qa_badges = qa_labels['low'] or qa_labels['unconfirmed'] or qa_labels['identity']
         has_place_history = any(e.get('kind') == 'context'
                                 for group in timeline for e in group['entries'])
         sources = self._person_sources(pid, page_dir)
@@ -17735,7 +17866,9 @@ class _SiteBuilder:
             "WHERE cp.person_id = ? AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
             "AND c.type IN ('birth','death','marriage','baptism','burial') ORDER BY c.id",
             (pid,)) if self._claim_is_own_vital(pid, r['id'], r['type'])
-            and self._research_claim_ok(r['id'], r['source_id'])]
+            and self._research_claim_ok(r['id'], r['source_id'])
+            # A record that may be a namesake's would steer the search to him.
+            and not self._identity_open_for(pid, r['id'])]
         best: dict[str, sqlite3.Row] = {}
         for r in sorted(rows, key=self._vital_order(rows)):
             best.setdefault(r['type'], r)
@@ -18005,6 +18138,11 @@ class _SiteBuilder:
             order = {label: i for i, label in enumerate(
                 _VITAL_LABELS[t] for t in _VITAL_ORDER)}
             summary.sort(key=lambda row: order.get(row['label'], 99))
+        # A fact an open question says may be a namesake's keeps its row,
+        # marked, so the reader sees both the record and the doubt.
+        for row_out in summary:
+            if row_out.get('vital') is not None:
+                row_out['identity'] = self._identity_mark(pid, row_out['vital']['id'], page_dir)
         return summary
 
     def _spouse_key(self, pid: str, claim_id) -> frozenset:
@@ -19144,7 +19282,8 @@ class _SiteBuilder:
         when the picked accepted burial (the one the summary box shows) names
         a registered place that has a map position, its own or its town's."""
         burial = self._person_picked_vitals(pid).get('burial')
-        if burial is None:
+        # No directions to a grave that may be a namesake's (`_identity_mark`).
+        if burial is None or self._identity_open_for(pid, burial['id']):
             return None
         place = self._grave_place(burial, page_dir)
         if place is None or not place['coords']:
@@ -19170,12 +19309,15 @@ class _SiteBuilder:
                 continue
             picked = self._person_picked_vitals(pid)
             burial = picked.get('burial')
-            if burial is None:
+            # A grave an open question says may be a namesake's is not listed.
+            if burial is None or self._identity_open_for(pid, burial['id']):
                 continue
             place = self._grave_place(burial, page_dir)
             if place is None:
                 continue
             death = picked.get('death')
+            if death is not None and self._identity_open_for(pid, death['id']):
+                death = None    # nor is a death date that may be a namesake's
             name = meta['name'] or fmt_id_display(pid)
             card = self._person_row(pid, page_dir) or {}
             row = {
@@ -19568,8 +19710,8 @@ class _SiteBuilder:
 
         def year(kind: str) -> str:
             row = vitals.get(kind)
-            if not row:
-                return ''
+            if not row or self._identity_open_for(pid, row['id']):
+                return ''      # none, or it may be a namesake's (`_identity_mark`)
             edtf = str(row['date_edtf'] or '').strip()
             if edtf and not re.fullmatch(r'\d{4}(-\d{2}){0,2}', edtf):
                 words = _humanize_edtf(edtf)
@@ -21230,6 +21372,7 @@ class _SiteBuilder:
             rf'(?:\b(?:in|at|near|to|from|of|into|outside)\s+|,\s*)'
             rf'{re.escape(html.unescape(short_words))}\b',
             html.unescape(re.sub(r'<[^>]+>', ' ', str(value_html))), re.IGNORECASE) is not None
+        identity = r['status'] == 'accepted' and self._identity_open_for(pid, r['id'])
         entries.append({
             'date': self._date_html(r['date_edtf']), 'type': r['type'],
             'type_word': type_word,
@@ -21249,7 +21392,12 @@ class _SiteBuilder:
             # A tie line names a relative first ("Daughter Ethel Hartley, with
             # Margaret Cole"), so its age says whose it is, as a family
             # row's does: "Thomas was 39", never "aged 39" after Margaret.
-            'age_text': (self._family_age_words(pid, self._own_age_text(pid, r, own_birth, own_death))
+            # A line an open question says may be a namesake's record is
+            # marked, and gives no age: "aged 58" on a death that may be
+            # another man's is the age at death the header leaves out.
+            'identity': bool(identity),
+            'age_text': ('' if identity else
+                         self._family_age_words(pid, self._own_age_text(pid, r, own_birth, own_death))
                          if family_tie else self._own_age_text(pid, r, own_birth, own_death)),
             # "listen": the minute this was said, when its recording plays.
             'listen': self._listen_link(r['source_id'], r['anchor'], page_dir, players),
@@ -21749,7 +21897,9 @@ class _SiteBuilder:
         someone else's record (her son's birth, a job he was the employer
         on) or one that only mentions the person. A census (or a residence from a census record) and a
         residence or directory entry are home records, a residence from a
-        newspaper too; the person's own birth and death are kept apart
+        newspaper too; a vital an open question says may be a namesake's
+        gives no mark, and does not end the last box (`_family_events`);
+        the person's own birth and death are kept apart
         (`town_boxes` says when each opens a town), and their own marriage
         counts as any record, whatever the source. Any other claim from a
         newspaper is a newspaper item (a visit, a trip, a career an obituary
@@ -21792,6 +21942,8 @@ class _SiteBuilder:
             stype = str(r['source_type'] or '').strip().lower()
             if ctype in _NO_BOX_TYPES:
                 continue
+            if self._identity_open_for(pid, r['id']):
+                continue   # may be a namesake's record (`_load_identity_open`)
             if ctype == 'event' or _VISIT_PLACE_RE.search(str(r['place_text'] or '')):
                 # A trip, a visit, a party: never a home, however many
                 # years apart (#846). Its line sits in the box of its date.
@@ -22004,6 +22156,8 @@ class _SiteBuilder:
                 if not claim_is_own_vital(self.conn, pid, r['id'], r['type'],
                                           self._vital_subjects):
                     continue
+            if self._identity_open_for(pid, r['id']):
+                continue   # may be a namesake's record (`_load_identity_open`)
             years = self._claim_years(r['date_edtf'], r['date_min'])
             if years is None:
                 continue
@@ -22186,6 +22340,17 @@ class _SiteBuilder:
                 if self._withholds(lambda: row['status'] != 'accepted', 'family: parked'):
                     return False
                 return shared_ok(row)
+        if self._identity_open:
+            # A vital an open question says may be a namesake's neither ends
+            # the life (the last place box, the family rows kept to it) nor
+            # gives a relative's row (`_load_identity_open`).
+            kept_ok = claim_ok
+
+            def claim_ok(row: dict) -> bool:
+                if (row['type'] in IDENTITY_QUESTION_TYPES
+                        and normalize_id(str(row['id'])) in self._identity_open):
+                    return False
+                return kept_ok is None or kept_ok(row)
         out = family_life_events(
             self.conn, pid, include_parked=include_parked, person_ok=person_ok,
             claim_ok=claim_ok, edge_ok=edge_ok, cache=self._vital_subjects,
@@ -22320,6 +22485,19 @@ class _SiteBuilder:
                 watch.attr_tags['_family_kin'] = None
         return person_ok, claim_ok, edge_ok
 
+    def _life_dates(self, pid: str, cache: dict | None = None,
+                    claim_ok=None) -> dict:
+        """`person_life_dates` without a birth or death record an open
+        question says may be another person's of the same name
+        (`_identity_open`), so the related page's data file and the
+        step-parent wording never date a life from it. `claim_ok`, when
+        given, still applies."""
+        def ok(cid, sid, status):
+            if self._identity_open_for(pid, cid):
+                return False
+            return claim_ok is None or claim_ok(cid, sid, status)
+        return person_life_dates(self.conn, pid, cache, claim_ok=ok)
+
     def _family_life(self, pid: str) -> dict:
         """`person_life_dates` for the step-parent date rule (the family
         sentences and the family tree's step-family), read on a shared build
@@ -22327,8 +22505,8 @@ class _SiteBuilder:
         (`_relate_claim_ok`), so a sealed record never decides who was a
         stepchild. The filtered reads keep a cache of their own."""
         if self._for_preview():
-            return person_life_dates(self.conn, pid, self._family_life_cache)
-        return person_life_dates(self.conn, pid, self._family_life_shown_cache,
+            return self._life_dates(pid, self._family_life_cache)
+        return self._life_dates(pid, self._family_life_shown_cache,
                                  claim_ok=self._relate_claim_ok)
 
     def _repeats_family_event(self, r, events: list[dict]) -> bool:
@@ -23563,7 +23741,10 @@ class _SiteBuilder:
         and Key facts say it (`_marriage_year_words`); '' when no record of
         it gives a date. A second wedding to the same husband does not move
         the year: the first one is the marriage."""
-        rows = self._dated_marriage_ties(pid, spouse)
+        # A record an open question says may be a namesake's wedding gives
+        # no year (`_load_identity_open`).
+        rows = [r for r in self._dated_marriage_ties(pid, spouse)
+                if not (r['claim_id'] and normalize_id(str(r['claim_id'])) in self._identity_open)]
         if not rows:
             return ''
         first = min(rows, key=lambda r: (r['date_start'], str(r['claim_id'] or '')))
@@ -28250,6 +28431,8 @@ class _SiteBuilder:
             for pid in self._shown_claim_people(c['id']):
                 if pid not in about or pid not in self.person_meta:
                     continue
+                if self._identity_open_for(pid, c['id']):
+                    continue   # may be a namesake's record: no tie, no year
                 if stayed:
                     here.add(pid)
                 entry = found.setdefault(pid, {'ties': {}, 'sources': []})
@@ -29019,7 +29202,9 @@ class _SiteBuilder:
                 'cites': [r['source_id'] for r in grp['rows'] if r['source_id']],
                 'many': many, 'span': grp['span'],
                 'unconfirmed': c['status'] == 'suggested', 'parked': c['reviewed'] or '',
-                'confidence': c['confidence'] or ''}))
+                'confidence': c['confidence'] or '',
+                # A record an open question says may be a namesake's.
+                'identity': any(self._identity_open_any(r['id']) for r in grp['rows'])}))
         for eid in event_ids:
             view = self.event_views[eid]
             date, lo, hi = self._event_date(view)
@@ -29037,7 +29222,8 @@ class _SiteBuilder:
                 'composed': True,
                 'mark': self._symbol_href(mark, page_dir) if mark else None,
                 'cites': cited,
-                'unconfirmed': False, 'parked': '', 'confidence': 'low' if all_low else ''}))
+                'unconfirmed': False, 'parked': '', 'confidence': 'low' if all_low else '',
+                'identity': any(self._identity_open_any(cid) for cid in view.claims)}))
         for h in self.conn.execute(
                 'SELECT period_edtf, date_min, hierarchy FROM place_history WHERE place_id = ? '
                 "AND date_min IS NOT NULL AND date_min != ''", (lid,)):
@@ -29553,6 +29739,9 @@ class _SiteBuilder:
                 'people': self._markup(', '.join(render(p) for p in people)),
                 # Whom it is about, so a person page can count theirs.
                 'pids': people,
+                # Which question it is, so a key fact it puts in doubt can
+                # link it (`_identity_mark`).
+                'file': info['file'], 'heading': info['heading'],
                 'sources': self._markup(', '.join(render(s) for s in sources)),
                 # A relative who knows the answer gets a ready-written email,
                 # as on a person's page, when fha.yaml names an address.
@@ -30218,6 +30407,10 @@ class _SiteBuilder:
         birth/death is a confirmed absence, not a date to label a pedigree node
         with. Same posture as `_person_summary`.
 
+        So is a claim an open question says may belong to a different person
+        of the same name (`_identity_open_for`): the years under the name,
+        the age at death and every chart box read these dates.
+
         So are claims that are a record of somebody else the claim also names
         (`_claim_is_own_vital`, #126). A chart node's life dates are the
         shortest, most quotable fact on the page, and reading them off any
@@ -30264,6 +30457,10 @@ class _SiteBuilder:
             # A birth record shared with a living twin is his birthday too, so
             # the node leaves it off as her summary box does (`_claim_verdicts`).
             if self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD:
+                continue
+            # A record an open question says may be a namesake's gives no
+            # year on a chart, under a name or in a list (`_identity_mark`).
+            if self._identity_open_for(pid, r['id']):
                 continue
             out.append(r)
         # Weighed after the filters, so a withheld record never tips the pick.
@@ -30454,7 +30651,7 @@ class _SiteBuilder:
         if anchor and pid != anchor:
             rel = kin_relationship(
                 kc['graph'], anchor, pid,
-                life=lambda p: person_life_dates(self.conn, p, kc['life_cache']))
+                life=lambda p: self._life_dates(p, kc['life_cache']))
             if rel['kind'] != 'none':
                 words = rel['path'] if (rel['kind'] == 'step' and rel['note']) else rel['words']
                 # Counted past great-great ("4th great-grandfather"), as
@@ -30609,7 +30806,7 @@ class _SiteBuilder:
         or wife. Anyone else with a tie is other family; no tie at all is
         another connection."""
         graph, life_cache = self._swarm_kin()
-        life = lambda p: person_life_dates(self.conn, p, life_cache)  # noqa: E731
+        life = lambda p: self._life_dates(p, life_cache)  # noqa: E731
         rel = kin_relationship(graph, pid, other, life=life)
         if rel['kind'] == 'none':
             return 'other', ''
@@ -31825,6 +32022,8 @@ class _SiteBuilder:
             # earliest bound. A tie with no claim behind it (written into a
             # person's record) has only its own date to go by.
             row = None
+            if claim_id and normalize_id(str(claim_id)) in self._identity_open:
+                return ''   # a wedding that may be a namesake's gives no year
             if claim_id:
                 if claim_id not in claim_dates:
                     found = self.conn.execute('SELECT date_edtf FROM claims WHERE id = ?',
@@ -32169,7 +32368,7 @@ class _SiteBuilder:
         life_cache: dict = {}
         life: dict[str, list] = {}
         for key in sorted(named):
-            got = person_life_dates(self.conn, key, life_cache, claim_ok=claim_ok)
+            got = self._life_dates(key, life_cache, claim_ok=claim_ok)
             born = _kin_bounds(got.get('born'))
             died = _kin_bounds(got['died']) if got.get('died') else (None, None)
             if died != (None, None):
@@ -32187,7 +32386,9 @@ class _SiteBuilder:
                     continue
                 start, end = graph.spouses.get(a, {}).get(b, (None, None))
                 s_lo, s_hi = _kin_bounds(start)
-                if end and not self.linked:
+                # A death record an open question says may be a namesake's
+                # ends no marriage, in the preview too (`_identity_open`).
+                if end and (not self.linked or self._identity_open):
                     end = self._relate_marriage_end(a, b, str(end))
                 e_lo, e_hi = _kin_bounds(end)
                 marriages.append([a, b, s_lo, s_hi, e_lo, e_hi])
@@ -32222,7 +32423,9 @@ class _SiteBuilder:
         the shared build may write it: only when a death or divorce record
         of one of the two that the site may show begins on that day, and
         then with the latest day those records allow. A sealed divorce
-        record never dates a marriage on the shared site. None otherwise."""
+        record never dates a marriage on the shared site, and a death record
+        an open question says may be a namesake's dates none anywhere
+        (`_identity_open`). None otherwise."""
         earliest = end.split('/')[0]
         rows = self.conn.execute(
             '''SELECT DISTINCT c.id, c.source_id, c.status, c.date_max FROM claims c
@@ -32231,7 +32434,8 @@ class _SiteBuilder:
                  AND COALESCE(c.negated, 0) = 0 AND c.date_min = ?
                  AND cp.person_id IN (?, ?)''', (earliest, a, b)).fetchall()
         shown = [r for r in rows
-                 if self._relate_claim_ok(r['id'], r['source_id'], r['status'])]
+                 if self._relate_claim_ok(r['id'], r['source_id'], r['status'])
+                 and not self._identity_open_any(r['id'])]
         if not shown:
             return None
         latest = max(r['date_max'] or '9999-12-31' for r in shown)
@@ -32256,7 +32460,7 @@ class _SiteBuilder:
         chart = (self._chart_people() or {}).get('people', {})
 
         def life(p):
-            return person_life_dates(self.conn, p, kc['life_cache'])
+            return self._life_dates(p, kc['life_cache'])
 
         rows = kinship_relatives(graph, anchor, life=life)
         out: list[tuple[int, dict]] = []
@@ -34440,13 +34644,19 @@ class _SiteBuilder:
             that names his living mother stays: the line names only him;
           - any claim behind it is not publishable (`_claim_row_is_publishable`:
             a restricted claim, or one on a restricted, DNA, by-request or
-            not-for-publication source; in a shared build, an unaccepted one).
+            not-for-publication source; in a shared build, an unaccepted one);
+          - any claim behind it is one an open question says may belong to a
+            different person of the name (`_identity_open_for`).
         """
         if ev.get('source_restricted'):
             return False
         for person in ev['people']:
             meta = self.person_meta.get(person['id'])
             if meta is None or self._person_is_redacted(meta):
+                return False
+            # "Died on this day in 1761" is the death year again, from a
+            # record that may be a namesake's (`_load_identity_open`).
+            if any(self._identity_open_for(person['id'], cid) for cid in ev['claims']):
                 return False
         for cid in ev['claims']:
             row = self.conn.execute(
@@ -35561,8 +35771,8 @@ class _SiteBuilder:
                 continue
             if self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD:
                 continue
-            if not r['date_edtf']:
-                continue
+            if not r['date_edtf'] or self._identity_open_for(pid, r['id']):
+                continue   # undated, or it may be a namesake's wedding
             try:
                 lo, hi = edtf_bounds_strict(str(r['date_edtf']))
             except (ValueError, TypeError):
