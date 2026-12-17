@@ -1405,6 +1405,23 @@ class SaysRowWordsTests(_SourcePage):
         self.assertIn('<span class="say-type">Membership</span>',
                       self._row(page, 'Fairview Masonic Lodge'))
 
+    def test_only_the_role_itself_makes_a_membership_an_office(self):
+        word = lambda v: site._claim_supports_word('relationship', 'member-of', v)  # noqa: E731
+        self.assertEqual(word('clerk of the board of trustees'), 'Office held')
+        self.assertEqual(word('served as treasurer of the lodge'), 'Office held')
+        self.assertEqual(word('President, Fairview Library Society'), 'Office held')
+        for plain in ('member, Fairview Masonic Lodge No. 12, raised Master Mason 1882',
+                      'member of Elder Street Methodist Church',
+                      'member, Grand Army of the Republic, Post 12 (Commander Hall post)',
+                      'member, Fairview Masonic Lodge'):
+            with self.subTest(plain):
+                self.assertEqual(word(plain), 'Membership')
+
+    def test_the_set_aside_list_names_a_claim_by_its_kind_with_the_value(self):
+        import inspect
+        self.assertIn("_claim_supports_word(r['type'], r['subtype'], r['value'])",
+                      inspect.getsource(site._SiteBuilder))
+
     def _seed_funerals(self):
         self.config(f'root_person: {THOMAS}\n')
         self.person(THOMAS, 'Thomas Edward Hartley', sex='M')

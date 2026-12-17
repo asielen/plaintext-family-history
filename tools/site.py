@@ -9199,9 +9199,14 @@ _NON_KIN_NATURE_WORDS = {
 
 
 # Words that say a membership claim is an office held, not a place on the roll.
+_OFFICE_NAMES = (r'(?:vice[- ]|past[- ]|assistant )?(?:president|secretary|treasurer|clerk|chairman|'
+                 r'chairwoman|chair|warden|deacon|steward|commander|trustee|elder|master)')
+# The office is the role itself: the value's first words, "<office> of ...",
+# or "served as <office>"; "member of Elder Street Church" is not one.
 _OFFICE_WORDS = re.compile(
-    r'\b(?:president|vice[- ]president|secretary|treasurer|clerk|chairman|chairwoman|chair|'
-    r'warden|deacon|elder|steward|commander|master|trustee)\b', re.IGNORECASE)
+    r'^(?:the\s+)?' + _OFFICE_NAMES + r'\b|\b(?:served|elected|appointed)\s+(?:as\s+)?(?:the\s+)?'
+    + _OFFICE_NAMES + r'\b|\b(?:vice[- ]president|secretary|treasurer|clerk|chairman|chairwoman|'
+    r'warden|deacon|steward|commander|trustee)\s+of\b', re.IGNORECASE)
 # A fact that is a picture of someone reads "Photograph of", not "for".
 _SUPPORTS_OF = frozenset({'photograph', 'portrait'})
 
@@ -14183,12 +14188,13 @@ class _SiteBuilder:
         self._source_page_ctx[sid] = {
             'title': ctx['title'], 'date': ctx['date'], 'repository': ctx['repository'],
             'source_type': ctx['source_type'], 'subtype': subtype,
-            # A sentence held back is no words here: the person's Records row
-            # already leads with the kind ("Funeral.") and keeps the date and place.
-            'claims': [{**{k: c[k] for k in ('type', 'value', 'date', 'place', 'persons_html',
-                                             'status', 'confidence', 'supports', 'row_id',
-                                             'marks', 'about', 'named')},
-                        **({'value': ''} if c['unworded'] else {})} for c in claims]}
+            # `unworded`: the sentence was held back, so a reader of this
+            # context (a person's Records row, a photo page) leads with the
+            # kind ("Funeral") and keeps the date and place, not the words.
+            'claims': [{k: c[k] for k in ('type', 'value', 'date', 'place', 'persons_html',
+                                          'status', 'confidence', 'supports', 'row_id',
+                                          'marks', 'about', 'named', 'unworded')}
+                       for c in claims]}
         self._source_claim_counts[sid] = len(claims)
         self._source_differ_counts[sid] = sum(1 for c in claims if c['mark'] == 'conflicts')
         self._vouch_source_counts(sid, page_dir)
@@ -18014,7 +18020,7 @@ class _SiteBuilder:
             words = ('' if self._withholds(lambda: self._claim_unworded(r['id']))
                      else self._value_words(r['value'])) or (r['date_edtf'] or '')
             item = f'&ldquo;{_escape(words)}&rdquo;' if words else _escape(
-                _claim_supports_word(r['type'], r['subtype']))
+                _claim_supports_word(r['type'], r['subtype'], r['value']))
             when = _long_date(r['reviewed'])
             item += (f', <span class="set-aside-word">set aside</span> {when}' if when
                      else ', <span class="set-aside-word">set aside</span>')
@@ -21530,11 +21536,13 @@ class _SiteBuilder:
                 mark = (c.get('marks') or {}).get(pid, '')
                 # The date and place under the words, each only when the
                 # words do not already say it ("born about 1840 in New York").
-                where = self._derived('says-where', _says_where, str(c.get('value') or ''),
+                where = self._derived('says-where', _says_where,
+                                      '' if c.get('unworded') else str(c.get('value') or ''),
                                       str(c.get('date') or ''), str(c.get('place') or ''))
                 says.append({
                     'mark': mark, 'supports': c.get('supports') or '',
-                    'value': c.get('value') or '', 'where': self._markup(where),
+                    'value': '' if c.get('unworded') else c.get('value') or '',
+                    'where': self._markup(where),
                     'href': f'{row["href"]}#{c["row_id"]}' if row['href'] and c.get('row_id') else '',
                     'page_has': self._page_has_html(pid, c.get('type'), page_dir)
                                 if mark == 'conflicts' else ''})
