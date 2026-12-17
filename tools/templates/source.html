@@ -28,7 +28,7 @@
     {% for c in source.claims %}
       <tr id="{{ c.row_id }}"{% if workbench and c.parked %} class="wb-parked"{% elif workbench and c.status == 'suggested' %} class="wb-suggested"{% endif %}>
         <td class="claim-mark{% if c.mark %} mark-{{ c.mark }}{% endif %}">{% if c.mark %}{% set m = source.marks[c.mark] %}<span aria-hidden="true" title="{{ m.words }}">{{ m.sign }}</span><span class="visually-hidden">{{ m.words }}</span>{% endif %}</td>
-        <td>{{ c.value }}{% if c.status == 'accepted' and c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}
+        <td>{{ c.value }}{% if c.status == 'accepted' and c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{% if c.identity %} <span class="claim-flag flag-identity">may belong to a different person of this name</span>{% endif %}
           {{- c.detail }}
           {%- if c.instead %}<span class="say-instead">{{ c.instead.who }}&rsquo;s page has {% if c.instead.date or c.instead.place %}{{ c.instead.date }}{% if c.instead.date and c.instead.place %} in {% endif %}{{ c.instead.place }}{% else %}a different record{% endif %}.</span>{% endif %}
           {%- if c.back_html %}<span class="row-back">{{ c.back_html }}</span>{% endif %}</td>

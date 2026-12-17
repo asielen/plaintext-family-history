@@ -186,6 +186,63 @@ class ElsewhereOnTheSiteTests(_IdBase):
         self.assertNotIn('1761', data)
 
 
+class PlaceSourceAndRelatedTests(_IdBase):
+    """The place, source and relationship pages read the same rule (#837
+    audit): the doubtful death sets no year in "Who was here, when", its
+    line on the place's timeline and the source page is marked, and the
+    relationship page's data file does not date a life from it."""
+    HEADING = 'Was the Thomas Hartley who died in 1761 our Thomas?'
+
+    def place_page(self):
+        pages = list((self.out / 'places').glob('*.html'))
+        page = next(p for p in pages if 'Easton' in p.read_text(encoding='utf-8')
+                    and p.name != 'index.html')
+        return page.read_text(encoding='utf-8')
+
+    def who_was_here(self, html):
+        return html.split('id="who-was-here-head"', 1)[1].split('</section>', 1)[0]
+
+    def test_who_was_here_stops_before_the_doubtful_death(self):
+        self.questions(q(self.HEADING, refs=[ME, DEATH_S]))
+        self.build()
+        who = self.who_was_here(self.place_page())
+        self.assertIn('Thomas Hartley', who)
+        self.assertNotIn('1761', who)
+
+    def test_who_was_here_keeps_the_death_when_closed(self):
+        self.questions(q(self.HEADING, refs=[ME, DEATH_S], status='closed'))
+        self.build()
+        self.assertIn('1761', self.who_was_here(self.place_page()))
+
+    def test_place_timeline_marks_the_death_line(self):
+        self.questions(q(self.HEADING, refs=[ME, DEATH_S]))
+        self.build()
+        timeline = self.place_page().split('id="timeline-head"', 1)[1].split('</section>', 1)[0]
+        line = next(li for li in timeline.split('<li')[1:] if '1761' in li)
+        self.assertIn(MARK, line)
+
+    def test_source_page_marks_the_claim(self):
+        self.questions(q(self.HEADING, refs=[ME, DEATH_S]))
+        self.build()
+        html = self.page(f'sources/{DEATH_S}.html')
+        self.assertIn(MARK, html)
+        other = self.page(f'sources/{BIRTH_S}.html')
+        self.assertNotIn(MARK, other)
+
+    def test_related_data_does_not_date_the_death(self):
+        self.questions(q(self.HEADING, refs=[ME, DEATH_S]))
+        self.build()
+        data = (self.out / 'data' / 'related-data.js').read_text(encoding='utf-8')
+        self.assertIn('1702-04-01', data)
+        self.assertNotIn('1761', data)
+
+    def test_related_data_keeps_the_death_when_closed(self):
+        self.questions(q(self.HEADING, refs=[ME, DEATH_S], status='closed'))
+        self.build()
+        data = (self.out / 'data' / 'related-data.js').read_text(encoding='utf-8')
+        self.assertIn('1761', data)
+
+
 class WhatTheMarkSaysTests(_IdBase):
     HEADING = 'Was the Thomas Hartley who died in 1761 our Thomas?'
 

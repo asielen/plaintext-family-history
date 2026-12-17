@@ -12629,6 +12629,12 @@ class _SiteBuilder:
         a different person of the same name, or [] (`_load_identity_open`)."""
         return self._identity_open.get(normalize_id(str(cid or '')), {}).get(normalize_id(pid), [])
 
+    def _identity_open_any(self, cid) -> bool:
+        """Whether an open question says accepted vital claim `cid` may be a
+        namesake's, for anyone it names: a line about a record on a place,
+        event or source page, which is not one person's page, is marked."""
+        return normalize_id(str(cid or '')) in self._identity_open
+
     def _identity_mark(self, pid: str, cid, page_dir: Path) -> dict | None:
         """What a key fact or timeline line resting on an open identity
         question says beside it, or None when no open question touches it.
@@ -14411,6 +14417,8 @@ class _SiteBuilder:
                 'place': place_html,
                 'persons_html': self._markup(persons_html), 'status': c['status'],
                 'confidence': c['confidence'] or '',
+                # A fact an open question says may be a namesake's (`_identity_open_any`).
+                'identity': c['status'] == 'accepted' and self._identity_open_any(c['id']),
                 # Looked at, still open (SPEC §8.1): tinted in the workbench.
                 'parked': (c['reviewed'] or '') if c['status'] == 'suggested' else '',
                 # Workbench-only: the C-id drives the inline claim actions. Never
@@ -16260,6 +16268,8 @@ class _SiteBuilder:
                 'source_html': (self._markup(self._source_link(c['source_id'], page_dir))
                                 if c['source_id'] else ''),
                 'confidence': c['confidence'] or '',
+                # A record an open question says may be a namesake's.
+                'identity': self._identity_open_any(c['id']),
             })
             reviewed = str(c['reviewed'] or '').strip()
             if c['status'] == 'accepted' and re.fullmatch(r'\d{4}-\d{2}-\d{2}.*', reviewed):
@@ -17543,7 +17553,9 @@ class _SiteBuilder:
             "WHERE cp.person_id = ? AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
             "AND c.type IN ('birth','death','marriage','baptism','burial') ORDER BY c.id",
             (pid,)) if self._claim_is_own_vital(pid, r['id'], r['type'])
-            and self._research_claim_ok(r['id'], r['source_id'])]
+            and self._research_claim_ok(r['id'], r['source_id'])
+            # A record that may be a namesake's would steer the search to him.
+            and not self._identity_open_for(pid, r['id'])]
         best: dict[str, sqlite3.Row] = {}
         for r in sorted(rows, key=self._vital_order(rows)):
             best.setdefault(r['type'], r)
@@ -21830,6 +21842,8 @@ class _SiteBuilder:
                 if not claim_is_own_vital(self.conn, pid, r['id'], r['type'],
                                           self._vital_subjects):
                     continue
+            if self._identity_open_for(pid, r['id']):
+                continue   # may be a namesake's record (`_load_identity_open`)
             years = self._claim_years(r['date_edtf'], r['date_min'])
             if years is None:
                 continue
@@ -22157,6 +22171,19 @@ class _SiteBuilder:
                 watch.attr_tags['_family_kin'] = None
         return person_ok, claim_ok, edge_ok
 
+    def _life_dates(self, pid: str, cache: dict | None = None,
+                    claim_ok=None) -> dict:
+        """`person_life_dates` without a birth or death record an open
+        question says may be another person's of the same name
+        (`_identity_open`), so the related page's data file and the
+        step-parent wording never date a life from it. `claim_ok`, when
+        given, still applies."""
+        def ok(cid, sid, status):
+            if self._identity_open_for(pid, cid):
+                return False
+            return claim_ok is None or claim_ok(cid, sid, status)
+        return person_life_dates(self.conn, pid, cache, claim_ok=ok)
+
     def _family_life(self, pid: str) -> dict:
         """`person_life_dates` for the step-parent date rule (the family
         sentences and the family tree's step-family), read on a shared build
@@ -22164,8 +22191,8 @@ class _SiteBuilder:
         (`_relate_claim_ok`), so a sealed record never decides who was a
         stepchild. The filtered reads keep a cache of their own."""
         if self._for_preview():
-            return person_life_dates(self.conn, pid, self._family_life_cache)
-        return person_life_dates(self.conn, pid, self._family_life_shown_cache,
+            return self._life_dates(pid, self._family_life_cache)
+        return self._life_dates(pid, self._family_life_shown_cache,
                                  claim_ok=self._relate_claim_ok)
 
     def _repeats_family_event(self, r, events: list[dict]) -> bool:
@@ -28090,6 +28117,8 @@ class _SiteBuilder:
             for pid in self._shown_claim_people(c['id']):
                 if pid not in about or pid not in self.person_meta:
                     continue
+                if self._identity_open_for(pid, c['id']):
+                    continue   # may be a namesake's record: no tie, no year
                 if stayed:
                     here.add(pid)
                 entry = found.setdefault(pid, {'ties': {}, 'sources': []})
@@ -28859,7 +28888,9 @@ class _SiteBuilder:
                 'cites': [r['source_id'] for r in grp['rows'] if r['source_id']],
                 'many': many, 'span': grp['span'],
                 'unconfirmed': c['status'] == 'suggested', 'parked': c['reviewed'] or '',
-                'confidence': c['confidence'] or ''}))
+                'confidence': c['confidence'] or '',
+                # A record an open question says may be a namesake's.
+                'identity': any(self._identity_open_any(r['id']) for r in grp['rows'])}))
         for eid in event_ids:
             view = self.event_views[eid]
             date, lo, hi = self._event_date(view)
@@ -28877,7 +28908,8 @@ class _SiteBuilder:
                 'composed': True,
                 'mark': self._symbol_href(mark, page_dir) if mark else None,
                 'cites': cited,
-                'unconfirmed': False, 'parked': '', 'confidence': 'low' if all_low else ''}))
+                'unconfirmed': False, 'parked': '', 'confidence': 'low' if all_low else '',
+                'identity': any(self._identity_open_any(cid) for cid in view.claims)}))
         for h in self.conn.execute(
                 'SELECT period_edtf, date_min, hierarchy FROM place_history WHERE place_id = ? '
                 "AND date_min IS NOT NULL AND date_min != ''", (lid,)):
@@ -30305,7 +30337,7 @@ class _SiteBuilder:
         if anchor and pid != anchor:
             rel = kin_relationship(
                 kc['graph'], anchor, pid,
-                life=lambda p: person_life_dates(self.conn, p, kc['life_cache']))
+                life=lambda p: self._life_dates(p, kc['life_cache']))
             if rel['kind'] != 'none':
                 words = rel['path'] if (rel['kind'] == 'step' and rel['note']) else rel['words']
                 # Counted past great-great ("4th great-grandfather"), as
@@ -30460,7 +30492,7 @@ class _SiteBuilder:
         or wife. Anyone else with a tie is other family; no tie at all is
         another connection."""
         graph, life_cache = self._swarm_kin()
-        life = lambda p: person_life_dates(self.conn, p, life_cache)  # noqa: E731
+        life = lambda p: self._life_dates(p, life_cache)  # noqa: E731
         rel = kin_relationship(graph, pid, other, life=life)
         if rel['kind'] == 'none':
             return 'other', ''
@@ -32022,7 +32054,7 @@ class _SiteBuilder:
         life_cache: dict = {}
         life: dict[str, list] = {}
         for key in sorted(named):
-            got = person_life_dates(self.conn, key, life_cache, claim_ok=claim_ok)
+            got = self._life_dates(key, life_cache, claim_ok=claim_ok)
             born = _kin_bounds(got.get('born'))
             died = _kin_bounds(got['died']) if got.get('died') else (None, None)
             if died != (None, None):
@@ -32040,7 +32072,9 @@ class _SiteBuilder:
                     continue
                 start, end = graph.spouses.get(a, {}).get(b, (None, None))
                 s_lo, s_hi = _kin_bounds(start)
-                if end and not self.linked:
+                # A death record an open question says may be a namesake's
+                # ends no marriage, in the preview too (`_identity_open`).
+                if end and (not self.linked or self._identity_open):
                     end = self._relate_marriage_end(a, b, str(end))
                 e_lo, e_hi = _kin_bounds(end)
                 marriages.append([a, b, s_lo, s_hi, e_lo, e_hi])
@@ -32075,7 +32109,9 @@ class _SiteBuilder:
         the shared build may write it: only when a death or divorce record
         of one of the two that the site may show begins on that day, and
         then with the latest day those records allow. A sealed divorce
-        record never dates a marriage on the shared site. None otherwise."""
+        record never dates a marriage on the shared site, and a death record
+        an open question says may be a namesake's dates none anywhere
+        (`_identity_open`). None otherwise."""
         earliest = end.split('/')[0]
         rows = self.conn.execute(
             '''SELECT DISTINCT c.id, c.source_id, c.status, c.date_max FROM claims c
@@ -32084,7 +32120,8 @@ class _SiteBuilder:
                  AND COALESCE(c.negated, 0) = 0 AND c.date_min = ?
                  AND cp.person_id IN (?, ?)''', (earliest, a, b)).fetchall()
         shown = [r for r in rows
-                 if self._relate_claim_ok(r['id'], r['source_id'], r['status'])]
+                 if self._relate_claim_ok(r['id'], r['source_id'], r['status'])
+                 and not self._identity_open_any(r['id'])]
         if not shown:
             return None
         latest = max(r['date_max'] or '9999-12-31' for r in shown)
@@ -32109,7 +32146,7 @@ class _SiteBuilder:
         chart = (self._chart_people() or {}).get('people', {})
 
         def life(p):
-            return person_life_dates(self.conn, p, kc['life_cache'])
+            return self._life_dates(p, kc['life_cache'])
 
         rows = kinship_relatives(graph, anchor, life=life)
         out: list[tuple[int, dict]] = []

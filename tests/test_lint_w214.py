@@ -116,5 +116,45 @@ class W214Tests(unittest.TestCase):
         self.assertTrue(any(on_a.lower() in f.message.lower() for f in self.w214()))
 
 
+    def question(self, *refs: str, status: str = 'open') -> None:
+        (self.root / 'notes').mkdir(exist_ok=True)
+        (self.root / 'notes' / 'questions.md').write_text(
+            '# Open Questions\n\n## Q: Was the Thomas Hartley who died in 1761 ours?\n'
+            f'- origin: human\n- status: {status}\n- refs: [{", ".join(refs)}]\n',
+            encoding='utf-8')
+
+    def test_quiet_once_an_open_question_names_the_person_and_the_record(self) -> None:
+        # Following the warning's own advice puts it to rest (#837 audit).
+        self.person(A, 'Thomas Hartley')
+        self.person(C, 'Thomas Hartley')
+        self.claim(A, '1761-03-02')
+        self.claim(C, '1761-03-02')
+        self.question(A, 'S-0000000001')
+        self.assertEqual(self.w214(), [])
+
+    def test_quiet_when_the_question_names_the_claim_itself(self) -> None:
+        self.person(A, 'Thomas Hartley')
+        self.person(C, 'Thomas Hartley')
+        on_a = self.claim(A, '1761-03-02')
+        self.claim(C, '1761-03-02')
+        self.question(A, on_a)
+        self.assertEqual(self.w214(), [])
+
+    def test_a_closed_question_does_not_quiet_it(self) -> None:
+        self.person(A, 'Thomas Hartley')
+        self.person(C, 'Thomas Hartley')
+        on_a = self.claim(A, '1761-03-02')
+        self.claim(C, '1761-03-02')
+        self.question(A, 'S-0000000001', status='answered')
+        self.assertTrue(any(on_a.lower() in f.message.lower() for f in self.w214()))
+
+    def test_message_says_an_open_question_quiets_it(self) -> None:
+        self.person(A, 'Thomas Hartley')
+        self.person(C, 'Thomas Hartley')
+        self.claim(A, '1761-03-02')
+        self.claim(C, '1761-03-02')
+        self.assertTrue(all('this warning stops' in f.message for f in self.w214()))
+
+
 if __name__ == '__main__':
     unittest.main()

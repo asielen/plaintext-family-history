@@ -60,6 +60,7 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
      fha claim c-a c-b c-c --status accepted
      ```
      (This stamps `reviewed:` on each. Every review status batches the same way, so batch-reject and batch-park are as legitimate as batch-accept.) The tool validates every id before writing anything, so a mistyped id refuses the whole batch cleanly.
+     **A batch accept may hold a claim back.** A birth, death, burial or marriage claim that an open question already says may belong to a different person of the same name (its `refs:` name the person and the claim or its record) is left out of a batch accept, and `fha claim` prints a warning naming the question and the single-claim command that would accept it anyway. The rest of the batch is written. His yes to the batch is not a yes to that claim: never run the printed command on it. Show him the question and the claim, and ask again. Run the single accept below only if he then says yes to that claim by itself.
    - **A single accept:**
      ```
      fha claim <c-id> --status accepted --dry-run

@@ -291,6 +291,7 @@ from _lib import (
     normalize_date,
     normalize_id,
     parse_question_blocks,
+    identity_open_vitals,
     question_priority,
     parse_filename,
     read_places_registry,
@@ -5501,7 +5502,11 @@ def _check_namesake_deaths(
     records and placeholder names are skipped. One finding per claim,
     naming every namesake it matches. The question that keeps the date off
     the site until he decides is his to write, so the message offers it
-    alongside the dispute."""
+    alongside the dispute. Once he has written it (an open question whose
+    `refs:` name the person and the claim or its source,
+    `_lib.identity_open_vitals`, the rule the site reads), that claim is
+    neither warned about nor matched against: the warning has done its
+    job, and it would otherwise repeat on every run until he decides."""
     def date_of(value) -> str:
         return str(value).strip() if value not in (None, '') else ''
 
@@ -5509,6 +5514,13 @@ def _check_namesake_deaths(
         meta = registry.person_meta.get(pid)
         return meta is not None and str(meta.get('status', '')).strip().lower() != 'merged'
 
+    questions: dict[str, dict] = {}
+    texts = [(registry.archive_root / 'notes' / 'questions.md', registry.questions_content)]
+    texts += sorted(registry.research_content.items())
+    for qpath, text in texts:
+        for heading, info in parse_question_blocks(text or '').items():
+            questions[f'{qpath} :: {heading}'] = info
+    found: list[tuple[str, str, str, str, str, Path]] = []
     ends: list[tuple[str, str, str, str, Path]] = []      # (pid, cid, type, date, path)
     deaths: dict[str, dict[str, str]] = {}                 # pid -> {date: where}
     for sid in sorted(registry.source_claims):
@@ -5529,9 +5541,16 @@ def _check_namesake_deaths(
             cid = str(claim.get('id') or '?')
             reading = claim_death_reading(claim, alias_map)
             for pid in list(reading.named) + list(reading.by_elimination):
-                ends.append((pid, cid, ctype, date, path))
-                if ctype == 'death':
-                    deaths.setdefault(pid, {}).setdefault(date, f'claim {cid}')
+                found.append((pid, cid, ctype, date, sid, path))
+    # A claim already under an open question for this person is left alone.
+    asked = identity_open_vitals(
+        questions, ((cid, ctype, sid, [pid]) for pid, cid, ctype, _d, sid, _p in found))
+    for pid, cid, ctype, date, _sid, path in found:
+        if normalize_id(pid) in asked.get(normalize_id(cid), {}):
+            continue
+        ends.append((pid, cid, ctype, date, path))
+        if ctype == 'death':
+            deaths.setdefault(pid, {}).setdefault(date, f'claim {cid}')
     for pid, meta in registry.person_meta.items():
         date = date_of(meta.get('death'))
         if date:
@@ -5564,7 +5583,7 @@ def _check_namesake_deaths(
             f'If it is not this person\'s, run `fha claim {shown} --status disputed`. If it '
             'cannot be told yet, write an open question in notes/questions.md whose `refs:` '
             'name this person and the record: the site then marks the fact and leaves it out '
-            'of the years under the name.')))
+            'of the years under the name, and this warning stops.')))
 
 
 # The lint code for each kind of date problem `_lib.one_person_problems`
