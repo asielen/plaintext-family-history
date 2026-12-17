@@ -67,7 +67,10 @@
     set('opening', a.opening);
     set('words', words(a.words));
     var unchecked = box.querySelector('[data-f="unchecked"]');
-    if (unchecked) unchecked.hidden = !a.unchecked;
+    if (unchecked) {
+      unchecked.hidden = !a.unchecked;
+      if (a.unchecked_line) unchecked.textContent = a.unchecked_line;
+    }
     var people = set('people', a.people || '');
     if (people) people.hidden = !a.people;
     ['read', 'pic'].forEach(function (name) {

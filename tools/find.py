@@ -1177,10 +1177,10 @@ def _searchable_text_note(
 # paragraphs between ten hits would bury exactly the results it is warning about.
 _UNCHECKED_LABEL = '[unchecked AI transcript]'
 _UNCHECKED_NOTE = (
-    'Note: [unchecked AI transcript] marks words a machine read off a picture. '
-    'Nobody has checked them against the image, and the image is the evidence - '
-    'read it before you rely on those words. `fha find <S-id>` lists which files '
-    'a source has.'
+    'Note: [unchecked AI transcript] marks words a computer wrote that no '
+    'one has checked yet. The record itself is the evidence: read it before '
+    'you rely on those words. '
+    '`fha find <S-id>` lists which files a source has.'
 )
 
 
