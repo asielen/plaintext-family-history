@@ -9377,25 +9377,41 @@ _ROLE_WORDS = {
 # other role (physician, officiant, grantor, godparent) shows as written.
 _PEOPLE_NAMED_HIDDEN_ROLES = frozenset({'mentioned', 'giver', 'subject'})
 
-# A kin word, with the step-, grand-, great-, half- and ordinal-cousin forms
-# ("stepson", "great-great-grandmother", "second cousin once removed") and
-# plurals. The prefixes count only with a kin word after them: "grand master"
-# and "grand juror" are offices.
-_KIN_ROLE_RE = re.compile(
-    r'(?:(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th))-)?'
-    r'(?:(?:step|grand|great|half)-?)*'
-    r'(?:mother|father|son|daughter|parent|child|children|brother|sister|sibling|'
-    r'aunt|uncle|nephew|niece|cousin|husband|wife|wives|spouse)s?'
-    r'(?:-(?:once|twice|\d+(?:st|nd|rd|th)?|thrice)-removed)?')
+# Kin words a role can end in ("foster son", "twin brother", "first cousin once
+# removed"), singular or plural, alone or compounded with step-, grand-, great-
+# or half-. Only the last word counts, so "grand master" and "grand juror" are
+# offices; the god- compounds (godmother, godparent) are offices too.
+_KIN_ROLE_WORDS = frozenset({
+    'mother', 'father', 'parent', 'son', 'daughter', 'child', 'children',
+    'brother', 'sister', 'sibling', 'aunt', 'uncle', 'nephew', 'niece',
+    'cousin', 'husband', 'wife', 'wives', 'spouse'})
+_KIN_ROLE_PREFIXES = ('step', 'grand', 'great', 'half')
+_REMOVED_WORDS = frozenset({'removed', 'once', 'twice', 'thrice'})
 
 
 def _people_named_role_hidden(role: str) -> bool:
     """Is this role a kin word or bookkeeping, in any spelling: "mother in
-    law", "mother-in-law", "stepson", "step son", "first cousins"?"""
-    word = re.sub(r'[\s_-]+', '-', str(role).strip().lower())
-    return (word in _PEOPLE_NAMED_HIDDEN_ROLES
-            or word.replace('-', '').endswith('inlaw')
-            or _KIN_ROLE_RE.fullmatch(word) is not None)
+    law", "stepson", "foster son", "first cousins once removed"?"""
+    words = [w for w in re.split(r'[\s_-]+', str(role).strip().lower()) if w]
+    if not words:
+        return False
+    if ''.join(words) in _PEOPLE_NAMED_HIDDEN_ROLES or ''.join(words).endswith('inlaw'):
+        return True
+    while words and (words[-1] in _REMOVED_WORDS or re.fullmatch(r'\d+(?:st|nd|rd|th)?', words[-1])):
+        words.pop()
+    if not words or words[-1].startswith('god'):
+        return False
+    word = words[-1]
+    for _ in range(4):
+        if word in _KIN_ROLE_WORDS or (word.endswith('s') and word[:-1] in _KIN_ROLE_WORDS):
+            return True
+        for pre in _KIN_ROLE_PREFIXES:
+            if word.startswith(pre) and len(word) > len(pre):
+                word = word[len(pre):]
+                break
+        else:
+            return False
+    return False
 
 
 def _role_words(roles) -> str:
