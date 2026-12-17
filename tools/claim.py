@@ -347,6 +347,10 @@ from _lib import (
     normalize_living,
     parse_filename,
     parse_frontmatter_strict,
+    parse_questions,               # open questions a batch accept holds claims back for
+    identity_open_vitals,
+    IDENTITY_QUESTION_TYPES,
+    question_ref_ids,
     read_record,
     read_text_exact,
     KIN_CLAIM_TYPES,              # relationships: entries an accepted claim owes (SPEC §9)
@@ -2659,6 +2663,49 @@ def run_claim(
     return result
 
 
+def _held_for_questions(archive_root: Path,
+                        located: dict[str, tuple[Path, dict]]) -> dict[str, list[dict]]:
+    """The claims of a batch accept that an open question touches: {claim id:
+    [question, ...]}.
+
+    A birth, death, burial or marriage claim is held back when an open
+    question's `refs:` name one of the people it names and either its record
+    or the claim itself (`_lib.identity_open_vitals`, the rule the site marks
+    such a fact by). Accepting a namesake's death in a batch of twenty is
+    how it reaches the family site as settled, so a batch never decides
+    it; the owner accepts it on its own once he has looked. A question file
+    that cannot be read holds nothing back (lint and the site name it)."""
+    candidates = {cid: entry for cid, entry in located.items()
+                  if str(entry[1].get('type') or '').strip().lower() in IDENTITY_QUESTION_TYPES}
+    if not candidates:
+        return {}
+    try:
+        questions = parse_questions(archive_root)
+    except OSError:
+        return {}
+    if not questions:
+        return {}
+    sids: dict[Path, str] = {}
+    claims = []
+    for cid, (path, item) in candidates.items():
+        if path not in sids:
+            try:
+                sids[path] = normalize_id(str(read_record(path)['meta'].get('id') or ''))
+            except Exception:
+                sids[path] = ''
+        persons = sorted(question_ref_ids([str(item.get('persons') or '')]))
+        claims.append((cid, item.get('type'), sids[path] or None,
+                       [p for p in persons if p.startswith('p-')]))
+    found = identity_open_vitals(questions, claims)
+    out: dict[str, list[dict]] = {}
+    for cid, by_person in found.items():
+        for infos in by_person.values():
+            for info in infos:
+                if info not in out.setdefault(cid, []):
+                    out[cid].append(info)
+    return out
+
+
 def run_claim_batch(
     archive_root: Path,
     *,
@@ -2877,6 +2924,26 @@ def run_claim_batch(
         result.add('info',
                    f'{fmt_id_display(dup_id)} was given more than once - '
                    'applying it once.')
+
+    # A batch accept never decides a birth, death, burial or marriage an open
+    # question says may be another person's (`_held_for_questions`): those
+    # are listed apart, each with the command that accepts it on its own.
+    held = _held_for_questions(archive_root, located) if status == 'accepted' else {}
+    result.data['held'] = [fmt_id_display(cid) for cid in ids if cid in held]
+    if held:
+        ids = [cid for cid in ids if cid not in held]
+        for cid in [c for c in located if c in held]:
+            item = located[cid][1]
+            asked = '; '.join(f'"{q["heading"].strip()}" ({q["file"]})' for q in held[cid])
+            result.add('warning', (
+                f'{fmt_id_display(cid)} ({str(item.get("type") or "").strip()}) was not accepted '
+                f'with the others: an open question asks whether it belongs to this person: '
+                f'{asked}. When you have decided, accept it on its own with '
+                f'`fha claim {fmt_id_display(cid)} --status accepted`.'))
+        result.exit_code = EXIT_WARNINGS
+        if not ids:
+            result.data['status'] = 'held'
+            return result
 
     # Edit every claim in memory first, then write each record ONCE (#225
     # follow-up). A batch accepting several claims in one census record used

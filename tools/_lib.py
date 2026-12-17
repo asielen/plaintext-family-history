@@ -346,6 +346,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 (issue #117: the one place `fha report` and `fha site`
 #                                 both read, so the two never disagree about what a
 #                                 person's open questions are)
+#    question_ref_ids           - the record IDs a question's `refs:` names
+#    identity_open_vitals       - the vital claims an open question about who
+#                                 someone was puts in doubt, per person (site,
+#                                 `fha claim` batch accept)
 #
 #  Records to get (notes/records-to-get.md, SPEC §17d; private, never exported)
 #    records_to_get_path       - the file's path
@@ -11292,6 +11296,68 @@ def parse_questions(archive_root: Path, *, on_decode_error=None) -> dict[str, di
                 continue
             _merge(rpath, text)
 
+    return out
+
+
+# The key facts an open question about who someone was can put in doubt.
+IDENTITY_QUESTION_TYPES = frozenset({'birth', 'death', 'burial', 'marriage'})
+
+
+def question_ref_ids(refs: Iterable[str]) -> set[str]:
+    """Every record ID a question's `refs:` names, normalized. A ref written
+    as a wikilink (`[[p-…|Thomas]]`) counts by the ID inside it; anything
+    that is not an ID is ignored."""
+    out: set[str] = set()
+    for raw in refs or ():
+        for m in ID_RE.finditer(str(raw)):
+            out.add(normalize_id(f'{m.group(1)}-{m.group(2)}'))
+    return out
+
+
+def identity_open_vitals(
+    questions: dict[str, dict],
+    claims: Iterable[tuple[str, str, str | None, Iterable[str]]],
+) -> dict[str, dict[str, list[dict]]]:
+    """Which vital claims rest on a question still open about who someone
+    was, and for whom: {claim id: {person id: [question info, ...]}}.
+
+    A man's page should not print a death date as settled when the owner has
+    written down that the record may be another man's of the same name. The
+    rule reads only what is already there (SPEC §17b): a question whose
+    `status:` is open and whose `refs:` name the person AND either the
+    claim's own source or the claim itself. Only a birth, death, burial or
+    marriage counts (`IDENTITY_QUESTION_TYPES`). A question naming the
+    person and some other record, or naming the record but not the person,
+    changes nothing for that person; a closed or answered one changes
+    nothing at all.
+
+    `questions` is `parse_questions`'s answer. `claims` yields
+    (claim id, type, source id, the person ids the claim names). Questions
+    keep the order `questions` gives them."""
+    open_refs = []
+    for info in questions.values():
+        if question_state(info.get('status') or '') != 'open':
+            continue
+        ids = question_ref_ids(info.get('refs') or ())
+        if any(i.startswith('p-') for i in ids):
+            open_refs.append((info, ids))
+    out: dict[str, dict[str, list[dict]]] = {}
+    if not open_refs:
+        return out
+    for cid, ctype, sid, persons in claims:
+        if str(ctype or '').strip().lower() not in IDENTITY_QUESTION_TYPES:
+            continue
+        cid = normalize_id(str(cid))
+        sid = normalize_id(str(sid)) if sid else ''
+        people = [normalize_id(str(p)) for p in persons]
+        for info, ids in open_refs:
+            if cid not in ids and not (sid and sid in ids):
+                continue
+            for pid in people:
+                if pid in ids:
+                    found = out.setdefault(cid, {}).setdefault(pid, [])
+                    if info not in found:
+                        found.append(info)
     return out
 
 

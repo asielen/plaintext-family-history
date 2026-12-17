@@ -86,6 +86,11 @@
     <span class="screen-only"><a href="{{ bv.map_url }}">Map</a> &middot; <a href="{{ bv.directions_url }}">Directions</a></span></p>
   {%- endif %}
   {%- endmacro %}
+  {#- A fact an open question says may be another person's (TOOLING §12):
+      the mark, then the question where this build may name it. -#}
+  {%- macro identity_flag(mark) %} <span class="claim-flag flag-identity">may belong to a different person of this name</span>
+  {%- if mark.question_html %} <span class="identity-question">Open question: {% if mark.href %}<a href="{{ mark.href }}">{{ mark.question_html }}</a>{% else %}{{ mark.question_html }}{% endif %}</span>{% endif %}
+  {%- endmacro %}
   {#- Key facts beside the family sentences and the roles panel on a wide
       screen, one over the other on a phone. -#}
   {% if person.summary or person.family_sentences or person.roles %}<div class="person-facts">{% endif %}
@@ -99,7 +104,7 @@
     <dd><span class="empty">not recorded</span>{% if workbench %}
       <a class="wb-vital-edit" href="#" data-wb-open="tpl-milestone" data-wb-args='{{ {"person_id": person.display_id, "subject_name": person.name} | tojson }}' data-wb-fill="mtype={{ row.label }}">add</a>{% endif %}</dd>
     {%- else %}
-    <dd>{% if row.spouse %}{{ row.spouse }}{% if row.value or row.place %}, {% endif %}{% endif %}{{ row.value }}{% if row.place %}{% if row.value %} - {% endif %}{{ row.place }}{% endif %}{% if row.source_html %}&nbsp;{{ row.source_html }}{% endif %}{% if row.event %} <span class="fact-event">{{ row.event }}</span>{% endif %}{% if row.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{% if row.provisional %}<span class="wb-estimate">estimate - unsourced</span>{% if workbench %}
+    <dd>{% if row.spouse %}{{ row.spouse }}{% if row.value or row.place %}, {% endif %}{% endif %}{{ row.value }}{% if row.place %}{% if row.value %} - {% endif %}{{ row.place }}{% endif %}{% if row.source_html %}&nbsp;{{ row.source_html }}{% endif %}{% if row.event %} <span class="fact-event">{{ row.event }}</span>{% endif %}{% if row.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{% if row.identity %}{{ identity_flag(row.identity) }}{% endif %}{% if row.provisional %}<span class="wb-estimate">estimate - unsourced</span>{% if workbench %}
       <a class="wb-vital-edit" href="#" data-wb-open="tpl-milestone" data-wb-args='{{ {"person_id": person.display_id, "subject_name": person.name} | tojson }}' data-wb-prefill='{{ {"mtype": row.label, "mdate": row.date_raw, "mplace": row.place_raw} | tojson }}'>edit</a>{% endif %}{% endif %}
       {%- if workbench and not row.provisional and row.claim_id -%}
       {#- A sourced vital's edit opens the CLAIM editor prefilled with the
@@ -254,7 +259,8 @@
       that label alone. -#}
   <p class="note badge-legend-note">
   {%- if person.qa_labels.low %}A fact marked <strong>low confidence</strong> is the best evidence found so far, but nothing else has confirmed it yet; it is shown because it may still be true.{% endif %}
-  {%- if person.qa_labels.unconfirmed %}{% if person.qa_labels.low %} {% endif %}A fact marked <strong>unconfirmed</strong> was looked into and could not be settled yet{% if person.qa_labels.parked %}; the date after "<strong>parked</strong>" is the last time anyone checked, not something that happened to the family{% endif %}.{% endif %}</p>
+  {%- if person.qa_labels.unconfirmed %}{% if person.qa_labels.low %} {% endif %}A fact marked <strong>unconfirmed</strong> was looked into and could not be settled yet{% if person.qa_labels.parked %}; the date after "<strong>parked</strong>" is the last time anyone checked, not something that happened to the family{% endif %}.{% endif %}
+  {%- if person.qa_labels.identity %}{% if person.qa_labels.low or person.qa_labels.unconfirmed %} {% endif %}A fact marked <strong>may belong to a different person of this name</strong> comes from a record that may be about someone else with the same name. Until that is settled, it is left out of the years under the name and out of the charts.{% endif %}</p>
   {% endif %}
   {% if person.has_place_history %}
   <p class="note">Lines marked Place history are background about the places, not records of the family.</p>
@@ -281,6 +287,7 @@
     {%- if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}
     {%- if e.listen %} <a class="play-from" href="{{ e.listen.href }}"{% if e.listen.audio_id %} data-audio="{{ e.listen.audio_id }}" data-t="{{ e.listen.seconds }}"{% endif %}>listen</a>{% endif %}
     {%- if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif -%}
+    {%- if e.identity %} <span class="claim-flag flag-identity">may belong to a different person of this name</span>{% endif -%}
     {{- tl_thumb(e.record_thumb) }}
   </span></li>
   {%- endmacro %}

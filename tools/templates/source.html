@@ -7,7 +7,7 @@
 {#- A transcription or translation, formatted from the record's own words
     (`_transcript_to_html`), in the record's language and its direction. -#}
 {% macro text_block(t, lang, dir, which) -%}
-<div class="transcript" data-text-body="{{ which }}"{% if lang %} lang="{{ lang }}"{% endif %}{% if dir %} dir="{{ dir }}"{% endif %}>{% if t.unchecked %}<p class="note unchecked-note">{% if which == 'transcript' %}A computer read this from the image. No one has checked it against the original yet.{% else %}A computer wrote this translation. No one has checked it yet.{% endif %}</p>{% endif %}{{ t.html }}{% if t.legend %}<p class="note tr-legend">{{ t.legend }}</p>{% endif %}{% if t.notes_html %}<aside class="transcript-notes"><p class="note transcript-notes-label">Transcriber's notes: working notes kept with this file. They are not part of the record, and the family site leaves them out.</p>{{ t.notes_html }}</aside>{% endif %}</div>
+<div class="transcript" data-text-body="{{ which }}"{% if lang %} lang="{{ lang }}"{% endif %}{% if dir %} dir="{{ dir }}"{% endif %}>{% if t.unchecked %}<p class="note unchecked-note">{{ t.unchecked_note }}</p>{% endif %}{{ t.html }}{% if t.legend %}<p class="note tr-legend">{{ t.legend }}</p>{% endif %}{% if t.notes_html %}<aside class="transcript-notes"><p class="note transcript-notes-label">Transcriber's notes: working notes kept with this file. They are not part of the record, and the family site leaves them out.</p>{{ t.notes_html }}</aside>{% endif %}</div>
 {%- endmacro %}
 {#- The two sections that sit beside the scan when the record has one (and
     under the frame otherwise, or when the table has more columns than the
@@ -54,7 +54,7 @@
     {% for c in source.claims %}
       <tr id="{{ c.row_id }}"{% if workbench and c.parked %} class="wb-parked"{% elif workbench and c.status == 'suggested' %} class="wb-suggested"{% endif %}>
         <td class="claim-mark{% if c.mark %} mark-{{ c.mark }}{% endif %}">{% if c.mark %}{% set m = source.marks[c.mark] %}<span aria-hidden="true" title="{{ m.words }}">{{ m.sign }}</span><span class="visually-hidden">{{ m.words }}</span>{% endif %}</td>
-        <td>{{ c.value }}{% if c.status == 'accepted' and c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}
+        <td>{{ c.value }}{% if c.status == 'accepted' and c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{% if c.identity %} <span class="claim-flag flag-identity">may belong to a different person of this name</span>{% endif %}
           {{- c.detail }}
           {%- if c.instead %}<span class="say-instead">{{ c.instead.who }}&rsquo;s page has {% if c.instead.date or c.instead.place %}{{ c.instead.date }}{% if c.instead.date and c.instead.place %} in {% endif %}{{ c.instead.place }}{% else %}a different record{% endif %}.</span>{% endif %}
           {%- if c.back_html %}<span class="row-back">{{ c.back_html }}</span>{% endif %}</td>

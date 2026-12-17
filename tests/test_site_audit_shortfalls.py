@@ -468,6 +468,7 @@ class OneLinePerEventTests(unittest.TestCase):
         'unconfirmed': ({}, {'unconfirmed': True}),
         'parked': ({'unconfirmed': True, 'parked': '2026-11-01'}, {'parked': '2026-12-01'}),
         'confidence': ({}, {'confidence': 'low'}),
+        'identity': ({}, {'identity': True}),
     }
 
     def test_every_part_of_the_line_is_checked(self):

@@ -743,13 +743,12 @@
            (wireframe: text hits are non-clickable snippets). */
         if (hit.type === 'text') {
           /* `unchecked` (present only when true) means these words were read
-             off a picture by a machine and nobody has compared them to the
-             image (TOOLING §4a D15). The CLI writes "[unchecked AI transcript]"
+             by a machine and nobody has compared them to the
+             record (TOOLING §4a D15). The CLI writes "[unchecked AI transcript]"
              on the result line; here the same fact is a chip beside the kind
              chip, which is this UI's own idiom for a status word. */
           var flag = hit.unchecked
-            ? ' <span class="wb-unchecked" title="A machine read these words off a picture.' +
-              ' Nobody has checked them against the image, and the image is the evidence.">' +
+            ? ' <span class="wb-unchecked" title="A computer wrote these words; no one has checked them yet.">' +
               'unchecked AI transcript</span>'
             : '';
           return '<li><span class="note"><span class="wb-kind">text</span>' + flag + ' ' +
