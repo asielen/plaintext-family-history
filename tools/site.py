@@ -4559,19 +4559,63 @@ def _opening_lines(text: str, limit: int) -> str:
 # the article's.
 _TR_NOTICE_RE = re.compile(r'\s*(?:read and typed out from|machine-extracted from)', re.I)
 _TR_ID_TAG_RE = re.compile(r'[ \t]*\[[a-z]-[0-9a-z]{10}\]')
-_TR_NOTE_LINE_RE = re.compile(r'^\s*\[[^\n]*\]\s*$')
-_TR_INLINE_MARK_RE = re.compile(r'[ \t]*\[[^\[\]\n]{1,40}\]')
+_TR_NOTE_LINE_RE = re.compile(r'^\s*\[[^\[\]]*\]\s*$')
+_TR_BRACKET_RE = re.compile(r'\[([^\[\]\n]*)\]')
+_TR_BARE_MARK_RE = re.compile(r'\s*(?:illegible|sic|unclear|blank|torn|\.{2,}|\u2026)?\s*', re.I)
+# How many lines at either end of a transcription its header and footer notes
+# may start within ("MARRIED." above two bracketed lines is still a header).
+_TR_NOTE_EDGE = 3
+
+
+def _drop_transcriber_notes(lines: list[str]) -> list[str]:
+    """`lines` without the transcriber's header and footer notes: a line that
+    is exactly one bracket group, in a run of such lines (blank lines
+    between allowed) that begins within the first few lines of the text or
+    ends within the last few. A bracketed line in the middle of the article
+    is the article's own, and so is a text with nothing else in it."""
+    full = [i for i, ln in enumerate(lines) if ln.strip()]
+    pos = {i: n for n, i in enumerate(full)}
+    notes = [i for i in full if _TR_NOTE_LINE_RE.match(lines[i])]
+    if not notes:
+        return lines
+    runs: list[list[int]] = []
+    for i in notes:
+        if runs and pos[i] == pos[runs[-1][-1]] + 1:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    n = len(full)
+    drop = {i for run in runs
+            if pos[run[0]] < _TR_NOTE_EDGE or pos[run[-1]] >= n - _TR_NOTE_EDGE for i in run}
+    kept = [ln for i, ln in enumerate(lines) if i not in drop]
+    return kept if _word_count('\n'.join(kept)) else lines
+
+
+def _article_word_count(text: str) -> int:
+    """How many words an article holds, as the 60-word and home-card rules
+    count them: `_word_count` of the text, with each bracketed mark that
+    holds a reading ("[Hartlee?]", "[unclear: Cole or Coe]") as one word
+    and a bare "[illegible]" or "[sic]" as none. The quoted text is left as
+    written; only the count reads the marks this way."""
+    def one(m: re.Match) -> str:
+        return ' ' if _TR_BARE_MARK_RE.fullmatch(m.group(1)) else ' x '
+    return _word_count(_TR_BRACKET_RE.sub(one, text or ''))
 
 
 def _article_words(text: str) -> str:
     """A transcription's own words for the home card, without what the
     transcriber added around them: its headings, its notice that an AI
-    pass read the picture, the page labels, rules and bracketed record
-    ids. The source page shows those as headings and page marks beside the
-    words (`_transcript_to_html`); the card quotes the article, so it
-    leaves them out, by the same tests of what is a heading or a page."""
+    pass read the picture, the page labels, rules, the bracketed notes at
+    its head and foot ("[Transcription of a clipping ...]", "[end of
+    transcription]") and bracketed record ids. The source page shows those
+    as headings and page marks beside the words (`_transcript_to_html`);
+    the card quotes the article, so it leaves them out, by the same tests
+    of what is a heading or a page. Marks inside the article ("[Hartlee?]",
+    "[illegible]") stay as written: they are part of what is quoted."""
     kept: list[str] = []
-    paragraphs = re.split(r'\n[ \t]*\n', (text or '').replace('\r\n', '\n').replace('\r', '\n'))
+    whole = (text or '').replace('\r\n', '\n').replace('\r', '\n')
+    whole = '\n'.join(_drop_transcriber_notes(whole.split('\n')))
+    paragraphs = re.split(r'\n[ \t]*\n', whole)
     for para in paragraphs:
         if not kept and _TR_NOTICE_RE.match(para) and _word_count(para) <= 120:
             continue
@@ -4583,13 +4627,7 @@ def _article_words(text: str) -> str:
                                   or _TR_ID_TAG_RE.fullmatch(f'[{lone.group(1)}]')))):
                 continue
             line = _TR_QUOTE_MARKS_RE.sub('', line)  # a quote's own words, not its marks
-            # A line that is one bracketed note ("[Transcription of a
-            # newspaper clipping ...]", "[Fairview Champion, March 1871]",
-            # "[end of transcription]") is the transcriber's, not the
-            # article's; so are inline marks like [illegible], [sic], [word?].
-            if _TR_NOTE_LINE_RE.match(line):
-                continue
-            lines.append(_TR_INLINE_MARK_RE.sub('', _TR_ID_TAG_RE.sub('', line)))
+            lines.append(_TR_ID_TAG_RE.sub('', line))
         if any(ln.strip() for ln in lines):
             kept.append('\n'.join(lines))
     return '\n\n'.join(kept)
@@ -16459,7 +16497,7 @@ class _SiteBuilder:
         kept = []
         for r in rows:
             text = self._source_texts(_href_id(r['href']))[0]
-            if text and _word_count(_article_words(text['text'])) >= _STORY_MIN_WORDS:
+            if text and _article_word_count(_article_words(text['text'])) >= _STORY_MIN_WORDS:
                 kept.append(r)
         if len(kept) <= _STORIES_FOLD_PAST:
             return kept, None
@@ -32589,7 +32627,7 @@ class _SiteBuilder:
             text = self._source_texts(n['sid'])[0]
             if not (text or row['thumb']):
                 continue
-            words = bool(text) and _word_count(_article_words(text['text'])) >= _HOME_NEWS_MIN_WORDS
+            words = bool(text) and _article_word_count(_article_words(text['text'])) >= _HOME_NEWS_MIN_WORDS
             score = 4 * words + 2 * bool(row['thumb']) + (n['sid'] in claimed)
             scored.append((score, dict(row, lead=leads.get(n['sid'])), n['sid']))
         scored.sort(key=lambda t: (-t[0], -int(t[1]['year'] or 0), t[2]))
@@ -33026,7 +33064,7 @@ class _SiteBuilder:
             # The article's own words: the transcriber's heading, notice and
             # page labels are not counted or quoted.
             article = _article_words(transcript['text'])
-            words = _word_count(article)
+            words = _article_word_count(article)
             if words < self.featured_min_words:
                 continue
             thumb = self._record_thumb(sid, page_dir)

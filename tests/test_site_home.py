@@ -288,18 +288,33 @@ class FeaturedArticleTests(_Home):
                 'text layer of clip.pdf by `fha source extract`. A derived working copy.\n\n' + article)
         self.assertEqual(site._article_words(dump), article)
 
-    def test_bracketed_editorial_lines_and_inline_marks_are_not_the_articles_words(self):
-        # A whole-line bracketed note (the transcriber's header, the paper and
-        # date line, "[end of transcription]") is not the article; nor are
-        # inline marks like [illegible], [sic] and [word?].
+    def test_bracketed_header_and_footer_notes_are_not_the_articles_words(self):
         header = ('[Transcription of a newspaper clipping - an invented sample document]\n'
                   '[Fairview Champion, Fairview, Kansas, March 1871; page 3]\n\n')
-        body = _words(45)
-        count = site._word_count
-        self.assertEqual(count(site._article_words(header + body)), 45)
-        marked = _words(55) + ' [illegible] [illegible] [sic] [word?] [illegible]\n\n[end of transcription]'
-        self.assertEqual(count(site._article_words(marked)), 55)
+        count = site._article_word_count
+        self.assertEqual(count(site._article_words(header + _words(45))), 45)
+        # A heading line above the notes does not make them the article's.
+        self.assertEqual(count(site._article_words('MARRIED.\n' + header + _words(45) + '\n\n[end of transcription]')), 46)
         self.assertEqual(count(site._article_words(header + _words(70) + '\n\n[end of transcription]')), 70)
+
+    def test_a_bare_mark_counts_as_no_word_and_a_reading_as_one(self):
+        count = site._article_word_count
+        marked = _words(55) + ' [illegible] [illegible] [sic] [illegible]\n\n[end of transcription]'
+        self.assertEqual(count(site._article_words(marked)), 55)
+        self.assertEqual(count('Mr. [Hartlee?] was elected clerk'), 5)
+        self.assertEqual(count('Miss [unclear: Cole or Coe] of Fairview'), 4)
+
+    def test_quoted_text_keeps_its_marks_and_its_bracketed_lines(self):
+        words = site._article_words
+        self.assertEqual(words('Mr. [Hartlee?] was elected clerk'), 'Mr. [Hartlee?] was elected clerk')
+        self.assertEqual(words('Miss [unclear: Cole or Coe] of Fairview'), 'Miss [unclear: Cole or Coe] of Fairview')
+        line = '[illegible] the farm of Mr. Cole was sold at auction [sic]'
+        self.assertEqual(words(line), line)
+        # A whole text that is one bracketed line is kept as it was.
+        self.assertEqual(words('[Torn at the fold]'), '[Torn at the fold]')
+        # A bracketed line in the middle of the article is the article's own.
+        mid = '\n'.join([_words(10)] * 5 + ['[a note from the editor]'] + [_words(10)] * 5)
+        self.assertIn('[a note from the editor]', words(mid))
 
     def test_a_forty_word_notice_under_a_bracketed_header_is_records_only(self):
         header = ('[Transcription of a newspaper clipping - an invented sample document]\n'
