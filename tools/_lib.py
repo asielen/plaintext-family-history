@@ -32888,8 +32888,9 @@ def tie_date_open_sql(r: str = 'r', c: str = 'c') -> tuple[str, str]:
     start_open = f"COALESCE({r}.date_start, '') LIKE '0001-%'"
     end_open = f"COALESCE({c}.date_max, '') LIKE '9999-%'"
     dots = f"COALESCE({c}.date_edtf, '') LIKE '%..%'"
-    full = (f"({start_open} AND ({end_open} OR COALESCE({c}.date_edtf, '') LIKE '%../..%' "
-            f"OR COALESCE({c}.date_edtf, '') IN ('[..]', '..')))")
+    # Fully open by what is written, not by the stored bounds: a date the
+    # index cannot read ("Spring 1913") has the same year 1 to 9999 bounds.
+    full = f"COALESCE({c}.date_edtf, '') IN ('../..', '[..]', '..', '[..]/[..]')"
     return f"({start_open} OR {end_open} OR {dots})", full
 
 

@@ -1045,6 +1045,18 @@ class SeveralMarriagesTests(_TreeBase):
         self.assertIn('Married 1913', tree)
         self.assertNotIn('after 1900', tree)
 
+    def test_a_date_the_index_cannot_parse_still_dates_the_marriage(self):
+        # "Spring 1913" is stored from year 1 to year 9999 like an open date,
+        # but it is written text, not "../..": the Family section and the
+        # charts both say 1913.
+        self._couple_with(('Spring 1913', '0001-01-01', '0001-01-01', '9999-12-31'))
+        self._run(linked=False)
+        tree = self._tree('p-aaaaaaaaaa')
+        data = tree_data(self._page('p-aaaaaaaaaa'))
+        sp = data['people']['p-aaaaaaaaaa']['sp'][0][1]
+        self.assertTrue(sp)
+        self.assertIn(f'Married {sp}', tree)
+
     def test_a_marriage_open_at_both_ends_counts_as_undated(self):
         # "First marriage: Mary Cole." with no year, before "Married 1915,
         # his second marriage": a date that says nothing is no date.
