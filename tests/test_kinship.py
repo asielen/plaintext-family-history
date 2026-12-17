@@ -961,6 +961,25 @@ class DistantWifeKeepsHerOtherTiesTests(unittest.TestCase):
         self.assertIn('h1', rows)
         self.assertEqual(rows['h1']['kind'], 'by-marriage')
 
+    def test_the_cousin_fact_keeps_its_may_be_half_caveat(self):
+        # Only one parent is recorded on each line, so the cousin tie may
+        # be half: the "also" fact must say so wherever it is shown.
+        sexes, parents = _remote_cousins(4, 4)
+        sexes['a3'] = 'F'
+        g = _mg(sexes, parents=parents, spouses=[('a3', 'b3', None, None)])
+        blood = _lib.blood_answer(g, 'a3', 'b3')
+        self.assertIsNone(blood['half'])
+        r = kin_relationship(g, 'b3', 'a3')
+        self.assertEqual(r['words'], 'wife')
+        self.assertEqual(r['also_note'], blood['note'])
+        row = {x['pid']: x for x in _lib.kinship_relatives(g, 'b3')}['a3']
+        self.assertIsNone(row['also_half'])
+        self.assertEqual(row['also_half_relationship'], blood['half_relationship'])
+        import relate
+        self.assertIn(f"(may be {blood['half_relationship']})", relate._row_words(row))
+        for key in ('also_half', 'also_half_relationship'):
+            self.assertIn(key, relate._EVERYONE_KEYS)
+
     def test_relate_all_json_carries_also(self):
         import relate
         self.assertIn('also', relate._EVERYONE_KEYS)

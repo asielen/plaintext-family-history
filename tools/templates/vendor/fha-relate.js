@@ -796,7 +796,7 @@
     if (a === b) return { kind: 'same' };
     var ans = kinshipAnswer(g, b, a, life);
     if (ans.blood && ans.by_marriage) {
-      return { kind: 'marriage', marriage: ans.by_marriage, also: ans.blood.relationship };
+      return { kind: 'marriage', marriage: ans.by_marriage, also: ans.blood.relationship, alsoNote: ans.blood.note };
     }
     if (ans.blood) return { kind: 'blood', blood: ans.blood };
     if (ans.by_marriage) return { kind: 'marriage', marriage: ans.by_marriage };
@@ -855,7 +855,8 @@
       out += '<p class="relate-words"><b>' + B + '</b> is ' + A + '\'s <b>' + esc(m.relationship) + '</b>' +
         (m.explain && m.explain !== m.relationship ? ' (' + esc(m.explain) + ')' : '') + '.</p>';
       if (m.hedge) out += '<p class="note">' + esc(m.hedge) + '</p>';
-      if (d.also) out += '<p class="note">They are also ' + esc(d.also) + ' by blood.</p>';
+      if (d.also) out += '<p class="note">They are also ' + esc(d.also) + ' by blood.' +
+        (d.alsoNote ? ' ' + esc(d.alsoNote) : '') + '</p>';
     } else {
       out += '<p class="relate-words"><b>' + B + '</b> is ' + A + '\'s ' +
         esc(d.path.path.map(function (h) { return h.label; }).join('\'s ')) + '.</p>' +

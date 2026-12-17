@@ -29280,7 +29280,11 @@ def kinship_relatives(graph: KinshipGraph, pid: str, *,
         'half_relationship': None, 'certain': ans['certain'],
         'hedge': ans['hedge'], 'gens_a': None, 'gens_b': None,
         'note': None, 'double': False, 'routes': [],
-        'also': over[y][1]['relationship'] if y in over else None}
+        'also': over[y][1]['relationship'] if y in over else None,
+        # The cousin tie keeps its may-be-half doubt (half None).
+        'also_half': over[y][1]['half'] if y in over else None,
+        'also_half_relationship': (over[y][1]['half_relationship']
+                                   if y in over and over[y][1]['half'] is None else None)}
         for _, _, _, y, ans in ties]
     return [r for r in blood_rows + marriage_rows if r['pid'] not in skip]
 
@@ -29344,7 +29348,9 @@ def kin_relationship(graph: KinshipGraph, anchor_pid: str, pid: str, *,
              kind 'none'
       also   only when a husband, wife or close in-law is also a distant
              blood relative (beyond a first cousin): the blood word
-             ("seventh cousin once removed"), second to `words`
+             ("seventh cousin once removed"), second to `words`; with
+             `also_note`, its may-be-half caveat, when a parent on that line
+             is not recorded
 
     Neither `words` nor `path` ever carries a name. `life` feeds the
     step-parent date rule (`marriage_answer`); without it every derived step
@@ -29365,6 +29371,9 @@ def kin_relationship(graph: KinshipGraph, anchor_pid: str, pid: str, *,
                'kind': kind, 'path': bm['path']}
         if blood:
             out['also'] = blood['relationship']
+            # An open half tie: the same one-sentence caveat the blood answer has.
+            if blood['half'] is None:
+                out['also_note'] = blood['note']
         return out
     path = "'s ".join(_kin_blood_line(graph, anchor_pid, pid, blood['common_ancestors'][0]))
     # An open half tie keeps the plain word ("brother"); the caveat is the

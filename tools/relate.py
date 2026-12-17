@@ -259,7 +259,8 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
 
 
 _EVERYONE_KEYS = ('pid', 'name', 'kind', 'relationship', 'half', 'half_relationship', 'certain',
-                  'gens_a', 'gens_b', 'double', 'routes', 'also')
+                  'gens_a', 'gens_b', 'double', 'routes', 'also', 'also_half',
+                  'also_half_relationship')
 
 
 def _everyone_result(archive_root: Path, fha_config: dict, conn, graph, pid: str,
@@ -302,6 +303,8 @@ def _row_words(row: dict) -> str:
         words += ' (dates not all recorded)'
     if row.get('also'):
         words += f", also {row['also']}"
+        if row.get('also_half') is None and row.get('also_half_relationship'):
+            words += f" (may be {row['also_half_relationship']})"
     routes = row.get('routes') or []
     extra = routes[2 if row.get('double') else 1:]
     for r in extra[:_MAX_EXTRA_ROUTES]:
