@@ -623,6 +623,96 @@ class FamilyLineTests(_Home):
         # drawing chosen by the name, as a story with no photo does.
         self.assertIn(f'assets/placeholders/{site.story_standin("Hartley")}.svg', section)
 
+    def _line_sub(self, name='Hartley') -> str:
+        """The words under one family line's name on its card."""
+        section = re.search(r'<ul class="pcards home-lines".*?</ul>', self.home(), re.S).group(0)
+        card = re.search(rf'<li[^>]*>(?:(?!</li>).)*?{name}.*?</li>', section, re.S).group(0)
+        return card
+
+    def test_route_follows_where_they_lived_not_how_many_records_name_a_place(self):
+        # Fairview has the most records and Easton came first: Easton leads.
+        self._place(FAIRVIEW, 'Fairview')
+        self._place(EASTON, 'Easton')
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._parent(THOMAS, CALEB)
+        self._born(CALEB, 1810)
+        self._at(CALEB, EASTON, 1850)
+        self._at(CALEB, EASTON, 1860)
+        self._at(THOMAS, EASTON, 1870)
+        self._at(THOMAS, FAIRVIEW, 1880)
+        self._at(THOMAS, FAIRVIEW, 1900)
+        self._at(THOMAS, FAIRVIEW, 1910)
+        self._config()
+        self._run()
+        self.assertIn('Easton → Fairview', self._line_sub())
+
+    def test_route_never_names_a_cemetery_or_a_state_beside_its_town(self):
+        self._place(FAIRVIEW, 'Fairview')
+        self._place(EASTON, 'Easton')
+        self._place('l-cccccccccc', 'Fairview Cemetery')
+        self._place('l-dddddddddd', 'Kansas')
+        self.conn.execute("UPDATE places SET kind = 'cemetery', within = ? WHERE id = ?",
+                          (FAIRVIEW, 'l-cccccccccc'))
+        self.conn.execute("UPDATE places SET kind = 'state' WHERE id = ?", ('l-dddddddddd',))
+        self.conn.execute("UPDATE places SET kind = 'town', within = ? WHERE id IN (?, ?)",
+                          ('l-dddddddddd', FAIRVIEW, EASTON))
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._at(THOMAS, EASTON, 1850)
+        self._at(THOMAS, 'l-dddddddddd', 1860)
+        self._at(THOMAS, FAIRVIEW, 1880)
+        self._at(THOMAS, 'l-cccccccccc', 1890, ctype='burial')
+        self._config()
+        self._run()
+        sub = self._line_sub()
+        self.assertNotIn('Cemetery', sub)
+        self.assertNotIn('Kansas', sub)
+        self.assertIn('Easton → Fairview', sub)
+
+    def test_route_uses_middots_when_no_move_links_the_places(self):
+        # Two Hartleys in two towns, no tie between them and nothing shows
+        # one family went from one town to the other: no arrow.
+        self._place(FAIRVIEW, 'Fairview')
+        self._place(EASTON, 'Easton')
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._at(CALEB, EASTON, 1850)
+        self._at(THOMAS, FAIRVIEW, 1880)
+        self._config()
+        self._run()
+        sub = self._line_sub()
+        self.assertNotIn('→', sub)
+        self.assertRegex(sub, r'Easton · Fairview|Fairview · Easton')
+
+    def test_route_never_points_against_the_only_move(self):
+        # The only person in both towns went Fairview then Easton.
+        self._place(FAIRVIEW, 'Fairview')
+        self._place(EASTON, 'Easton')
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._at(THOMAS, EASTON, 1840)
+        self._at(CALEB, FAIRVIEW, 1850)
+        self._at(CALEB, EASTON, 1860)
+        self._at(CALEB, EASTON, 1870)
+        self._config()
+        self._run()
+        sub = self._line_sub()
+        self.assertNotIn('Easton → Fairview', sub)
+        self.assertNotIn('→', sub)
+
+    def test_towns_with_one_name_are_told_apart_by_state(self):
+        self._place(FAIRVIEW, 'Springfield, Illinois')
+        self._place(EASTON, 'Springfield, Missouri')
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._at(THOMAS, FAIRVIEW, 1850)
+        self._at(THOMAS, EASTON, 1860)
+        self._config()
+        self._run()
+        sub = self._line_sub()
+        self.assertNotIn('Springfield → Springfield', sub)
+        self.assertIn('Springfield, Illinois', sub)
+        self.assertIn('Springfield, Missouri', sub)
+
     def test_a_name_only_living_people_carry_is_not_a_line(self):
         self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
         self._seed_person(LIVE, 'Living Larry', living='true', surname='Larrimore')

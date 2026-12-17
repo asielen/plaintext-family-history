@@ -33010,18 +33010,92 @@ class _SiteBuilder:
             born = [y for y in (_search_year(v.get('birth')) for v in vitals) if y]
             died = [y for y in (_search_year(v.get('death')) for v in vitals) if y]
             first = min(born) if born else (min(died) if died else '')
-            ties = self._group_place_ties(grp['pids'])
-            top = sorted(ties, key=lambda lid: (-len(ties[lid][0]),
-                                                (self.place_names.get(lid) or '').lower(),
-                                                lid))[:_HOME_LINE_PLACES]
-            top.sort(key=lambda lid: (ties[lid][1] is None, ties[lid][1] or 0,
-                                      (self.place_names.get(lid) or '').lower(), lid))
+            places, ordered = self._family_route(grp['pids'])
             lines.append({'name': grp['display'], 'href': f'surnames/{grp["slug"]}.html',
                           'count': len(grp['pids']), 'first': first,
                           **self._family_line_picture(grp, page_dir, used),
-                          'places': [self.place_names.get(lid) or fmt_id_display(lid)
-                                     for lid in top]})
+                          'places': places, 'ordered': ordered})
         return lines
+
+    def _family_route(self, pids: list[str]) -> tuple[list[str], bool]:
+        """The towns a family line is known at, for its home-page card, as
+        (names, in_order). A relative reading "Easton → Fairview" takes it
+        for the way the family moved, so an arrow is drawn only when the
+        records bear that out; otherwise the same towns are listed with
+        middots.
+
+        The places are the towns the line's people lived in (the boxes of
+        their pages, `_person_town_boxes`), one level only: a state, a
+        country or a place with no town is left out, and a cemetery, a
+        burial or a house never makes a stop because a box is a town and
+        a burial opens none. The (at most `_HOME_LINE_PLACES`) towns the most
+        people lived in are kept, ties by name.
+
+        They run in order of the first year anyone in the line lived there,
+        and the order is sound when no two of them share that year and each
+        town is joined to the next by a person who lived in both, or by a
+        parent and child (in the line) one in each. Anything less is not a
+        route: the towns are listed by how many people lived there, then by
+        name, with no arrow."""
+        homes: dict[str, set[str]] = {}
+        since: dict[tuple[str, str], int] = {}   # (town key, person) -> first year there
+        names: dict[str, str] = {}
+        states: dict[str, str] = {}
+        for pid in pids:
+            for box in self._person_town_boxes(pid):
+                town = box.town
+                if town.level != 'town' or not town.key or not town.name:
+                    continue
+                key = '|'.join(town.key)
+                homes.setdefault(key, set()).add(pid)
+                names.setdefault(key, town.name)
+                states.setdefault(key, town.state or '')
+                since[(key, pid)] = min(since.get((key, pid), box.lo), box.lo)
+        # A bare "Madison" is the one "Madison, Wisconsin" when only one
+        # town of that name carries a state.
+        for bare in [k for k in homes if not k.split('|')[1]]:
+            same = [k for k in homes if k != bare and k.split('|')[0] == bare.split('|')[0]
+                    and k.split('|')[1]]
+            if len(same) == 1:
+                homes[same[0]] |= homes.pop(bare)
+                for (k, pid), yr in list(since.items()):
+                    if k == bare:
+                        del since[(k, pid)]
+                        since[(same[0], pid)] = min(since.get((same[0], pid), yr), yr)
+        if not homes:
+            return [], True
+        first = {k: min(since[(k, p)] for p in homes[k]) for k in homes}
+        keep = sorted(homes, key=lambda k: (-len(homes[k]), names[k].lower(), k))[:_HOME_LINE_PLACES]
+        # Two towns of one name are told apart by their state.
+        taken: dict[str, int] = {}
+        for k in keep:
+            taken[names[k].lower()] = taken.get(names[k].lower(), 0) + 1
+        label = {k: (f'{names[k]}, {states[k]}' if taken[names[k].lower()] > 1 and states[k]
+                     else names[k]) for k in keep}
+        by_count = [label[k] for k in keep]
+        if len(keep) < 2:
+            return by_count, True
+        if len(set(by_count)) < len(by_count):
+            return by_count, False
+        keep.sort(key=lambda k: (first[k], names[k].lower(), k))
+        if len({first[k] for k in keep}) < len(keep):
+            return by_count, False
+        shown = set(pids)
+        parents: set[tuple[str, str]] = set()   # (parent, child)
+        for r in self.conn.execute(
+                "SELECT person_id, other_id FROM relationships WHERE rel = 'parent'"):
+            child, parent = normalize_id(str(r['person_id'])), normalize_id(str(r['other_id']))
+            if child in shown and parent in shown:
+                parents.add((parent, child))
+        for here, there in zip(keep, keep[1:]):
+            # One person went from here to there, or a parent was here
+            # before a child was there.
+            went = any(since[(here, p)] < since[(there, p)] for p in homes[here] & homes[there])
+            handed = any((a, b) in parents and since[(here, a)] < since[(there, b)]
+                         for a in homes[here] for b in homes[there])
+            if not (went or handed):
+                return by_count, False
+        return [label[k] for k in keep], True
 
     def _picture_origin(self, href: str | None, page_dir: Path) -> str | None:
         """The original file behind a picture a page links (`href`), when
