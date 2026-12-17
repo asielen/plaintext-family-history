@@ -4568,12 +4568,14 @@ _TR_ROLE_LABELS = frozenset({'clipping', 'article', 'transcript', 'transcription
 _TR_ROLE_LABEL_RE = re.compile(r'\[\s*([A-Za-z][A-Za-z ]{0,24})\s*\]')
 # The sentences of a notice: they say an AI pass or a program read the picture.
 _TR_NOTICE_SENTENCE_RE = re.compile(
-    r'\s*(?:read and typed out from|typed out from|transcribed (?:from|by)|machine-extracted|'
-    r'ai[- ]transcri|ai[- ]generated|the image is the evidence|this text is an index into it|'
-    r'uncertain readings are marked|not yet checked(?:\s+(?:by|against)|\s*[.;]?\s*$)|a derived working copy|'
+    r'\s*(?:read\s+and\s+typed\s+out\s+from|typed\s+out\s+from|transcribed\s+(?:from|by)|machine-extracted|'
+    r'ai[- ]transcri|ai[- ]generated|the\s+image\s+is\s+the\s+evidence|this\s+text\s+is\s+an\s+index\s+into\s+it|'
+    r'uncertain\s+readings\s+are\s+marked|not\s+yet\s+checked(?:\s+(?:by|against)|\s*[.;]?\s*$)|a\s+derived\s+working\s+copy|'
     r'unreviewed)', re.I)
 _TR_UNCHECKED_SAY_RE = re.compile(r'not yet checked|unreviewed|no one has checked|unchecked', re.I)
-_TR_SENTENCE_SPLIT_RE = re.compile(r'(?<=[.;!?])[ \t]+|\n')
+# A sentence ends at its punctuation, whether a space or a line break follows:
+# a notice wrapped mid-sentence (the skill's template) stays one sentence.
+_TR_SENTENCE_SPLIT_RE = re.compile(r'(?<=[.;!?])\s+')
 
 
 def _reader_header(text: str) -> tuple[str, bool]:

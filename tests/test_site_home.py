@@ -273,6 +273,18 @@ class FeaturedArticleTests(_Home):
         words, _u = site._reader_header(notice + 'The deed was entered as evidence of record.')
         self.assertTrue(words)
 
+    def test_the_skill_templates_wrapped_notice_goes_whole(self):
+        wrapped = ('# Transcript - Hunters return [s-1111111111]\n\n'
+                   'Read and typed out from clip.jpg by an AI pass. The image is the evidence of record; this text is an\n'
+                   'index into it, not a substitute for it. Uncertain readings are marked in line: `[illegible]`, `[word?]`,\n'
+                   '`[unclear: a or b]`, `[sic]`.\n\n[Page 1]\nMarried at the bride\'s home.\n')
+        words, _u = site._reader_header(wrapped)
+        self.assertEqual(words, "[Page 1]\nMarried at the bride's home.\n")
+        one_line = ('Read and typed out from clip.jpg by an AI pass. The image is the evidence of record; '
+                    'this text is an index into it, not a substitute for it. Uncertain readings are marked '
+                    'in line: `[illegible]`, `[sic]`.\n\nMarried at the bride\'s home.')
+        self.assertEqual(site._reader_header(one_line)[0], "Married at the bride's home.")
+
     def test_only_known_role_labels_are_dropped(self):
         header = '# Transcript - Deed [s-1111111111]\n\nRead and typed out from d.jpg by an AI pass.\n\n'
         self.assertEqual(site._reader_words(header + '[Seal]\n\nSigned.'), '[Seal]\n\nSigned.')
