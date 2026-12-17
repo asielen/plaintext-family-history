@@ -1020,6 +1020,47 @@ class SeveralMarriagesTests(_TreeBase):
         self.assertIn('Married 1913', self._tree('p-aaaaaaaaaa'))
         self.assertNotIn('before 1914', self._tree('p-aaaaaaaaaa'))
 
+    def _couple_with(self, *records):
+        """John Hartley and Mary Cole with one marriage claim per
+        (edtf, date_start, date_min, date_max)."""
+        self._seed_person('p-aaaaaaaaaa', 'John Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Mary Cole', surname='Cole', sex='F')
+        self._seed_source('s-1111111111', 'Register', source_type='vital-record')
+        for n, (edtf, start, lo, hi) in enumerate(records):
+            cid = f'c-{n + 1:010d}'
+            self._seed_claim(cid, 's-1111111111', 'marriage', 'Married', date_edtf=edtf,
+                             date_min=lo, persons=('p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                             roles={'p-aaaaaaaaaa': 'spouse', 'p-bbbbbbbbbb': 'spouse'})
+            self.conn.execute('UPDATE claims SET date_max = ? WHERE id = ?', (hi, cid))
+            self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', start, claim_id=cid)
+
+    def test_an_open_after_date_never_beats_the_exact_wedding(self):
+        self._couple_with(('1913-07-30', '1913-07-30', '1913-07-30', '1913-07-30'),
+                          ('[1900..]', '1900-01-01', '1900-01-01', '9999-12-31'))
+        self._run(linked=False)
+        self.assertIn('short="m. 1913"', self._hour('p-aaaaaaaaaa'))
+        data = tree_data(self._page('p-aaaaaaaaaa'))
+        self.assertEqual(data['people']['p-aaaaaaaaaa']['sp'], [['p-bbbbbbbbbb', '1913']])
+        tree = self._tree('p-aaaaaaaaaa')
+        self.assertIn('Married 1913', tree)
+        self.assertNotIn('after 1900', tree)
+
+    def test_a_marriage_open_at_both_ends_counts_as_undated(self):
+        # "First marriage: Mary Cole." with no year, before "Married 1915,
+        # his second marriage": a date that says nothing is no date.
+        self._couple_with(('../..', '0001-01-01', '0001-01-01', '9999-12-31'))
+        self._seed_person('p-cccccccccc', 'Second Wife', surname='Webb', sex='F')
+        self._seed_claim('c-2222222222', 's-1111111111', 'marriage', 'Married', date_edtf='1915',
+                         persons=('p-aaaaaaaaaa', 'p-cccccccccc'),
+                         roles={'p-aaaaaaaaaa': 'spouse', 'p-cccccccccc': 'spouse'})
+        self._spouses('p-aaaaaaaaaa', 'p-cccccccccc', '1915-01-01', claim_id='c-2222222222')
+        self._run(linked=False)
+        tree = self._tree('p-aaaaaaaaaa')
+        plain = re.sub(r'<[^>]+>', '', tree[tree.index('class="ptree-plain"'):tree.index('</ul>')])
+        self.assertIn('Married 1915', plain)
+        self.assertNotIn('first marriage', plain.lower())
+        self.assertNotIn('0001', self._hour('p-aaaaaaaaaa'))
+
     def test_two_marriages_read_first_to_second_left_to_right(self):
         # The owner (#773): with two marriages the first husband or wife is
         # on the person's left and the second on the right. "Before 1920"

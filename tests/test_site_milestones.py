@@ -775,6 +775,26 @@ class FamilyRowTests(_Seeded):
         self.assertIn('Daughter Anna Hartley born and died 29 October 1862', text)
         self.assertNotIn('about October 1862', text)
 
+    def test_a_death_dated_in_an_earlier_year_that_overlaps_the_birth_sorts_after_it(self):
+        # A death "about 1862" can be the 1863 day she was born: the page
+        # never lists it above her birth.
+        self._family()
+        baby = 'p-ffffffffff'
+        self._seed_person(baby, 'Anna Hartley', surname='Hartley', sex='F')
+        s = self._source(5, 'Register', people=(TOM, baby))
+        self._claim('c-0000000010', s, 'birth', 'Anna Hartley born', date_edtf='1863-02-01',
+                    persons=(baby, TOM), roles={baby: 'child', TOM: 'father'})
+        s2 = self._source(6, 'Interview', kind='interview', people=(baby,))
+        self._claim('c-0000000011', s2, 'death', 'Anna Hartley died', date_edtf='1862~',
+                    persons=(baby,), roles={baby: 'deceased'})
+        self._seed_rel(TOM, 'child', baby)
+        self._seed_rel(baby, 'parent', TOM)
+        lines = [x for x in self._page() if 'Anna' in x]
+        born = next(i for i, x in enumerate(lines) if 'born' in x)
+        for i, x in enumerate(lines):
+            if 'died' in x and 'born' not in x:
+                self.assertGreater(i, born, lines)
+
 
 class PrivacyTests(_Seeded):
     """A row never names, or counts, what the family site holds back."""

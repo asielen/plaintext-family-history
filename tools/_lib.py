@@ -32878,6 +32878,21 @@ def _family_dicts(cur) -> list[dict]:
             for r in cur.fetchall()]
 
 
+def tie_date_open_sql(r: str = 'r', c: str = 'c') -> tuple[str, str]:
+    """(open, fully_open): SQL tests on a `relationships` row `r` left-joined
+    to its claim `c`. A marriage "by 1914" ("[..1914]") or "after 1900"
+    ("[1900..]", "1900/..") is open: the index stores its start as year 1
+    or its end as year 9999, so it must never beat a record with a day or
+    year of its own (#863). A date open at both ends ("../..") says nothing
+    and counts as undated."""
+    start_open = f"COALESCE({r}.date_start, '') LIKE '0001-%'"
+    end_open = f"COALESCE({c}.date_max, '') LIKE '9999-%'"
+    dots = f"COALESCE({c}.date_edtf, '') LIKE '%..%'"
+    full = (f"({start_open} AND ({end_open} OR COALESCE({c}.date_edtf, '') LIKE '%../..%' "
+            f"OR COALESCE({c}.date_edtf, '') IN ('[..]', '..')))")
+    return f"({start_open} OR {end_open} OR {dots})", full
+
+
 def _family_bound(row: dict) -> str | None:
     """The day a claim sorts on, as `claim_date_order_sql` does: its known end
     for "before 1895", else its start. None for an undated claim."""

@@ -533,6 +533,7 @@ from _lib import (
     kinship_word,
     own_line_age_text,
     repeats_family_event,
+    tie_date_open_sql,
     kin_graph,
     edtf_bounds, edtf_bounds_or_blank, edtf_bounds_strict,
     is_placeholder_name,
@@ -5667,18 +5668,12 @@ def _marriage_year_words(date_edtf: str | None, start: str) -> str:
     return _plain_year(date_edtf).replace(' (unconfirmed)', '')
 
 
-def _open_start(start) -> bool:
-    """True for the start the index gives a date open at its early end
-    ("[..1914]", "before 1914"): year 1, a stand-in that is no day anyone
-    married on, so it must never sort ahead of a real date."""
-    return str(start or '').startswith('0001-')
-
-
 def _bounded_first(rows: list) -> list:
-    """`rows` (anything with a `date_start`), but with the open-ended ones
-    ("married before 1914") dropped when any row has a day or year of its
-    own: an open bound never beats a date it agrees with (#863)."""
-    bounded = [r for r in rows if not _open_start(r['date_start'])]
+    """`rows` (each with an `open` flag, `tie_date_open_sql`), but with the
+    open-ended ones ("married before 1914", "after 1900") dropped when any
+    row has a day or year of its own: an open bound never beats a date it
+    agrees with (#863)."""
+    bounded = [r for r in rows if not r['open']]
     return bounded or list(rows)
 
 
@@ -16754,7 +16749,8 @@ class _SiteBuilder:
             "SELECT r.other_id, r.claim_id, c.source_id, c.type, c.date_min, c.date_max, "
             "c.place_id, c.place_text FROM relationships r LEFT JOIN claims c ON c.id = r.claim_id "
             "WHERE r.person_id = ? AND r.rel = 'spouse' "
-            "ORDER BY NULLIF(r.date_start, '') IS NULL, r.date_start, r.other_id",
+            f"ORDER BY NULLIF(r.date_start, '') IS NULL, {tie_date_open_sql('r', 'c')[0]}, "
+            "r.date_start, r.other_id",
             (pid,)).fetchall()
         for sp in spouses:
             srow = self.person_meta.get(sp['other_id'])
@@ -19184,8 +19180,8 @@ class _SiteBuilder:
         # (`_lib.family_life_events` `sort_floor`): "about October 1916:
         # Daughter Jane died" never sits above "28 October 1916: born".
         floor = str(r.get('sort_floor') or '') if isinstance(r, dict) else ''
-        if key and floor and key[5:] < floor:
-            key = f'{key[:4]} {floor}'
+        if key and floor and key < f'{floor[:4]} {floor}':
+            key = f'{floor[:4]} {floor}'
         return key
 
     def _milestone_add(self, ctx: dict, rows: list, rule: str, r, words: str, claims: list,
@@ -22304,9 +22300,12 @@ class _SiteBuilder:
         wedding on 30 July 1913 and made the page say "Married before
         1914" beside a Key facts line giving the day."""
         _person_ok, _claim_ok, edge_ok = self._family_filters()
+        is_open, fully_open = tie_date_open_sql('r', 'c')
         rows = [r for r in self.conn.execute(
-            "SELECT claim_id, date_start FROM relationships WHERE person_id = ? "
-            "AND rel = 'spouse' AND other_id = ? AND COALESCE(date_start, '') != ''",
+            f"SELECT r.claim_id AS claim_id, r.date_start AS date_start, {is_open} AS open "
+            "FROM relationships r LEFT JOIN claims c ON c.id = r.claim_id "
+            "WHERE r.person_id = ? AND r.rel = 'spouse' AND r.other_id = ? "
+            f"AND COALESCE(r.date_start, '') != '' AND NOT {fully_open}",
             (pid, spouse))
             if edge_ok is None or edge_ok(pid, 'spouse', spouse, r['claim_id'])]
         return _bounded_first(rows)
@@ -29601,9 +29600,11 @@ class _SiteBuilder:
         key = (pid, rel)
         rows = self._tree_edges_cache.get(key)
         if rows is None:
+            is_open, fully_open = tie_date_open_sql('r', 'c')
             rows = self.conn.execute(
-                '''SELECT DISTINCT r.other_id, r.claim_id, c.subtype, c.confidence,
-                          c.source_id, c.status, r.date_start, r.date_end
+                f'''SELECT DISTINCT r.other_id, r.claim_id, c.subtype, c.confidence,
+                          c.source_id, c.status, r.date_start, r.date_end,
+                          {is_open} AS open, {fully_open} AS fully_open
                    FROM relationships r LEFT JOIN claims c ON r.claim_id = c.id
                    WHERE r.person_id = ? AND r.rel = ?
                    ORDER BY r.other_id, r.claim_id''',
@@ -30255,12 +30256,14 @@ class _SiteBuilder:
             # order - their edges rarely carry dates and nothing downstream
             # reads meaning into their sequence.
             if rel == 'spouse':
-                query = ("SELECT other_id FROM relationships "
-                         "WHERE person_id = ? AND rel = ? GROUP BY other_id "
-                         "ORDER BY COALESCE(MIN(CASE WHEN date_start LIKE '0001-%' THEN NULL "
-                         "ELSE NULLIF(date_start, '') END), MIN(NULLIF(date_start, ''))) IS NULL, "
-                         "COALESCE(MIN(CASE WHEN date_start LIKE '0001-%' THEN NULL "
-                         "ELSE NULLIF(date_start, '') END), MIN(NULLIF(date_start, ''))), other_id")
+                is_open, fully_open = tie_date_open_sql('r', 'c')
+                bounded = (f"MIN(CASE WHEN {is_open} OR {fully_open} THEN NULL "
+                           "ELSE NULLIF(r.date_start, '') END)")
+                first = f"COALESCE({bounded}, MIN(CASE WHEN {fully_open} THEN NULL ELSE NULLIF(r.date_start, '') END))"
+                query = ("SELECT r.other_id AS other_id FROM relationships r "
+                         "LEFT JOIN claims c ON c.id = r.claim_id "
+                         f"WHERE r.person_id = ? AND r.rel = ? GROUP BY r.other_id "
+                         f"ORDER BY {first} IS NULL, {first}, r.other_id")
             else:
                 query = ('SELECT DISTINCT other_id FROM relationships '
                          'WHERE person_id = ? AND rel = ? ORDER BY other_id')
@@ -30563,16 +30566,18 @@ class _SiteBuilder:
                 if self._withholds(lambda: not self._tie_row_shown(pid, other, r)):
                     continue
                 key = frozenset((a, b))
-                start = str(r['date_start'] or '')
+                # A date open at both ends says nothing: undated.
+                start = '' if r['fully_open'] else str(r['date_start'] or '')
                 have = marriages.get(key)
-                # An open "before 1914" never replaces a dated record of the
-                # same marriage, whichever the index lists first (#863).
+                # An open "before 1914" or "after 1900" never replaces a
+                # dated record of the same marriage, whichever the index
+                # lists first (#863).
                 if have is None or (start and (not have['start']
-                                               or (_open_start(have['start']) and not _open_start(start))
-                                               or (_open_start(have['start']) == _open_start(start)
+                                               or (have['open'] and not r['open'])
+                                               or (have['open'] == bool(r['open'])
                                                    and start < have['start']))):
                     marriages[key] = {'start': start, 'label': marriage_label(r['claim_id'], start),
-                                      'h': False}
+                                      'h': False, 'open': bool(r['open'])}
         if self.workbench:
             self._chart_guesses(canon, kind, parents, marriages)
 
