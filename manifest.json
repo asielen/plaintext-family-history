@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.83",
-  "generated": "2026-12-16",
+  "generated": "2026-12-17",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1859,7 +1859,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "556651a8cbc15d7f3d64ce3e0d01e8ac00e28de0cabac29454a270a28d8cf111",
+      "sha256": "7220a283b74bb45b6e449abeadce668b4b2b14c280bc72c9a2a665e6827ea241",
       "spec_version": "2.83",
       "src": "tools/site.py"
     },
@@ -2798,7 +2798,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "dfbe0677ec0ad4f126aa28c73ec85252595982d76f5fe5da260447e9ef3207bb",
+      "sha256": "fc1172ff81625ee23cb708bed2b9a860d6436d3d4bbfa35e9db551ffa4399e6b",
       "spec_version": "2.83",
       "src": "TOOLING.md"
     },

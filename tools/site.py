@@ -1049,7 +1049,8 @@ _HOME_LINE_PLACES = 4
 _HOME_PLACES = 6
 _HOME_MAP_PINS = 12      # the home map draws the places with the most people
 _BIRTH_PERIOD_YEARS = 50
-_HOME_STORIES = 3        # newest short newspaper stories beside the home story card
+_HOME_NEWS_MIN_WORDS = 60   # words a clipping's text needs to earn the home page's word points
+_HOME_STORIES = 3        # short newspaper stories (best scoring) beside the home story card
 _STORIES_FOLD_PAST = 10  # a person with more newspaper stories than this gets the fold
 _STORIES_FOLD_SHOW = 8   # and sees this many until she opens the rest
 _HOME_RECENT = 6         # "Recently added" lines in the home page's foot
@@ -32242,28 +32243,45 @@ class _SiteBuilder:
         return rows
 
     def _home_newspaper_rows(self, page_dir: Path) -> list[dict]:
-        """The home page's "From the newspapers": the newest clippings that
-        have the article's words on file (an index entry, a title and a
-        date with no text, is left to the Stories page), one per person so
-        one much-written-about ancestor does not take every row."""
+        """The home page's "From the newspapers": the best-scoring clippings,
+        not the newest. An index entry (no words of the article and no
+        picture of it), or a derivative record, is left to the Stories page.
+        A clipping scores 4 for the article's words on file (at least
+        `_HOME_NEWS_MIN_WORDS` of the article's own words; a shorter
+        notice keeps its place, without the points), 2 for its picture, 1 for an accepted
+        claim about someone who has a page; equal scores go to the newer
+        date, then to the lower id, so two builds show the same rows. One
+        per person, so one much-written-about ancestor does not take every
+        row; the rows shown read newest first."""
         stories = self._newspaper_stories(page_dir)
         rows = self._newspaper_rows(page_dir)
-        leads = self._clipping_leads([n['sid'] for n in stories])
-        picks = [dict(row, lead=leads.get(n['sid']))
-                 for n, row in zip(stories, rows) if self._source_texts(n['sid'])[0]]
-        picks = sorted(picks, key=lambda r: (r['year'] or '0000'), reverse=True)
-        picks = sorted(_one_per_person(picks)[:_HOME_STORIES],
-                       key=lambda r: (r['year'] or '0000'), reverse=True)
+        claimed: set[str] = set()
+        leads = self._clipping_leads([n['sid'] for n in stories], claimed)
+        scored = []
+        for n, row in zip(stories, rows):
+            if str(self.source_meta[n['sid']]['source_class'] or '').strip().lower() == 'derivative':
+                continue   # an index entry made from another record
+            text = self._source_texts(n['sid'])[0]
+            if not (text or row['thumb']):
+                continue
+            words = bool(text) and _word_count(_article_words(text['text'])) >= _HOME_NEWS_MIN_WORDS
+            score = 4 * words + 2 * bool(row['thumb']) + (n['sid'] in claimed)
+            scored.append((score, dict(row, lead=leads.get(n['sid'])), n['sid']))
+        scored.sort(key=lambda t: (-t[0], -int(t[1]['year'] or 0), t[2]))
+        picks = _one_per_person([r for _s, r, _sid in scored])[:_HOME_STORIES]
+        sid_of = {id(r): sid for _s, r, sid in scored}
+        picks.sort(key=lambda r: (-int(r['year'] or 0), sid_of[id(r)]))
         for r in picks:
             del r['lead']
         return picks
 
-    def _clipping_leads(self, sids) -> dict[str, int | None]:
+    def _clipping_leads(self, sids, claimed: set | None = None) -> dict[str, int | None]:
         """For each record, who it is mostly about, as a position in the
         search file's people: the shown person who is the subject
         (`claim_subjects`) of the most accepted claims the site shows on
         it; ties go to the one named first; with no such claim, the first
-        of the record's `people:`. None when it names no one shown."""
+        of the record's `people:`. None when it names no one shown. `claimed`,
+        when given, gains each record that has such an accepted claim."""
         people = self._search_entries()['people']
         person_at = {_href_id(e['href']): i for i, e in enumerate(people)}
 
@@ -32292,6 +32310,8 @@ class _SiteBuilder:
                     if pos is not None:
                         counts[pos] = counts.get(pos, 0) + 1
             if counts:
+                if claimed is not None:
+                    claimed.add(sid)
                 top = max(counts.values())
                 out[sid] = next(pos for pos, n in counts.items() if n == top)   # first named
                 continue
