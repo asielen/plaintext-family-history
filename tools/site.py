@@ -19510,7 +19510,7 @@ class _SiteBuilder:
         jobs: dict[str, list] = {}
         job_words: dict[str, str] = {}
         schools: dict[str, list] = {}
-        service: dict[str, list] = {'enlisted': [], 'discharged': [], 'served': []}
+        service: dict[str, list] = {'enlisted': [], 'discharged': [], 'served': [], 'summary': []}
         for r in picked['rows']:
             if r['type'] not in ('occupation', 'education', 'military') or not r['date_edtf'] \
                     or not self._milestone_about(pid, r):
@@ -19531,7 +19531,7 @@ class _SiteBuilder:
             else:
                 kind = site_milestones.service_kind(value, r['subtype'])
                 if kind == 'enlisted' and self._milestone_wide(r):
-                    kind = 'served'     # a summary of years is no enlistment date
+                    kind = 'summary'    # a summary of years is no enlistment date
                 if kind:
                     service[kind].append(r)
         for key, recs in jobs.items():
@@ -19570,20 +19570,33 @@ class _SiteBuilder:
             self._milestone_add(ctx, rows, site_milestones.SCHOOL, first, words,
                                 [r for r, _i in recs],
                                 rank=max(i['rank'] for _r, i in recs))
-        every = sorted(service['enlisted'] + service['discharged'] + service['served'],
+        every = sorted(service['enlisted'] + service['discharged'] + service['served']
+                       + service['summary'],
                        key=lambda r: self._milestone_when(ctx, r))
         war = next((w for w in (site_milestones.war_name(f'{r["subtype"] or ""} {r["value"] or ""}')
                                 for r in every) if w), None)
         for kind, words in (('enlisted', 'Enlisted' + (f' for the {war}' if war else '')),
                             ('discharged', 'Discharged')):
-            recs = sorted(service[kind], key=lambda r: (
-                -self._milestone_precision(r) if kind == 'enlisted' else 0,
-                self._milestone_when(ctx, r)))
+            recs = sorted(service[kind], key=lambda r: self._milestone_when(ctx, r))
+            if kind == 'enlisted' and recs:
+                # The earliest enlistment dates the row; among records of that
+                # same enlistment (their years overlap) the most precise date.
+                first = self._claim_years(recs[0]['date_edtf'], recs[0]['date_min'])
+                same = [recs[0]]
+                for r in recs[1:]:
+                    y = self._claim_years(r['date_edtf'], r['date_min'])
+                    if first and y and y[0] <= first[1] and first[0] <= y[1]:
+                        same.append(r)
+                best = max(same, key=self._milestone_precision)
+                recs.remove(best)
+                recs.insert(0, best)
             if recs:
                 self._milestone_add(ctx, rows, site_milestones.SERVICE, recs[0], _escape(words),
                                     recs)
-        if not service['enlisted'] and not service['discharged'] and service['served']:
-            recs = sorted(service['served'], key=lambda r: self._milestone_when(ctx, r))
+        if not service['enlisted'] and (service['summary'] or (
+                not service['discharged'] and service['served'])):
+            recs = sorted(service['summary'] + ([] if service['discharged'] else service['served']),
+                          key=lambda r: self._milestone_when(ctx, r))
             words = f'Served in the {war}' if war else 'Served in the military'
             self._milestone_add(ctx, rows, site_milestones.SERVICE, recs[0], _escape(words), recs)
 

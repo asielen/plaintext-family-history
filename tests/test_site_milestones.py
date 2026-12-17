@@ -147,6 +147,15 @@ class JobWordTests(unittest.TestCase):
                                    ['John Quincy Hartley', 'Hartley']),
                          'Fairview Masonic Lodge No. 12')
 
+    def test_married_surname_before_a_comma_and_titles_before_the_name(self):
+        names = ['Mary Hartley', 'Thomas Hartley', 'Hartley']
+        self.assertEqual(sm.job_phrase('Mary Hartley Cole, bookkeeper', names), 'bookkeeper')
+        self.assertEqual(sm.org_of('Mary Hartley Cole, member of the DAR', names), 'DAR')
+        self.assertEqual(sm.job_phrase('Dr. T. Hartley, physician', names), 'physician')
+        self.assertEqual(sm.job_phrase('Rev. Thomas Hartley, pastor of the Fairview church',
+                                       names), 'pastor of the Fairview church')
+        self.assertEqual(sm.job_phrase('Mrs. Mary Hartley, milliner', names), 'milliner')
+
     def test_maiden_plus_married_name_is_not_a_job(self):
         names = ['Mary Hartley']
         self.assertEqual(sm.job_phrase('Mary Hartley Cole worked as a bookkeeper, per the '
@@ -210,6 +219,15 @@ class SchoolTests(unittest.TestCase):
         self.assertEqual((found['school'], found['degree']), ('the University of Ohio', None))
         found = sm.school_of('studied at the State Normal School at Easton')
         self.assertEqual(found['school'], 'the State Normal School at Easton')
+
+    def test_the_school_is_the_name_not_a_generic_school_word(self):
+        for words, school in (
+                ('attended school at Fairview Academy', 'Fairview Academy'),
+                ('went to school at Millbrook High School', 'Millbrook High School'),
+                ('went to high school at Millbrook High School', 'Millbrook High School'),
+                ('attended night school at the YMCA', 'the YMCA'),
+                ('attended the Academy at Fairview', 'Fairview')):
+            self.assertEqual(sm.school_of(words)['school'], school, words)
 
     def test_grade_school_and_no_school_make_no_row(self):
         self.assertIsNone(sm.school_of('finished the eighth grade at the district school'))
@@ -624,6 +642,30 @@ class DoingRowTests(_Seeded):
         lines = self._page()
         self.assertEqual([x for x in lines if 'Enlisted' in x or 'Served' in x],
                          ['14 August 1862 Enlisted for the Civil War'], lines)
+
+    def test_a_re_enlistment_does_not_move_the_enlistment_date(self):
+        self._thomas()
+        s = self._source(2, 'Enlistment paper', kind='military-record', people=(TOM,))
+        self._claim('c-0000000002', s, 'military', 'enlisted in Company B, Civil War',
+                    date_edtf='1861', persons=(TOM,))
+        self._claim('c-0000000003', s, 'military', 're-enlisted as a veteran volunteer',
+                    date_edtf='1864-01-04', persons=(TOM,))
+        lines = self._page()
+        self.assertEqual([x for x in lines if 'nlisted' in x],
+                         ['1861 Enlisted for the Civil War'], lines)
+
+    def test_a_wide_summary_still_names_the_war_beside_a_discharge(self):
+        self._thomas()
+        s = self._source(2, 'Alumni roll', kind='other', people=(TOM,))
+        self._claim('c-0000000002', s, 'military',
+                    'Thomas Hartley joined the Union forces, Civil War', date_edtf='1861/1865',
+                    persons=(TOM,))
+        self._claim('c-0000000003', s, 'military', 'mustered out at Nashville',
+                    date_edtf='1865-06-20', persons=(TOM,))
+        lines = self._page()
+        self.assertEqual([x for x in lines if 'Civil War' in x or 'Discharged' in x],
+                         ['1861 to 1865 Served in the Civil War', '20 June 1865 Discharged'],
+                         lines)
 
     def test_the_graduation_row_is_dated_by_the_earliest_degree(self):
         self._thomas()
