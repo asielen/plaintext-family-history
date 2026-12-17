@@ -98,6 +98,16 @@ class RangeStartLintTests(unittest.TestCase):
     def test_a_full_date_is_not(self):
         self.assertEqual(self._w212('Hartley Family Papers, 1765-1935', '1765-03-02'), [])
 
+    def test_a_life_span_in_parentheses_is_not(self):
+        self.assertEqual(self._w212('Birth certificate, Thomas Hartley (1850-1920)', '1850'), [])
+
+    def test_a_percent_mark_is_ignored_like_a_tilde(self):
+        self.assertEqual(len(self._w212('Hartley Family Papers, 1765-1935', '1765%')), 1)
+
+    def test_the_message_gives_the_span_fix(self):
+        found = self._w212('Diary of Thomas Hartley, 1898-1899', '1898')
+        self.assertIn('1898/1899', found[0].message)
+
     def test_a_title_with_an_iso_date_is_not(self):
         self.assertEqual(self._w212('Marriage notice 1898-06-17', '1898'), [])
 

@@ -7566,10 +7566,10 @@ def _check_transcript_markers(registry: Registry, findings: list[Finding]) -> No
 
 # ── W212: a source dated the first year of the range in its title (#835) ────
 #
-# "U.S., School Catalogs, 1765-1935" filed with `source_date: 1765` names when
-# the collection starts, so the man it is about shows a record from 1765. The
+# "U.S., School Catalogs, 1765-1935" filed with `source_date: 1765` is dated
+# the first year of the years in its title, so the man it is about shows a record from 1765. The
 # capture recipes no longer take that year (capture_recipes._common
-# harvest_date, whose `_RANGE_RE` reads the same shapes); this finds the ones
+# harvest_date, whose `_HARVEST_RANGE_RE` reads the same shapes); this finds the ones
 # already filed.
 
 _TITLE_RANGE_RE = re.compile(
@@ -7579,18 +7579,25 @@ _TITLE_RANGE_RE = re.compile(
 
 def _check_range_start_dates(registry: Registry, findings: list[Finding]) -> None:
     """W212: `source_date` is exactly the first year of a year range in the
-    source's own title. A full date ("1765-03-02") is specific and not reported."""
+    source's own title. A full date ("1765-03-02") is specific and not reported;
+    nor is a range in parentheses ("Birth certificate, Thomas Hartley (1850-1920)"),
+    which is a life span, not the years the record covers."""
     for sid, meta in sorted(registry.source_meta.items()):
-        date = str(meta.get('source_date') or '').strip().rstrip('~?').strip()
+        date = str(meta.get('source_date') or '').strip().rstrip('~?%').strip()
         if not re.fullmatch(r'\d{4}', date):
             continue
         title = str(meta.get('title') or '')
-        if any(m.group(1) == date for m in _TITLE_RANGE_RE.finditer(title)):
+        for m in _TITLE_RANGE_RE.finditer(title):
+            if m.group(1) != date:
+                continue
+            if title[:m.start()].rstrip().endswith('(') and title[m.end():].lstrip().startswith(')'):
+                continue
             findings.append(Finding('W', 'W212', registry.source_paths.get(sid, Path(sid)),
                 f'{fmt_id_display(sid)} is dated {date}, the first year of the years in its '
-                f'title ("{title}"). That may be when the collection starts, not when this '
-                'record was made. If the record has its own date, put it in `source_date:`; '
-                'if it does not, take the line out.'))
+                f'title ("{title}"). If the record covers all those years, write the span '
+                f'in `source_date:` (for example `{date}/{int(date) + 1}`). If it was made on '
+                'one date of its own, put that date there.'))
+            break
 
 
 # ── W137: evidence pointed at by folder path, not by its source ID (#249) ────
