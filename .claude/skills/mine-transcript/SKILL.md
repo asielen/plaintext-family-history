@@ -40,6 +40,8 @@ Explicit invocation only: "mine grandpa's interview", "pull the claims out of th
 
    Never rewrite either transcript to match the other, and never "correct" the garbled names inside them: the originals stay byte-for-byte (SPEC §6.3). The reconciliation lives in the claim you draft.
 
+   **Text under `## Transcriber's notes` (or `## Notes on this transcript`) is working notes about the transcription, not the record's words.** Never draft a claim or a story from it, and never anchor to it. Your own notes about the mining (a mishearing you worked out, a claim you drafted, a remark comparing records) go in the claims' `notes:` or the source's `## Notes` (`fha source note`), never into the transcript. A note that must live in the transcript file itself goes under a final `## Transcriber's notes` heading, the one place in the file the family site and a packet leave out (SPEC §16c), and nowhere above it; that is the human's edit or `transcribe-source`'s, never this skill's. `fha lint` W211 names a transcript whose notes sit under another heading or carry a claim id in the printed words: tell the human, and say that renaming the heading to `## Transcriber's notes` keeps them off the family site.
+
    Anchor to the transcript you actually drew the words from, and name it when the source has several (`anchor: "cars-whisper, 00:28:14"`). If the source's existing claims were mined from a transcript and a better transcript was attached later, this skill does not fix them; a fresh mining pass would duplicate them. That audit belongs to `transcribe-audio` step 6, which corrects claim by claim.
 
 2. **Draft `suggested` claims for substantive assertions only.** For each real fact stated:
