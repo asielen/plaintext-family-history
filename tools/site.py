@@ -166,6 +166,7 @@ CODE MAP
     _ancestry_tree_setting     - fha.yaml `site: ancestry_tree`: the tree a bare
                                  Ancestry person number is in (SPEC A.7)
     _word_count, _opening_lines - a transcription's words; its first few as one line
+    _reader_words, _reader_legend - a transcript without its file header; the key to its marks
     site_pictures.py           - the Pictures step (`fha site pictures`): `wanted` lists
                                  what pages could ask for, `fill` saves what is missing
     _PicturePool               - the worker processes: start lazily, fall back to
@@ -4550,6 +4551,84 @@ def _opening_lines(text: str, limit: int) -> str:
 # the article's.
 _TR_NOTICE_RE = re.compile(r'\s*(?:read and typed out from|machine-extracted from)', re.I)
 _TR_ID_TAG_RE = re.compile(r'[ \t]*\[[a-z]-[0-9a-z]{10}\]')
+# The same notice as an AI pass words it in its own file, which can open with
+# "AI transcription (model, date); not yet checked ..." and then label the
+# words: "Full text of the clipping:".
+_TR_AI_NOTICE_RE = re.compile(r'\s*(?:ai[- ]transcri|ai[- ]generated transcri)', re.I)
+_TR_FULL_TEXT_LABEL_RE = re.compile(r'\bfull text of (?:the |this )?[a-z ]{3,30}:[ \t]*', re.I)
+# The title line a companion file opens with: "# Transcript - Title [s-id]".
+_TR_TITLE_LINE_RE = re.compile(
+    r'#[ \t]+(?:(?:transcript|transcription|translation|extracted text)\b|.*\[[a-z]-[0-9a-z]{10}\])',
+    re.I)
+# A role label the file puts under its notice: "[Clipping]". A reading mark
+# (`[illegible]`, `[torn]`, `[word?]`) is the words' own, never a label.
+_TR_ROLE_LABEL_RE = re.compile(r'\[\s*([A-Za-z][A-Za-z ]{0,24})\s*\]')
+_TR_MARK_WORDS = frozenset({'illegible', 'torn', 'cut off', 'faded', 'sic', 'unclear', 'struck',
+                            'note', 'blank', 'missing', 'crossed out'})
+
+
+def _reader_words(text: str) -> str:
+    """A companion transcript's words without its header, for a page's reader
+    and for the home card: the title line that repeats the record's title with
+    its id, the paragraph saying an AI pass read the picture (and the legend of
+    marks inside it) and a role label like `[Clipping]`. The page says in its
+    own words that a computer read it (`unchecked`); what is left is what the
+    clipping, letter or register says. Only the file's own header goes, and
+    only before its first words: the same lines further down are the record's.
+    A document's own heading ("# Letter from Ruth") and a lone mark in its
+    words ("[illegible]") stay."""
+    lines = (text or '').replace('\r\n', '\n').replace('\r', '\n').split('\n')
+    i, n = 0, len(lines)
+
+    def skip_blank():
+        nonlocal i
+        while i < n and not lines[i].strip():
+            i += 1
+
+    skip_blank()
+    start = i
+    if i < n and _TR_TITLE_LINE_RE.fullmatch(lines[i].strip()):
+        i += 1
+        skip_blank()
+    if i < n and (_TR_NOTICE_RE.match(lines[i]) or _TR_AI_NOTICE_RE.match(lines[i])):
+        j = i
+        while j < n and lines[j].strip():
+            j += 1
+        para = '\n'.join(lines[i:j])
+        if _word_count(para) <= 120 or _TR_FULL_TEXT_LABEL_RE.search(para):
+            label = _TR_FULL_TEXT_LABEL_RE.search(para)
+            if label and para[label.end():].strip():
+                # The notice and the words run on in one paragraph.
+                lines[i:j] = [para[label.end():]]
+            else:
+                i = j
+                skip_blank()
+    if i < n:
+        label = _TR_ROLE_LABEL_RE.fullmatch(lines[i].strip())
+        if (label and label.group(1).strip().lower() not in _TR_MARK_WORDS
+                and not _transcript_page_key(lines[i]) and i > start
+                and (i + 1 >= n or not lines[i + 1].strip())):
+            i += 1
+    return '\n'.join(lines[i:])
+
+
+# The marks a transcript uses and what each means, for the small print under
+# the words (`_reader_legend`): only the ones the words hold are explained.
+_TR_LEGEND = (
+    (re.compile(r'\[illegible\b[^\[\]\n]*\]', re.I), '[illegible]', 'could not be read'),
+    (re.compile(r'\[[^\[\]\n]{1,80}\?\]'), '[word?]', 'a doubtful reading'),
+    (re.compile(r'\[unclear:[^\[\]\n]*\]', re.I), '[unclear: a or b]', 'two possible readings'),
+    (re.compile(r'\[(?:torn|cut off|faded)\]', re.I), '[torn]', 'missing from the page'),
+    (re.compile(r'\[struck:[^\[\]\n]*\]', re.I), '[struck: word]', 'crossed out on the page'),
+    (re.compile(r'\[sic\]', re.I), '[sic]', 'written that way on the page'),
+)
+
+
+def _reader_legend(text: str) -> str:
+    """One line explaining the reading marks the words use, or '' when they
+    use none: a reader of a clean transcript is told nothing about marks."""
+    used = [f'{mark} {meaning}' for rx, mark, meaning in _TR_LEGEND if rx.search(text or '')]
+    return ('Marks in the words: ' + '; '.join(used) + '.') if used else ''
 
 
 def _article_words(text: str) -> str:
@@ -15035,7 +15114,10 @@ class _SiteBuilder:
                     f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove the '
                     'draft, then rebuild. Until then its words are not shown on the record\'s page.')
                 continue
-            kept = re.sub(r'<!--.*?-->', '', kept, flags=re.S).strip()
+            # The companion file's own header (its title with the record's id,
+            # the line saying an AI pass read it, a role label) is not the
+            # record's words on any site (`_reader_words`).
+            kept = _reader_words(re.sub(r'<!--.*?-->', '', kept, flags=re.S)).strip()
             # Working notes under `## Transcriber's notes` are never in
             # `kept`; the preview shows them apart, labelled, and the family
             # site leaves them out (in `fha site --both` the page differs).
@@ -15057,7 +15139,7 @@ class _SiteBuilder:
                     'the notes to the end of the file, then rebuild.')
             if kept:
                 out[slot] = {'text': kept, 'unchecked': marks.unchecked, 'path': rel,
-                             'notes': notes}
+                             'notes': notes, 'legend': _reader_legend(kept)}
         return out['transcript'], out['translation']
 
     def _source_file_entries(self, sid: str, page_dir: Path) -> tuple[list[dict], list[dict]]:
@@ -32482,12 +32564,13 @@ class _SiteBuilder:
         history in its own words, picked at random each time the page opens.
         An article qualifies when it is one of `_public_newspapers` and the
         transcription its page prints (`_source_texts`: private fences already
-        cut on a shared build) runs to
+        cut on a shared build, the file's own header already left out) runs to
         `site.featured_article_min_words`. A scan with no transcript has no
         word count and never qualifies. An article must also have a scan its
         page shows (the clipping), whose small copy (`_record_thumb`) is the
         card's picture: the card shows the real thing. A transcription marked
-        as an unchecked AI reading is never quoted here. `people` names those
+        as an unchecked AI reading is quoted, with `unchecked` set so the card
+        says so under the excerpt. `people` names those
         the record's row names (the search file's own names, so no one the
         site leaves out). The browser picks from this list; the build
         renders the first one, so the page is complete without script and
@@ -32499,8 +32582,8 @@ class _SiteBuilder:
         for sid in self._public_newspapers():
             row = self.source_meta[sid]
             transcript, _translation = self._source_texts(sid)
-            if not transcript or transcript['unchecked']:
-                continue   # the home page does not quote an AI reading no one has checked
+            if not transcript:
+                continue
             # The article's own words: the transcriber's heading, notice and
             # page labels are not counted or quoted.
             article = _article_words(transcript['text'])
@@ -32524,6 +32607,9 @@ class _SiteBuilder:
                 'opening': _opening_lines(_without_printed_headline(article, row['title'] or ''),
                                           _FEATURED_OPENING_WORDS),
                 'words': words,
+                # An AI reading no one has checked is quoted, and the card
+                # says so under the excerpt (owner ruling).
+                'unchecked': bool(transcript['unchecked']),
                 'sort': (str(row['date_min'] or '9999'), sid),
                 'lead': leads.get(sid),
             })

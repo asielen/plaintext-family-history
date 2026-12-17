@@ -93,6 +93,7 @@
       <p class="page-kind">From the newspapers<span data-f="where">{% if fa.where %} &middot; {{ fa.where }}{% endif %}</span><span data-f="date">{% if fa.date %} &middot; {{ fa.date }}{% endif %}</span></p>
       <h2 class="section-heading" id="featured-title"><a href="{{ fa.href }}" data-f="title">{{ fa.title }}</a></h2>
       <p class="featured-opening" data-f="opening">{{ fa.opening }}</p>
+      <p class="featured-unchecked" data-f="unchecked"{% if not fa.unchecked %} hidden{% endif %}>AI transcription, not yet checked.</p>
       <p class="featured-people" data-f="people"{% if not fa.people %} hidden{% endif %}>{{ fa.people }}</p>
       <p class="featured-more"><a href="{{ fa.href }}" data-f="read">Read it</a> <span class="featured-words" data-f="words">{{ '{:,}'.format(fa.words) }} words</span>
         {%- if featured_articles %} <button type="button" class="ctl" data-featured-another hidden>Show another</button>{% endif %}</p>

@@ -220,12 +220,38 @@ class FeaturedArticleTests(_Home):
         self._run()
         self.assertNotIn('Scan only', self.card())
 
-    def test_an_unchecked_ai_reading_does_not_count(self):
-        text = (_words(40) + '\n<!-- AI-DRAFT 2026-12-01 claude -->\n' + _words(300)
-                + '\n<!-- /AI-DRAFT -->\n')
-        self._article('s-1111111111', 'Mostly unchecked', text)
+    def test_an_unchecked_ai_reading_is_featured_with_a_line_under_the_excerpt(self):
+        # Owner ruling: a reading no one has checked shows, and says so under
+        # the excerpt, never in place of the clipping's first words.
+        text = ('# Transcript - Hunters return [s-1111111111]\n\n'
+                'AI transcription (some-model, 2026-11-23); not yet checked by a person against '
+                'the image.\n\n[Clipping]\n\n' + LONG_TEXT + '\n<!-- AI-DRAFT 2026-12-01 claude -->\n')
+        self._article('s-1111111111', 'Hunters return', text)
         self._run()
-        self.assertNotIn('Mostly unchecked', self.card())
+        opening = self._opening()
+        self.assertTrue(opening.startswith('The hunting party came home'), opening)
+        self.assertNotIn('AI transcription', opening)
+        card = self.card()
+        self.assertRegex(card, r'<p class="featured-unchecked"[^>]*>AI transcription, not yet checked\.</p>')
+        self.assertNotIn('featured-unchecked" data-f="unchecked" hidden', card)
+        self.assertIn('220 words', card)
+
+    def test_a_checked_reading_has_no_disclosure_line(self):
+        self._article('s-1111111111', 'Hunters return', LONG_TEXT)
+        self._run()
+        self.assertRegex(self.card(), r'<p class="featured-unchecked"[^>]*\bhidden\b')
+
+    def test_the_reader_words_drop_the_header_in_the_forms_tools_write(self):
+        article = 'DIED.-At the home of her son, Mrs. Cole, aged 80 years.'
+        header = ('# Transcript - Cole death notice [s-1111111111]\n\n'
+                  'Read and typed out from clip.jpg by an AI pass.\n\n[Clipping]\n\n')
+        self.assertEqual(site._reader_words(header + article).strip(), article)
+        run_in = ('AI transcription (some-model, 2026-11-23); not yet checked by a person '
+                  'against the image. Full text of the clipping: ' + article)
+        self.assertEqual(site._reader_words(run_in).strip(), article)
+        # A document's own heading and a lone mark are its words.
+        letter = '# Letter from Ruth\n\n[illegible] the wheat is in.'
+        self.assertEqual(site._reader_words(letter), letter)
 
     def test_oldest_article_is_the_one_in_the_page_and_builds_match(self):
         self._article('s-2222222222', 'Later article', LONG_TEXT, date='1890-01-01')
