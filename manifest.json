@@ -1544,7 +1544,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "7d14a5ed4cb94b8d6116d34318fda544249dfc9d97e67613c78e8e6b1511ecfa",
+      "sha256": "751fe674a0c83e316af5852cfc00aaef17032ed7c210c34204cc989166d8922d",
       "spec_version": "2.82",
       "src": "tools/lint.py"
     },
