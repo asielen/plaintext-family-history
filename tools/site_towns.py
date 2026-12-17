@@ -1100,7 +1100,7 @@ class Box:
     is the last year those records reach, so an open last box runs at
     least that far. `lived` is False for a birthplace no other record makes
     a home (take the birth away and the records there no longer put the
-    person in the town): that box ends at its last record there, the birth
+    person in the town, and none runs over years): that box ends at its last record there, the birth
     year for a birth alone, and Key facts' Lived in leaves it out."""
 
     town: Town
@@ -1155,8 +1155,8 @@ def town_boxes(marks: Iterable[Mark], death_year: int | None = None) -> list[Box
       6. Each stay left is a box, opening at its first record that is no
          newspaper item and running to the next box's opening record, the
          last to the death year. A stay only its birth establishes (take
-         the birth away and its own records no longer put the person there)
-         is a birthplace, not a home: its box ends at its last record (the
+         the birth away and its own records no longer put the person there,
+         and none of them runs over years) is a birthplace, not a home: its box ends at its last record (the
          birth year, for a birth alone) and is marked not `lived`.
 
     Pure: the records come in, the boxes go out, so the rule is tested on
@@ -1266,7 +1266,12 @@ def town_boxes(marks: Iterable[Mark], death_year: int | None = None) -> list[Box
         label = next((t for t in named if t.place_id), named[0])
         nxt = _opening(stays[n + 1]) if n + 1 < len(stays) else None
         last = max(max(m.reach, m.year) for m in own)
-        home = _establishes({'marks': [m for m in own if m.kind != BIRTH]})
+        rest = [m for m in own if m.kind != BIRTH]
+        # Without the birth: a home record, records on two dates, or one
+        # record over years there, a newspaper's too (the obituary's
+        # teacher there from 1978 to 2012).
+        home = (_establishes({'marks': rest})
+                or any(m.reach > m.year for m in rest))
         hi: int | None
         if not home:
             # Born here, and nothing after says they stayed: the box ends at

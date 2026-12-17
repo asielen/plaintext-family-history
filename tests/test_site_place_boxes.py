@@ -250,6 +250,12 @@ class TownBoxRuleTests(unittest.TestCase):
         self.assertEqual(boxes(marks, 1890), [('Millbrook', 1840, 1890)])
         self.assertTrue(town_boxes(marks, 1890)[0].lived)
 
+    def test_a_birth_and_a_career_there_over_years_lived_there(self):
+        # The obituary's teaching career in his birth town, 1978 to 2012.
+        marks = [mark('1955-03-15', BIRTH, MILLBROOK), mark('1978-01-01', NEWS, MILLBROOK, 2012)]
+        self.assertEqual(boxes(marks, 2015), [('Millbrook', 1955, 2015)])
+        self.assertTrue(town_boxes(marks, 2015)[0].lived)
+
     def test_born_and_died_in_one_town_lived_there(self):
         marks = [mark('1840-02-01', BIRTH, MILLBROOK), mark('1901-05-01', DEATH, MILLBROOK)]
         self.assertEqual(boxes(marks, 1901), [('Millbrook', 1840, 1901)])
