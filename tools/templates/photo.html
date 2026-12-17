@@ -110,7 +110,7 @@
     <h2 class="section-heading">What it shows as evidence</h2>
     <ul class="photo-claims">
       {%- for c in photo.source.claims %}
-      <li><span class="status status-{{ c.status }}">{{ c.type }}</span> {{ c.value }}{% if c.date %}, {{ c.date }}{% endif %}{% if c.place %}, {{ c.place }}{% endif %}{% if c.persons_html %}<span class="index-line">{{ c.persons_html }}</span>{% endif %}</li>
+      <li><span class="status status-{{ c.status }}">{{ c.supports if c.unworded else c.type }}</span>{% if not c.unworded %} {{ c.value }}{% endif %}{% if c.date %}, {{ c.date }}{% endif %}{% if c.place %}, {{ c.place }}{% endif %}{% if c.persons_html %}<span class="index-line">{{ c.persons_html }}</span>{% endif %}</li>
       {%- endfor %}
     </ul>
   </section>

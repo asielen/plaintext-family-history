@@ -74,6 +74,14 @@
   rule: write-biography closes with what went in and what is missing
   phrase: "Close with what went in and what is missing"
   files: [.claude/skills/write-biography/SKILL.md]
+- id: WB-01
+  rule: write-biography's what-we-know page states a gap as a gap and never fills it with a likely life
+  phrase: "Never fill a gap with a plausible life"
+  files: [.claude/skills/write-biography/SKILL.md]
+- id: WB-02
+  rule: write-biography's what-we-know page keeps research notes, ids and research shorthand off the page
+  phrase: "Internal research notes stay internal"
+  files: [.claude/skills/write-biography/SKILL.md]
 - id: WE-01
   rule: weigh-evidence uses no certification words
   phrase: "No certification words"

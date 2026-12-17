@@ -143,6 +143,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    biography_draft_waiting,
+    prose_section,
     claim_date_order_sql,
     humanize_edtf,
     is_valid_edtf,
@@ -1701,7 +1703,32 @@ def _person_has_draft_queue_backlog(conn, archive_root: Path, person_id: str) ->
     return bool(accepted_sids - cited_sids)
 
 
-def _section_hypotheses(conn, archive_root: Path) -> list[str]:
+_DRAFTS_SHOWN = 5   # the closest few; a briefing, not a backlog dump
+
+
+def _waiting_draft_biographies(conn, archive_root: Path,
+                               pid_to_pos: dict[str, int]) -> list[str]:
+    """P-ids whose `## Biography` holds an AI-DRAFT the owner has not
+    accepted (the site leaves it off the page until `fha confirm draft`),
+    closest to the home person first: the direct line by Ahnentafel number,
+    then everyone else by name. Read from the files, as the draft-queue
+    backlog is, so a draft written a minute ago counts."""
+    waiting: list[tuple[int, str, str]] = []
+    for row in conn.execute("SELECT id, name, path, status FROM persons"):
+        if str(row['status'] or '').lower() == 'merged' or not row['path']:
+            continue
+        try:
+            text = (archive_root / row['path']).read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            continue
+        if 'AI-DRAFT' in text and biography_draft_waiting(prose_section(text, 'Biography')):
+            pid = row['id']
+            waiting.append((pid_to_pos.get(pid, 1 << 30), (row['name'] or '').casefold(), pid))
+    return [pid for _pos, _name, pid in sorted(waiting)]
+
+
+def _section_hypotheses(conn, archive_root: Path,
+                        direct_line: tuple | None = None) -> list[str]:
     lines: list[str] = []
 
     # Open working answers (SPEC §17a): question entries with a guess whose
@@ -1739,6 +1766,18 @@ def _section_hypotheses(conn, archive_root: Path) -> list[str]:
             lines.append(f'- {_person_label(conn, pid)} has uncited accepted claims pending')
     else:
         lines.append('No draft-queue backlog.')
+
+    # Drafted biographies the owner has not accepted (#839). Said nothing of
+    # when there are none: the line is a lead, not a status.
+    pid_to_pos = direct_line[0] if direct_line else {}
+    drafts = _waiting_draft_biographies(conn, archive_root, pid_to_pos)
+    if drafts:
+        lines.append(f'**Drafted biographies waiting for review ({len(drafts)}):** '
+                     'left off the site until accepted with `fha confirm draft <p-id>`.')
+        for pid in drafts[:_DRAFTS_SHOWN]:
+            lines.append(f'- {_person_label(conn, pid)}')
+        if len(drafts) > _DRAFTS_SHOWN:
+            lines.append(f'- … and {len(drafts) - _DRAFTS_SHOWN} more')
 
     return lines
 
@@ -2651,7 +2690,7 @@ def run_report(
             'place-candidates': _section_place_candidates(
                 archive_root, place_candidates, place_candidates_error, places_registry),
             'event-candidates': _section_event_candidates(conn, archive_root),
-            'hypotheses': _section_hypotheses(conn, archive_root),
+            'hypotheses': _section_hypotheses(conn, archive_root, direct_line),
             'promotion-candidates': _section_promotion_candidates(
                 conn, fha_config, direct_line),
             'possible-connections': _section_possible_connections(archive_root),
