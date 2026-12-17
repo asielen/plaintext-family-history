@@ -389,6 +389,7 @@ ul.cal-news[hidden] { display: none; }
 .cal-news-card h3 a { color: var(--ink); text-decoration: none; }
 .cal-news-card h3 a:hover { color: var(--link); }
 .cal-news-excerpt { font-family: var(--font-serif); font-size: var(--text-sm); line-height: 1.6; margin: 0; color: var(--ink); }
+.cal-news-unchecked { font-size: var(--text-xs); color: var(--muted); margin: var(--space-1) 0 0; }
 ul.disc-cards { list-style: none; padding: 0; margin: 0 0 var(--space-5); display: grid; gap: var(--space-4); max-width: 52rem; }
 .disc-card { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: var(--space-4); align-items: start;
              border-top: 1px solid var(--rule); padding-top: var(--space-3); }

@@ -184,7 +184,8 @@
   <ul class="cal-news">
     {% for n in wk.news %}<li class="cal-news-card"><p class="page-kind">{{ [n[3], n[4]] | select | join(' · ') }}</p>
       <h3><a href="{{ n[6] }}">{{ n[2] }}</a></h3>{% if n[5] %}
-      <p class="cal-news-excerpt">{{ n[5] }}</p>{% endif %}</li>
+      <p class="cal-news-excerpt">{{ n[5] }}</p>{% if n[7] %}
+      <p class="cal-news-unchecked">{{ n[7] }}</p>{% endif %}{% endif %}</li>
     {% endfor %}
   </ul>
   {% endif %}

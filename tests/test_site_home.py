@@ -992,12 +992,13 @@ class HomeFamilyFirstTests(_Home):
         self._run()
         news = self._news()
         self.assertEqual(len(news), 1)
-        md, year, title, paper, when, excerpt, href = news[0]
+        md, year, title, paper, when, excerpt, href, note = news[0]
         self.assertEqual((md, year, title, paper), ('12-20', 1883, 'Hunters return', 'Fairview Champion'))
         self.assertEqual(when, '20 December 1883')
         self.assertIn('The hunting party came home', excerpt)
         self.assertLess(len(excerpt), len(LONG_TEXT))
         self.assertEqual(href, 'sources/s-1111111111.html')
+        self.assertEqual(note, '')
         panel = re.search(r'<section id="this-month".*?</section>', self.home(), re.S).group(0)
         self.assertIn('id="cal-news"', panel)
         self.assertIn('hidden', panel[panel.index('id="cal-news"'):][:120])
@@ -1060,6 +1061,21 @@ class HomeFamilyFirstTests(_Home):
         excerpt = self._news()[0][5]
         self.assertTrue(excerpt.startswith('The hunting party'), excerpt)
         self.assertNotIn('Transcription of', excerpt)
+
+    def test_an_unchecked_ai_reading_is_quoted_with_the_not_checked_note(self):
+        # Owner ruling: an unchecked AI transcript shows, with a note. The
+        # note is the short line the source page and master's cards use.
+        text = ('Read and typed out from the clipping by an AI pass. '
+                'Not yet checked against the original.\n\n' + LONG_TEXT)
+        self._article('s-1111111111', 'Hunters return', text, people=(THOMAS,))
+        self._article('s-2222222222', 'Checked one', LONG_TEXT, people=(THOMAS,), date='1884-12-20')
+        self._config('  calendar: true\n')
+        self._run()
+        by_title = {n[2]: n for n in self._news()}
+        unchecked, checked = by_title['Hunters return'], by_title['Checked one']
+        self.assertTrue(unchecked[5].startswith('The hunting party'), unchecked[5])
+        self.assertEqual(unchecked[7], 'AI transcription, not yet checked.')
+        self.assertEqual(checked[7], '')
 
     def test_a_clipping_with_no_words_on_file_still_gets_a_card_without_an_excerpt(self):
         self._article('s-1111111111', 'Picture only', None, people=(THOMAS,))

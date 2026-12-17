@@ -16,7 +16,7 @@
  * shown by date. Nothing is ranked by how near anyone is to the root person.
  * `news` holds the newspaper clippings printed on a day of the year (any
  * year): [month-day, year, title, paper, date as words, excerpt, page
- * address]; up to three whose month-day falls in the same window are shown
+ * address, note ("not yet checked" for an unchecked AI reading, else "")]; up to three whose month-day falls in the same window are shown
  * as cards, today's first, then the nearest to today. It also points the
  * calendar link at this month. Without it the section is its heading and
  * the link.
@@ -170,7 +170,7 @@
   /* The clippings of `data.news` printed on a day in the window (any year):
    * at most `max` (three), today's first, then the nearest to today, then the
    * earlier year; shown in the window's date order. Each is the record the
-   * build wrote: [month-day, year, title, paper, date, excerpt, address]. */
+   * build wrote: [month-day, year, title, paper, date, excerpt, address, note]. */
   function newsWeek(data, today, max) {
     var offsets = weekOffsets(today);
     var found = [];
@@ -207,6 +207,12 @@
       p.className = 'cal-news-excerpt';
       p.textContent = n[5];
       li.appendChild(p);
+      if (n[7]) {
+        var note = document.createElement('p');
+        note.className = 'cal-news-unchecked';
+        note.textContent = n[7];
+        li.appendChild(note);
+      }
     }
     return li;
   }

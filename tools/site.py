@@ -33743,7 +33743,8 @@ class _SiteBuilder:
         """The clippings "This week in the family" may show, as one short
         record each for `data/calendar-data.js` (`news`):
         `[month-day "12-20", year, title, paper, "20 December 1883",
-        excerpt, page address]`.
+        excerpt, page address, note]`, `note` the short "not yet checked"
+        line for an unchecked AI reading and '' otherwise.
 
         A relative opening the home page on 20 December sees the clippings
         printed on 20 December in any year, in the clipping's own words. A
@@ -33754,9 +33755,9 @@ class _SiteBuilder:
         day to fall on. The excerpt is the first `_WEEK_NEWS_OPENING_WORDS`
         words of the article itself (`_article_words`, the transcriber's
         heading, notice and page labels left out, and the headline the paper
-        printed when the title repeats it); a clipping with no transcription,
-        or one marked as an unchecked AI reading, has an empty excerpt and
-        is still a card. The paper is `_paper_or_holder`. Ordered by day of
+        printed when the title repeats it); an unchecked AI reading is quoted
+        too, with its note; a clipping with no transcription has an empty
+        excerpt and is still a card. The paper is `_paper_or_holder`. Ordered by day of
         the year, then year, then id, so two builds write the same file."""
         out = []
         for sid in self._public_newspapers():
@@ -33773,16 +33774,20 @@ class _SiteBuilder:
                 continue
             transcript, _translation = self._source_texts(sid)
             excerpt = ''
-            if transcript and not transcript['unchecked']:
+            note = ''
+            if transcript:
                 title = row['title'] or ''
                 excerpt = _opening_lines(
                     _without_printed_headline(_article_words(transcript['text']), title),
                     _WEEK_NEWS_OPENING_WORDS)
+                # An AI reading no one has checked is quoted with the short
+                # note the source page's home line uses (owner ruling).
+                note = transcript['home_line'] if transcript['unchecked'] else ''
             out.append(([f'{month:02d}-{day:02d}', year,
                          self._plain_line(row['title']) or fmt_id_display(sid),
                          self._paper_or_holder(sid),
                          _humanize_edtf(row['date_edtf']), excerpt,
-                         _rel_href(self.sources_dir / _page_filename(sid), page_dir)], sid))
+                         _rel_href(self.sources_dir / _page_filename(sid), page_dir), note], sid))
         out.sort(key=lambda t: (t[0][0], t[0][1], t[1]))
         return [rec for rec, _sid in out]
 
