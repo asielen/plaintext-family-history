@@ -635,6 +635,7 @@ from _lib import (
     walk_files,)
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
+from _lib import file_entry_is_page_copy  # noqa: E402 - a saved web page, by its suffix
 from _lib import reviewer_is_agent  # noqa: E402 - `reviewed_by:` naming an AI agent
 import site_changes  # noqa: E402 - `fha site --changed`
 import site_css  # noqa: E402 - the owner's extra style sheets
@@ -4667,6 +4668,66 @@ def _reader_words(text: str) -> str:
     paragraph with the notice. A document's own heading ("# Letter from Ruth"),
     its own `[Seal]` line and a lone mark in its words ("[illegible]") stay."""
     return _reader_header(text)[0]
+
+
+# Every picture format the archive keeps (`_lib.DOCUMENT_SUFFIXES` names the
+# same extras), so "no picture held" is never said of a .webp or .jfif scan.
+_PICTURE_SUFFIXES = frozenset(_PHOTO_SUFFIXES) | {'.jfif', '.jp2', '.jpe', '.webp', '.pdf'}
+
+
+def _reading_basis(files) -> str:
+    """What the record holds that an AI reading was made from, from its
+    `source_files` rows: 'image' (a picture or scan of the record), 'recording'
+    (audio or video and no picture), 'index' (only a saved website page or its
+    data, no picture and no recording), 'mixed' (a recording with a picture, or
+    with a page copy: the files do not say which one the words came from), or
+    '' when the files say none of these. The disclosure line is chosen from this,
+    never guessed (#871). A saved page is told by its suffix (`.html`, as
+    `_lib.file_entry_is_page_copy` does), whatever role a capture gave it; a
+    page's screenshot or data file is never "the record's picture"."""
+    picture = recording = page = False
+    for f in files:
+        role = (f['role'] or '').strip().lower()
+        path = f['path'] or ''
+        suffix = Path(path).suffix.lower()
+        if file_entry_is_page_copy(role, path) or role in ('site-data', 'webpage') or suffix == '.json':
+            page = True
+        elif suffix in _PICTURE_SUFFIXES:
+            picture = picture or role not in ('extracted-text', 'transcript', 'transcription', 'translation')
+        elif suffix in _RECORDING_SUFFIXES:
+            recording = True
+    if recording:
+        return 'mixed' if (picture or page) else 'recording'
+    if picture:
+        return 'image'
+    return 'index' if page else ''
+
+
+def _unchecked_note(basis: str, which: str = 'transcript') -> str:
+    """The line above the words of an AI reading no one has checked, on a
+    source page: it says what the reading was made from. A translation's line
+    is the same whatever the record holds. A basis the record does not state
+    keeps the line the page always had."""
+    if which != 'transcript':
+        return 'A computer wrote this translation. No one has checked it yet.'
+    if basis == 'index':
+        return ("A computer laid this out from the website's index entry. The original record "
+                'has not been seen, and no one has checked this yet.')
+    if basis == 'recording':
+        return 'A computer wrote this from the recording. No one has checked it against the recording yet.'
+    if basis == 'mixed':
+        return 'A computer wrote this. No one has checked it yet.'
+    return 'A computer read this from the image. No one has checked it against the original yet.'
+
+
+def _unchecked_home_line(basis: str) -> str:
+    """The same disclosure, short, under the home page's featured article
+    (a mixed record gets the plain line, which claims no source)."""
+    if basis == 'index':
+        return "AI copy of a website's index entry, not yet checked."
+    if basis == 'recording':
+        return 'AI transcription of the recording, not yet checked.'
+    return 'AI transcription, not yet checked.'
 
 
 # The marks a transcript uses and what each means, for the small print under
@@ -15783,8 +15844,13 @@ class _SiteBuilder:
                     "words, so the record's page shows none of them (a title at most). Move "
                     'the notes to the end of the file, then rebuild.')
             if kept:
+                # The line above an unchecked reading says what the record
+                # holds that it was read from (#871).
+                basis = _reading_basis(files)
                 out[slot] = {'text': kept, 'unchecked': unchecked, 'path': rel,
-                             'notes': notes, 'legend': _reader_legend(kept)}
+                             'notes': notes, 'legend': _reader_legend(kept),
+                             'unchecked_note': _unchecked_note(basis, 'transcript' if slot == 'transcript' else 'translation'),
+                             'home_line': _unchecked_home_line(basis)}
         return out['transcript'], out['translation']
 
     def _source_file_entries(self, sid: str, page_dir: Path) -> tuple[list[dict], list[dict]]:
@@ -33484,6 +33550,7 @@ class _SiteBuilder:
                 # An AI reading no one has checked is quoted, and the card
                 # says so under the excerpt (owner ruling).
                 'unchecked': bool(transcript['unchecked']),
+                'unchecked_line': transcript['home_line'],
                 'sort': (str(row['date_min'] or '9999'), sid),
                 'lead': leads.get(sid),
             })
