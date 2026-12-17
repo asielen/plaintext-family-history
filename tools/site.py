@@ -4439,9 +4439,15 @@ def _life_words(dates: dict | None) -> str:
     in the sheet's boxes, '' when the records give none."""
     dates = dates or {}
     b, d = _year_words(dates.get('birth')), _year_words(dates.get('death'))
-    if b and d:
-        return f'{b} to {d}'
-    return f'born {b}' if b else (f'died {d}' if d else '')
+
+    def spelled(v: str) -> str:
+        # The chart's "1895–1896" is a range, not a span: "1895 or 1896"
+        # for two years in a row, else "1895 to 1898".
+        m = re.fullmatch(r'(\d{4})–(\d{4})', v)
+        if m:
+            return f'{m.group(1)} or {m.group(2)}' if int(m.group(2)) == int(m.group(1)) + 1 else f'{m.group(1)} to {m.group(2)}'
+        return v.replace('–', ' to ')
+    return _lifespan_words(spelled(b), spelled(d))
 
 
 def _chart_unwed_unions(people: dict, key: str, children: list[str]) -> dict[str, list[str]]:
@@ -5677,7 +5683,9 @@ def _plain_year(edtf) -> str:
         if hi in ('', '..') and a:
             return f'after {a}'
         if a and b:
-            return a if a == b else f'{a} to {b}'
+            if a == b:
+                return a
+            return f'{a} or {b}' if a.isdigit() and b.isdigit() and int(b) == int(a) + 1 else f'{a} to {b}'
         return a or b
     m = re.fullmatch(r'\[\.\.(\d{4})[-\d]*\]', s)
     if m:
@@ -5787,13 +5795,31 @@ def _plain_lifespan(dates: dict | None) -> str:
     1920" when one side is itself a range or an open end, so it never reads
     as one span. '' with neither year."""
     dates = dates or {}
-    b, d = _plain_year(dates.get('birth')), _plain_year(dates.get('death'))
-    if b and d:
-        if any(' to ' in v or ' or ' in v or v.startswith(('before ', 'after ')) or '(' in v
-               for v in (b, d)):
-            return f'born {b}, died {d}'
-        return f'{b} to {d}'
-    return f'born {b}' if b else (f'died {d}' if d else '')
+    return _lifespan_words(_plain_year(dates.get('birth')), _plain_year(dates.get('death')))
+
+
+_COUNT_WORDS = ('no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten')
+
+
+def _count_word(n: int) -> str:
+    """"one", "two" ... "ten", then the figure: a small count in a sentence."""
+    return _COUNT_WORDS[n] if 0 <= n < len(_COUNT_WORDS) else str(n)
+
+
+def _lifespan_words(born: str, died: str) -> str:
+    """The one wording for a person's years wherever a list, a card or a
+    page prints them, from the two dates already in words: "1879 to about
+    1969" for a plain pair, and "born 1895 or 1896, died 19 February 1945"
+    when either side is itself a range, an open end or unconfirmed, so a
+    birth known only to a year or two never reads as a one-year life. A
+    lone side is "born ..." or "died ...". '' with neither."""
+    if born and died:
+        if any(' to ' in v or ' or ' in v or ' and ' in v
+               or v.startswith(('before ', 'after ', 'between ', 'on or ')) or '(' in v
+               for v in (born, died)):
+            return f'born {born}, died {died}'
+        return f'{born} to {died}'
+    return f'born {born}' if born else (f'died {died}' if died else '')
 
 
 def _bracketed_years(years: str) -> str:
@@ -10783,6 +10809,7 @@ class _SiteBuilder:
         # The family graph the timeline's family rows read (`_family_events`).
         self._family_kin = None
         self._close_family_memo: dict[str, dict] = {}   # `_close_family`, per person
+        self._private_kids_memo: dict[str, dict] = {}   # `_private_children`, per person
         self._life_window_memo: dict[str, tuple | None] = {}   # `_life_window`, per person
         self._family_tie_memo: dict[str, set[str]] = {}
         self._recorded_names_memo: dict[str, list[str]] = {}
@@ -17222,12 +17249,15 @@ class _SiteBuilder:
         and who, oldest first, each linked; and the places the records put
         the person, in order, each linked to its page. Children are the
         family sentences' own (`_close_family` under this build's privacy
-        rules), so a child the page may not name is neither named nor
-        counted; a stepchild is in the family sentences, not here."""
+        rules). A child the page may not name is not named, but one the
+        tree draws as a Private box is counted ("2 · Jane Hartley and one
+        not shown", `_private_children`); one the tree leaves out is
+        neither. A stepchild is in the family sentences, not here."""
         rows = []
         family = self._close_family(pid)
         kids = [o for o, t in family.items() if t['kind'] == 'child' and t['nature'] != 'step']
-        if kids:
+        hidden = sum(self._private_children(pid, page_dir).values())
+        if kids or hidden:
             # By marriage when the children have more than one other
             # parent the page names: "4 · with Arthur Penrose: Paul, Mary
             # Ann and James; with Harold Lindqvist: Joan".
@@ -17263,8 +17293,14 @@ class _SiteBuilder:
                 words = '; '.join(parts)
             else:
                 words = _and_list([self._person_link(k, page_dir) for k in self._by_life(kids)])
+            if hidden:
+                # The tree's Private boxes, counted and not named; a child
+                # the tree leaves out is in neither.
+                unseen = f'{_count_word(hidden)} not shown'
+                words = (f'{words}; {unseen}' if len(groups) > 1
+                         else f'{words} and {unseen}' if kids else 'not shown')
             rows.append({'label': 'Children', 'fact': 'children',
-                         'value': self._markup(f'{len(kids)} · {words}'),
+                         'value': self._markup(f'{len(kids) + hidden} · {words}'),
                          'place': '', 'source_html': '', 'missing': False, 'provisional': False})
         # Lived in names the towns of the place boxes beside the timeline
         # (`_person_town_boxes`), in their order, so Key facts and the
@@ -18552,11 +18588,7 @@ class _SiteBuilder:
         if born and died:
             if born.isdigit() and died.isdigit():
                 return f'{born}-{died}'
-            ranged = any(' to ' in v or ' or ' in v or ' and ' in v for v in (born, died))
-            return f'born {born}, died {died}' if ranged else f'{born} to {died}'
-        if born:
-            return f'born {born}'
-        return f'died {died}' if died else ''
+        return _lifespan_words(born, died)
 
     def build_map_page(self) -> None:
         """Write map.html when at least one place has a pin. The pins go into
@@ -21074,6 +21106,30 @@ class _SiteBuilder:
                 self.conn, pid, person_ok=person_ok, edge_ok=edge_ok, kin=self._family_kin)
         return self._close_family_memo[pid]
 
+    def _private_children(self, pid: str, page_dir: Path) -> dict:
+        """{nature: how many} of the children the shared site's tree draws
+        for this person as a blank "Private" card (a living or unknown
+        adult; `_tree_card_kind`), step ties left out. The family sentences
+        and Key facts leave such a child unnamed (`_close_family`), but the
+        tree and the Family section beside them already show the box, so
+        they count it ("2 · Jane Hartley and one not shown"): a headline
+        number of 1 over a tree of two would tell a reader the other child
+        died young. A child the tree leaves out altogether (a living
+        minor, a restricted person) is in no count. {} in the preview,
+        which names everyone."""
+        if pid not in self._private_kids_memo:
+            counts: dict = {}
+            if not self._for_preview():
+                named = {o for o, t in self._close_family(pid).items() if t['kind'] == 'child'}
+                for ch in self._build_family_wings(pid, page_dir, private_cards=True)['children']:
+                    if not ch.get('private') or ch.get('id') in named:
+                        continue
+                    nature = self._shown_parent_natures(ch['id']).get(pid)
+                    if nature != 'step':
+                        counts[nature] = counts.get(nature, 0) + 1
+            self._private_kids_memo[pid] = counts
+        return self._private_kids_memo[pid]
+
     def _family_filters(self) -> tuple:
         """This build's privacy tests for the close family, as
         (person_ok, claim_ok, edge_ok), each None for "everyone" in the
@@ -22124,9 +22180,12 @@ class _SiteBuilder:
         filters (`_family_filters`), the same reading the timeline's family
         rows use, so a page never calls a man "brother" here and
         "half-brother" further down. On the shared site a living, unknown,
-        restricted or by-request relative is left out of every sentence: not
-        named, not counted, not "a living child" (SPEC §21: a living person
-        is added to no list of the family). "Half" follows `fha relate`: a
+        restricted or by-request relative is left out of every sentence, not
+        named and not "a living child" (SPEC §21: a living person is added
+        to no list of the family); the one exception is a living adult child
+        the family tree already draws as a Private box, counted as "one not
+        shown" so the page does not say fewer children than its tree shows
+        (`_private_children`). "Half" follows `fha relate`: a
         source that says so, or a different other parent recorded on each
         side.
 
@@ -22220,11 +22279,20 @@ class _SiteBuilder:
         # Children, grouped by their other parent when there is more than one.
         # Stepchildren come after, in a sentence of their own.
         children = by_nature('child')
+        # A child the tree draws as a Private box is counted, not named
+        # ("Father of Jane and one not shown"), as Key facts counts them.
+        unseen_kids = self._private_children(pid, page_dir)
+        for nature in unseen_kids:
+            children.setdefault(nature, [])
         rank = {s: i for i, s in enumerate(spouses)}
         for nature in nature_order(children):
             if nature == 'step':
                 continue
             kids = self._by_life(children[nature])
+            n_unseen = unseen_kids.get(nature, 0)
+            unseen = (f'{_count_word(n_unseen)} not shown' if kids else
+                      f'{_count_word(n_unseen)} child{"" if n_unseen == 1 else "ren"} not shown'
+                      ) if n_unseen else ''
             lead = _cap(word('parent', nature))
             groups: dict[tuple, list[str]] = {}
             for kid in kids:
@@ -22237,7 +22305,7 @@ class _SiteBuilder:
                     and tie_ok(kid, 'parent', other)))
                 groups.setdefault(co, []).append(kid)
             if len(groups) < 2:
-                names = [self._child_text(k, page_dir) for k in kids]
+                names = [self._child_text(k, page_dir) for k in kids] + ([unseen] if unseen else [])
                 out.append(f'{lead} of {_and_list(names)}.')
                 continue
             order = sorted(groups, key=lambda co: (
@@ -22246,6 +22314,8 @@ class _SiteBuilder:
             for co in order:
                 names = _and_list([self._child_text(k, page_dir) for k in groups[co]])
                 clauses.append(f'{names} with {_and_list([link(c) for c in co])}' if co else names)
+            if unseen:
+                clauses.append(unseen)
             out.append(f'{lead} of {", and of ".join(clauses)}.')
 
         # Stepchildren: a tie the records call step, and a husband's or
@@ -33861,14 +33931,12 @@ class _SiteBuilder:
         a list writes them: "1872 to 1950", "abt. 1840 to 1903", "born 1898",
         "died 1911", or ''."""
         vitals = self._vitals_cached(pid)
-        born, died = (_humanize_edtf(v) if v else ''
-                      for v in (str(vitals.get(k) or '').strip() for k in ('birth', 'death')))
         # A side that is itself a range ("1880 to 1882") cannot be joined to
-        # the other with another "to".
-        ranged = any(' to ' in v or ' or ' in v or v.startswith(('between ', 'before ', 'after ', 'on or ')) for v in (born, died))
-        if born and died:
-            return f'born {born}, died {died}' if ranged else f'{born} to {died}'
-        return f'born {born}' if born else f'died {died}' if died else ''
+        # the other with another "to" (`_lifespan_words`); two years in a row
+        # say "1895 or 1896", as the timeline does.
+        born, died = (((site_milestones.milestone_date_words(v) or _humanize_edtf(v)) if v else '')
+                      for v in (str(vitals.get(k) or '').strip() for k in ('birth', 'death')))
+        return _lifespan_words(born, died)
 
     def _person_row(self, pid: str, page_dir: Path) -> dict | None:
         """One person as a person row (`person_row` in _parts.html,
@@ -33889,7 +33957,9 @@ class _SiteBuilder:
         face, drawn = self._row_face(pid, page_dir)
         line = self._distinguishing_line(pid)
         # "born in New York" beside "born about 1840" says born once.
-        if line.startswith('born in ') and str(years or '').startswith('born '):
+        # (Not for a lifespan, whose "born" tells a range from a lifespan.)
+        if (line.startswith('born in ') and str(years or '').startswith('born ')
+                and ', died ' not in str(years)):
             years = str(years)[len('born '):]
         return {'href': _rel_href(self.persons_dir / _page_filename(shown['id']), page_dir),
                 'name': self._maiden_form(pid, name), 'years': years,

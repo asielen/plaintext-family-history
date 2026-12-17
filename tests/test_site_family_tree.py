@@ -1321,6 +1321,71 @@ class UndatedMarriageRecordsTests(unittest.TestCase):
         self.assertIn('Wife of Abel Webb , Edwin Pryor and Calvin Hartley', self._text(self.pages['three']))
 
 
+class PrivateChildCountTests(_TreeBase):
+    """#867: Key facts and Family in brief count a child the tree draws as a
+    Private box ("2 · Jane Hartley and one not shown"), so the page never
+    says one child over a tree of two. A child the tree leaves out is in no
+    count."""
+
+    TOM, JANE, GUS, KIT = 'p-aaaaaaaaaa', 'p-bbbbbbbbbb', 'p-cccccccccc', 'p-dddddddddd'
+
+    def _family(self, *, gus_born='1950'):
+        self._seed_person(self.TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(self.JANE, 'Jane Hartley', surname='Hartley', sex='F')
+        self._seed_person(self.GUS, 'Gus Hartley', surname='Hartley', living='true')
+        for child in (self.JANE, self.GUS):
+            self._parent(child, self.TOM)
+        for pid, date in ((self.TOM, '1880'), (self.JANE, '1910'), (self.GUS, gus_born)):
+            self._seed_source('s-' + pid[2:], 'Birth', source_type='vital-record')
+            self._seed_claim('c-' + pid[2:], 's-' + pid[2:], 'birth', 'Born', date_edtf=date,
+                             persons=(pid,), roles={pid: 'child'})
+        self._seed_claim('c-tomdeath01', 's-' + self.TOM[2:], 'death', 'Died', date_edtf='1950',
+                         persons=(self.TOM,), roles={self.TOM: 'deceased'})
+        self._seed_claim('c-janedeath1', 's-' + self.JANE[2:], 'death', 'Died', date_edtf='1980',
+                         persons=(self.JANE,), roles={self.JANE: 'deceased'})
+
+    def _text(self, pid, marker):
+        page = self._page(pid)
+        i = page.index(marker)
+        return ' '.join(re.sub(r'<[^>]+>', ' ', page[i:i + 1500]).split())
+
+    def test_a_private_box_is_counted_in_key_facts_and_the_brief(self):
+        self._family()
+        self._run(linked=False)
+        facts = self._text(self.TOM, 'fact-children')
+        self.assertIn('2 · Jane Hartley and one not shown', facts)
+        brief = self._text(self.TOM, 'family-sentences')
+        self.assertIn('Father of Jane Hartley', brief)
+        self.assertIn('and one not shown.', brief)
+        self.assertNotIn('Gus', self._page(self.TOM))
+        self.assertEqual(self._hour(self.TOM).count(' private'), 1)
+
+    def test_the_preview_names_everyone(self):
+        self._family()
+        self._run(linked=True)
+        facts = self._text(self.TOM, 'fact-children')
+        self.assertIn('2 · Jane Hartley and Gus Hartley', facts)
+        self.assertNotIn('not shown', facts)
+        self.assertNotIn('not shown', self._text(self.TOM, 'family-sentences'))
+
+    def test_a_child_the_tree_leaves_out_is_not_counted(self):
+        # A living child not known to be an adult has no box.
+        self._family(gus_born='2019')
+        self._run(linked=False)
+        facts = self._text(self.TOM, 'fact-children')
+        self.assertIn('1 · Jane Hartley', facts)
+        self.assertNotIn('not shown', facts)
+        self.assertNotIn('not shown', self._text(self.TOM, 'family-sentences'))
+
+    def test_only_private_children_are_a_bare_count(self):
+        self._family()
+        self.conn.execute("UPDATE persons SET living = 'true' WHERE id = ?", (self.JANE,))
+        self._run(linked=False)
+        facts = self._text(self.TOM, 'fact-children')
+        self.assertIn('2 · not shown', facts)
+        self.assertIn('Father of two children not shown.', self._text(self.TOM, 'family-sentences'))
+
+
 class WhileTheTreeLoadsTests(_TreeBase):
     """The audit of the drawn tree (Dec 2026): the Family section is never
     blank, nothing moves when the drawing arrives, it prints readably, and

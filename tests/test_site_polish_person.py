@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -136,6 +137,72 @@ class PlainYearsOnThePageTests(_Base):
         self.assertIn('Thomas Hartley (born 1919, unconfirmed, died 1990)', cite)
         self.assertNotRegex(cite, r'\([^)]*\(')
         self.assertIn('Thomas Hartley (born 1919, unconfirmed, died 1990).', page)
+
+
+class RangeIsNotALifespanTests(unittest.TestCase):
+    """#868: a birth known only to a range never prints as a lifespan.
+    "1895 to 1896, died 19 February 1945" read as one year of life."""
+
+    def _years(self, birth, death):
+        class B:
+            def _vitals_cached(self, pid):
+                return {'birth': birth, 'death': death}
+        return site._SiteBuilder._exact_years(B(), 'p-x')
+
+    def test_the_lists_say_born_or(self):
+        self.assertEqual(self._years('1895/1896', '1945-02-19'),
+                         'born 1895 or 1896, died 19 February 1945')
+        self.assertEqual(self._years('[1895,1896]', '1945-02-19'),
+                         'born 1895 or 1896, died 19 February 1945')
+
+    def test_a_longer_range_keeps_its_born(self):
+        self.assertEqual(self._years('1895/1898', '1945'), 'born 1895 to 1898, died 1945')
+
+    def test_a_plain_pair_is_still_a_span(self):
+        self.assertEqual(self._years('1895', '1945-02-19'), '1895 to 19 February 1945')
+
+    def test_the_person_page_and_the_lists_agree(self):
+        self.assertEqual(site._plain_lifespan({'birth': '1895/1896', 'death': '1945-02-19'}),
+                         'born 1895 or 1896, died 1945')
+
+    def test_the_family_sheet_agrees(self):
+        self.assertEqual(site._life_words({'birth': '1895/1896', 'death': '1945'}),
+                         'born 1895 or 1896, died 1945')
+        self.assertEqual(site._life_words({'birth': '1895', 'death': '1945'}), '1895 to 1945')
+
+
+class PeopleNamedRangeTests(_Base):
+    """#868 on a source page: the row beside "born in" keeps its "born"."""
+
+    def test_the_people_named_row_keeps_born_for_a_range(self):
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_source(SRC, 'Census', source_type='census', people=(TOM,))
+        self._seed_claim('c-0000000001', SRC, 'birth', 'Thomas Hartley born',
+                         date_edtf='1895/1896', date_min='1895-01-01', persons=(TOM,),
+                         roles={TOM: 'child'})
+        self._seed_claim('c-0000000002', SRC, 'death', 'Thomas Hartley died',
+                         date_edtf='1945-02-19', persons=(TOM,), roles={TOM: 'deceased'})
+        # The row's line says "born in Fairview": it used to take the
+        # years' own "born" off, leaving "1895 to 1896, died ...".
+        with unittest.mock.patch.object(site._SiteBuilder, '_distinguishing_line',
+                                        return_value='born in Fairview'):
+            self._run(linked=False)
+        page = self._read(f'sources/{SRC}.html')
+        row = re.search(r'<span class="prow-years">(.*?)</span>', page).group(1)
+        self.assertEqual(row, 'born 1895 or 1896, died 19 February 1945')
+
+    def test_a_lone_birth_still_drops_the_second_born(self):
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_source(SRC, 'Census', source_type='census', people=(TOM,))
+        self._seed_claim('c-0000000001', SRC, 'birth', 'Thomas Hartley born',
+                         date_edtf='1840~', date_min='1839-01-01', persons=(TOM,),
+                         roles={TOM: 'child'})
+        with unittest.mock.patch.object(site._SiteBuilder, '_distinguishing_line',
+                                        return_value='born in Fairview'):
+            self._run(linked=False)
+        page = self._read(f'sources/{SRC}.html')
+        self.assertEqual(re.search(r'<span class="prow-years">(.*?)</span>', page).group(1),
+                         'about 1840')
 
 
 def _lines(page: str) -> list[str]:
