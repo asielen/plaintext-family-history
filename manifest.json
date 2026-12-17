@@ -153,7 +153,7 @@
     {
       "path": ".agents/skills/today/SKILL.md",
       "category": "operating",
-      "sha256": "592e2795687a833b7d44c96fe5b2c03686667249eda91dc77b0b37189f9d7336",
+      "sha256": "c00655d1ffba8e2971a535524e608c6ff773259b566fdc7cf7e79b16a29eb537",
       "spec_version": "2.83",
       "src": ".claude/skills/today/SKILL.md"
     },
@@ -342,7 +342,7 @@
     {
       "path": ".claude/skills/today/SKILL.md",
       "category": "operating",
-      "sha256": "592e2795687a833b7d44c96fe5b2c03686667249eda91dc77b0b37189f9d7336",
+      "sha256": "c00655d1ffba8e2971a535524e608c6ff773259b566fdc7cf7e79b16a29eb537",
       "spec_version": "2.83"
     },
     {
@@ -1285,7 +1285,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "3e775ca4d78427f47f558f369a715ad59ed1e715ffacebd329cbf9db6dcd8124",
+      "sha256": "0073bbf0d9af14cff7833c3fd3a7f40968c34893db230622eef2aa8608c5a62b",
       "spec_version": "2.83",
       "src": "tools/_lib.py"
     },
@@ -1635,7 +1635,7 @@
     {
       "path": ".fha/tools/report.py",
       "category": "operating",
-      "sha256": "bab162ee23fd0b97dd4c43631edbeecff9643ca9a58301ebc942a97d84e9c40b",
+      "sha256": "5ddb815bcf1beb5102fde3aa0fd2e8a3b1b9adb403de5abee9a7b15c25a24368",
       "spec_version": "2.83",
       "src": "tools/report.py"
     },
@@ -1859,7 +1859,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "72abc9ab6b5ab108865d48c26c67d84878a66948fb62869de45326f30cf105ff",
+      "sha256": "8bebf88c41d9e62b0d89c8c8d348646af2376c64e66897472e3413dc31089253",
       "spec_version": "2.83",
       "src": "tools/site.py"
     },
@@ -2286,7 +2286,7 @@
     {
       "path": ".fha/tools/templates/person.html",
       "category": "operating",
-      "sha256": "efcd71290fe107c1e73287d4a06ad30c8cd635b6a474e14d8b0034fd49d6db9c",
+      "sha256": "734d10e203fa9668f9f6f1b5bc5119c98ac3e0689fdacf90c832961f71461b16",
       "spec_version": "2.83",
       "src": "tools/templates/person.html"
     },
@@ -2798,7 +2798,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "3b61ab0bc58379d312b5e3f4e8dd7722658a4bf5a8f561303674819d737ea488",
+      "sha256": "28b725001d5f6d935bc020939875bd4fab2c65507488f48557776cb853bbbbf9",
       "spec_version": "2.83",
       "src": "TOOLING.md"
     },
