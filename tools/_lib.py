@@ -3950,21 +3950,38 @@ INDEX_SCHEMA_VERSION = 24
 PHOTOINDEX_SCHEMA_VERSION = 2
 
 
-_AGENT_REVIEWER_RE = re.compile(
-    r'^\s*(?:claude|codex|chatgpt|gpt|gemini|copilot|ai|agent|assistant|bot)\b'
-    r'|\(agent\)|\bagent\b', re.IGNORECASE)
+_AGENT_MARK_RE = re.compile(r'\(agent\)', re.IGNORECASE)
+_AGENT_NAME_RE = re.compile(
+    r'\s*(claude|codex|chatgpt|gpt|gemini|copilot|sonnet|opus|haiku|fable)(?![A-Za-z])(.*)$',
+    re.IGNORECASE | re.DOTALL)
+_AGENT_FOLLOW_RE = re.compile(r'\(|-bot\b|(?:opus|sonnet|haiku|fable)\b|v?\d', re.IGNORECASE)
 
 
 def reviewer_is_agent(reviewed_by: Any) -> bool:
     """Whether a claim's `reviewed_by:` names an AI agent rather than a person.
 
-    SPEC §8.4 defines the field as `human` or a researcher's name and has no
-    word for an agent; the archive's convention (the `(agent)` credit on
-    notes, and a standing-rule pass written as `claude (owner rule ...)`) is a
-    value that starts with an assistant's name or says "agent". Blank or
-    absent (an older claim) is not an agent: nothing says who decided.
+    SPEC §8.4: an agent writes its name followed by `(agent)` ("claude
+    (agent)"), and that is the form every tool reads. Values typed by hand
+    before that are read too, but only when they cannot be a person's name:
+    a model family as the first word (claude, codex, gpt, chatgpt, gemini,
+    copilot, sonnet, opus, haiku, fable) followed by "(", a model word or a
+    version number, or `-bot`: "claude (owner rule ...)", "Claude Opus",
+    "GPT-4o", "codex-bot". "Claude Dupont", "Claude", "Gemini Patel" and "Ai
+    Tanaka" are people. Blank or absent (an older claim) is not an agent:
+    nothing says who decided.
     """
-    return bool(reviewed_by) and _AGENT_REVIEWER_RE.search(str(reviewed_by)) is not None
+    value = str(reviewed_by or '').strip()
+    if not value:
+        return False
+    if _AGENT_MARK_RE.search(value):
+        return True
+    m = _AGENT_NAME_RE.match(value)
+    if m is None:
+        return False
+    rest = m.group(2).strip()
+    if m.group(1).lower() in ('gpt', 'chatgpt') and rest[:1] == '-':
+        return True
+    return _AGENT_FOLLOW_RE.match(rest) is not None
 
 
 CACHE_SCHEMA_KEY = 'schema_version'

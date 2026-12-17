@@ -27,10 +27,13 @@ MIXED_LINE = 'Last checked by the family on 1 June 2026. Some facts have only ha
 class ReviewerIsAgentTests(unittest.TestCase):
 
     def test_agents_and_people(self):
-        for name in ('claude', 'Claude (owner rule 2026-07-15)', 'codex', 'AI', 'agent',
-                     'gpt-5 (bulk pass)'):
+        for name in ('claude (agent)', 'Sonnet 5 (agent)', 'someone (AGENT)',
+                     'claude (owner rule 2026-07-15)', 'Claude Opus', 'claude sonnet 5',
+                     'codex-bot', 'GPT-4o', 'gemini 2.5', 'copilot (bulk pass)'):
             self.assertTrue(reviewer_is_agent(name), name)
-        for name in ('human', 'Ruth Cole', 'Claudia Hartley', '', None):
+        for name in ('human', 'Ruth Cole', 'Claudia Hartley', 'Claude Dupont', 'Claude',
+                     'Jean-Claude Martin', 'Ai Tanaka', 'Gemini Patel', 'Bot',
+                     'travel agent Mary', 'AI-assisted by owner', 'gpt', '', None):
             self.assertFalse(reviewer_is_agent(name), name)
 
 
