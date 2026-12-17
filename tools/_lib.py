@@ -3940,11 +3940,33 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # `persons:` leaves out, so a shared site counts them as named (SPEC §21). A
 # v22 index has no table, and a living informant named only there would let
 # the record's words publish; bump to force the rebuild.
-INDEX_SCHEMA_VERSION = 23
+# 24: claims.reviewed_by, who made the review decision (SPEC §8.4), so the
+# site can say "reviewed by AI, not yet checked by a person" instead of
+# "Facts last checked". A v23 index has no column, so bump to force the rebuild.
+INDEX_SCHEMA_VERSION = 24
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
 PHOTOINDEX_SCHEMA_VERSION = 2
+
+
+_AGENT_REVIEWER_RE = re.compile(
+    r'^\s*(?:claude|codex|chatgpt|gpt|gemini|copilot|ai|agent|assistant|bot)\b'
+    r'|\(agent\)|\bagent\b', re.IGNORECASE)
+
+
+def reviewer_is_agent(reviewed_by: Any) -> bool:
+    """Whether a claim's `reviewed_by:` names an AI agent rather than a person.
+
+    SPEC §8.4 defines the field as `human` or a researcher's name and has no
+    word for an agent; the archive's convention (the `(agent)` credit on
+    notes, and a standing-rule pass written as `claude (owner rule ...)`) is a
+    value that starts with an assistant's name or says "agent". Blank or
+    absent (an older claim) is not an agent: nothing says who decided.
+    """
+    return bool(reviewed_by) and _AGENT_REVIEWER_RE.search(str(reviewed_by)) is not None
+
+
 CACHE_SCHEMA_KEY = 'schema_version'
 
 # The `meta` row `fha photoindex` stamps with the fha.yaml settings the catalog

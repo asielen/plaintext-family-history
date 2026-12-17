@@ -101,6 +101,6 @@
   <p class="fgs-held">{{ f.private }} {% if f.children %}more {% endif %}{{ 'child is' if f.private == 1 else 'children are' }} not shown, because they may still be living.</p>
   {%- endif %}
 
-  <p class="note family-cite">Cite this page: {{ site_title }}, &ldquo;{{ f.title }}, family group.&rdquo;{% if f.updated %} Last updated {{ f.updated }}.{% endif %}</p>
+  <p class="note family-cite">Cite this page: {{ site_title }}, &ldquo;{{ f.title }}, family group.&rdquo;{% if f.updated %} {{ f.updated }}{% endif %}</p>
 </article>
 {% endblock %}

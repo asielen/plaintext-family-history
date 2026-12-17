@@ -7,7 +7,7 @@
 {#- The foot of a printed person page (#707): whose page it is and when its
     facts were last checked, so a handout passed on still says both. #}
 {% block print_note %}Printed from {{ site_title }}: {{ person.name }}{% if person.years_bracketed %} {{ person.years_bracketed }}{% endif %}.
-  {%- if person.last_updated %} Facts last checked {{ person.last_updated_long or person.last_updated }}.{% endif %}{% endblock %}
+  {%- if person.last_updated %} {{ person.last_updated }}{% endif %}{% endblock %}
 {% block content %}
 <article class="person">
   {#- The portrait in its own shape, cut only past 1:2 or 2:1, around the
@@ -631,7 +631,7 @@
   {#- How to cite this page, and when its facts were last checked (#606).
       The date is the latest review of an accepted claim about the person,
       read from the records, so two builds print the same page. -#}
-  {{ cite_line(person.name ~ ((' ' ~ person.years_bracketed) if person.years_bracketed else ''), site_title, person.last_updated_long or person.last_updated) }}
+  {{ cite_line(person.name ~ ((' ' ~ person.years_bracketed) if person.years_bracketed else ''), site_title, person.last_updated) }}
 
 </article>{% if person.has_play %}
 {% include "_recording_script.html" %}{% endif %}

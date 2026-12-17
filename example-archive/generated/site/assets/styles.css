@@ -1428,6 +1428,8 @@ ol.footnotes li:target { background: color-mix(in srgb, var(--accent) 10%, trans
   font-family: var(--font-sans); font-size: var(--text-sm); color: var(--ink-soft);
   text-decoration: underline dotted; text-underline-offset: 0.2em; white-space: nowrap; }
 .fact-word:hover, .fact-word[aria-expanded="true"] { color: var(--ink); text-decoration-style: solid; }
+.fact-ai { font-family: var(--font-sans); font-size: var(--text-sm); color: var(--ink-soft);
+  white-space: nowrap; }
 .fn-more { display: inline-block; min-height: 24px; line-height: 24px; padding: 0 0.15em;
   font-family: var(--font-sans); font-size: var(--text-sm); color: var(--ink-soft);
   text-decoration: underline dotted; text-underline-offset: 0.2em; white-space: nowrap; }
