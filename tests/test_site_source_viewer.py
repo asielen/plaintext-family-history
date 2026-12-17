@@ -25,6 +25,7 @@ import subprocess
 import sys
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -214,6 +215,139 @@ class RecordViewerPageTests(_Record):
         self.birth('c-eeeeeeeeee', SID, MARGARET, '1845')
         self.build()
         self.assertNotIn('data-viewer', self.page(SID))
+
+
+@unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
+class RecordViewerRolesAndRescansTests(_Record):
+    """A captured clipping opens on the clipping and names each picture for
+    what it is (#859); a scanned manuscript counts its pages, not its
+    rescans and format copies (#870)."""
+
+    def scans(self, roles, text=None, missing=(), withheld=()):
+        """One picture per role, in the order given (a role may be a pair of
+        (role, is_primary)); returns the built page."""
+        from PIL import Image
+        self.seed_couple()
+        self.source(SID, 'Letter from Margaret', source_type='letter', date='1880')
+        self.birth('c-eeeeeeeeee', SID, MARGARET, '1845')
+        for n, role in enumerate(roles):
+            primary = 0
+            if isinstance(role, tuple):
+                role, primary = role
+            rel = f'documents/letters/letter-{n}-{role}_{SID}.jpg'
+            img = self.root / rel
+            img.parent.mkdir(parents=True, exist_ok=True)
+            if role not in missing:
+                Image.new('RGB', (600, 900), (30 + 20 * n, 120, 150)).save(img)
+            self.conn.execute('INSERT INTO source_files(source_id, path, role, is_primary) VALUES (?,?,?,?)',
+                              (SID, rel, role, primary))
+        if text:
+            self.file(SID, f'documents/letters/letter-transcript_{SID}.txt', 'transcript', text=text)
+        real = site._SiteBuilder._source_file_withheld
+        with unittest.mock.patch.object(
+                site._SiteBuilder, '_source_file_withheld',
+                lambda this, path: any(f'-{w}_' in path for w in withheld) or real(this, path)):
+            self.build()
+        return self.page(SID)
+
+    def labels(self, page):
+        if 'class="ws-film"' not in page:
+            return []
+        film = page[page.index('class="ws-film"'):]
+        return re.findall(r'<span class="ws-film-label">([^<]*)</span>', film[:film.index('</ol>')])
+
+    def test_a_clipping_opens_on_the_clipping_and_every_picture_is_named_for_what_it_is(self):
+        # The capture marks the annotated composite as the main image and lists it first.
+        page = self.scans([('annotated', 1), 'clipping', 'page'])
+        self.assertEqual(self.labels(page), ['The clipping', 'Where it sits on the page', 'Full page'])
+        self.assertIn('data-viewer-chip aria-live="polite">The clipping · 1 of 3</p>', page)
+        self.assertNotIn('Page 1 of 3', page)
+        # The picture shown first is the clipping's own file.
+        first = re.search(r'<figure class="ws-item"[^>]*data-label="The clipping"[^>]*>\s*<div class="ws-frame"><img src="([^"]+)"', page)
+        self.assertIsNotNone(first)
+        self.assertEqual(re.search(r'href="([^"]+)" data-viewer-show="1"', page).group(1), first.group(1))
+
+    def test_pages_of_a_record_with_no_clipping_keep_their_page_numbers(self):
+        page = self.scans(['page', 'page', 'page'])
+        self.assertEqual(self.labels(page), ['Page 1', 'Page 2', 'Page 3'])
+        self.assertIn('>Page 1 of 3</p>', page)
+
+    def test_rescans_and_format_copies_sit_behind_other_scans_of_their_page(self):
+        page = self.scans(['page-1', 'page-2', 'page-2-rescan-a', 'page-2-jpg-copy',
+                           'page-3', 'page-3-copy-b-jpg-copy'])
+        self.assertEqual(self.labels(page), ['Page 1', 'Page 2', 'Page 3'])
+        self.assertIn('>Page 1 of 3</p>', page)
+        self.assertEqual(len(re.findall(r'data-viewer-item="\d"', page)), 3)
+        # Page 2's control lists its two other scans, page 3's its one; page 1 has none.
+        controls = re.findall(r'<details class="ws-others" data-viewer-for="(\d)">(.*?)</details>', page, re.S)
+        self.assertEqual([(n, len(re.findall(r'<a ', body))) for n, body in controls], [('2', 2), ('3', 1)])
+        self.assertIn('Other scans of this page', controls[0][1])
+        # A rescan is not listed again under Files.
+        self.assertEqual(page.count('Page 2 rescan a'), 1)
+        self.assertEqual(page.count('Page 3 copy b jpg copy'), 1)
+
+    def test_a_rescan_is_not_the_page_shown_when_a_plain_scan_exists(self):
+        # The rescan is listed first; the page still opens on the plain scan.
+        page = self.scans(['page-1-rescan-a', 'page-1'])
+        self.assertEqual(self.labels(page), [])   # one picture: no strip
+        self.assertIn('data-viewer-item="1"', page)
+        self.assertNotIn('data-viewer-item="2"', page)
+        others = re.search(r'<details class="ws-others"[^>]*>(.*?)</details>', page, re.S).group(1)
+        self.assertIn('Page 1 rescan a', others)
+        self.assertEqual(len(re.findall(r'<a ', others)), 1)
+
+    def test_two_pictures_of_one_kind_never_share_a_name(self):
+        page = self.scans(['clipping', 'clipping', 'page'])
+        self.assertEqual(self.labels(page), ['The clipping, part 1', 'The clipping, part 2', 'Full page'])
+
+    def test_two_full_pages_are_numbered(self):
+        page = self.scans([('page', 1), 'clipping', 'page'])
+        self.assertEqual(self.labels(page), ['The clipping', 'Full page 1', 'Full page 2'])
+
+    def test_pages_are_ordered_and_named_by_the_number_in_their_role(self):
+        page = self.scans(['page-1', 'page-10-jpg-copy', 'page-10', 'page-2'])
+        self.assertEqual(self.labels(page), ['Page 1', 'Page 2', 'Page 10'])
+        self.assertEqual(page.count('Page 10 jpg copy'), 1)   # behind "Other scans", not a page
+
+    def test_the_main_image_the_owner_chose_is_still_the_page_it_opens_on(self):
+        page = self.scans(['page-1', 'page-2', ('page-3', 1)])
+        self.assertEqual(self.labels(page), ['Page 3', 'Page 1', 'Page 2'])
+        self.assertIn('data-viewer-chip aria-live="polite">Page 3 · 1 of 3</p>', page)
+
+    def test_the_picture_a_list_shows_is_the_page_the_viewer_opens_on(self):
+        from PIL import Image
+        page = self.scans(['page-2', 'page-1'])   # page-1 is the second file: red 50
+        opens = re.search(r'<img src="([^"]+)"', page[page.index('data-viewer-item="1"'):]).group(1)
+        index = ((self.out / 'sources.html').read_text(encoding='utf-8')
+                 + (self.out / 'data' / 'sources-data.js').read_text(encoding='utf-8'))
+        listed = re.search(r'(media/thumbs/[^"\'\\ ]+\.\w+)', index)
+        self.assertIsNotNone(listed)
+
+        def red(href):
+            return Image.open((self.out / 'sources' / href).resolve()).convert('RGB').getpixel((5, 5))[0]
+        self.assertAlmostEqual(red('../' + listed.group(1)), red(opens), delta=6)
+        self.assertAlmostEqual(red(opens), 50, delta=6)
+
+    def _list_thumb_red(self):
+        from PIL import Image
+        index = ((self.out / 'sources.html').read_text(encoding='utf-8')
+                 + (self.out / 'data' / 'sources-data.js').read_text(encoding='utf-8'))
+        listed = re.search(r'(media/thumbs/[^"\'\\ ]+\.\w+)', index)
+        self.assertIsNotNone(listed)
+        return Image.open((self.out / 'sources' / '..' / listed.group(1)).resolve()).convert('RGB').getpixel((5, 5))[0]
+
+    def test_a_missing_scan_does_not_change_the_page_the_list_shows(self):
+        # page-1 is the second file (red 50); the unnumbered note is missing on disk.
+        self.scans(['page-2', 'page-1', 'note'], missing=('note',))
+        self.assertAlmostEqual(self._list_thumb_red(), 50, delta=6)
+
+    def test_a_held_back_scan_does_not_change_the_page_the_list_shows(self):
+        self.scans(['page-2', 'page-1', 'note'], withheld=('note',))
+        self.assertAlmostEqual(self._list_thumb_red(), 50, delta=6)
+
+    def test_a_format_copy_with_no_original_page_is_one_page_not_two(self):
+        page = self.scans(['page-1', 'page-2-jpg-copy', 'page-2-rescan-b'])
+        self.assertEqual(self.labels(page), ['Page 1', 'Page 2'])
 
 
 @unittest.skipUnless(site._PIL_AVAILABLE and CHROME, 'Pillow or Chrome is not installed')

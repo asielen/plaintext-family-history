@@ -24,6 +24,9 @@
             words shown under the table while it is in view, `faces` the
             boxes drawn over it ([{'face', 'label', 'unknown', 'left', 'top',
             'width', 'height'}], fractions of the picture in percent),
+            `others` ([{'label', 'href'}]) the other scans of the same page
+            (rescans, format copies), behind an "Other scans of this page"
+            control under the table, shown while the page is in view;
             `crowded` the class for names that would cover a face or one
             another on a phone without script, 'faces-crowded-small' (then
             a phone shows the frames alone, and a name only for the face
@@ -98,10 +101,23 @@
   {%- endif %}
 </div>
 {%- set captioned = items | selectattr('caption') | list %}
-{%- if captioned %}
+{%- set with_others = items | selectattr('others') | list %}
+{%- if captioned or with_others %}
 <div class="ws-caption">
-  {%- for it in captioned %}
+  {%- for it in items %}
+  {%- if it.caption %}
   <p data-viewer-for="{{ it.index }}">{{ it.caption }}</p>
+  {%- endif %}
+  {%- if it.others %}
+  <details class="ws-others" data-viewer-for="{{ it.index }}">
+    <summary>Other scans of this page ({{ it.others | length }})</summary>
+    <ul>
+      {%- for o in it.others %}
+      <li><a href="{{ o.href }}" target="_blank" rel="noopener">{{ o.label }}</a></li>
+      {%- endfor %}
+    </ul>
+  </details>
+  {%- endif %}
   {%- endfor %}
 </div>
 {%- endif %}
