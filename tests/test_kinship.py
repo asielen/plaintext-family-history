@@ -876,6 +876,138 @@ class MarriageAnswerTests(unittest.TestCase):
         self.assertIsNone(_lib.marriage_answer(g, 'x', 'x'))
 
 
+def _remote_cousins(depth_a: int, depth_b: int, extra_people=None, spouses=()):
+    """Two lines down from one remote ancestor 'anc': 'a0'..'a{depth_a-1}'
+    and 'b0'..'b{depth_b-1}', where a{k} is a child of a{k-1}. The last of
+    each line is the person; their gens are (depth_a, depth_b)."""
+    sexes = {'anc': 'M'}
+    parents = []
+    for tag, depth in (('a', depth_a), ('b', depth_b)):
+        for k in range(depth):
+            sexes[f'{tag}{k}'] = 'M'
+            parents.append((f'{tag}{k}', 'anc' if k == 0 else f'{tag}{k - 1}', None))
+    sexes.update(extra_people or {})
+    return sexes, parents
+
+
+class MarriageBeforeDistantBloodTests(unittest.TestCase):
+    """A husband, wife or close in-law who is also a distant blood cousin is
+    called what the family calls them; the cousin fact follows."""
+
+    def test_a_wife_who_is_a_seventh_cousin_once_removed_is_a_wife(self):
+        sexes, parents = _remote_cousins(8, 9)
+        sexes['a7'] = 'F'
+        g = _mg(sexes, parents=parents, spouses=[('a7', 'b8', None, None)])
+        self.assertEqual(_lib.blood_answer(g, 'a7', 'b8')['relationship'],
+                         'seventh cousin once removed')
+        r = kin_relationship(g, 'b8', 'a7')
+        self.assertEqual((r['words'], r['kind'], r['path'], r['also']),
+                         ('wife', 'marriage', 'wife', 'seventh cousin once removed'))
+        r = kin_relationship(g, 'a7', 'b8')
+        self.assertEqual((r['words'], r['also']), ('husband', 'seventh cousin once removed'))
+        both = _lib.kinship_answer(g, 'a7', 'b8')
+        self.assertEqual(both['blood']['relationship'], 'seventh cousin once removed')
+        self.assertEqual(both['by_marriage']['relationship'], 'wife')
+
+    def test_a_father_in_law_who_is_a_sixth_cousin_is_a_father_in_law(self):
+        sexes, parents = _remote_cousins(7, 7)
+        sexes.update({'w': 'F'})
+        parents.append(('w', 'a6', None))          # a6 is w's father
+        g = _mg(sexes, parents=parents, spouses=[('w', 'b6', None, None)])
+        # a6 is b6's sixth cousin by blood, and the father of b6's wife.
+        self.assertIn('sixth cousin', _lib.blood_answer(g, 'a6', 'b6')['relationship'])
+        r = kin_relationship(g, 'b6', 'a6')
+        self.assertEqual((r['words'], r['kind'], r['also']),
+                         ('father-in-law', 'marriage', _lib.blood_answer(g, 'a6', 'b6')['relationship']))
+
+    def test_a_first_cousin_who_married_in_stays_a_first_cousin(self):
+        # Near blood keeps its word, as before: a cousin marriage is both
+        # and the nearer tie is the blood one.
+        sexes, parents = _remote_cousins(2, 2)
+        sexes['a1'] = 'F'
+        g = _mg(sexes, parents=parents, spouses=[('a1', 'b1', None, None)])
+        r = kin_relationship(g, 'b1', 'a1')
+        self.assertEqual((r['words'], r['kind']), ('first cousin', 'blood'))
+        self.assertNotIn('also', r)
+        self.assertIsNone(_lib.kinship_answer(g, 'a1', 'b1')['by_marriage'])
+
+    def test_a_distant_cousin_who_is_not_married_in_stays_a_cousin(self):
+        sexes, parents = _remote_cousins(8, 9)
+        g = _mg(sexes, parents=parents)
+        r = kin_relationship(g, 'b8', 'a7')
+        self.assertEqual((r['words'], r['kind']), ('seventh cousin once removed', 'blood'))
+        self.assertNotIn('also', r)
+
+    def test_the_reunion_list_puts_the_wife_among_the_marriages(self):
+        sexes, parents = _remote_cousins(8, 9)
+        sexes['a7'] = 'F'
+        g = _mg(sexes, parents=parents, spouses=[('a7', 'b8', None, None)])
+        rows = {r['pid']: r for r in _lib.kinship_relatives(g, 'b8')}
+        self.assertEqual((rows['a7']['kind'], rows['a7']['relationship'], rows['a7']['also']),
+                         ('by-marriage', 'wife', 'seventh cousin once removed'))
+
+
+class DistantWifeKeepsHerOtherTiesTests(unittest.TestCase):
+    """A wife who is also a distant cousin still brings her own relatives
+    into the reunion list, and the list carries the cousin word."""
+
+    def test_her_first_husband_stays_on_the_list(self):
+        sexes, parents = _remote_cousins(8, 9)
+        sexes.update({'a7': 'F', 'h1': 'M'})
+        g = _mg(sexes, parents=parents,
+                spouses=[('a7', 'b8', None, None), ('a7', 'h1', None, None)])
+        rows = {r['pid']: r for r in _lib.kinship_relatives(g, 'b8')}
+        self.assertEqual(rows['a7']['relationship'], 'wife')
+        self.assertIn('h1', rows)
+        self.assertEqual(rows['h1']['kind'], 'by-marriage')
+
+    def test_the_cousin_fact_keeps_its_may_be_half_caveat(self):
+        # Only one parent is recorded on each line, so the cousin tie may
+        # be half: the "also" fact must say so wherever it is shown.
+        sexes, parents = _remote_cousins(4, 4)
+        sexes['a3'] = 'F'
+        g = _mg(sexes, parents=parents, spouses=[('a3', 'b3', None, None)])
+        blood = _lib.blood_answer(g, 'a3', 'b3')
+        self.assertIsNone(blood['half'])
+        r = kin_relationship(g, 'b3', 'a3')
+        self.assertEqual(r['words'], 'wife')
+        self.assertEqual(r['also_note'], blood['note'])
+        row = {x['pid']: x for x in _lib.kinship_relatives(g, 'b3')}['a3']
+        self.assertIsNone(row['also_half'])
+        self.assertEqual(row['also_half_relationship'], blood['half_relationship'])
+        import relate
+        self.assertIn(f"(may be {blood['half_relationship']})", relate._row_words(row))
+        for key in ('also_half', 'also_half_relationship'):
+            self.assertIn(key, relate._EVERYONE_KEYS)
+
+    def test_every_cousin_line_follows_the_marriage_word(self):
+        # Second cousins through x and third cousins through y, and married:
+        # the wife keeps both lines, as a blood answer would list them.
+        sexes = {p: 'M' for p in ('x', 'a1', 'a2', 'b1', 'b2', 'y', 'ya1', 'ya2', 'yb1', 'yb2',
+                                  'yb3', 'b3', 'ya3', 'ma', 'mb')}
+        sexes.update({'a3': 'F', 'ma': 'F', 'mb': 'F'})
+        parents = [('a1', 'x', None), ('a2', 'a1', None), ('a3', 'a2', None),
+                   ('b1', 'x', None), ('b2', 'b1', None), ('b3', 'b2', None),
+                   ('ya1', 'y', None), ('ya2', 'ya1', None), ('ya3', 'ya2', None),
+                   ('yb1', 'y', None), ('yb2', 'yb1', None), ('yb3', 'yb2', None),
+                   ('a3', 'ma', None), ('b3', 'mb', None),
+                   ('ma', 'ya3', None), ('mb', 'yb3', None)]
+        g = _mg(sexes, parents=parents, spouses=[('a3', 'b3', None, None)])
+        blood = _lib.blood_answer(g, 'a3', 'b3')
+        self.assertGreater(len(blood['routes']), 1)
+        self.assertEqual(blood['gens_a'], 3)
+        row = {x['pid']: x for x in _lib.kinship_relatives(g, 'b3')}['a3']
+        self.assertEqual(row['relationship'], 'wife')
+        self.assertEqual(row['also_routes'], blood['routes'])
+        import relate
+        self.assertIn('through another line', relate._row_words(row))
+        self.assertIn('also_routes', relate._EVERYONE_KEYS)
+
+    def test_relate_all_json_carries_also(self):
+        import relate
+        self.assertIn('also', relate._EVERYONE_KEYS)
+
+
 class KinRelationshipByMarriageTests(unittest.TestCase):
     """A page reads a tie by marriage as one short label with its kind, and a
     step tie the dates cannot settle carries the dates note."""
