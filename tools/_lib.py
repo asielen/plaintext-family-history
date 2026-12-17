@@ -2257,11 +2257,40 @@ def _registered_place_parts(conn: Any, place_id: Any) -> tuple[str, ...]:
     return tuple(x for x in names + above if x)
 
 
+def _path_part_country(part: str) -> str:
+    """The country a folded path part names ("usa", "u s a", "united states of
+    america" are all "united states"), else ''. Reads the census country
+    table's spellings; England and Wales stay two names here."""
+    squeezed = part.replace(' ', '')
+    if squeezed in ('us', 'usa'):
+        return 'united states'
+    key = _CENSUS_COUNTRY_NAMES.get(part)
+    # The table also maps each state and province to its country: a state is
+    # a place of its own here, not a country.
+    if key is None or any(part in names for names in _CENSUS_STATE_NAMES.values()):
+        return ''
+    return key.lower() if key in ('United States', 'Canada') else part
+
+
 def _registered_place_is_coarser(coarse: tuple[str, ...], fine: tuple[str, ...]) -> bool:
     """Whole paths, smallest first: the coarser is the finer's exact trailing
     part ("Kansas, USA" ends "Fairview, Breton County, Kansas, USA"; "Washington,
-    USA" does not end "Washington, Daviess County, Indiana, USA")."""
-    return bool(coarse) and len(coarse) < len(fine) and fine[-len(coarse):] == coarse
+    USA" does not end "Washington, Daviess County, Indiana, USA"). A country
+    written one way or not at all ("Kansas", "Kansas, United States") is no
+    difference, but two different countries are. Two entries with the same full
+    path are one place; two with the same bare name ("Springfield") are not
+    known to be."""
+    if not coarse or not fine:
+        return False
+    cc = _path_part_country(coarse[-1])
+    fc = _path_part_country(fine[-1])
+    if cc and fc and cc != fc:
+        return False
+    if (coarse[:-1] + (cc,) if cc else coarse) == (fine[:-1] + (fc,) if fc else fine):
+        return len(coarse) > 1   # one full path twice is one place; a bare name is not enough to say
+    rc = coarse[:-1] if cc else coarse
+    rf = fine[:-1] if fc else fine
+    return len(rc) <= len(rf) and rf[len(rf) - len(rc):] == rc
 
 
 def place_is_coarser(conn: Any, coarse_id: Any, fine_id: Any) -> bool:
@@ -2271,6 +2300,8 @@ def place_is_coarser(conn: Any, coarse_id: Any, fine_id: Any) -> bool:
     chain = place_within_chain(conn, fine_id)
     if str(coarse_id) in chain[1:]:
         return True
+    if str(coarse_id) == str(fine_id):
+        return False
     return _registered_place_is_coarser(_registered_place_parts(conn, coarse_id),
                                         _registered_place_parts(conn, fine_id))
 

@@ -102,6 +102,45 @@ class FullPathTests(unittest.TestCase):
             claim_places_rule_out(c, _p('a'), _p('b'))
 
 
+class CountrySpellingTests(unittest.TestCase):
+    """A country written another way, or left off, is no difference."""
+
+    def setUp(self):
+        self.c = _conn([
+            ('town', 'Fairview', TOWN, None),
+            ('k1', 'Kansas', 'Kansas', None),
+            ('k2', 'Kansas', 'Kansas, United States', None),
+            ('k3', 'Kansas', 'Kansas, U.S.A.', None),
+            ('k4', 'Kansas', None, None),
+            ('town2', 'Fairview', 'Fairview, Breton County, Kansas', None),
+            ('town3', 'Fairview', 'Fairview, Breton County, Kansas, United States of America', None),
+            ('kca', 'Kansas', 'Kansas, Canada', None),
+            ('usa', 'USA', 'USA', None),
+            ('wtown', 'Washington', 'Washington, Daviess County, Indiana, USA', None),
+            ('wstate', 'Washington', 'Washington, USA', None),
+            ('wdc', 'Washington', 'Washington, D.C., USA', None)])
+
+    def test_a_state_written_with_another_country_spelling_agrees(self):
+        for k in ('k1', 'k2', 'k3', 'k4'):
+            self.assertFalse(claim_places_rule_out(self.c, _p('town'), _p(k)), k)
+            self.assertFalse(claim_places_rule_out(self.c, _p(k), _p('town')), k)
+
+    def test_the_same_town_written_with_and_without_the_country_agrees(self):
+        self.assertFalse(claim_places_rule_out(self.c, _p('town'), _p('town2')))
+        self.assertFalse(claim_places_rule_out(self.c, _p('town2'), _p('town3')))
+        self.assertFalse(claim_places_rule_out(self.c, _p('town'), _p('town3')))
+
+    def test_two_different_countries_still_rule_out(self):
+        self.assertTrue(claim_places_rule_out(self.c, _p('town'), _p('kca')))
+
+    def test_a_country_alone_agrees_with_a_town_in_it(self):
+        self.assertFalse(claim_places_rule_out(self.c, _p('town'), _p('usa')))
+
+    def test_washington_cases_still_rule_out(self):
+        self.assertTrue(claim_places_rule_out(self.c, _p('wtown'), _p('wstate')))
+        self.assertTrue(claim_places_rule_out(self.c, _p('wdc'), _p('wstate')))
+
+
 class LintSharesTheRuleTests(unittest.TestCase):
     def test_lint_conn_judges_a_town_and_its_state_as_compare_does(self):
         import lint
