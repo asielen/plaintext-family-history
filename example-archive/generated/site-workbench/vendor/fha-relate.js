@@ -720,10 +720,26 @@
     return ranked ? ranked[4] : null;
   }
 
-  /* Both answers `fha relate` prints: by marriage only with no blood line. */
+  /* A husband, wife or close in-law who is also a distant blood relative
+   * (beyond a first cousin) keeps the marriage tie in front, the blood word
+   * second (`_kin_marriage_over_blood`). */
+  function marriageOverBlood(g, a, b, blood, life) {
+    var ga = blood.gens_a, gb = blood.gens_b;
+    if (Math.min(ga, gb) < 1) return null;
+    if ((ga <= 2 && gb <= 2)) return null;
+    var ranked = marriageRanked(g, a, b, life);
+    if (ranked && (ranked[4].kind === 'spouse' || (ranked[4].kind === 'in-law' && ranked[0] <= 3))) {
+      return ranked[4];
+    }
+    return null;
+  }
+
+  /* Both answers `fha relate` prints: by marriage only with no blood line,
+   * except a husband, wife or close in-law who is also a distant cousin. */
   function kinshipAnswer(g, a, b, life) {
     var blood = bloodAnswer(g, a, b);
-    var ranked = blood ? null : marriageRanked(g, a, b, life);
+    if (blood) return { blood: blood, by_marriage: marriageOverBlood(g, a, b, blood, life) };
+    var ranked = marriageRanked(g, a, b, life);
     return { blood: blood, by_marriage: ranked ? ranked[4] : null };
   }
 
@@ -779,6 +795,10 @@
   function describe(g, a, b, life) {
     if (a === b) return { kind: 'same' };
     var ans = kinshipAnswer(g, b, a, life);
+    if (ans.blood && ans.by_marriage) {
+      return { kind: 'marriage', marriage: ans.by_marriage, also: ans.blood.relationship, alsoNote: ans.blood.note,
+               alsoBlood: ans.blood };
+    }
     if (ans.blood) return { kind: 'blood', blood: ans.blood };
     if (ans.by_marriage) return { kind: 'marriage', marriage: ans.by_marriage };
     var path = kinshipPath(g, a, b);
@@ -800,6 +820,24 @@
     return names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
   }
 
+  /* Every blood line as a list when there is more than one, nearest first. */
+  function routesHtml(g, A, routes, shown, canPick) {
+    var esc = Charts.esc;
+    if (routes.length < 2) return '';
+    var out = '<p>They are related in more than one way, nearest first:</p><ol class="relate-routes">';
+    routes.forEach(function (r, i) {
+      var label = r.common_ancestors.length === 1 ? 'common ancestor ' : 'common ancestors ';
+      var tail = '';
+      if (i === shown) tail = ' <span class="note">(shown in the tree)</span>';
+      else if (canPick) {
+        tail = ' <button type="button" class="chart-link" data-relate-route="' + i + '">Show in the tree</button>';
+      }
+      out += '<li>' + A + '\'s ' + esc(routeWord(r)) + ' <span class="note">(' + label +
+        esc(listNames(g, r.common_ancestors)) + ')</span>' + tail + '</li>';
+    });
+    return out + '</ol>';
+  }
+
   /* The answer for one pair as HTML: the sentence, the note or hedge, and
    * every blood line when there is more than one. `shown` is the route the
    * tree draws; with `canPick` each other line has "Show in the tree". */
@@ -817,25 +855,16 @@
       var bl = d.blood;
       out += '<p class="relate-words"><b>' + B + '</b> is ' + A + '\'s <b>' + esc(bl.relationship) + '</b>.</p>';
       if (bl.note) out += '<p class="note">' + esc(bl.note) + '</p>';
-      if (bl.routes.length > 1) {
-        out += '<p>They are related in more than one way, nearest first:</p><ol class="relate-routes">';
-        bl.routes.forEach(function (r, i) {
-          var label = r.common_ancestors.length === 1 ? 'common ancestor ' : 'common ancestors ';
-          var tail = '';
-          if (i === shown) tail = ' <span class="note">(shown in the tree)</span>';
-          else if (canPick) {
-            tail = ' <button type="button" class="chart-link" data-relate-route="' + i + '">Show in the tree</button>';
-          }
-          out += '<li>' + A + '\'s ' + esc(routeWord(r)) + ' <span class="note">(' + label +
-            esc(listNames(g, r.common_ancestors)) + ')</span>' + tail + '</li>';
-        });
-        out += '</ol>';
-      }
+      out += routesHtml(g, A, bl.routes, shown, canPick);
     } else if (d.kind === 'marriage') {
       var m = d.marriage;
       out += '<p class="relate-words"><b>' + B + '</b> is ' + A + '\'s <b>' + esc(m.relationship) + '</b>' +
         (m.explain && m.explain !== m.relationship ? ' (' + esc(m.explain) + ')' : '') + '.</p>';
       if (m.hedge) out += '<p class="note">' + esc(m.hedge) + '</p>';
+      if (d.also) out += '<p class="note">They are also ' + esc(d.also) + ' by blood.' +
+        (d.alsoNote ? ' ' + esc(d.alsoNote) : '') + '</p>';
+      // The tree draws the marriage, so its cousin lines are listed, not pickable.
+      if (d.alsoBlood) out += routesHtml(g, A, d.alsoBlood.routes, -1, false);
     } else {
       out += '<p class="relate-words"><b>' + B + '</b> is ' + A + '\'s ' +
         esc(d.path.path.map(function (h) { return h.label; }).join('\'s ')) + '.</p>' +
