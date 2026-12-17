@@ -661,6 +661,12 @@ class PersonStoriesTests(_Base):
             encoding='utf-8')
         self._seed_source('s-4444444444', 'Hunters return', source_type='newspaper',
                           people=(TOM,))
+        # Long enough to read as a story (60 words), so it shows here.
+        (self.archive_root / 'documents').mkdir(exist_ok=True)
+        (self.archive_root / 'documents' / 'hunters.txt').write_text(
+            'The hunters came home with a good catch. ' * 12, encoding='utf-8')
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          ('s-4444444444', 'documents/hunters.txt', 'transcript'))
         self._run()
         page = self._read(f'persons/{TOM}.html')
         part = page[page.index('<section id="stories"'):]
@@ -790,9 +796,12 @@ class WideTreeTests(_Base):
         self.assertNotIn('class="family-pair"', page)
         self.assertLess(page.index('id="family"'), page.index('id="friends"'))
 
-    def test_one_marriage_keeps_friends_beside_the_tree(self):
+    def test_one_marriage_puts_friends_after_stories_not_beside_the_tree(self):
+        # The Family section sits above Life at a glance and Friends &
+        # associates further down (#838), so the two never share a row.
         page = self.family(1)
-        self.assertIn('class="family-pair"', page)
+        self.assertNotIn('class="family-pair"', page)
+        self.assertLess(page.index('id="family"'), page.index('id="friends"'))
 
     def test_a_tree_wider_than_its_room_shows_an_edge_shadow(self):
         css = (Path(__file__).resolve().parents[1] / 'design' / 'styles.css').read_text(encoding='utf-8')

@@ -59,7 +59,7 @@ class _Fold(pe._Person):
             rel = f'documents/newspaper/{sid}.txt'
             path = self.archive_root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(f'Our townsman, item {n}.'.encode('utf-8'))
+            path.write_bytes((f'Our townsman, item {n}. ' + 'The whole town came out to see it done. ' * 10).encode('utf-8'))
             self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                               (sid, rel, 'transcript'))
         return title
@@ -141,31 +141,45 @@ class StoriesFoldTests(_Fold):
         self.assertIn('Clipping 11', rows[-1])
         self.assertEqual(part.count('Clipping 01'), 1)
 
-    def test_index_entries_leave_stories_once_the_list_is_long_but_stay_in_records(self):
+    def short_ones_stay_in_records(self, count, no_text):
         self.thomas()
-        self.clips(12, no_text=(2, 5, 9))
+        self.clips(count, no_text=no_text)
         part = self.stories()
-        self.assertIn('In the newspapers (9)', part)
-        self.assertIn('Show all 9', part)
-        for n in (2, 5, 9):
-            self.assertNotIn(f'Clipping {n:02d}', part)
+        self.assertEqual(part.count('<li class="rrow'), count - len(no_text))
         page = self.page()
         records = page[page.index('<section id="records"'):]
-        for n in (2, 5, 9):
+        for n in no_text:
+            self.assertNotIn(f'Clipping {n:02d}', part)
             self.assertIn(f'Clipping {n:02d}', records)
 
-    def test_index_entries_stay_when_the_list_is_short(self):
+    def test_an_index_entry_stays_in_records_on_a_short_list(self):
+        self.short_ones_stay_in_records(6, (2, 4))
+
+    def test_an_index_entry_stays_in_records_on_a_long_list(self):
+        self.short_ones_stay_in_records(12, (2, 5, 9))
+
+    def test_a_twenty_word_notice_stays_in_records_and_a_long_article_shows_in_stories(self):
         self.thomas()
-        self.clips(6, no_text=(2, 4))
+        short, article = self.clip(1, 1860), self.clip(2, 1861)
+        for n, words in ((1, 20), (2, 120)):
+            (self.archive_root / 'documents' / 'newspaper' / f'{_sid(n)}.txt').write_text(
+                'Our townsman was seen about town. ' * (words // 6 + 1), encoding='utf-8')
         part = self.stories()
-        self.assertIn('Clipping 02', part)
-        self.assertIn('Clipping 04', part)
+        self.assertIn(article, part)
+        self.assertNotIn(short, part)
+        page = self.page()
+        self.assertIn(short, page[page.index('<section id="records"'):])
+
+    def test_a_page_with_no_long_clipping_has_no_stories_section(self):
+        self.thomas()
+        self.clips(11, no_text=tuple(range(1, 12)))
+        self._run()
+        self.assertNotIn('<section id="stories"', self.page())
 
     def test_a_long_list_with_few_texts_shows_them_without_a_control(self):
         self.thomas()
         self.clips(14, no_text=tuple(range(4, 15)))
         part = self.stories()
-        self.assertIn('In the newspapers (3)', part)
         self.assertNotIn('Show all', part)
         self.assertNotIn('<details', part)
         self.assertEqual(part.count('<li class="rrow'), 3)
@@ -253,18 +267,6 @@ class StoriesFoldTests(_Fold):
                 i += 1
             self.assertNotIn('np-rest', css[m.end():i])
 
-    def test_eleven_index_entries_and_nothing_else_still_show_and_are_not_thin(self):
-        self.thomas()
-        self.clips(11, no_text=tuple(range(1, 12)))
-        part = self.stories()
-        self.assertIn('In the newspapers (11)', part)
-        self.assertEqual(len(self.rows(part)), 11)
-        self.assertEqual(len(self.shown(part)), 8)
-        self.assertIn('Show all 11', part)
-        page = self.page()
-        self.assertIn('In the newspapers (11)', page)
-        self.assertNotIn('Almost nothing is recorded', page)
-
     def test_undated_clippings_never_take_a_place_among_the_eight(self):
         self.thomas()
         self.clips(12)
@@ -327,15 +329,13 @@ class BusyPersonStoriesTests(unittest.TestCase):
         start = text.index('<section id="stories"')
         cls.part = text[start:text.index('</section>', start)]
 
-    def test_the_man_shows_three_stories_then_eight_of_forty_clippings(self):
+    def test_the_man_shows_three_stories_and_none_of_forty_short_clippings(self):
+        # His forty clippings are one-line mentions (well under 60 words), so
+        # they stay in Records and Stories rests on the written stories.
         part = self.part
         self.assertEqual(part.count('class="pcard '), 3)
-        self.assertIn('In the newspapers (40)', part)
-        self.assertIn('Show all 40', part)
-        start = part.index('<ul class="rrows newspaper-stories">')
-        body = part[start:part.index('</ul>', start)]
-        self.assertEqual(body.count('<li class="rrow'), 40)
-        self.assertEqual(body.count(' np-rest'), 32)
+        self.assertNotIn('newspaper-stories', part)
+        self.assertNotIn('In the newspapers', part)
 
 
 if __name__ == '__main__':

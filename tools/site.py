@@ -1052,6 +1052,7 @@ _BIRTH_PERIOD_YEARS = 50
 _HOME_NEWS_MIN_WORDS = 60   # words a clipping's text needs to earn the home page's word points
 _HOME_STORIES = 3        # short newspaper stories (best scoring) beside the home story card
 _STORIES_FOLD_PAST = 10  # a person with more newspaper stories than this gets the fold
+_STORY_MIN_WORDS = 60     # words a clipping's text needs to show under a person's Stories (#838)
 _STORIES_FOLD_SHOW = 8   # and sees this many until she opens the rest
 _HOME_RECENT = 6         # "Recently added" lines in the home page's foot
 _HOME_DISCOVERIES = 3    # discovery cards in the home page's foot
@@ -8742,10 +8743,11 @@ def _search_data_js(data: dict, name: str = 'FHA_SEARCH') -> str:
 # pages by the same number.
 _INDEX_PAGE_SIZE = 50
 # A person page's Records table: rows a page, the choices offered and the
-# one it opens on (owner, 9 December 2026). A list no longer than the
-# smallest page has no filter bar.
-_RECORDS_PAGE_SIZES = (10, 25, 50)
-_RECORDS_PAGE_SIZE = 25
+# one it opens on (owner, 9 December 2026; 15 a page since #838, the length
+# past which the list folds). A list no longer than the smallest page has no
+# filter bar.
+_RECORDS_PAGE_SIZES = (15, 25, 50)
+_RECORDS_PAGE_SIZE = 15
 # A page's photo strip (person, place, event): one row this many CSS pixels
 # tall (9rem), each picture as wide as its own shape allows between 1:2 and
 # 2:1, the owner's clamp (the gallery's too).
@@ -15858,9 +15860,13 @@ class _SiteBuilder:
         # undated line (any tie with no date) is not on the page outside the
         # workbench, so it never does. The workbench keeps every section for its editing links.
         thin = not (biography_html or stories_html or lived or boxes or written_stories
-                    or newspaper_rows or photos or related_photos or recordings
+                    or newspaper_stories or photos or related_photos or recordings
                     or any(g['entries'] for g in timeline))
         short = thin and not self.workbench
+        # A person with fewer accepted facts of their own than the promotion
+        # threshold gets the short layout (#838): no page menu, and no Life
+        # at a glance that would only say the one thing Key facts says.
+        few_facts = self._person_has_few_facts(pid)
         if short:
             timeline = []
             undated = []
@@ -15871,6 +15877,15 @@ class _SiteBuilder:
                     'hi': p['hi'],
                     'entries': p['entries']}
                    for p in self._person_periods(pid, timeline, boxes, page_dir)]
+        # One line that Key facts already gives (a birth, a death, a marriage)
+        # and no town that spans years: the section would only say it again,
+        # so it is left out. A home, a job or a span of years in a town says
+        # more than Key facts does, so it keeps the section.
+        glance = [e for g in timeline for e in g['entries']]
+        if (few_facts and not self.workbench
+                and len(glance) <= 1 and all(e.get('type') in _VITAL_LABELS for e in glance)
+                and all(p['lo'] == p['hi'] for p in periods)):
+            timeline, undated, boxes, periods = [], [], [], []
         # #130: whether this page shows the "low confidence" and/or
         # "unconfirmed" badges at all - person.html's own legend paragraph
         # only earns its place on a page that actually carries one of them
@@ -15963,6 +15978,7 @@ class _SiteBuilder:
             'alt_plain': [a for a in alt_names if a.split(' ', 1)[0] not in ('né', 'née', 'later')],
             'given': _invite_name(row['name'] or ''),
             'thin': thin,
+            'few_facts': few_facts and not self.workbench,
             # The foot's whole sentence ("Facts last checked 12 June 2026.",
             # or the AI wording of `_checked_line`).
             'last_updated': self._person_last_reviewed(pid),
@@ -16149,22 +16165,29 @@ class _SiteBuilder:
 
     def _fold_newspaper_rows(self, rows: list[dict]) -> tuple[list[dict], dict | None]:
         """A person's newspaper rows as the Stories section shows them: (the
-        rows it lists, the fold or None). Ten or fewer, as they come. More
-        than ten, an index entry (a title and a date, no article words on
-        file) leaves Stories, since it stays in Records at the foot of the
-        page, unless that would leave nothing (then they all stay). What is
-        left is the count the heading gives. `fold` is {'count', 'decades'}
-        when more than eight remain: the rows are one list, the eight picked
-        by `_pick_in_view` left plain and every other row marked `rest`
-        (the stylesheet hides those only while the control is closed), and
-        `decades` the decades the list has, each with the id of its first
-        row (set on the rows). With eight or fewer left it is {'count'}
-        alone: shown whole, no control. The rows are already the ones this
-        build may show, so the count is theirs, and a shared build never
-        counts one it withholds."""
-        if len(rows) <= _STORIES_FOLD_PAST:
-            return rows, None
-        kept = [r for r in rows if self._source_texts(_href_id(r['href']))[0]] or rows
+        rows it lists, the fold or None). A clipping shows under Stories
+        only when it is long enough to read as a story: its transcript's own
+        words (`_article_words`, without the headings and the AI notice the
+        transcriber added) number `_STORY_MIN_WORDS` or more. A short
+        notice, and an index entry with no transcript, stay in Records at
+        the foot of the page, on every page whatever the count; a page with
+        no clipping long enough has no newspaper part. Ten or fewer of what
+        is left, as they come. More than ten, `fold` is {'count',
+        'decades'} when more than eight remain: the rows are one list, the
+        eight picked by `_pick_in_view` left plain and every other row marked
+        `rest` (the stylesheet hides those only while the control is
+        closed), and `decades` the decades the list has, each with the id of
+        its first row (set on the rows). With eight or fewer left it is
+        {'count'} alone: shown whole, no control. The rows are already the
+        ones this build may show, so the count is theirs, and a shared build
+        never counts one it withholds."""
+        kept = []
+        for r in rows:
+            text = self._source_texts(_href_id(r['href']))[0]
+            if text and _word_count(_article_words(text['text'])) >= _STORY_MIN_WORDS:
+                kept.append(r)
+        if len(kept) <= _STORIES_FOLD_PAST:
+            return kept, None
         if len(kept) <= _STORIES_FOLD_SHOW:
             return kept, {'count': len(kept)}
         in_view = _pick_in_view([r['decade'] != 'undated' for r in kept])
@@ -19098,6 +19121,24 @@ class _SiteBuilder:
              'raw': lookup.get(e.strip(), e)}
             for e in split_log_entries(display_section or '')]
 
+    def _person_has_few_facts(self, pid: str) -> bool:
+        """True when the person has fewer accepted facts of their own than
+        fha.yaml `promotion: claims_threshold` (default 5, the number the
+        report already uses for "this stub has earned a page"). A relative
+        opening a page that holds one line should not be handed a menu and
+        a "Life at a glance" that repeat it (#838)."""
+        promo = self.fha_config.get('promotion')
+        raw = promo.get('claims_threshold', 5) if isinstance(promo, dict) else 5
+        try:
+            threshold = int(raw)
+        except (TypeError, ValueError):
+            threshold = 5
+        n = self.conn.execute(
+            "SELECT COUNT(DISTINCT c.id) FROM claim_persons cp JOIN claims c "
+            "ON c.id = cp.claim_id WHERE cp.person_id = ? AND c.status = 'accepted'",
+            (pid,)).fetchone()[0]
+        return n < threshold
+
     def _person_questions_more(self, pid: str, shown: int) -> dict | None:
         """{'count', 'href'} for the quiet "All 9 open questions" link under
         a person's Open questions (plan I3): the open questions about them
@@ -21881,6 +21922,14 @@ class _SiteBuilder:
                 'sort_date': mid.replace('-', '') if year else '', 'first_day': lo})
             rows.append(row)
         rows.sort(key=lambda r: (r['sort_date'] or '99999999', r['first_day'], r['num']))
+        # Records that only mention the person (no fact of theirs on them)
+        # fold under "Also linked" (#838), once at least one record does say
+        # something about them; the list's pager and filters work on the rest.
+        also = [r for r in rows if not r['facts']]
+        if also and len(also) < len(rows):
+            rows = [r for r in rows if r['facts']]
+        else:
+            also = []
         kinds: dict[str, int] = {}
         for r in rows:
             if r['kind']:
@@ -21899,6 +21948,7 @@ class _SiteBuilder:
         decades = sorted({r['decade'] for r in rows if r['decade'] != 'undated'})
         all_rows = rows + restricted
         return {
+            'also': also,
             'rows': all_rows,
             'kinds': [{'value': k, 'label': k, 'count': kinds[k]}
                       for k in sorted(kinds, key=lambda k: (-kinds[k], _index_plain(k)))],

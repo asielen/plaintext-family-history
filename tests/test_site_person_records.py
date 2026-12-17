@@ -53,7 +53,8 @@ class _Records(base._Base):
 
     def records(self) -> str:
         page = self.person_page()
-        return page[page.index('<section id="records"'):page.index('id="records-says"')]
+        start = page.index('<section id="records"')
+        return page[start:page.index('</section>', start)]
 
     def dated(self, cid, sid, ctype, edtf, lo, hi):
         self.claim(cid, sid, ctype, edtf, [THOMAS])
@@ -139,7 +140,7 @@ class RecordsTableTests(_Records):
         self.assertNotIn('data-index-pager', records)
         self.assertNotIn('fha-index.js', self.person_page())
 
-    def test_many_records_get_the_shared_bar_twenty_five_at_a_time(self):
+    def test_many_records_get_the_shared_bar_fifteen_at_a_time(self):
         self.seed()
         for i in range(20):
             sid = f's-m{i:09d}'
@@ -150,12 +151,55 @@ class RecordsTableTests(_Records):
         records = self.records()
         self.assertIn('<article class="index-page records-list" data-index="records"', records)
         self.assertIn('data-ns="rec"', records)
-        for size in (10, 25, 50):
-            self.assertRegex(records, rf'data-value="{size}" aria-pressed="{str(size == 25).lower()}"')
+        for size in (15, 25, 50):
+            self.assertRegex(records, rf'data-value="{size}" aria-pressed="{str(size == 15).lower()}"')
         self.assertRegex(records, r'data-value="Newspaper"[^>]*>Newspaper <span class="pill-n"[^>]*>21</span>')
         self.assertIn('<script src="../vendor/fha-index.js" defer></script>', self.person_page())
         # The rows carry what the bar sorts and filters by.
         self.assertRegex(_row(records, OBIT), r'data-f-type="Newspaper" data-f-decade="1920"')
+
+
+class AlsoLinkedTests(_Records):
+    """A record that only names the person folds under "Also linked" (#838),
+    and the list folds past fifteen rows."""
+
+    def test_a_record_with_no_fact_of_theirs_sits_under_also_linked(self):
+        self.seed()
+        self.source('s-iiiiiiiiii', 'Margaret Cole death certificate', date='1901')
+        self.person(base.MARGARET, 'Margaret Cole')
+        self.claim('c-iiiiiiiiii', 's-iiiiiiiiii', 'death', '1901', [base.MARGARET, THOMAS],
+                   roles={base.MARGARET: 'deceased', THOMAS: 'informant'})
+        self.build()
+        records = self.records()
+        main, _sep, folded = records.partition('<details class="records-also"')
+        self.assertTrue(folded, 'no Also linked fold')
+        self.assertIn('Also linked (1)', folded)
+        self.assertIn('s-iiiiiiiiii', folded)
+        self.assertNotIn('s-iiiiiiiiii', main)
+        self.assertIn('<span class="sect-count">4 records</span>', records)
+
+    def test_no_also_linked_when_every_record_says_something(self):
+        self.seed()
+        self.build()
+        self.assertNotIn('records-also', self.records())
+
+    def many(self, n):
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        for i in range(n):
+            sid = f's-m{i:09d}'
+            self.source(sid, f'Fairview Herald notice {i}', source_type='newspaper', date=str(1860 + i))
+            self.dated(f'c-m{i:09d}', sid, 'residence', str(1860 + i), f'{1860 + i}-01-01',
+                       f'{1860 + i}-12-31')
+        self.build()
+
+    def test_fifteen_records_need_no_bar(self):
+        self.many(15)
+        self.assertNotIn('data-index="records"', self.records())
+
+    def test_sixteen_records_fold_behind_the_bar_and_pager(self):
+        self.many(16)
+        self.assertIn('data-index="records"', self.records())
 
 
 class AuditFixTests(_Records):
@@ -478,23 +522,24 @@ class RecordsInChromeTests(_Records):
         self.build()
 
     def test_a_footnote_on_page_two_opens_the_panel_on_a_row_of_that_page(self):
-        # The address names a record beyond the first 25: the list draws that
+        # The address names a record beyond the first 15: the list draws that
         # page, and the panel opens on the first record shown there that differs
         # from the page (else the first with facts), not on page 1's.
         self.many()
         out = self.probe(anchor='#fn-30')
         self.assertNotEqual(out['firstShown'], 'fn-1')      # page 2 is showing
         self.assertTrue(out['chosen'], 'the space beside the list is empty')
-        # The record that differs from the page is on this page: it is the one.
+        # The record that differs from the page (fn-3, of 1920) is on a later
+        # page, so the panel opens on the first record with facts shown here.
         self.assertIn(out['chosenId'], out['shown'])
-        self.assertEqual(out['chosenId'], 'fn-3')
+        self.assertNotEqual(out['chosenId'], 'fn-1')
 
     def test_a_list_that_starts_late_still_opens_on_a_row_of_its_first_page(self):
         # The record that differs from the page is on page 2: opening before
         # the list drew would pick it, and the panel would close at once.
         self.many()
         out = self.probe(slow_list=True)
-        self.assertEqual(out['before'], 25)
+        self.assertEqual(out['before'], 15)
         self.assertTrue(out['chosen'], 'the space beside the list is empty')
         self.assertEqual(out['chosenId'], out['firstShown'])
         self.assertIn('Easton birth register', out['panel'])
@@ -502,10 +547,10 @@ class RecordsInChromeTests(_Records):
     def test_paper_gets_every_record_and_the_panel_follows_the_list(self):
         self.many()
         out = self.probe()
-        self.assertEqual(out['before'], 25)          # the first page on screen
+        self.assertEqual(out['before'], 15)          # the first page on screen
         self.assertEqual(out['printing'], 33)        # every record on paper
         self.assertEqual(out['order'], ['fn-1', 'fn-2', 'fn-4'])   # in date order (3 is of 1920)
-        self.assertEqual(out['after'], 25)           # the screen as it was
+        self.assertEqual(out['after'], 15)           # the screen as it was
         self.assertTrue(out['chosen'])               # opened on a row of page 1
         # ...the first with facts (the one that differs is on page 2), its
         # panel made from the row and the facts.

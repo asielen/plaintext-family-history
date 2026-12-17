@@ -218,7 +218,7 @@ class PrintSiteTests(unittest.TestCase):
                          r'\.print-only-inline\s*\{[^}]*display:\s*inline')
         html = next(p for p in self._person_pages()
                     if 'section-shared-records swarm"' in p.read_text(encoding='utf-8')).read_text(encoding='utf-8')
-        self.assertRegex(html, r'<section[^>]*swarm"[^>]*>\s*<h3')     # its heading goes with it
+        self.assertRegex(html, r'<section[^>]*swarm"[^>]*>\s*<h2')     # its heading goes with it
         self.assertIn('class="ptree-charts"', html)
 
     def test_life_at_a_glance_can_break_across_sheets(self):

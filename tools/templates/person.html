@@ -185,17 +185,61 @@
   {#- The page's own menu (#606): plain words, one per section that is on
       the page. A section with nothing in it is not listed. -#}
   {%- set menu = [] %}
-  {%- if person.timeline or person.lived or person.undated %}{% set _ = menu.append(('timeline', 'At a glance')) %}{% endif %}
+  {%- if person.family_tree %}{% set _ = menu.append(('family', 'Family')) %}{% endif %}
+  {%- if (person.timeline or person.lived or person.undated) %}{% set _ = menu.append(('timeline', 'At a glance')) %}{% endif %}
   {%- if person.biography_html %}{% set _ = menu.append(('life-story', 'Life story')) %}{% endif %}
-  {%- if person.stories_html or person.written_stories or person.newspaper_stories %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
-  {%- if person.family_tree or person.friends %}{% set _ = menu.append(('family' if person.family_tree else 'friends', 'Family')) %}
-  {%- elif person.shared_records %}{% set _ = menu.append(('shared-records', 'Family')) %}{% endif %}
+  {%- if person.stories_html or person.written_stories or person.newspaper_stories %}{% set _ = menu.append(('stories', 'Other stories' if person.biography_html else 'Stories')) %}{% endif %}
+  {%- if person.friends %}{% set _ = menu.append(('friends', 'Friends')) %}{% endif %}
+  {%- if person.shared_records %}{% set _ = menu.append(('shared-records', 'Shared records')) %}{% endif %}
+  {%- if (person.research_items or person.question_items) and not workbench or (workbench and person.research_html) %}{% set _ = menu.append(('research-notes', 'Research notes')) %}{% endif %}
   {%- set has_records = person.sources or person.set_aside or person.set_aside_only or workbench %}
   {%- if has_records %}{% set _ = menu.append(('records', 'Records')) %}{% endif %}
-  {%- if (person.research_items or person.question_items) and not workbench or (workbench and person.research_html) %}{% set _ = menu.append(('research-notes', 'Research notes')) %}{% endif %}
-  {%- if menu | length > 2 %}
+  {%- if menu | length > 2 and not person.few_facts %}
   <nav class="page-menu" aria-label="On this page">{% for anchor, label in menu %}<a href="#{{ anchor }}">{{ label }}</a>{% endfor %}</nav>
   {%- endif %}
+
+{% if person.family_tree %}
+  {% set ft = person.family_tree %}
+  {%- macro plain_box(b) -%}
+  {%- if b.kind == 'private' %}Private{% elif b.url %}<a href="{{ b.url }}">{{ b.name }}</a>{% else %}{{ b.name }}{% endif -%}
+  {%- endmacro %}
+  {%- macro plain_list(boxes) -%}
+  {%- for b in boxes %}{{ plain_box(b) }}{% if loop.revindex == 2 %} and {% elif not loop.last %}, {% endif %}{% endfor -%}
+  {%- endmacro %}
+  {{ section_open('family', 'family-tree') }}
+  <h2 class="section-heading">Family</h2>
+  <div class="ptree" data-ptree>
+    {%- if ft.views | length > 1 or ft.stepfam %}
+    <div class="ptree-tools">
+      {%- if ft.views | length > 1 %}
+      <span class="text-switch" role="group" aria-label="Show the family as">
+        {%- for v in ft.views %}<button type="button" data-ptree-view="{{ v.key }}" aria-pressed="{{ 'true' if v.key == ft.default else 'false' }}">{{ v.label }}</button>{% endfor -%}
+      </span>
+      {%- endif %}
+      {%- if ft.stepfam %}
+      <button type="button" class="toggle" data-ptree-step aria-pressed="true">Step-family</button>
+      {%- endif %}
+    </div>
+    {%- endif %}
+    <div class="ptree-body" data-ptree-body style="{% for band, h in ft.heights %}--ptree-h-{{ band }}: {{ h }}px{% if not loop.last %}; {% endif %}{% endfor %}">
+    <ul class="ptree-plain">
+      {%- for row in ft.plain %}
+      <li>{{ row.label }}{% if row.with %} {{ plain_box(row.with) }}{% endif %}{% if row.people %}: {{ plain_list(row.people) }}{% endif %}
+        {%- if row.children %}. {{ 'Child' if row.children | length == 1 else 'Children' }}: {{ plain_list(row.children) }}{% endif %}.
+        {#- The sheet's link goes nowhere on paper: left off there. #}
+        {%- if row.sheet %} <a class="ptree-sheet" href="{{ row.sheet.href }}" aria-label="{{ row.sheet.title }}">Family group sheet</a>{% endif %}</li>
+      {%- endfor %}
+    </ul>
+    </div>
+    <p class="note ptree-key" data-ptree-key>{{ ft.key }}</p>
+    <script type="application/json" class="ptree-data">{{ ft.data_json | safe }}</script>
+  </div>
+  <noscript><style>.ptree-tools, .ptree-key { display: none; } .ptree-body { min-height: 0 !important; }</style></noscript>
+  {%- if has_charts %}
+  <p class="ptree-charts"><a href="../charts.html#start={{ person.chart_id }}">Explore other charts &rarr;</a></p>
+  {%- endif %}
+  </section>
+  {% endif %}
 
   {#- A section with nothing in it is left out, heading and all (#606): a
       page with no dated record and no place has no "Life at a glance". -#}
@@ -309,6 +353,7 @@
     <span class="wb-later">timeline entries are claims - the form asks which source it comes from.</span></p>
   {% endif %}
 
+
   {#- A drafted biography the owner has not accepted stays off the page; the
       preview says one is waiting (#839). Never on the family site. -#}
   {% if person.draft_waiting %}{% call owner_only() %}<p class="note draft-waiting">A drafted biography is waiting for your review. To accept it, run <code>fha confirm draft {{ person.display_id }}</code>.</p>{% endcall %}{% endif %}
@@ -322,32 +367,9 @@
   </section>
   {% endif %}
 
-  {% if person.recordings -%}
-  {{ section_open('recordings') }}
-  <h2 class="section-heading">Recordings</h2>
-  <p class="note">{{ person.name }} can be heard on {{ 'this recording' if person.recordings|length == 1 else 'these recordings' }}.</p>
-  {% for r in person.recordings %}
-  <figure class="recording"><audio id="{{ r.audio_id }}" controls preload="none"><source src="{{ r.audio_href }}" type="{{ r.audio_type }}">Your browser cannot play this recording. <a href="{{ r.audio_href }}">Download it</a>.</audio>
-  <figcaption>{{ r.title_html }}{% if r.date %}, {{ r.date }}{% endif %}</figcaption></figure>
-  {% endfor %}
-  </section>
-  {% endif %}{% if person.strip.tiles %}
-  {#- Photos & media (plan B2, C): the photos they are in, the ones their
-      life story places and the ones marked as connected to them, each
-      once, as one even grid of tiles; the caption is each tile's name and
-      tooltip, and the photo's page says the rest. More than fit end in a
-      "+N more" tile that opens the gallery. -#}
-  {%- set strip = person.strip %}
-  {{ section_open('photos') }}
-  <div class="sect-head"><h2 class="section-heading">Photos &amp; media</h2>
-    {%- if strip.gallery and strip.gallery.count > 1 %}<a class="sect-more" href="{{ strip.gallery.href }}">All {{ '{:,}'.format(strip.gallery.count) }} photos <span aria-hidden="true">&rarr;</span></a>{% endif %}</div>
-  {{ photo_strip(strip, person.name) }}
-  </section>
-  {% endif %}
-
   {% if person.stories_html or person.written_stories or person.newspaper_stories or workbench %}
   {{ section_open('stories') }}
-  <h2 class="section-heading">Stories{% if workbench %}
+  <h2 class="section-heading">{{ 'Other stories' if person.biography_html else 'Stories' }}{% if workbench %}
     <a class="wb-fix" href="#" data-wb-open="tpl-note" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">add&hellip;</a>{% endif %}</h2>
   {%- if workbench and person.stories_entries %}
   {#- One edit button per append-log entry; the modal rewrites just that
@@ -407,6 +429,79 @@
   </section>
   {% endif %}
 
+  {% if person.recordings -%}
+  {{ section_open('recordings') }}
+  <h2 class="section-heading">Recordings</h2>
+  <p class="note">{{ person.name }} can be heard on {{ 'this recording' if person.recordings|length == 1 else 'these recordings' }}.</p>
+  {% for r in person.recordings %}
+  <figure class="recording"><audio id="{{ r.audio_id }}" controls preload="none"><source src="{{ r.audio_href }}" type="{{ r.audio_type }}">Your browser cannot play this recording. <a href="{{ r.audio_href }}">Download it</a>.</audio>
+  <figcaption>{{ r.title_html }}{% if r.date %}, {{ r.date }}{% endif %}</figcaption></figure>
+  {% endfor %}
+  </section>
+  {% endif %}{% if person.strip.tiles %}
+  {#- Photos & media (plan B2, C): the photos they are in, the ones their
+      life story places and the ones marked as connected to them, each
+      once, as one even grid of tiles; the caption is each tile's name and
+      tooltip, and the photo's page says the rest. More than fit end in a
+      "+N more" tile that opens the gallery. -#}
+  {%- set strip = person.strip %}
+  {{ section_open('photos') }}
+  <div class="sect-head"><h2 class="section-heading">Photos &amp; media</h2>
+    {%- if strip.gallery and strip.gallery.count > 1 %}<a class="sect-more" href="{{ strip.gallery.href }}">All {{ '{:,}'.format(strip.gallery.count) }} photos <span aria-hidden="true">&rarr;</span></a>{% endif %}</div>
+  {{ photo_strip(strip, person.name) }}
+  </section>
+  {% endif %}
+
+  {% if person.friends %}
+  {#- Friends & associates (plan F): a ruled list, the name at the left and
+      how they knew the person at the right, beside the Family section on a
+      wide screen. The section in the person's file keeps its name, `##
+      Friends & Family`. -#}
+  {{ section_open('friends', 'friends') }}
+  <h2 class="section-heading">Friends &amp; associates</h2>
+  <dl class="friends-list">
+    {% for f in person.friends %}<div><dt>{{ f.name }}</dt>{% if f.how %}<dd>{{ f.how }}</dd>{% endif %}</div>
+    {% endfor %}
+  </dl>
+  </section>
+  {% endif %}
+
+  {#- Everyone who shares records with the person: a bubble chart drawn by
+      vendor/fha-swarm.js from the inline data under it, with the same
+      people as a plain list when script is off. Under the family tree in
+      the Family section, or a section of its own when there is no tree. -#}
+  {% macro shared_records_block(sr, level) -%}
+  {{ section_open('shared-records', 'swarm', {'data-swarm': true}) }}
+  <h{{ level }} class="section-heading">Who shares records with {{ sr.name }}</h{{ level }}>
+  {#- On a wide screen the chart sits at the left and the words beside it;
+      on a phone the words come first, then the chart. #}
+  <div class="swarm-body">
+  <div class="swarm-side">
+  <p class="swarm-lede">Each bubble is someone named in the same records or photographs as {{ person.given }}. The bigger the bubble, the more records they share. Choose a bubble to open that person's page.</p>
+  {#- Without script there are no bubbles: the list below says the same. #}
+  <noscript><style>.swarm-lede { display: none; }</style><p class="swarm-lede-plain">The people named in the same records or photographs as {{ person.given }}, with how many they share.</p></noscript>
+  <ul class="swarm-key" hidden aria-label="Key">{% for g in sr.groups %}<li><span class="swarm-dot swarm-{{ g.id }}" aria-hidden="true"></span>{{ g.label }}</li>{% endfor %}</ul>
+  <p class="note swarm-size" hidden>Size grows with shared sources and photographs together. Immediate and close family start a little larger. A faded bubble has no page of its own yet.</p>
+  </div>
+  <div class="swarm-chart" hidden></div>
+  </div>
+  <noscript>
+  <ol class="swarm-list">
+  {%- for n in sr.nodes %}
+    <li>{% if n.u %}<a href="{{ n.u }}">{{ n.n }}</a>{% else %}{{ n.n }}{% endif %}{% if n.rel %} <span class="swarm-rel">({{ n.rel }})</span>{% endif %}: {{ n.counts }}</li>
+  {%- endfor %}
+  </ol>
+  </noscript>
+  {%- if sr.more %}
+  <p class="note swarm-more">and {{ sr.more }} more</p>
+  {%- endif %}
+  <script type="application/json" class="swarm-data">{{ sr.json | safe }}</script>
+  </section>
+  {%- endmacro %}
+  {%- if person.shared_records %}
+  {{ shared_records_block(person.shared_records, 2) }}
+  {%- endif %}
+
   {% if workbench %}
   {#- The workbench keeps the whole of Research Notes, one edit button per
       entry, and the question log naming the person (read here, never
@@ -444,6 +539,30 @@
   {% endif %}
   {% endif %}
 
+  {% if not workbench and (person.research_items or person.question_items) %}
+  {#- The page closes with two short lists written in the person's own file
+      (plan I): Research notes at the left, Open questions in a soft box at
+      the right, at most four lines each. A section the file does not have
+      is not shown; nothing here comes from the question log. -#}
+  <div class="notes-pair" id="research-notes">
+    {% if person.research_items %}
+    {{ section_open('notes-research', 'notes-research', {'aria-labelledby': 'notes-research-head'}) }}
+      <h2 class="section-heading" id="notes-research-head">Research notes</h2>
+      <ul>{% for item in person.research_items %}<li>{{ item }}</li>{% endfor %}</ul>
+      {% if person.research_left %}<p class="notes-more note">And {{ person.research_left }} more not listed here.</p>{% endif %}
+    </section>
+    {% endif %}
+    {% if person.question_items %}
+    {{ section_open('notes-questions', 'notes-questions', {'aria-labelledby': 'notes-questions-head'}) }}
+      <h2 class="section-heading" id="notes-questions-head">Open questions</h2>
+      <ul>{% for item in person.question_items %}<li>{{ item }}</li>{% endfor %}</ul>
+      {% if person.questions_more %}<p class="notes-more"><a href="{{ person.questions_more.href }}">All {{ person.questions_more.count }} open questions →</a></p>
+      {%- elif person.questions_left %}<p class="notes-more note">And {{ person.questions_left }} more not listed here.</p>{% endif %}
+    </section>
+    {% endif %}
+  </div>
+  {% endif %}
+
   {#- Workbench only (the ctx key is empty in every other build). A click opens
       the other website's own search; nothing is sent before it. -#}
   {% if workbench and person.research_links %}
@@ -458,115 +577,6 @@
   {% if person.research_living %}</details>{% endif %}
   </section>
   {% endif %}
-
-  {#- Everyone who shares records with the person: a bubble chart drawn by
-      vendor/fha-swarm.js from the inline data under it, with the same
-      people as a plain list when script is off. Under the family tree in
-      the Family section, or a section of its own when there is no tree. -#}
-  {% macro shared_records_block(sr, level) -%}
-  {{ section_open('shared-records', 'swarm', {'data-swarm': true}) }}
-  <h{{ level }} class="section-heading">Who shares records with {{ sr.name }}</h{{ level }}>
-  {#- On a wide screen the chart sits at the left and the words beside it;
-      on a phone the words come first, then the chart. #}
-  <div class="swarm-body">
-  <div class="swarm-side">
-  <p class="swarm-lede">Each bubble is someone named in the same records or photographs as {{ person.given }}. The bigger the bubble, the more records they share. Choose a bubble to open that person's page.</p>
-  {#- Without script there are no bubbles: the list below says the same. #}
-  <noscript><style>.swarm-lede { display: none; }</style><p class="swarm-lede-plain">The people named in the same records or photographs as {{ person.given }}, with how many they share.</p></noscript>
-  <ul class="swarm-key" hidden aria-label="Key">{% for g in sr.groups %}<li><span class="swarm-dot swarm-{{ g.id }}" aria-hidden="true"></span>{{ g.label }}</li>{% endfor %}</ul>
-  <p class="note swarm-size" hidden>Size grows with shared sources and photographs together. Immediate and close family start a little larger. A faded bubble has no page of its own yet.</p>
-  </div>
-  <div class="swarm-chart" hidden></div>
-  </div>
-  <noscript>
-  <ol class="swarm-list">
-  {%- for n in sr.nodes %}
-    <li>{% if n.u %}<a href="{{ n.u }}">{{ n.n }}</a>{% else %}{{ n.n }}{% endif %}{% if n.rel %} <span class="swarm-rel">({{ n.rel }})</span>{% endif %}: {{ n.counts }}</li>
-  {%- endfor %}
-  </ol>
-  </noscript>
-  {%- if sr.more %}
-  <p class="note swarm-more">and {{ sr.more }} more</p>
-  {%- endif %}
-  <script type="application/json" class="swarm-data">{{ sr.json | safe }}</script>
-  </section>
-  {%- endmacro %}
-
-  {#- Friends & associates sits beside the Family section on a wide screen,
-      unless the tree is too wide to share the row: then it goes under. -#}
-  {%- set paired = person.friends and (person.family_tree or person.shared_records)
-                   and not (person.family_tree and person.family_tree.wide) %}
-  {% if paired %}<div class="family-pair">{% endif %}
-  {% if person.family_tree %}
-  {#- The Family section (#606, #612): one family tree, up to three views,
-      drawn by the Charts page's own renderer (vendor/fha-charts.js) from
-      the data under it. The renderer loads once the page's words are on
-      the screen and the browser keeps it, so the words come no later and
-      the next page draws at once. Until it draws, and with no script, the
-      family is a plain list in the room the drawing will take, with the
-      family group sheets; the room and the key line are kept from the
-      start, so nothing below moves when the drawing replaces the list. -#}
-  {% set ft = person.family_tree %}
-  {%- macro plain_box(b) -%}
-  {%- if b.kind == 'private' %}Private{% elif b.url %}<a href="{{ b.url }}">{{ b.name }}</a>{% else %}{{ b.name }}{% endif -%}
-  {%- endmacro %}
-  {%- macro plain_list(boxes) -%}
-  {%- for b in boxes %}{{ plain_box(b) }}{% if loop.revindex == 2 %} and {% elif not loop.last %}, {% endif %}{% endfor -%}
-  {%- endmacro %}
-  {{ section_open('family', 'family-tree') }}
-  <h2 class="section-heading">Family</h2>
-  <div class="ptree" data-ptree>
-    {%- if ft.views | length > 1 or ft.stepfam %}
-    <div class="ptree-tools">
-      {%- if ft.views | length > 1 %}
-      <span class="text-switch" role="group" aria-label="Show the family as">
-        {%- for v in ft.views %}<button type="button" data-ptree-view="{{ v.key }}" aria-pressed="{{ 'true' if v.key == ft.default else 'false' }}">{{ v.label }}</button>{% endfor -%}
-      </span>
-      {%- endif %}
-      {%- if ft.stepfam %}
-      <button type="button" class="toggle" data-ptree-step aria-pressed="true">Step-family</button>
-      {%- endif %}
-    </div>
-    {%- endif %}
-    <div class="ptree-body" data-ptree-body style="{% for band, h in ft.heights %}--ptree-h-{{ band }}: {{ h }}px{% if not loop.last %}; {% endif %}{% endfor %}">
-    <ul class="ptree-plain">
-      {%- for row in ft.plain %}
-      <li>{{ row.label }}{% if row.with %} {{ plain_box(row.with) }}{% endif %}{% if row.people %}: {{ plain_list(row.people) }}{% endif %}
-        {%- if row.children %}. {{ 'Child' if row.children | length == 1 else 'Children' }}: {{ plain_list(row.children) }}{% endif %}.
-        {#- The sheet's link goes nowhere on paper: left off there. #}
-        {%- if row.sheet %} <a class="ptree-sheet" href="{{ row.sheet.href }}" aria-label="{{ row.sheet.title }}">Family group sheet</a>{% endif %}</li>
-      {%- endfor %}
-    </ul>
-    </div>
-    <p class="note ptree-key" data-ptree-key>{{ ft.key }}</p>
-    <script type="application/json" class="ptree-data">{{ ft.data_json | safe }}</script>
-  </div>
-  <noscript><style>.ptree-tools, .ptree-key { display: none; } .ptree-body { min-height: 0 !important; }</style></noscript>
-  {%- if has_charts %}
-  <p class="ptree-charts"><a href="../charts.html#start={{ person.chart_id }}">Explore other charts &rarr;</a></p>
-  {%- endif %}
-  {%- if person.shared_records %}
-  {{ shared_records_block(person.shared_records, 3) }}
-  {%- endif %}
-  </section>
-  {% elif person.shared_records %}
-  {{ shared_records_block(person.shared_records, 2) }}
-  {% endif %}
-
-  {% if person.friends %}
-  {#- Friends & associates (plan F): a ruled list, the name at the left and
-      how they knew the person at the right, beside the Family section on a
-      wide screen. The section in the person's file keeps its name, `##
-      Friends & Family`. -#}
-  {{ section_open('friends', 'friends') }}
-  <h2 class="section-heading">Friends &amp; associates</h2>
-  <dl class="friends-list">
-    {% for f in person.friends %}<div><dt>{{ f.name }}</dt>{% if f.how %}<dd>{{ f.how }}</dd>{% endif %}</div>
-    {% endfor %}
-  </dl>
-  </section>
-  {% endif %}
-  {% if paired %}</div>{% endif %}
 
   {% if person.fact_notes %}
   {#- How firmly a Key fact is known (#705), only where it matters: a fact
@@ -606,30 +616,6 @@
     </ul>
   </details>
   </noscript>
-  {% endif %}
-
-  {% if not workbench and (person.research_items or person.question_items) %}
-  {#- The page closes with two short lists written in the person's own file
-      (plan I): Research notes at the left, Open questions in a soft box at
-      the right, at most four lines each. A section the file does not have
-      is not shown; nothing here comes from the question log. -#}
-  <div class="notes-pair" id="research-notes">
-    {% if person.research_items %}
-    {{ section_open('notes-research', 'notes-research', {'aria-labelledby': 'notes-research-head'}) }}
-      <h2 class="section-heading" id="notes-research-head">Research notes</h2>
-      <ul>{% for item in person.research_items %}<li>{{ item }}</li>{% endfor %}</ul>
-      {% if person.research_left %}<p class="notes-more note">And {{ person.research_left }} more not listed here.</p>{% endif %}
-    </section>
-    {% endif %}
-    {% if person.question_items %}
-    {{ section_open('notes-questions', 'notes-questions', {'aria-labelledby': 'notes-questions-head'}) }}
-      <h2 class="section-heading" id="notes-questions-head">Open questions</h2>
-      <ul>{% for item in person.question_items %}<li>{{ item }}</li>{% endfor %}</ul>
-      {% if person.questions_more %}<p class="notes-more"><a href="{{ person.questions_more.href }}">All {{ person.questions_more.count }} open questions →</a></p>
-      {%- elif person.questions_left %}<p class="notes-more note">And {{ person.questions_left }} more not listed here.</p>{% endif %}
-    </section>
-    {% endif %}
-  </div>
   {% endif %}
 
   {#- How to cite this page, and when its facts were last checked (#606).
