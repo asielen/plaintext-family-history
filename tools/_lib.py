@@ -32931,6 +32931,22 @@ def _family_dicts(cur) -> list[dict]:
             for r in cur.fetchall()]
 
 
+def tie_date_open_sql(r: str = 'r', c: str = 'c') -> tuple[str, str]:
+    """(open, fully_open): SQL tests on a `relationships` row `r` left-joined
+    to its claim `c`. A marriage "by 1914" ("[..1914]") or "after 1900"
+    ("[1900..]", "1900/..") is open: the index stores its start as year 1
+    or its end as year 9999, so it must never beat a record with a day or
+    year of its own (#863). A date open at both ends ("../..") says nothing
+    and counts as undated."""
+    start_open = f"COALESCE({r}.date_start, '') LIKE '0001-%'"
+    end_open = f"COALESCE({c}.date_max, '') LIKE '9999-%'"
+    dots = f"COALESCE({c}.date_edtf, '') LIKE '%..%'"
+    # Fully open by what is written, not by the stored bounds: a date the
+    # index cannot read ("Spring 1913") has the same year 1 to 9999 bounds.
+    full = f"COALESCE({c}.date_edtf, '') IN ('../..', '[..]', '..', '[..]/[..]')"
+    return f"({start_open} OR {end_open} OR {dots})", full
+
+
 def _family_bound(row: dict) -> str | None:
     """The day a claim sorts on, as `claim_date_order_sql` does: its known end
     for "before 1895", else its start. None for an undated claim."""
@@ -33264,8 +33280,24 @@ def family_life_events(
                 'other_id': other, 'status': r['status'], 'confidence': r['confidence'],
                 'reviewed': r['reviewed'],
                 'age': age_between(birth['date_edtf'], r['date_edtf']) if birth else None,
-                'sort_key': (0, bound, 1, str(r['source_id'] or ''), str(r['id']), rel_id),
+                'sort_key': (0, bound, 1, 0, str(r['source_id'] or ''), str(r['id']), rel_id),
             })
+    # A relative's death never reads before their own birth: "about October
+    # 1916: Daughter Jane died" above "28 October 1916: Daughter Jane born"
+    # when a record that gives only the month overlaps the day she was born.
+    # The death sorts at the birth's day, after it, when the two ranges
+    # overlap; the death's own date is left as written. `sort_floor` is that
+    # day, for a caller that sorts by something other than `sort_key`.
+    born_on = {e['relative_id']: e for e in events if e['type'] == 'birth'}
+    for e in events:
+        b = born_on.get(e['relative_id'])
+        if e['type'] not in ('death', 'burial') or b is None:
+            continue
+        floor = str(b['sort_key'][1])
+        if (e['sort_key'][1] < floor and e['date_max']
+                and str(e['date_max']) >= str(b['date_min'] or floor)):
+            e['sort_floor'] = floor
+            e['sort_key'] = (0, floor, 1, 1, *e['sort_key'][4:])
     events.sort(key=lambda e: e['sort_key'])
     result['events'] = events
     return result
