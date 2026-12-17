@@ -7250,7 +7250,8 @@ def _mark_made_from_recording(entries: list[dict], text_paths: set[str],
     from its type alone: a role or file name with the word "whisper" or
     "extract" in it; a recording whose role says "copy" (a format copy);
     or a subtitle or data output (.srt, .vtt, .json, .tsv) with no role.
-    The record's words, the transcript or translation the page prints
+    A recording itself folds only as a format copy, whatever its name (a
+    clip called "wedding-extract" is a recording). The record's words, the transcript or translation the page prints
     (`text_paths`, `_lib.source_text_files`), never fold, nor does a
     picture or a PDF. Anything else stays in view: a letter handed over at
     the interview or the interviewer's typed notes are evidence of their
@@ -7265,6 +7266,8 @@ def _mark_made_from_recording(entries: list[dict], text_paths: set[str],
         stem = re.sub(r'_s-[0-9a-z]+$', '', Path(path).stem.lower())
         name_words = set(re.split(r'[-_.\s]+', stem)) - {''}
         suffix = Path(path).suffix.lower()
+        if (suffix in _RECORDING_SUFFIXES and 'copy' not in role_words):
+            continue                           # a recording is never machine output
         if ((role_words | name_words) & {'whisper', 'extract', 'extracted'}
                 or (suffix in _RECORDING_SUFFIXES and 'copy' in role_words)
                 or (suffix in ('.srt', '.vtt', '.json', '.tsv') and not role)):

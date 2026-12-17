@@ -764,6 +764,25 @@ class FilesFoldTests(_Base):
         self.assertIn('letter-from-ida', files_part[:fold.start()])
         self.assertIn('interviewer-notes', files_part[:fold.start()])
 
+    def test_a_recording_named_extract_is_a_recording_not_machine_output(self):
+        # A clip someone named "wedding-extract" is a recording: it stays in
+        # view, while a whisper output beside it still folds.
+        files = self._files()
+        clip = f'documents/interviews/{SESSION}/{SESSION}-wedding-extract_{SID}.m4a'
+        (self.root / clip).write_bytes(b'\0')
+        files.append((clip, None))
+        srt = f'documents/interviews/{SESSION}/{SESSION}-part2_{SID}.srt'
+        (self.root / srt).write_text('1', encoding='utf-8')
+        files.append((srt, None))
+        self.source(files=files)
+        self.build(linked=True)
+        html = self.page()
+        files_part = html[html.index('id="files"'):]
+        fold = re.search(r'<details class="files-more">(.*?)</details>', files_part, re.S)
+        self.assertIsNotNone(fold, files_part)
+        self.assertNotIn('wedding-extract', fold.group(1))
+        self.assertIn('wedding-extract', files_part[:fold.start()])
+
     def test_a_record_with_no_recording_folds_nothing(self):
         self.source(files=self._files()[1:])
         self.build(linked=True)
