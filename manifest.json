@@ -1355,7 +1355,7 @@
     {
       "path": ".fha/tools/capture_recipes/newspapers.py",
       "category": "operating",
-      "sha256": "1e8a532b02f84fdead591c07774880f1c51e41a473095281154c7270ed77c658",
+      "sha256": "f648f01e9ff07e4775a93605e6afbc2489a25f9d942321c2af7a7ce3742c2397",
       "spec_version": "2.82",
       "src": "tools/capture_recipes/newspapers.py"
     },
@@ -1544,7 +1544,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "db529dc1c61b0ad39ab18fbc7e9486277ce36e2909622a69e3bb71a7f26d3048",
+      "sha256": "7d14a5ed4cb94b8d6116d34318fda544249dfc9d97e67613c78e8e6b1511ecfa",
       "spec_version": "2.82",
       "src": "tools/lint.py"
     },
@@ -1859,7 +1859,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "dc359aeba57fae03fef295070fbcec3922cc638bc1fd1c6aa9508550ca746bec",
+      "sha256": "448dcd37787dfbd8e4f7a026cb56dd8035614a0a7cc2ffbdd7b40dcb712a4066",
       "spec_version": "2.82",
       "src": "tools/site.py"
     },
@@ -2798,7 +2798,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "1144e3060e9fac1f8c65627ca2a381cff8086034ce2b9e0e5df168584fccf8e4",
+      "sha256": "fda05a57f443706476fe5413dbec5536b5334a20c7d965248445615f9616bd19",
       "spec_version": "2.82",
       "src": "TOOLING.md"
     },
