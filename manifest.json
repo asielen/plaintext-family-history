@@ -1936,7 +1936,7 @@
     {
       "path": ".fha/tools/site_milestones.py",
       "category": "operating",
-      "sha256": "30cab1ba1466588f37df18e3de53d7795b917233afbf0b18d1a8075e5afd532d",
+      "sha256": "8c92780b8f9909747f9fa3a7cfd9a6c69f6d654395a16a12ad7108a26140abd9",
       "spec_version": "2.80",
       "src": "tools/site_milestones.py"
     },

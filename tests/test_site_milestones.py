@@ -156,6 +156,14 @@ class JobWordTests(unittest.TestCase):
                                        names), 'pastor of the Fairview church')
         self.assertEqual(sm.job_phrase('Mrs. Mary Hartley, milliner', names), 'milliner')
 
+    def test_a_job_word_after_the_name_is_not_a_surname_and_suffixes_go(self):
+        names = ['Thomas Hartley', 'Hartley']
+        self.assertEqual(sm.job_phrase('Thomas Hartley Farmer, Millbrook', names), 'farmer')
+        self.assertEqual(sm.job_phrase('Thomas Hartley Teacher, Fairview school', names),
+                         'teacher')
+        self.assertEqual(sm.job_phrase('Thomas Hartley Sr., farmer', names), 'farmer')
+        self.assertEqual(sm.job_phrase('Thomas Hartley III, miller', names), 'miller')
+
     def test_maiden_plus_married_name_is_not_a_job(self):
         names = ['Mary Hartley']
         self.assertEqual(sm.job_phrase('Mary Hartley Cole worked as a bookkeeper, per the '

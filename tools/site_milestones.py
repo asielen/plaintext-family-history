@@ -150,6 +150,21 @@ _SURNAME_AFTER_RE = re.compile(r"\s+[A-Z][a-z'-]+(?=\s*,|\s+(?:" + '|'.join(sort
     _FINITE_VERBS | {'was', 'is'})) + r")\b)")
 
 
+_SUFFIX_RE = re.compile(r'^(?:,?\s*(?:Sr|Jr)\b\.?|\s+(?:II|III|IV)\b)')
+
+
+def _past_name(raw: str) -> str:
+    """The words after a name taken off: a suffix ("Sr.", "III") and a
+    married surname ("Cole" in "Mary Hartley Cole, bookkeeper") go too,
+    unless the capitalised word is itself a job ("Thomas Hartley Farmer,
+    Millbrook")."""
+    raw = _SUFFIX_RE.sub('', raw)
+    m = _SURNAME_AFTER_RE.match(raw)
+    if m and not _JOB_WORD_RE.fullmatch(m.group(0).strip()):
+        raw = raw[m.end():]
+    return raw
+
+
 def _take_name_off(text: str, names) -> tuple[str, bool]:
     """(the words after the person's name, whether the value was only the
     name written with initials). The name may follow a title ("Dr.", "Rev.",
@@ -162,14 +177,14 @@ def _take_name_off(text: str, names) -> tuple[str, bool]:
     for name in sorted((str(n) for n in names if n), key=len, reverse=True):
         if body.lower().startswith(name.lower()) and not body[len(name):len(name) + 1].isalnum():
             raw = body[len(name):]
-            raw = raw[_SURNAME_AFTER_RE.match(raw).end():] if _SURNAME_AFTER_RE.match(raw) else raw
+            raw = _past_name(raw)
             rest = raw.lstrip(' ,:-')
             if rest:
                 return rest, False
     lead = _initials_lead(body, names)
     if lead:
         raw = body[lead:]
-        raw = raw[_SURNAME_AFTER_RE.match(raw).end():] if _SURNAME_AFTER_RE.match(raw) else raw
+        raw = _past_name(raw)
         rest = raw.lstrip(' ,:-')
         return rest, not rest
     return text, False
