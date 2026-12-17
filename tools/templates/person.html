@@ -309,6 +309,10 @@
     <span class="wb-later">timeline entries are claims - the form asks which source it comes from.</span></p>
   {% endif %}
 
+  {#- A drafted biography the owner has not accepted stays off the page; the
+      preview says one is waiting (#839). Never on the family site. -#}
+  {% if person.draft_waiting %}{% call owner_only() %}<p class="note draft-waiting">A drafted biography is waiting for your review. To accept it, run <code>fha confirm draft {{ person.display_id }}</code>.</p>{% endcall %}{% endif %}
+
   {#- Life story (#606): the written biography, as written. -#}
   {% if person.biography_html or workbench %}
   {{ section_open('life-story') }}
@@ -470,7 +474,7 @@
   {#- Without script there are no bubbles: the list below says the same. #}
   <noscript><style>.swarm-lede { display: none; }</style><p class="swarm-lede-plain">The people named in the same records or photographs as {{ person.given }}, with how many they share.</p></noscript>
   <ul class="swarm-key" hidden aria-label="Key">{% for g in sr.groups %}<li><span class="swarm-dot swarm-{{ g.id }}" aria-hidden="true"></span>{{ g.label }}</li>{% endfor %}</ul>
-  <p class="note swarm-size" hidden>Size grows with shared sources and photographs together. Immediate and close family start a little larger. A faded bubble has no page of its own yet.</p>
+  <p class="note swarm-size" hidden>Size grows with shared sources and photographs together, and a fact naming both counts more than a mention in a long list of names. Immediate and close family start a little larger. A faded bubble has no page of its own yet.</p>
   </div>
   <div class="swarm-chart" hidden></div>
   </div>

@@ -65,7 +65,7 @@ def _photos_conn(archive_root: Path) -> sqlite3.Connection | None:
 
 def wanted(conn: sqlite3.Connection, archive_root: Path, fha_config: dict, *,
            resolve: Callable[[str], Path], image_suffixes: frozenset | set,
-           full_px: int, thumb_px: int, scan_rank: Callable,
+           full_px: int, thumb_px: int, scan_order: Callable,
            hero_ref: str | None = None, hero_find: Callable[[str], Path | None] | None = None,
            hero_edge: Callable[[Path], int | None] | None = None,
            source_thumbs: bool = True,
@@ -120,13 +120,15 @@ def wanted(conn: sqlite3.Connection, archive_root: Path, fha_config: dict, *,
         if r['path'] and Path(r['path']).suffix.lower() in image_suffixes:
             by_source.setdefault(r['source_id'], []).append(r)
     for files in by_source.values():
-        ranked = sorted(((scan_rank(f['is_primary'], f['role']), i, f['path'])
-                         for i, f in enumerate(files)))
-        for n, (_rank, _i, rel) in enumerate(ranked):
-            path = resolved(rel)
-            add(path, full_px)
-            if n == 0 and source_thumbs:
-                add(path, thumb_px)
+        paths = [resolved(f['path']) for f in files]
+        for p in paths:
+            add(p, full_px)
+        # The small picture is the page the viewer opens on, chosen among the
+        # pictures that exist (a missing file is not a page).
+        there = [i for i, p in enumerate(paths) if p is not None and p.is_file()]
+        if source_thumbs and there:
+            first = there[scan_order([(files[i]['is_primary'], files[i]['role']) for i in there])[0]]
+            add(paths[first], thumb_px)
 
     # The catalog's paths and file names: a reference to one of them is that
     # catalog photo (as the site resolves it), already asked for below.
