@@ -192,6 +192,9 @@ from _lib import (
     is_related_keyword, related_keyword_target,
     read_household,                 # W192: a census source's ## Household block (SPEC §14)
     newspaper_name,                 # W193: a source's `newspaper:` (SPEC §14)
+    source_display_title, source_display_note,  # W193: a source's reader title and note
+    source_copy_of,                 # W215: a source's `copy_of:` (SPEC Appendix A.6)
+    source_named_as, identified_by_near_miss,   # W216: a source's `named_as:` (SPEC §14)
     site_setting_unknown_keys,
     read_page_sections, PAGE_SECTIONS,  # W203: a person's `page_sections:` (SPEC §9)
     TEXT,                           # W157: the free-text marker for text_fields_cut_by_hash
@@ -484,7 +487,12 @@ configure_utf8_stdout()
 #    _check_story_records        - W191-W193: a narrative (SPEC §17e) or a census
 #                                   ## Household block (§14) the tools cannot read,
 #                                   or linking nothing; a summary: or series: that
-#                                   is not one line of text
+#                                   is not one line of text; a source's
+#                                   display_title: or display_note: the site cannot show
+#    _check_source_copies        - W215: a source's copy_of: naming no source, itself,
+#                                   or written on both sides (Appendix A.6)
+#    _check_named_as             - W216: a source's named_as: the tools cannot read, or
+#                                   naming someone not in the archive or not on the source
 #    _check_name_marked_private  - W185: a person's name: is the text the record
 #                                   marks private in another name field
 #    _check_question_priority    - W190: a question's priority: that is not
@@ -5273,6 +5281,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
 
     # W191-W193: narratives, census households, summary and series lines
     _check_story_records(registry, findings)
+    # W215, W216: a source's copy_of: and named_as: (SPEC §14, Appendix A.6)
+    _check_source_copies(registry, findings, alias_map)
+    _check_named_as(registry, findings, alias_map)
 
     # W203: a person's page_sections: (SPEC §9)
     _check_page_sections(registry, findings)
@@ -6621,6 +6632,22 @@ def _check_story_records(registry: Registry, findings: list[Finding]) -> None:
             findings.append(Finding('W', 'W193', registry.source_paths.get(sid),
                 f'Source {sid}: `newspaper:` should be the name of the paper on one line, '
                 'like `newspaper: Fairview Champion`, so the site can show it.'))
+    for sid, meta in sorted(registry.source_meta.items()):
+        if not isinstance(meta, dict):
+            continue
+        value = meta.get('display_title')
+        if value is not None and source_display_title(meta) is None and (
+                isinstance(value, (list, dict)) or optional_scalar(value) is not None):
+            findings.append(Finding('W', 'W193', registry.source_paths.get(sid),
+                f'Source {sid}: `display_title:` should be one line of text, like '
+                '`display_title: Recites at the church social, March 1879`, so relatives '
+                'can read it as the title.'))
+        value = meta.get('display_note')
+        if isinstance(value, (list, dict)):
+            findings.append(Finding('W', 'W193', registry.source_paths.get(sid),
+                f'Source {sid}: `display_note:` should be a sentence or two of plain text, '
+                'like `display_note: Kept because the head of the household shares Caleb '
+                "Hartley's name.`, so relatives can read it under the title."))
     for event in registry.events:
         summary = (getattr(event, 'meta', None) or {}).get('summary')
         if summary is not None and (isinstance(summary, (list, dict))
@@ -6640,6 +6667,116 @@ def _check_story_records(registry: Registry, findings: list[Finding]) -> None:
             _check_frontmatter_text_cut_by_hash(event.path, fm.group(1),
                                                 {'title': TEXT, 'series': TEXT, 'summary': TEXT},
                                                 findings)
+
+
+# ── W215, W216: copies of one record, and names as a record prints them ────
+
+def _check_source_copies(registry: Registry, findings: list[Finding],
+                         alias_map: dict[str, str]) -> None:
+    """W215: a source's `copy_of:` (SPEC Appendix A.6) the tools cannot use.
+
+    What the owner would lose: two copies of Ethel's birth card count as one
+    record only while the link names the other copy. A link to a source
+    that is not there, to the source itself, or to words instead of an id
+    joins nothing, so the two cards would still be counted as two records
+    that agree. A merged-away id is read as the source it was merged into
+    (SPEC §9). The link is read both ways, so links that lead back to where
+    they started (A names B and B names A) are written on one side only;
+    that is reported once per loop."""
+    edges: dict[str, list[str]] = {}
+    for sid, meta in sorted(registry.source_meta.items()):
+        if not isinstance(meta, dict) or meta.get('copy_of') in (None, '', []):
+            continue
+        path = registry.source_paths.get(sid)
+        ids, not_ids = source_copy_of(meta)
+        for text in not_ids:
+            findings.append(Finding('W', 'W215', path,
+                f'Source {sid}: `copy_of:` holds "{text}", which is not a source id. Write the '
+                "other copy's id, like `copy_of: s-4n8r2t6w0y` (find it with `fha find`)."))
+        for other in ids:
+            target = other if other in registry.source_paths else (
+                _retired_source_holder(other, alias_map, registry))
+            if target == sid:
+                findings.append(Finding('W', 'W215', path,
+                    f'Source {sid}: `copy_of:` names the source itself. Name the other copy '
+                    "of the record instead, or remove the line."))
+            elif target is None:
+                findings.append(Finding('W', 'W215', path,
+                    f'Source {sid}: `copy_of:` names {other}, and no source has that id. Check '
+                    'it with `fha find`, or remove it from the line.'))
+            else:
+                edges.setdefault(sid, []).append(target)
+    reported: set[frozenset] = set()
+    for start in sorted(edges):
+        # Walk every path from `start`; one that comes back to it is a loop.
+        stack: list[tuple[str, list[str]]] = [(start, [start])]
+        while stack:
+            node, trail = stack.pop()
+            for nxt in edges.get(node, ()):
+                if nxt == start and len(trail) > 1:
+                    loop = frozenset(trail)
+                    if loop not in reported:
+                        reported.add(loop)
+                        names = ', '.join(sorted(trail))
+                        findings.append(Finding('W', 'W215', registry.source_paths.get(start),
+                            f'Sources {names} each name the next in `copy_of:` and lead back '
+                            'to the first. The link is read both ways, so write it on one '
+                            'side only: keep `copy_of:` on one copy and take it off the '
+                            'others.'))
+                elif nxt not in trail:
+                    stack.append((nxt, trail + [nxt]))
+
+
+def _check_named_as(registry: Registry, findings: list[Finding],
+                    alias_map: dict[str, str]) -> None:
+    """W216: a source's `named_as:` (SPEC §14) the tools cannot use.
+
+    What the owner would lose: "printed as T. E. Hartley, Clerk. Identified
+    by initials and place" shows beside the person it is about, so an entry
+    whose person has no record, or is not one the source links (in `people:`
+    or a claim's `persons:`), shows for nobody, and one with no printed name
+    has nothing to show. Also reported: a value that is not a list of
+    entries, a key the tools do not read, two entries for one person, and an
+    `identified_by:` word spelled another way than SPEC §14's (`initial` for
+    `initials`). A word of his own is fine and not reported."""
+    for sid, meta in sorted(registry.source_meta.items()):
+        if not isinstance(meta, dict) or meta.get('named_as') is None:
+            continue
+        path = registry.source_paths.get(sid)
+        entries, problems = source_named_as(meta)
+        for problem in problems:
+            findings.append(Finding('W', 'W216', path, f'Source {sid}: {problem}.'))
+        on_source = {pid for ref in (registry.source_links.get(sid) or {}).get('people', [])
+                     if (pid := _resolve_person_ref(ref, alias_map))}
+        for claim in registry.source_claims.get(sid) or []:
+            on_source.update(_claim_person_ids(claim, alias_map))
+        seen: set[str] = set()
+        for entry in entries:
+            ref = entry['person']
+            pid = _resolve_person_ref(ref, alias_map)
+            if pid is None or not registry.has_person(pid):
+                findings.append(Finding('W', 'W216', path,
+                    f'Source {sid}: `named_as:` is about {ref}, who has no record in the '
+                    'archive. Link the person the way `people:` does, like '
+                    '`person: "[[p-de957bcda1|Thomas Edward Hartley]]"` (find them with '
+                    '`fha find`).'))
+                continue
+            if pid in seen:
+                findings.append(Finding('W', 'W216', path,
+                    f'Source {sid}: `named_as:` names {pid} twice. Keep one entry per person.'))
+                continue
+            seen.add(pid)
+            if pid not in on_source:
+                findings.append(Finding('W', 'W216', path,
+                    f'Source {sid}: `named_as:` is about {pid}, whom this source does not link. '
+                    'Add them to `people:` (or to the claim that names them), or remove the '
+                    'entry.'))
+            for word in entry['identified_by']:
+                listed = identified_by_near_miss(word)
+                if listed:
+                    findings.append(Finding('W', 'W216', path,
+                        f'Source {sid}: `identified_by: {word}` is written `{listed}` in the '
+                        f'archive, so every record says it one way. Change it to `{listed}`.'))
 
 
 # ── W203: the optional sections a person's page turns on (SPEC §9) ────────

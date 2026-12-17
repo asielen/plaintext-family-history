@@ -12,9 +12,13 @@ aliases:           # OPTIONAL: the same code again, plus any nickname you like t
   # - grandmas-album   # ...and any short nickname you like; both keep working
 
 title: A short name for this source   # e.g. "1880 census, Hartley household"
+# display_title: Recites at the church social, March 1879   # OPTIONAL: the title relatives read,
+                           # when the title above is your own working label
+# display_note: Reported in the paper the next week.   # OPTIONAL: a sentence or two for relatives
 source_type: photo                    # one of: photo, census, vital-record, newspaper, letter,
                                       # interview, military-record, land-record, probate, directory,
-                                      # dna, book, website, artifact, proof-argument, ephemera, other
+                                      # dna, book, website, artifact, creative-work (a poem, song or
+                                      # drawing someone made), proof-argument, ephemera, other
 source_date: 1880          # OPTIONAL: when the source was made. 1880, or 1880~ for "about 1880".
 # source_class: original   # OPTIONAL (advanced): original / derivative (a copy or transcript made
                            # later) / authored (your own write-up). Tools assume original.
@@ -33,6 +37,11 @@ people:
   - "[[Ken Smith]]"        # type [[ and pick the person; later it becomes [[p-...|Ken Smith]]
 places:                    # OPTIONAL: where this source is set
   - "[[Fairview]]"         # later it becomes [[l-...|Fairview]]
+# named_as:                # OPTIONAL: when the record prints a name differently, e.g. initials
+#   - person: "[[Ken Smith]]"
+#     as_written: "K. Smith"           # the name exactly as the record prints it
+#     identified_by: [initials, place] # what ties that name to this person
+# copy_of: s-__________    # OPTIONAL: another copy of this same record, filed as its own source
 
 # restricted: true   # OPTIONAL: keep this source out of anything you share publicly. DNA is
                      # always restricted automatically.

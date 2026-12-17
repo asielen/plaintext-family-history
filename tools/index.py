@@ -112,6 +112,10 @@ from _lib import (
     normalize_id,
     parse_question_blocks,
     optional_scalar,
+    source_copy_of,
+    source_display_note,
+    source_display_title,
+    source_named_as,
     main_files_entry,
     files_entry_role,
     parentage_parties,
@@ -323,7 +327,25 @@ CREATE TABLE IF NOT EXISTS sources(
   publication_ok INTEGER,
   status TEXT DEFAULT 'active',
   superseded_by TEXT,
-  path TEXT NOT NULL
+  path TEXT NOT NULL,
+  display_title TEXT,     -- the title written for relatives (SPEC §14), one line;
+                          -- NULL when absent or not one line (`_lib.source_display_title`)
+  display_note TEXT       -- a sentence or two for relatives (SPEC §14), as one
+                          -- paragraph; NULL when absent (`_lib.source_display_note`)
+);
+-- source_copies: each s-id a source's `copy_of:` names (SPEC Appendix A.6), as
+-- written (normalized, not resolved): copies of one record, one piece of
+-- evidence. Written on one side and read both ways; readers join the groups.
+CREATE TABLE IF NOT EXISTS source_copies(source_id TEXT, copy_of TEXT);
+-- source_named_as: how a source prints a person's name (SPEC §14 `named_as:`),
+-- one row per entry naming a person: the person resolved as `people:` is, the
+-- name as printed, and the `identified_by:` words one per line.
+CREATE TABLE IF NOT EXISTS source_named_as(
+  source_id TEXT,
+  person_id TEXT,
+  position INTEGER,
+  as_written TEXT,
+  identified_by TEXT
 );
 -- source_files: original/derived evidence files attached to each source.
 CREATE TABLE IF NOT EXISTS source_files(
@@ -750,7 +772,8 @@ def _drop_tables(conn: sqlite3.Connection) -> None:
         'meta',
         'persons', 'person_variants', 'person_face_tags', 'person_files',
         'person_external', 'sources', 'source_files', 'claims', 'claim_persons',
-        'claim_role_people', 'claim_links', 'source_people', 'source_places', 'relationships',
+        'claim_role_people', 'claim_links', 'source_people', 'source_places',
+        'source_copies', 'source_named_as', 'relationships',
         'places', 'place_names', 'place_history', 'search_log', 'hypotheses',
         'hypothesis_persons', 'citations', 'aliases', 'notes_fts', 'transcripts_fts',
         'events', 'event_people', 'event_sources', 'event_claims',
@@ -1663,8 +1686,8 @@ def _index_source(
         '''INSERT OR REPLACE INTO sources
            (id, title, source_type, date_edtf, date_min, date_max,
             repository, restricted, source_class, publication_ok,
-            status, superseded_by, path)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            status, superseded_by, path, display_title, display_note)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (
             sid, title, source_type, date_edtf, mn, mx,
             # repository:/source_class: are both optional (SPEC §14) - blank
@@ -1679,6 +1702,8 @@ def _index_source(
             str(meta.get('status') or 'active'),
             _optional_id_ref(meta.get('superseded_by')),
             str(path.relative_to(archive_root)),
+            source_display_title(meta),
+            source_display_note(meta),
         ),
     )
     # The privacy readers skip a source the `restricted` column already
@@ -1710,6 +1735,27 @@ def _index_source(
             'INSERT INTO source_places(source_id, place_id) VALUES (?,?)',
             (sid, lid),
         )
+
+    # Other copies of the same record (SPEC Appendix A.6), as written: a
+    # merged-away id is read through the aliases by whoever joins the groups,
+    # so these rows depend on this file alone.
+    for other in source_copy_of(meta)[0]:
+        conn.execute('INSERT INTO source_copies(source_id, copy_of) VALUES (?,?)',
+                     (sid, other))
+
+    # How the record prints each person's name (SPEC §14). The person is
+    # resolved the way `people:` is, merges followed; an entry naming nobody
+    # the alias map knows draws no row (lint's W216 names it).
+    for position, entry in enumerate(source_named_as(meta)[0]):
+        pids = [p for p in _resolve_link_field(entry['person'], alias_map)
+                if id_type_of(p) == 'P']
+        if not pids:
+            continue
+        conn.execute(
+            'INSERT INTO source_named_as(source_id, person_id, position, as_written, '
+            'identified_by) VALUES (?,?,?,?,?)',
+            (sid, survivors.get(pids[0], pids[0]), position, entry['as_written'] or None,
+             '\n'.join(entry['identified_by']) or None))
 
     # File inventory. The main file (SPEC §14 `is_primary: true`) is flagged
     # so the site and the workbench open it first.
@@ -3108,6 +3154,8 @@ def upsert_source(
             conn.execute('DELETE FROM source_files WHERE source_id=?', (sid,))
             conn.execute('DELETE FROM source_people WHERE source_id=?', (sid,))
             conn.execute('DELETE FROM source_places WHERE source_id=?', (sid,))
+            conn.execute('DELETE FROM source_copies WHERE source_id=?', (sid,))
+            conn.execute('DELETE FROM source_named_as WHERE source_id=?', (sid,))
             # Drop this source's alias rows (its own id/stems and any on-demand
             # C-id aliases owned by it) so a renamed stem or removed citation
             # doesn't leave a stale resolution behind.
@@ -4232,7 +4280,8 @@ def _forget_source_file(conn: sqlite3.Connection, rel: str, fts_rowids,
                          '(SELECT id FROM claims WHERE source_id=?)', (sid,))
         conn.execute('DELETE FROM claims WHERE source_id=?', (sid,))
         conn.execute('DELETE FROM sources WHERE id=?', (sid,))
-        for table in ('source_files', 'source_people', 'source_places'):
+        for table in ('source_files', 'source_people', 'source_places',
+                      'source_copies', 'source_named_as'):
             conn.execute(f'DELETE FROM {table} WHERE source_id=?', (sid,))
         conn.execute('DELETE FROM aliases WHERE canonical_id=?', (sid,))
         transcript_sids.append(sid)
