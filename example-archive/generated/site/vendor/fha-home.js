@@ -1,47 +1,30 @@
-/* fha-home.js: the home page's three small helpers (TOOLING 12, "Home").
+/* fha-home.js: the home page's small helpers (TOOLING 12, "Home").
  * Loaded once the page's words are on the screen (vendor/fha-site.js).
- *
- * The featured newspaper article: the build writes every article that
- * qualifies into the page as JSON (#fha-featured-data) and shows the
- * oldest one, so the page is whole without this script and in print. This
- * script shows one picked at random each time the page opens, and "Show
- * another" picks a different one. Each article: {href, title, date, where,
- * opening, words, thumb, people}.
  *
  * "Are you family?": two name boxes that suggest people from the site's
  * search file (vendor/fha-search.js), and a button that opens the
- * How-related page with both chosen (related.html#a=...&b=...).
+ * How-related page with both chosen (related.html#a=...&b=...). Only a page
+ * that carries the boxes (`[data-family]`) runs it.
  *
  * "This week in the family": the build cannot know today, so it writes the
  * year's dated events once (data/calendar-data.js, window.FHA_CALENDAR:
- * {marks, people, events}; an event is [month-day "06-14", kind, year,
- * [who], where, [see]] with `who` pointing into `people`, each [name, page address or "",
- * 1 for the home person's direct line], `where` into `places`, `see` into `pages`) and this script lists the ones in
- * the week around today: three days before to seven days after, at most
- * eight, chosen today's first, then the direct line, then the nearest to
- * today, and shown by date. It also points the calendar link at this month.
- * Without it the section is its heading and the link.
+ * {marks, people, events, news}; an event is [month-day "06-14", kind, year,
+ * [who], where, [see]] with `who` pointing into `people`, each [name, page
+ * address or ""], `where` into `places`, `see` into `pages`) and this script
+ * lists the ones in the week around today: three days before to seven days
+ * after, at most eight, chosen today's first, then the nearest to today, and
+ * shown by date. Nothing is ranked by how near anyone is to the root person.
+ * `news` holds the newspaper clippings printed on a day of the year (any
+ * year): [month-day, year, title, paper, date as words, excerpt, page
+ * address, note ("not yet checked" for an unchecked AI reading, else "")]; up to three whose month-day falls in the same window are shown
+ * as cards, today's first, then the nearest to today. It also points the
+ * calendar link at this month. Without it the section is its heading and
+ * the link.
  *
  * Plain script, no network beyond the site's own files. Text is set with
  * textContent, never as HTML. */
 (function (root) {
   'use strict';
-
-  /* A random index into a list of `n`, never `avoid` when there is another
-   * to choose. `random` is Math.random, or a stand-in for tests. */
-  function pick(n, avoid, random) {
-    if (n < 1) return -1;
-    if (n === 1) return 0;
-    var r = random || Math.random;
-    var i = Math.floor(r() * n);
-    if (i >= n) i = n - 1;
-    if (i === avoid) i = (i + 1) % n;
-    return i;
-  }
-
-  function words(n) {
-    return Number(n).toLocaleString('en-US') + (n === 1 ? ' word' : ' words');
-  }
 
   /* The person id in a search-file link ("persons/p-de957bcda1.html"). */
   function idOf(href) {
@@ -52,51 +35,6 @@
   /* The How-related page's address for two people. */
   function relatedHref(a, b) {
     return 'related.html#a=' + encodeURIComponent(a) + '&b=' + encodeURIComponent(b);
-  }
-
-  function show(box, a) {
-    function set(name, text) {
-      var el = box.querySelector('[data-f="' + name + '"]');
-      if (el) el.textContent = text;
-      return el;
-    }
-    set('where', a.where ? ' · ' + a.where : '');
-    set('date', a.date ? ' · ' + a.date : '');
-    var title = set('title', a.title);
-    if (title) title.setAttribute('href', a.href);
-    set('opening', a.opening);
-    set('words', words(a.words));
-    var unchecked = box.querySelector('[data-f="unchecked"]');
-    if (unchecked) {
-      unchecked.hidden = !a.unchecked;
-      if (a.unchecked_line) unchecked.textContent = a.unchecked_line;
-    }
-    var people = set('people', a.people || '');
-    if (people) people.hidden = !a.people;
-    ['read', 'pic'].forEach(function (name) {
-      var link = box.querySelector('[data-f="' + name + '"]');
-      if (link) link.setAttribute('href', a.href);
-    });
-    var img = box.querySelector('[data-f="thumb"]');
-    if (img && a.thumb) img.setAttribute('src', a.thumb);
-  }
-
-  function featured() {
-    var box = document.querySelector('[data-featured]');
-    var data = document.getElementById('fha-featured-data');
-    if (!box || !data) return;
-    var list;
-    try { list = JSON.parse(data.textContent); } catch (e) { return; }
-    if (!list || !list.length) return;
-    var current = pick(list.length, -1);
-    show(box, list[current]);
-    var another = box.querySelector('[data-featured-another]');
-    if (!another || list.length < 2) return;
-    another.hidden = false;
-    another.addEventListener('click', function () {
-      current = pick(list.length, current);
-      show(box, list[current]);
-    });
   }
 
   // The quiet line under the pickers when they cannot help yet: a name
@@ -173,7 +111,7 @@
                 'August', 'September', 'October', 'November', 'December'];
   var CALENDAR_WORDS = { birth: 'Born', baptism: 'Baptised', marriage: 'Married',
                          death: 'Died', burial: 'Buried', immigration: 'Arrived' };
-  var DAYS_BEFORE = 3, DAYS_AFTER = 7, CALENDAR_MAX = 8;
+  var DAYS_BEFORE = 3, DAYS_AFTER = 7, CALENDAR_MAX = 8, NEWS_MAX = 3;
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
 
@@ -185,22 +123,10 @@
     return Number(parts[1]) + ' ' + MONTHS[Number(parts[0]) - 1] + ' ' + year;
   }
 
-  /* The events of `list` falling from three days before `today` (a Date) to
-   * seven days after, in the order the section shows them: the direct line
-   * first, then by date from the window's start (so a week across a month
-   * end or New Year reads December before January), then the earlier year,
-   * then by name; at most eight. A 29 February is placed on the 28th in a
-   * year without one, as the calendar page does. */
-  function isDirect(e, people) {
-    return e[3].some(function (i) { return people[i] && people[i][2]; });
-  }
-
-  function firstName(e, people) {
-    return e[3].length && people[e[3][0]] ? people[e[3][0]][0] : '';
-  }
-
-  function calendarWeek(data, today, max) {
-    var people = data.people || [];
+  /* The month-days of the window around `today` (a Date): three days before
+   * to seven days after, each with its offset from today. A 29 February is
+   * placed on the 28th in a year without one, as the calendar page does. */
+  function weekOffsets(today) {
     var offsets = {};
     for (var i = -DAYS_BEFORE; i <= DAYS_AFTER; i++) {
       var d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
@@ -208,25 +134,87 @@
       offsets[key] = i;
       if (key === '02-28' && !isLeap(d.getFullYear())) offsets['02-29'] = i;
     }
+    return offsets;
+  }
+
+  function firstName(e, people) {
+    return e[3].length && people[e[3][0]] ? people[e[3][0]][0] : '';
+  }
+
+  /* The events of `data` falling in the window, in the order the section
+   * shows them: today's first, then the nearest to today (a day ahead before
+   * a day behind) when more than eight fall in the window; shown by date
+   * from the window's start (so a week across a month end or New Year reads
+   * December before January), then the earlier year, then by name. */
+  function calendarWeek(data, today, max) {
+    var people = data.people || [];
+    var offsets = weekOffsets(today);
     var found = [];
     (data.events || []).forEach(function (e) {
       if (Object.prototype.hasOwnProperty.call(offsets, e[0])) {
         found.push({ event: e, offset: offsets[e[0]], today: offsets[e[0]] === 0,
-                     direct: isDirect(e, people), name: firstName(e, people) });
+                     name: firstName(e, people) });
       }
     });
     function byName(a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; }
-    // Which rows make the cut: today's, then the direct line, then the
-    // nearest to today (a day ahead before a day behind).
     found.sort(function (a, b) {
-      return (b.today ? 1 : 0) - (a.today ? 1 : 0) || (b.direct ? 1 : 0) - (a.direct ? 1 : 0) ||
+      return (b.today ? 1 : 0) - (a.today ? 1 : 0) ||
         Math.abs(a.offset) - Math.abs(b.offset) || b.offset - a.offset ||
         a.event[2] - b.event[2] || byName(a, b);
     });
-    // How they read: in calendar order from the window's start.
     return found.slice(0, max || CALENDAR_MAX).sort(function (a, b) {
       return a.offset - b.offset || a.event[2] - b.event[2] || byName(a, b);
     }).map(function (f) { return { event: f.event, today: f.today }; });
+  }
+
+  /* The clippings of `data.news` printed on a day in the window (any year):
+   * at most `max` (three), today's first, then the nearest to today, then the
+   * earlier year; shown in the window's date order. Each is the record the
+   * build wrote: [month-day, year, title, paper, date, excerpt, address, note]. */
+  function newsWeek(data, today, max) {
+    var offsets = weekOffsets(today);
+    var found = [];
+    (data.news || []).forEach(function (n) {
+      if (Object.prototype.hasOwnProperty.call(offsets, n[0])) {
+        found.push({ news: n, offset: offsets[n[0]] });
+      }
+    });
+    found.sort(function (a, b) {
+      return (b.offset === 0 ? 1 : 0) - (a.offset === 0 ? 1 : 0) ||
+        Math.abs(a.offset) - Math.abs(b.offset) || b.offset - a.offset ||
+        a.news[1] - b.news[1];
+    });
+    return found.slice(0, max || NEWS_MAX).sort(function (a, b) {
+      return a.offset - b.offset || a.news[1] - b.news[1];
+    }).map(function (f) { return f.news; });
+  }
+
+  function newsCard(n) {
+    var li = document.createElement('li');
+    li.className = 'cal-news-card';
+    var kind = document.createElement('p');
+    kind.className = 'page-kind';
+    kind.textContent = [n[3], n[4]].filter(Boolean).join(' · ');
+    li.appendChild(kind);
+    var h = document.createElement('h3');
+    var a = document.createElement('a');
+    a.setAttribute('href', n[6]);
+    a.textContent = n[2];
+    h.appendChild(a);
+    li.appendChild(h);
+    if (n[5]) {
+      var p = document.createElement('p');
+      p.className = 'cal-news-excerpt';
+      p.textContent = n[5];
+      li.appendChild(p);
+      if (n[7]) {
+        var note = document.createElement('p');
+        note.className = 'cal-news-unchecked';
+        note.textContent = n[7];
+        li.appendChild(note);
+      }
+    }
+    return li;
   }
 
   function calendar() {
@@ -238,8 +226,13 @@
     if (link) link.setAttribute('href', 'calendar.html#m-' + (now.getMonth() + 1));
     var shown = calendarWeek(parsed, now);
     var note = document.querySelector('.family-calendar [data-cal-empty]');
+    // The week's clippings, as cards under the dates; no clipping, no box.
+    var cards = document.getElementById('cal-news');
+    var clippings = cards ? newsWeek(parsed, now) : [];
+    clippings.forEach(function (n) { cards.appendChild(newsCard(n)); });
+    if (cards) cards.hidden = !clippings.length;
     if (!shown.length) {
-      if (note) note.hidden = false;
+      if (note && !clippings.length) note.hidden = false;
       return;
     }
     var people = parsed.people || [];
@@ -296,16 +289,16 @@
       box.appendChild(li);
     });
     box.hidden = !box.children.length;
-    if (box.hidden && note) note.hidden = false;
+    if (box.hidden && note && !clippings.length) note.hidden = false;
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { pick: pick, words: words, idOf: idOf, relatedHref: relatedHref,
-                       familyNote: familyNote, calendarWeek: calendarWeek,
+    module.exports = { idOf: idOf, relatedHref: relatedHref,
+                       familyNote: familyNote, calendarWeek: calendarWeek, newsWeek: newsWeek,
                        calendarDate: calendarDate, CALENDAR_WORDS: CALENDAR_WORDS };
   }
   if (typeof document !== 'undefined') {
-    var start = function () { featured(); family(); calendar(); };
+    var start = function () { family(); calendar(); };
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', start);
     } else {

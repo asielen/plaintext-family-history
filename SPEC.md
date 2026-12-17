@@ -609,10 +609,10 @@ site:                         # `fha site` presentation
                               #   published, the homepage has no banner photo
   home_person: p-xxxxxxxxxx   # whose pedigree the family chart page shows (default: root_person)
   home_pedigree_generations: 5   # generations of that pedigree (default 5, at most 8)
-  featured_person: p-xxxxxxxxxx   # the homepage's featured ancestor (default: the home person
-                              #   when dead, else their nearest ancestor who has died)
-  featured_article_min_words: 150   # how long a newspaper transcription must be for the homepage
-                              #   to feature it (default 150)
+  featured_person: p-xxxxxxxxxx   # the homepage's featured ancestor (default: none; nothing on the
+                              #   homepage is chosen by who the root or home person is)
+  featured_article_min_words: 150   # no longer used (the homepage features no article); still
+                              #   read so an older fha.yaml raises no warning
   ancestry_tree: "382013742308"   # the owner's Ancestry tree number: a person whose
                               #   external_ids ancestry: is a person number alone is linked
                               #   there (A.7); without it such a person gets no Ancestry link

@@ -19,6 +19,7 @@ the shared build of example-archive (tests/example_site.py) for the event page.
 
 import contextlib
 import io
+import json
 import os
 import re
 import shutil
@@ -58,7 +59,7 @@ class _Stories(base._Base):
                          persons=(THOMAS,), date_edtf='1880')
         self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', (FAIRVIEW, 'c-1111111111'))
         (self.archive_root / 'fha.yaml').write_text(
-            f'roots: {{}}\nroot_person: {THOMAS}\nsite: {{}}\n', encoding='utf-8')
+            f'roots: {{}}\nroot_person: {THOMAS}\nsite:\n  calendar: true\n', encoding='utf-8')
 
     def story(self, name: str, body: str, *, share='true', extra='') -> None:
         folder = self.archive_root / 'notes' / 'narratives'
@@ -71,6 +72,13 @@ class _Stories(base._Base):
 
     def page(self, rel: str) -> str:
         return self._read(rel)
+
+    def week_news(self) -> str:
+        """The week's clippings as the home page's script receives them (the
+        calendar data file's `news`), as text."""
+        text = (self.out_dir / 'data' / 'calendar-data.js').read_text(encoding='utf-8')
+        data = json.loads(text[len('window.FHA_CALENDAR = '):].rstrip().rstrip(';'))
+        return json.dumps(data['news'], ensure_ascii=False)
 
     def exists(self, rel: str) -> bool:
         return (self.out_dir / rel).exists()
@@ -371,8 +379,8 @@ class StoryTitleSummaryPrivacyTests(_Stories):
 
 
 class NewspaperCardPrivacyTests(_Stories):
-    """The home page's featured article and the Stories page's short
-    newspaper stories print a record's title and the paper it was printed
+    """The home page's week of clippings (in the calendar data) and the
+    Stories page's short newspaper stories print a record's title and the paper it was printed
     in. A link typed into either reads as words, and a linked living or
     restricted person never by name or code."""
 
@@ -385,17 +393,17 @@ class NewspaperCardPrivacyTests(_Stories):
                                        f'newspaper: "Scrapbook of [[{LIVE}|Larry Larrimore]]"\n'
                                        '---\n\n## Claims\n'))
         self.conn.execute('UPDATE sources SET date_edtf = ?, date_min = ? WHERE id = ?',
-                          ('1883', '1883', sid))
+                          ('1883-12-20', '1883-12-20', sid))
         rel = 'documents/newspaper/s-2222222222.txt'
         (self.archive_root / 'documents' / 'newspaper').mkdir(parents=True)
         (self.archive_root / rel).write_bytes((' '.join(['word'] * 200)).encode('utf-8'))
         self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                           ('s-2222222222', rel, 'transcript'))
         self._run()
-        for page_rel in ('index.html', 'stories.html'):
-            page = self.page(page_rel)
+        for page_rel, page in (('data/calendar-data.js', self.week_news()),
+                               ('stories.html', self.page('stories.html'))):
             self.assertIn('Hunters home', page, page_rel)
-            for hidden in (LIVE, SECRET, 'Larry', 'Larrimore', 'Samsonite', '[['):
+            for hidden in (LIVE, SECRET, 'Larry', 'Larrimore', 'Samsonite', '[[p-', '[[l-', '[[s-'):
                 self.assertNotIn(hidden, page, page_rel)
         self.assertIn('[Living Person] and [Restricted Person]', self.page('stories.html'))
 
@@ -410,18 +418,18 @@ class NewspaperCardPrivacyTests(_Stories):
                                        'newspaper: "Kept at [[l-hhhhhhhhhh|9 Hidden Lane]]"\n'
                                        '---\n\n## Claims\n'))
         self.conn.execute('UPDATE sources SET date_edtf = ?, date_min = ? WHERE id = ?',
-                          ('1883', '1883', sid))
+                          ('1883-12-20', '1883-12-20', sid))
         rel = 'documents/newspaper/s-2222222222.txt'
         (self.archive_root / 'documents' / 'newspaper').mkdir(parents=True)
         (self.archive_root / rel).write_bytes((' '.join(['word'] * 200)).encode('utf-8'))
         self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                           ('s-2222222222', rel, 'transcript'))
         self._run()
-        for page_rel in ('index.html', 'stories.html'):
-            page = self.page(page_rel)
+        for page_rel, page in (('data/calendar-data.js', self.week_news()),
+                               ('stories.html', self.page('stories.html'))):
             self.assertIn('Fire at Fairview', page, page_rel)
             self.assertNotIn('Hidden Lane', page, page_rel)
-        self.assertIn('Kept at Fairview', self.page('index.html'))
+        self.assertIn('Kept at Fairview', self.week_news())
 
 
 class NewspaperNameTests(_Stories):
@@ -437,7 +445,7 @@ class NewspaperNameTests(_Stories):
                                        'repository: family collection (clipping)\n'
                                        f'{paper_line}---\n\n## Claims\n'))
         self.conn.execute('UPDATE sources SET repository = ?, date_edtf = ?, date_min = ? '
-                          'WHERE id = ?', ('family collection (clipping)', '1883', '1883', sid))
+                          'WHERE id = ?', ('family collection (clipping)', '1883-12-20', '1883-12-20', sid))
         rel = f'documents/newspaper/{sid}.txt'
         (self.archive_root / 'documents' / 'newspaper').mkdir(parents=True, exist_ok=True)
         (self.archive_root / rel).write_bytes((' '.join(['word'] * 200)).encode('utf-8'))
@@ -456,8 +464,7 @@ class NewspaperNameTests(_Stories):
     def test_the_paper_shows_on_the_card_the_stories_page_and_the_source_page(self):
         self._article('s-2222222222', 'newspaper: Fairview Champion\n')
         self._run()
-        home = self.page('index.html')
-        card = re.search(r'<section id="featured-article" class="section section-featured-article featured-article".*?</section>', home, re.S).group(0)
+        card = self.week_news()
         self.assertIn('Fairview Champion', card)
         self.assertNotIn('family collection', card)
         stories = self.page('stories.html')
@@ -472,8 +479,7 @@ class NewspaperNameTests(_Stories):
         # record's own page has no "Newspaper" line, only "Held at".
         self._article('s-2222222222', '')
         self._run()
-        card = re.search(r'<section id="featured-article" class="section section-featured-article featured-article".*?</section>',
-                         self.page('index.html'), re.S).group(0)
+        card = self.week_news()
         self.assertIn('family collection (clipping)', card)
         self.assertIn('<small class="rrow-line">family collection (clipping) · Thomas Hartley</small>',
                       self.page('stories.html'))
@@ -495,7 +501,7 @@ class NewspaperNameTests(_Stories):
         with unittest.mock.patch.object(site, 'read_record', counting):
             self._run()
         self.assertNotIn('_paper_name', callers)
-        self.assertIn('Fairview Champion', self.page('index.html'))
+        self.assertIn('Fairview Champion', self.week_news())
 
 
 class StoryBylineTests(_Stories):

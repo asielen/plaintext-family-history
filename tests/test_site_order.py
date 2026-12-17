@@ -243,7 +243,7 @@ class EarlyLookTests(_Case):
         self.assertTrue([k for k in people if k in waiting], 'someone is still waiting')
         self.assertEqual(len(done), 5, 'the first five person pages are real')
         self.assertIn(f'persons/{HOME}.html', done)
-        self.assertIn(f'persons/{HOME}.html', pages['index.html'], 'the home page points at him')
+        self.assertNotIn(f'persons/{HOME}.html', pages['index.html'], 'no link to the home person (#851)')
         self.assertNotIn('is ready', pages['index.html'], 'person pages come after sources')
         self.assertTrue(any(k.startswith('places/') for k in waiting), 'places come after people')
 

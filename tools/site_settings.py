@@ -160,11 +160,11 @@ def check_value(setting: Setting, raw: str, archive_root: Path | None = None,
                     meta = {}
                 if flag_true(meta.get('living')):
                     cautions.append(f'Note: {pid} is marked as living, so the site will pass '
-                                    'over them and feature someone else.')
+                                    'over them and feature no one.')
                 elif str(meta.get('restricted') or '').strip().lower() in ('true', 'yes', '1',
                                                                           'by-request'):
                     cautions.append(f'Note: {pid} is marked private, so the site will pass '
-                                    'over them and feature someone else.')
+                                    'over them and feature no one.')
         return pid.lower(), cautions
     if kind == 'picture':
         if not text:
