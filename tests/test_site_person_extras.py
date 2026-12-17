@@ -917,6 +917,20 @@ class PersonScalesTests(_Person):
         # The chart stays: Thomas shares a record with someone.
         self.assertIn('<section id="shared-records"', page)
 
+    def test_a_relatives_birth_line_is_not_dropped_as_if_it_were_key_facts(self):
+        # Thomas is known only from his son's birth record: the one line on
+        # his page is the son's birth, which Key facts does not give.
+        self.thomas()
+        self._seed_person(SON, 'Calvin Hartley', surname='Hartley')
+        self._seed_claim('c-9100000001', REG, 'birth', 'Calvin birth entry', persons=(SON, THOMAS),
+                         date_edtf='1870', place_text='Fairview', roles={SON: 'child', THOMAS: 'parent'})
+        self._seed_rel(SON, 'parent', THOMAS, claim_id='c-9100000001')
+        self._seed_rel(THOMAS, 'child', SON, claim_id='c-9100000001')
+        self._run()
+        page = self.page()
+        self.assertIn('<section id="timeline"', page)
+        self.assertIn('tl-family', page)
+
     def test_a_single_home_line_keeps_its_glance(self):
         # A home says more than Key facts does, so the section stays.
         self.seed_rich(n=1)

@@ -455,10 +455,14 @@ class RecordsInChromeTests(_Records):
                    firstShown: list.children[0].id,
                    shown: Array.prototype.map.call(list.children, function (li) { return li.id; }),
                    chosenId: (list.querySelector('.is-chosen') || {}).id || ''};
+        var also = document.querySelector('details.records-also');
+        out.alsoBefore = also ? also.open : null;
         window.dispatchEvent(new Event('beforeprint'));
+        out.alsoPrinting = also ? also.open : null;
         out.printing = list.querySelectorAll(':scope > li:not([hidden])').length;
         out.order = Array.prototype.map.call(list.children, function (li) { return li.id; }).slice(0, 3);
         window.dispatchEvent(new Event('afterprint'));
+        out.alsoAfter = also ? also.open : null;
         out.after = list.children.length;
         var next = document.querySelector('[data-index-pager] [data-page-step="1"]');
         if (next) next.click();
@@ -543,6 +547,26 @@ class RecordsInChromeTests(_Records):
         self.assertTrue(out['chosen'], 'the space beside the list is empty')
         self.assertEqual(out['chosenId'], out['firstShown'])
         self.assertIn('Easton birth register', out['panel'])
+
+    def test_paper_opens_also_linked_and_the_page_gets_it_back_after(self):
+        # A footnote in the printed text can point at a record that only names
+        # the person: that record is on the paper too (#838). fha-site.js opens
+        # every closed fold before printing and closes it after; this holds
+        # that for the Also linked fold.
+        self.seed()
+        for i in range(30):
+            sid = f's-m{i:09d}'
+            self.source(sid, f'Fairview Herald notice {i}', source_type='newspaper', date=str(1860 + i))
+            self.dated(f'c-m{i:09d}', sid, 'residence', str(1860 + i), f'{1860 + i}-01-01', f'{1860 + i}-12-31')
+        self.source('s-iiiiiiiiii', 'Margaret Cole death certificate', date='1901')
+        self.person(base.MARGARET, 'Margaret Cole')
+        self.claim('c-iiiiiiiiii', 's-iiiiiiiiii', 'death', '1901', [base.MARGARET, THOMAS],
+                   roles={base.MARGARET: 'deceased', THOMAS: 'informant'})
+        self.build()
+        out = self.probe()
+        self.assertIs(out['alsoBefore'], False)
+        self.assertIs(out['alsoPrinting'], True)
+        self.assertIs(out['alsoAfter'], False)
 
     def test_paper_gets_every_record_and_the_panel_follows_the_list(self):
         self.many()

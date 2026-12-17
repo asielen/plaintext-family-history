@@ -16860,8 +16860,15 @@ class _SiteBuilder:
         # so it is left out. A home, a job or a span of years in a town says
         # more than Key facts does, so it keeps the section.
         glance = [e for g in timeline for e in g['entries']]
+        # Only the person's own vital, and only when Key facts shows it: a
+        # relative's birth (a mother's line for her daughter) is not there.
+        shown = {r['label'] for r in summary if not r.get('missing')}
+        own_vital = lambda e: (e.get('type') in _VITAL_LABELS  # noqa: E731
+                               and e.get('kind') not in ('family', 'event', 'context')
+                               and not e.get('family_tie')
+                               and _VITAL_LABELS[e['type']] in shown)
         if (few_facts and not self.workbench
-                and len(glance) <= 1 and all(e.get('type') in _VITAL_LABELS for e in glance)
+                and len(glance) <= 1 and all(own_vital(e) for e in glance)
                 and all(p['lo'] == p['hi'] for p in periods)):
             timeline, undated, boxes, periods = [], [], [], []
         # #130: whether this page shows the "low confidence" and/or
