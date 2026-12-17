@@ -1257,7 +1257,7 @@ class RedesignedSourcePageTests(_SourcePage):
         named = named[:named.index('</ul>')]
         self.assertNotIn('Livesey', named)
         self.assertEqual(named.count('<li class="prow">'), 3)
-        self.assertIn('<small>Head of household, parent</small>', named)
+        self.assertIn('<small>Head of household</small>', named)
 
     def test_a_person_row_with_no_page_is_plain_words_and_not_a_link(self):
         import jinja2
@@ -1365,15 +1365,49 @@ class PeopleNamedTests(_SourcePage):
         named = page[page.index('<section id="people-named"'):]
         named = named[:named.index('</ul>')]
         self.assertIn('Head of household', named)
-        # The part in this record only, never how they are kin to anyone.
-        self.assertIn('<small>Child, household member</small>', named)
-        self.assertNotIn('son</', named)
+        # The part in this record, and a tie only to the record's main person.
+        self.assertIn('<small>Son of Thomas Edward Hartley, household member</small>', named)
         # A stub has a page like anyone the shared site shows.
         self.assertIn(f'<a href="../persons/{STUB}.html">Stella Stubb</a>', named)
         self.assertNotIn('Not in the tree yet', named)
         for hidden in ('Livesey', 'Walter', LIVE):
             self.assertNotIn(hidden, page)
         self.assertEqual(named.count('<li class="prow">'), 4)   # Thomas, Margaret, Roland, Stella
+
+    def test_a_role_is_told_relative_to_the_records_main_person_or_not_at_all(self):
+        # Thomas heads the census. Roland is his son; a claim that calls
+        # Margaret "mentioned, giver" and a "mother-in-law" says nothing a
+        # reader can use, and no word is pooled from another claim's other end.
+        self.seed_census()
+        self.claim('c-rrrrrrrrrr', CENSUS, 'event', '1940', [MARGARET],
+                   roles={MARGARET: 'mentioned'})
+        self.claim('c-ssssssssss', CENSUS, 'relationship', '1940', [MARGARET, ROLAND],
+                   roles={MARGARET: 'mother-in-law', ROLAND: 'giver'})
+        self.build()
+        page = self.page()
+        named = page[page.index('<section id="people-named"'):]
+        named = named[:named.index('</ul>')]
+        self.assertNotIn('entioned', named)
+        self.assertNotIn('in-law', named.lower())
+        self.assertNotIn('iver', named)
+        self.assertIn('<small>Head of household</small>', named)
+        self.assertIn('<small>Son of Thomas Edward Hartley, household member</small>', named)
+        self.assertIn('<small>Household member</small>', named)
+        self.assertNotIn('<small>Child', named)
+        self.assertNotIn('Parent', named)
+
+    def test_no_tie_is_drawn_to_a_person_the_page_withholds(self):
+        # The living lodger is the main person's child in this claim; the
+        # shared page never says so and never names him.
+        self.seed_census()
+        self.claim('c-tttttttttt', CENSUS, 'relationship', '1940', [LIVE, THOMAS],
+                   roles={LIVE: 'child', THOMAS: 'parent'})
+        self.build()
+        page = self.page()
+        self.assertNotIn('Livesey', page)
+        self.assertNotIn('Walter', page)
+        named = page[page.index('<section id="people-named"'):]
+        self.assertEqual(named[:named.index('</ul>')].count('<li class="prow">'), 3)
 
 
 class PeopleNotInTheTreeTests(_SourcePage):

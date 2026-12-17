@@ -9371,6 +9371,14 @@ _ROLE_WORDS = {
 }
 
 
+# The roles "People named" says on its own. Any other word (kin words, in-law
+# words, "mentioned", "giver") is told against another person in its claim, so
+# pooled across claims it misleads; a kin tie shows only against the main person.
+_PEOPLE_NAMED_ROLES = frozenset({
+    'speaker', 'head', 'household_member', 'deceased', 'informant', 'witness',
+    'named_for'})
+
+
 def _role_words(roles) -> str:
     """A person's roles on a record in plain words, each once: "head of
     household", "witness". `subject` says nothing a reader needs."""
@@ -14404,7 +14412,11 @@ class _SiteBuilder:
         """"People named" on a source page: everyone the shown claims name
         and everyone in the record's `people:` list, in that order, each
         once, with their part in the record in plain words (head of
-        household, witness), never how they are kin to anyone.
+        household, witness). Kin words show only against the record's main
+        person (who is heard, else who died, else the head of the household:
+        "Son of Thomas Edward Hartley"); a role told against someone else
+        in its claim ("mother-in-law", "giver") and bookkeeping ("mentioned")
+        are left out, and a person with no part to tell has no line.
 
         Someone with no page of their own is listed as plain words, no link:
         a person the record names but the tree has no record for, by the name
@@ -14424,29 +14436,59 @@ class _SiteBuilder:
                 roles[key] = []
             roles[key].extend(r for r in rs if r not in roles[key])
 
-        def add_person(pid: str, rs) -> None:
+        def add_person(pid: str, rs) -> tuple[str, str] | None:
             meta = self.person_meta.get(pid)
             if meta is None:
                 if pid in ghost_names:
                     add(('ghost', pid), rs)
-                return
+                    return ('ghost', pid)
+                return None
             if self._withholds(lambda: self._person_is_redacted(meta)):
-                return
-            add(('person', self._shown_row(meta)['id']), rs)
+                return None
+            key = ('person', self._shown_row(meta)['id'])
+            add(key, rs)
+            return key
 
         # Who is heard on the record's recordings (`speakers:`, SPEC A.10)
         # comes first, as "Speaker", so the list says who is talking.
+        main: tuple[str, str] | None = None
         for pid in (self.recordings.get(sid) or {}).get('speakers', []):
-            add_person(normalize_id(str(pid)), ('speaker',))
+            key = add_person(normalize_id(str(pid)), ('speaker',))
+            main = main or key
+        claim_keys: list[dict[tuple[str, str], tuple[str, ...]]] = []
         for c in shown_rows:
             shown = set(self._shown_claim_people(c['id']))
             pairs = claim_role_pairs(
                 (r['person_id'], r['role']) for r in self.conn.execute(
                     'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
                     'ORDER BY position', (c['id'],)))
+            here: dict[tuple[str, str], tuple[str, ...]] = {}
             for pid, rs in roles_by_person(pairs).items():
                 if pid in shown:
-                    add_person(pid, rs)
+                    key = add_person(pid, rs)
+                    if key:
+                        here[key] = tuple(rs)
+            claim_keys.append(here)
+        # The record's main person: who is heard, else who died, else the head
+        # of the household. A tie is told only to this one person.
+        for role in ('deceased', 'head'):
+            if main is None:
+                main = next((k for here in claim_keys for k, rs in here.items()
+                             if role in rs and k[0] == 'person'), None)
+        ties: dict[tuple[str, str], list[str]] = {}
+        if main is not None and main[0] == 'person':
+            for here in claim_keys:
+                mine = here.get(main)
+                if not mine:
+                    continue
+                for key, rs in here.items():
+                    if key == main or key[0] != 'person':
+                        continue
+                    kind = ('parent' if 'parent' in rs and 'child' in mine
+                            else 'child' if 'child' in rs and 'parent' in mine
+                            else 'spouse' if 'spouse' in rs and 'spouse' in mine else '')
+                    if kind and kind not in ties.setdefault(key, []):
+                        ties[key].append(kind)
         for r in self.conn.execute(
                 'SELECT person_id FROM source_people WHERE source_id = ? ORDER BY rowid', (sid,)):
             add_person(normalize_id(str(r['person_id'] or '')), ())
@@ -14465,7 +14507,12 @@ class _SiteBuilder:
         out = []
         for key in order:
             kind, ident = key
-            role = _role_words(roles[key])
+            role = _role_words(r for r in roles[key] if r in _PEOPLE_NAMED_ROLES)
+            if ties.get(key):
+                main_name = html.unescape(re.sub(r'<[^>]+>', '', self._person_link(main[1], page_dir)))
+                sex = self._person_sex(key[1])
+                told = ', '.join(f'{_family_word_for(k, sex)} of {main_name}' for k in ties[key])
+                role = f'{told}, {role}' if role else told
             role = role[:1].upper() + role[1:]
             row = self._person_row(ident, page_dir) if kind == 'person' else None
             if row is None:
