@@ -128,6 +128,34 @@ class JobWordTests(unittest.TestCase):
                          'miller')
         self.assertEqual(sm.job_phrase('Miller, carpenter', names=['Miller']), 'carpenter')
 
+    def test_initials_and_surname_are_his_name_not_his_job(self):
+        names = ['John Quincy Hartley', 'John Hartley', 'John', 'Hartley']
+        text = ('J. Q. Hartley, newly elected Clerk of the District Court, was to take '
+                'office on 11 January 1875')
+        self.assertEqual(sm.job_phrase(text, names), 'clerk')
+        for form in ('J. Q. Hartley', 'J.Q. Hartley', 'J. Hartley'):
+            self.assertIsNone(sm.job_phrase(form, names), form)
+            self.assertEqual(sm.job_phrase(f'{form}, miller', names), 'miller', form)
+        self.assertEqual(sm.job_phrase('Hartley, miller', names), 'miller')
+        # No job in the value: the claim's subtype says it, else nothing.
+        self.assertEqual(sm.job_phrase('J. Q. Hartley', names, subtype='school-teacher'),
+                         'school teacher')
+        self.assertIsNone(sm.job_phrase('J. Q. Hartley', names, subtype=''))
+
+    def test_a_membership_written_with_initials_names_the_lodge(self):
+        self.assertEqual(sm.org_of('J. Q. Hartley, member, Fairview Masonic Lodge No. 12',
+                                   ['John Quincy Hartley', 'Hartley']),
+                         'Fairview Masonic Lodge No. 12')
+
+    def test_maiden_plus_married_name_is_not_a_job(self):
+        names = ['Mary Hartley']
+        self.assertEqual(sm.job_phrase('Mary Hartley Cole worked as a bookkeeper, per the '
+                                       '1940 census', names), 'bookkeeper')
+        self.assertEqual(sm.job_phrase('Mary Hartley worked as a bookkeeper, per the 1940 '
+                                       'census', names), 'bookkeeper')
+        self.assertEqual(sm.job_phrase('Cole worked as a bookkeeper'), 'bookkeeper')
+        self.assertIsNone(sm.job_phrase('Cole was in the county', sentences=False))
+
     def test_one_job_spelled_two_ways_is_one_key(self):
         self.assertEqual(sm.job_key('clerk of the district court'),
                          sm.job_key('Clerk of District Court'))
@@ -169,6 +197,19 @@ class SchoolTests(unittest.TestCase):
         found = sm.school_of('graduated from Millbrook High School, 1899')
         self.assertEqual((found['school'], found['rank'], found['graduated']),
                          ('Millbrook High School', 1, True))
+
+    def test_a_degree_name_with_of_is_not_the_school(self):
+        found = sm.school_of('John Hartley received a master of arts degree from the '
+                             'University of Ohio in 1865')
+        self.assertEqual((found['school'], found['degree'], found['graduated']),
+                         ('the University of Ohio', 'master of arts', True))
+        found = sm.school_of('John Hartley received a bachelor of science from Fairview College')
+        self.assertEqual((found['school'], found['degree']),
+                         ('Fairview College', 'bachelor of science'))
+        found = sm.school_of('graduated from the University of Ohio')
+        self.assertEqual((found['school'], found['degree']), ('the University of Ohio', None))
+        found = sm.school_of('studied at the State Normal School at Easton')
+        self.assertEqual(found['school'], 'the State Normal School at Easton')
 
     def test_grade_school_and_no_school_make_no_row(self):
         self.assertIsNone(sm.school_of('finished the eighth grade at the district school'))
@@ -567,6 +608,36 @@ class DoingRowTests(_Seeded):
         school = [x for x in lines if 'Kansas State' in x or 'school' in x.lower()]
         self.assertEqual(school, ["1862 Graduated from Kansas State University, BA; "
                                   "master's degree 1865"], lines)
+
+    def test_a_wide_service_summary_does_not_date_the_enlistment(self):
+        self._thomas()
+        s = self._source(2, 'Alumni roll', kind='other', people=(TOM,))
+        self._claim('c-0000000002', s, 'military',
+                    'Thomas Hartley was one of the forty alumni who joined the Union forces, '
+                    'Civil War', date_edtf='1861/1865', persons=(TOM,))
+        lines = self._page()
+        self.assertFalse([x for x in lines if 'Enlisted' in x], lines)
+        self.assertTrue([x for x in lines if 'Served in the Civil War' in x], lines)
+        s = self._source(3, 'Enlistment paper', kind='military-record', people=(TOM,))
+        self._claim('c-0000000003', s, 'military', 'enlisted 14 August 1862, Civil War',
+                    date_edtf='1862-08-14', persons=(TOM,))
+        lines = self._page()
+        self.assertEqual([x for x in lines if 'Enlisted' in x or 'Served' in x],
+                         ['14 August 1862 Enlisted for the Civil War'], lines)
+
+    def test_the_graduation_row_is_dated_by_the_earliest_degree(self):
+        self._thomas()
+        s = self._source(2, 'Diploma', kind='other', people=(TOM,))
+        self._claim('c-0000000002', s, 'education',
+                    'Thomas Hartley received a master of arts degree from Fairview College in '
+                    '1865', date_edtf='1865', persons=(TOM,))
+        self._claim('c-0000000003', s, 'education',
+                    'Thomas Hartley received a bachelor of science from Fairview College',
+                    date_edtf='1862', persons=(TOM,))
+        lines = self._page()
+        school = [x for x in lines if 'Fairview College' in x]
+        self.assertEqual(len(school), 1, lines)
+        self.assertTrue(school[0].startswith('1862 Graduated from Fairview College'), school)
 
     def test_service_rows_and_no_draft(self):
         self._thomas()
