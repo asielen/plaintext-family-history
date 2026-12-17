@@ -6239,7 +6239,7 @@ def _canvas_for_family(conn: sqlite3.Connection, archive_root: Path,
             edge = {'id': eid, 'fromNode': f'n-{pid}', 'toNode': f'n-{e["to"]}',
                     'fromSide': 'right', 'toSide': 'left', 'toEnd': 'none'}
             year = (e['date_start'] or '')[:4]
-            if year.isdigit():
+            if year.isdigit() and year != '0001':     # year 1 is the index's stand-in for "before X"
                 edge['label'] = f'married {year}'
             edges[eid] = edge
     _canvas_event_cards(conn, archive_root, placed, nodes, edges)
@@ -7416,7 +7416,12 @@ class _ReportPrivacy:
             if r['source_id']:
                 info['sources'].add(r['source_id'])
             start = r['date_start'] or None
-            if start and (info['date'] is None or start < info['date']):
+            # An open "before 1914" (stored from year 1) never outranks a
+            # tie with a date of its own, so two wives order by their weddings.
+            if start and (info['date'] is None
+                          or (start.startswith('0001-') == info['date'].startswith('0001-')
+                              and start < info['date'])
+                          or (info['date'].startswith('0001-') and not start.startswith('0001-'))):
                 info['date'] = start
             if rel in ('parent', 'child'):
                 info['subtypes'].append((r['subtype'] or '').strip().lower())

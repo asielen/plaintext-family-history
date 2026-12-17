@@ -754,6 +754,28 @@ class FamilyRowTests(_Seeded):
         ])
 
 
+    def test_a_childs_month_wide_death_never_reads_before_her_birth(self):
+        # #866: born the 28th, died the 29th; one record says only "October
+        # 1916". The row says the day the exact record gives.
+        self._family()
+        baby = 'p-ffffffffff'
+        self._seed_person(baby, 'Anna Hartley', surname='Hartley', sex='F')
+        s = self._source(5, 'Register', people=(TOM, baby))
+        self._claim('c-0000000010', s, 'birth', 'Anna Hartley born', date_edtf='1862-10-28',
+                    persons=(baby, TOM), roles={baby: 'child', TOM: 'father'})
+        s2 = self._source(6, 'Interview', kind='interview', people=(baby,))
+        self._claim('c-0000000011', s2, 'death', 'Anna Hartley died', date_edtf='1862-10~',
+                    persons=(baby,), roles={baby: 'deceased'})
+        s3 = self._source(7, 'Death index', people=(baby,))
+        self._claim('c-0000000012', s3, 'death', 'Anna Hartley died', date_edtf='1862-10-29',
+                    persons=(baby,), roles={baby: 'deceased'})
+        self._seed_rel(TOM, 'child', baby)
+        self._seed_rel(baby, 'parent', TOM)
+        text = '\n'.join(self._page())
+        self.assertIn('Daughter Anna Hartley born and died 29 October 1862', text)
+        self.assertNotIn('about October 1862', text)
+
+
 class PrivacyTests(_Seeded):
     """A row never names, or counts, what the family site holds back."""
 

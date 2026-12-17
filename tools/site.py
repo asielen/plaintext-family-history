@@ -5667,6 +5667,21 @@ def _marriage_year_words(date_edtf: str | None, start: str) -> str:
     return _plain_year(date_edtf).replace(' (unconfirmed)', '')
 
 
+def _open_start(start) -> bool:
+    """True for the start the index gives a date open at its early end
+    ("[..1914]", "before 1914"): year 1, a stand-in that is no day anyone
+    married on, so it must never sort ahead of a real date."""
+    return str(start or '').startswith('0001-')
+
+
+def _bounded_first(rows: list) -> list:
+    """`rows` (anything with a `date_start`), but with the open-ended ones
+    ("married before 1914") dropped when any row has a day or year of its
+    own: an open bound never beats a date it agrees with (#863)."""
+    bounded = [r for r in rows if not _open_start(r['date_start'])]
+    return bounded or list(rows)
+
+
 # How many towns "Lived in" names before "and N more".
 _LIVED_TOWNS_SHOWN = 8
 
@@ -19165,6 +19180,12 @@ class _SiteBuilder:
         born = ctx['born_year']
         if key and years and born is not None and years[0] < born <= years[1]:
             key = f'{years[1]:04d} {r["date_max"] or ""}'
+        # A relative's month-wide death sorts at their birth day, after it
+        # (`_lib.family_life_events` `sort_floor`): "about October 1916:
+        # Daughter Jane died" never sits above "28 October 1916: born".
+        floor = str(r.get('sort_floor') or '') if isinstance(r, dict) else ''
+        if key and floor and key[5:] < floor:
+            key = f'{key[:4]} {floor}'
         return key
 
     def _milestone_add(self, ctx: dict, rows: list, rule: str, r, words: str, claims: list,
@@ -22275,13 +22296,20 @@ class _SiteBuilder:
         a year or an order on the page. A record with no date is left out:
         the index stores its date as '' (not NULL), and read as a date that
         sorted before every year, blanked the marriage's year and flipped
-        two husbands when one record of each marriage gave no date."""
+        two husbands when one record of each marriage gave no date.
+
+        An open "before" record ("by 1914 they were married") is kept only
+        when no record gives the marriage a day or year of its own: the
+        index stores its start as year 1, which sorted it ahead of the
+        wedding on 30 July 1913 and made the page say "Married before
+        1914" beside a Key facts line giving the day."""
         _person_ok, _claim_ok, edge_ok = self._family_filters()
-        return [r for r in self.conn.execute(
+        rows = [r for r in self.conn.execute(
             "SELECT claim_id, date_start FROM relationships WHERE person_id = ? "
             "AND rel = 'spouse' AND other_id = ? AND COALESCE(date_start, '') != ''",
             (pid, spouse))
             if edge_ok is None or edge_ok(pid, 'spouse', spouse, r['claim_id'])]
+        return _bounded_first(rows)
 
     def _marriage_start(self, pid: str, spouse: str) -> str | None:
         """The earliest date the records give the marriage of `pid` and
@@ -30229,8 +30257,10 @@ class _SiteBuilder:
             if rel == 'spouse':
                 query = ("SELECT other_id FROM relationships "
                          "WHERE person_id = ? AND rel = ? GROUP BY other_id "
-                         "ORDER BY MIN(NULLIF(date_start, '')) IS NULL, "
-                         "MIN(NULLIF(date_start, '')), other_id")
+                         "ORDER BY COALESCE(MIN(CASE WHEN date_start LIKE '0001-%' THEN NULL "
+                         "ELSE NULLIF(date_start, '') END), MIN(NULLIF(date_start, ''))) IS NULL, "
+                         "COALESCE(MIN(CASE WHEN date_start LIKE '0001-%' THEN NULL "
+                         "ELSE NULLIF(date_start, '') END), MIN(NULLIF(date_start, ''))), other_id")
             else:
                 query = ('SELECT DISTINCT other_id FROM relationships '
                          'WHERE person_id = ? AND rel = ? ORDER BY other_id')
@@ -30535,7 +30565,12 @@ class _SiteBuilder:
                 key = frozenset((a, b))
                 start = str(r['date_start'] or '')
                 have = marriages.get(key)
-                if have is None or (start and (not have['start'] or start < have['start'])):
+                # An open "before 1914" never replaces a dated record of the
+                # same marriage, whichever the index lists first (#863).
+                if have is None or (start and (not have['start']
+                                               or (_open_start(have['start']) and not _open_start(start))
+                                               or (_open_start(have['start']) == _open_start(start)
+                                                   and start < have['start']))):
                     marriages[key] = {'start': start, 'label': marriage_label(r['claim_id'], start),
                                       'h': False}
         if self.workbench:

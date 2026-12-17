@@ -998,6 +998,28 @@ class SeveralMarriagesTests(_TreeBase):
             self.assertIn('>m. about 1909<', svg)
             self.assertIn('>m. before 1920<', svg)
 
+    def test_an_open_before_date_never_beats_the_exact_wedding(self):
+        # #863: "by 1914 they were married" and a wedding on 30 July 1913.
+        # The index stores the open date's start as year 1, so it sorted
+        # first and the Family section said "Married before 1914".
+        self._seed_person('p-aaaaaaaaaa', 'John Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Mary Cole', surname='Cole', sex='F')
+        self._seed_source('s-1111111111', 'Register', source_type='vital-record')
+        for cid, date, low in (('c-1111111111', '1913-07-30', '1913-07-30'),
+                               ('c-0000000000', '[..1914]', '0001-01-01')):
+            self._seed_claim(cid, 's-1111111111', 'marriage', 'Married', date_edtf=date,
+                             persons=('p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                             roles={'p-aaaaaaaaaa': 'spouse', 'p-bbbbbbbbbb': 'spouse'})
+            self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', low, claim_id=cid)
+        self._run(linked=False)
+        hour = self._hour('p-aaaaaaaaaa')
+        self.assertIn('short="m. 1913"', hour)
+        self.assertNotIn('before 1914', hour)
+        data = tree_data(self._page('p-aaaaaaaaaa'))
+        self.assertEqual(data['people']['p-aaaaaaaaaa']['sp'], [['p-bbbbbbbbbb', '1913']])
+        self.assertIn('Married 1913', self._tree('p-aaaaaaaaaa'))
+        self.assertNotIn('before 1914', self._tree('p-aaaaaaaaaa'))
+
     def test_two_marriages_read_first_to_second_left_to_right(self):
         # The owner (#773): with two marriages the first husband or wife is
         # on the person's left and the second on the right. "Before 1920"
