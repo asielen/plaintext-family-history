@@ -158,7 +158,7 @@ TWIN_CHECKS = {
     '_map_cache': '_map_data',
     '_map_done': '_map_data',
     '_photo_pages': '_photo_page_groups',
-    '_source_dated': '_dated_sources',
+    '_record_steps': '_record_step_lists',
     '_newspapers_cache': '_public_newspapers',
     '_kinship': '_kinship_context',
     '_rows_by_key': '_catalog_rows_by_key',

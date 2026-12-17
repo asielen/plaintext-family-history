@@ -21,6 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_site import _Base  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from _lib import edtf_bounds  # noqa: E402
+
 TOM = 'p-aaaaaaaaaa'
 
 
@@ -107,12 +110,36 @@ class LifeAtAGlanceTests(_Base):
         page = self._read(f'persons/{TOM}.html')
         # A box is a town, from the first record there until the next town
         # begins: two censuses in one town and none elsewhere are one box,
-        # with one home row dated "by" the first record's year (TOOLING §12,
-        # "Life at a glance: one row per fact"); the strip gives the years.
+        # with one home row dated "in" the first record's year, a date inside
+        # one year (TOOLING §12, "Life at a glance: one row per fact"); the
+        # strip gives the years.
         self.assertEqual(page.count('Living in Madison'), 1)
         self.assertEqual(re.findall(r'<span class="tl-place-years">([^<]*)</span>', self._strip(page)),
                          ['1860 to 1881'])
-        self.assertIn('by 1860</span><span class="tl-what">Living in Madison', page)
+        self.assertIn('in 1860</span><span class="tl-what">Living in Madison', page)
+
+    def _home_row_date(self, date):
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Letters', source_type='letter', people=(TOM,))
+        self._claim('c-0000000001', 'residence', 'Living in California', date, 'California')
+        lo, hi = edtf_bounds(date)
+        self.conn.execute('UPDATE claims SET date_min = ?, date_max = ?', (lo, hi))
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        m = re.search(r'<span class="tl-date">([^<]*)</span><span class="tl-what">Living in California',
+                      page)
+        self.assertIsNotNone(m, 'no home row')
+        return m.group(1)
+
+    def test_on_or_after_a_date_lives_there_from_its_year(self):
+        # "[1927-12..]" is on or after December 1927: never "by 1927" (#845).
+        self.assertEqual(self._home_row_date('[1927-12..]'), 'from 1927')
+
+    def test_on_or_before_a_date_lives_there_by_its_year(self):
+        self.assertEqual(self._home_row_date('[..1928]'), 'by 1928')
+
+    def test_an_exact_date_is_in_its_year(self):
+        self.assertEqual(self._home_row_date('1930-04-10'), 'in 1930')
 
     def test_a_living_wifes_household_record_adds_nothing(self):
         # Their marriage record is hers too, and she is living: withheld for
@@ -205,7 +232,7 @@ class LifeAtAGlanceTests(_Base):
         self._claim('c-0000000002', 'census', 'Census', '1870', 'Madison')
         self._run(linked=False)
         page = self._read(f'persons/{TOM}.html')
-        self.assertIn('by 1860</span><span class="tl-what">Living in Madison', page)
+        self.assertIn('in 1860</span><span class="tl-what">Living in Madison', page)
         self.assertIn('1860 to 1870', self._strip(page))
         self.assertIn('Life at a glance', page)
         self.assertNotIn('Almost nothing is recorded', page)
