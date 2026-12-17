@@ -806,6 +806,34 @@ class DisclosureSaysWhatTests(_SourcePage):
         self.assertEqual(self.note(page), self.RECORDING_LINE)
         self.assertNotIn('from the image', page)
 
+    NEUTRAL_LINE = 'A computer wrote this. No one has checked it yet.'
+
+    def test_a_page_copy_is_an_index_entry_whatever_its_role(self):
+        for role in ('', 'record'):
+            with self.subTest(role=role):
+                self.conn.execute('DELETE FROM source_files WHERE source_id = ?', (self.SID,))
+                self.put(f'Margaret Hartley, died 1920.\n\n{self.OPEN}\n',
+                         ('documents/index/entry_s-eeeeeeeeee.html', role))
+                self.build()
+                self.assertEqual(self.note(self.page(self.SID)), self.INDEX_LINE)
+
+    def test_a_webp_or_jfif_picture_is_a_picture(self):
+        for name in ('entry_s-eeeeeeeeee.webp', 'entry_s-eeeeeeeeee.jfif'):
+            with self.subTest(name=name):
+                self.conn.execute('DELETE FROM source_files WHERE source_id = ?', (self.SID,))
+                self.put(f'Margaret Hartley, died 1920.\n\n{self.OPEN}\n',
+                         ('documents/index/' + name, 'record'),
+                         ('documents/index/entry-site-data_s-eeeeeeeeee.json', 'site-data'))
+                self.build()
+                self.assertEqual(self.note(self.page(self.SID)), self.IMAGE_LINE)
+
+    def test_a_recording_with_a_picture_claims_neither(self):
+        self.put(f'Margaret: We came in the spring.\n\n{self.OPEN}\n',
+                 ('documents/interviews/talk_s-eeeeeeeeee.mp3', 'recording'),
+                 ('documents/interviews/cover_s-eeeeeeeeee.jpg', 'front'))
+        self.build(linked=True)
+        self.assertEqual(self.note(self.page(self.SID)), self.NEUTRAL_LINE)
+
     def test_a_file_list_that_says_nothing_keeps_the_image_line(self):
         self.put(f'Margaret Hartley, died 1920, Fairview.\n\n{self.OPEN}\n')
         self.build()

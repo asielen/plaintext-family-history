@@ -634,6 +634,7 @@ from _lib import (
     walk_files,)
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
+from _lib import file_entry_is_page_copy  # noqa: E402 - a saved web page, by its suffix
 from _lib import reviewer_is_agent  # noqa: E402 - `reviewed_by:` naming an AI agent
 import site_changes  # noqa: E402 - `fha site --changed`
 import site_css  # noqa: E402 - the owner's extra style sheets
@@ -4668,31 +4669,37 @@ def _reader_words(text: str) -> str:
     return _reader_header(text)[0]
 
 
+# Every picture format the archive keeps (`_lib.DOCUMENT_SUFFIXES` names the
+# same extras), so "no picture held" is never said of a .webp or .jfif scan.
+_PICTURE_SUFFIXES = frozenset(_PHOTO_SUFFIXES) | {'.jfif', '.jp2', '.jpe', '.webp', '.pdf'}
+
+
 def _reading_basis(files) -> str:
     """What the record holds that an AI reading was made from, from its
     `source_files` rows: 'image' (a picture or scan of the record), 'recording'
     (audio or video and no picture), 'index' (only a saved website page or its
-    data, no picture and no recording: an index entry), or '' when the files do
-    not say (none of those, or a picture and a recording together). The
-    disclosure line is chosen from this, never guessed (#871). A website's
-    own page copy or data file is never "the image", whatever its suffix."""
-    image = recording = index = False
+    data, no picture and no recording), 'mixed' (a recording with a picture, or
+    with a page copy: the files do not say which one the words came from), or
+    '' when the files say none of these. The disclosure line is chosen from this,
+    never guessed (#871). A saved page is told by its suffix (`.html`, as
+    `_lib.file_entry_is_page_copy` does), whatever role a capture gave it; a
+    page's screenshot or data file is never "the record's picture"."""
+    picture = recording = page = False
     for f in files:
         role = (f['role'] or '').strip().lower()
-        suffix = Path(f['path'] or '').suffix.lower()
-        if role in ('site-data', 'webpage') or suffix in ('.json', '.html', '.htm', '.xhtml'):
-            index = index or role in ('site-data', 'webpage')
-        elif suffix in _IMAGE_SUFFIXES or suffix == '.pdf':
-            image = image or role not in ('extracted-text', 'transcript', 'transcription', 'translation')
+        path = f['path'] or ''
+        suffix = Path(path).suffix.lower()
+        if file_entry_is_page_copy(role, path) or role in ('site-data', 'webpage') or suffix == '.json':
+            page = True
+        elif suffix in _PICTURE_SUFFIXES:
+            picture = picture or role not in ('extracted-text', 'transcript', 'transcription', 'translation')
         elif suffix in _RECORDING_SUFFIXES:
             recording = True
-    if image and not recording:
+    if recording:
+        return 'mixed' if (picture or page) else 'recording'
+    if picture:
         return 'image'
-    if recording and not image:
-        return 'recording'
-    if index and not image and not recording:
-        return 'index'
-    return ''
+    return 'index' if page else ''
 
 
 def _unchecked_note(basis: str, which: str = 'transcript') -> str:
@@ -4707,11 +4714,14 @@ def _unchecked_note(basis: str, which: str = 'transcript') -> str:
                 'has not been seen, and no one has checked this yet.')
     if basis == 'recording':
         return 'A computer wrote this from the recording. No one has checked it against the recording yet.'
+    if basis == 'mixed':
+        return 'A computer wrote this. No one has checked it yet.'
     return 'A computer read this from the image. No one has checked it against the original yet.'
 
 
 def _unchecked_home_line(basis: str) -> str:
-    """The same disclosure, short, under the home page's featured article."""
+    """The same disclosure, short, under the home page's featured article
+    (a mixed record gets the plain line, which claims no source)."""
     if basis == 'index':
         return "AI copy of a website's index entry, not yet checked."
     if basis == 'recording':
