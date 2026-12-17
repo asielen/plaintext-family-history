@@ -1045,6 +1045,7 @@ _HOME_LINE_PLACES = 4
 _HOME_PLACES = 6
 _HOME_MAP_PINS = 12      # the home map draws the places with the most people
 _BIRTH_PERIOD_YEARS = 50
+_HOME_NEWS_MIN_WORDS = 60   # words a clipping's text needs to earn the home page's word points
 _HOME_STORIES = 3        # short newspaper stories (best scoring) beside the home story card
 _STORIES_FOLD_PAST = 10  # a person with more newspaper stories than this gets the fold
 _STORIES_FOLD_SHOW = 8   # and sees this many until she opens the rest
@@ -31991,8 +31992,9 @@ class _SiteBuilder:
     def _home_newspaper_rows(self, page_dir: Path) -> list[dict]:
         """The home page's "From the newspapers": the best-scoring clippings,
         not the newest. An index entry (no words of the article and no
-        picture of it) is left to the Stories page. A clipping scores 4 for
-        the article's words on file, 2 for its picture, 1 for an accepted
+        picture of it), or a derivative record, is left to the Stories page.
+        A clipping scores 4 for the article's words on file (at least
+        `_HOME_NEWS_MIN_WORDS`), 2 for its picture, 1 for an accepted
         claim about someone who has a page; equal scores go to the newer
         date, then to the lower id, so two builds show the same rows. One
         per person, so one much-written-about ancestor does not take every
@@ -32003,7 +32005,10 @@ class _SiteBuilder:
         leads = self._clipping_leads([n['sid'] for n in stories], claimed)
         scored = []
         for n, row in zip(stories, rows):
-            words = bool(self._source_texts(n['sid'])[0])
+            if str(self.source_meta[n['sid']]['source_class'] or '').strip().lower() == 'derivative':
+                continue   # an index entry made from another record
+            text = self._source_texts(n['sid'])[0]
+            words = bool(text) and len(text['text'].split()) >= _HOME_NEWS_MIN_WORDS
             if not (words or row['thumb']):
                 continue
             score = 4 * words + 2 * bool(row['thumb']) + (n['sid'] in claimed)
