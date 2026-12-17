@@ -213,6 +213,11 @@ TRACE: dict[str, dict[str, Trace]] = {
         'children': _t(FACT_EDIT, Feed(CLAIMS, 'relationship', 'the accepted parent and child claims')),
     },
     'source': {
+        'summary': _t(
+            'Edit the `## Summary` part of {file} (the summarize-recording skill drafts one; '
+            '`fha confirm draft {id}` accepts it). A quote is a `quotes:` line there.',
+            Feed(HEADING, 'Summary', 'the `## Summary` part of the source record'),
+            Feed(FIELD, 'quotes', 'the `quotes:` lines of the source record')),
         'says': _t('Each claim is in {file}: the review-claims skill goes through them.',
                    Feed(CLAIMS, 'source', 'the claims written in this source record')),
         'people-named': _t(

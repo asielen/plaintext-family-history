@@ -2,7 +2,7 @@
 
 **Who this is for:** developers building or extending the *AI-interface* side of the archive: the workbench harness configuration and the workflow skills that turn `fha` tools into a genealogy-aware research assistant. To use the archive, start with [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md).
 
-**Version 2.83, companion to SPEC.md v2.83 and TOOLING.md v2.83 (versions track the SPEC).**
+**Version 2.84, companion to SPEC.md v2.84 and TOOLING.md v2.84 (versions track the SPEC).**
 
 This document expands one layer that [`TOOLING.md`](TOOLING.md) only sketches: the harness and skills that sit *on top of* the deterministic `fha` tool suite. TOOLING.md specifies the tools (schemas, algorithms, command shapes). This document specifies what drives them: the workbench configuration that makes any conforming harness genealogy-aware, the browser workbench, and the workflow skills that combine `fha` calls with model judgment into the everyday research loop.
 
@@ -111,10 +111,11 @@ Every skill obeys the contract (AGENTS.md): AI-drafted claims are `status: sugge
 
 ### 2.4 Recordings
 
-Both skills work ahead of `fha process` for audio and video, as `import-notes` does for paper. Getting a recording in is separate from mining it: the interview earns its claims later through `mine-transcript` and `review-claims`.
+`import-recordings` and `transcribe-audio` work ahead of `fha process` for audio and video, as `import-notes` does for paper; `summarize-recording` comes last, when the source page needs a way in. Getting a recording in is separate from mining it: the interview earns its claims later through `mine-transcript` and `review-claims`.
 
 - `import-recordings` ([SKILL.md](.claude/skills/import-recordings/SKILL.md)): brings recordings in. Skips files already filed (`fha media dedupe`, which fails closed when it cannot tell), reads the real recording date from the container rather than the filename (`fha media probe`), groups one sitting into one session source under `documents/interviews/{interviewee}-{yyyy-mm-dd}/`, always adds a local whisper pass beside the app transcript and replaces neither, and proposes which speaker is which person, writing no name until the human answers. Speaker turns move onto the whisper text only when the skill's measured gates pass, and the result is never called diarized. Interactive by default; automatic mode needs an explicit up-front say-so and still leaves every claim `suggested`. The whisper run and the label transfer are the skill's own `scripts/` because they depend on the model and produce working drafts, not archive records.
 - `transcribe-audio` ([SKILL.md](.claude/skills/transcribe-audio/SKILL.md)): local faster-whisper re-transcription of a recording (`scripts/transcribe_audio.py`), attached as role `whisper-transcript` beside the original transcript with `fha process --more`. It never renames or hand-edits a filed file, and stops when sibling names disagree. It ends by offering a claim-by-claim audit of facts mined from the garbled original: each correction is shown as an exact before and after on one claim and written only on the human's yes, through `fha claim <c-id> --status accepted --value "…"` with `--status` in the same call so the `reviewed:` date matches the new wording.
+- `summarize-recording` ([SKILL.md](.claude/skills/summarize-recording/SKILL.md)): a reader's way into a long recording, run when he asks. From the transcript, the source record and accepted claims only, it drafts a two or three sentence introduction (who talks with whom, where, when, and the occasion when the records give it), a chapter list (`Part N, HH:MM:SS: words`, part N being the Nth recording in `files:` order) and two or three quotes copied word for word. Everything is shown in the conversation first. On his yes the summary is written as a `## Summary` section before `## Claims`, ending in one AI-DRAFT marker, and reaches the family site only once he accepts it with `fha confirm draft <s-id>` (TOOLING §12, "Source"); each quote he approves goes on `quotes:` (SPEC A.10). A living, unknown or restricted person is never named, except a living speaker by link, which the site prints as "Living Person". It drafts no claims and never changes the transcript.
 
 ### 2.5 Site edits and notes
 
@@ -138,7 +139,7 @@ Both skills work ahead of `fha process` for audio and video, as `import-notes` d
 
 ## 3. Build status
 
-The workflow skills are authored: `.claude/skills/` holds `_STANDARD.md` (the authoring contract) plus all twenty-four SKILL.md files. Each skill's status is in [`.claude/skills/README.md`](.claude/skills/README.md); the tests that show this layer is done are in TOOLING.md §15.
+The workflow skills are authored: `.claude/skills/` holds `_STANDARD.md` (the authoring contract) plus all twenty-five SKILL.md files. Each skill's status is in [`.claude/skills/README.md`](.claude/skills/README.md); the tests that show this layer is done are in TOOLING.md §15.
 
 **Skill evals.** A skill that loses one of its rules would steer every later session wrong without any test noticing, so the rules are checked two ways ([`tests/skill_evals/README.md`](tests/skill_evals/README.md)). `tests/skill_evals/guardrails.yaml` pins each rule by a short phrase and the files that must carry it (AGENTS.md, `_STANDARD.md`, the skills), and `tests/test_skill_evals_static.py` fails in CI when one goes missing; the same test checks every case file's shape, offline and with no model call. `tests/skill_evals/run_skill_evals.py` is the live layer: it installs the tools into a temp folder, lays the example archive and a case's overlay over it, drives an agent CLI through the case's turns in one session (any harness that reads a turn on stdin, since §1 keeps the harness replaceable), and checks what it said and what changed in the archive. It runs by hand or from the `skill-evals` workflow (`workflow_dispatch` only, since it needs credentials and costs API credit), never on a pull request.
 
