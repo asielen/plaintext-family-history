@@ -552,7 +552,11 @@ class BusyPersonPageTests(unittest.TestCase):
 
     def test_born_and_died_show_three_and_four_numbers(self) -> None:
         self.assertEqual(_shown_numbers(_fact(self.page, 'birth')), ['1', '2', '3'])
-        self.assertEqual(_shown_numbers(_fact(self.page, 'death')), ['11', '12', '13', '14'])
+        # The June 1864 record that gives only "Ohio" now agrees with the
+        # Ashford, Ohio marriage (no `within:` is recorded, the written
+        # hierarchy settles it), so it is cited there and the death's
+        # numbers come three places later.
+        self.assertEqual(_shown_numbers(_fact(self.page, 'death')), ['14', '15', '16', '17'])
 
     def test_lived_in_names_each_town_once_per_stay(self) -> None:
         row = _text(_lived(self.page))
