@@ -2275,21 +2275,37 @@ def _path_part_country(part: str) -> str:
 def _registered_place_is_coarser(coarse: tuple[str, ...], fine: tuple[str, ...]) -> bool:
     """Whole paths, smallest first: the coarser is the finer's exact trailing
     part ("Kansas, USA" ends "Fairview, Breton County, Kansas, USA"; "Washington,
-    USA" does not end "Washington, Daviess County, Indiana, USA"). A country
-    written one way or not at all ("Kansas", "Kansas, United States") is no
-    difference, but two different countries are. Two entries with the same full
-    path are one place; two with the same bare name ("Springfield") are not
-    known to be."""
+    USA" does not end "Washington, Daviess County, Indiana, USA").
+
+    A country one path writes and the other leaves off ("Kansas" beside
+    "Kansas, USA") is no difference, but only when the other path's last part
+    is a state or province of that country: a path ending in a country the
+    tools do not know ("Paris, France") or in a place that could be anywhere
+    is compared as written, and a country by itself is coarser only than a
+    path that ends in the same country. Two different countries rule out. Two
+    entries with the same full path are one place; two with the same bare
+    name ("Springfield") are not known to be."""
     if not coarse or not fine:
         return False
-    cc = _path_part_country(coarse[-1])
-    fc = _path_part_country(fine[-1])
+    cc, fc = _path_part_country(coarse[-1]), _path_part_country(fine[-1])
     if cc and fc and cc != fc:
         return False
+
+    def _in_country(path: tuple[str, ...], country: str) -> bool:
+        states = _CENSUS_STATE_NAMES.get('United States' if country == 'united states'
+                                         else country.title(), ())
+        return path[-1] in states
+
+    # Drop a country only where it is the same one on both sides, or the
+    # other side stops at a state or province of it.
+    drop_c = bool(cc) and (cc == fc or _in_country(fine, cc))
+    drop_f = bool(fc) and (cc == fc or _in_country(coarse, fc))
     if (coarse[:-1] + (cc,) if cc else coarse) == (fine[:-1] + (fc,) if fc else fine):
-        return len(coarse) > 1   # one full path twice is one place; a bare name is not enough to say
-    rc = coarse[:-1] if cc else coarse
-    rf = fine[:-1] if fc else fine
+        return len(coarse) > 1
+    rc = coarse[:-1] if drop_c else coarse
+    rf = fine[:-1] if drop_f else fine
+    if not rc and not (cc and cc == fc):
+        return False
     return len(rc) <= len(rf) and rf[len(rf) - len(rc):] == rc
 
 

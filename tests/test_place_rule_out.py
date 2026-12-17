@@ -141,6 +141,36 @@ class CountrySpellingTests(unittest.TestCase):
         self.assertTrue(claim_places_rule_out(self.c, _p('wdc'), _p('wstate')))
 
 
+class CountryOnlyPlaceTests(unittest.TestCase):
+    """A country by itself is coarser only than places that end in that
+    country; a country the tools do not know is never dropped."""
+
+    def setUp(self):
+        self.c = _conn([
+            ('usa', 'USA', 'USA', None),
+            ('paris', 'Paris', 'Paris, France', None),
+            ('town', 'Fairview', TOWN, None),
+            ('nocountry', 'Fairview', 'Fairview, Breton County, Kansas', None),
+            ('gstate', 'Georgia', 'Georgia, USA', None),
+            ('tbilisi', 'Tbilisi', 'Tbilisi, Georgia', None)])
+
+    def test_usa_does_not_agree_with_paris_france(self):
+        self.assertTrue(claim_places_rule_out(self.c, _p('usa'), _p('paris')))
+        self.assertTrue(claim_places_rule_out(self.c, _p('paris'), _p('usa')))
+        self.assertFalse(place_is_coarser(self.c, 'usa', 'paris'))
+
+    def test_usa_agrees_with_a_town_ending_in_usa(self):
+        self.assertFalse(claim_places_rule_out(self.c, _p('usa'), _p('town')))
+        self.assertTrue(place_is_coarser(self.c, 'usa', 'town'))
+
+    def test_usa_against_a_town_with_no_country_stays_different(self):
+        # The conservative answer: nothing says the country is the same.
+        self.assertTrue(claim_places_rule_out(self.c, _p('usa'), _p('nocountry')))
+
+    def test_georgia_the_state_is_not_georgia_the_country(self):
+        self.assertTrue(claim_places_rule_out(self.c, _p('gstate'), _p('tbilisi')))
+
+
 class LintSharesTheRuleTests(unittest.TestCase):
     def test_lint_conn_judges_a_town_and_its_state_as_compare_does(self):
         import lint
