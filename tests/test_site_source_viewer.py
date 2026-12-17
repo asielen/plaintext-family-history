@@ -290,6 +290,19 @@ class RecordViewerRolesAndRescansTests(_Record):
         self.assertIn('Page 1 rescan a', others)
         self.assertEqual(len(re.findall(r'<a ', others)), 1)
 
+    def test_two_pictures_of_one_kind_never_share_a_name(self):
+        page = self.scans(['clipping', 'clipping', 'page'])
+        self.assertEqual(self.labels(page), ['The clipping, part 1', 'The clipping, part 2', 'Full page'])
+
+    def test_two_full_pages_are_numbered(self):
+        page = self.scans([('page', 1), 'clipping', 'page'])
+        self.assertEqual(self.labels(page), ['The clipping', 'Full page 1', 'Full page 2'])
+
+    def test_pages_are_ordered_and_named_by_the_number_in_their_role(self):
+        page = self.scans(['page-1', 'page-10-jpg-copy', 'page-10', 'page-2'])
+        self.assertEqual(self.labels(page), ['Page 1', 'Page 2', 'Page 10'])
+        self.assertEqual(page.count('Page 10 jpg copy'), 1)   # behind "Other scans", not a page
+
     def test_a_format_copy_with_no_original_page_is_one_page_not_two(self):
         page = self.scans(['page-1', 'page-2-jpg-copy', 'page-2-rescan-b'])
         self.assertEqual(self.labels(page), ['Page 1', 'Page 2'])

@@ -14933,6 +14933,14 @@ class _SiteBuilder:
         by_role = ({n: _SCAN_ROLE_NAMES[_scan_variant(s.get('role'))[0]]
                     for n, s in enumerate(scans, 1) if _scan_variant(s.get('role'))[0] in _SCAN_ROLE_NAMES}
                    if any(_scan_variant(s.get('role'))[0] == 'clipping' for s in scans) else {})
+        # Two pictures of one kind are told apart, never given one name.
+        kind_count = {name: list(by_role.values()).count(name) for name in by_role.values()}
+        kind_seen: dict[str, int] = {}
+        for n, name in list(by_role.items()):
+            if kind_count[name] > 1:
+                kind_seen[name] = kind_seen.get(name, 0) + 1
+                by_role[n] = (f'{name} {kind_seen[name]}' if name == 'Full page'
+                              else f'{name}, part {kind_seen[name]}')
         for n, s in enumerate(scans, 1):
             kind = (s.get('kind') or '').lower()
             side = sides[n - 1] if many and sides.count(sides[n - 1]) == 1 else ''
@@ -14950,7 +14958,7 @@ class _SiteBuilder:
                     size = _drawn_size(resolve_path(s['path'], self.fha_config, self.archive_root), 10**9, 10**9)
                 except Exception:  # noqa: BLE001 - a size is a detail; leave it out
                     size = None
-            label = named or side or (f'Page {n}' if many else 'The record')
+            label = named or side or (f'Page {s.get("page_no") or n}' if many else 'The record')
             alt = (f'{title}, {label[:1].lower()}{label[1:]}' if named
                    else f'{label} of {title}' if many else f'Scan of {title}') + (f', {kind}' if said else '')
             items.append({
@@ -15008,9 +15016,10 @@ class _SiteBuilder:
             if k is not None:
                 name = (pictures[k]['label'] if pictures and k < len(pictures) else f'Page {k + 1}')
                 words = ('See the scan' if len(scans) == 1
-                         else _SCAN_ROLE_LINKS[name] if name in _SCAN_ROLE_LINKS
-                         else f'See {name[:1].lower()}{name[1:]}' if re.fullmatch(r'Page \d+', name)
-                         else f'See the {name.lower()}')
+                         else next((_SCAN_ROLE_LINKS[key] + name[len(key):].lower()
+                                    for key in _SCAN_ROLE_LINKS if name.startswith(key)), None)
+                         or (f'See {name[:1].lower()}{name[1:]}' if re.fullmatch(r'Page \d+', name) else None)
+                         or f'See the {name.lower()}')
                 return (f' <a class="tr-page-link" href="{html.escape(scans[k]["link_href"])}" '
                         f'{link_attrs} data-scan-goto="{k}">{words}</a>')
             if pdf and not scans:
@@ -15218,10 +15227,22 @@ class _SiteBuilder:
             slots.append(slot)
             if base and base not in by_base:
                 by_base[base] = slot
+        # Pages whose roles all carry a page number are ordered and named by
+        # it ("Page 10" is page 10, however the files are listed).
+        numbers = [re.fullmatch(r'page-?(\d+)', _scan_variant(m.get('role'))[0])
+                   for slot in slots for m in slot[:1]]
+        if numbers and all(numbers) and len({int(x.group(1)) for x in numbers}) == len(numbers):
+            slots = [s for _n, s in sorted(zip((int(x.group(1)) for x in numbers), slots),
+                                           key=lambda p: p[0])]
+            numbered = True
+        else:
+            numbered = False
         scans = []
         for slot in slots:
             best = min(enumerate(slot), key=lambda m: (not m[1].get('_primary'),
                                                        _scan_variant(m[1].get('role'))[1], m[0]))[1]
+            if numbered:
+                best['page_no'] = int(re.fullmatch(r'page-?(\d+)', _scan_variant(slot[0].get('role'))[0]).group(1))
             rest = [m for m in slot if m is not best]
             if rest:
                 best['others'] = sorted(rest, key=lambda m: _scan_variant(m.get('role'))[1])
