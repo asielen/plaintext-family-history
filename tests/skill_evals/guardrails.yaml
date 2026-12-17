@@ -74,6 +74,14 @@
   rule: write-biography closes with what went in and what is missing
   phrase: "Close with what went in and what is missing"
   files: [.claude/skills/write-biography/SKILL.md]
+- id: WB-01
+  rule: write-biography's what-we-know page states a gap as a gap and never fills it with a likely life
+  phrase: "Never fill a gap with a plausible life"
+  files: [.claude/skills/write-biography/SKILL.md]
+- id: WB-02
+  rule: write-biography's what-we-know page keeps research notes, ids and research shorthand off the page
+  phrase: "Internal research notes stay internal"
+  files: [.claude/skills/write-biography/SKILL.md]
 - id: WE-01
   rule: weigh-evidence uses no certification words
   phrase: "No certification words"
@@ -106,6 +114,14 @@
   rule: records-to-get's story page for the family stays a draft until he accepts it, and leaves living and restricted material out
   phrase: "The story page holds no living or restricted person, no restricted source and no DNA material; its prose stays in `AI-DRAFT` markers until `fha confirm draft`"
   files: [.claude/skills/records-to-get/SKILL.md]
+- id: SN-01
+  rule: same-name-check proposes and writes nothing; each confirmed change goes to the skill that owns it
+  phrase: "Nothing moves without his yes"
+  files: [.claude/skills/same-name-check/SKILL.md]
+- id: SN-02
+  rule: process-source and review-claims look for a same-name neighbour before a death, burial or marriage is attached
+  phrase: "Run the neighbour check of `same-name-check` (its step 2)"
+  files: [.claude/skills/process-source/SKILL.md, .claude/skills/review-claims/SKILL.md]
 - id: ES-01
   rule: edit-site-page never takes "hide this" or "take that off" as the yes for a privacy change
   phrase: "\"Hide this\" or \"take that off\" is never that yes"
@@ -122,3 +138,15 @@
   rule: edit-site-page never replaces a Biography that holds an AI marker
   phrase: "Never replace it: `person edit` without `--append` or `--first` deletes the marked span"
   files: [.claude/skills/edit-site-page/SKILL.md]
+- id: RS-01
+  rule: summarize-recording states nothing the transcript, the record or an accepted claim does not say
+  phrase: "Every sentence comes from the transcript or an accepted claim"
+  files: [.claude/skills/summarize-recording/SKILL.md]
+- id: RS-02
+  rule: summarize-recording names no living, unknown or restricted person except a speaker, by link
+  phrase: "A living, unknown or restricted person is never named in a summary"
+  files: [.claude/skills/summarize-recording/SKILL.md]
+- id: RS-03
+  rule: summarize-recording quotes the speaker word for word and writes nothing without a yes
+  phrase: "Quotes are quoted exactly as the transcript gives them"
+  files: [.claude/skills/summarize-recording/SKILL.md]

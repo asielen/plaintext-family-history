@@ -86,6 +86,7 @@ SECTIONS: dict[str, dict[str, str]] = {
         'children': 'The children',
     },
     'source': {
+        'summary': 'What a long record is: who talks with whom, its chapters and quotes',
         'says': 'What the record says (its claims)',
         'people-named': 'The people the record names',
         'files': 'The record\'s files',
