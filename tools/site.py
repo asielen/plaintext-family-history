@@ -14125,16 +14125,20 @@ class _SiteBuilder:
                          if place_ids[i] not in set_in and place_parts[i] not in set_parts]
             places = set_html
         else:
-            # Chosen before the most-exact cut dropped anything: a household
-            # at "Los Angeles" stays there when another fact is at a street in it.
+            # Chosen before the most-exact cut dropped anything, and from
+            # the household's own residence or census facts only: a census
+            # at "Breton County" is not placed at the Fairview a child was
+            # born in, though that is the more exact place.
             def within(i, j):    # place i is the same as or inside place j
                 return bool(place_parts[j]) and len(place_parts[i]) >= len(place_parts[j]) and (
                     place_parts[i][len(place_parts[i]) - len(place_parts[j]):] == place_parts[j])
             home = [j for j in range(len(places)) if place_here[j]]
-            here = [i for i in kept if any(within(i, j) for j in home)]
+            here = [i for i in home
+                    if not any(j != i and within(j, i) and len(place_parts[j]) > len(place_parts[i])
+                               for j in home)]
             if not here and len(kept) == 1:
                 here = kept
-            mentioned = [places[i] for i in kept if i not in here]
+            mentioned = [places[i] for i in kept if i not in here and i not in home]
             places = [places[i] for i in here]
         source_type = row['source_type'] or ''
         argument = (self._proof_argument_html(record_body, row['path'], page_dir)

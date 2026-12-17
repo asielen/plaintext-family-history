@@ -413,8 +413,23 @@ class RecordPlacesTests(_Page):
                           "WHERE id = 'c-dddddddddc'")
         self.build()
         facts = self.facts('s-bbbbbbbbbb')
-        self.assertIn('Fairview', self.row(facts, 'Place'))
-        self.assertEqual(self.row(facts, 'Places mentioned'), 'New York')
+        self.assertEqual(self.row(facts, 'Place'), 'Fairview')
+        self.assertIn('New York', self.row(facts, 'Places mentioned'))
+
+    def test_a_census_county_is_not_replaced_by_a_birth_town_inside_it(self):
+        self.seed_places()
+        county = 'l-dddddddddd'
+        self.place(county, 'Breton County')
+        self.place('l-eeeeeeeeee', 'Fairview, Breton County', within=county)
+        self.conn.execute("UPDATE sources SET date_edtf = '1900' WHERE id = 's-bbbbbbbbbb'")
+        self.conn.execute("UPDATE claims SET place_id = 'l-eeeeeeeeee' WHERE id = 'c-bbbbbbbbbb'")
+        self.conn.execute("UPDATE claims SET place_id = NULL WHERE id = 'c-cccccccccc'")
+        self.claim('c-dddddddddd', 's-bbbbbbbbbb', 'residence', '1900', [THOMAS])
+        self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-dddddddddd'", (county,))
+        self.build()
+        facts = self.facts('s-bbbbbbbbbb')
+        self.assertEqual(self.row(facts, 'Place'), 'Breton County')
+        self.assertIn('Fairview', self.row(facts, 'Places mentioned'))
 
     def test_a_record_naming_one_place_is_set_there(self):
         self.seed_places()
