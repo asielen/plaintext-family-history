@@ -139,8 +139,12 @@ def _make_archive(root: Path, site_yaml: str, files: dict = FILES) -> None:
     (root / 'fha.yaml').write_text(
         'roots:\n  documents: documents\n  photos: photos\n' + site_yaml, encoding='utf-8')
     tep._person(root, OLD_LEO, 'Leo Hartley')
-    tep._source(root, PORCH, 'Porch photo', 'photo', [THOMAS],
-                tep._claim(PORCH_CLAIM, 'residence', [THOMAS], f'{{subject: [{THOMAS}]}}', '1901'),
+    tep._source(root, PORCH, 'Porch photo', 'letter', [THOMAS],
+                tep._claim(PORCH_CLAIM, 'residence', [THOMAS], f'{{subject: [{THOMAS}]}}', '1901')
+                # A second fact, whose sentence the shared copy holds back
+                # because it also names a living person.
+                + tep._claim('c-6666666667', 'occupation', [THOMAS, tep.LEO],
+                             f'{{subject: [{THOMAS}], witness: [{tep.LEO}]}}', '1902'),
                 extra='files:\n  - file: photos/porch.jpg\n    role: front\n    is_primary: true\n')
     # An event whose member record is the porch photo: its page shows the
     # photo through the event reader, by path alone.
@@ -285,6 +289,14 @@ class PhotoPageTests(_PhotoPages):
         self.assertIn('residence', html)
         # A source's record page lists its files already.
         self.assertIn('porch.jpg', html)
+
+    def test_a_held_back_sentence_shows_its_kind_not_a_blank_or_a_stray_comma(self):
+        html = self.photo_page('g-porch')
+        evidence = html[html.index('photo-claims'):]
+        evidence = evidence[:evidence.index('</ul>')]
+        self.assertIn('>Occupation</span>, 1902', evidence)
+        self.assertNotIn('occupation</span>', evidence)
+        self.assertNotIn('</span> ,', evidence)
 
     def test_an_events_record_photo_links_its_photo_page(self):
         html = self.page(f'events/{PORCH_EVENT}.html')

@@ -888,6 +888,10 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .ws-caption { padding: var(--space-2) var(--space-3) var(--space-3); font-family: var(--font-serif); font-style: italic;
               color: var(--table-ink); }
 .ws-caption p { margin: 0; max-width: var(--measure-prose); }
+.ws-others { font-style: normal; font-size: var(--text-sm); }
+.ws-others summary { cursor: pointer; }
+.ws-others ul { margin: var(--space-1) 0 0; padding-left: var(--space-4); }
+.ws-others a { color: inherit; }
 .ws-viewport { position: absolute; inset: 0; display: flex; overflow: hidden; padding: 3.25rem 3rem 2.75rem;
                container-type: size; touch-action: pan-x pan-y; }
 .ws-viewport.is-zoomed { touch-action: none; }

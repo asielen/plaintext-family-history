@@ -32,7 +32,7 @@
           {{- c.detail }}
           {%- if c.instead %}<span class="say-instead">{{ c.instead.who }}&rsquo;s page has {% if c.instead.date or c.instead.place %}{{ c.instead.date }}{% if c.instead.date and c.instead.place %} in {% endif %}{{ c.instead.place }}{% else %}a different record{% endif %}.</span>{% endif %}
           {%- if c.back_html %}<span class="row-back">{{ c.back_html }}</span>{% endif %}</td>
-        <td class="say-for"><span class="say-type">{{ c.supports }}</span>{% if c.used_on_html %} <span class="say-who">for {{ c.used_on_html }}</span>{% endif %}</td>{% call owner_only() %}
+        <td class="say-for"><span class="say-type">{{ c.supports }}</span>{% if c.used_on_html %} <span class="say-who">{{ c.supports_prep }} {{ c.used_on_html }}</span>{% endif %}</td>{% call owner_only() %}
         <td>{{ c.persons_html }}</td>
         <td><span class="status status-{{ c.status }}">{% if c.parked %}not sure yet{% else %}{{ c.status }}{% endif %}</span></td>{% endcall %}{% if source.has_play %}
         <td>{% if c.play %}<a class="play-from" href="{{ c.play.href }}#t={{ c.play.seconds }}" data-audio="{{ c.play.audio_id }}" data-t="{{ c.play.seconds }}">play from {{ c.play.label }}</a>{% endif %}</td>{% endif %}
@@ -56,6 +56,9 @@
     </tbody>
   </table>
   </div>
+  {%- if source.some_private %}
+  <p class="note says-held">Some details are kept private in this copy.</p>
+  {%- endif %}
   {% if source.marks_used %}
   <p class="note mark-legend">{% for k in source.marks_used %}{% set m = source.marks[k] %}<span class="legend-item"><span class="mark-{{ k }}">{{ m.sign }}</span> {{ m.words }}</span>{% if not loop.last %} &middot; {% endif %}{% endfor %}
     {%- if source.marks_blank %} &middot; <span class="legend-item">no mark: a fact the person's page does not check, such as a home, a job or a family tie</span>{% endif %}</p>
@@ -186,6 +189,9 @@
     {% if source.repository %}<dt>{{ icon('archive') }}{{ source.repository_label }}</dt><dd>{{ source.repository }}</dd>{% endif %}
     {% if source.reliability %}<dt>{{ icon('research') }}{{ source.reliability_label }}</dt><dd>{{ source.reliability }}</dd>{% endif %}
     {% if source.places %}<dt>{{ icon('place') }}{{ 'Place' if source.places | length == 1 else 'Places' }}</dt><dd>{{ source.places | join(' · ') }}</dd>{% endif %}
+    {#- Every other place it names, folded away when there are many (#872). -#}
+    {%- if source.places_mentioned %}
+    <dt>{{ icon('place') }}Places mentioned</dt><dd>{% if source.places_mentioned | length > 5 %}<details><summary>{{ source.places_mentioned | length }} places</summary>{{ source.places_mentioned | join(' · ') }}</details>{% else %}{{ source.places_mentioned | join(' · ') }}{% endif %}</dd>{% endif %}
     {#- The event this record is evidence for, linked to its page (P11). -#}
     {%- if source.events %}
     <dt>{{ icon('event') }}{{ 'Event' if source.events | length == 1 else 'Events' }}</dt><dd>{{ source.events | join(', ') }}</dd>{% endif %}

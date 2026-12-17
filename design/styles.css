@@ -1268,6 +1268,11 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .ws-caption { padding: var(--space-2) var(--space-3) var(--space-3); font-family: var(--font-serif); font-style: italic;
               color: var(--table-ink); }
 .ws-caption p { margin: 0; max-width: var(--measure-prose); }
+/* Rescans and format copies of the page in view, behind one control. */
+.ws-others { font-style: normal; font-size: var(--text-sm); }
+.ws-others summary { cursor: pointer; }
+.ws-others ul { margin: var(--space-1) 0 0; padding-left: var(--space-4); }
+.ws-others a { color: inherit; }
 /* The picture fits the table (`container-type: size`, so it is sized by the
    table's own room). The table never scrolls by itself: a plain wheel or
    swipe scrolls the page; a zoomed picture moves by dragging or the arrow

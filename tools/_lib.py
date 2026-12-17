@@ -21180,6 +21180,20 @@ def unaccepted_draft_spans(text: str) -> list[tuple[int, int]]:
     return _draft_cuts(text) if 'AI-DRAFT' in text else []
 
 
+def biography_draft_waiting(section: str | None) -> bool:
+    """Is an AI-drafted biography waiting for the owner's `fha confirm draft`?
+    `section` is the text under a profile's `## Biography` heading. True when
+    it holds an unaccepted `<!-- AI-DRAFT … -->` span; an accepted draft, a
+    section with no draft, and a damaged marker (which the site warns about
+    on its own) are False. The site's preview note and the report's list of
+    waiting drafts both ask this."""
+    if not section or 'AI-DRAFT' not in section:
+        return False
+    if strip_unaccepted_drafts(section)[1] is not None:
+        return False
+    return bool(unaccepted_draft_spans(section))
+
+
 def strip_unaccepted_drafts(text: str) -> tuple[str, str | None]:
     """Remove unaccepted AI draft prose - and every AI provenance marker -
     from prose that is about to be published. Returns `(text, problem)`.

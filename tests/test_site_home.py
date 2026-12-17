@@ -424,6 +424,65 @@ class FeaturedArticleTests(_Home):
         self.assertIn('A real clipping', news)
         self.assertIn('Index entry only', self._read('stories.html'))   # the full list keeps it
 
+    def test_the_newspaper_rows_pick_by_score_not_by_newest_date(self):
+        # Three bare, newer typed-up notices (no picture, no claim on anyone)
+        # against an older clipping with its picture and a claim on Thomas.
+        for n, year in enumerate(('1990', '1991', '1992'), 1):
+            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Bare notice {n}', _words(80),
+                          date=year, scan=False)
+        self._article('s-aaaaaaaaaa', 'Full clipping', _words(80), date='1880', people=(THOMAS,))
+        self._seed_claim('c-aaaaaaaaaa', 's-aaaaaaaaaa', 'birth', 'born', date_edtf='1850',
+                         persons=(THOMAS,), roles={THOMAS: 'child'})
+        self._run()
+        news = self._news()
+        self.assertIn('Full clipping', news)
+        self.assertEqual(len(re.findall(r'Bare notice \d', news)), 2)
+        # Rows still read newest first.
+        self.assertLess(news.index('Bare notice 3'), news.index('Full clipping'))
+
+    def test_modern_index_entries_lose_to_typed_clippings(self):
+        # Three derivative index entries, newer, one line of text, an accepted
+        # claim each; three 220-word clippings with no scan.
+        for n in (1, 2, 3):
+            sid = f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}'
+            self._article(sid, f'Index entry {n}', 'Hartley, Thomas - Obituary Records.',
+                          date=f'202{n}', people=(THOMAS,), scan=False)
+            self.conn.execute("UPDATE sources SET source_class = 'derivative' WHERE id = ?", (sid,))
+            self._seed_claim(f'c-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', sid, 'birth', 'born',
+                             date_edtf='1850', persons=(THOMAS,), roles={THOMAS: 'child'})
+        for n in (4, 5, 6):
+            self._seed_person(f'p-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Person {n}', surname='Hartley')
+            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Typed clipping {n}', LONG_TEXT,
+                          date=f'188{n}', scan=False, people=(f'p-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}',))
+        self._run()
+        news = self._news()
+        self.assertEqual(len(re.findall(r'Typed clipping \d', news)), 3)
+        self.assertNotIn('Index entry', news)
+
+    def test_short_typed_notices_still_fill_the_rows_when_nothing_beats_them(self):
+        for n in (1, 2, 3):
+            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Short notice {n}', _words(10),
+                          date=f'188{n}', scan=False)
+        self._run()
+        self.assertEqual(len(re.findall(r'Short notice \d', self._news())), 3)
+
+    def test_a_clipping_with_a_picture_but_no_words_is_not_an_index_entry(self):
+        self._article('s-1111111111', 'Picture only', None, date='1880')
+        self._article('s-2222222222', 'Index row', None, date='1990', scan=False)
+        self._run()
+        news = self._news()
+        self.assertIn('Picture only', news)
+        self.assertNotIn('Index row', news)
+
+    def test_equal_scores_break_by_newest_then_id_and_two_builds_agree(self):
+        for n in range(1, 6):
+            self._article(f's-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}', f'Same {n}', _words(40), date='1885')
+        self._run()
+        first = self._news()
+        self.assertEqual([n for n in '12345' if f'Same {n}' in first], ['1', '2', '3'])
+        self._run()
+        self.assertEqual(self._news(), first)
+
     def test_three_notices_naming_the_same_parents_still_fill_three_rows(self):
         self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
         for n, year in enumerate(('1883', '1884', '1885'), 1):
@@ -658,6 +717,96 @@ class FamilyLineTests(_Home):
         # No one in the line has a portrait or a photo: the card shows a
         # drawing chosen by the name, as a story with no photo does.
         self.assertIn(f'assets/placeholders/{site.story_standin("Hartley")}.svg', section)
+
+    def _line_sub(self, name='Hartley') -> str:
+        """The words under one family line's name on its card."""
+        section = re.search(r'<ul class="pcards home-lines".*?</ul>', self.home(), re.S).group(0)
+        card = re.search(rf'<li[^>]*>(?:(?!</li>).)*?{name}.*?</li>', section, re.S).group(0)
+        return card
+
+    def test_route_follows_where_they_lived_not_how_many_records_name_a_place(self):
+        # Fairview has the most records and Easton came first: Easton leads.
+        self._place(FAIRVIEW, 'Fairview')
+        self._place(EASTON, 'Easton')
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._parent(THOMAS, CALEB)
+        self._born(CALEB, 1810)
+        self._at(CALEB, EASTON, 1850)
+        self._at(CALEB, EASTON, 1860)
+        self._at(THOMAS, EASTON, 1870)
+        self._at(THOMAS, FAIRVIEW, 1880)
+        self._at(THOMAS, FAIRVIEW, 1900)
+        self._at(THOMAS, FAIRVIEW, 1910)
+        self._config()
+        self._run()
+        self.assertIn('Easton → Fairview', self._line_sub())
+
+    def test_route_never_names_a_cemetery_or_a_state_beside_its_town(self):
+        self._place(FAIRVIEW, 'Fairview')
+        self._place(EASTON, 'Easton')
+        self._place('l-cccccccccc', 'Fairview Cemetery')
+        self._place('l-dddddddddd', 'Kansas')
+        self.conn.execute("UPDATE places SET kind = 'cemetery', within = ? WHERE id = ?",
+                          (FAIRVIEW, 'l-cccccccccc'))
+        self.conn.execute("UPDATE places SET kind = 'state' WHERE id = ?", ('l-dddddddddd',))
+        self.conn.execute("UPDATE places SET kind = 'town', within = ? WHERE id IN (?, ?)",
+                          ('l-dddddddddd', FAIRVIEW, EASTON))
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._at(THOMAS, EASTON, 1850)
+        self._at(THOMAS, 'l-dddddddddd', 1860)
+        self._at(THOMAS, FAIRVIEW, 1880)
+        self._at(THOMAS, 'l-cccccccccc', 1890, ctype='burial')
+        self._config()
+        self._run()
+        sub = self._line_sub()
+        self.assertNotIn('Cemetery', sub)
+        self.assertNotIn('Kansas', sub)
+        self.assertIn('Easton → Fairview', sub)
+
+    def test_route_uses_middots_when_no_move_links_the_places(self):
+        # Two Hartleys in two towns, no tie between them and nothing shows
+        # one family went from one town to the other: no arrow.
+        self._place(FAIRVIEW, 'Fairview')
+        self._place(EASTON, 'Easton')
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._at(CALEB, EASTON, 1850)
+        self._at(THOMAS, FAIRVIEW, 1880)
+        self._config()
+        self._run()
+        sub = self._line_sub()
+        self.assertNotIn('→', sub)
+        self.assertRegex(sub, r'Easton · Fairview|Fairview · Easton')
+
+    def test_route_never_points_against_the_only_move(self):
+        # The only person in both towns went Fairview then Easton.
+        self._place(FAIRVIEW, 'Fairview')
+        self._place(EASTON, 'Easton')
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._at(THOMAS, EASTON, 1840)
+        self._at(CALEB, FAIRVIEW, 1850)
+        self._at(CALEB, EASTON, 1860)
+        self._at(CALEB, EASTON, 1870)
+        self._config()
+        self._run()
+        sub = self._line_sub()
+        self.assertNotIn('Easton → Fairview', sub)
+        self.assertNotIn('→', sub)
+
+    def test_towns_with_one_name_are_told_apart_by_state(self):
+        self._place(FAIRVIEW, 'Springfield, Illinois')
+        self._place(EASTON, 'Springfield, Missouri')
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._at(THOMAS, FAIRVIEW, 1850)
+        self._at(THOMAS, EASTON, 1860)
+        self._config()
+        self._run()
+        sub = self._line_sub()
+        self.assertNotIn('Springfield → Springfield', sub)
+        self.assertIn('Springfield, Illinois', sub)
+        self.assertIn('Springfield, Missouri', sub)
 
     def test_a_name_only_living_people_carry_is_not_a_line(self):
         self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
