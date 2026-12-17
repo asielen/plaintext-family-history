@@ -505,7 +505,8 @@ from _lib import (
     claim_subjects,
     claim_role_pairs,
     claim_place_parts,
-    place_within_chain,
+    place_is_coarser,
+    claim_has_dates,
     roles_by_person,
     same_fact_records_disagree,
     fact_certainty,
@@ -14373,7 +14374,7 @@ class _SiteBuilder:
         if page_has and not has:
             return True
         if mine['place_id'] and page['place_id'] and mine['place_id'] != page['place_id']:
-            return normalize_id(str(mine['place_id'])) in place_within_chain(self.conn, page['place_id'])
+            return place_is_coarser(self.conn, normalize_id(str(mine['place_id'])), page['place_id'])
         if not mine['place_id'] and not page['place_id']:
             return len(claim_place_parts(mine['place_text'])) < len(claim_place_parts(page['place_text']))
         return False
@@ -17927,8 +17928,14 @@ class _SiteBuilder:
             pieces = len({fact_evidence_key(rec) for rec in records})
             head = 'Two records disagree.' if pieces == 2 else 'The records disagree.'
             for version in shows['versions']:
+                # A record that gives only a place fits the version but gives
+                # no day for it: it is named apart, never as a source of the date.
+                dated = [r for r in version if claim_has_dates(r.get('date_min'), r.get('date_max'))]
+                place_only = [r for r in version if r not in dated] if dated else []
                 lines.append(f'<span class="fact-version">{_escape(self._version_label(version))}'
-                             f'</span>: {self._version_records(version, page_dir)}.')
+                             f'</span>: {self._version_records(dated or version, page_dir)}.')
+                if place_only:
+                    lines.append(f'Gives the place only: {self._version_records(place_only, page_dir)}.')
             if shows['mentions']:
                 lines.append('Also mentioned, with no date or place: '
                              f'{self._version_records(shows["mentions"], page_dir)}.')
