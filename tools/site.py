@@ -4559,6 +4559,8 @@ def _opening_lines(text: str, limit: int) -> str:
 # the article's.
 _TR_NOTICE_RE = re.compile(r'\s*(?:read and typed out from|machine-extracted from)', re.I)
 _TR_ID_TAG_RE = re.compile(r'[ \t]*\[[a-z]-[0-9a-z]{10}\]')
+_TR_NOTE_LINE_RE = re.compile(r'^\s*\[[^\n]*\]\s*$')
+_TR_INLINE_MARK_RE = re.compile(r'[ \t]*\[[^\[\]\n]{1,40}\]')
 
 
 def _article_words(text: str) -> str:
@@ -4581,7 +4583,13 @@ def _article_words(text: str) -> str:
                                   or _TR_ID_TAG_RE.fullmatch(f'[{lone.group(1)}]')))):
                 continue
             line = _TR_QUOTE_MARKS_RE.sub('', line)  # a quote's own words, not its marks
-            lines.append(_TR_ID_TAG_RE.sub('', line))
+            # A line that is one bracketed note ("[Transcription of a
+            # newspaper clipping ...]", "[Fairview Champion, March 1871]",
+            # "[end of transcription]") is the transcriber's, not the
+            # article's; so are inline marks like [illegible], [sic], [word?].
+            if _TR_NOTE_LINE_RE.match(line):
+                continue
+            lines.append(_TR_INLINE_MARK_RE.sub('', _TR_ID_TAG_RE.sub('', line)))
         if any(ln.strip() for ln in lines):
             kept.append('\n'.join(lines))
     return '\n\n'.join(kept)
@@ -16132,7 +16140,7 @@ class _SiteBuilder:
                     or any(g['entries'] for g in timeline))
         short = thin and not self.workbench
         # A person with fewer accepted facts of their own than the promotion
-        # threshold gets the short layout (#838): no page menu, and no Life
+        # threshold gets the short layout (#838): no Life
         # at a glance that would only say the one thing Key facts says.
         few_facts = self._person_has_few_facts(pid)
         if short:
@@ -16246,7 +16254,6 @@ class _SiteBuilder:
             'alt_plain': [a for a in alt_names if a.split(' ', 1)[0] not in ('né', 'née', 'later')],
             'given': _invite_name(row['name'] or ''),
             'thin': thin,
-            'few_facts': few_facts and not self.workbench,
             # The foot's whole sentence ("Facts last checked 12 June 2026.",
             # or the AI wording of `_checked_line`).
             'last_updated': self._person_last_reviewed(pid),

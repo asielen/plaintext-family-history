@@ -588,14 +588,14 @@ class StoriesSplitTests(_Person):
             f'share: true\npeople:\n  - "[[{THOMAS}]]"\n---\n\n# Going west\n\nWords.\n',
             encoding='utf-8')
 
-    def clipping(self, words: int = 120) -> None:
+    def clipping(self, words: int = 120, text: str | None = None) -> None:
         """A clipping with a transcript of `words` words (a story is 60 or more)."""
         self._seed_source('s-4444444444', 'Hunters return', source_type='newspaper',
                           people=(THOMAS,))
         rel = 'documents/newspaper/hunters.txt'
         path = self.archive_root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text('The hunters came home with a good catch. ' * (words // 8 + 1), encoding='utf-8')
+        path.write_text(text if text is not None else 'The hunters came home with a good catch. ' * (words // 8 + 1), encoding='utf-8')
         self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                           ('s-4444444444', rel, 'transcript'))
 
@@ -647,6 +647,32 @@ class StoriesSplitTests(_Person):
         self._run()
         self.assertEqual(self.stories_section(), '')
         self.assertIn('Hunters return', self.page())     # in Records
+
+    HEADER = ('[Transcription of a newspaper clipping - an invented sample document]\n'
+              '[Fairview Champion, Fairview, Kansas, March 1871; page 3]\n\n')
+
+    def test_bracketed_editorial_lines_do_not_make_a_notice_a_story(self):
+        # 45 words of notice under a bracketed header and a closing note: Records only.
+        body = ' '.join(f'word{i}' for i in range(45))
+        self.thomas()
+        self.clipping(text=self.HEADER + body + '\n\n[end of transcription]')
+        self._run()
+        self.assertEqual(self.stories_section(), '')
+        self.assertIn('Hunters return', self.page())
+
+    def test_illegible_marks_are_not_words_toward_a_story(self):
+        body = ' '.join(f'word{i}' for i in range(55)) + ' [illegible]' * 5
+        self.thomas()
+        self.clipping(text=self.HEADER + body + '\n\n[end of transcription]')
+        self._run()
+        self.assertEqual(self.stories_section(), '')
+
+    def test_seventy_words_under_a_bracketed_header_are_a_story(self):
+        body = ' '.join(f'word{i}' for i in range(70))
+        self.thomas()
+        self.clipping(text=self.HEADER + body + '\n\n[end of transcription]')
+        self._run()
+        self.assertIn('Hunters return', self.stories_section())
 
     def test_a_clipping_of_sixty_words_or_more_shows_under_stories(self):
         self.thomas()
@@ -800,14 +826,14 @@ if __name__ == '__main__':
 class StoriesHeadingTests(_Person):
     """With a life story on the page, the Stories section is "Other stories"."""
 
-    def clipping(self, words: int = 120) -> None:
+    def clipping(self, words: int = 120, text: str | None = None) -> None:
         """A clipping with a transcript of `words` words (a story is 60 or more)."""
         self._seed_source('s-4444444444', 'Hunters return', source_type='newspaper',
                           people=(THOMAS,))
         rel = 'documents/newspaper/hunters.txt'
         path = self.archive_root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text('The hunters came home with a good catch. ' * (words // 8 + 1), encoding='utf-8')
+        path.write_text(text if text is not None else 'The hunters came home with a good catch. ' * (words // 8 + 1), encoding='utf-8')
         self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                           ('s-4444444444', rel, 'transcript'))
 
@@ -872,8 +898,18 @@ class PersonScalesTests(_Person):
             self.assertNotIn('Who shares records', family)
         self.assertRegex(page, r'<h2 class="section-heading"[^>]*>Who shares records with Thomas Hartley</h2>')
 
-    def test_a_person_with_few_facts_gets_no_menu_and_no_one_line_glance(self):
+    def test_a_person_with_few_facts_keeps_the_menu_when_the_page_has_sections_enough(self):
+        # The menu follows how many sections the page shows, not the fact count.
         self.seed_rich(n=1, ctype='birth')
+        self._run()
+        page = self.page()
+        self.assertIn('class="page-menu"', page)
+        self.assertNotIn('href="#timeline"', page)
+
+    def test_a_person_with_few_facts_and_few_sections_has_no_menu(self):
+        self.seed_rich(n=1, ctype='birth')
+        path = next((self.archive_root / 'people').glob(f'*{THOMAS}.md'))
+        path.write_text(path.read_text(encoding='utf-8').replace(self.NOTES, ''), encoding='utf-8')
         self._run()
         page = self.page()
         self.assertNotIn('class="page-menu"', page)

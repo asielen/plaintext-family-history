@@ -288,6 +288,27 @@ class FeaturedArticleTests(_Home):
                 'text layer of clip.pdf by `fha source extract`. A derived working copy.\n\n' + article)
         self.assertEqual(site._article_words(dump), article)
 
+    def test_bracketed_editorial_lines_and_inline_marks_are_not_the_articles_words(self):
+        # A whole-line bracketed note (the transcriber's header, the paper and
+        # date line, "[end of transcription]") is not the article; nor are
+        # inline marks like [illegible], [sic] and [word?].
+        header = ('[Transcription of a newspaper clipping - an invented sample document]\n'
+                  '[Fairview Champion, Fairview, Kansas, March 1871; page 3]\n\n')
+        body = _words(45)
+        count = site._word_count
+        self.assertEqual(count(site._article_words(header + body)), 45)
+        marked = _words(55) + ' [illegible] [illegible] [sic] [word?] [illegible]\n\n[end of transcription]'
+        self.assertEqual(count(site._article_words(marked)), 55)
+        self.assertEqual(count(site._article_words(header + _words(70) + '\n\n[end of transcription]')), 70)
+
+    def test_a_forty_word_notice_under_a_bracketed_header_is_records_only(self):
+        header = ('[Transcription of a newspaper clipping - an invented sample document]\n'
+                  '[Fairview Champion, Fairview, Kansas, March 1871; page 3]\n\n')
+        text = header + _words(45) + '\n\n[end of transcription]'
+        self._article('s-1111111111', 'Marriage notice', text)
+        self._run()
+        self.assertNotIn('Marriage notice', self.card())
+
     def test_a_clipping_with_no_paper_prints_nothing_in_its_place(self):
         # A paper of "unknown", or none, and a holder that says "unknown" too.
         self._article('s-1111111111', 'Unsigned one', LONG_TEXT, paper='unknown', repository='unknown')

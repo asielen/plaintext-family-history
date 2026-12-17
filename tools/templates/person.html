@@ -186,7 +186,7 @@
       the page. A section with nothing in it is not listed. -#}
   {%- set menu = [] %}
   {%- if person.family_tree %}{% set _ = menu.append(('family', 'Family')) %}{% endif %}
-  {%- if (person.timeline or person.lived or person.undated) %}{% set _ = menu.append(('timeline', 'At a glance')) %}{% endif %}
+  {%- if (person.timeline or person.periods or person.has_boxes or workbench) %}{% set _ = menu.append(('timeline', 'At a glance')) %}{% endif %}
   {%- if person.biography_html %}{% set _ = menu.append(('life-story', 'Life story')) %}{% endif %}
   {%- if person.stories_html or person.written_stories or person.newspaper_stories %}{% set _ = menu.append(('stories', 'Other stories' if person.biography_html else 'Stories')) %}{% endif %}
   {%- if person.friends %}{% set _ = menu.append(('friends', 'Friends')) %}{% endif %}
@@ -194,7 +194,7 @@
   {%- if (person.research_items or person.question_items) and not workbench or (workbench and person.research_html) %}{% set _ = menu.append(('research-notes', 'Research notes')) %}{% endif %}
   {%- set has_records = person.sources or person.set_aside or person.set_aside_only or workbench %}
   {%- if has_records %}{% set _ = menu.append(('records', 'Records')) %}{% endif %}
-  {%- if menu | length > 2 and not person.few_facts %}
+  {%- if menu | length > 2 %}
   <nav class="page-menu" aria-label="On this page">{% for anchor, label in menu %}<a href="#{{ anchor }}">{{ label }}</a>{% endfor %}</nav>
   {%- endif %}
 
