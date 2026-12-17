@@ -114,10 +114,19 @@ index into it, not a substitute for it. Uncertain readings are marked in line: `
 <!-- AI-DRAFT 2026-08-16 {your-model-id} - transcript of {filename}, pages 1-2; not yet checked against the image by a human -->
 ```
 
-The file must obey three structural rules, because tools read it:
+When there is something to say about the transcription itself, it follows the marker as the file's last section (see the rules below):
 
-- **The `#` title is the only `#`/`##` heading in the file.** Page divisions are `[Page N]` labels, not markdown headings. A heading inside the body would split the draft block (see **The marker**).
-- **The marker is the last non-blank line**, after the final page.
+```markdown
+## Transcriber's notes
+
+Page 2, line 4: re-read at higher zoom; "Hartlee" kept as written.
+```
+
+The file must obey four structural rules, because tools read it:
+
+- **The `#` title is the only `#`/`##` heading in the words.** Page divisions are `[Page N]` labels, not markdown headings. A heading inside the body would split the draft block (see **The marker**).
+- **The marker is the last line of the words**, after the final page.
+- **Working notes go under `## Transcriber's notes`, the last section of the file, after the marker.** A note about the transcription that belongs with the file (a word you re-read, a page you could not reach, a correction made later) goes there and nowhere else in the file. Everything from that heading to the end of the file stays off the family site and out of a packet; only the owner's preview shows it, labelled as not part of the record (SPEC §16c). Never put a claim id, a research remark or a living person's name anywhere above it: that text prints as the record's words. Most observations still belong in the source's `## Notes` (`fha source note`) or a question (step 7); leave the section out when there is nothing to say.
 - **The header names the file by filename only.** The absolute path you typed at the command line would publish your directory layout into an archived file and would break when the archive moves (AGENTS_TOOLING §11, SPEC §12.4).
 
 Then file it and attach it. `fha process --more` names the attachment for its source and appends the role itself, so write the file with the **source's shared stem carrying neither the s-id nor a role suffix**. Put it beside the primary when the primary is a document, or in the inbox when the primary is a photo (`--more` files a text file with your documents, never in the photo library):
@@ -193,7 +202,7 @@ It reuses the archive's existing marker pair: the same `<!-- AI-DRAFT … -->` /
 
 **Precedence and posture.** *unreviewed* outranks *verified*: any AI-DRAFT marker anywhere in the file makes the whole file unreviewed. *damaged* is treated as **unreviewed**, never as verified. This fails closed, exactly as `_lib.strip_unaccepted_drafts` does when it cannot tell draft from accepted prose.
 
-**Placement.** Write exactly one marker per companion, on its own line, as the **last non-blank line of the file**, with no `#`/`##` heading below the title. That is the form the tools write. The tools read more than that, and none of it hides the words: any well-formed `<!-- AI-DRAFT … -->` in the file, wherever it stands, or an opening marker closed by `<!-- /AI-DRAFT -->` (one pair for each page is fine), marks the whole transcript as an unchecked AI reading. The site (family site and preview) then **shows the words with a plain note above them** ("A computer read this from the image. No one has checked it against the original yet.") and never prints a marker line. Do not write a closing line yourself. A marker the site cannot read, meaning the words `AI-DRAFT` outside a comment, an opening that never reaches `-->`, or a closing line with nothing to close, makes the site leave the whole transcription off the page, and `fha lint` (W209) and `fha process --more` say so with the line, so read what `--more` prints.
+**Placement.** Write exactly one marker per companion, on its own line, as the **last non-blank line of the words**: the last line of the file, or the line just above `## Transcriber's notes` when the file has working notes, with no `#`/`##` heading below the title other than that one. That is the form the tools write. The tools read more than that, and none of it hides the words: any well-formed `<!-- AI-DRAFT … -->` in the file, wherever it stands, or an opening marker closed by `<!-- /AI-DRAFT -->` (one pair for each page is fine), marks the whole transcript as an unchecked AI reading. The site (family site and preview) then **shows the words with a plain note above them** ("A computer read this from the image. No one has checked it against the original yet.") and never prints a marker line. Do not write a closing line yourself. A marker the site cannot read, meaning the words `AI-DRAFT` outside a comment, an opening that never reaches `-->`, or a closing line with nothing to close, makes the site leave the whole transcription off the page, and `fha lint` (W209) and `fha process --more` say so with the line, so read what `--more` prints.
 
 **Marker body.** `<!-- AI-DRAFT {date} {model-id} - transcript of {filename}, pages {range}; not yet checked against the image by a human -->`. The date and model are provenance and are preserved through any flip, exactly as `fha confirm draft` preserves them.
 
@@ -241,7 +250,7 @@ One real archive held about 40 image-only sources carrying over a hundred accept
 
 ## Done when
 
-- Transcribing an image-only source in a session on `example-archive` produces a `role: transcript` companion attached by `fha process --more`, `[Page N]`-labeled in the original's pagination, ending in a single `<!-- AI-DRAFT … -->` marker, with the pass recorded as an `ai_passes:` entry.
+- Transcribing an image-only source in a session on `example-archive` produces a `role: transcript` companion attached by `fha process --more`, `[Page N]`-labeled in the original's pagination, its words ending in a single `<!-- AI-DRAFT … -->` marker, any working notes under a final `## Transcriber's notes` heading (and `fha lint` reports no W211 for it), with the pass recorded as an `ai_passes:` entry.
 - After the attach, `fha find --text "<a phrase only in the images>"` returns the source (the phrase was unfindable before), and `fha lint` reports no W124 for it.
 - A PDF carrying its own text layer is handled by `fha source extract` with no model reading, and its dump carries **no** AI marker.
 - Every contradiction between the transcript and an existing claim is an open `## Q:` block in `notes/questions.md`, and **no claim's value, status or anchor was changed**.
