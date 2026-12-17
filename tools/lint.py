@@ -438,6 +438,8 @@ configure_utf8_stdout()
 #                                   archive holds no words for (no transcript)
 #    _check_transcript_markers   - W209: a transcript's draft marker the family site would
 #                                   read as damaged and leave the whole transcription off for
+#    _check_range_start_dates    - W212: a source dated the first year of a year range in
+#                                   its own title (the collection's start, not the record's)
 #    _check_private_fences       - W210: a private fence line missing its `-->`, or a
 #                                   closing fence line with no fence open (#827)
 #    _check_evidence_paths      - W137: a claim/prose cites a photos- or documents-
@@ -5226,6 +5228,8 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     _check_transcript_markers(registry, findings)
     _check_same_record_two_sites(registry, findings)
     _check_evidence_paths(registry, findings)
+    # W212: a source dated the start year of a year range in its own title
+    _check_range_start_dates(registry, findings)
 
     # W136: an accepted death, but the person is still treated as living
     _check_died_but_living(registry, findings, alias_map)
@@ -7558,6 +7562,35 @@ def _check_transcript_markers(registry: Registry, findings: list[Finding]) -> No
             if _path_key(path) not in records:
                 records.add(_path_key(path))     # one report for a file two sources list
                 _check_private_fences(text, path, findings)
+
+
+# ── W212: a source dated the first year of the range in its title (#835) ────
+#
+# "U.S., School Catalogs, 1765-1935" filed with `source_date: 1765` names when
+# the collection starts, so the man it is about shows a record from 1765. The
+# capture recipes no longer take that year (capture_recipes._common
+# harvest_date, whose `_RANGE_RE` reads the same shapes); this finds the ones
+# already filed.
+
+_TITLE_RANGE_RE = re.compile(
+    r'\b(\d{4})s?(?:\s*[-\u2013\u2014/]\s*(?:current\b|present\b|\d{4}s?\b|(?:1[3-9]|[2-9]\d)(?![\d-]))'
+    r'|\s+to\s+(?:current|present|\d{4}s?)\b)', re.I)
+
+
+def _check_range_start_dates(registry: Registry, findings: list[Finding]) -> None:
+    """W212: `source_date` is exactly the first year of a year range in the
+    source's own title. A full date ("1765-03-02") is specific and not reported."""
+    for sid, meta in sorted(registry.source_meta.items()):
+        date = str(meta.get('source_date') or '').strip().rstrip('~?').strip()
+        if not re.fullmatch(r'\d{4}', date):
+            continue
+        title = str(meta.get('title') or '')
+        if any(m.group(1) == date for m in _TITLE_RANGE_RE.finditer(title)):
+            findings.append(Finding('W', 'W212', registry.source_paths.get(sid, Path(sid)),
+                f'{fmt_id_display(sid)} is dated {date}, the first year of the years in its '
+                f'title ("{title}"). That may be when the collection starts, not when this '
+                'record was made. If the record has its own date, put it in `source_date:`; '
+                'if it does not, take the line out.'))
 
 
 # ── W137: evidence pointed at by folder path, not by its source ID (#249) ────
