@@ -19634,7 +19634,7 @@ class _SiteBuilder:
                     y = self._claim_years(r['date_edtf'], r['date_min'])
                     if first and y and y[0] <= first[1] and first[0] <= y[1]:
                         same.append(r)
-                best = max(same, key=self._milestone_precision)
+                best = min(same, key=self._milestone_width)
                 recs.remove(best)
                 recs.insert(0, best)
             if recs:
@@ -19654,10 +19654,17 @@ class _SiteBuilder:
         return bool(years and years[1] - years[0] > 1)
 
     @staticmethod
-    def _milestone_precision(r) -> int:
-        """How exactly a claim dates itself: the digits its date gives (a
-        day has eight, a month six, a year four)."""
-        return len(re.sub(r'\D', '', str(r['date_edtf'] or '')))
+    def _milestone_width(r) -> int:
+        """How many days a claim's date covers: a day is 0, a month about
+        30, a year 364; a span of months is its length. The narrower, the
+        more exact."""
+        try:
+            lo = datetime.date.fromisoformat(str(r['date_min'] or '')[:10])
+            hi = datetime.date.fromisoformat(str(r['date_max'] or r['date_min'] or '')[:10])
+            return max(0, (hi - lo).days)
+        except ValueError:
+            years = _SiteBuilder._claim_years(r['date_edtf'], r['date_min'])
+            return (years[1] - years[0] + 1) * 365 if years else 10 ** 6
 
     def _milestone_belongings(self, ctx: dict, picked: dict, rows: list) -> None:
         """A row for each organisation the person belonged to ("Member of

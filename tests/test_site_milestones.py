@@ -148,7 +148,7 @@ class JobWordTests(unittest.TestCase):
                          'Fairview Masonic Lodge No. 12')
 
     def test_married_surname_before_a_comma_and_titles_before_the_name(self):
-        names = ['Mary Hartley', 'Thomas Hartley', 'Hartley']
+        names = ['Mary Hartley', 'Mary Cole', 'Thomas Hartley', 'Hartley']
         self.assertEqual(sm.job_phrase('Mary Hartley Cole, bookkeeper', names), 'bookkeeper')
         self.assertEqual(sm.org_of('Mary Hartley Cole, member of the DAR', names), 'DAR')
         self.assertEqual(sm.job_phrase('Dr. T. Hartley, physician', names), 'physician')
@@ -161,6 +161,9 @@ class JobWordTests(unittest.TestCase):
         self.assertEqual(sm.job_phrase('Thomas Hartley Farmer, Millbrook', names), 'farmer')
         self.assertEqual(sm.job_phrase('Thomas Hartley Teacher, Fairview school', names),
                          'teacher')
+        for job in ('Sailor', 'Soldier', 'Rancher', 'Forester'):
+            self.assertEqual(sm.job_phrase(f'Thomas Hartley {job}, Millbrook', names),
+                             job.lower())
         self.assertEqual(sm.job_phrase('Thomas Hartley Sr., farmer', names), 'farmer')
         self.assertEqual(sm.job_phrase('Thomas Hartley III, miller', names), 'miller')
 
@@ -674,6 +677,17 @@ class DoingRowTests(_Seeded):
         self.assertEqual([x for x in lines if 'Civil War' in x or 'Discharged' in x],
                          ['1861 to 1865 Served in the Civil War', '20 June 1865 Discharged'],
                          lines)
+
+    def test_an_exact_enlistment_day_beats_a_wider_interval(self):
+        self._thomas()
+        s = self._source(2, 'Enlistment paper', kind='military-record', people=(TOM,))
+        self._claim('c-0000000002', s, 'military', 'enlisted in Company B, Civil War',
+                    date_edtf='1861-01-01', persons=(TOM,))
+        self._claim('c-0000000003', s, 'military', 'enlisted, Civil War',
+                    date_edtf='1861-02/1861-06', persons=(TOM,))
+        lines = self._page()
+        self.assertEqual([x for x in lines if 'nlisted' in x],
+                         ['1 January 1861 Enlisted for the Civil War'], lines)
 
     def test_the_graduation_row_is_dated_by_the_earliest_degree(self):
         self._thomas()

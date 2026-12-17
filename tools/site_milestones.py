@@ -146,22 +146,26 @@ def _initials_lead(text: str, names) -> int:
 
 
 _TITLE_RE = re.compile(r'(?:Dr|Rev|Mr|Mrs|Miss|Capt|Col|Hon)\.?\s+')
-_SURNAME_AFTER_RE = re.compile(r"\s+[A-Z][a-z'-]+(?=\s*,|\s+(?:" + '|'.join(sorted(
+_SURNAME_VERB_RE = re.compile(r"\s+[A-Z][a-z'-]+(?=\s+(?:" + '|'.join(sorted(
     _FINITE_VERBS | {'was', 'is'})) + r")\b)")
-
-
+_SURNAME_COMMA_RE = re.compile(r"\s+([A-Z][a-z'-]+)(?=\s*,)")
 _SUFFIX_RE = re.compile(r'^(?:,?\s*(?:Sr|Jr)\b\.?|\s+(?:II|III|IV)\b)')
 
 
-def _past_name(raw: str) -> str:
+def _past_name(raw: str, surnames=frozenset()) -> str:
     """The words after a name taken off: a suffix ("Sr.", "III") and a
-    married surname ("Cole" in "Mary Hartley Cole, bookkeeper") go too,
-    unless the capitalised word is itself a job ("Thomas Hartley Farmer,
-    Millbrook")."""
+    married surname ("Cole" in "Mary Hartley Cole, bookkeeper") go too. A
+    capitalised word before a comma is a surname only when it is one the
+    person is known by or a spouse's (`surnames`, lower case), so "Thomas
+    Hartley Sailor, Millbrook" keeps "Sailor"; before a verb ("Cole worked
+    as ...") it is the subject of a sentence, unless it is a job word."""
     raw = _SUFFIX_RE.sub('', raw)
-    m = _SURNAME_AFTER_RE.match(raw)
+    m = _SURNAME_VERB_RE.match(raw)
     if m and not _JOB_WORD_RE.fullmatch(m.group(0).strip()):
-        raw = raw[m.end():]
+        return raw[m.end():]
+    m = _SURNAME_COMMA_RE.match(raw)
+    if m and m.group(1).casefold() in surnames:
+        return raw[m.end():]
     return raw
 
 
@@ -169,22 +173,24 @@ def _take_name_off(text: str, names) -> tuple[str, bool]:
     """(the words after the person's name, whether the value was only the
     name written with initials). The name may follow a title ("Dr.", "Rev.",
     "Mrs.") and be written in full, as one of `names`, or as initials and a
-    surname; a married surname after it ("Mary Hartley Cole, bookkeeper",
+    surname; a surname they are known by or a spouse's after it ("Mary Hartley Cole, bookkeeper",
     "Mary Hartley Cole worked as ...") goes with it. A value that is only
     the name in full is left whole (John Miller's "miller" stays his job)."""
+    surnames = frozenset(w.casefold() for n in (str(n or '').split() for n in names)
+                         for w in (n[-1:] if len(n) > 1 else n))
     title = _TITLE_RE.match(text)
     body = text[title.end():] if title else text
     for name in sorted((str(n) for n in names if n), key=len, reverse=True):
         if body.lower().startswith(name.lower()) and not body[len(name):len(name) + 1].isalnum():
             raw = body[len(name):]
-            raw = _past_name(raw)
+            raw = _past_name(raw, surnames)
             rest = raw.lstrip(' ,:-')
             if rest:
                 return rest, False
     lead = _initials_lead(body, names)
     if lead:
         raw = body[lead:]
-        raw = _past_name(raw)
+        raw = _past_name(raw, surnames)
         rest = raw.lstrip(' ,:-')
         return rest, not rest
     return text, False
