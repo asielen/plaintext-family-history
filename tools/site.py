@@ -442,6 +442,8 @@ from _lib import (
     TRANSCRIPT_TEXT_SUFFIXES,  # the typed-text kinds a record's words are read from
     source_text_files,  # which attached files a source page prints the words of
     transcript_words_for_publication,  # a transcript's words, its draft markers read
+    split_transcript_notes,    # where a transcript's working notes start (SPEC §16c)
+    transcript_working_notes,  # those notes, for the owner's preview only
     format_size,
     read_page_sections,        # SPEC §9 `page_sections:` (the map, the roles panel)
     external_profile_links,    # SPEC A.7: the "Elsewhere" links
@@ -15002,13 +15004,17 @@ class _SiteBuilder:
 
         body, pages = _transcript_to_html(text['text'], play=play, page_link=page_link,
                                           id_prefix=id_prefix)
-        return {**text, 'html': self._markup(body), 'pages': pages,
+        # The transcriber's working notes, on the owner's preview only
+        # (`_source_texts`): formatted like the words, shown under a label.
+        notes_html = (self._markup(_transcript_to_html(text['notes'], id_prefix=f'{id_prefix}-notes')[0])
+                      if text.get('notes') else '')
+        return {**text, 'html': self._markup(body), 'pages': pages, 'notes_html': notes_html,
                 # The player "Follow along" listens to: only when the words
                 # carry times that play it.
                 'follow': play['audio_id'] if play and 'class="play-from tr-time"' in body else None}
 
     def _source_texts(self, sid: str) -> tuple[dict | None, dict | None]:
-        """(transcription, translation) of a source, as `{'text', 'unchecked', 'path'}`
+        """(transcription, translation) of a source, as `{'text', 'unchecked', 'path', 'notes'}`
         or None: the first file the record lists with `role: transcript`
         (else `extracted-text`, a PDF's own words) and the first with `role:
         translation` (SPEC §14), read as plain text.
@@ -15019,7 +15025,11 @@ class _SiteBuilder:
         fences. A transcript an AI wrote and no one has checked (a well-formed
         `<!-- AI-DRAFT … -->`, one line or an opening and a closing line)
         shows, with `unchecked` set so the page says so right above the words.
-        A damaged marker withholds the whole file with a warning. The words of a recording are held to
+        A damaged marker withholds the whole file with a warning. A
+        `## Transcriber's notes` heading (`_lib.split_transcript_notes`) ends
+        the words on every build: the family site leaves the notes out, and
+        the preview carries them in `notes`, shown under a label saying they
+        are not part of the record. The words of a recording are held to
         the recording's rule (SPEC §19): a source whose recording may not play
         on this build shows no transcription either, since the words would say
         what the withheld recording does.
@@ -15053,8 +15063,28 @@ class _SiteBuilder:
                     'draft, then rebuild. Until then its words are not shown on the record\'s page.')
                 continue
             kept = re.sub(r'<!--.*?-->', '', kept, flags=re.S).strip()
+            # Working notes under `## Transcriber's notes` are never in
+            # `kept`; the preview shows them apart, labelled, and the family
+            # site leaves them out (in `fha site --both` the page differs).
+            notes = ''
+            before, after = split_transcript_notes(text)
+            has_notes = bool(after)
+            if self._for_preview():
+                notes = transcript_working_notes(text)
+            elif has_notes:
+                self._held_back('transcript working notes')
+            body_before = re.sub(r'^[ \t]*#{1,6}[ \t].*$', '',
+                                 re.sub(r'<!--.*?-->', '', before, flags=re.S), flags=re.M)
+            if has_notes and not body_before.strip():
+                # Failing closed left the page with no words (a title at
+                # most) above the notes heading: say why.
+                self.messages.append(
+                    f"WARNING: {rel} has a \"Transcriber's notes\" heading before any of its "
+                    "words, so the record's page shows none of them (a title at most). Move "
+                    'the notes to the end of the file, then rebuild.')
             if kept:
-                out[slot] = {'text': kept, 'unchecked': marks.unchecked, 'path': rel}
+                out[slot] = {'text': kept, 'unchecked': marks.unchecked, 'path': rel,
+                             'notes': notes}
         return out['transcript'], out['translation']
 
     def _source_file_entries(self, sid: str, page_dir: Path) -> tuple[list[dict], list[dict]]:
@@ -21608,6 +21638,31 @@ class _SiteBuilder:
         row = self.person_meta.get(pid)
         return f'No facts about {_invite_name(str(row["name"] if row is not None else "") or "")}'
 
+    def _names_not_reviewed(self, pid: str, sid: str) -> str:
+        """What a Records row says when the record names the page's person
+        only in claims still `suggested`: "Names John, not reviewed yet", so
+        a book that gives his birth date does not read as About his father.
+        When every such claim has been looked at and parked (`reviewed:`,
+        SPEC 8.1) it says "not settled yet". '' when no such claim exists (a
+        rejected, disputed or superseded one does not count). A claim the
+        family site holds back (a living person's, a restricted one) does
+        not count there."""
+        filt = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
+        found = []
+        for r in self.conn.execute(
+                'SELECT c.id, COALESCE(c.reviewed, \'\') AS reviewed FROM claims c '
+                'JOIN claim_persons cp ON cp.claim_id = c.id '
+                f"WHERE c.source_id = ? AND cp.person_id = ? AND c.status = 'suggested' {filt}",
+                (sid, pid)):
+            if self._withholds(lambda r=r: normalize_id(str(r[0])) in self.restricted_claims):
+                continue
+            found.append(bool(str(r[1]).strip()))
+        if not found:
+            return ''
+        row = self.person_meta.get(pid)
+        name = _invite_name(str(row["name"] if row is not None else "") or "")
+        return f'Names {name}, not {"settled" if all(found) else "reviewed"} yet'
+
     def _person_records(self, pid: str, sources: list[dict], page_dir: Path) -> dict:
         """The person page's Records table (plan G, docs/DESIGN.md "Building
         a list"): one record row per entry of the numbered Sources list
@@ -21714,7 +21769,8 @@ class _SiteBuilder:
                 'num': s['num'], 'id': f'fn-{s["num"]}', 'age': age,
                 'date': row['date'] or 'No date',
                 'facts': len(says), 'differ': sum(1 for x in says if x['mark'] == 'conflicts'),
-                'named': ('Named in this record' if named else self._about_others(pid, others))
+                'named': ('Named in this record' if named
+                          else self._names_not_reviewed(pid, sid) or self._about_others(pid, others))
                          if not says else '',
                 'says': says, 'set_aside': s.get('set_aside') or [],
                 'year': year, 'decade': f'{year[:3]}0' if year else 'undated',
