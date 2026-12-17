@@ -641,12 +641,38 @@ class SummaryTests(_Base):
         self.assertIn('No such tape', html)
         self.assertNotIn('data-t="60"', html)
 
-    def test_a_withheld_recording_keeps_the_chapters_but_plays_nothing(self):
+    def test_a_recording_kept_home_keeps_its_summary_home_like_its_words(self):
+        # Without the owner's yes the shared site shows none of the
+        # recording's words (SPEC 19), so it shows no summary of them
+        # either; the owner's preview shows it.
         self.source(recording_ok=None, body=_summary())
         self.build()
         html = self.page()
-        self.assertIn('The new barn', html)
-        self.assertNotIn('data-t="872"', html)
+        self.assertNotIn('The new barn', html)
+        self.assertNotIn('talks with his grandson', html)
+        self.build(linked=True)
+        self.assertIn('The new barn', self.page())
+
+    def test_a_restricted_claim_keeps_the_summary_home(self):
+        self.source(claims=[{'id': 'c-aaaaaaaa01', 'persons': [GRANDPA], 'anchor': '00:14:32'},
+                            {'id': 'c-aaaaaaaa02', 'persons': [GRANDPA], 'restricted': True}],
+                    body=_summary(chapters=('00:14:32: the jail years',)))
+        self.build()
+        self.assertNotIn('jail years', self.page())
+
+    def test_a_living_person_named_by_the_record_keeps_the_summary_home(self):
+        self.person(LIVE, 'Carol Hartley', living='true')
+        self.source(people=(GRANDPA, LIVE),
+                    body=_summary(chapters=('00:14:32: Carol and the divorce',)))
+        self.build()
+        html = self.page()
+        self.assertNotIn('the divorce', html)
+        self.assertNotIn('id="summary"', html)
+
+    def test_a_summary_on_a_record_with_no_recording_shows(self):
+        self.source(files=[], body=_summary(chapters=()))
+        self.build()
+        self.assertIn('talks with his grandson', self.page())
 
     def test_its_quotes_follow_the_quote_rule(self):
         self.source(extra=_quotes((GRANDPA, QUOTE, '00:14:32')), body=_summary())
@@ -711,6 +737,32 @@ class FilesFoldTests(_Base):
         html = self.page()
         self.assertIn('<details class="files-more">', html)
         self.assertNotIn('<details class="files-more" open', html)
+
+    def test_a_letter_and_typed_notes_stay_in_view(self):
+        # Only what a transcription pass wrote folds: a letter handed over at
+        # the interview and the interviewer's own notes are not made from
+        # the recording, whatever their file type.
+        files = self._files()
+        for name, role in (('letter-from-ida.txt', 'letter'), ('interviewer-notes.docx', None)):
+            path = self.root / f'documents/interviews/{SESSION}/{name}'
+            path.write_text('words', encoding='utf-8')
+            files.append((f'documents/interviews/{SESSION}/{name}', None, role) if role
+                         else (f'documents/interviews/{SESSION}/{name}', None))
+        srt = self.root / f'documents/interviews/{SESSION}/{SESSION}-part2_{SID}.srt'
+        srt.write_text('1', encoding='utf-8')
+        files.append((f'documents/interviews/{SESSION}/{SESSION}-part2_{SID}.srt', None))
+        self.source(files=files)
+        self.build(linked=True)
+        html = self.page()
+        files_part = html[html.index('id="files"'):]
+        fold = re.search(r'<details class="files-more">(.*?)</details>', files_part, re.S)
+        self.assertIsNotNone(fold, files_part)
+        self.assertIn('3 more files', fold.group(1))
+        self.assertIn('-part2_', fold.group(1))
+        self.assertNotIn('letter-from-ida', fold.group(1))
+        self.assertNotIn('interviewer-notes', fold.group(1))
+        self.assertIn('letter-from-ida', files_part[:fold.start()])
+        self.assertIn('interviewer-notes', files_part[:fold.start()])
 
     def test_a_record_with_no_recording_folds_nothing(self):
         self.source(files=self._files()[1:])

@@ -7236,7 +7236,8 @@ def _name_files(entries: list[dict], shared: bool) -> None:
             e['label'] = e['kind']
 
 
-def _mark_made_from_recording(entries: list[dict], text_paths: set[str]) -> None:
+def _mark_made_from_recording(entries: list[dict], text_paths: set[str],
+                              roles: dict[str, str]) -> None:
     """Mark the Files entries of a record with a recording that were made
     from it, `made: True`, for `files_section` to fold behind a closed
     "more files" line. A four-part oral history can carry a dozen of them
@@ -7244,17 +7245,29 @@ def _mark_made_from_recording(entries: list[dict], text_paths: set[str]) -> None
     listed in full they bury the recordings and the words a relative came
     for.
 
-    Made from the recording is every text or data file (`_file_word`
-    'Text' or 'File') that is not the record's words, the transcript or
-    translation the page prints (`text_paths`, `_lib.source_text_files`).
-    A recording, a picture or a PDF is never folded: a letter handed over
-    at the interview is evidence of its own. The rule reads the file type
-    and the record's own choice of words file, so the same files fold on
-    both sites."""
+    Made from the recording means what a transcription pass wrote, read
+    from the file's `role:` (`roles`, path to role) and its name, never
+    from its type alone: a role or file name with the word "whisper" or
+    "extract" in it; a recording whose role says "copy" (a format copy);
+    or a subtitle or data output (.srt, .vtt, .json, .tsv) with no role.
+    The record's words, the transcript or translation the page prints
+    (`text_paths`, `_lib.source_text_files`), never fold, nor does a
+    picture or a PDF. Anything else stays in view: a letter handed over at
+    the interview or the interviewer's typed notes are evidence of their
+    own. The rule reads only the record, so the same files fold on both
+    sites."""
     for e in entries:
         path = e.get('path')
-        if (path and path not in text_paths
-                and _file_word(path) in ('Text', 'File')):
+        if not path or path in text_paths or _file_word(path) in ('Picture', 'PDF'):
+            continue
+        role = (roles.get(path) or '').strip().lower()
+        role_words = set(re.split(r'[-_\s]+', role)) - {''}
+        stem = re.sub(r'_s-[0-9a-z]+$', '', Path(path).stem.lower())
+        name_words = set(re.split(r'[-_.\s]+', stem)) - {''}
+        suffix = Path(path).suffix.lower()
+        if ((role_words | name_words) & {'whisper', 'extract', 'extracted'}
+                or (suffix in _RECORDING_SUFFIXES and 'copy' in role_words)
+                or (suffix in ('.srt', '.vtt', '.json', '.tsv') and not role)):
             e['made'] = True
 
 
@@ -14280,9 +14293,11 @@ class _SiteBuilder:
         # Which of the record's text files are its words (`_source_texts`):
         # on a record with a recording they lead the Files list, and the
         # other copies made from the recording are folded away.
-        text_paths = set(source_text_files(self.conn.execute(
+        file_rows = self.conn.execute(
             'SELECT path, role FROM source_files WHERE source_id = ? ORDER BY rowid',
-            (sid,)).fetchall()).values())
+            (sid,)).fetchall()
+        text_paths = set(source_text_files(file_rows).values())
+        file_roles = {f['path']: f['role'] or '' for f in file_rows if f['path']}
         has_recording = bool(recordings)
         # What differs from a person's page comes first, saying what the page
         # has instead; the rest keep their order.
@@ -14395,7 +14410,7 @@ class _SiteBuilder:
             # The files made from the recording sit behind a closed "more
             # files" line (`files_section`), so the recording and its words
             # lead the list.
-            _mark_made_from_recording(listed, text_paths)
+            _mark_made_from_recording(listed, text_paths, file_roles)
         preview_listed = listed
         # `fha site --both`: the preview's own files, scans and words,
         # worked out by its own rules. Its Files list is a block of its own
@@ -14407,7 +14422,7 @@ class _SiteBuilder:
             their_files, their_scans = theirs
             preview_listed = listing(their_files, their_scans, True)
             if has_recording:
-                _mark_made_from_recording(preview_listed, text_paths)
+                _mark_made_from_recording(preview_listed, text_paths, file_roles)
             their_words = self._preview_part(lambda: scans_and_words(
                 their_files, their_scans, self.recording_files.get(sid, [])))
             if their_words is None:
@@ -14589,11 +14604,21 @@ class _SiteBuilder:
         Nth recording on the record, in `files:` order, and plays from there
         when that recording plays on this build; a line in any other form
         keeps its words and plays nothing. Quotes are shown under the quote
-        rule the person page uses (`quotes_public`, SPEC A.10)."""
+        rule the person page uses (`quotes_public`, SPEC A.10).
+
+        The summary retells the recording's words, so it follows them: on a
+        record holding a recording, the shared site shows the summary only
+        where it shows the transcript (`_read_source_texts`), that is where
+        the recording may play (`_recording_is_public`). A restricted claim,
+        a living person among the record's people, or no `recording_ok: yes`
+        keeps the transcript home, and the summary with it; the owner's
+        preview shows both."""
         render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
         embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
         intro_html, chapters = '', []
         section = _extract_section(body, 'Summary') if body else None
+        if section and self._words_kept_home(sid):
+            section = None
         if section:
             kept, problem = withhold_private_and_drafts(
                 '## Summary\n\n' + section, drop_private=self._drop_private(section))
@@ -15481,15 +15506,23 @@ class _SiteBuilder:
         asks again, and a damaged marker must warn once, not twice."""
         return self._memo(self._source_texts_cache, sid, lambda: self._read_source_texts(sid))
 
+    def _words_kept_home(self, sid: str) -> bool:
+        """Whether this build withholds the record's words: the source holds
+        a recording that may not play here (SPEC §19). The transcript, the
+        translation and the `## Summary` that retells them all follow it."""
+        files = self.conn.execute(
+            'SELECT path FROM source_files WHERE source_id = ?', (sid,)).fetchall()
+        has_recording = any(Path(f['path'] or '').suffix.lower() in _RECORDING_SUFFIXES
+                            for f in files)
+        return has_recording and not self._recording_is_public(sid)
+
     def _read_source_texts(self, sid: str) -> tuple[dict | None, dict | None]:
         """`_source_texts` without the memo: read the files."""
+        if self._words_kept_home(sid):
+            return None, None
         files = self.conn.execute(
             'SELECT path, role FROM source_files WHERE source_id = ? ORDER BY rowid',
             (sid,)).fetchall()
-        has_recording = any(Path(f['path'] or '').suffix.lower() in _RECORDING_SUFFIXES
-                            for f in files)
-        if has_recording and not self._recording_is_public(sid):
-            return None, None
         out: dict[str, dict | None] = {'transcript': None, 'translation': None}
         for slot, rel in source_text_files(files).items():
             try:
