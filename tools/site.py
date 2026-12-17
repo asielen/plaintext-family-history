@@ -3058,6 +3058,11 @@ def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: 
     <!-- /private -->` fenced prose before rendering; the linked preview keeps
     the content and only removes the marker comments.
 
+    Any other HTML comment is the owner's note to himself (where an imported
+    biography came from, what was changed in it) and is dropped in both
+    builds, after the fence is read, the way every markdown viewer hides it
+    (SPEC §16a; #840). Draft markers were already cut by the caller.
+
     Internal-only encoding (`_scrub_internal_encoding`, #140) is NOT applied
     here as a pre-pass over the raw block - it runs inside `_inline_html`
     instead, per literal-text span, after markdown links/tokens/bold are
@@ -3072,6 +3077,8 @@ def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: 
     """
     if text:
         text = apply_private_fence(text, drop=drop_private)
+    if text and '<!--' in text:
+        text = _HTML_COMMENT_RE.sub('', text)
     if text:
         text = (unlink_event_links(text, keep_event) if keep_event is not None
                 else unlink_event_links(text))

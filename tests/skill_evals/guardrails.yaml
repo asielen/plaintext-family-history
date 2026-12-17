@@ -82,6 +82,22 @@
   rule: write-biography's what-we-know page keeps research notes, ids and research shorthand off the page
   phrase: "Internal research notes stay internal"
   files: [.claude/skills/write-biography/SKILL.md]
+- id: WB-03
+  rule: write-biography's import keeps the author's wording and structure and changes only the words that carry a fact he agreed to change
+  phrase: "Keep the author's words"
+  files: [.claude/skills/write-biography/SKILL.md]
+- id: WB-04
+  rule: write-biography's import lists every date, name, place and event it would change, with the claim that decided it, before writing anything
+  phrase: "Show the change list before writing anything"
+  files: [.claude/skills/write-biography/SKILL.md]
+- id: WB-05
+  rule: write-biography's import writes his text unmarked so it shows on the site; only sentences the assistant wrote new wait as an AI draft, placed above his text
+  phrase: "Only new sentences wait"
+  files: [.claude/skills/write-biography/SKILL.md]
+- id: WB-06
+  rule: write-biography's import never replaces the Biography already in the profile without his yes
+  phrase: "Never replace his Biography without his yes"
+  files: [.claude/skills/write-biography/SKILL.md]
 - id: WE-01
   rule: weigh-evidence uses no certification words
   phrase: "No certification words"
