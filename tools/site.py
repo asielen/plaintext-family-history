@@ -7815,8 +7815,8 @@ def _shown_line(e: dict) -> tuple:
     """Everything a reader sees on one of the person's own timeline lines
     (person.html), except its record numbers: the drawn mark, the date as
     printed, the kind word, the sentence, the place when the line adds it,
-    the age, the "listen" link, and the unconfirmed, parked and
-    low-confidence flags. Spacing aside, two lines with the same parts look
+    the age, the "listen" link, and the unconfirmed, parked, low-confidence
+    and maybe-a-namesake flags. Spacing aside, two lines with the same parts look
     the same on the page, but for how the sentence writes the name it opens
     with when that is one of the line's own people (`value_key`)."""
     def words(v):
@@ -7834,7 +7834,7 @@ def _shown_line(e: dict) -> tuple:
                 f"{e.get('place_prep') or ''} {e.get('place_short') or e.get('place') or ''}"),
             words(e.get('age_text')), listen, unconfirmed,
             words(e.get('parked')) if unconfirmed else '',
-            e.get('confidence') == 'low' and not unconfirmed)
+            e.get('confidence') == 'low' and not unconfirmed, bool(e.get('identity')))
 
 
 def _merge_agreeing_lines(entries: list[dict], shown=_shown_line) -> list[dict]:
