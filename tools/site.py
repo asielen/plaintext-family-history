@@ -20951,9 +20951,12 @@ class _SiteBuilder:
                 kind = site_towns.HOME
             else:
                 kind = site_towns.OTHER
+            # An institution in no named town ("Soldiers' Home, Riverton
+            # County, California") never splits a stay (#836).
+            at_site = town.level != 'town' and site_towns.names_a_site(text)
             marks.append(site_towns.Mark(when, year, max(reach, year), kind, town,
                                          normalize_id(str(r['id'])),
-                                         ctype in _SPAN_CLAIM_TYPES))
+                                         ctype in _SPAN_CLAIM_TYPES, at_site))
         # A lone name joins the town of that name his other records place
         # in a state, when they name just one.
         full: dict[str, set] = {}
@@ -20966,7 +20969,7 @@ class _SiteBuilder:
                 if len({t.key for t in same}) == 1:
                     town = min(same, key=lambda t: (not t.place_id, t.place_id or '', t.name))
                     marks[n] = site_towns.Mark(m.when, m.year, m.reach, m.kind, town, m.claim_id,
-                                               m.stay)
+                                               m.stay, m.site)
         death = life['death'][1] if life['death'] else None
         boxes = site_towns.town_boxes(marks, death)
         self._town_boxes_cache[pid] = boxes

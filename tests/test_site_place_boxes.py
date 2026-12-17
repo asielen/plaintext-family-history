@@ -75,6 +75,23 @@ class TownBoxRuleTests(unittest.TestCase):
                  mark('1886-01-01', HOME, MILLBROOK), mark('1890-01-01', HOME, MILLBROOK)]
         self.assertEqual(boxes(marks), [('Millbrook', 1880, None)])
 
+    def test_an_institution_in_no_named_town_never_splits_a_stay(self):
+        # Years at the soldiers' home in Easton, New York, with one record
+        # that names the home, its county and California only (#836): no move.
+        easton = town('Easton', 'New York')
+        home = Mark('1907 1907-01-01', 1907, 1907, HOME, state('California'), 'c-home',
+                    True, True)
+        marks = [mark('1904-01-01', HOME, easton), home, mark('1910-01-01', HOME, easton)]
+        self.assertEqual(boxes(marks, 1920), [('Easton', 1904, 1920)])
+        # A residence that names only another state is still a stay there.
+        plain = [mark('1904-01-01', HOME, easton), mark('1907-01-01', HOME, state('California')),
+                 mark('1910-01-01', HOME, easton)]
+        self.assertEqual(boxes(plain, 1920), [('Easton', 1904, 1907), ('California', 1907, 1910),
+                                              ('Easton', 1910, 1920)])
+        # With no record of the town after it, the home is a stay of its own.
+        self.assertEqual(boxes([mark('1904-01-01', HOME, easton), home], 1920),
+                         [('Easton', 1904, 1907), ('California', 1907, 1920)])
+
     def test_a_county_record_between_two_towns_stays_with_the_town_before(self):
         marks = [mark('1880-06-01', CENSUS, MILLBROOK),
                  mark('1885-01-01', HOME, state('Kansas')),
@@ -546,6 +563,44 @@ class LivedInEvidenceTests(unittest.TestCase):
         page = self._page([('residence', 'Living in Troyes', '1976', 'Troyes, France')])
         self.assertEqual(self._lived(page), 'Troyes')
         self.assertEqual(self._boxes(page), ['Troyes 1976'])
+
+
+class InstitutionInACountyTests(unittest.TestCase):
+    """A residence written as an institution and its county ("Soldiers'
+    Home, Riverton [County], California") names no town, so it never
+    splits the long stay at the home in two (#836)."""
+
+    def test_one_easton_box_from_1904(self):
+        from test_site import _Base
+
+        class Probe(_Base):
+            def runTest(self):
+                pass
+        probe = Probe()
+        probe.setUp()
+        try:
+            pid = 'p-aaaaaaaaaa'
+            probe._seed_person(pid, 'Thomas Hartley', surname='Hartley')
+            probe._seed_source('s-1111111111', 'Home register', source_type='other', people=(pid,))
+            probe.conn.execute('INSERT INTO places(id, name, hierarchy) VALUES (?,?,?)',
+                               ('l-hs0wwyd15z', 'Easton',
+                                'Easton, Washington County, New York, USA'))
+            for n, (date, where) in enumerate([('1904', None),
+                                               ('1907', "Soldiers' Home, Riverton [County], California"),
+                                               ('1910', None)], 1):
+                cid = f'c-{n:010d}'
+                probe._seed_claim(cid, 's-1111111111', 'residence', 'Living at the home',
+                                  date_edtf=date, place_text=where, persons=(pid,))
+                if where is None:
+                    probe.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?',
+                                       ('l-hs0wwyd15z', cid))
+            probe._run(linked=False)
+            page = probe._read(f'persons/{pid}.html')
+        finally:
+            probe.tearDown()
+        self.assertEqual(LivedInEvidenceTests._boxes(page), ['Easton 1904 to 1910'])
+        self.assertEqual(LivedInEvidenceTests._lived(page), 'Easton')
+        self.assertNotIn('Riverton 1907', page)
 
 
 class BusyManPageTests(unittest.TestCase):

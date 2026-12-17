@@ -33,7 +33,7 @@ the country and the state (a U.S. state or Canadian province by name or a
 common abbreviation, a colony or province by its own name; elsewhere the
 part before the country is the region). Hedges ("near", "abt.",
 "vicinity", a lower-case "rural") are dropped. Of the parts left, a county
-(written or registered as one) is never a town; a street address or rural
+(written or registered as one, "Riverton [County]" too) is never a town; a street address or rural
 route, a ward and a building (a cemetery, church, hotel, school) are never
 a town; a part with a site word that is also a common town ending or
 start (Park, Lake, Island, Fort, The) gives way only to a later part that
@@ -95,6 +95,7 @@ Code map
   _could_be_town       whether a place's own name could be a town's
   helpers              _fold, _clean_part, _state_name, _country_name,
                        _region, _town_key, _field, _kind
+  names_a_site         whether a text starts with an institution, building or address
   Mark, Box            a record read as a town; a town the person lived in
   town_boxes           the place boxes: marks to boxes
     _in_region         whether a county or state record is in a town's state
@@ -299,6 +300,9 @@ _AT_SEA_RE = re.compile(r"\b(?:at|on the)\s+(?:sea|the sea|the ocean)\b|\bon\s+b
                         r"|\ben\s+route\b|\bin\s+transit\b", re.IGNORECASE)
 # Words that join two places: the text names more than one, so no town.
 _MULTI_RE = re.compile(r"[;/]|\b(?:to|and|or|then|between)\b", re.IGNORECASE)
+# A county word written as an aside ("Riverton [County]", "Riverton (Co.)"):
+# the part is a county, so the word stays when other asides are dropped.
+_BRACKETED_COUNTY_RE = re.compile(r"[\[(]\s*(county|co\.?|parish)\s*[\])]", re.IGNORECASE)
 
 _SUB_TOWN_KINDS = frozenset(PLACE_KINDS) - {'country', 'state', 'county', 'township',
                                             'district', 'town'}
@@ -319,7 +323,10 @@ def _clean_part(part: str) -> str:
     [Colrain]", "(now West Virginia)"), a ward number dropped ("Portland Ward
     9" is Portland), a postal zone or ZIP code dropped ("Los Angeles 37",
     "CA 90274"), and a leading "at", "near" or "city of" and a trailing
-    "vicinity" dropped."""
+    "vicinity" dropped. A bracketed county word is kept as a word ("Riverton
+    [County]" is Riverton County), since it says the part is a county,
+    never the town of that name."""
+    part = _BRACKETED_COUNTY_RE.sub(r' \1', part)
     part = re.sub(r'\[[^\]]*\]|\([^)]*\)', ' ', part)
     part = re.sub(r'\b(?:ward|wd)\.?\s*\d+\b', ' ', part, flags=re.IGNORECASE)
     if not _NUMBERED_RE.search(part):
@@ -470,6 +477,15 @@ def _site_part(part: str) -> bool:
     Cemetery, Quillan, France" is in Quillan, not in a region of that
     name."""
     return bool(_ADDRESS_RE.search(part) or _WARD_RE.search(part) or _BUILDING_RE.search(part))
+
+
+def names_a_site(text: Any) -> bool:
+    """Whether a place text starts with an institution, a building or an
+    address ("Soldiers' Home, Riverton County, California"). With no town
+    read from it, such a record says where in the town the person was,
+    not that they moved (`town_boxes`)."""
+    first = _clean_part(str(text or '').split(',')[0])
+    return bool(first) and _site_part(first)
 
 
 def _region(state: str | None, country: str | None) -> str:
@@ -627,7 +643,9 @@ class TownReader:
         County registered is that county, so no town, and a farm registered
         within Fairview is Fairview. Several registered places of that name
         that read differently say nothing, and a name the registry does not
-        hold is read as a town (`bare_town`, the module function)."""
+        hold is read as a town (`bare_town`, the module function). A name
+        written as a county ("Riverton County", "Riverton [County]") is never
+        the registered town its other word names."""
         text = str(place_text or '').strip()
         key = place_part_key(text)
         if key and ',' not in text:
@@ -638,6 +656,8 @@ class TownReader:
                         if name.strip():
                             self._by_bare_name.setdefault(place_part_key(name), set()).add(lid)
             answers = {self._registry_town(lid) for lid in self._by_bare_name.get(key, ())}
+            if _names_a_county(_clean_part(text)):
+                answers = {t for t in answers if t.level != 'town'}
             if len(answers) == 1:
                 return next(iter(answers))
         return bare_town(text)
@@ -1080,7 +1100,9 @@ class Mark:
     entry), BIRTH, DEATH, OTHER, NEWS (a newspaper item). `town` is the place read as a town
     (`TownReader.town_of`, as the build names it). `stay` says whether a
     date over years means years there (a job, a residence "1913/1919"),
-    not one day the records cannot pin down (a wedding "1860/1862")."""
+    not one day the records cannot pin down (a wedding "1860/1862").
+    `site` says the words name an institution, a building or an address
+    and no town (`names_a_site`), so the record never splits a stay."""
 
     when: str
     year: int
@@ -1089,6 +1111,7 @@ class Mark:
     town: Town
     claim_id: str = ''
     stay: bool = True
+    site: bool = False
 
 
 @dataclass
@@ -1121,9 +1144,13 @@ def town_boxes(marks: Iterable[Mark], death_year: int | None = None) -> list[Box
     in"). The rule, in order:
 
       1. A record after the death year, or with a placeholder year, is left
-         out. A county, state or country record takes the town of the
-         nearest record before it in the same state (or country), else of
-         the nearest after it; with neither it stands for its state or
+         out. A record that names an institution, a building or an address
+         but no town (`Mark.site`: "Soldiers' Home, Riverton County,
+         California") takes the town of the records either side of it when
+         they are one town, whatever state it names: it never splits a
+         stay. Any other county, state or country record takes the town of
+         the nearest record before it in the same state (or country), else
+         of the nearest after it; with neither it stands for its state or
          country (a stretch of life known no finer). The death counts only
          in a town the person's other records there would open, or where
          they hold a home record (any date); a newspaper item or one visit
@@ -1172,6 +1199,8 @@ def town_boxes(marks: Iterable[Mark], death_year: int | None = None) -> list[Box
         return []
 
     # 1. A county or state record sits with the nearest town in its state.
+    # An institution in no named town between two records of one town is
+    # in that town, wherever its state: it never splits a stay.
     towns = [i for i, m in enumerate(marks) if m.town.level == 'town']
     keyed: list[tuple[tuple[str, str], Mark]] = []
     for i, m in enumerate(marks):
@@ -1179,10 +1208,14 @@ def town_boxes(marks: Iterable[Mark], death_year: int | None = None) -> list[Box
         if m.town.level != 'town':
             before = next((j for j in reversed(towns) if j < i), None)
             after = next((j for j in towns if j > i), None)
-            for j in (before, after):
-                if j is not None and _in_region(m.town, marks[j].town):
-                    key = marks[j].town.key
-                    break
+            if (m.site and before is not None and after is not None
+                    and marks[before].town.key == marks[after].town.key):
+                key = marks[before].town.key
+            else:
+                for j in (before, after):
+                    if j is not None and _in_region(m.town, marks[j].town):
+                        key = marks[j].town.key
+                        break
         keyed.append((key, m))
     # The death opens a town only when the person's other records there
     # would open it, or hold a home record there: a death in the hospital
