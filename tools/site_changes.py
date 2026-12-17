@@ -732,9 +732,11 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
             if key[:2] in ('s:', 'p:', 'l:', 'e:') and (
                     groups is None or groups.intersection(rec.get('seen') or ())):
                 rebuild.add(key)
-    # A source page ends with the records before and after it in date order:
-    # a changed record's own neighbours, where it stood and where it stands
-    # now, are rebuilt with it. The pages that might list it under "Related
+    # A source page ends with its main person's records before and after it
+    # in date order: a changed record's own neighbours, and every page that
+    # steps to it, last build or now, are rebuilt with it (the main person
+    # of each record decides its list, so a page can step to a record that
+    # does not step back to it). The pages that might list it under "Related
     # sources" are not (that would be every record of a place or period):
     # they are noted for the next full build.
     steps = old_reach.get('steps') or {}
@@ -748,25 +750,28 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         if key.startswith('s:'):
             for other in rec.get('related') or ():
                 listed_by.setdefault(other, set()).add(key[2:])
-    # A record kept for a dead person's facts while it names a living one
-    # (SPEC 21) is in no other page's Earlier or Later, but its own page has
-    # them: when a changed record becomes or stops being its neighbour, only
-    # its own links say so, before and after.
-    one_way = sorted(s for s in builder._sources_naming_living if s in builder.source_pages
-                     ) if not builder.linked else []
-    # A record that comes into or leaves that set keeps its own page but
-    # joins or leaves its neighbours' Earlier and Later: they are rebuilt.
+    stepped_from: dict[str, set[str]] = {}
+    for other, ids in steps.items():
+        for target in ids:
+            if target:
+                stepped_from.setdefault(target, set()).add(other)
+    for other in builder.source_pages:
+        for target in builder.source_step_ids(other):
+            if target:
+                stepped_from.setdefault(target, set()).add(other)
+
+    def restep(sid: str) -> None:
+        for other in (*steps.get(sid, ()), *builder.source_step_ids(sid),
+                      *sorted(stepped_from.get(sid, ()))):
+            if other and other in builder.source_pages:
+                rebuild.add(f's:{other}')
+    # A record that comes into or leaves the records kept for the dead
+    # while naming a living person (SPEC 21) keeps its own page but may
+    # join or leave its neighbours' Earlier and Later: they are rebuilt.
     for sid in sorted(changed_in('privacy:naming_living')):
-        for other in (*steps.get(sid, ()), *builder.source_step_ids(sid)):
-            if other and other in builder.source_pages:
-                rebuild.add(f's:{other}')
+        restep(sid)
     for sid in sorted(sources):
-        for other in (*steps.get(sid, ()), *builder.source_step_ids(sid)):
-            if other and other in builder.source_pages:
-                rebuild.add(f's:{other}')
-        for other in one_way:
-            if sid in steps.get(other, ()) or sid in builder.source_step_ids(other):
-                rebuild.add(f's:{other}')
+        restep(sid)
         gone = (sid not in builder.source_pages
                 or (not builder.linked and sid in builder._sources_naming_living))
         for lister in sorted(set(listed_by.get(sid, ())) - {sid}):
