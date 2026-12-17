@@ -4843,7 +4843,7 @@ def _wanted_kwargs(archive_root: Path, fha_config: dict, conn: sqlite3.Connectio
         resolve=lambda rel: resolve_path(rel, fha_config, archive_root),
         image_suffixes=_IMAGE_SUFFIXES, photo_suffixes=_PHOTO_SUFFIXES,
         full_px=_DERIVATIVE_MAX_PX, thumb_px=_THUMB_MAX_PX,
-        scan_rank=_scan_rank, hero_ref=ref,
+        scan_order=_scan_order, hero_ref=ref,
         hero_find=lambda r: _find_hero_picture(archive_root, fha_config, r),
         hero_edge=hero_edge,
         chosen_refs=lambda: _hand_placed_picture_refs(conn, archive_root),
@@ -8853,6 +8853,21 @@ def _scan_rank(is_primary, role) -> int:
     base = _scan_variant(role)[0]
     return (0 if base == 'clipping' else 1 if is_primary
             else 2 if base == 'front' else 3)
+
+
+def _scan_order(files) -> list[int]:
+    """The order a record's pictures take in its viewer, as indexes into
+    `files` (pairs of `is_primary` and `role`): by `_scan_rank`, so a clipping
+    first, then the main image the owner chose, then the front; and among
+    the rest, when every role carries a page number (`page-10`), by that
+    number, a page before its rescans and copies, else the record's order.
+    The viewer's pages, the picture a list shows for the record and the one
+    the site makes full size all take the first of these, so they agree."""
+    ranks = [_scan_rank(p, r) for p, r in files]
+    pages = [re.fullmatch(r'page-?(\d+)', _scan_variant(r)[0]) for _p, r in files]
+    by_page = bool(files) and all(pages) and min(ranks) >= 3
+    return sorted(range(len(files)), key=lambda i: (
+        ranks[i], (int(pages[i].group(1)), _scan_variant(files[i][1])[1]) if by_page else (0, 0), i))
 
 
 # What a capture's three newspaper pictures are, in the viewer's words, for a
@@ -15189,8 +15204,9 @@ class _SiteBuilder:
                 # living-person gate at the top of this loop.
                 self._warn_if_published_photo_went_unchecked()
         _name_files(entries, shared=not self._for_preview())
+        picked = [entry for _rank, entry in candidates]
         scans = self._one_scan_per_page(
-            [entry for _rank, entry in sorted(candidates, key=lambda c: c[0])])
+            [picked[i] for i in _scan_order([(e.get('_primary'), e.get('role')) for e in picked])])
         # Players are numbered in file order, so a link from another page
         # (`#play-rec-1-872`) always finds the same recording.
         n = 0
@@ -15227,16 +15243,12 @@ class _SiteBuilder:
             slots.append(slot)
             if base and base not in by_base:
                 by_base[base] = slot
-        # Pages whose roles all carry a page number are ordered and named by
-        # it ("Page 10" is page 10, however the files are listed).
+        # Pages whose roles all carry a page number are named by it ("Page
+        # 10" is page 10, wherever it stands; `_scan_order` ordered them).
         numbers = [re.fullmatch(r'page-?(\d+)', _scan_variant(m.get('role'))[0])
                    for slot in slots for m in slot[:1]]
-        if numbers and all(numbers) and len({int(x.group(1)) for x in numbers}) == len(numbers):
-            slots = [s for _n, s in sorted(zip((int(x.group(1)) for x in numbers), slots),
-                                           key=lambda p: p[0])]
-            numbered = True
-        else:
-            numbered = False
+        numbered = bool(numbers) and all(numbers) and \
+            len({int(x.group(1)) for x in numbers}) == len(numbers)
         scans = []
         for slot in slots:
             best = min(enumerate(slot), key=lambda m: (not m[1].get('_primary'),
@@ -15332,10 +15344,9 @@ class _SiteBuilder:
         rows = self.conn.execute(
             'SELECT path, role, is_primary FROM source_files WHERE source_id = ? ORDER BY rowid',
             (sid,)).fetchall()
-        ranked = sorted((_scan_rank(f['is_primary'], f['role']), i, f['path'])
-                        for i, f in enumerate(rows)
-                        if f['path'] and Path(f['path']).suffix.lower() in _IMAGE_SUFFIXES)
-        for _rank, _i, path in ranked:
+        images = [f for f in rows
+                  if f['path'] and Path(f['path']).suffix.lower() in _IMAGE_SUFFIXES]
+        for path in [images[i]['path'] for i in _scan_order([(f['is_primary'], f['role']) for f in images])]:
             if not linked and self._source_file_withheld(path):
                 continue
             try:

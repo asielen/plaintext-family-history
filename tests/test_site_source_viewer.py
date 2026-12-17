@@ -303,6 +303,25 @@ class RecordViewerRolesAndRescansTests(_Record):
         self.assertEqual(self.labels(page), ['Page 1', 'Page 2', 'Page 10'])
         self.assertEqual(page.count('Page 10 jpg copy'), 1)   # behind "Other scans", not a page
 
+    def test_the_main_image_the_owner_chose_is_still_the_page_it_opens_on(self):
+        page = self.scans(['page-1', 'page-2', ('page-3', 1)])
+        self.assertEqual(self.labels(page), ['Page 3', 'Page 1', 'Page 2'])
+        self.assertIn('data-viewer-chip aria-live="polite">Page 3 · 1 of 3</p>', page)
+
+    def test_the_picture_a_list_shows_is_the_page_the_viewer_opens_on(self):
+        from PIL import Image
+        page = self.scans(['page-2', 'page-1'])   # page-1 is the second file: red 50
+        opens = re.search(r'<img src="([^"]+)"', page[page.index('data-viewer-item="1"'):]).group(1)
+        index = ((self.out / 'sources.html').read_text(encoding='utf-8')
+                 + (self.out / 'data' / 'sources-data.js').read_text(encoding='utf-8'))
+        listed = re.search(r'(media/thumbs/[^"\'\\ ]+\.\w+)', index)
+        self.assertIsNotNone(listed)
+
+        def red(href):
+            return Image.open((self.out / 'sources' / href).resolve()).convert('RGB').getpixel((5, 5))[0]
+        self.assertAlmostEqual(red('../' + listed.group(1)), red(opens), delta=6)
+        self.assertAlmostEqual(red(opens), 50, delta=6)
+
     def test_a_format_copy_with_no_original_page_is_one_page_not_two(self):
         page = self.scans(['page-1', 'page-2-jpg-copy', 'page-2-rescan-b'])
         self.assertEqual(self.labels(page), ['Page 1', 'Page 2'])
