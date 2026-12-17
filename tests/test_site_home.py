@@ -292,6 +292,13 @@ class FeaturedArticleTests(_Home):
         ledger = '1891 May 2 Hartley J.'
         words, unchecked = site._reader_header('AI transcription (m, 2026-11-23)\n' + ledger)
         self.assertEqual(words, ledger)
+        # A notice line ending in a comma or a colon is no soft wrap when the
+        # next line starts with a capital or a digit: the record's first line
+        # stays.
+        ledger = '1891 May 2 Hartley J.\n3 bu. wheat\n'
+        self.assertEqual(site._reader_header('AI transcription (m, 2026-11-23):\n' + ledger)[0], ledger)
+        words, _u = site._reader_header('Read and typed out from poem.jpg by an AI pass,\n' + poem)
+        self.assertEqual(words, poem)
 
     def test_only_known_role_labels_are_dropped(self):
         header = '# Transcript - Deed [s-1111111111]\n\nRead and typed out from d.jpg by an AI pass.\n\n'

@@ -4575,11 +4575,11 @@ _TR_NOTICE_SENTENCE_RE = re.compile(
 _TR_UNCHECKED_SAY_RE = re.compile(r'not yet checked|unreviewed|no one has checked|unchecked', re.I)
 # A sentence ends at its punctuation, or at a hard line break. A line that
 # stops mid-sentence is a soft wrap (the skill's template wraps "this text is
-# an / index into it"): it ends in a comma or colon, or the next line starts
-# lowercase. A next line starting with a capital, a digit, a bracket or a
-# quote is a hard break, so a poem or a ledger under a notice line with no
-# full stop is never swallowed.
-_TR_SENTENCE_SPLIT_RE = re.compile(r'(?<=[.;!?])\s+|(?<![,:])[ \t]*\n(?![a-z])')
+# an / index into it"): the next line starts lowercase or with a backtick (the
+# template's list of marks). A next line starting with a capital, a digit, a
+# bracket or a quote is a hard break, whatever the line before ends in, so a
+# poem or a ledger under a notice line with no full stop is never swallowed.
+_TR_SENTENCE_SPLIT_RE = re.compile(r'(?<=[.;!?])\s+|[ \t]*\n(?![a-z`])')
 
 
 def _reader_header(text: str) -> tuple[str, bool]:
