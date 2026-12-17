@@ -14934,12 +14934,15 @@ class _SiteBuilder:
                 notes = transcript_working_notes(text)
             elif has_notes:
                 self._held_back('transcript working notes')
-            if has_notes and not re.sub(r'<!--.*?-->', '', before, flags=re.S).strip():
-                # Failing closed left the page with no words at all: say why.
+            body_before = re.sub(r'^[ \t]*#{1,6}[ \t].*$', '',
+                                 re.sub(r'<!--.*?-->', '', before, flags=re.S), flags=re.M)
+            if has_notes and not body_before.strip():
+                # Failing closed left the page with no words (a title at
+                # most) above the notes heading: say why.
                 self.messages.append(
                     f"WARNING: {rel} has a \"Transcriber's notes\" heading before any of its "
-                    "words, so the record's page shows none of them. Move the notes to the end of "
-                    'the file, then rebuild.')
+                    "words, so the record's page shows none of them (a title at most). Move "
+                    'the notes to the end of the file, then rebuild.')
             if kept:
                 out[slot] = {'text': kept, 'unchecked': marks.unchecked, 'path': rel,
                              'notes': notes}

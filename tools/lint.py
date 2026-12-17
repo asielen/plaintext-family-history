@@ -7578,8 +7578,8 @@ def _check_transcript_markers(registry: Registry, findings: list[Finding]) -> No
 #   - the LAST heading of the printed words names notes about the work
 #     ("Research notes", "Working notes", "Notes on the transcription"), or is
 #     a bare "Notes", "Corrections" or "Editor's note" over a section holding
-#     an archive id or research words ("claim", "corrected", "the archive",
-#     "conflation", "re-read"): a document's own footnotes or a newspaper's
+#     an archive id or archive-workflow words ("the archive", "agent",
+#     "reviewed", "TODO", "check against", "re-read"): a document's own footnotes or a newspaper's
 #     corrections box has neither, and would otherwise be named every run;
 #   - an archive id (`c-`, `p-` or `s-` and ten characters) stands in the
 #     printed words, other than the source's own id (a transcript's title line
@@ -7596,7 +7596,7 @@ _W211_NOTES_ALWAYS_RE = re.compile(
 _W211_NOTES_BARE_RE = re.compile(r'notes?|corrections?|editors?\s+notes?')
 _W211_ID_RE = re.compile(r'(?<![\w-])[cps]-[0-9a-hjkmnp-tv-z]{10}(?![\w-])', re.I)
 _W211_RESEARCH_WORDS_RE = re.compile(
-    r'\b(?:claims?|corrected|the archive|conflat\w*|re-?read)\b', re.I)
+    r'\b(?:the archive|agent|reviewed|todo|check against|re-?read)\b', re.I)
 # What starts the record's words again after a misplaced notes heading: a page
 # label ("[Page 2]", "[Front]") or a page heading ("## Page 2").
 _W211_PAGE_START_RE = re.compile(

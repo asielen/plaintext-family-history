@@ -61,7 +61,9 @@ class PublicationCutTests(unittest.TestCase):
                         "## Transcriber's notes (2025)", "[Transcriber's notes]",
                         "## Transcriber's note", "## Transcriber notes", "Transcription notes:",
                         "## Transcribers' notes", "__Notes on this transcription__",
-                        "*Transcriber's notes*", "## [Transcriber's notes]:"):
+                        "*Transcriber's notes*", "## [Transcriber's notes]:",
+                        "Transcriber's Notes.", "Transcriber's notes -", "Transcriber's notes \u2013",
+                        "## Transcriber's notes \u2014", "**Transcriber's notes.**  "):
             with self.subTest(heading=heading):
                 kept = self.words(f'{WORDS}\n{heading}\n\n{NOTES_BODY}')
                 self.assertIn('Fairview', kept)

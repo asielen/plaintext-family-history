@@ -21315,7 +21315,7 @@ def check_transcript_markers(text: str) -> TranscriptMarkers:
 #
 # A line that is only the heading words counts, however it is dressed: a
 # Markdown heading (`##`, or the plain line a setext `---`/`===` underlines),
-# bold or italic, in brackets, with a trailing colon or a parenthesis
+# bold or italic, in brackets, with a trailing colon, full stop or dash, or a parenthesis
 # ("(2025)"). The words: "Transcriber's notes" (also Transcriber,
 # Transcribers', Transcription; note or notes) or "Notes on this transcript"
 # (or transcription). A bare "Notes" is not one: real documents have it.
@@ -21325,7 +21325,8 @@ _TRANSCRIPT_NOTES_WORDS = (
 _TRANSCRIPT_NOTES_HEADING_RE = re.compile(
     r'^[ ]{0,3}(?:#{1,6}[ \t]+)?(?:\*\*|__|\*|_)?\[?[ \t]*'
     rf'(?:{_TRANSCRIPT_NOTES_WORDS})'
-    r'[ \t]*(?:\([^()\n]*\))?[ \t]*\]?[ \t]*:?[ \t]*(?:\*\*|__|\*|_)?[ \t]*:?(?:[ \t]+#+)?[ \t]*\r?$',
+    r'[ \t]*(?:\([^()\n]*\))?[ \t]*\]?[ \t]*[:.\-\u2013\u2014]?[ \t]*(?:\*\*|__|\*|_)?[ \t]*[:.\-\u2013\u2014]?'
+    r'(?:[ \t]+#+)?[ \t]*\r?$',
     re.I | re.M)
 
 

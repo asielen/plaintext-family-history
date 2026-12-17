@@ -447,6 +447,13 @@ class TranscriptionTests(_SourcePage):
         self.assertIn('letter-transcript_s-eeeeeeeeee.md', warned[0])
         self.assertIn('end of the file', warned[0])
 
+    def test_notes_after_only_a_title_still_warn(self):
+        self.put_transcript("# Letter of 1880\n\n## Transcriber's notes\n\nRe-read.\n\n"
+                            '[Page 1]\nDear sister, the wheat is in.\n')
+        shared = self.build()
+        warned = [m for m in shared['messages'] if "Transcriber's notes" in m]
+        self.assertEqual(len(warned), 1, shared['messages'])
+
     def test_near_miss_note_headings_never_reach_the_family_site(self):
         for heading in ('**Transcriber\'s notes**', "Transcriber's notes:", "## Transcriber's note",
                         "Transcriber's notes\n---", "[Transcriber's notes]",

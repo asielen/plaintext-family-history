@@ -2850,10 +2850,15 @@ class TranscriptWorkingNotesTests(unittest.TestCase):
                 with self.subTest(heading=heading, body=body):
                     self.assertEqual(self._w211(f'{self.WORDS}\n{heading}\n\n{body}'), [])
         # The same headings over an archive id or research words are reported.
+        # Ordinary words a book's notes or a corrections box use are not signs.
+        for heading, body in (('## Notes', '3. The claim to the land was never settled.\n'),
+                              ('## Corrections', 'The date was corrected in a later edition.\n')):
+            with self.subTest(heading=heading):
+                self.assertEqual(self._w211(f'{self.WORDS}\n{heading}\n\n{body}'), [])
         for body in ('Claim c-0000000001 corrected.\n', 'Same as [[p-0000000002]].\n',
-                     'See s-0000000003 too.\n', 'Corrected 2026-08-16 after a re-read.\n',
+                     'See s-0000000003 too.\n', 'TODO: check against the scan.\n',
                      'The archive has no siblings for him.\n',
-                     'Same conflation as on his page.\n'):
+                     'Reviewed by the agent on 2026-08-16.\n'):
             with self.subTest(body=body):
                 found = self._w211(f'{self.WORDS}\n## Notes\n\n{body}')
                 self.assertEqual(len(found), 1, [f.message for f in found])
