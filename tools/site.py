@@ -9375,20 +9375,27 @@ _ROLE_WORDS = {
 # its claim, so pooled across claims it misleads (a kin tie shows only against
 # the record's main person), and "mentioned" or "giver" is bookkeeping. Every
 # other role (physician, officiant, grantor, godparent) shows as written.
-_PEOPLE_NAMED_HIDDEN_ROLES = frozenset({
-    'parent', 'child', 'spouse', 'sibling', 'grandparent', 'grandchild',
-    'cousin', 'uncle', 'aunt', 'nephew', 'niece', 'brother', 'sister',
-    'husband', 'wife', 'son', 'daughter', 'father', 'mother',
-    'mentioned', 'giver', 'subject'})
+_PEOPLE_NAMED_HIDDEN_ROLES = frozenset({'mentioned', 'giver', 'subject'})
+
+# A kin word, with the step-, grand-, great-, half- and ordinal-cousin forms
+# ("stepson", "great-great-grandmother", "second cousin once removed") and
+# plurals. The prefixes count only with a kin word after them: "grand master"
+# and "grand juror" are offices.
+_KIN_ROLE_RE = re.compile(
+    r'(?:(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th))-)?'
+    r'(?:(?:step|grand|great|half)-?)*'
+    r'(?:mother|father|son|daughter|parent|child|children|brother|sister|sibling|'
+    r'aunt|uncle|nephew|niece|cousin|husband|wife|wives|spouse)s?'
+    r'(?:-(?:once|twice|\d+(?:st|nd|rd|th)?|thrice)-removed)?')
 
 
 def _people_named_role_hidden(role: str) -> bool:
     """Is this role a kin word or bookkeeping, in any spelling: "mother in
-    law", "mother-in-law", "stepson", "step son", "grandmother"?"""
+    law", "mother-in-law", "stepson", "step son", "first cousins"?"""
     word = re.sub(r'[\s_-]+', '-', str(role).strip().lower())
-    flat = word.replace('-', '')
-    return (word in _PEOPLE_NAMED_HIDDEN_ROLES or flat.endswith('inlaw')
-            or word.startswith(('step', 'grand', 'great', 'half')))
+    return (word in _PEOPLE_NAMED_HIDDEN_ROLES
+            or word.replace('-', '').endswith('inlaw')
+            or _KIN_ROLE_RE.fullmatch(word) is not None)
 
 
 def _role_words(roles) -> str:

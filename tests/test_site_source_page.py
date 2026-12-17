@@ -1420,10 +1420,14 @@ class PeopleNamedTests(_SourcePage):
                      'step son', 'half sister', 'halfbrother', 'great aunt',
                      'great-grandfather', 'granddaughter', 'nephew', 'niece', 'uncle',
                      'cousin', 'husband', 'wife', 'son', 'daughter', 'father', 'mother',
-                     'sister', 'grandson', 'grandfather', 'aunt', 'mentioned', 'giver'):
+                     'sister', 'grandson', 'grandfather', 'aunt', 'mentioned', 'giver',
+                     'first cousin', 'Second Cousin', 'cousins', 'brothers', 'children',
+                     'first cousin once removed', 'great-great-grandmother', 'step-children'):
             self.assertTrue(site._people_named_role_hidden(word), word)
         for word in ('physician', 'officiant', 'grantor', 'grantee', 'godparent',
-                     'witness', 'head', 'household_member'):
+                     'witness', 'head', 'household_member', 'grand master', 'Grand Juror',
+                     'grand marshal', 'steward', 'godmother', 'bride', 'groom', 'widow',
+                     'great speaker'):
             self.assertFalse(site._people_named_role_hidden(word), word)
 
     def test_no_tie_is_drawn_to_a_person_the_page_withholds(self):
