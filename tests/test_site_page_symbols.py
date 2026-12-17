@@ -319,9 +319,9 @@ class SitePageTests(_Base):
         self._run()
         timeline = self._timeline_part(self._read(f'persons/{self.PID}.html'))
         # Said short, verb first, without his name (plan A): the home row,
-        # "by" its first record's year (TOOLING §12, "Life at a glance: one
+        # "in" its first record's year (TOOLING §12, "Life at a glance: one
         # row per fact").
-        self.assertIn('<li><span class="tl-date">by 1885</span><span class="tl-what">Living in Fairview',
+        self.assertIn('<li><span class="tl-date">in 1885</span><span class="tl-what">Living in Fairview',
                       timeline)
         self.assertNotIn('mark-moved', timeline)
 

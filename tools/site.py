@@ -20084,12 +20084,34 @@ class _SiteBuilder:
                 return 10 ** 6
         return width(a) > width(b)
 
+    @staticmethod
+    def _home_row_when(date_edtf, lo: int, hi: int) -> str:
+        """The date words of a made-up "Living in" row, from its opening
+        record's date (`lo` and `hi` its years, `_claim_years`, after the
+        box's start). The word follows the date's shape, never only its
+        width, since an open date has one year either way: "on or after
+        December 1927" (`[1927-12..]`) is "from 1927", "on or before 1928"
+        (`[..1928]`) "by 1928", and a date inside one year (a day, a month,
+        a year) "in 1930". A span of three years or less is "by" its last
+        year (the person was there by then), a wider one "from" its first."""
+        edtf = str(date_edtf or '').strip()
+        start, end = edtf_bounds(edtf) if edtf else ('', '')
+        if '..' in edtf and end.startswith('9999') and not start.startswith('0001'):
+            return f'from {lo}'
+        if '..' in edtf and start.startswith('0001') and not end.startswith('9999'):
+            return f'by {hi}'
+        if start[:4] == end[:4] == f'{lo:04d}' and lo == hi:
+            return f'in {lo}'
+        return f'by {hi}' if hi - lo <= 3 else f'from {lo}'
+
     def _milestone_homes(self, ctx: dict, rows: list) -> None:
         """A home row for each place box (`_person_box_list`, TOOLING §12
         "Place boxes"), the first time the person is recorded in a new town:
-        "Living in Millbrook", dated "by" the last year of the box's opening
-        record when that record spans three years or less, else "from" its
-        first year, counting the records that put the person there (the
+        "Living in Millbrook", dated by the opening record's date
+        (`_home_row_when`: "from 1927" for on or after, "by 1928" for on or
+        before, "in 1930" for a date inside one year, else "by" the last year
+        of a span of three years or less and "from" the first of a wider
+        one), counting the records that put the person there (the
         residences and censuses, else the box's other records, a newspaper
         item only when nothing else is there). A box opened by the person's
         own birth, baptism, marriage or death gets no home row: that row
@@ -20112,7 +20134,7 @@ class _SiteBuilder:
             lo, hi = self._claim_years(first['date_edtf'], first['date_min'])
             lo = max(lo, b['lo'] or lo)
             hi = max(hi, lo)
-            date = f'by {hi}' if hi - lo <= 3 else f'from {lo}'
+            date = self._home_row_when(first['date_edtf'], lo, hi)
             mark = timeline_mark('residence')
             cites, n = self._milestone_cites(first, backing, page_dir)
             # A box rests on accepted records only (`_person_box_list`), so
