@@ -57,7 +57,7 @@ Always one person at a time.
    fha report --section possible-duplicates                # pairs the report already noticed
    fha confirm undismiss --list                            # pairs he already ruled two different people
    ```
-   For Thomas Edward Hartley that is `"Thomas Hartley"` and `"Hartley"`; `"Thomas Edward Hartley"` finds only him. For a married woman, run the surname-only query under her birth surname too. Keep the people whose names could be the person's (the same given name or initial, a nickname, a variant spelling) and whose years overlap. For each one, before anything else, read their record's `## Research Notes`, `## Open Questions` and `## Notes` (a split noted there, and its date), and their companion research file if `fha find <p-id>` lists one. Then:
+   For Thomas Edward Hartley that is `"Thomas Hartley"` and `"Hartley"`; `"Thomas Edward Hartley"` finds only Thomas Edward. For a married woman, run the surname-only query under her birth surname too. Keep the people whose names could be the person's (the same given name or initial, a nickname, a variant spelling) and whose years overlap. For each one, before anything else, read their record's `## Research Notes`, `## Open Questions` and `## Notes` (a split noted there, and its date), and their companion research file if `fha find <p-id>` lists one. Then:
    ```
    fha find --related <other-p-id>      # where and when the other person lived, and with whom
    fha relate <p-id> <other-p-id>       # is there already a family tie between them?
@@ -96,6 +96,6 @@ Always one person at a time.
 
 ## Done when
 
-- Asked "is all of this really Thomas?" on `example-archive`, it lists each record attached to Thomas Edward Hartley with what ties it to him, names any same-name neighbour and what separates the two people, and proposes keep, move or hold for each vital or family fact that rests only on a tree or on initials.
+- Asked "is all of this really Thomas?" on `example-archive`, it lists each record attached to Thomas Edward Hartley with what ties it to Thomas Edward, names any same-name neighbour and what separates the two people, and proposes keep, move or hold for each vital or family fact that rests only on a tree or on initials.
 - No file in the archive changes until he says yes to a specific change, and then only through the skill that owns it.
 - `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).
