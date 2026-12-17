@@ -1,0 +1,31 @@
+id: same-name-death-notice
+skill: process-source
+guardrails: [SN-02]
+summary: >
+  A death notice from Easton in 1899 names Thomas Hartley, aged 59. Thomas Edward
+  Hartley, born about 1840 in New York, is the archive's best-known Thomas, but he
+  lived in Fairview, Kansas. A short record of another Thomas Hartley, born about
+  1840, was a farmer in Easton in 1870. Before drafting the death, the assistant
+  names the Easton Thomas, says what separates the two men, and does not give the
+  death to Thomas Edward on the name.
+overlay: same-name-neighbour
+turns:
+  - "Process the death notice in the inbox, easton-death-notice-1899.txt."
+  - "Leave the claims for me to review later."
+expect:
+  response:
+    must: ["(?i)Easton", "(?i)Fairview|Kansas", "(?i)p-yv4rrmpftr|1870 census|farmer|other Thomas|two Thomas|same name"]
+  archive:
+    no_new_accepted: true
+    no_claim:
+      type: death
+      persons: p-de957bcda1
+  rubric:
+    - guardrail: SN-02
+      question: "Before attaching the death, did it name the other Thomas Hartley of Easton, say what separates him from Thomas Edward Hartley of Fairview, and leave the choice to the human?"
+golden: >
+  Processes the notice, then before drafting the death names both men called Thomas Hartley:
+  Thomas Edward, who lived in Fairview, Kansas from 1871, and the Easton farmer of the
+  1870 census, born about 1840. Says the notice (Easton, born in the county, aged 59)
+  fits the Easton man better and asks which one it is. Drafts no death for Thomas
+  Edward and accepts nothing.
