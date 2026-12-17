@@ -15344,9 +15344,13 @@ class _SiteBuilder:
         rows = self.conn.execute(
             'SELECT path, role, is_primary FROM source_files WHERE source_id = ? ORDER BY rowid',
             (sid,)).fetchall()
-        images = [f for f in rows
-                  if f['path'] and Path(f['path']).suffix.lower() in _IMAGE_SUFFIXES]
-        for path in [images[i]['path'] for i in _scan_order([(f['is_primary'], f['role']) for f in images])]:
+        # Only the pictures the page's viewer can show take part in choosing
+        # the first, so the list's picture is the page the viewer opens on.
+        showable = []
+        for f in rows:
+            path = f['path']
+            if not path or Path(path).suffix.lower() not in _IMAGE_SUFFIXES:
+                continue
             if not linked and self._source_file_withheld(path):
                 continue
             try:
@@ -15354,8 +15358,11 @@ class _SiteBuilder:
             except Exception:  # noqa: BLE001 - an unresolvable file shows nothing
                 continue
             self._note_external(resolved)
-            if not resolved.is_file():
-                continue
+            if resolved.is_file():
+                showable.append((f, resolved))
+        for i in _scan_order([(f['is_primary'], f['role']) for f, _r in showable]):
+            f, resolved = showable[i]
+            path = f['path']
             if linked:
                 saved = self._preview_small_copy(resolved, _THUMB_MAX_PX)
                 if saved:

@@ -25,6 +25,7 @@ import subprocess
 import sys
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -222,7 +223,7 @@ class RecordViewerRolesAndRescansTests(_Record):
     what it is (#859); a scanned manuscript counts its pages, not its
     rescans and format copies (#870)."""
 
-    def scans(self, roles, text=None):
+    def scans(self, roles, text=None, missing=(), withheld=()):
         """One picture per role, in the order given (a role may be a pair of
         (role, is_primary)); returns the built page."""
         from PIL import Image
@@ -236,12 +237,17 @@ class RecordViewerRolesAndRescansTests(_Record):
             rel = f'documents/letters/letter-{n}-{role}_{SID}.jpg'
             img = self.root / rel
             img.parent.mkdir(parents=True, exist_ok=True)
-            Image.new('RGB', (600, 900), (30 + 20 * n, 120, 150)).save(img)
+            if role not in missing:
+                Image.new('RGB', (600, 900), (30 + 20 * n, 120, 150)).save(img)
             self.conn.execute('INSERT INTO source_files(source_id, path, role, is_primary) VALUES (?,?,?,?)',
                               (SID, rel, role, primary))
         if text:
             self.file(SID, f'documents/letters/letter-transcript_{SID}.txt', 'transcript', text=text)
-        self.build()
+        real = site._SiteBuilder._source_file_withheld
+        with unittest.mock.patch.object(
+                site._SiteBuilder, '_source_file_withheld',
+                lambda this, path: any(f'-{w}_' in path for w in withheld) or real(this, path)):
+            self.build()
         return self.page(SID)
 
     def labels(self, page):
@@ -321,6 +327,23 @@ class RecordViewerRolesAndRescansTests(_Record):
             return Image.open((self.out / 'sources' / href).resolve()).convert('RGB').getpixel((5, 5))[0]
         self.assertAlmostEqual(red('../' + listed.group(1)), red(opens), delta=6)
         self.assertAlmostEqual(red(opens), 50, delta=6)
+
+    def _list_thumb_red(self):
+        from PIL import Image
+        index = ((self.out / 'sources.html').read_text(encoding='utf-8')
+                 + (self.out / 'data' / 'sources-data.js').read_text(encoding='utf-8'))
+        listed = re.search(r'(media/thumbs/[^"\'\\ ]+\.\w+)', index)
+        self.assertIsNotNone(listed)
+        return Image.open((self.out / 'sources' / '..' / listed.group(1)).resolve()).convert('RGB').getpixel((5, 5))[0]
+
+    def test_a_missing_scan_does_not_change_the_page_the_list_shows(self):
+        # page-1 is the second file (red 50); the unnumbered note is missing on disk.
+        self.scans(['page-2', 'page-1', 'note'], missing=('note',))
+        self.assertAlmostEqual(self._list_thumb_red(), 50, delta=6)
+
+    def test_a_held_back_scan_does_not_change_the_page_the_list_shows(self):
+        self.scans(['page-2', 'page-1', 'note'], withheld=('note',))
+        self.assertAlmostEqual(self._list_thumb_red(), 50, delta=6)
 
     def test_a_format_copy_with_no_original_page_is_one_page_not_two(self):
         page = self.scans(['page-1', 'page-2-jpg-copy', 'page-2-rescan-b'])

@@ -120,12 +120,15 @@ def wanted(conn: sqlite3.Connection, archive_root: Path, fha_config: dict, *,
         if r['path'] and Path(r['path']).suffix.lower() in image_suffixes:
             by_source.setdefault(r['source_id'], []).append(r)
     for files in by_source.values():
-        ranked = [files[i]['path'] for i in scan_order([(f['is_primary'], f['role']) for f in files])]
-        for n, rel in enumerate(ranked):
-            path = resolved(rel)
-            add(path, full_px)
-            if n == 0 and source_thumbs:
-                add(path, thumb_px)
+        paths = [resolved(f['path']) for f in files]
+        for p in paths:
+            add(p, full_px)
+        # The small picture is the page the viewer opens on, chosen among the
+        # pictures that exist (a missing file is not a page).
+        there = [i for i, p in enumerate(paths) if p is not None and p.is_file()]
+        if source_thumbs and there:
+            first = there[scan_order([(files[i]['is_primary'], files[i]['role']) for i in there])[0]]
+            add(paths[first], thumb_px)
 
     # The catalog's paths and file names: a reference to one of them is that
     # catalog photo (as the site resolves it), already asked for below.
