@@ -19564,7 +19564,7 @@ class _SiteBuilder:
         jobs: dict[str, list] = {}
         job_words: dict[str, str] = {}
         schools: dict[str, list] = {}
-        service: dict[str, list] = {'enlisted': [], 'discharged': [], 'served': []}
+        service: dict[str, list] = {'enlisted': [], 'discharged': [], 'served': [], 'summary': []}
         for r in picked['rows']:
             if r['type'] not in ('occupation', 'education', 'military') or not r['date_edtf'] \
                     or not self._milestone_about(pid, r):
@@ -19572,7 +19572,8 @@ class _SiteBuilder:
             value = self._value_words(_drop_type_lead(r['value'] or '', r['type']))
             if r['type'] == 'occupation':
                 news = self._milestone_news(r)
-                job = site_milestones.job_phrase(value, names, sentences=not news)
+                job = site_milestones.job_phrase(value, names, sentences=not news,
+                                                 subtype=r['subtype'])
                 if job:
                     key = site_milestones.job_key(job)
                     job_words.setdefault(key, job)
@@ -19583,6 +19584,8 @@ class _SiteBuilder:
                     schools.setdefault(info['school'].casefold(), []).append((r, info))
             else:
                 kind = site_milestones.service_kind(value, r['subtype'])
+                if kind == 'enlisted' and self._milestone_wide(r):
+                    kind = 'summary'    # a summary of years is no enlistment date
                 if kind:
                     service[kind].append(r)
         for key, recs in jobs.items():
@@ -19599,8 +19602,13 @@ class _SiteBuilder:
                                 [r for r, _passing in recs])
         for _key, recs in schools.items():
             recs.sort(key=lambda x: self._milestone_when(ctx, x[0]))
+            # Graduation is dated by the earliest record that says a degree.
+            graduating = [x for x in recs if x[1]['graduated']]
+            if graduating:
+                recs.remove(graduating[0])
+                recs.insert(0, graduating[0])
             first, info = recs[0]
-            verb = 'Graduated from' if any(i['graduated'] for _r, i in recs) else 'Attended'
+            verb = 'Graduated from' if graduating else 'Attended'
             prep, place = self._milestone_place(self._milestone_town(first), first['place_text'],
                                                 page_dir)
             words = f'{verb} {_escape(info["school"])}' + (f' {prep} {place}' if place else '')
@@ -19616,20 +19624,54 @@ class _SiteBuilder:
             self._milestone_add(ctx, rows, site_milestones.SCHOOL, first, words,
                                 [r for r, _i in recs],
                                 rank=max(i['rank'] for _r, i in recs))
-        every = sorted(service['enlisted'] + service['discharged'] + service['served'],
+        every = sorted(service['enlisted'] + service['discharged'] + service['served']
+                       + service['summary'],
                        key=lambda r: self._milestone_when(ctx, r))
         war = next((w for w in (site_milestones.war_name(f'{r["subtype"] or ""} {r["value"] or ""}')
                                 for r in every) if w), None)
         for kind, words in (('enlisted', 'Enlisted' + (f' for the {war}' if war else '')),
                             ('discharged', 'Discharged')):
             recs = sorted(service[kind], key=lambda r: self._milestone_when(ctx, r))
+            if kind == 'enlisted' and recs:
+                # The earliest enlistment dates the row; among records of that
+                # same enlistment (their years overlap) the most precise date.
+                first = self._claim_years(recs[0]['date_edtf'], recs[0]['date_min'])
+                same = [recs[0]]
+                for r in recs[1:]:
+                    y = self._claim_years(r['date_edtf'], r['date_min'])
+                    if first and y and y[0] <= first[1] and first[0] <= y[1]:
+                        same.append(r)
+                best = min(same, key=self._milestone_width)
+                recs.remove(best)
+                recs.insert(0, best)
             if recs:
                 self._milestone_add(ctx, rows, site_milestones.SERVICE, recs[0], _escape(words),
                                     recs)
-        if not service['enlisted'] and not service['discharged'] and service['served']:
-            recs = sorted(service['served'], key=lambda r: self._milestone_when(ctx, r))
+        if not service['enlisted'] and (service['summary'] or (
+                not service['discharged'] and service['served'])):
+            recs = sorted(service['summary'] + ([] if service['discharged'] else service['served']),
+                          key=lambda r: self._milestone_when(ctx, r))
             words = f'Served in the {war}' if war else 'Served in the military'
             self._milestone_add(ctx, rows, site_milestones.SERVICE, recs[0], _escape(words), recs)
+
+    def _milestone_wide(self, r) -> bool:
+        """Whether a claim's date covers more than a year ("1861/1865"): a
+        summary of years, not the day something happened."""
+        years = self._claim_years(r['date_edtf'], r['date_min'])
+        return bool(years and years[1] - years[0] > 1)
+
+    @staticmethod
+    def _milestone_width(r) -> int:
+        """How many days a claim's date covers: a day is 0, a month about
+        30, a year 364; a span of months is its length. The narrower, the
+        more exact."""
+        try:
+            lo = datetime.date.fromisoformat(str(r['date_min'] or '')[:10])
+            hi = datetime.date.fromisoformat(str(r['date_max'] or r['date_min'] or '')[:10])
+            return max(0, (hi - lo).days)
+        except ValueError:
+            years = _SiteBuilder._claim_years(r['date_edtf'], r['date_min'])
+            return (years[1] - years[0] + 1) * 365 if years else 10 ** 6
 
     def _milestone_belongings(self, ctx: dict, picked: dict, rows: list) -> None:
         """A row for each organisation the person belonged to ("Member of
