@@ -1014,12 +1014,16 @@ class BusyManTests(_Busy):
         cls.page = (cls.out / 'persons' / f'{cls.ids["man"]}.html').read_text(encoding='utf-8')
 
     def test_his_life_in_nineteen_rows(self):
+        # The 14 March birth row holds six records: the three at Ashford and
+        # the three that give the same day with only "Ohio" (no `within:` is
+        # recorded, but Ohio, USA is the end of Ashford, Marlow County, Ohio,
+        # USA, so they agree with it rather than make a second version).
         # Word for word, each row with its town. His 21 newspaper items
         # (`event` claims of his own) are mentions, not milestones: no row.
         # His day in Pellham comes from the town's printed program, not a
         # newspaper, so it is a row of his own events.
         self.assertEqual(_lines(self.page), [
-            '14 March 1838 Born in Ashford (3 records)',
+            '14 March 1838 Born in Ashford (6 records)',
             '3 September 1862 Father Ezra Hartley died in Ashford',
             '12 June 1864 Married Sarah Ellen Cole in Ashford (5 records)',
             'by 1865 Living in Millbrook (9 records)',
@@ -1058,7 +1062,7 @@ class BusyManTests(_Busy):
         rows = [r for r in res['answer']['rows'] if not r['left_off']]
         self.assertEqual(len(rows), 19)
         born = rows[0]
-        self.assertEqual((born['rule'], len(born['claims'])), ('birth', 3))
+        self.assertEqual((born['rule'], len(born['claims'])), ('birth', 6))
         wed = next(r for r in rows if 'Sarah' in r['words'])
         self.assertEqual((wed['rule'], len(wed['claims'])), ('event', 5))
         # The wedding row counts the records its event lists as well as its

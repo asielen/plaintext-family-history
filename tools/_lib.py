@@ -2204,26 +2204,148 @@ def place_within_chain(conn: Any, place_id: Any) -> list[str]:
     return chain
 
 
+def _place_parts_rule_out(pa: tuple[str, ...], pb: tuple[str, ...]) -> bool:
+    """Two written-out places, as `claim_place_parts`: do they rule each other
+    out? The shorter is the longer with some parts left off (the town, the
+    county, the country): "Kansas" against "Fairview, Breton County, Kansas,
+    USA" is the same place, written more coarsely."""
+    if not pa or not pb:
+        return False
+    short, long_ = sorted((pa, pb), key=len)
+    rest = iter(long_)
+    return not all(part in rest for part in short)
+
+
+def _fold_place_part(text: Any) -> str:
+    """One place name folded the way `claim_place_parts` folds a part."""
+    return ' '.join(re.sub(r'[^\w\s]', ' ', str(text or '').casefold()).split())
+
+
+def _registered_place_parts(conn: Any, place_id: Any) -> tuple[str, ...]:
+    """A registered place's whole path, smallest first and folded like
+    `claim_place_parts` (SPEC §15): its own name, the names of the places it
+    sits `within:`, then the `hierarchy:` above the top one's own name
+    ("City Cemetery", "Fairview", "Breton County", "Kansas", "USA"). Empty
+    when no name is recorded to build it from. A missing `places` table is
+    no nesting known; a table without the columns read here raises, so a
+    caller that builds one cannot leave them out unseen."""
+    names: list[str] = []
+    hierarchy = ''
+    pid, seen = str(place_id or ''), set()
+    while pid and pid not in seen:
+        seen.add(pid)
+        try:
+            row = conn.execute('SELECT name, hierarchy, within FROM places WHERE id=?',
+                               (pid,)).fetchone()
+        except sqlite3.OperationalError as e:
+            if 'no such table' in str(e):
+                return ()
+            raise
+        if not row:
+            break
+        names.append(_fold_place_part(row[0]))
+        hierarchy = str(row[1] or '')
+        pid = str(row[2] or '')
+    if not names:
+        return ()
+    above = [_fold_place_part(x) for x in hierarchy.split(',')]
+    above = [x for x in above if x]
+    if above and above[0] == names[-1]:
+        above = above[1:]
+    if not above and not any(names):
+        return ()
+    return tuple(x for x in names + above if x)
+
+
+def _path_part_country(part: str) -> str:
+    """The country a folded path part names ("usa", "u s a", "united states of
+    america" are all "united states"), else ''. Reads the census country
+    table's spellings; England and Wales stay two names here."""
+    squeezed = part.replace(' ', '')
+    if squeezed in ('us', 'usa'):
+        return 'united states'
+    key = _CENSUS_COUNTRY_NAMES.get(part)
+    # The table also maps each state and province to its country: a state is
+    # a place of its own here, not a country.
+    if key is None or any(part in names for names in _CENSUS_STATE_NAMES.values()):
+        return ''
+    return key.lower() if key in ('United States', 'Canada') else part
+
+
+def _registered_place_is_coarser(coarse: tuple[str, ...], fine: tuple[str, ...]) -> bool:
+    """Whole paths, smallest first: the coarser is the finer's exact trailing
+    part ("Kansas, USA" ends "Fairview, Breton County, Kansas, USA"; "Washington,
+    USA" does not end "Washington, Daviess County, Indiana, USA").
+
+    A country one path writes and the other leaves off ("Kansas" beside
+    "Kansas, USA") is no difference, but only when the other path's last part
+    is a state or province of that country: a path ending in a country the
+    tools do not know ("Paris, France") or in a place that could be anywhere
+    is compared as written, and a country by itself is coarser only than a
+    path that ends in the same country. Two different countries rule out. Two
+    entries with the same full path are one place; two with the same bare
+    name ("Springfield") are not known to be."""
+    if not coarse or not fine:
+        return False
+    cc, fc = _path_part_country(coarse[-1]), _path_part_country(fine[-1])
+    if cc and fc and cc != fc:
+        return False
+
+    def _in_country(path: tuple[str, ...], country: str) -> bool:
+        states = _CENSUS_STATE_NAMES.get('United States' if country == 'united states'
+                                         else country.title(), ())
+        return path[-1] in states
+
+    # Drop a country only where it is the same one on both sides, or the
+    # other side stops at a state or province of it.
+    drop_c = bool(cc) and (cc == fc or _in_country(fine, cc))
+    drop_f = bool(fc) and (cc == fc or _in_country(coarse, fc))
+    if (coarse[:-1] + (cc,) if cc else coarse) == (fine[:-1] + (fc,) if fc else fine):
+        return len(coarse) > 1
+    rc = coarse[:-1] if drop_c else coarse
+    rf = fine[:-1] if drop_f else fine
+    if not rc and not (cc and cc == fc):
+        return False
+    return len(rc) <= len(rf) and rf[len(rf) - len(rc):] == rc
+
+
+def place_is_coarser(conn: Any, coarse_id: Any, fine_id: Any) -> bool:
+    """Is the first registered place a larger one the second sits in: by a
+    `within:` link, or, with none recorded, because its whole path is the
+    exact end of the second's?"""
+    chain = place_within_chain(conn, fine_id)
+    if str(coarse_id) in chain[1:]:
+        return True
+    if str(coarse_id) == str(fine_id):
+        return False
+    return _registered_place_is_coarser(_registered_place_parts(conn, coarse_id),
+                                        _registered_place_parts(conn, fine_id))
+
+
 def claim_places_rule_out(conn: Any, a: Any, b: Any) -> bool:
     """Do two records name places that rule each other out? A coarser place is
     not a different one: a census that says only "New York" agrees with a
     birth record from Easton, New York, and Fairview agrees with Kansas.
     One registered place against one written-out place is never compared:
-    there is nothing safe to compare them by."""
+    there is nothing safe to compare them by.
+
+    Two registered places are related when one sits `within` the other. An
+    archive need not record `within:` at all, so when the chains do not
+    connect them their whole paths are compared (`_registered_place_parts`):
+    Kansas, USA is the end of Fairview, Breton County, Kansas, USA, so the
+    two agree, but a town in another state, or another place of the same
+    name, is a different place."""
     if a['place_id'] and b['place_id']:
         ca, cb = place_within_chain(conn, a['place_id']), place_within_chain(conn, b['place_id'])
-        return ca[0] not in cb and cb[0] not in ca
+        if ca[0] in cb or cb[0] in ca:
+            return False
+        pa, pb = _registered_place_parts(conn, ca[0]), _registered_place_parts(conn, cb[0])
+        # A place with no written name to compare stays a different place.
+        return not (_registered_place_is_coarser(pa, pb) or _registered_place_is_coarser(pb, pa))
     if a['place_id'] or b['place_id']:
         return False
-    pa, pb = claim_place_parts(a['place_text']), claim_place_parts(b['place_text'])
-    if not pa or not pb:
-        return False
-    short, long_ = sorted((pa, pb), key=len)
-    # The shorter is the longer with some parts left off (the town, the
-    # county, the country): "Kansas" against "Fairview, Breton County,
-    # Kansas, USA" is the same place, written more coarsely.
-    rest = iter(long_)
-    return not all(part in rest for part in short)
+    return _place_parts_rule_out(claim_place_parts(a['place_text']),
+                                 claim_place_parts(b['place_text']))
 
 
 def claim_places_match(a: Any, b: Any) -> bool:
@@ -28920,6 +29042,38 @@ def _marriage_answer(graph: KinshipGraph, a: str, b: str, *,
     return ranked[4] if ranked else None
 
 
+_KIN_CLOSE_BLOOD_GENS = frozenset({(1, 1), (1, 2), (2, 1), (2, 2)})
+
+
+def _kin_marriage_over_blood(graph: KinshipGraph, a: str, b: str, blood: dict, *,
+                             life: Callable[[str], Any] | None = None) -> dict | None:
+    """The answer of `_kin_ranked_over_blood`, or None."""
+    ranked = _kin_ranked_over_blood(graph, a, b, blood, life=life)
+    return ranked[4] if ranked else None
+
+
+def _kin_ranked_over_blood(graph: KinshipGraph, a: str, b: str, blood: dict, *,
+                           life: Callable[[str], Any] | None = None) -> tuple | None:
+    """The ranked tie by marriage (`_marriage_ranked`) that stands in front
+    of a blood tie, or None.
+
+    A husband or wife, or a parent-, grandparent-, child-, grandchild-, sibling- or co-in-law, is who that
+    person is to the family first. When the couple also share a remote
+    ancestor ("seventh cousin once removed", common in a deep tree) the
+    close marriage tie wins and the blood word follows as the second fact.
+    Blood wins whenever it is near: a lineal tie, a sibling, an aunt, an
+    uncle, a niece, a nephew or a first cousin (a cousin marriage is both,
+    and the nearer tie keeps the word it has always had)."""
+    ga, gb = blood['gens_a'], blood['gens_b']
+    if min(ga, gb) < 1 or (ga, gb) in _KIN_CLOSE_BLOOD_GENS:
+        return None
+    ranked = _marriage_ranked(graph, a, b, life=life)
+    if ranked and (ranked[4]['kind'] == 'spouse'
+                   or (ranked[4]['kind'] == 'in-law' and ranked[0] <= 3)):
+        return ranked
+    return None
+
+
 def _marriage_ranked(graph: KinshipGraph, a: str, b: str, *,
                      life: Callable[[str], Any] | None = None) -> tuple | None:
     """The winning tie by marriage with its rank, (cost, rank, gens, via,
@@ -29135,9 +29289,12 @@ def kinship_answer(graph: KinshipGraph, a: str, b: str, *,
                    life: Callable[[str], Any] | None = None) -> dict:
     """Both answers `fha relate` prints: {'blood': blood_answer(...),
     'by_marriage': marriage_answer(...)}; by_marriage is None whenever there
-    is a blood answer."""
+    is a blood answer, except that a husband, wife or close in-law who is
+    also a distant blood relative (beyond a first cousin) is given both:
+    the marriage tie is who they are, the blood tie follows."""
     blood = blood_answer(graph, a, b)
-    by_marriage = None if blood else _marriage_answer(graph, a, b, life=life)
+    by_marriage = (_kin_marriage_over_blood(graph, a, b, blood, life=life) if blood
+                   else _marriage_answer(graph, a, b, life=life))
     return {'blood': blood, 'by_marriage': by_marriage}
 
 
@@ -29176,9 +29333,16 @@ def kinship_relatives(graph: KinshipGraph, pid: str, *,
 
     blood_rows: list[dict] = []
     blood_ids: set[str] = set()
+    # A husband, wife or close in-law who is also a distant blood relative is
+    # listed by the marriage, with the blood word as `also`.
+    over: dict[str, tuple[tuple, dict]] = {}
     for x in sorted(blood_kin(pid)):
         ans = blood_answer(graph, x, pid)
         if not ans:
+            continue
+        ranked = _kin_ranked_over_blood(graph, x, pid, ans, life=life)
+        if ranked:
+            over[x] = (ranked, ans)
             continue
         blood_ids.add(x)
         blood_rows.append({
@@ -29196,7 +29360,7 @@ def kinship_relatives(graph: KinshipGraph, pid: str, *,
     # parents of any kind and their other children, anyone with a step,
     # adoptive or foster tie to him or his parents, and step-siblings.
     cands: set[str] = set()
-    for y in blood_ids | {pid}:
+    for y in blood_ids | over.keys() | {pid}:
         cands |= set(graph.spouses.get(y, {}))
     for s in graph.spouses.get(pid, {}):
         cands.add(s)
@@ -29214,7 +29378,7 @@ def kinship_relatives(graph: KinshipGraph, pid: str, *,
     for par in graph.genetic_parents.get(pid, ()):
         for q in graph.spouses.get(par, {}):
             cands |= graph.genetic_children(q)
-    cands -= blood_ids | {pid}
+    cands -= blood_ids | over.keys() | {pid}
 
     # Nearest tie first, by the cost `fha relate` itself ranks ties with (a
     # spouse or recorded tie 1, a spouse's parent 2, a spouse's first cousin
@@ -29228,13 +29392,24 @@ def kinship_relatives(graph: KinshipGraph, pid: str, *,
             ans = ranked[4]
             ties.append((ranked[0], ans['kind'] != 'spouse',
                          name_of(y).casefold(), y, ans))
+    for y, (ranked, _blood) in over.items():
+        ans = ranked[4]
+        ties.append((ranked[0], ans['kind'] != 'spouse', name_of(y).casefold(), y, ans))
     ties.sort(key=lambda t: t[:4])
     marriage_rows = [{
         'pid': y, 'name': name_of(y), 'kind': 'by-marriage',
         'relationship': ans['relationship'], 'half': False,
         'half_relationship': None, 'certain': ans['certain'],
         'hedge': ans['hedge'], 'gens_a': None, 'gens_b': None,
-        'note': None, 'double': False, 'routes': []}
+        'note': None, 'double': False, 'routes': [],
+        'also': over[y][1]['relationship'] if y in over else None,
+        # The cousin tie keeps its may-be-half doubt (half None).
+        'also_half': over[y][1]['half'] if y in over else None,
+        # Every blood line, as the pair answer lists them.
+        'also_routes': over[y][1]['routes'] if y in over else [],
+        'also_double': over[y][1]['double'] if y in over else False,
+        'also_half_relationship': (over[y][1]['half_relationship']
+                                   if y in over and over[y][1]['half'] is None else None)}
         for _, _, _, y, ans in ties]
     return [r for r in blood_rows + marriage_rows if r['pid'] not in skip]
 
@@ -29296,6 +29471,11 @@ def kin_relationship(graph: KinshipGraph, anchor_pid: str, pid: str, *,
       path   the chain from the anchor's side, hop words joined by "'s", no
              names ("father's father's mother", "father's wife"); '' for
              kind 'none'
+      also   only when a husband, wife or close in-law is also a distant
+             blood relative (beyond a first cousin): the blood word
+             ("seventh cousin once removed"), second to `words`; with
+             `also_note`, its may-be-half caveat, when a parent on that line
+             is not recorded
 
     Neither `words` nor `path` ever carries a name. `life` feeds the
     step-parent date rule (`marriage_answer`); without it every derived step
@@ -29304,15 +29484,22 @@ def kin_relationship(graph: KinshipGraph, anchor_pid: str, pid: str, *,
     if anchor_pid == pid:
         return none
     blood = blood_answer(graph, pid, anchor_pid)
-    if not blood:
-        bm = _marriage_answer(graph, pid, anchor_pid, life=life)
+    bm = (_kin_marriage_over_blood(graph, pid, anchor_pid, blood, life=life) if blood
+          else _marriage_answer(graph, pid, anchor_pid, life=life))
+    if bm or not blood:
         if not bm:
             return none
         kind = {'spouse': 'marriage', 'in-law': 'marriage', 'by-marriage': 'marriage',
                 'step': 'step'}.get(bm['kind'], 'social')
-        return {'words': bm['relationship'],
-                'note': None if bm['certain'] else 'marriage dates not recorded',
-                'kind': kind, 'path': bm['path']}
+        out = {'words': bm['relationship'],
+               'note': None if bm['certain'] else 'marriage dates not recorded',
+               'kind': kind, 'path': bm['path']}
+        if blood:
+            out['also'] = blood['relationship']
+            # An open half tie: the same one-sentence caveat the blood answer has.
+            if blood['half'] is None:
+                out['also_note'] = blood['note']
+        return out
     path = "'s ".join(_kin_blood_line(graph, anchor_pid, pid, blood['common_ancestors'][0]))
     # An open half tie keeps the plain word ("brother"); the caveat is the
     # note, which a page may print or leave out.
