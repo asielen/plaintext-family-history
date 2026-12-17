@@ -427,6 +427,7 @@ import unicodedata
 import warnings
 import zlib
 from collections import deque
+from fractions import Fraction
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import quote as _urlquote
@@ -9481,6 +9482,15 @@ def _spread_picks(count: int, show: int = _STORIES_FOLD_SHOW) -> list[int]:
 # The person page's shared-records chart draws at most this many people,
 # the ones who share the most records; the rest are counted ("and 12 more").
 _SWARM_CAP = 60
+# A record that names more people than this (a long interview, a county
+# history) counts for less on the chart when no one fact in it names both
+# people: this many over the number it names (`_swarm_rows`). A household
+# or a wedding notice names fewer and counts in full.
+_SWARM_CROWD = 10
+# "Same place and time" on a source page: a fact whose dates span more years
+# than this (a residence "185X/1861", a life summary) is not near anything in
+# time, so it relates no records (`_facts_at_place_here`).
+_SAME_TIME_SPAN = 10
 # The chart's four colour groups, nearest first, with the words its key uses.
 _SWARM_GROUPS = (('immediate', 'Immediate family'), ('close', 'Close family'),
                  ('family', 'Other family'), ('other', 'Other connections'))
@@ -10662,7 +10672,7 @@ class _SiteBuilder:
         self._held_pages: dict[Path, bytes] = {}
         self._related_chosen: dict[str, list[str]] = {}
         self._facts_by_place: dict[str, list] | None = None
-        self._source_dated: list[tuple] | None = None
+        self._record_steps: tuple[dict, dict] | None = None
         self._source_claim_counts: dict[str, int] = {}
         # And how many of them differ from a person's page (the red mark on
         # a record row), filled at the same time.
@@ -10686,6 +10696,7 @@ class _SiteBuilder:
         # first person page (`_shared_record_people`), and the family graph
         # it names relationships from when no home person gives one.
         self._shared_records: tuple[dict, dict] | None = None
+        self._shared_facts: dict[str, list[frozenset]] = {}
         self._swarm_graph = None
         if self.derivative_cache is not None:
             _workers, self._picture_setting_warning = _picture_workers_setting(site_cfg)
@@ -14492,9 +14503,12 @@ class _SiteBuilder:
         §15a), records that name the same head of household as head, and
         records with a fact at the same small place (a house, farm, church
         or the like) within five years of one of this record's own facts
-        there, by the facts' dates and not the papers'. At a town, county
-        or state two records near in time say little, so there they are
-        related only when the same person is named in both. A place a
+        there, by the facts' dates and not the papers'. A fact spanning more
+        than `_SAME_TIME_SPAN` years (a long residence, a life summary) is
+        near everything, so it relates nothing. Of these, the record whose
+        own date is nearest comes first, then the nearest fact. At a town,
+        county or state two records near in time say little, so there they
+        are related only when the same person is named in both. A place a
         shared build withholds is never the link. `repository:` says where a record is
         kept or was found, so it links nothing. Only records with a page
         (a record kept for the dead that names the living among them)."""
@@ -14547,7 +14561,7 @@ class _SiteBuilder:
             small = self._place_is_small(lid)
             mine = set(self._shown_claim_people(c['id']))
             lo, hi = _year_of(c['date_min']), _year_of(c['date_max'] or c['date_min'])
-            if lo is None or hi is None:
+            if lo is None or hi is None or hi - lo > _SAME_TIME_SPAN:
                 continue
             for other, d in self._twin_checked('_near_at_place', sid, lid, lo, hi, small,
                                                frozenset(mine)):
@@ -14556,7 +14570,10 @@ class _SiteBuilder:
                 nearby.setdefault(other, 'Same place and time')
         chosen: list[tuple[str, str]] = []
         for group in (found, household, nearby):
-            key = (lambda o: (near_gap.get(o, 9999),) + gap(o)[1:]) if group is nearby else gap
+            # Nearest paper first, then nearest fact: two facts in the same
+            # year say less when one was written down fifty years later.
+            key = (lambda o: gap(o)[:1] + (near_gap.get(o, 9999),) + gap(o)[1:]
+                   ) if group is nearby else gap
             for other in sorted(group, key=key):
                 if other not in dict(chosen) and len(chosen) < 4:
                     chosen.append((other, group[other]))
@@ -14592,8 +14609,10 @@ class _SiteBuilder:
         (record, first year, last year, people they name), as each record's
         own page shows its places: a shared build leaves out a restricted
         fact and a fact about a withheld person, so a place is never a link
-        between two records that the pages do not say. Worked out once for
-        the whole build."""
+        between two records that the pages do not say. A fact spanning more
+        than `_SAME_TIME_SPAN` years is left out too: it overlaps decades of
+        records at the place and says none of them is of its time. Worked
+        out once for the whole build."""
         if self._facts_by_place is None:
             living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
             people: dict[str, set[str]] = {}
@@ -14607,7 +14626,7 @@ class _SiteBuilder:
                 if self._withholds(lambda: normalize_id(str(r['id'])) in self.restricted_claims):
                     continue
                 lo, hi = _year_of(r['date_min']), _year_of(r['date_max'] or r['date_min'])
-                if lo is None or hi is None:
+                if lo is None or hi is None or hi - lo > _SAME_TIME_SPAN:
                     continue
                 by_place.setdefault(normalize_id(str(r['place_id'])), []).append(
                     (normalize_id(str(r['source_id'])), lo, hi,
@@ -14670,22 +14689,71 @@ class _SiteBuilder:
             for path, packed in held.items():
                 self._put_text(path, zlib.decompress(packed).decode('utf-8'))
 
-    def _dated_sources(self) -> list[tuple]:
-        """Every dated record the Sources index lists, in date order, as
-        (date_min, folded title, id): the order "Earlier record" and "Later
-        record" follow. Worked out once."""
-        if self._source_dated is None:
-            self._source_dated = sorted(
-                (s['date_min'], fold_accents(s['title'] or '').lower(), s['id'])
-                for s in self.source_meta.values()
-                if s['date_min'] and s['id'] in self.source_pages)
-        return self._source_dated
+    def _record_step_lists(self) -> tuple[dict, dict]:
+        """(main person of each record, each person's dated records in date
+        order), the lists "Earlier record" and "Later record" follow. Worked
+        out once for the whole site.
+
+        A record's main person is the one most of the facts it shows are
+        about (`_lib.claim_subjects`, leaving out anyone it only mentions),
+        and of those the one it names first. Only a person with a page here
+        can be one, so a shared build never steps through the records of a
+        person it withholds. A person's records are the dated records with
+        a page here that name them (`_shared_record_people`), as
+        (date_min, folded title, id), oldest first."""
+        if self._record_steps is not None:
+            return self._record_steps
+        status = self._status_sql("c.status = 'accepted'")
+        claims: dict[str, tuple[str, str, list]] = {}
+        for r in self.conn.execute(
+                'SELECT c.id, c.source_id, c.status, c.type, cp.person_id, cp.role FROM claims c '
+                'JOIN claim_persons cp ON cp.claim_id = c.id '
+                f'WHERE c.source_id IS NOT NULL {status} ORDER BY c.rowid, cp.position'):
+            sid = normalize_id(str(r['source_id']))
+            if sid not in self.source_pages:
+                continue
+            if self._withholds(lambda: (
+                    not self._claim_row_is_publishable(r['id'], r['source_id'], r['status'])
+                    or self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD)):
+                continue
+            claims.setdefault(r['id'], (sid, r['type'], []))[2].append(
+                (r['person_id'], r['role']))
+        about: dict[str, dict[str, list[int]]] = {}
+        for seen, (sid, ctype, rows) in enumerate(claims.values()):
+            pairs = claim_role_pairs(rows)
+            mentioned = _only_mentioned(pairs)
+            for pid in claim_subjects(ctype, pairs):
+                meta = self.person_meta.get(pid)
+                if pid in mentioned or meta is None or (
+                        self._withholds(lambda: self._person_is_redacted(meta))):
+                    continue
+                shown = self._shown_row(meta)['id']
+                if shown not in self.person_pages:
+                    continue
+                count = about.setdefault(sid, {}).setdefault(shown, [0, seen])
+                count[0] += 1
+        mains = {sid: min(people, key=lambda p: (-people[p][0], people[p][1], p))
+                 for sid, people in about.items()}
+        _people_of, sources_of = self._shared_record_people()
+        lists: dict[str, list[tuple]] = {}
+        for pid in sorted(set(mains.values())):
+            lists[pid] = sorted(
+                (row['date_min'], fold_accents(row['title'] or '').lower(), row['id'])
+                for row in (self.source_meta[s] for s in sources_of.get(pid, ())
+                            if s in self.source_pages)
+                if row['date_min'])
+        self._record_steps = (mains, lists)
+        return self._record_steps
+
+    def _source_main_person(self, sid: str) -> str | None:
+        """The record's main person (`_record_step_lists`), or None."""
+        return self._record_step_lists()[0].get(sid)
 
     def source_step_ids(self, sid: str) -> tuple[str | None, str | None]:
-        """The ids of the records just before and after this one in date
-        order (None at either end, and for a record with no date or one the
-        Sources index does not list). Checked against the preview's
-        (`_twin_checked`)."""
+        """The ids of the main person's records just before and after this
+        one in date order (`_record_step_lists`; None at either end, and
+        for a record with no date or no main person). Checked against the
+        preview's (`_twin_checked`)."""
         return self._twin_checked('_source_step_ids_here', sid)
 
     def _source_step_ids_here(self, sid: str) -> tuple[str | None, str | None]:
@@ -14693,12 +14761,13 @@ class _SiteBuilder:
         row = self.source_meta.get(sid)
         if row is None or not row['date_min']:
             return None, None
-        self._dated_sources()
+        mains, lists = self._record_step_lists()
+        dated = lists.get(mains.get(sid), [])
         mine = (row['date_min'], fold_accents(row['title'] or '').lower(), row['id'])
-        at = bisect.bisect_left(self._source_dated, mine)
-        nxt = at + 1 if (at < len(self._source_dated) and self._source_dated[at] == mine) else at
-        return tuple(self._source_dated[i][2] if 0 <= i < len(self._source_dated) else None
-                     for i in (at - 1, nxt))
+        at = bisect.bisect_left(dated, mine)
+        if at >= len(dated) or dated[at] != mine:
+            return None, None
+        return tuple(dated[i][2] if 0 <= i < len(dated) else None for i in (at - 1, at + 1))
 
     def _source_photo_href(self, sid: str, page_dir: Path) -> str | None:
         """The page of the photo that is this record, for a link back from
@@ -14728,11 +14797,13 @@ class _SiteBuilder:
         return self._photo_of_source.get(normalize_id(sid))
 
     def _source_step(self, sid: str, row, page_dir: Path) -> dict | None:
-        """The records just before and after this one in date order, for the
-        foot of its page: {'prev': {'href', 'title', 'date'}, 'next': ...}.
-        Only dated records the Sources index lists too (the same rule as
-        the related records, so a shared build never names one that may
-        name a living person), and none for a record with no date."""
+        """The main person's records just before and after this one in date
+        order, for the foot of its page: {'about': their name, 'prev':
+        {'href', 'title', 'date'}, 'next': ...}, so a birth certificate
+        leads to the same person's next record, never a stranger's
+        (`_record_step_lists`). Only dated records with a page here (the
+        same rule as the related records), and none for a record with no
+        date, or with no main person the site shows."""
         out = {}
         for key, sid_ in zip(('prev', 'next'), self.source_step_ids(sid)):
             if sid_:
@@ -14740,7 +14811,12 @@ class _SiteBuilder:
                 out[key] = {'href': _rel_href(self.sources_dir / _page_filename(other['id']), page_dir),
                             'title': other['title'] or fmt_id_display(other['id']),
                             'date': _humanize_edtf(str(other['date_edtf'] or '').strip())}
-        return out or None
+        if not out:
+            return None
+        main = self._twin_checked('_source_main_person', sid)
+        meta = self.person_meta.get(main) if main else None
+        out['about'] = (self._shown_row(meta)['name'] if meta is not None else '') or ''
+        return out
 
     def sources_that_may_list(self, sid: str) -> set[str]:
         """The records whose "Related sources" could name this one, other
@@ -29458,10 +29534,15 @@ class _SiteBuilder:
         those claims may name (`_shown_claim_people`'s rule). A merged
         duplicate's old id counts as the person it was merged into. The
         linked preview and the workbench count everything, as the person's
-        own Sources list does there."""
+        own Sources list does there.
+
+        Also keeps, per record, the people each of its claims names
+        (`self._shared_facts`: source id -> one set per claim), for the
+        chart's count of people named in the same fact (`_swarm_rows`)."""
         if self._shared_records is not None:
             return self._shared_records
         people_of: dict[str, set[str]] = {}
+        named_by_claim: dict[str, tuple[str, set[str]]] = {}
         shown_id: dict[str, str | None] = {}
 
         def shown(pid) -> str | None:
@@ -29494,6 +29575,12 @@ class _SiteBuilder:
             pid = shown(r['person_id'])
             if pid:
                 people_of.setdefault(sid, set()).add(pid)
+                named_by_claim.setdefault(r['id'], (sid, set()))[1].add(pid)
+        facts: dict[str, list[frozenset]] = {}
+        for sid, pids in named_by_claim.values():
+            if len(pids) > 1:
+                facts.setdefault(sid, []).append(frozenset(pids))
+        self._shared_facts = facts
         for r in self.conn.execute('SELECT source_id, person_id FROM source_people ORDER BY 1, 2'):
             sid = source_ok(r['source_id'])
             pid = shown(r['person_id']) if sid else None
@@ -29614,38 +29701,77 @@ class _SiteBuilder:
                 return 'close', words
         return 'family', words
 
-    def _swarm_rows(self, pid: str) -> list[tuple[str, str, int, int]]:
+    def _swarm_rows(self, pid: str) -> list[tuple[str, str, int, int, Fraction]]:
         """Everyone the "who shares records" chart may draw for the person,
-        as (id, name, shared sources, shared photos), in the chart's order:
-        most shared first, then by name. The chart draws the first
-        `_SWARM_CAP`."""
+        as (id, name, shared sources, shared photos, weight), in the chart's
+        order: the most weight first, then the most shared, then by name.
+        The chart draws the first `_SWARM_CAP`.
+
+        The weight says how much the sharing says about the two of them. A
+        photograph of both counts 1, and so does a record with a fact
+        naming both (`_shared_facts`). A record that names them both in
+        different facts, or in its `people:` list, counts 1 when it names
+        at most `_SWARM_CROWD` people (a household, a wedding notice) and
+        less in proportion when it names more (a long interview, a county
+        history): `_SWARM_CROWD` over the number it names. Two people tied
+        only by such records, whose recorded lives did not overlap (one
+        died before the other was born, `_lib.person_life_dates`), are not
+        drawn at all. Exact fractions, so the order never depends on the
+        order the sums were made in."""
         people_of, sources_of = self._shared_record_people()
         src: dict[str, int] = {}
+        weight: dict[str, Fraction] = {}
+        in_fact: set[str] = set()
         for sid in sources_of.get(pid, ()):
-            for other in people_of.get(sid, ()):
-                if other != pid:
-                    src[other] = src.get(other, 0) + 1
+            mates: set[str] = set()
+            for fact in self._shared_facts.get(sid, ()):
+                if pid in fact:
+                    mates |= fact
+            named = people_of.get(sid, ())
+            crowd = Fraction(_SWARM_CROWD, max(len(named), _SWARM_CROWD))
+            for other in named:
+                if other == pid:
+                    continue
+                src[other] = src.get(other, 0) + 1
+                if other in mates:
+                    in_fact.add(other)
+                weight[other] = weight.get(other, Fraction(0)) + (1 if other in mates else crowd)
         pho = self._shared_photo_counts(pid)
+        _graph, life_cache = self._swarm_kin()
+
+        def lived_apart(other: str) -> bool:
+            a = person_life_dates(self.conn, pid, life_cache)
+            b = person_life_dates(self.conn, other, life_cache)
+            for first, then in ((a, b), (b, a)):
+                died, born = first['died'], then['born']
+                if died and born and died[1] and born[0] and died[1] < born[0]:
+                    return True
+            return False
         rows = []
         for other in set(src) | set(pho):
             meta = self.person_meta.get(other)
             if meta is None or self._tree_card_kind(other) != 'shown':
                 continue
+            if other not in in_fact and not pho.get(other) and lived_apart(other):
+                continue
             name = self._shown_row(meta)['name'] or fmt_id_display(other)
-            rows.append((other, name, src.get(other, 0), pho.get(other, 0)))
-        rows.sort(key=lambda r: (-(r[2] + r[3]), -r[2], fold_accents(r[1]).casefold(), r[0]))
+            score = weight.get(other, Fraction(0)) + pho.get(other, 0)
+            rows.append((other, name, src.get(other, 0), pho.get(other, 0), score))
+        rows.sort(key=lambda r: (-r[4], -(r[2] + r[3]), -r[2], fold_accents(r[1]).casefold(), r[0]))
         return rows
 
     def _swarm_nodes(self, pid: str) -> tuple[int, list[dict]]:
         """(how many people share records with `pid`, the first
         `_SWARM_CAP` of them as chart bubbles without their links) by this
-        build's own rules (`_person_shared_records`)."""
+        build's own rules (`_person_shared_records`). A bubble's `w` is its
+        weight (`_swarm_rows`), which sizes it; `s` and `p` are the counts
+        its words give."""
         rows = self._swarm_rows(pid)
         nodes = []
-        for other, name, n_src, n_pho in rows[:_SWARM_CAP]:
+        for other, name, n_src, n_pho, score in rows[:_SWARM_CAP]:
             group, words = self._swarm_group(pid, other)
             nodes.append({'id': other, 'n': name, 'rel': words, 'g': group,
-                          's': n_src, 'p': n_pho})
+                          's': n_src, 'p': n_pho, 'w': round(float(score), 2)})
         return len(rows), nodes
 
     def _person_shared_records(self, pid: str, page_dir: Path) -> dict | None:

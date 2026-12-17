@@ -40,8 +40,9 @@ site = base.site
 SOURCE_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-source.js'
 FIELDS_DIR = ROOT / 'tools' / 'census_fields'
 
-THOMAS, MARGARET, LIVE, UNK, SECRET, QUIET, STUB = (
-    base.THOMAS, base.MARGARET, base.LIVE, base.UNK, base.SECRET, base.QUIET, base.STUB)
+THOMAS, MARGARET, LIVE, UNK, SECRET, QUIET, STUB, EDITH = (
+    base.THOMAS, base.MARGARET, base.LIVE, base.UNK, base.SECRET, base.QUIET, base.STUB,
+    base.EDITH)
 ROLAND = 'p-kkkkkkkkkk'       # Thomas and Margaret's son, deceased
 CENSUS = 's-dddddddddd'
 
@@ -1345,6 +1346,48 @@ class RedesignedSourcePageTests(_SourcePage):
         self.assertIn('Wedding notice', step[:step.index('step-next')])
         self.assertIn('Obituary', step[step.index('step-next'):])
 
+    def test_earlier_and_later_step_through_the_main_persons_own_records(self):
+        # Edith's school notice falls between Thomas's wedding notice and his
+        # census, but it says nothing of him: his census steps past it.
+        self.seed_census()
+        self.person(EDITH, 'Edith Cole')
+        for sid, title, date, who in (('s-gggggggggg', 'Wedding notice', '1930', THOMAS),
+                                      ('s-schoolnote', 'School notice', '1935', EDITH),
+                                      ('s-hhhhhhhhhh', 'Obituary', '1950', THOMAS)):
+            self.source(sid, title, source_type='newspaper', date=date)
+            self.claim('c-' + sid[2:], sid, 'residence', date, [who])
+            self.conn.execute('UPDATE sources SET date_min = ? WHERE id = ?', (date + '-01-01', sid))
+        self.conn.execute("UPDATE sources SET date_min = '1940-04-01' WHERE id = ?", (CENSUS,))
+        self.build()
+        page = self.page()
+        step = page[page.index('<nav class="source-step"'):]
+        step = step[:step.index('</nav>')]
+        self.assertNotIn('School notice', step)
+        self.assertIn('Wedding notice', step[:step.index('step-next')])
+        self.assertIn('Obituary', step[step.index('step-next'):])
+        self.assertIn('Earlier record about Thomas Edward Hartley', step)
+        self.assertIn('Later record about Thomas Edward Hartley', step)
+        # Edith has no other record, so her notice has no neighbours at all.
+        self.assertNotIn('class="source-step"', self.page('s-schoolnote'))
+
+    def test_a_living_person_is_never_the_one_a_shared_page_steps_through(self):
+        # Most of the lodge roll is about the living lodger; the shared page
+        # steps through Thomas's records and never names the lodger.
+        self.seed_census()
+        self.source('s-lodgeroll1', 'Lodge roll', source_type='other', date='1945')
+        self.claim('c-lodgeroll1', 's-lodgeroll1', 'residence', '1945', [LIVE])
+        self.claim('c-lodgeroll2', 's-lodgeroll1', 'occupation', '1945', [LIVE])
+        self.claim('c-lodgeroll3', 's-lodgeroll1', 'residence', '1945', [THOMAS])
+        self.conn.execute("UPDATE sources SET date_min = '1945-01-01' WHERE id = 's-lodgeroll1'")
+        self.conn.execute("UPDATE sources SET date_min = '1940-04-01' WHERE id = ?", (CENSUS,))
+        self.build()
+        page = self.page('s-lodgeroll1')
+        step = page[page.index('<nav class="source-step"'):]
+        step = step[:step.index('</nav>')]
+        self.assertIn('Earlier record about Thomas Edward Hartley', step)
+        self.assertIn('1940 census', step)
+        self.assertNotIn('Livesey', page)
+
     def test_the_citation_is_a_soft_box_with_an_icon_copy_button(self):
         self.seed_census()
         self.build()
@@ -1478,6 +1521,48 @@ class SamePlaceAndTimeTests(_SourcePage):
         self.build()
         rel = self.related('s-letterlett')
         self.assertLess(rel.index('Zed record'), rel.index('Abe record'))
+
+    def seed_notices(self):
+        """A four-line notice of October 1853 at the Hartley farm, a notice
+        of the next year there, and a 1936 reminiscence whose one fact at
+        the farm spans 185X to 1861 (his parents lived there for years)."""
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.person(MARGARET, 'Margaret Cole')
+        self.place(self.HOUSE, 'Hartley farm')
+        self.conn.execute("UPDATE places SET kind = 'farm' WHERE id = ?", (self.HOUSE,))
+        for sid, title, year, fact in (('s-notice1853', 'Notice, October 1853', '1853', '1853-10'),
+                                       ('s-notice1854', 'Notice, May 1854', '1854', '1854-05'),
+                                       ('s-memoir1936', 'Reminiscence, 1936', '1936', '185X/1861')):
+            self.source(sid, title, source_type='newspaper', date=year)
+            self.claim('c-' + sid[2:], sid, 'residence', fact, [THOMAS])
+        self.conn.execute("UPDATE claims SET date_min = '1850-01-01', date_max = '1861-12-31' "
+                          "WHERE id = 'c-memoir1936'")
+        self.conn.execute('UPDATE claims SET place_id = ?', (self.HOUSE,))
+
+    def test_a_fact_spanning_many_years_is_not_the_same_time_as_everything(self):
+        self.seed_notices()
+        self.build()
+        rel = self.related('s-notice1853')
+        self.assertIn('Notice, May 1854', rel)
+        self.assertNotIn('Reminiscence, 1936', rel)
+        self.assertNotIn('Notice, October 1853', self.related('s-memoir1936'))
+
+    def test_the_nearest_paper_comes_first_when_both_facts_are_near(self):
+        # A 1900 record with a fact of 1853 at the farm, and an 1855 record
+        # with a fact of 1856 there: the paper written two years later
+        # comes before the one written fifty years later.
+        self.seed_notices()
+        for sid, title, year, fact in (('s-late190000', 'Recollection, 1900', '1900', '1853'),
+                                       ('s-near185500', 'Letter, 1855', '1855', '1856')):
+            self.source(sid, title, source_type='letter', date=year)
+            self.claim('c-' + sid[2:], sid, 'residence', fact, [THOMAS])
+            self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?',
+                              (self.HOUSE, 'c-' + sid[2:]))
+        self.build()
+        rel = self.related('s-notice1853')
+        self.assertLess(rel.index('Notice, May 1854'), rel.index('Letter, 1855'))
+        self.assertLess(rel.index('Letter, 1855'), rel.index('Recollection, 1900'))
 
 
 class RelatedPassTests(_SourcePage):
