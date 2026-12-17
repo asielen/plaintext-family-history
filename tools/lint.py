@@ -5912,11 +5912,16 @@ def _full_name_typed(name: str, text: str) -> bool:
 def _registry_places_conn(registry: Registry) -> sqlite3.Connection:
     """The registered places and what each sits `within`, as the small table
     `_lib.claim_places_rule_out` reads, so lint and `fha compare` judge
-    "Fairview is in Kansas" by one rule."""
+    "Fairview is in Kansas" by one rule. It carries the name and hierarchy
+    that rule builds each place's whole path from, not only the links."""
     conn = sqlite3.connect(':memory:')
-    conn.execute('CREATE TABLE places(id TEXT PRIMARY KEY, within TEXT)')
-    conn.executemany('INSERT INTO places(id, within) VALUES (?, ?)',
-                     [(p, registry.place_within.get(p)) for p in sorted(registry.place_ids)])
+    conn.execute('CREATE TABLE places(id TEXT PRIMARY KEY, name TEXT, hierarchy TEXT, within TEXT)')
+    rows = []
+    for p in sorted(registry.place_ids):
+        row = registry.place_rows.get(p) or {}
+        rows.append((p, str(row.get('name') or ''), str(row.get('hierarchy') or ''),
+                     registry.place_within.get(p)))
+    conn.executemany('INSERT INTO places(id, name, hierarchy, within) VALUES (?, ?, ?, ?)', rows)
     return conn
 
 

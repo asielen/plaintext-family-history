@@ -2216,26 +2216,63 @@ def _place_parts_rule_out(pa: tuple[str, ...], pb: tuple[str, ...]) -> bool:
     return not all(part in rest for part in short)
 
 
+def _fold_place_part(text: Any) -> str:
+    """One place name folded the way `claim_place_parts` folds a part."""
+    return ' '.join(re.sub(r'[^\w\s]', ' ', str(text or '').casefold()).split())
+
+
 def _registered_place_parts(conn: Any, place_id: Any) -> tuple[str, ...]:
-    """The full written name of a registered place (`hierarchy:`, else its
-    name), as `claim_place_parts`; empty when the index has neither."""
-    try:
-        row = conn.execute('SELECT hierarchy, name FROM places WHERE id=?',
-                           (str(place_id or ''),)).fetchone()
-    except sqlite3.Error:  # no places table, or one without those columns
+    """A registered place's whole path, smallest first and folded like
+    `claim_place_parts` (SPEC §15): its own name, the names of the places it
+    sits `within:`, then the `hierarchy:` above the top one's own name
+    ("City Cemetery", "Fairview", "Breton County", "Kansas", "USA"). Empty
+    when no name is recorded to build it from. A missing `places` table is
+    no nesting known; a table without the columns read here raises, so a
+    caller that builds one cannot leave them out unseen."""
+    names: list[str] = []
+    hierarchy = ''
+    pid, seen = str(place_id or ''), set()
+    while pid and pid not in seen:
+        seen.add(pid)
+        try:
+            row = conn.execute('SELECT name, hierarchy, within FROM places WHERE id=?',
+                               (pid,)).fetchone()
+        except sqlite3.OperationalError as e:
+            if 'no such table' in str(e):
+                return ()
+            raise
+        if not row:
+            break
+        names.append(_fold_place_part(row[0]))
+        hierarchy = str(row[1] or '')
+        pid = str(row[2] or '')
+    if not names:
         return ()
-    return claim_place_parts(row[0] or row[1]) if row else ()
+    above = [_fold_place_part(x) for x in hierarchy.split(',')]
+    above = [x for x in above if x]
+    if above and above[0] == names[-1]:
+        above = above[1:]
+    if not above and not any(names):
+        return ()
+    return tuple(x for x in names + above if x)
+
+
+def _registered_place_is_coarser(coarse: tuple[str, ...], fine: tuple[str, ...]) -> bool:
+    """Whole paths, smallest first: the coarser is the finer's exact trailing
+    part ("Kansas, USA" ends "Fairview, Breton County, Kansas, USA"; "Washington,
+    USA" does not end "Washington, Daviess County, Indiana, USA")."""
+    return bool(coarse) and len(coarse) < len(fine) and fine[-len(coarse):] == coarse
 
 
 def place_is_coarser(conn: Any, coarse_id: Any, fine_id: Any) -> bool:
     """Is the first registered place a larger one the second sits in: by a
-    `within:` link, or, with none recorded, because its written hierarchy is
-    the second's with the smaller parts left off?"""
+    `within:` link, or, with none recorded, because its whole path is the
+    exact end of the second's?"""
     chain = place_within_chain(conn, fine_id)
     if str(coarse_id) in chain[1:]:
         return True
-    coarse, fine = _registered_place_parts(conn, coarse_id), _registered_place_parts(conn, fine_id)
-    return bool(coarse) and len(coarse) < len(fine) and not _place_parts_rule_out(coarse, fine)
+    return _registered_place_is_coarser(_registered_place_parts(conn, coarse_id),
+                                        _registered_place_parts(conn, fine_id))
 
 
 def claim_places_rule_out(conn: Any, a: Any, b: Any) -> bool:
@@ -2247,16 +2284,17 @@ def claim_places_rule_out(conn: Any, a: Any, b: Any) -> bool:
 
     Two registered places are related when one sits `within` the other. An
     archive need not record `within:` at all, so when the chains do not
-    connect them the places' written hierarchies are compared the way two
-    written-out places are: Fairview, Breton County, Kansas, USA does not
-    rule out Kansas, USA, but it does rule out a town in another state."""
+    connect them their whole paths are compared (`_registered_place_parts`):
+    Kansas, USA is the end of Fairview, Breton County, Kansas, USA, so the
+    two agree, but a town in another state, or another place of the same
+    name, is a different place."""
     if a['place_id'] and b['place_id']:
         ca, cb = place_within_chain(conn, a['place_id']), place_within_chain(conn, b['place_id'])
         if ca[0] in cb or cb[0] in ca:
             return False
         pa, pb = _registered_place_parts(conn, ca[0]), _registered_place_parts(conn, cb[0])
         # A place with no written name to compare stays a different place.
-        return not (pa and pb) or _place_parts_rule_out(pa, pb)
+        return not (_registered_place_is_coarser(pa, pb) or _registered_place_is_coarser(pb, pa))
     if a['place_id'] or b['place_id']:
         return False
     return _place_parts_rule_out(claim_place_parts(a['place_text']),

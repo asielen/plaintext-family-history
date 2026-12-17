@@ -63,6 +63,56 @@ class NoWithinTests(unittest.TestCase):
         self.assertFalse(claim_places_rule_out(c, _p('t'), _p('k')))
 
 
+class FullPathTests(unittest.TestCase):
+    """Registered places are judged by their whole path (SPEC §15): their
+    name, the places they sit `within:`, then the top one's `hierarchy:`."""
+
+    def setUp(self):
+        self.c = _conn([
+            ('fv', 'Fairview', TOWN, None), ('fvcem', 'City Cemetery', None, 'fv'),
+            ('ea', 'Easton', OTHER_STATE, None), ('eacem', 'City Cemetery', None, 'ea'),
+            ('ks', 'Kansas', STATE, None),
+            ('sp1', 'Springfield', None, None), ('sp2', 'Springfield', None, None),
+            ('wtown', 'Washington', 'Washington, Daviess County, Indiana, USA', None),
+            ('wdc', 'Washington', 'Washington, D.C., USA', None),
+            ('wstate', 'Washington', 'Washington, USA', None),
+            ('wcounty', 'Washington County', 'Washington County, New York, USA', None)])
+
+    def test_same_named_places_in_different_towns_rule_out(self):
+        self.assertTrue(claim_places_rule_out(self.c, _p('fvcem'), _p('eacem')))
+
+    def test_two_places_with_the_same_bare_name_rule_out(self):
+        self.assertTrue(claim_places_rule_out(self.c, _p('sp1'), _p('sp2')))
+
+    def test_a_cemetery_within_a_town_agrees_with_the_state(self):
+        self.assertFalse(claim_places_rule_out(self.c, _p('fvcem'), _p('ks')))
+        self.assertFalse(claim_places_rule_out(self.c, _p('ks'), _p('fvcem')))
+
+    def test_a_shared_first_word_is_not_a_containing_place(self):
+        self.assertTrue(claim_places_rule_out(self.c, _p('wtown'), _p('wstate')))
+        self.assertTrue(claim_places_rule_out(self.c, _p('wdc'), _p('wstate')))
+        self.assertTrue(claim_places_rule_out(self.c, _p('wcounty'), _p('wstate')))
+        self.assertFalse(place_is_coarser(self.c, 'wstate', 'wtown'))
+
+    def test_a_missing_column_fails_loudly(self):
+        c = sqlite3.connect(':memory:')
+        c.execute('create table places(id text, within text)')
+        c.executemany('insert into places values(?,?)', [('a', None), ('b', None)])
+        with self.assertRaises(sqlite3.Error):
+            claim_places_rule_out(c, _p('a'), _p('b'))
+
+
+class LintSharesTheRuleTests(unittest.TestCase):
+    def test_lint_conn_judges_a_town_and_its_state_as_compare_does(self):
+        import lint
+        reg = lint.Registry(Path("."), {})
+        for pid, name, hier in (('l-1111111111', 'Fairview', TOWN), ('l-2222222222', 'Kansas', STATE)):
+            reg.place_ids.add(pid)
+            reg.place_rows[pid] = {'id': pid, 'name': name, 'hierarchy': hier}
+        conn = lint._registry_places_conn(reg)
+        self.assertFalse(claim_places_rule_out(conn, _p('l-1111111111'), _p('l-2222222222')))
+
+
 class CoarserTests(unittest.TestCase):
     def test_coarser_without_within(self):
         c = _conn([('town', 'Fairview', TOWN, None), ('state', 'Kansas', STATE, None),
