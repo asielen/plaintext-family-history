@@ -1756,7 +1756,7 @@ def _index_source(
             'INSERT INTO source_named_as(source_id, person_id, position, as_written, '
             'identified_by) VALUES (?,?,?,?,?)',
             (sid, survivors.get(pids[0], pids[0]), position, entry['as_written'] or None,
-             '\n'.join(entry['identified_by']) or None))
+             '\n'.join(entry['identified_by_shown']) or None))
 
     # File inventory. The main file (SPEC §14 `is_primary: true`) is flagged
     # so the site and the workbench open it first.
