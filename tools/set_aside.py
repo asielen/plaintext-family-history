@@ -677,6 +677,11 @@ def _plan_sources(arch: _Archive, going: set[str], asked: list[str]) -> tuple[li
                 # A staying person's own life fact (Nora's birth naming the
                 # father who goes): it stays hers, without him.
                 claims_losing.append(loses)
+            elif subjects and set(subjects) <= going:
+                # Their own fact, with someone who stays on the side (Edwin's
+                # death, Louisa the informant): it leaves whole, so his death
+                # never reads as one of her events.
+                claims_leaving.append(dict(entry, why='their-fact'))
             elif crossing:
                 # The tie between them is what it records (a marriage, a
                 # parent and child, neighbors): it leaves whole.
@@ -1049,8 +1054,8 @@ def _print_plan(data: dict) -> None:
             if n:
                 out.append(f"      {n} claim{'s leave' if n != 1 else ' leaves'} with them:")
                 for c in s['claims_leaving']:
-                    why = ('it ties them to someone who stays' if c['why'] == 'tie'
-                           else 'it names only them')
+                    why = {'tie': 'it ties them to someone who stays',
+                           'their-fact': 'it is their own fact'}.get(c['why'], 'it names only them')
                     out.append(f"        {fmt_id_display(c['id'])} \"{c['value']}\" ({why})")
             for c in s['claims_losing']:
                 still = (' (it still ties ' + ' and '.join(label(p) for p in c['keeps_tie'])

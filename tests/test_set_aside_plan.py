@@ -686,5 +686,22 @@ class OwnLifeFactTests(_Base):
                          [('c-nb00000001', [EDWIN])])
 
 
+    def test_his_death_with_a_staying_informant_leaves_whole(self) -> None:
+        # Kept without Edwin, the claim would put his death on Calvin's
+        # timeline as Calvin's own event.
+        self.a.write('sources/vital-record/edwin-death_s-ed00000001.md', _source(
+            's-ed00000001', 'Edwin Pryor, death', [EDWIN, CALVIN], [
+                _claim('c-ed00000001', 'death', 'Edwin Pryor died in 1901',
+                       [EDWIN, CALVIN], {'deceased': [EDWIN], 'informant': [CALVIN]}),
+            ]))
+        self.a.reindex()
+        r = self.a.plan([EDWIN])
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        death = {s['id']: s for s in r.data['kept_sources']}['s-ed00000001']
+        self.assertEqual([(c['id'], c['why']) for c in death['claims_leaving']],
+                         [('c-ed00000001', 'their-fact')])
+        self.assertEqual(death['claims_losing'], [])
+
+
 if __name__ == '__main__':
     unittest.main()
