@@ -44,6 +44,9 @@ site = base.site
 INDEX_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-index.js'
 SEARCH_JS = base.SEARCH_JS
 HAS_NODE = shutil.which('node') is not None
+# The page's list scripts have all drawn their first view.
+LISTS_DRAWN = ("Array.prototype.every.call(document.querySelectorAll('[data-index]'),"
+               " function (r) { return r.hasAttribute('data-drawn'); })")
 CHROME = next((c for c in (shutil.which('chrome'), shutil.which('google-chrome'),
                            shutil.which('chromium'),
                            r'C:\Program Files\Google\Chrome\Application\chrome.exe')
@@ -563,7 +566,9 @@ class CodexFixTests(_Indexes):
 
     def chrome_dom(self, rel: str) -> str:
         url = (self.out / rel.split('#')[0]).as_uri() + ('#' + rel.split('#')[1] if '#' in rel else '')
-        return dump_dom(CHROME, url, 3000)
+        # Real time, read once every list on the page has drawn its first view
+        # (the script's own `data-drawn` mark), not after a set stretch of page time.
+        return dump_dom(CHROME, url, timeout=60, until=LISTS_DRAWN)
 
 
 class PathNotNameTests(_Indexes):
