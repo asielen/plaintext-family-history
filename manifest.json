@@ -2529,7 +2529,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-relate.js",
       "category": "operating",
-      "sha256": "d602425dda2ee5189baff9675903d2014d67bbd0e99875644173f12a9a31b24b",
+      "sha256": "4863761afd14118edfdf0cb7c4a4dc3dc54314d5400e933ee8ccc9091740bb03",
       "spec_version": "2.89",
       "src": "tools/templates/vendor/fha-relate.js"
     },

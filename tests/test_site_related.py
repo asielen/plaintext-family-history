@@ -990,7 +990,7 @@ class RelatedRenderTests(_RelatedBase):
         self._seed_person('p-mmmmmmmmmm', 'Otis Reed', surname='Reed')
         self._parent('p-kkkkkkkkkk', 'p-mmmmmmmmmm')
         self._run(linked=False)
-        out = self._render({'a': 'p-aaaaaaaaaa', 'b': 'p-kkkkkkkkkk'})
+        out = self._render_connected({'a': 'p-aaaaaaaaaa', 'b': 'p-kkkkkkkkkk'})
         self.assertIn('No connection is recorded between these two people.', out['html'])
         self.assertEqual(out['svg'], '')
 
@@ -1087,7 +1087,9 @@ class RelatedRenderTests(_RelatedBase):
         self._two_families()
         self._run(linked=False)
         out = self._render({'a': 'p-aaaaaaaaaa', 'b': 'p-jjjjjjjjjj'})
-        self.assertIn('No connection is recorded between these two people.', out['html'])
+        # Before the file is in, only the missing family tie is known.
+        self.assertIn('No family tie is recorded between these two people.', out['html'])
+        self.assertNotIn('No connection', out['html'])
         self.assertTrue(out['needConnect'])
         self.assertNotIn('How they are connected', out['html'])
         # A pair with a family tie never asks for it.
@@ -1151,6 +1153,21 @@ class RelatedRenderTests(_RelatedBase):
         self.assertIn('<h2>How they are connected</h2><p>2 steps</p>', page)
         self.assertIn("<li>Thomas Hartley's daughter Ellen Hartley</li>", page)
         self.assertIn("<li>Ellen Hartley's friend Harold Lindqvist</li>", page)
+
+    def test_when_the_connections_file_fails_the_page_never_says_no_connection(self):
+        # A reader whose connections file did not load must not be told
+        # that nothing joins Ida's husband to Thomas: a record does.
+        self._two_families()
+        self._run(linked=False)
+        payload = {'chart': self._data(), 'extra': self._relate_data(),
+                   'state': {'a': 'p-aaaaaaaaaa', 'b': 'p-jjjjjjjjjj'}}
+        out = _node("const g = R.buildGraph(data.chart, data.extra);"
+                    "const st = Object.assign({a: '', b: '', c: '', r: 0}, data.state);"
+                    "out(R.render(data.chart, data.extra, g, st, {cg: false}));", payload)
+        self.assertIn('No family tie is recorded between these two people.', out['html'])
+        self.assertNotIn('No connection', out['html'])
+        self.assertIn('could not be loaded. Reload the page to look again.', out['html'])
+        self.assertFalse(out['needConnect'])
 
     def test_with_nothing_joining_them_one_sentence_says_so(self):
         self._line_family()

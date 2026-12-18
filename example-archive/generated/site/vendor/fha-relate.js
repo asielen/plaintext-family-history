@@ -1486,7 +1486,9 @@
    *
    * `conn` is what the page has of the files loaded on demand: {cg: the
    * connection graph (`connectGraph`), undefined before
-   * data/connect-data.js is asked for, false when it did not load;
+   * data/connect-data.js is asked for (the sentence then says only that no
+   * family tie is recorded), false when it did not load (the same, with a
+   * note to reload);
    * sources: window.FHA_SOURCES, undefined before data/sources-data.js is
    * asked for, null when it did not load}. A pair with no family tie gets
    * "How they are connected" once `cg` is there, and once the titles are
@@ -1515,8 +1517,15 @@
       if (d.kind === 'blood') shown = Math.min(shown, d.blood.routes.length - 1);
       var below = '';
       if (d.kind === 'none') {
-        if (conn.cg === undefined) needConnect = true;
-        else if (conn.cg) {
+        // Until the connections file is in, only the missing family tie is
+        // known: the page never says "No connection" without having looked.
+        if (conn.cg === undefined) { needConnect = true; d.chain = true; }
+        else if (conn.cg === false) {
+          d.chain = true;
+          below = '<p class="note">Other connections, through friends, neighbors, work or records, ' +
+            'could not be loaded. Reload the page to look again.</p>';
+        }
+        else {
           var found = connectionPath(conn.cg, pair[0], pair[1]);
           d.chain = !!(found && found.path && found.path.length);
           if (namesRecord(found) && conn.sources === undefined) needSources = true;
