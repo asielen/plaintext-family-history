@@ -78,6 +78,8 @@ Two *source* records that are one piece of evidence (an index entry and the docu
    - move each claim's `persons:`/`roles:` entries to the correct person, one at a time, with the human confirming each reassignment;
    - note the split and its date on **both** records. No tombstone here: both persons are real.
 
+4c. **When a whole branch is wrong, not one person.** Sometimes the trouble is not two records of one person but a family that was never his: an online tree's parents tied to his by a link later disproved, with their children, spouses and records behind them. Don't merge or split them one by one. Show him `fha set-aside --group-of <p-id> --reason "<his reason>"`, a preview that lists every person, record and line it would move or change, and any tie to his tree that stops it. On his yes, run it again with `--apply`. Nothing is deleted: the branch goes into a dated folder under `set-aside/` with a MANIFEST.md, `fha set-aside --list` shows it, and `fha set-aside --undo <folder> --apply` puts it back (TOOLING §3g, SPEC §9 "Setting aside"). Never set aside without his explicit yes this session.
+
 5. **Verify.**
    ```
    fha index --changed                   # `fha confirm merge` updated the index itself; this picks up a split's hand edits
