@@ -285,6 +285,22 @@ class LintTests(_SetAsideArchive):
         self.assertEqual({n for n, _ in named},
                          {f'1900-census-fairview_{CENSUS_SRC}.md',
                           f'hartley__calvin_george_{CALVIN}.md'})
+        self.assertEqual({who for _n, who in named},
+                         {f's {C_NOTES} (a claim from Pryor family notes'})
+
+    def test_a_leftover_in_an_unfenced_claims_block_warns(self) -> None:
+        census = self.root / f'sources/census/1900-census-fairview_{CENSUS_SRC}.md'
+        text = census.read_text(encoding='utf-8')
+        census.write_text(text.replace('## Claims\n```yaml\n', '## Claims\n\n')
+                          .replace('evidence: direct\n```\n', 'evidence: direct\n')
+                          .replace(f'persons: [{CALVIN}, {NORA}]',
+                                   f'persons:\n    - {CALVIN}\n    - {NORA}'),
+                          encoding='utf-8', newline='\n')
+        findings = self.lint_findings()
+        self.assertTrue(self.codes(findings, 'W114'))
+        nora = [f for f in self.codes(findings, 'W217')
+                if Path(f.path) == census and NORA in f.message]
+        self.assertEqual(len(nora), 1, nora)
 
     def test_format_check_and_write_leave_the_set_aside_folder_alone(self) -> None:
         moved = self.root / FOLDER / 'people' / 'stubs' / f'pryor__edwin_{EDWIN}.md'
@@ -320,47 +336,34 @@ class LintTests(_SetAsideArchive):
         self.write('notes/questions.md', '# Questions\n')
         self.assertEqual(self.codes(self.lint_findings(), 'W217'), [])
 
-    def test_an_embedded_source_keyword_of_a_set_aside_source_is_w217(self) -> None:
-        # The census photo, which the census record keeps, still carries the
-        # set-aside notes' SOURCE: keyword: set aside, never E011 or E012.
-        photo = (self.root / 'photos' / 'census-1900.jpg').resolve()
+    def exif_findings(self, carriers: dict) -> list:
+        """lint --with-exif, each file in `carriers` reading those keywords."""
+        wanted = {p.resolve(): kws for p, kws in carriers.items()}
 
         def rows(paths):
-            return [{'SourceFile': str(p),
-                     'Keywords': [f'SOURCE: {NOTES_SRC}', f'SOURCE: {CENSUS_SRC}']}
-                    if Path(p).resolve() == photo else {'SourceFile': str(p)}
+            return [{'SourceFile': str(p), 'Keywords': wanted[Path(p).resolve()]}
+                    if Path(p).resolve() in wanted else {'SourceFile': str(p)}
                     for p in paths]
         original = lint._run_exiftool_keyword_rows
         lint._run_exiftool_keyword_rows = rows
         try:
-            findings = self.lint_findings(with_exif=True)
+            return self.lint_findings(with_exif=True)
         finally:
             lint._run_exiftool_keyword_rows = original
-        self.assertEqual(self.codes(findings, 'E011', 'E012'), [])
-        keyword = [f for f in self.codes(findings, 'W217') if 'SOURCE:' in f.message]
-        self.assertEqual(len(keyword), 1, keyword)
-        self.assertIn('Pryor family notes', keyword[0].message)
-        self.assertEqual(Path(keyword[0].path).resolve(), photo)
-        self.assertIn('change it in your photo program', keyword[0].message)
-        self.assertNotIn('write the plain name', keyword[0].message)
 
-    def test_an_unlisted_photo_keyword_is_filed_on_the_photo(self) -> None:
+    def test_a_photo_keyword_naming_a_set_aside_source_is_expected(self) -> None:
+        # The census photo, which the census record keeps, and a photo no
+        # record lists both still carry the set-aside notes' SOURCE: keyword.
+        # Photos never change for a set-aside: no finding, run after run.
         stray = self.root / 'photos' / 'pryor-farm.jpg'
         stray.write_bytes(b'jpg')
-
-        def rows(paths):
-            return [{'SourceFile': str(p), 'Keywords': [f'SOURCE: {NOTES_SRC}']}
-                    if Path(p).resolve() == stray.resolve() else {'SourceFile': str(p)}
-                    for p in paths]
-        original = lint._run_exiftool_keyword_rows
-        lint._run_exiftool_keyword_rows = rows
-        try:
-            findings = self.lint_findings(with_exif=True)
-        finally:
-            lint._run_exiftool_keyword_rows = original
-        keyword = [f for f in self.codes(findings, 'W217') if 'SOURCE:' in f.message]
-        self.assertEqual(len(keyword), 1, keyword)
-        self.assertEqual(Path(keyword[0].path).resolve(), stray.resolve())
+        findings = self.exif_findings({
+            self.root / 'photos' / 'census-1900.jpg':
+                [f'SOURCE: {NOTES_SRC}', f'SOURCE: {CENSUS_SRC}'],
+            stray: [f'SOURCE: {NOTES_SRC}'],
+        })
+        self.assertEqual(self.codes(findings, 'E011', 'E012'), [])
+        self.assertEqual([f for f in self.codes(findings, 'W217') if 'SOURCE' in f.message], [])
 
     def test_a_related_keyword_naming_a_set_aside_person_is_w217_not_w196(self) -> None:
         db = self.root / '.cache' / 'photos.sqlite'

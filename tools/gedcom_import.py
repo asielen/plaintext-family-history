@@ -2186,10 +2186,13 @@ def _read_prior_import(archive_root: Path, fha_config: dict, path: Path, rec: di
         legacy_ties = []    # this import read each parent's tie: no older reading
     folder_missing = ''
     if copy is None and file_alias:
-        where = (_set_aside_copy_alias(file_alias, set_aside_folder) or file_alias
-                 if set_aside_folder else file_alias)
+        # A set-aside tree's copy may simply have been deleted with the rest
+        # of it: only a documents root that is not here at all is a drive to
+        # plug in. Otherwise the plan goes on, as for a deleted live copy.
+        moved = _set_aside_copy_alias(file_alias, set_aside_folder) if set_aside_folder else ''
         try:
-            folder = resolve_path(where, fha_config, archive_root).parent
+            folder = (resolve_path('documents', fha_config, archive_root) if moved
+                      else resolve_path(file_alias, fha_config, archive_root).parent)
             if not folder.is_dir():
                 folder_missing = str(folder)
         except Exception:

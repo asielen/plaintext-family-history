@@ -2733,33 +2733,53 @@ class ReimportPlanTestCase(_ReimportCase):
         for claim in plan.claims:
             self.assertNotIn(ben_pid, claim.persons)
 
+    def _set_aside_whole_tree(self, *, keep_copy: bool = True) -> None:
+        """The whole small.ged tree set aside, as `fha set-aside --apply`
+        will lay it out: records under set-aside/, the import's filed copy
+        under documents/_set-aside/ (or deleted by the owner since)."""
+        import _lib
+        folder = self.archive / 'set-aside' / '2026-12-14_hartley'
+        for path in sorted((self.archive / 'people').rglob('*.md')) + [self.record1]:
+            rel = path.relative_to(self.archive)
+            (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+            path.rename(folder / rel)
+        if keep_copy:
+            copy_rel = self.filed1.relative_to(self.archive / 'documents')
+            target = self.archive / 'documents' / '_set-aside' / '2026-12-14_hartley' / copy_rel
+            target.parent.mkdir(parents=True)
+            self.filed1.rename(target)
+        else:
+            self.filed1.unlink()
+        (folder / 'MANIFEST.md').write_text(
+            '# Set aside on 14 December 2026\n\n' + _lib.set_aside_manifest_block(
+                '2026-12-14', 'Not ours', 'fha set-aside --from-file x --reason "Not ours"', []),
+            encoding='utf-8')
+
     def test_a_tree_set_aside_whole_is_still_known_and_not_imported_again(self) -> None:
         # Owner decision Q4 (#812): the import's own record went with its
         # people, as the plan does when it names only them. The newer
         # download is still that tree: everyone in it is listed as set aside,
         # and only the one new person is planned.
-        import _lib
-        folder = self.archive / 'set-aside' / '2026-12-14_hartley'
-        moved = 0
-        for path in sorted((self.archive / 'people').rglob('*.md')) + [self.record1]:
-            rel = path.relative_to(self.archive)
-            (folder / rel).parent.mkdir(parents=True, exist_ok=True)
-            path.rename(folder / rel)
-            moved += 1
-        copy_rel = self.filed1.relative_to(self.archive / 'documents')
-        target = self.archive / 'documents' / '_set-aside' / '2026-12-14_hartley' / copy_rel
-        target.parent.mkdir(parents=True)
-        self.filed1.rename(target)
-        (folder / 'MANIFEST.md').write_text(
-            '# Set aside on 14 December 2026\n\n' + _lib.set_aside_manifest_block(
-                '2026-12-14', 'Not ours', 'fha set-aside --from-file x --reason "Not ours"', []),
-            encoding='utf-8')
+        self._set_aside_whole_tree()
         result, out, _err = self._run(SMALL_V2)
         self.assertEqual(result.data['new_people'], 1, out)
         self.assertEqual(result.data['removed_people'], [])
         self.assertEqual(len(result.data['set_aside_people']), 10, out)
         for line in result.data['set_aside_people']:
             self.assertIn('set aside on 14 December 2026, not imported again', line)
+        plan = self._plan(SMALL_V2)
+        self.assertEqual([s.name for s in plan.stubs], ['Walter Hartley'])
+
+    def test_a_set_aside_tree_whose_copy_he_deleted_still_plans(self) -> None:
+        # He deleted the old .ged with the rest of the branch. That is not an
+        # unplugged drive: the plan goes on, and the people stay set aside.
+        # Without the copy, Mary Ann Cole respelled Coles cannot be told from
+        # someone new, so she is held, as for a live import's lost copy.
+        self._set_aside_whole_tree(keep_copy=False)
+        result, out, _err = self._run(SMALL_V2)
+        self.assertEqual(len(result.data['set_aside_people']), 9, out)
+        self.assertIn('@I5@ Mary Ann Coles', out)
+        self.assertNotIn('Plug the drive back in', out + _err)
         plan = self._plan(SMALL_V2)
         self.assertEqual([s.name for s in plan.stubs], ['Walter Hartley'])
 

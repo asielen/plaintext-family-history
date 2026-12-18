@@ -14034,7 +14034,8 @@ class SetAside(NamedTuple):
     (`set-aside/2026-12-14_pryor`, `set-aside/2026-12-14_pryor/MANIFEST.md`);
     `date` is `yyyy-mm-dd`, or '' when neither the manifest nor the folder
     name gives one; `name` and `path` are the manifest's, '' when not given;
-    `has_manifest` is False for a folder with no MANIFEST.md."""
+    `has_manifest` is False for a folder with no MANIFEST.md; `source` is a
+    claim's source id, '' for a record or when not known."""
     id: str
     folder: str
     date: str
@@ -14042,6 +14043,7 @@ class SetAside(NamedTuple):
     name: str = ''
     path: str = ''
     has_manifest: bool = True
+    source: str = ''
 
 
 def set_aside_manifest_block(date: str, reason: str, command: str,
@@ -14186,9 +14188,10 @@ def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
         date = _set_aside_day(data.get('date'), m.group(1) if m else '')
         here: dict[str, SetAside] = {}
 
-        def add(rid: str, name: str = '', path: str = '') -> None:
+        def add(rid: str, name: str = '', path: str = '', source: str = '') -> None:
             if rid and is_valid_id(rid) and rid not in here:
-                here[rid] = SetAside(rid, rel, date, manifest, name, path, has_manifest)
+                here[rid] = SetAside(rid, rel, date, manifest, name, path, has_manifest,
+                                     source)
 
         for key in ('records', 'claims'):
             entries = data.get(key)
@@ -14197,10 +14200,13 @@ def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
                 rid = normalize_id(str(raw or '').strip())
                 name = str(entry.get('name') or '') if isinstance(entry, dict) else ''
                 path = str(entry.get('path') or '') if isinstance(entry, dict) else ''
-                add(rid, name, path)
+                source = (normalize_id(str(entry.get('source') or '').strip())
+                          if isinstance(entry, dict) else '')
+                add(rid, name, path, source)
         for path in sorted(walk_files(folder, suffix='.md')):
             parsed = parse_filename(path)
-            add(normalize_id(parsed['id_str']) if parsed and parsed.get('id_str') else '')
+            own = normalize_id(parsed['id_str']) if parsed and parsed.get('id_str') else ''
+            add(own)
             if path.relative_to(folder).parts[0] == 'sources':
                 try:
                     claims = read_record(path).get('claims') or []
@@ -14208,7 +14214,7 @@ def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
                     claims = []
                 for claim in claims:
                     if isinstance(claim, dict) and claim.get('id'):
-                        add(normalize_id(str(claim['id'])))
+                        add(normalize_id(str(claim['id'])), source=own)
         dated.append((date, folder.name, here))
     out: dict[str, SetAside] = {}
     for _date, _name, here in sorted(dated, key=lambda d: (d[0], d[1])):
