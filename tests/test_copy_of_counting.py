@@ -109,6 +109,71 @@ class CopyGroupTests(_Archive):
         self.assertEqual(_lib.source_copy_groups(self.build()), {})
 
 
+class CopyGroupReadOnceTests(_Archive):
+    """A full site build weighs every relative's vitals on every page. With
+    linked copies in the archive it took three times as long as without,
+    because the copy groups were read from the index for each fact weighed.
+    They are read once per connection, and read again after a write."""
+
+    def count_reads(self, conn: sqlite3.Connection) -> list[str]:
+        reads: list[str] = []
+        conn.set_trace_callback(
+            lambda sql: reads.append(sql) if 'FROM source_copies' in sql else None)
+        self.addCleanup(conn.set_trace_callback, None)
+        return reads
+
+    def test_many_family_pages_read_the_groups_once(self) -> None:
+        self.two_cards()
+        conn = self.build()
+        reads = self.count_reads(conn)
+        for _ in range(25):
+            _lib.family_life_events(conn, ETHEL)
+        groups = _lib.source_copy_groups(conn)
+        self.assertEqual(groups, {COUNTY: COUNTY, STATE: COUNTY})
+        self.assertEqual(len(reads), 1, reads)
+
+    def test_each_caller_gets_its_own_map(self) -> None:
+        self.two_cards()
+        conn = self.build()
+        _lib.source_copy_groups(conn).clear()
+        self.assertEqual(_lib.source_copy_groups(conn), {COUNTY: COUNTY, STATE: COUNTY})
+
+    def test_a_link_added_or_removed_on_the_same_connection_is_seen(self) -> None:
+        self.source(COUNTY)
+        self.source(STATE)
+        self.source(CARD, f'copy_of: {COUNTY}\n')
+        conn = self.build()
+        self.assertEqual(_lib.source_copy_groups(conn), {COUNTY: COUNTY, CARD: COUNTY})
+        conn.execute('INSERT INTO source_copies(source_id, copy_of) VALUES (?, ?)',
+                     (STATE, COUNTY))
+        self.assertEqual(_lib.source_copy_groups(conn),
+                         {COUNTY: COUNTY, STATE: COUNTY, CARD: COUNTY})
+        conn.commit()
+        conn.execute('DELETE FROM source_copies WHERE source_id = ?', (CARD,))
+        self.assertEqual(_lib.source_copy_groups(conn), {COUNTY: COUNTY, STATE: COUNTY})
+
+    def test_a_write_by_another_connection_is_seen(self) -> None:
+        self.source(COUNTY)
+        self.source(STATE)
+        conn = self.build()
+        self.assertEqual(_lib.source_copy_groups(conn), {})
+        other = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        self.addCleanup(other.close)
+        other.execute('INSERT INTO source_copies(source_id, copy_of) VALUES (?, ?)',
+                      (STATE, COUNTY))
+        other.commit()
+        self.assertEqual(_lib.source_copy_groups(conn), {COUNTY: COUNTY, STATE: COUNTY})
+
+    def test_a_new_connection_to_another_archive_reads_its_own(self) -> None:
+        self.two_cards()
+        conn = self.build()
+        self.assertEqual(_lib.source_copy_groups(conn), {COUNTY: COUNTY, STATE: COUNTY})
+        conn.close()
+        (self.root / 'sources' / 'vital-record' / f'card_{STATE}.md').unlink()
+        self.source(STATE, claims=_birth('c-2222222222', '1921-03-04'))
+        self.assertEqual(_lib.source_copy_groups(self.build()), {})
+
+
 class CertaintyTests(_Archive):
     def certainty(self) -> dict:
         conn = self.build()

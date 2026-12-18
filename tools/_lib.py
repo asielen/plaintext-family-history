@@ -15322,7 +15322,57 @@ def source_copy_groups(conn: Any) -> dict[str, str]:
     written, so a merged-away id is read here as the source whose
     `aliases:` keeps it (SPEC §9), the way citations are; an id no source
     holds joins nothing. An index without the table (an older one) has no
-    groups."""
+    groups.
+
+    A full site build asks this for every family on every page, so the map
+    is read once per connection and kept until the index changes: a write
+    on this connection (`total_changes`), a commit by another one (`PRAGMA
+    data_version`) or a table made or dropped (`PRAGMA schema_version`).
+    Each caller gets its own copy of the map."""
+    stamp = _copy_groups_stamp(conn)
+    if stamp is not None:
+        cached = _COPY_GROUPS_MEMO.get(stamp[0])
+        if cached is not None and cached[0] == stamp:
+            return dict(cached[1])
+    groups = _read_source_copy_groups(conn)
+    if stamp is not None:
+        _COPY_GROUPS_MEMO.pop(stamp[0], None)
+        while len(_COPY_GROUPS_MEMO) >= 16:
+            _COPY_GROUPS_MEMO.pop(next(iter(_COPY_GROUPS_MEMO)))
+        _COPY_GROUPS_MEMO[stamp[0]] = (stamp, dict(groups))
+    return groups
+
+
+# A connection's token -> (its stamp when read, the map). A sqlite3
+# connection takes no attribute and no weak reference, and a closed one's
+# id() is reused, so each connection is told apart by a token it carries as a
+# private SQL function; the few most recent are kept.
+_COPY_GROUPS_MEMO: dict[str, tuple[tuple[str, int, int, int], dict[str, str]]] = {}
+
+
+def _copy_groups_stamp(conn: Any) -> tuple[str, int, int, int] | None:
+    """What `source_copy_groups` keys its memo on: (this connection's token,
+    its `total_changes`, `PRAGMA data_version`, `PRAGMA schema_version`), or
+    None when `conn` is not an open sqlite connection (then the map is read
+    every time)."""
+    if not isinstance(conn, sqlite3.Connection):
+        return None
+    try:
+        try:
+            token = conn.execute('SELECT fha_copy_groups_token()').fetchone()[0]
+        except sqlite3.OperationalError:
+            token = secrets.token_hex(8)
+            conn.create_function('fha_copy_groups_token', 0, lambda: token,
+                                 deterministic=True)
+        data = conn.execute('PRAGMA data_version').fetchone()[0]
+        schema = conn.execute('PRAGMA schema_version').fetchone()[0]
+        return (str(token), int(conn.total_changes), int(data), int(schema))
+    except (sqlite3.Error, TypeError, IndexError, ValueError):
+        return None
+
+
+def _read_source_copy_groups(conn: Any) -> dict[str, str]:
+    """`source_copy_groups` read fresh from the index."""
     try:
         rows = conn.execute('SELECT source_id, copy_of FROM source_copies').fetchall()
     except (sqlite3.Error, AttributeError):
