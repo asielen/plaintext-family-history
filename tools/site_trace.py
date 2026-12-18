@@ -147,6 +147,11 @@ TRACE: dict[str, dict[str, Trace]] = {
             'fha person edit {id} --section biography --text "..." (it writes the whole Biography; '
             'the write-biography skill drafts new words, `fha confirm draft {id}` accepts a draft)',
             Feed(HEADING, 'Biography', 'the `## Biography` part of the person file')),
+        'own-work': _t(
+            'Each work\'s own source record ({linked}): its `authorship` claim says who made '
+            'it, and its `subtype:` what it is (poem, song, drawing).',
+            Feed(LINKED, 'sources', 'the creative works whose accepted `authorship` claim names '
+                 'this person')),
         'recordings': _t(
             'The recording\'s own source record ({linked}): its `speakers:` line says who is '
             'heard. A voice goes public only with `recording_ok: true` on that source, which you '

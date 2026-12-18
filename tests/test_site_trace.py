@@ -335,7 +335,7 @@ class TraceAuditTests(unittest.TestCase):
     def test_hidden_words_are_named_before_a_whole_section_edit(self):
         got = self._trace(f'persons/{THOMAS}.html', 'notes-research')
         self.assertIn('private', got['answer']['edit'])
-        self.assertIn('line 96', got['answer']['edit'])
+        self.assertIn('line 100', got['answer']['edit'])
         home = self._trace('index.html', 'A record of the Hartley family and the lines')
         self.assertIn('picture', home['answer']['edit'])
         self.assertIn('line 1', home['answer']['edit'])

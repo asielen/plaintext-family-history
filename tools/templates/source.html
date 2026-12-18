@@ -142,7 +142,8 @@
     {% endfor %}
   </ul>
   {%- endmacro %}
-{#- What it reads (P2): the record's own words, with a switch when there is
+{#- What it reads (P2): the record's own words ("The poem" for a creative
+    work, SPEC 14: its words are the work), with a switch when there is
     a translation too (both, one under the other, without script). A page
     heading that found its page of the scan says "See page 2"; with script
     on a wide screen the words and the scan turn together (vendor/fha-source.js). -#}
@@ -151,7 +152,7 @@
     lit and in view. Its bar stays at the foot of the screen while the words
     are on it. -#}
 {% macro listen_words() -%}
-  <h2 class="section-heading">What it reads</h2>
+  <h2 class="section-heading">{{ source.words_heading }}</h2>
   <div class="follow-wrap">
   {{ text_block(source.transcript, source.language, source.text_dir, 'transcript') }}
   {%- if source.transcript.follow %}
@@ -164,13 +165,13 @@
 {%- endmacro %}
 {% macro reads_section() -%}
 {{ section_open('transcription', 'source-reads', {'data-source-text': true}, page='source') }}
-  <h2 class="section-heading">What it reads</h2>
+  <h2 class="section-heading">{{ source.words_heading }}</h2>
   {%- if source.translation %}
   <p class="text-tools" data-text-tools hidden>
-    <span class="text-switch" role="group" aria-label="Which text to show"><button type="button" data-show-text="transcript" aria-pressed="true">Transcription</button><button type="button" data-show-text="translation" aria-pressed="false">Translation</button></span>
+    <span class="text-switch" role="group" aria-label="Which text to show"><button type="button" data-show-text="transcript" aria-pressed="true">{{ source.words_heading if source.source_type == 'creative-work' else 'Transcription' }}</button><button type="button" data-show-text="translation" aria-pressed="false">Translation</button></span>
   </p>
   {%- endif %}
-  <div class="reads-scroll" data-reads-scroll tabindex="0" role="region" aria-label="What it reads">
+  <div class="reads-scroll" data-reads-scroll tabindex="0" role="region" aria-label="{{ source.words_heading }}">
   {{ text_block(source.transcript, source.language, source.text_dir, 'transcript') }}
   {%- if source.translation %}
   <div data-text="translation">
