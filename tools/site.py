@@ -1609,18 +1609,22 @@ _NO_REDACTED_PERSON_SQL = "AND NOT fha_claim_withheld(c.id)"
 # living grandson pictures him.
 _REPUBLISHABLE_SOURCE_TYPES = SOURCE_TYPES - {'photo', 'artifact', 'dna'}
 
-# A creative work's forms (SPEC §14: its `subtype:`) that are pictures of
-# what they show, and those that are words, matched word by word
-# (`_creative_form_words`): "oil painting" and "cross-stitch sampler" are
-# pictures. A form on neither list is read from the record: words typed out
-# make it words, a picture alone a picture.
+# A creative work's forms (SPEC §14: its `subtype:`), matched word by word
+# (`_creative_form_words`). A work is written only when its form has a word
+# from the written list and none from the picture list
+# (`_SiteBuilder._creative_work_is_picture`); any other form, or none, is held
+# to the photo rule when the work has a picture. The picture list also tells
+# the two apart for a form like "illustrated poem", and both lists say when a
+# form is plural ("Sketches by ...").
 _CREATIVE_PICTURE_FORMS = frozenset({
     'drawing', 'painting', 'needlework', 'embroidery', 'sampler', 'sketch', 'portrait',
     'watercolor', 'watercolour', 'etching', 'engraving', 'print', 'collage', 'cartoon',
-    'sculpture', 'carving', 'quilt', 'tapestry', 'photograph'})
+    'sculpture', 'carving', 'quilt', 'tapestry', 'photograph', 'canvas', 'charcoal',
+    'pastel', 'crayon', 'illustration', 'illustrated', 'silhouette', 'miniature',
+    'lithograph', 'woodcut', 'mural', 'picture', 'image'})
 _CREATIVE_WORD_FORMS = frozenset({
     'poem', 'song', 'story', 'essay', 'memoir', 'hymn', 'verse', 'play', 'novel',
-    'lyrics', 'speech', 'sermon', 'diary', 'journal', 'letter', 'book'})
+    'lyric', 'lyrics', 'speech', 'sermon', 'diary', 'journal', 'letter', 'book'})
 
 # Ownership stamp written into the output dir after every successful build.
 # `_reset_output` clears generic-named subtrees (sources/, media/, ...), so a
@@ -9659,20 +9663,42 @@ def _creative_work_noun(subtype) -> str:
     return form or 'work'
 
 
+_FORM_SPLIT_RE = re.compile(r'[\s_\-/,&]+')
+
+
+def _singulars(word: str) -> set[str]:
+    """A word as written and the singulars it may be the plural of:
+    "embroideries" embroidery, "sketches" sketch, "poems" poem."""
+    out = {word}
+    if len(word) > 3 and word.endswith('ies'):
+        out.add(word[:-3] + 'y')
+    if len(word) > 3 and word.endswith('es'):
+        out.add(word[:-2])
+    if len(word) > 3 and word.endswith('s'):
+        out.add(word[:-1])
+    return out
+
+
 def _creative_form_words(form: str) -> set[str]:
-    """The words of a creative work's form, split at spaces and hyphens,
-    each also without a plural s: "pencil-drawings" gives pencil, drawing
-    and drawings, so any word of it can be looked up in the form lists."""
-    words = {w for w in re.split(r'[\s_\-/,&]+', str(form or '').lower()) if w}
-    return words | {w[:-1] for w in words if len(w) > 3 and w.endswith('s')}
+    """The words of a creative work's form to look up in the form lists:
+    each word split at spaces and hyphens, the whole form with those taken
+    out ("water colour" is watercolour), and the singulars of each
+    ("pencil sketches" gives sketch)."""
+    text = str(form or '').lower().strip()
+    words = [w for w in _FORM_SPLIT_RE.split(text) if w]
+    if len(words) > 1:
+        words.append(''.join(words))
+    return {s for w in words for s in _singulars(w)}
 
 
 def _creative_form_is_plural(form: str) -> bool:
-    """Whether a form names several works ("drawings", "love poems"): its
-    last word is a listed form with a plural s."""
-    last = (re.split(r'[\s_\-/,&]+', str(form or '').lower().strip()) or [''])[-1]
-    return (len(last) > 3 and last.endswith('s')
-            and last[:-1] in (_CREATIVE_PICTURE_FORMS | _CREATIVE_WORD_FORMS))
+    """Whether a form names several works ("drawings", "speeches", "song
+    lyrics"): its last word is the plural of a listed form, or "lyrics"."""
+    last = ([w for w in _FORM_SPLIT_RE.split(str(form or '').lower().strip()) if w] or [''])[-1]
+    if last == 'lyrics':
+        return True
+    forms = _CREATIVE_PICTURE_FORMS | _CREATIVE_WORD_FORMS
+    return last not in forms and bool((_singulars(last) - {last}) & forms)
 
 
 def _creative_work_words(subtype, makers_html: str) -> str:
@@ -16089,23 +16115,21 @@ class _SiteBuilder:
         return self._creative_forms[sid]
 
     def _creative_work_is_picture(self, sid: str) -> bool:
-        """Whether a creative work pictures what it shows, so a living person
-        it names keeps it home the way a photo of them does (SPEC §21): a
-        drawing, painting or needlework when any word of its form is one
-        (`_CREATIVE_PICTURE_FORMS`, `_creative_form_words`: "oil painting",
-        "cross-stitch sampler", "drawings"), checked first so a form that
-        mixes the two stays home; a poem or a song when a word of it is
-        (`_CREATIVE_WORD_FORMS`). A form on neither list, or none, is a
-        picture unless the record has its words typed out
-        (`source_text_files`), so a scan nobody has named stays home."""
+        """Whether a creative work is held to the photo rule, so a living
+        person it names keeps it home the way a photo of them does (SPEC
+        §21). Privacy errs toward home: a work is written (a poem, a song,
+        `_CREATIVE_WORD_FORMS`) only when a word of its form says so and no
+        word names a picture (`_CREATIVE_PICTURE_FORMS`, `_creative_form_words`).
+        Any other work (a drawing, a form no list knows, no `subtype:` at
+        all) follows the photo rule whenever it has a picture file, typed
+        words or not; with no picture it has only words to show, and the
+        record rule applies."""
         words = _creative_form_words(self._creative_work_form(sid))
-        if words & _CREATIVE_PICTURE_FORMS:
-            return True
-        if words & _CREATIVE_WORD_FORMS:
+        if words & _CREATIVE_WORD_FORMS and not words & _CREATIVE_PICTURE_FORMS:
             return False
-        files = self.conn.execute(
-            'SELECT path, role FROM source_files WHERE source_id = ?', (sid,)).fetchall()
-        return not source_text_files(files)
+        return any(Path(f['path'] or '').suffix.lower() in _PICTURE_SUFFIXES
+                   for f in self.conn.execute(
+                       'SELECT path FROM source_files WHERE source_id = ?', (sid,)))
 
     def _words_kept_home(self, sid: str) -> bool:
         """Whether this build withholds the record's words: the source holds

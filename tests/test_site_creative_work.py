@@ -179,10 +179,25 @@ class LivingPersonTests(_Work):
                 self.build()
                 self.assertFalse((self.out / 'sources' / f'{POEM}.html').exists())
 
-    def test_a_written_form_in_several_words_keeps_its_page(self):
-        self.seed_living(subtype='love poems', words=True, picture=True)
-        self.build()
-        self.assertTrue((self.out / 'sources' / f'{POEM}.html').exists())
+    def test_any_form_not_plainly_written_stays_home_when_it_has_a_picture(self):
+        for form in ('pencil sketches', 'embroideries', 'water colour', 'water-colour',
+                     'oil on canvas', 'charcoal', 'keepsake'):
+            with self.subTest(form=form):
+                self.tearDown()
+                self.setUp()
+                self.seed_living(subtype=form, words=True, picture=True)
+                self.build()
+                self.assertFalse((self.out / 'sources' / f'{POEM}.html').exists())
+
+    def test_a_written_form_keeps_its_page_even_with_a_scan(self):
+        for form in ('love poems', 'song lyrics', 'hymns', 'speeches'):
+            with self.subTest(form=form):
+                self.tearDown()
+                self.setUp()
+                self.seed_living(subtype=form, words=True, picture=True)
+                self.build()
+                self.assertTrue((self.out / 'sources' / f'{POEM}.html').exists())
+
 
     def test_an_unnamed_form_with_only_a_picture_stays_home(self):
         self.seed_living(subtype=None, words=False, picture=True)
@@ -198,6 +213,17 @@ class LivingPersonTests(_Work):
         self.seed_living(subtype='drawing', words=False, picture=True)
         self.build(linked=True)
         self.assertTrue((self.out / 'sources' / f'{POEM}.html').exists())
+
+
+class PluralFormWordingTests(unittest.TestCase):
+    def test_a_plural_form_has_no_article(self):
+        site = base.site
+        for form, want in (('speeches', 'Speeches by T'), ('lyrics', 'Lyrics by T'),
+                           ('sketches', 'Sketches by T'), ('embroideries', 'Embroideries by T'),
+                           ('poem', 'A poem by T'), ('essay', 'An essay by T'),
+                           ('cross-stitch sampler', 'A cross-stitch sampler by T')):
+            with self.subTest(form=form):
+                self.assertEqual(site._creative_work_words(form, 'T'), want)
 
 
 if __name__ == '__main__':
