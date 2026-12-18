@@ -337,5 +337,55 @@ class MergedIdTests(unittest.TestCase):
                          ['Connected:    the same person: one record is merged into the other'])
 
 
+
+FRANK = 'P-frankaaaaa'
+WORK = 'S-w0rkaaaaaa'
+
+
+def _power_archive(roles: str) -> Path:
+    """Ethel and Frank Odell, joined only by one relationship claim with
+    the power-tie `roles` given ("employer: [...]" and so on)."""
+    root = _archive()
+    _person(root, FRANK, 'Frank Odell', 'M')
+    _source(root, WORK, 'Ledger of the Fairview mill', (
+        f'- value: "Frank Odell and Ethel Hartley"\n  id: C-w0rkaaaaa1\n  type: relationship\n'
+        f'  persons: [{FRANK}, {ETHEL}]\n  roles:\n{roles}' + _TAIL.format(status='accepted')))
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        index_mod.build_index(root, load_fha_yaml(root))
+    return root
+
+
+class PowerTieTests(unittest.TestCase):
+    """An employer and employee, or an enslaver and the person enslaved:
+    each step names the other person by their part, read from the person
+    the step starts at."""
+
+    def _both_ways(self, roles: str) -> tuple[str, str]:
+        root = _power_archive(roles)
+        try:
+            return (_relate(root, ETHEL, FRANK, '--connections')[1],
+                    _relate(root, FRANK, ETHEL, '--connections')[1])
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_an_employer_is_named_as_the_employer(self):
+        ethel, frank = self._both_ways(f'    employer: [{FRANK}]\n    employee: [{ETHEL}]\n')
+        self.assertEqual(_connected(ethel), [
+            'Connected:    1 step', "              Ethel Hartley's employer Frank Odell"])
+        self.assertIn('Path:         your employer', ethel)
+        self.assertEqual(_connected(frank), [
+            'Connected:    1 step', "              Frank Odell's employee Ethel Hartley"])
+        self.assertIn('Path:         your employee', frank)
+
+    def test_enslavement_reads_as_who_enslaved_whom(self):
+        ethel, frank = self._both_ways(f'    enslaver: [{FRANK}]\n    enslaved: [{ETHEL}]\n')
+        self.assertEqual(_connected(ethel), [
+            'Connected:    1 step', '              Ethel Hartley was enslaved by Frank Odell'])
+        self.assertIn('Path:         your enslaver', ethel)
+        self.assertEqual(_connected(frank), [
+            'Connected:    1 step', '              Frank Odell enslaved Ethel Hartley'])
+        self.assertIn('Path:         your enslaved person', frank)
+
+
 if __name__ == '__main__':
     unittest.main()

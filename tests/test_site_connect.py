@@ -35,6 +35,11 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / 'example-archive'
 
 
+# What a power tie's word reads as from the other side.
+_BACK = {'employer': 'employee', 'employee': 'employer',
+         'enslaver': 'enslaved', 'enslaved': 'enslaver'}
+
+
 def _load(path: Path) -> dict:
     text = path.read_text(encoding='utf-8')
     return json.loads(text[text.index('=') + 1:].strip().rstrip(';'))
@@ -56,10 +61,16 @@ def file_graph(chart: dict, connect: dict, sources: dict) -> ConnectionGraph:
                     for tie in p.get('sp') or [] if not (len(tie) > 2 and tie[2] == 'h')
                     and key < tie[0]]
     names = connect['people']
-    social = [(names[a], names[b], rel) for a, b, rel in connect['ties']]
+    social = [(names[a], names[b], rel) for a, b, rel in connect['ties'] if rel not in _BACK]
     kin = KinshipGraph.from_edges(
         {k: {'name': p.get('n') or k, 'sex': (p.get('s') or '').upper()} for k, p in people.items()},
         sorted(parent_edges), sorted(spouse_edges), social)
+    # A power tie reads one way from each side: b is a's employer, a is b's
+    # employee.
+    for a, b, rel in connect['ties']:
+        if rel in _BACK:
+            kin.adjacency.setdefault(names[a], []).append((names[b], rel, None))
+            kin.adjacency.setdefault(names[b], []).append((names[a], _BACK[rel], None))
     graph = ConnectionGraph(kin=kin, max_named=connect['cap'])
     listed = sources['sources']
     for positions, at in zip(connect['records'], connect['src']):
@@ -171,6 +182,46 @@ class ConnectDataTests(_ConnectBase):
         self._seed_rel('p-kkkkkkkkkk', 'friend', 'p-aaaaaaaaaa', claim_id='c-friendak0')
         self._run(linked=False)
         self.assertEqual(self._ties(), [('p-aaaaaaaaaa', 'p-kkkkkkkkkk', 'friend')])
+
+    def _power_tie(self, cid, roles: dict[str, str]):
+        """One relationship claim with power-tie roles ({pid: role}), and
+        the two rows `fha index` writes for it: each person's own role
+        (`_lib.POWER_TIE_ROLES`)."""
+        edge = {'employee': 'employee', 'employer': 'employer',
+                'enslaved': 'enslaved-by', 'enslaver': 'enslaver'}
+        sid = 's-' + cid[2:]
+        self._seed_source(sid, 'Mill ledger', source_type='other')
+        (a, role_a), (b, role_b) = roles.items()
+        self._seed_claim(cid, sid, 'relationship', 'A power tie', persons=(a, b), roles=roles)
+        self._seed_rel(a, edge[role_a], b, claim_id=cid)
+        self._seed_rel(b, edge[role_b], a, claim_id=cid)
+
+    def test_a_power_tie_names_what_the_second_person_is_to_the_first(self):
+        # Thomas worked for Ada; Ada is Thomas's employer.
+        self._strangers()
+        self._power_tie('c-employ000', {'p-aaaaaaaaaa': 'employee', 'p-kkkkkkkkkk': 'employer'})
+        self._run(linked=False)
+        self.assertEqual(self._ties(), [('p-aaaaaaaaaa', 'p-kkkkkkkkkk', 'employer')])
+
+    def test_an_employee_is_named_as_the_employee(self):
+        self._strangers()
+        self._power_tie('c-employ000', {'p-aaaaaaaaaa': 'employer', 'p-kkkkkkkkkk': 'employee'})
+        self._run(linked=False)
+        self.assertEqual(self._ties(), [('p-aaaaaaaaaa', 'p-kkkkkkkkkk', 'employee')])
+
+    def test_enslavement_names_who_enslaved_whom(self):
+        # Ida enslaved Ada: Ada is a person Ida enslaved; the other way
+        # round, Ida is Ada's enslaver.
+        self._strangers()
+        self._power_tie('c-enslave00', {'p-iiiiiiiiii': 'enslaver', 'p-kkkkkkkkkk': 'enslaved'})
+        self._run(linked=False)
+        self.assertEqual(self._ties(), [('p-iiiiiiiiii', 'p-kkkkkkkkkk', 'enslaved')])
+
+    def test_an_enslaver_is_named_as_the_enslaver(self):
+        self._strangers()
+        self._power_tie('c-enslave00', {'p-iiiiiiiiii': 'enslaved', 'p-kkkkkkkkkk': 'enslaver'})
+        self._run(linked=False)
+        self.assertEqual(self._ties(), [('p-iiiiiiiiii', 'p-kkkkkkkkkk', 'enslaver')])
 
     def test_with_search_off_records_still_point_into_the_sources_file(self):
         # sources-data.js is written by every build (the Sources index reads

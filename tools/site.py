@@ -32898,8 +32898,10 @@ class _SiteBuilder:
           src      each record's position in `FHA_SOURCES.sources`
                    (`data/sources-data.js`, written by every build), so its
                    title loads only when a chain uses it
-          ties     [[a, b, word]]: b is a's friend, associate, neighbor or a
-                   power tie, positions in `people`
+          ties     [[a, b, word]], positions in `people`: the word is what b
+                   is to a, as `kin_graph` reads every tie: friend, associate,
+                   neighbor, or for a power tie b's role on the claim
+                   (employer, employee, enslaver, enslaved)
           wide     each record over the cap, in the same order, as [its
                    position in `FHA_SOURCES.sources`, then the positions of
                    the people it names], so the page can say a record left
