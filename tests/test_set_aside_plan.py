@@ -938,6 +938,30 @@ class HeaderPeopleTests(_Base):
                          [('named_as', NORA, _line_of(census, f'person: {_link(NORA)}'))])
 
 
+    def test_a_link_in_a_folded_event_summary_is_listed(self) -> None:
+        picnic = self.a.root / f'events/fairview-picnic-1900_{PICNIC_EVENT}.md'
+        picnic.write_text(picnic.read_text(encoding='utf-8').replace(
+            'date: 1900\n', f'date: 1900\nsummary: >-\n  Picnic with [[{NORA}|Nora Pryor]]\n', 1),
+            encoding='utf-8', newline='\n')
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        hits = [(l['line'], l['id']) for l in r.data['links']
+                if l['path'] == f'events/fairview-picnic-1900_{PICNIC_EVENT}.md']
+        self.assertEqual(hits, [(7, NORA)])
+
+    def test_a_mistyped_root_person_is_refused_not_ignored(self) -> None:
+        # A typo in fha.yaml must not read as "no root person set".
+        cfg = self.a.root / 'fha.yaml'
+        cfg.write_text(cfg.read_text(encoding='utf-8').replace(
+            f'root_person: {CALVIN}', 'root_person: p-zzzzzzzzzz'),
+            encoding='utf-8', newline='\n')
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertFalse(r.ok)
+        self.assertIn('root_person', r.messages[0].text)
+        self.assertIn('p-zzzzzzzzzz', r.messages[0].text)
+
 def _index_without_freshness():
     """`open_index_db` that does not insist on freshness, for a test whose
     unreadable file the index would otherwise call a change."""

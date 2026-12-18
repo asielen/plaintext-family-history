@@ -942,8 +942,17 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path],
                                        'kind': kind})
         # A header line written as prose (an event's or a note's `summary:`,
         # a `title:`) can link to someone going, the same as the body can.
-        header = [i for i, key, _v in (_frontmatter_scalars(lines) if span else ())
-                  if key not in ('id', 'aliases', *_HEADER_SCALARS) and i not in handled]
+        # A value folded onto the lines under its key (`summary: >-`) is read
+        # with them.
+        header = []
+        for i, key, _v in (_frontmatter_scalars(lines) if span else ()):
+            if key in ('id', 'aliases', *_HEADER_SCALARS) or i in handled:
+                continue
+            header.append(i)
+            j = i + 1
+            while j < span[1] and lines[j][:1] in (' ', '\t') and lines[j].strip():
+                header.append(j)
+                j += 1
         block = _find_claims_block(lines)
         in_region = False
         for i in header + list(range(start, len(lines))):
@@ -1083,8 +1092,15 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
         people, asked_sources = _selection(arch, conn, ids, group_of, from_file, everyone)
         root_raw = config.get('root_person')
         root_pid = normalize_id(strip_link_wrapper(_as_ref(root_raw))) if root_raw else None
+        if root_pid:
+            root_pid = arch.canon(root_pid)
         if root_pid and root_pid not in arch.people:
-            root_pid = None
+            # A mistyped root must not read as no root: the direct line it
+            # protects, and the family ties are measured from, would be lost.
+            raise _Refused(f'root_person in fha.yaml is {root_raw!r}, which is no person '
+                           'in this archive. Correct it in fha.yaml (`fha find` gives the '
+                           'id), then run the same command again. Nothing was written.',
+                           'bad-root')
         # A tie is the more useful answer when there is one (it says why a
         # whole group reaches the family), so it is checked first; the people
         # no override sets aside are refused whatever the ties.
