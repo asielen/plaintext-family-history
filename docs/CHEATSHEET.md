@@ -52,6 +52,7 @@ fha reorganize                # preview giving each multi-file source its own do
 fha backup                    # dated zip beside the archive; to restore, unzip it
 fha update-tools --dry-run --repo PATH-TO-PROJECT   # preview a tools update (docs/UPDATING.md)
 fha relate p-aaaa p-bbbb      # how are these two related?
+fha relate p-aaaa p-bbbb --connections   # how do the records join these two, step by step?
 fha relate p-aaaa --all       # everyone related to this person
 fha relate --cm 450           # which relationships fit 450 cM of shared DNA?
 fha metrics                   # who still lacks a birth, census or marriage record?

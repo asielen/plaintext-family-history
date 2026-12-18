@@ -1968,6 +1968,8 @@
     const pictureRole = kind === 'photo' ? 'front' : 'record';
     // No copy of the page, ever (pageCopyOn): the photo and its details only.
     const assets = [];
+    let pdfFile = false;
+    let pdfFetched = null;
     if (dropped) {
       // Her own file (one she downloaded, or a scan she has) is the photo.
       assets.push({ filename: media.fileStem + '.' + dropped.ext, blob: dropped.blob, role: pictureRole, mode: 'manual',
@@ -1979,16 +1981,27 @@
       if (!img || !img.ok) {
         // No photo, no capture (PR #258 review): a photo source without its
         // picture would file as the photo - Seen It would show it as saved -
-        // and the retry with her own file would make a second source.
-        throw new Error('the photo could not be fetched from Ancestry: ' +
+        // and the retry with her own file would make a second source. A
+        // document the viewer draws page by page has no picture to save
+        // from the page: its own Download button gives her the file (#901).
+        throw new Error('the ' + ancItemWord() + ' could not be fetched from Ancestry: ' +
           String((img && img.error) || 'no answer from the page').replace(/[.\s]+$/, '') +
-          '. Nothing was saved. If you can download the photo yourself (right-click it, Save image as), ' +
-          'drop that file into the panel and press ' + ancCaptureLabel());
+          (img && img.document
+            ? '. Nothing was saved. Use Ancestry’s Download button on the viewer to save the file, then drop it ' +
+              'into the panel and press ' + ancCaptureLabel()
+            : '. Nothing was saved. If you can download the photo yourself (right-click it, Save image as), ' +
+              'drop that file into the panel and press ' + ancCaptureLabel()));
       }
+      // A PDF (a scanned will, a deed) is saved as the PDF it is, and
+      // capture.json says so: its name ends .pdf and its mode is
+      // ancestry-media-pdf (#901).
+      pdfFile = !!img.pdf;
+      pdfFetched = pdfFile ? img.imageUrl || null : null;
       assets.push({
-        filename: media.fileStem + '.' + (/^[a-z0-9]{1,5}$/i.test(String(img.ext || '')) ? img.ext : 'jpg'),
-        blob: bundle.base64ToBlob(img.base64, img.contentType),
-        role: pictureRole, mode: 'ancestry-media', primary: true,
+        filename: media.fileStem + '.' + (pdfFile ? 'pdf'
+          : /^[a-z0-9]{1,5}$/i.test(String(img.ext || '')) ? img.ext : 'jpg'),
+        blob: bundle.base64ToBlob(img.base64, pdfFile ? 'application/pdf' : img.contentType),
+        role: pictureRole, mode: pdfFile ? 'ancestry-media-pdf' : 'ancestry-media', primary: true,
       });
     }
 
@@ -1996,15 +2009,16 @@
       note: 'Captured from Ancestry by the archive capture extension: ' + (kind === 'photo' ? 'a photo' : 'an item') +
         ' shared to an Ancestry tree. "details" is what its Details panel showed - written by whoever shared it, ' +
         'not checked. "photoSaved" is false when the photo in this capture is a screen capture; "imageUrl" is ' +
-        'where the viewer shows it.',
+        'where the viewer shows it.' + (pdfFile ? ' "pdf" is true when the item\'s file is a PDF.' : ''),
       media: {
         mediaId: media.mediaId,
         treeId: media.treeId,
         personId: media.personId,
         url: media.url,
         title: media.title,
-        imageUrl: media.imageUrl,
+        imageUrl: pdfFetched || media.imageUrl,
         photoSaved: !provisional,
+        ...(pdfFile ? { pdf: true } : {}),
       },
       details,
     };

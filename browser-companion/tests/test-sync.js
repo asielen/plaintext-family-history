@@ -249,6 +249,8 @@ test('content.js Ancestry record readers are a verbatim copy of lib/ancestry-rec
   // scoping, whose drift would date a photo from a relative's card (PR #258).
   for (const name of ['function ancMediaDetails', 'function ancMediaDetailsBoxes', 'const ANC_MEDIA_SAVED_HEADING_RE',
     'function ancMediaImageUrl', 'function ancParseMediaPage',
+    // ...and a shared PDF's file, from the page's own requests (#901).
+    'function ancMediaPdfUrl', 'function ancMediaPdfFromInfo',
     // Ancestry's own Details panel, and what in it is never read (#261).
     'function ancMediaPanelDetails', 'const ANC_MEDIA_PANEL_NEVER', 'const ANC_MEDIA_PANEL_FIELDS',
     // ...and which items it files as documents, not photos.

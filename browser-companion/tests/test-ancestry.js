@@ -903,3 +903,112 @@ test('ancRecordMemorial: the memorial in a Find a Grave Index entry\'s own field
   assert.strictEqual(anc.ancRecordMemorial(page60525('', '<a href="https://www.findagrave.com/memorial/5505/x">x</a>'), ids), null);
   assert.strictEqual(anc.ancRecordMemorial(page60525(url(5505) + url(5506)), ids), null);
 });
+
+// ── a shared item whose file is a PDF (issue #901) ───────────────────────────
+// tests/fixtures/capture-samples/ancestry-media-pdf.html: the viewer draws a
+// scanned will on a <canvas>; no <img> of it is on the page. The file is the
+// PDF the page fetched from Ancestry's media service, which the page names
+// only in its own requests (its performance entries).
+
+const PDF_ID = 'd0c5d0c5-1234-4abc-8def-0123456789ab';
+const PDF_PAGE = 'https://www.ancestry.com/mediaui-viewer/tree/90000001/person/90000002/media/' + PDF_ID;
+const PDF_STREAM = 'https://www.ancestry.com/api/media/retrieval/v2/stream/namespaces/4242/media/' + PDF_ID +
+  '.pdf?client=trees-mediaservice&filename=will-page-1.pdf';
+const PDF_REQUESTS = [
+  'https://www.ancestry.com/cs/logo.svg',
+  'https://www.ancestry.com/api/media/viewer/api/trees/90000001/media/' + PDF_ID,
+  'https://www.ancestry.com/api/media/viewer/v2/trees/90000001/media?id=' + PDF_ID,
+  // Another item's PDF, fetched earlier in the same tab, is never this one's.
+  'https://www.ancestry.com/api/media/retrieval/v2/stream/namespaces/4242/media/1badf00d-5678-4def-9abc-ba9876543210.pdf?client=trees-mediaservice',
+  PDF_STREAM,
+];
+
+test('#901: a shared PDF has no picture on the page; its file is the PDF the page fetched, on the page\'s own site', () => {
+  const doc = page('ancestry-media-pdf');
+  assert.strictEqual(anc.ancMediaImageUrl(doc, PDF_ID, 'https://www.ancestry.com'), null);
+  assert.strictEqual(anc.ancMediaShowsDocument(doc), true);
+  assert.strictEqual(anc.ancMediaShowsDocument(page('ancestry-media-photo')), false);
+  assert.strictEqual(anc.ancMediaPdfUrl(PDF_REQUESTS, PDF_ID, 'https://www.ancestry.com'), PDF_STREAM);
+  assert.strictEqual(anc.ancMediaPdfUrl(PDF_REQUESTS, PDF_ID.toUpperCase(), 'https://www.ancestry.com'), PDF_STREAM);
+  // Fetched from elsewhere: still asked for on the page's own site.
+  assert.strictEqual(anc.ancMediaPdfUrl([PDF_STREAM.replace('https://www.ancestry.com', 'https://cdn.example.net')],
+    PDF_ID, 'https://www.ancestry.com'), PDF_STREAM);
+  // Not fetched yet, or only another item's: none.
+  assert.strictEqual(anc.ancMediaPdfUrl(PDF_REQUESTS.slice(0, 4), PDF_ID, 'https://www.ancestry.com'), null);
+  assert.strictEqual(anc.ancMediaPdfUrl(null, PDF_ID, 'https://www.ancestry.com'), null);
+  assert.strictEqual(anc.ancMediaPdfUrl(['not a url', ''], PDF_ID, 'https://www.ancestry.com'), null);
+});
+
+test('#901: ancMediaFrom gives a shared PDF\'s file and says it is a PDF; its Kind is a document, never a photo', () => {
+  const doc = page('ancestry-media-pdf');
+  const r = anc.ancMediaFrom(doc, PDF_PAGE + '?hid=1',
+    { title: doc.title, origin: 'https://www.ancestry.com', resources: PDF_REQUESTS });
+  assert.strictEqual(r.ok, true, r.error);
+  assert.deepStrictEqual(r.media, {
+    mediaId: PDF_ID, treeId: '90000001', personId: '90000002', url: PDF_PAGE, title: 'Will of Thomas Hartley',
+    imageUrl: PDF_STREAM, pdf: true, fileStem: 'ancestry-' + PDF_ID + '-photo',
+  });
+  assert.strictEqual(r.details.category, 'Other');
+  // "Other" alone would be a photo; the file says it is a document.
+  assert.strictEqual(anc.ancMediaHints(r.details).sourceType, 'photo');
+  assert.deepStrictEqual(anc.ancMediaHints(r.details, true),
+    { sourceType: 'other', sourceDate: '1958-02-04', sourceClass: null });
+  // A category that names a document keeps its own kind.
+  assert.strictEqual(anc.ancMediaHints({ category: 'Obituary', title: 'x' }, true).sourceType, 'newspaper');
+  // The page drew it, but its request is not known: no file, and still a document.
+  const unknown = anc.ancMediaFrom(doc, PDF_PAGE, { origin: 'https://www.ancestry.com' });
+  assert.strictEqual(unknown.media.imageUrl, null);
+  assert.strictEqual(unknown.media.pdf, true);
+  // A photo's page is unchanged by requests that name some PDF.
+  const photo = anc.ancMediaFrom(page('ancestry-media-photo'), PHOTO_URL, { origin: 'https://www.ancestry.com',
+    resources: PDF_REQUESTS });
+  assert.strictEqual(photo.media.pdf, undefined);
+  assert.match(photo.media.imageUrl, /\/image\/namespaces\/4242\/media\/7c0ffee0/);
+});
+
+test('#901: the viewer\'s media-info answer names the PDF when its own requests do not', () => {
+  const origin = 'https://www.ancestry.com';
+  const want = 'https://www.ancestry.com/api/media/retrieval/v2/stream/namespaces/4242/media/' + PDF_ID +
+    '.pdf?client=trees-mediaservice';
+  // An address of the stream anywhere in the answer.
+  assert.strictEqual(anc.ancMediaPdfFromInfo({ media: { links: { stream: PDF_STREAM } } }, PDF_ID, origin), PDF_STREAM);
+  // Or the namespace and a PDF file type.
+  assert.strictEqual(anc.ancMediaPdfFromInfo({ id: PDF_ID, namespace: 4242, mimeType: 'application/pdf' }, PDF_ID, origin),
+    want);
+  assert.strictEqual(anc.ancMediaPdfFromInfo([{ mediaId: PDF_ID, nameSpace: '4242', extension: 'pdf' }], PDF_ID, origin),
+    want);
+  // A picture, another item's PDF, or no namespace: none.
+  assert.strictEqual(anc.ancMediaPdfFromInfo({ id: PDF_ID, namespace: 4242, mimeType: 'image/jpeg' }, PDF_ID, origin), null);
+  assert.strictEqual(anc.ancMediaPdfFromInfo({ stream: PDF_STREAM.replace(PDF_ID, '1badf00d-5678-4def-9abc-ba9876543210') },
+    PDF_ID, origin), null);
+  assert.strictEqual(anc.ancMediaPdfFromInfo({ id: PDF_ID, mimeType: 'application/pdf' }, PDF_ID, origin), null);
+  assert.strictEqual(anc.ancMediaPdfFromInfo(null, PDF_ID, origin), null);
+});
+
+test('#901 audit: only a canvas the size of the viewer is a document - never a small one in the header or the Details panel', () => {
+  // The photo page with no picture of the photo yet (still loading), and a
+  // 1x1 canvas in the header (a tracker, a sprite): a photo on its way.
+  const raw = fs.readFileSync(path.join(SAMPLES, 'ancestry-media-photo.html'), 'utf8')
+    .replace(new RegExp('<img[^>]*' + MEDIA_ID + '[^>]*>', 'g'), '');
+  assert.ok(!raw.includes('media/' + MEDIA_ID), 'the fixture edit took');
+  const loading = parse(raw.replace('<nav>', '<nav><canvas width="1" height="1"></canvas>'));
+  assert.strictEqual(anc.ancMediaShowsDocument(loading), false);
+  const r = anc.ancMediaFrom(loading, PHOTO_URL, { origin: 'https://www.ancestry.com' });
+  assert.strictEqual(r.media.imageUrl, null);
+  assert.strictEqual(r.media.pdf, undefined);
+  assert.strictEqual(anc.ancMediaHints(r.details, r.media.pdf).sourceType, 'photo');
+  // A large canvas in the header or the Details panel is not the viewer either.
+  const big = '<canvas width="1224" height="1584"></canvas>';
+  assert.strictEqual(anc.ancMediaShowsDocument(parse(raw.replace('<nav>', '<nav>' + big))), false);
+  assert.strictEqual(anc.ancMediaShowsDocument(parse('<header>' + big + '</header>')), false);
+  assert.strictEqual(anc.ancMediaShowsDocument(parse('<div id="mediaViewerDetailsPanel">' + big + '</div>')), false);
+  // A small canvas in the viewer is not a page of a document; a large one is.
+  assert.strictEqual(anc.ancMediaShowsDocument(parse('<main><canvas width="120" height="1584"></canvas></main>')), false);
+  assert.strictEqual(anc.ancMediaShowsDocument(parse('<main>' + big + '</main>')), true);
+  // A live canvas sized by the page's script, with no attributes.
+  const live = parse('<main><canvas></canvas></main>');
+  const c = find(live, (e) => String(e.tagName).toUpperCase() === 'CANVAS');
+  c.width = 900;
+  c.height = 1200;
+  assert.strictEqual(anc.ancMediaShowsDocument(live), true);
+});

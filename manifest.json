@@ -457,7 +457,7 @@
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
-      "sha256": "a2653b4e66bde2b94b4d2f1742ba30c3915891fb5fba266537313015fd9a143f",
+      "sha256": "a0fce2732a79caa34d1f957c96bea8b79167ca9ee3e50775533575214baf76fd",
       "spec_version": "2.89",
       "src": "browser-companion/manifest.json"
     },
@@ -492,14 +492,14 @@
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "b3c7ac13de5c26d0a3c38f45194d5e4de84eece2e248b8875f5ecdde7c14770c",
+      "sha256": "9d4b036b4225b13a948478b8c521bf479d856a94aa73bbff20455f9068a67e91",
       "spec_version": "2.89",
       "src": "browser-companion/src/content.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/ancestry-record.js",
       "category": "operating",
-      "sha256": "a2ce1248e28d78c19b01e8325cc68be148bb3dffc6e4cbe3018b2d236631c585",
+      "sha256": "e1fa9ffa68d97e5d0150b7e31f4b7aff567bfd211dc43bf5bb352279e3982252",
       "spec_version": "2.89",
       "src": "browser-companion/src/lib/ancestry-record.js"
     },
@@ -541,7 +541,7 @@
     {
       "path": ".fha/browser-companion/src/lib/capture-batch.js",
       "category": "operating",
-      "sha256": "8de17f1d9c196b62468b45717e278f1a23e098488003e7df9cd30420c6c7187c",
+      "sha256": "51b6960bc2d202542eaf2da178f3002a4ebea2ceedd2e5f7d611c1ff616d8b4a",
       "spec_version": "2.89",
       "src": "browser-companion/src/lib/capture-batch.js"
     },
@@ -667,7 +667,7 @@
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
-      "sha256": "ee1f6f15afcb6d14b4ee73715080699414436cd427a977ef057f8f1e8036c7da",
+      "sha256": "5a589c982fbe2bc281e483a1ebc16b8b4dffe8e9f29a4bf3eb86ae01d81b7250",
       "spec_version": "2.89",
       "src": "browser-companion/src/panel.js"
     },
@@ -1304,7 +1304,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "5c8246bcdaa1250bfbbea6ccfc1825bf581f8c813015db9e8123f2b3955b00dc",
+      "sha256": "da6d1e3c73936c1b8f6a9493412e21c6f07b6780d661e3ab69dabae00619ca89",
       "spec_version": "2.89",
       "src": "tools/README.md"
     },
@@ -1647,7 +1647,7 @@
     {
       "path": ".fha/tools/relate.py",
       "category": "operating",
-      "sha256": "e3393d34e95d3929ec2d825899f930a1349889a3d3e8bc61379dcfd36e0de2ac",
+      "sha256": "19bc6bf538cbe3f67bdcddbdb388028df6b09baf66dca38ee377ba4e3d4532f5",
       "spec_version": "2.89",
       "src": "tools/relate.py"
     },
@@ -2758,13 +2758,13 @@
     {
       "path": "docs/CHEATSHEET.md",
       "category": "operating",
-      "sha256": "035db428468a3dd594c24a4c92ea52bbc2cd3e3435f98170eb3ad863f6ec6f2a",
+      "sha256": "0e301e455120bef811d34eeed154c8f0b4287f29c8d02ea2b35681d9ad1b123d",
       "spec_version": "2.89"
     },
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "b79a0b82a50e858b48c371c40d1f8f83b8cfa47803d6b560abec91a5484f9080",
+      "sha256": "1c8f5ef55ca042ef9fd712dd3f437250487850133d7e71ea11f0b440b76840d3",
       "spec_version": "2.89"
     },
     {
@@ -2831,7 +2831,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "75f893f4066424d548219565e42017d72572ca68d650e6926c8c915214c0cdd5",
+      "sha256": "a4d6b7a777729965d118502597508472f9e39a27d83587b55ebb60faacb83046",
       "spec_version": "2.89",
       "src": "TOOLING.md"
     },

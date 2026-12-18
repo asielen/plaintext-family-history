@@ -1241,3 +1241,80 @@ test('round 5 (Codex PRRT_kwDOS6vm6c61yqx6): with an empty description, who adde
   assert.strictEqual(data.details.originallyAddedBy, 'cousin_member_three on 3 Mar 2015');
   assert.ok(!('description' in data.details));
 });
+
+// ── a shared item whose file is a PDF (issue #901) ───────────────────────────
+// tests/fixtures/capture-samples/ancestry-media-pdf.html: a scanned will the
+// viewer draws on a <canvas>. The content script answers as content.js does:
+// the item is read with the page's own requests, and its file is the PDF.
+
+const PDF_ID = 'd0c5d0c5-1234-4abc-8def-0123456789ab';
+const PDF_PAGE = 'https://www.ancestry.com/mediaui-viewer/tree/90000001/person/90000002/media/' + PDF_ID;
+const PDF_STREAM = 'https://www.ancestry.com/api/media/retrieval/v2/stream/namespaces/4242/media/' + PDF_ID +
+  '.pdf?client=trees-mediaservice&filename=will-page-1.pdf';
+const PDF_BYTES = Buffer.from('%PDF-1.4\n% fictional will of Thomas Hartley\n%%EOF\n', 'latin1');
+const PDF_FILE = 'ancestry-' + PDF_ID + '-photo.pdf';
+
+function pdfSite({ file } = {}) {
+  const html = fs.readFileSync(path.join(SAMPLES, 'ancestry-media-pdf.html'), 'utf8');
+  return (msg, tab) => {
+    const doc = parse(html);
+    const read = () => {
+      const info = anc.ancMediaFrom(doc, tab.url, { title: doc.title, origin: 'https://www.ancestry.com',
+        resources: [PDF_STREAM] });
+      if (info.ok) info.hints = anc.ancMediaHints(info.details, info.media.pdf);
+      return info;
+    };
+    switch (msg.action) {
+      case 'prefill': {
+        const info = read();
+        return { ok: true, prefill: { url: tab.url, title: info.media.title, sourceDate: info.hints.sourceDate || '',
+          people: (info.details.linkedTo || []).slice(), repository: 'ancestry.com', recipeHint: 'ancestry',
+          sourceType: info.hints.sourceType || 'photo', ancestryPhoto: true, ancestryMediaId: PDF_ID,
+          ancestryPhotoShown: Object.keys(info.details), ancestryRecord: false } };
+      }
+      case 'ancestryPhotoInfo': return read();
+      case 'ancestryPhoto':
+        return file || { ok: true, base64: PDF_BYTES.toString('base64'), ext: 'pdf', contentType: 'application/pdf',
+          pdf: true, imageUrl: PDF_STREAM };
+      case 'pagehtml': return { ok: true, html };
+      default: return { ok: false, error: 'unexpected ' + msg.action };
+    }
+  };
+}
+
+test('#901: a shared PDF is captured as a document, its file the PDF, and capture.json says so', async () => {
+  const p = await openPanel({ url: PDF_PAGE + '?hid=h1', respond: pdfSite() });
+  assert.strictEqual(p.$('f-type').value, 'other', 'a PDF starts as a document, whatever its category');
+  await p.capture();
+  assert.strictEqual(p.written.length, 1, p.result());
+  const b = p.written[0];
+  assert.deepStrictEqual(p.files(b), [PDF_FILE, 'photo-data.json']);
+  const cap = p.capJson(b);
+  assert.strictEqual(cap.url, PDF_PAGE);
+  assert.strictEqual(cap.title, 'Will of Thomas Hartley');
+  assert.strictEqual(cap.source_type, 'other');
+  assert.strictEqual(cap.source_date, '1958-02-04');
+  // A document's file is its record, for her documents: never the photo library.
+  assert.deepStrictEqual(cap.assets, [
+    { file: PDF_FILE, role: 'record', mode: 'ancestry-media-pdf', is_primary: true },
+    { file: 'photo-data.json', role: 'site-data', mode: 'ancestry-media-data' },
+  ]);
+  const pdf = b.assets.find((a) => a.filename === PDF_FILE);
+  assert.strictEqual(await pdf.blob.text(), PDF_BYTES.toString('base64'));
+  assert.strictEqual(pdf.blob.type, 'application/pdf');
+  const data = JSON.parse(await b.assets.find((a) => a.filename === 'photo-data.json').blob.text());
+  assert.strictEqual(data.media.imageUrl, PDF_STREAM);
+  assert.strictEqual(data.media.pdf, true);
+  assert.match(data.note, /"pdf" is true when the item's file is a PDF/);
+});
+
+test('#901: a document whose file cannot be found stages nothing and says how to add it by hand', async () => {
+  const p = await openPanel({ url: PDF_PAGE, respond: pdfSite({ file: { ok: false, document: true,
+    error: 'this item is a document (a PDF Ancestry draws page by page), and its file could not be found on the ' +
+      'page, so it was not fetched' } }) });
+  await p.capture();
+  assert.strictEqual(p.written.length, 0);
+  assert.match(p.result(), /^Could not capture: the item could not be fetched from Ancestry: this item is a document/);
+  assert.match(p.result(), /Nothing was saved\. Use Ancestry’s Download button on the viewer to save the file, then drop it into the panel and press Capture this record$/);
+  assert.doesNotMatch(p.result(), /right-click|wait until/);
+});
