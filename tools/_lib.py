@@ -14081,7 +14081,7 @@ def unfinished_set_aside_text(archive_root: str | Path, folders: list[Path]) -> 
             'or the window was closed), so some of its changes may be made and others not. '
             'Run `fha set-aside --resume-undo` to put everything back as it was before it '
             'started. Nothing is lost meanwhile: the folder keeps every record it changed, '
-            "word for word as it was, every file's old place, and the claims it took off.')
+            "word for word as it was, every file's old place, and the claims it took off.")
 
 _SET_ASIDE_DATE_RE = re.compile(r'^(\d{4}-\d{2}-\d{2})(?:_|$)')
 _MANIFEST_YAML_RE = re.compile(r'^```ya?ml[ \t]*\n(.*?)^```[ \t]*$', re.M | re.S)
