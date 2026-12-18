@@ -439,6 +439,79 @@ class SharedPhotoTestCase(unittest.TestCase):
                 if p.is_file() and p.suffix in ('.md', '.json', '.html', '.txt', '.jsonl'):
                     self.assertNotIn('cousin_member', p.read_text(encoding='utf-8'), p)
 
+    def _file_shared_pdf(self, kind: str, role: str):
+        """The sample bundle as the add-on stages a shared item whose file is
+        a PDF (#901): the PDF under the item's name, mode
+        `ancestry-media-pdf`, with the Kind and role given; ingested and
+        processed. Returns (archive, the one source's meta, the PDF's bytes)."""
+        import process
+        from unittest import mock
+        photo_name = f'ancestry-{PHOTO_MEDIA_ID}-photo'
+        pdf = b'%PDF-1.4\n% fictional will of Thomas Hartley\n%%EOF\n'
+        td = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, td, True)
+        tmp = Path(td)
+        staging = tmp / 'staging'
+        bundle = staging / PHOTO_BUNDLE.name
+        shutil.copytree(PHOTO_BUNDLE, bundle)
+        (bundle / (photo_name + '.jpg')).unlink()
+        (bundle / (photo_name + '.pdf')).write_bytes(pdf)
+        cap = json.loads((bundle / 'capture.json').read_text(encoding='utf-8'))
+        cap['title'] = 'Will of Thomas Hartley'
+        cap['source_type'] = kind
+        cap['source_date'] = '1958-02-04'
+        for a in cap['assets']:
+            if a['file'] == photo_name + '.jpg':
+                a['file'], a['role'], a['mode'] = photo_name + '.pdf', role, 'ancestry-media-pdf'
+        (bundle / 'capture.json').write_text(json.dumps(cap, indent=2), encoding='utf-8')
+        archive, config = self._archive(tmp)
+        res = capture.run_ingest(archive, config, staging_dir=str(staging))
+        self.assertEqual(res.exit_code, EXIT_CLEAN)
+        self.assertEqual(res.data['ingested'], 1)
+        self.assertFalse((staging / '.not-filed').exists(), 'a PDF is the item itself, never "no picture"')
+        bundle_dir = next(p for p in (archive / 'inbox').iterdir() if p.is_dir())
+        with mock.patch.object(process, '_run_exiftool_embed_source', return_value=None), \
+                mock.patch.object(process, '_run_exiftool_read_keywords', return_value=[]), \
+                mock.patch.object(process, '_run_exiftool_remove_source', return_value=None):
+            self.assertEqual(process.process_bundle(
+                archive, config, bundle_dir, source_date=None, dry_run=False), EXIT_CLEAN)
+        sources = list((archive / 'sources').rglob('*.md'))
+        self.assertEqual(len(sources), 1, sources)
+        rec = read_record(sources[0])
+        self.assertEqual(rec['parse_errors'], [])
+        return archive, rec['meta'], pdf
+
+    def test_a_shared_pdf_files_as_a_document_with_its_pdf(self) -> None:
+        """#901: a shared item whose file is a PDF (a scanned will) is staged
+        by the add-on as a document - Kind `other`, the PDF in role `record`.
+        `fha capture --ingest` and `fha process` file it with her documents,
+        the PDF byte for byte, under the address Seen It knows it by."""
+        archive, meta, pdf = self._file_shared_pdf('other', 'record')
+        self.assertEqual(meta['source_type'], 'other')
+        self.assertEqual(meta['title'], 'Will of Thomas Hartley')
+        by_role = {f['role']: f for f in meta['files']}
+        self.assertEqual(set(by_role), {'record', 'site-data'})
+        self.assertTrue(by_role['record'].get('is_primary'))
+        self.assertTrue(by_role['record']['file'].endswith('.pdf'))
+        filed = list((archive / 'documents').rglob('*.pdf'))
+        self.assertEqual(len(filed), 1, filed)
+        self.assertEqual(filed[0].read_bytes(), pdf)
+        self.assertFalse((archive / 'photos').exists() and any((archive / 'photos').rglob('*.pdf')))
+        self.assertEqual(meta['external_links'][0]['url'], PHOTO_VIEWER_URL)
+
+    def test_a_shared_pdf_she_calls_a_photo_still_files(self) -> None:
+        """#901: she may set the Kind back to Photo before she captures. The
+        PDF then comes as the photo's `front`; it is still filed, as a photo
+        source, and the PDF is kept byte for byte - with her documents, since
+        the photo library holds pictures (`fha process` files a PDF there)."""
+        archive, meta, pdf = self._file_shared_pdf('photo', 'front')
+        self.assertEqual(meta['source_type'], 'photo')
+        kept = [p for p in archive.rglob('*.pdf')]
+        self.assertEqual(len(kept), 1, kept)
+        self.assertTrue(kept[0].is_relative_to(archive / 'documents'), kept[0])
+        self.assertEqual(kept[0].read_bytes(), pdf)
+        self.assertTrue(any(f['file'].endswith('.pdf') for f in meta['files']))
+
     def _file_photo_twice(self, second_photo: bytes | None = None, keyword_on_filed: bool = False):
         """File the sample photo bundle, then a second bundle under the same
         photo name - the same bytes, or `second_photo`. `keyword_on_filed`
