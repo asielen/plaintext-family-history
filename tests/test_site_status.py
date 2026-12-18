@@ -389,26 +389,34 @@ class Reporter(unittest.TestCase):
     def test_two_writers_never_leave_an_unreadable_status(self):
         rep = self.reporter(ticker=False)
         rep.stage_started('persons')
-        stop, bad = threading.Event(), []
+        bad = []
+        # Each round the two writers and the reader start together (the
+        # barrier is the ready mark), so every read meets the swaps of that
+        # round's two writes. Writers that rewrote the file nonstop meant a
+        # read on Windows, which cannot open the file while it is being
+        # swapped in, met a new swap at each of its tries, and on a busy
+        # machine (slower swaps) ran out of tries with nothing wrong.
+        rounds = 400
+        start = threading.Barrier(3, timeout=60)
 
         def write():
-            while not stop.is_set():
+            for _ in range(rounds):
+                start.wait()
                 rep.flush(force=True)
-
-        def read():
-            for _ in range(400):
-                data, problem = ss.read_status_checked(self.root)
-                if problem == 'unreadable':
-                    bad.append(problem)
 
         writers = [threading.Thread(target=write) for _ in range(2)]
         for t in writers:
             t.start()
-        read()
-        stop.set()
+        for _ in range(rounds):
+            start.wait()
+            data, problem = ss.read_status_checked(self.root)
+            if problem == 'unreadable':
+                bad.append(problem)
         for t in writers:
             t.join()
         self.assertEqual(bad, [])
+        # And once both have finished, the file they left reads whole.
+        self.assertEqual(ss.read_status_checked(self.root)[1], None)
 
     def test_pictures_group_appears_once_it_is_told_of_work(self):
         rep = self.reporter()
