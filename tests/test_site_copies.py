@@ -163,6 +163,26 @@ class PartlyReadCopyTests(_Copies):
         self.assertIn('<span class="rrow-n">2 facts</span>', found[0])
 
 
+    def test_one_fact_worded_two_ways_counts_once(self) -> None:
+        # The two copies were drafted separately: the same birth, the same
+        # year, in different words. The folded row gives it once.
+        self.person(ETHEL, 'Ethel Hartley')
+        self.source(COUNTY, 'Birth card, county copy', date='1921')
+        self.source(STATE, 'Birth card, state copy', date='1921', extra=f'copy_of: {COUNTY}')
+        self.conn.execute('INSERT INTO source_copies(source_id, copy_of) VALUES (?,?)',
+                          (STATE, COUNTY))
+        self.claim('c-1111111111', COUNTY, 'birth', '1921', [ETHEL])
+        self.claim('c-2222222222', STATE, 'birth', '1921', [ETHEL])
+        self.conn.execute("UPDATE claims SET value = 'Ethel Hartley was born in 1921' "
+                          "WHERE id = 'c-2222222222'")
+        self.build()
+        page = self.page(f'persons/{ETHEL}.html')
+        rows = re.findall(r'<li class="rrow".*?</li>\s*(?=<li class="rrow"|</ul>)', page, re.S)
+        found = [r for r in rows if 'Another copy of this record' in r]
+        self.assertEqual(len(found), 1)
+        self.assertIn('<span class="rrow-n">1 fact</span>', found[0])
+        self.assertNotIn('Ethel Hartley was born in 1921', found[0])
+
 class PlacePageTests(_Copies):
     FAIRVIEW = 'l-aaaaaaaaaa'
 

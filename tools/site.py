@@ -23276,6 +23276,10 @@ class _SiteBuilder:
                                       '' if c.get('unworded') else str(c.get('value') or ''),
                                       str(c.get('date') or ''), str(c.get('place') or ''))
                 says.append({
+                    # What the fact is, apart from its wording: two copies
+                    # worded differently give one fact (`_fold_copy_rows`).
+                    '_fact': (str(c.get('type') or ''), str(c.get('date') or ''),
+                              str(c.get('place') or '')),
                     'mark': mark, 'supports': c.get('supports') or '',
                     'value': '' if c.get('unworded') else c.get('value') or '',
                     'where': self._markup(where),
@@ -35831,14 +35835,26 @@ class _SiteBuilder:
             # fact its copies give, each once.
             others = [r for r in group if r is not lead]
             if 'says' in lead:
-                seen = {(x.get('value'), str(x.get('where'))) for x in lead['says']}
+                # A copy's reading of a fact the kept row already gives (same
+                # kind, date and place, however it is worded) adds nothing; a
+                # reading that differs stays, under the fact it differs on,
+                # and is not counted as another fact.
+                def fact(x: dict) -> tuple:
+                    return x.get('_fact') or (x.get('value'), str(x.get('where')))
+                seen = {fact(x) for x in lead['says']}
+                kinds = {fact(x)[0] for x in lead['says']}
+                facts = len(lead['says'])
                 for r in others:
                     for x in r.get('says') or []:
-                        key = (x.get('value'), str(x.get('where')))
-                        if key not in seen:
-                            seen.add(key)
-                            lead['says'] = [*lead['says'], x]
-                lead['facts'] = len(lead['says'])
+                        key = fact(x)
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        lead['says'] = [*lead['says'], x]
+                        if not (x.get('mark') == 'conflicts' and key[0] in kinds):
+                            facts += 1
+                        kinds.add(key[0])
+                lead['facts'] = facts
                 lead['differ'] = sum(1 for x in lead['says'] if x.get('mark') == 'conflicts')
             else:
                 lead['differ'] = sum(r.get('differ') or 0 for r in group)
