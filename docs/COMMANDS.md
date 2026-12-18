@@ -60,6 +60,7 @@ current folder.
 - [`fha reconcile`](#fha-reconcile)
 - [`fha media`](#fha-media)
 - [`fha reorganize`](#fha-reorganize)
+- [`fha set-aside`](#fha-set-aside)
 
 ## `fha id`
 
@@ -2970,3 +2971,35 @@ fha lint tells you when this is worth running: W183 counts sources whose files s
 | `--group-threshold` `N` | A source with N or more files of its own gets its own folder (default 2, the rule in SPEC 12.1; 0 or 1 gives every source its own folder) |
 | `--limit` `N` | Only plan/apply the first N eligible files this run, whole records only: a record whose own files would cross N is skipped, never split (default: no cap) |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
+
+## `fha set-aside`
+
+Plan taking people and records that do not belong out of the archive.
+
+```text
+Take people and records that do not belong out of the archive: a branch from
+an online tree whose tie to the family was disproved. Shows the plan; nothing
+is written.
+
+  fha set-aside --group-of P-ID --reason "..."   Everyone tied to that person
+  fha set-aside P-ID P-ID S-ID --reason "..."    These people and records
+  fha set-aside --from-file FILE --reason "..."  The ids in a file, one a line
+
+The plan lists every person and record that would go, the records kept with
+them taken off, each claim and event entry that changes, each link that
+becomes a plain name (by file and line), each document file and its new
+place, the photos left where they are, and any record they share with the
+family. A person tied to root_person's family is refused unless you add
+--despite-tie; the root person, the site's home and featured people and the
+numbered direct line are never set aside.
+```
+
+| Argument | What it does |
+|---|---|
+| `[ID ...]` | p- and s- ids to set aside |
+| `--group-of` `P-ID` | Everyone joined to this person by accepted family and tie relationships |
+| `--from-file` `FILE` | A file with one p- or s- id on each line (# starts a comment) |
+| `--reason` `TEXT` | Why they do not belong (required) |
+| `--despite-tie` | Set aside people tied to the family, and those ties, anyway |
+| `--root` `PATH` | Archive root (overrides auto-detection) |
+| `--json` | Machine-readable JSON output |
