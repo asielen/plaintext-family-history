@@ -12,9 +12,12 @@ its name: every person and record that would go, every record that stays
 with them taken off, each claim that leaves or loses a person, each entry
 removed from an event's lists, each link that becomes a plain name (by file
 and line), each document file and its new place, the photos left where they
-are, and any record the set shares with his family. This version shows the
-plan only: nothing is written. Carrying it out (`--apply`) and putting it
-back (`--undo`, `--list`) are not built yet, and say so.
+are, and any record the set shares with his family. Nothing is written
+until he runs the same command with `--apply`, which makes the plan again,
+carries it out with a journal on disk (a failure or Ctrl+C puts everything
+back; a run cut off harder is put back by `--resume-undo`) and writes the
+folder's MANIFEST.md. Putting a finished set-aside back (`--undo`, `--list`)
+is not built yet, and says so.
 
 Refused before anything, with the reason named: a person joined to
 `root_person`'s family by an accepted relationship (the chain printed in
@@ -39,6 +42,14 @@ CODE MAP
     _selection               - ids, --group-of, --from-file -> people, sources
     _refusals_*              - each refusal, before the plan
     _plan_*                  - each part of the plan
+    _apply                   - carry the plan out (--apply): edits read back
+                               first, then the journal (UNFINISHED.json),
+                               the writes, the manifest, the site's
+                               pending-rebuild logs
+    _restore / resume_undo   - put a run back from its journal
+    _edited_records / _file_ops / _apply_line_ops / _edit_claims
+                             - each record that stays, edited in memory
+    _manifest_text           - MANIFEST.md: plain words, then the YAML block
   Interface
     _print_plan / _cmd_set_aside - render the Result (text or --json)
     register / _run / _standalone_main - CLI wiring
@@ -49,9 +60,11 @@ from __future__ import annotations
 import argparse
 import collections
 import contextlib
-import io
 import datetime
+import difflib
+import io
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -108,11 +121,37 @@ from _lib import (  # noqa: E402
     spouse_parties,
     strip_link_wrapper,
     stub_slug_name,
+    unfinished_set_aside_text,
+    unfinished_set_asides,
     unreadable_dir_recorder,
     walk_files,
     DOCUMENTS_SET_ASIDE_DIR,
+    FRONT_RE,
+    PENDING_REBUILD_PREFIX,
     SET_ASIDE_DIR,
+    SET_ASIDE_JOURNAL,
+    SET_ASIDE_MANIFEST,
+    claim_item_key_indent,
+    claims_edit_problem,
+    claims_in_text,
+    fha_launcher,
+    frontmatter_edit_problem,
+    humanize_edtf,
+    add_no_wait_argument,
+    heavy_run_lock_or_refusal,
+    index_after_write,
+    parse_frontmatter_strict,
+    pending_rebuild_add,
+    pending_rebuild_logs,
+    plan_rename_links,
+    remove_claims_from_relationships,
+    rename_link_writer,
+    resolve_path,
+    set_aside_manifest_block,
+    shell_quote,
+    write_text_exact_atomic,
     _find_claims_block,
+    _relationship_block_items,
 )
 
 configure_utf8_stdout()
@@ -127,15 +166,18 @@ _EVENT_LIST_FIELDS = (('subjects', 'P'), ('people', 'P'), ('sources', 'S'), ('cl
 _REQUIRED_TABLES = ('persons', 'relationships', 'claims', 'claim_persons',
                     'sources', 'source_people')
 
-_TOP_KEY_RE = re.compile(r'^([A-Za-z_][\w-]*):\s*(.*)$')
+# A comment where the value would be (`people:   # named on the page`) is
+# no value: the key holds the list under it.
+_TOP_KEY_RE = re.compile(r'^([A-Za-z_][\w-]*):\s*(?:#.*)?(.*)$')
 # A list item, indented or at the left edge (`people:` then `- [[p-…]]` is
 # YAML too).
 _LIST_ITEM_RE = re.compile(r'^\s*-\s+(.*?)\s*$')
 _TO_LINE_RE = re.compile(r'^(?:\s*-\s+|\s+)to:\s*(.*?)\s*$')
 
 _NOT_BUILT = ('{flag} is not built yet: this version of `fha set-aside` shows the plan '
-              'only. Run it without {flag} to see what would be set aside. Nothing was '
-              'written.')
+              'and carries it out (--apply), but cannot yet put a set-aside back or list '
+              'them. Each set-aside folder\'s MANIFEST.md lists every change, to undo by '
+              'hand. Nothing was written.')
 
 
 class _Refused(Exception):
@@ -779,6 +821,76 @@ def _plan_relationship_entries(arch: _Archive, going: set[str], leaving: set[str
     return edits
 
 
+# The claim fields that hold other claims' ids (SPEC §8.4). A claim that
+# stays and points at one that leaves loses that id, so `fha lint` finds
+# nothing that stays still naming a claim that left.
+_CLAIM_LINK_FIELDS = ('corroborates', 'contradicts')
+
+
+def _claim_ids_in(value) -> list[str]:
+    """The claim ids a `corroborates:`-style value names, as written: a
+    list, one id, or `[[c-…]]` links."""
+    items = value if isinstance(value, list) else ([] if value is None else [value])
+    return [normalize_id(strip_link_wrapper(_as_ref(v)).strip()) for v in items]
+
+
+def _plan_claim_links(arch: _Archive, going_sources: set[str],
+                      leaving: set[str]) -> list[dict]:
+    """Each id of a claim that leaves, named by a record that stays: a kept
+    claim's `corroborates:` or `contradicts:`, and a source's `merged_from:`
+    list of the claims a merge brought in. With file and line, so the owner
+    can see each one and `--apply` takes exactly those off."""
+    edits = []
+    for sid in sorted(arch.sources):
+        if sid in going_sources:
+            continue
+        src = arch.sources[sid]
+        rel = _rel(src['path'], arch.root)
+        lines = src['lines']
+        block = _find_claims_block(lines)
+        spans = _claim_item_spans(lines, block)[1] if block else []
+        by_id = {}
+        for k, (s, e) in enumerate(spans):
+            m = next((re.match(r'^\s*-?\s*id:\s*(\S+)', _bare(lines[n]))
+                      for n in range(s, e) if re.match(r'^\s*-?\s*id:', _bare(lines[n]))), None)
+            if m:
+                by_id[normalize_id(m.group(1).strip('"\''))] = (s, e)
+        for claim in src['claims']:
+            cid = normalize_id(str(claim.get('id') or ''))
+            if not cid or cid in leaving:
+                continue
+            for field in _CLAIM_LINK_FIELDS:
+                ids = [c for c in dict.fromkeys(_claim_ids_in(claim.get(field)))
+                       if c in leaving]
+                if not ids:
+                    continue
+                s, e = by_id.get(cid, (0, 0))
+                line = next((n + 1 for n in range(s, e)
+                             if re.match(rf'^\s*-?\s*{field}:', _bare(lines[n]))), None)
+                edits.append({'path': rel, 'source': sid, 'claim': cid, 'field': field,
+                              'ids': ids, 'line': line})
+        merged = src['meta'].get('merged_from')
+        if isinstance(merged, list) and any(
+                set(_claim_ids_in(m.get('claims'))) & leaving for m in merged
+                if isinstance(m, dict)):
+            span = frontmatter_fence_span(lines)
+            inside = False
+            for i in range(span[0] + 1, span[1]) if span else ():
+                text = _bare(lines[i])
+                if _TOP_KEY_RE.match(text):
+                    inside = text.startswith('merged_from:')
+                    continue
+                if not inside:
+                    continue
+                ids = [c for c in extract_bare_ids(text) if normalize_id(c) in leaving]
+                if ids:
+                    edits.append({'path': rel, 'source': sid, 'claim': None,
+                                  'field': 'merged_from',
+                                  'ids': [normalize_id(c) for c in dict.fromkeys(ids)],
+                                  'line': i + 1})
+    return edits
+
+
 def _plan_sources(arch: _Archive, going: set[str], asked: list[str]) -> tuple[list, list, set]:
     """The records that go and those kept with people taken off, and the
     ids of every claim that leaves."""
@@ -1038,19 +1150,33 @@ def _plan_files(arch: _Archive, going_sources: list[str],
 
 def run_set_aside(archive_root: Path, fha_config: dict, ids: list[str], *,
                   group_of: str | None = None, from_file: str | None = None,
-                  reason: str | None = None, despite_tie: bool = False) -> Result:
+                  reason: str | None = None, despite_tie: bool = False,
+                  apply: bool = False, command: str | None = None) -> Result:
     """Work out what setting these people and records aside would do, and
-    return it as a Result. Reads only; nothing is written."""
+    return it as a Result. Without `apply` it reads only; nothing is
+    written. With `apply` the plan is made the same way, every refusal
+    holds, and then it is carried out (`_apply`): `data['status']` is
+    'applied' and `data['manifest']` names the MANIFEST.md written.
+    `command` is the command line kept in the manifest (made from the
+    arguments when not given)."""
     result = Result(data={'status': 'plan'})
+    state: dict = {}
     try:
-        return _run(archive_root, fha_config, ids, group_of, from_file, reason,
-                    despite_tie, result)
+        journals = _unfinished(Path(archive_root))
+        if journals:
+            raise _unfinished_refusal(Path(archive_root), journals)
+        _run(archive_root, fha_config, ids, group_of, from_file, reason, despite_tie,
+             result, state)
+        if apply:
+            _apply(Path(archive_root), fha_config, result, state,
+                   command or _command_words(ids, group_of, from_file, reason, despite_tie))
+        return result
     except _Refused as e:
         return result_fail(result, e.status, e.message)
 
 
 def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
-         despite_tie, result: Result) -> Result:
+         despite_tie, result: Result, state: dict | None = None) -> Result:
     archive_root = Path(archive_root)
     if not (ids or group_of or from_file):
         raise _Refused('Say who to set aside: p- and s- ids, --group-of P-ID (everyone tied '
@@ -1150,6 +1276,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
 
     going_sources, kept, leaving = _plan_sources(arch, going, asked_sources)
     relationship_edits = _plan_relationship_entries(arch, going, leaving)
+    claim_link_edits = _plan_claim_links(arch, set(going_sources), leaving)
     events_going, event_edits = _plan_events(arch, going, set(going_sources), leaving)
     folder = _folder_name(arch, people, going_sources)
     dest = f'{SET_ASIDE_DIR}/{folder}'
@@ -1191,6 +1318,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
         'kept_sources': kept,
         'event_edits': event_edits,
         'relationship_edits': relationship_edits,
+        'claim_link_edits': claim_link_edits,
         'list_edits': list_edits,
         'links': links,
         'generated_lines': generated_lines,
@@ -1205,13 +1333,1254 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
             | {e['person'] for e in relationship_edits}
             | {e['to'] for e in relationship_edits if e['to']}
             | {e['id'] for e in list_edits}
+            | {e['source'] for e in claim_link_edits}
             | {s for d in documents_staying for s in d['used_by']}
             | {p for s in kept for c in s['claims_losing'] for p in c['keeps_tie']}
             | {p for s in family['shares'] for p in s['theirs'] + s['family']}
             | {h[k] for h in family.get('chain') or () for k in ('from', 'to')}
             | ({family['root']} if family['root'] else set()))},
     })
+    if state is not None:
+        # What `--apply` carries out, read in this same run.
+        state.update(arch=arch, going=going, going_sources=list(going_sources),
+                     events_going=list(events_going), leaving=leaving, folder=folder)
     return result
+
+
+# ── Carrying the plan out (--apply) ──────────────────────────────────────────
+#
+# The plan is made again, in the same run, and every refusal holds. Then:
+#   1. every record that stays is edited in memory, as the plan lists it, and
+#      each edit is read back (its header fields and claims compared with what
+#      the plan meant) before anything is written; one that does not read back
+#      refuses the whole run, naming the file;
+#   2. MANIFEST.md is written out in memory: plain words, then the YAML block
+#      (`_lib.set_aside_manifest_block`) with every move, every edit (file,
+#      line, the lines before and after) and the claims that left, verbatim,
+#      which is what `--undo` reads;
+#   3. before anything changes, a journal (UNFINISHED.json in the dated
+#      folder, flushed to disk) holds every staying record's text before and
+#      after, every move and the claims that leave, word for word; then the
+#      writes run, MANIFEST.md last, and the journal is removed. Any failure,
+#      or Ctrl+C, puts everything back from the journal (`_restore`); a run
+#      cut off harder (a power cut) leaves the journal, and the next
+#      `fha set-aside` refuses until `--resume-undo` puts it back;
+#   4. each site folder built before notes the ids in its pending-rebuild log,
+#      and the index catches up (`_lib.index_after_write`, in the CLI layer).
+
+class _EditProblem(Exception):
+    """A record that stays cannot be edited as the plan says."""
+
+
+# The seams the rollback tests break: every write and every move goes
+# through one of these two.
+def _write(path: Path, text: str) -> None:
+    write_text_exact_atomic(path, text)
+
+
+def _rename(src: Path, dest: Path) -> None:
+    src.rename(dest)
+
+
+def _bare(line: str) -> str:
+    return line[:-1] if line.endswith('\r') else line
+
+
+def _same_end(old: str, new: str) -> str:
+    """`new` with `old`'s carriage return, so a CRLF record stays CRLF."""
+    return new + '\r' if old.endswith('\r') and not new.endswith('\r') else new
+
+
+def _scan_flow(line: str, open_at: int) -> tuple[int, list[str]] | None:
+    """(index of the closing `]`, the items as written) for the YAML flow
+    list opening at `open_at`; None when it does not close on this line. A
+    comma inside a link, a quoted name or a nested list is not a separator."""
+    depth, quote, start, items = 0, '', open_at + 1, []
+    j = open_at
+    while j < len(line):
+        ch = line[j]
+        if quote:
+            if ch == '\\' and quote == '"':
+                j += 2
+                continue
+            if ch == quote:
+                if quote == "'" and line[j + 1:j + 2] == "'":
+                    j += 2
+                    continue
+                quote = ''
+        elif ch in '"\'' and depth == 1 and not line[start:j].strip():
+            quote = ch
+        elif ch in '[{':
+            depth += 1
+        elif ch in ']}':
+            depth -= 1
+            if depth == 0:
+                if line[start:j].strip():
+                    items.append(line[start:j].strip())
+                return j, items
+        elif ch == ',' and depth == 1:
+            items.append(line[start:j].strip())
+            start = j + 1
+        j += 1
+    return None
+
+
+def _item_targets(arch: _Archive, value) -> set[str]:
+    """Every record one list entry names: its id (an old aliased id read as
+    its record), the ids in its link (a file-name link, a claim link), or the
+    person a `[[Name]]` link names. `value` is the entry as written (text) or
+    as YAML read it."""
+    ref = _yaml_item(value) if isinstance(value, str) else _as_ref(value)
+    out: set[str] = set()
+    bare = normalize_id(strip_link_wrapper(ref).strip())
+    if is_valid_id(bare):
+        out.add(arch.canon(bare))
+    out.update(rid for rid, _display, _span in arch.line_links(ref))
+    if not out:
+        pid = arch.person(ref)
+        if pid:
+            out.add(pid)
+    return out
+
+
+def _flow_without(line: str, open_at: int, drop) -> tuple[str, int, int]:
+    """`line` with the flow list at `open_at` less the items `drop(item)`
+    says go: (new line, items before, items after)."""
+    scanned = _scan_flow(line, open_at)
+    if scanned is None:
+        raise _EditProblem('a list there runs over more than one line')
+    close, items = scanned
+    kept = [item for item in items if not drop(item)]
+    return line[:open_at + 1] + ', '.join(kept) + line[close:], len(items), len(kept)
+
+
+def _key_of_line(lines: list[str], span, i: int) -> str | None:
+    """The top-level header key line `i` belongs to, or None outside the
+    header."""
+    if span is None or not span[0] < i < span[1]:
+        return None
+    for j in range(i, span[0], -1):
+        top = _TOP_KEY_RE.match(_bare(lines[j]))
+        if top:
+            return top.group(1)
+    return None
+
+
+def _block_end(lines: list[str], i: int, limit: int) -> int:
+    """The index after line `i` and the lines indented deeper under it; for
+    a key, also a list written flush with it (`people:` then `- [[p-…]]`
+    at the same column, which YAML reads as the key's list)."""
+    indent = len(lines[i]) - len(lines[i].lstrip())
+    is_key = not re.match(r'-(\s|$)', _bare(lines[i]).lstrip())
+    j = i + 1
+    while j < limit:
+        text = _bare(lines[j])
+        at = len(text) - len(text.lstrip())
+        if text.strip() and at <= indent and not (
+                is_key and at == indent and re.match(r'-(\s|$)', text.lstrip())):
+            break
+        j += 1
+    while j > i + 1 and not _bare(lines[j - 1]).strip():
+        j -= 1
+    return j
+
+
+def _apply_line_ops(arch: _Archive, lines: list[str], ops: list[dict]) -> list[str]:
+    """The record's lines with the plan's line edits made: list entries and
+    header entries taken off, links made plain names. The line numbers are
+    the plan's, read against these same lines."""
+    lines = list(lines)
+    span = frontmatter_fence_span(lines)
+    limit = span[1] if span else len(lines)
+    deleted: set[int] = set()
+    emptied: set[int] = set()
+    rel_items = None
+    merged_heads: dict[int, tuple[str, int]] = {}
+    for op in sorted(ops, key=lambda o: o['line']):
+        i = op['line'] - 1
+        if not 0 <= i < len(lines) or i in deleted:
+            raise _EditProblem(f'line {op["line"]} is not as the plan read it')
+        line = _bare(lines[i])
+        kind, rid = op['kind'], op.get('id')
+        if kind == 'item':
+            top = _TOP_KEY_RE.match(line)
+            if top and top.group(2).strip().startswith('['):
+                new, before, after = _flow_without(
+                    line, line.index('[', top.start(2)),
+                    lambda item: rid in _item_targets(arch, item))
+                if after == before:
+                    raise _EditProblem(f'line {op["line"]} no longer names {rid}')
+                lines[i] = _same_end(lines[i], new)
+                continue
+            item = _LIST_ITEM_RE.match(line)
+            if top or not item or rid not in _item_targets(arch, item.group(1)):
+                raise _EditProblem(f'line {op["line"]} is not the list entry the plan read')
+            deleted.update(range(i, _block_end(lines, i, limit)))
+            emptied.add(i)
+        elif kind == 'entry':
+            if not re.match(r'^\s*-\s', line):
+                raise _EditProblem(f'the {op["field"]}: entries on line {op["line"]} are '
+                                   'written on one line, which this edit does not change')
+            deleted.update(range(i, _block_end(lines, i, limit)))
+            emptied.add(i)
+        elif kind == 'scalar':
+            if not _TOP_KEY_RE.match(line):
+                raise _EditProblem(f'line {op["line"]} is not the {op["field"]}: line')
+            deleted.update(range(i, _block_end(lines, i, limit)))
+        elif kind == 'rel-entry':
+            if rel_items is None:
+                rel_items = _relationship_block_items(lines)
+                if rel_items is None:
+                    raise _EditProblem('its relationships: list is not written as a simple '
+                                       'list')
+            key, _block, items = rel_items
+            hit = next(((s, e) for s, e in items if s <= i < e), None)
+            if hit is None:
+                raise _EditProblem(f'line {op["line"]} is not a relationships: entry')
+            deleted.update(range(*hit))
+            if all(n in deleted for s, e in items for n in range(s, e)):
+                lines[key] = _same_end(lines[key], 'relationships: []')
+        elif kind == 'refs':
+            m = re.match(r'^\s*-\s*refs:\s*\[', line)
+            if not m:
+                raise _EditProblem(f'line {op["line"]} is not a refs: line')
+            new, before, after = _flow_without(
+                line, m.end() - 1,
+                lambda item: arch.canon(normalize_id(
+                    strip_link_wrapper(_yaml_item(item)).strip())) == rid)
+            if after == before:
+                raise _EditProblem(f'line {op["line"]} no longer names {rid}')
+            lines[i] = _same_end(lines[i], new)
+        elif kind == 'value':
+            hits = [h for h in arch.line_links(line) if h[0] == rid]
+            if not hits:
+                raise _EditProblem(f'line {op["line"]} no longer links {rid}')
+            for _tid, display, (a, b) in reversed(hits):
+                written = line[a:b]
+                if not display and not id_type_of(strip_link_wrapper(written)):
+                    display = strip_link_wrapper(written)
+                line = line[:a] + (display or arch.name(rid)) + line[b:]
+            lines[i] = _same_end(lines[i], line)
+        elif kind == 'merged-claims':
+            # A `merged_from:` entry's list of the claims a merge brought in.
+            def is_gone(item, ids=op['ids']) -> bool:
+                return bool(set(_claim_ids_in(_yaml_item(item))) & ids)
+            flow = re.match(r'^(\s*)(?:-\s+)?claims:\s*\[', line)
+            item = _LIST_ITEM_RE.match(line)
+            if flow:
+                new, before, after = _flow_without(line, flow.end() - 1, is_gone)
+                if after == before:
+                    raise _EditProblem(f'line {op["line"]} no longer names that claim')
+                lines[i] = _same_end(lines[i], new)
+            elif item and not item.group(1).rstrip().endswith(':') and is_gone(item.group(1)):
+                deleted.add(i)
+                indent = len(line) - len(line.lstrip())
+                key = i - 1
+                while key > 0 and (len(_bare(lines[key])) - len(_bare(lines[key]).lstrip())
+                                   >= indent and _LIST_ITEM_RE.match(_bare(lines[key]))):
+                    key -= 1
+                head = re.match(r'^(\s*(?:-\s+)?claims):\s*$', _bare(lines[key]))
+                if not head:
+                    raise _EditProblem(f'line {op["line"]} is not in a merged_from: claims: list')
+                merged_heads[key] = (head.group(1), indent)
+            else:
+                raise _EditProblem(f'line {op["line"]} is not in a merged_from: claims: list')
+        elif kind == 'link':
+            if op['link'] not in line:
+                raise _EditProblem(f'line {op["line"]} no longer reads as the plan read it')
+            lines[i] = _same_end(lines[i], line.replace(op['link'], op['plain'], 1))
+        else:   # pragma: no cover - the ops are made by _file_ops
+            raise _EditProblem(f'an unknown edit ({kind})')
+    # A merged_from: claims: list that lost every entry reads `claims: []`.
+    def indent_of(n: int) -> int:
+        return len(_bare(lines[n])) - len(_bare(lines[n]).lstrip())
+    for key, (head, indent) in merged_heads.items():
+        n, kept = key + 1, False
+        while n < limit and _LIST_ITEM_RE.match(_bare(lines[n])) and indent_of(n) >= indent:
+            if n not in deleted:
+                kept = True
+                break
+            n += 1
+        if not kept:
+            lines[key] = _same_end(lines[key], f'{head}: []')
+    # A block list that lost every entry reads `key: []`, never empty.
+    for i in sorted(emptied):
+        key = i - 1
+        while key > (span[0] if span else 0) and not _TOP_KEY_RE.match(_bare(lines[key])):
+            key -= 1
+        top = _TOP_KEY_RE.match(_bare(lines[key]))
+        if not top or top.group(2).strip():
+            continue
+        end = _block_end(lines, key, limit)
+        if all(n in deleted or not _bare(lines[n]).strip() for n in range(key + 1, end)):
+            lines[key] = _same_end(lines[key], f'{top.group(1)}: []')
+    return [ln for n, ln in enumerate(lines) if n not in deleted]
+
+
+def _claim_item_spans(lines: list[str], block: tuple[int, int]) -> tuple[str, list]:
+    """(the items' indent, [(start, end)] of each claim) in a fenced block."""
+    base = None
+    starts = []
+    for i in range(block[0] + 1, block[1]):
+        m = re.match(r'^(\s*)-(\s|$)', lines[i])
+        if not m:
+            continue
+        if base is None:
+            base = m.group(1)
+        if m.group(1) == base:
+            starts.append(i)
+    spans = [(s, starts[n + 1] if n + 1 < len(starts) else block[1])
+             for n, s in enumerate(starts)]
+    return base or '', spans
+
+
+def _drop_from_key(arch: _Archive, item: list[str], j: int, prefix_len: int,
+                   drop: set[str], limit: int, gone=None) -> tuple[set[int], bool]:
+    """One key of a claim (its line `j` in `item`, edited in place) with the
+    people in `drop` taken off its value (or, given `gone`, each entry it
+    says goes): a flow list, one id, or a block list under it. Returns (the
+    lines to delete, whether it names nobody now)."""
+    line = _bare(item[j])
+    m = re.match(r'^(.{%d})([^:#\s][^:]*):[ \t]*(.*)$' % prefix_len, line)
+    if not m:
+        raise _EditProblem('a claim key is not where its claim puts its keys')
+    body = m.group(3).split(' #', 1)[0].strip()
+
+    if gone is None:
+        def gone(text) -> bool:
+            return arch.person(_yaml_item(text)) in drop
+    if body.startswith('{'):
+        raise _EditProblem('a claim writes its roles: on one line, which this edit does '
+                           'not change')
+    if body.startswith('['):
+        new, before, after = _flow_without(line, line.index('[', m.start(3)), gone)
+        item[j] = _same_end(item[j], new)
+        return set(), after == 0 and before > 0
+    if body:
+        return ({j}, True) if gone(body) else (set(), False)
+    end = _block_end(item, j, limit)
+    deleted: set[int] = set()
+    kept = 0
+    k = j + 1
+    while k < end:
+        sub = _LIST_ITEM_RE.match(_bare(item[k]))
+        if not sub:
+            k += 1
+            continue
+        stop = _block_end(item, k, end)
+        if gone(sub.group(1)):
+            deleted.update(range(k, stop))
+        else:
+            kept += 1
+        k = stop
+    return deleted, kept == 0 and bool(deleted)
+
+
+def _claim_without(arch: _Archive, item: list[str], base: str, drop: set[str],
+                   links: dict[str, set[str]] | None = None) -> list[str]:
+    """One claim's lines with the people in `drop` taken off `persons:` and
+    each role under `roles:`; a role left naming nobody comes off, and
+    `roles:` with it when no role is left (`_expected_claim` says the same).
+    `links` ({field: claim ids}) takes ids of claims that leave off its
+    `corroborates:`/`contradicts:`; a field left naming none comes off."""
+    item = list(item)
+    key_indent = claim_item_key_indent(item, base)
+    first = re.match(r'^(' + re.escape(base) + r'-[ \t]+)', _bare(item[0]))
+    deleted: set[int] = set()
+
+    def key_line(name: str) -> int | None:
+        for j, ln in enumerate(item):
+            text = _bare(ln)
+            if j == 0 and first and text[len(first.group(1)):].startswith(f'{name}:'):
+                return j
+            if j and text.startswith(f'{key_indent}{name}:'):
+                return j
+        return None
+
+    j = key_line('persons')
+    if j is not None:
+        prefix = len(first.group(1)) if j == 0 else len(key_indent)
+        gone, empty = _drop_from_key(arch, item, j, prefix, drop, len(item))
+        if j in gone:
+            raise _EditProblem('a claim names one person in persons: without a list')
+        deleted |= gone
+        if empty and gone:
+            head = _bare(item[j]).split(':', 1)[0]
+            item[j] = _same_end(item[j], f'{head}: []')
+    j = key_line('roles')
+    if j is not None:
+        if j == 0 or _bare(item[j]).split(':', 1)[1].split(' #', 1)[0].strip():
+            raise _EditProblem('a claim writes its roles: on one line, which this edit does '
+                               'not change')
+        end = _block_end(item, j, len(item))
+        roles = [k for k in range(j + 1, end) if _bare(item[k]).strip()
+                 and not _bare(item[k]).lstrip().startswith('#')]
+        if roles:
+            indent = len(item[roles[0]]) - len(item[roles[0]].lstrip())
+            left = 0
+            for k in roles:
+                text = _bare(item[k])
+                if len(text) - len(text.lstrip()) != indent:
+                    continue
+                stop = _block_end(item, k, end)
+                gone, empty = _drop_from_key(arch, item, k, indent, drop, stop)
+                if empty:
+                    deleted.update(range(k, stop))
+                else:
+                    deleted |= gone
+                    left += 1
+            if not left:
+                deleted.update(range(j, end))
+    for field, ids in sorted((links or {}).items()):
+        j = key_line(field)
+        if j is None:
+            raise _EditProblem(f'a claim\'s {field}: is not where the plan read it')
+        prefix = len(first.group(1)) if j == 0 else len(key_indent)
+        if j == 0:
+            raise _EditProblem(f'a claim starts with {field}:, which this edit does not change')
+        end = _block_end(item, j, len(item))
+        gone, empty = _drop_from_key(
+            arch, item, j, prefix, set(), end,
+            gone=lambda text, ids=ids: bool(set(_claim_ids_in(_yaml_item(text))) & ids))
+        if empty:
+            deleted.update(range(j, end))
+        else:
+            deleted |= gone
+    return [ln for n, ln in enumerate(item) if n not in deleted]
+
+
+def _expected_claim(arch: _Archive, claim: dict, drop: set[str],
+                    links: dict[str, set[str]] | None = None) -> dict:
+    """The claim as the edit must leave it, as YAML reads it: the people in
+    `drop` off `persons:` and its roles, a role naming nobody now taken off,
+    and `roles:` too when none is left; the ids in `links` off their fields,
+    and a field naming none taken off."""
+    out = dict(claim)
+    for field, ids in (links or {}).items():
+        value = out.get(field)
+        items = value if isinstance(value, list) else [value]
+        left = [v for v in items if not set(_claim_ids_in(v)) & ids]
+        if left:
+            out[field] = left if isinstance(value, list) else left[0]
+        else:
+            out.pop(field, None)
+
+    def gone(value) -> bool:
+        return arch.person(_as_ref(value)) in drop
+    persons = out.get('persons')
+    if isinstance(persons, list):
+        out['persons'] = [p for p in persons if not gone(p)]
+    roles = out.get('roles')
+    if isinstance(roles, dict):
+        kept = {}
+        for role, who in roles.items():
+            if isinstance(who, list):
+                left = [w for w in who if not gone(w)]
+                if left or not who:
+                    kept[role] = left
+            elif who is None or not gone(who):
+                kept[role] = who
+        if kept:
+            out['roles'] = kept
+        else:
+            out.pop('roles')
+    return out
+
+
+def _edit_claims(arch: _Archive, text: str, leaving: set[str],
+                 losing: dict[str, set[str]],
+                 links: dict[str, dict[str, set[str]]] | None = None,
+                 ) -> tuple[str, list[dict]]:
+    """The source's text with the claims that leave taken out and the people
+    who go taken off the others; and each claim that left, as written."""
+    lines = text.split('\n')
+    block = _find_claims_block(lines)
+    if block is None:
+        raise _EditProblem('its claims are not inside a ```yaml block under ## Claims '
+                           '(`fha lint --fix-claims-fence` puts them in one)')
+    base, spans = _claim_item_spans(lines, block)
+    try:
+        parsed = safe_load_yaml('\n'.join(lines[block[0] + 1:block[1]])) or []
+    except Exception:  # noqa: BLE001 - refused by name below
+        parsed = None
+    if not isinstance(parsed, list) or len(parsed) != len(spans):
+        raise _EditProblem('its claims could not be told apart line by line')
+    if not spans:
+        return text, []
+    out = list(lines[:spans[0][0]])
+    left: list[dict] = []
+    for k, (s, e) in enumerate(spans):
+        claim = parsed[k] if isinstance(parsed[k], dict) else {}
+        cid = normalize_id(str(claim.get('id') or ''))
+        if cid in leaving:
+            verbatim = [_bare(ln) for ln in lines[s:e]]
+            while verbatim and not verbatim[-1].strip():
+                verbatim.pop()
+            left.append({'id': cid, 'text': '\n'.join(verbatim) + '\n'})
+            continue
+        item = lines[s:e]
+        if cid in losing or cid in (links or {}):
+            item = _claim_without(arch, item, base, losing.get(cid, set()),
+                                  (links or {}).get(cid))
+        out.extend(item)
+    # The last claims gone, the blank line that parted them from the one
+    # before goes too, when the block had none before its closing fence.
+    if _bare(lines[block[1] - 1]).strip():
+        while len(out) > block[0] + 1 and not _bare(out[-1]).strip():
+            out.pop()
+    out.extend(lines[block[1]:])
+    return '\n'.join(out), left
+
+
+def _list_count(value) -> int:
+    if value is None:
+        return 0
+    return len(value) if isinstance(value, list) else 1
+
+
+def _check_edit(arch: _Archive, before: str, after: str, touched: dict,
+                expected_claims: list | None, going: set[str], leaving: set[str]) -> None:
+    """Read the edited record back before anything is written: the header
+    fields it did not mean to touch are as they were, each list it edited
+    lost exactly the entries the plan named, and the claims are exactly what
+    the plan meant (`expected_claims`), or as they were."""
+    before_meta = parse_frontmatter_strict(before)
+    if before_meta is not None:
+        problem = frontmatter_edit_problem(after, before_meta=before_meta,
+                                           changed_keys=set(touched))
+        if problem:
+            raise _EditProblem(problem)
+        after_meta = parse_frontmatter_strict(after) or {}
+        for key, rids in touched.items():
+            if key == 'merged_from':
+                def merges(meta) -> list:
+                    value = meta.get('merged_from')
+                    return [m for m in value if isinstance(m, dict)] \
+                        if isinstance(value, list) else []
+                old_m, new_m = merges(before_meta), merges(after_meta)
+                if len(old_m) != len(new_m) or any(
+                        {k: v for k, v in o.items() if k != 'claims'}
+                        != {k: v for k, v in n.items() if k != 'claims'}
+                        or set(_claim_ids_in(n.get('claims')))
+                        != set(_claim_ids_in(o.get('claims'))) - leaving
+                        for o, n in zip(old_m, new_m)):
+                    raise _EditProblem('its merged_from: would change more than the claims '
+                                       'that leave')
+                continue
+            if key == 'relationships':
+                entries = [e for e in after_meta.get(key) or [] if isinstance(e, dict)]
+                if any(arch.person(_as_ref(e.get('to'))) in going for e in entries
+                       if e.get('to') and 'to' in rids):
+                    raise _EditProblem('a relationships: entry naming them is still there')
+                if any(set(relationship_entry_claim_ids(e)) & leaving for e in entries):
+                    raise _EditProblem('a relationships: entry still cites a claim that '
+                                       'leaves')
+                continue
+            if not rids:
+                continue        # a header line whose link became a plain name
+            inner = dict(_HEADER_ENTRY_LISTS).get(key)
+
+            def names(value) -> set[str]:
+                if inner and isinstance(value, dict):
+                    value = value.get(inner)
+                return _item_targets(arch, value) if value is not None else set()
+            old, new = before_meta.get(key), after_meta.get(key)
+            old_items = old if isinstance(old, list) else ([] if old is None else [old])
+            new_items = new if isinstance(new, list) else ([] if new is None else [new])
+            if any(names(v) & rids for v in new_items):
+                raise _EditProblem(f'its {key}: would still name a record that goes')
+            dropped = sum(1 for v in old_items if names(v) & rids)
+            if _list_count(new) != _list_count(old) - dropped:
+                raise _EditProblem(f'its {key}: would lose other entries too')
+    elif FRONT_RE.match(after):
+        raise _EditProblem('a header would appear')
+    old_claims = claims_in_text(before)
+    if expected_claims is not None:
+        problem = claims_edit_problem(after)
+        if problem:
+            raise _EditProblem(problem)
+        if claims_in_text(after) != expected_claims:
+            raise _EditProblem('its claims would not read back as planned')
+    elif old_claims is not None and claims_in_text(after) != old_claims:
+        raise _EditProblem('its claims would change')
+
+
+def _file_ops(data: dict, arch: _Archive) -> dict[str, dict]:
+    """{archive path: what changes in it} for every record that stays and
+    changes, from the plan: its line edits (`ops`), the header keys they
+    touch with the ids each loses (`touched`), the claims that leave it and
+    those that lose people, and the claims to take out of its
+    `relationships:` entries."""
+    files: dict[str, dict] = collections.defaultdict(
+        lambda: {'ops': [], 'touched': collections.defaultdict(set),
+                 'leaving': set(), 'losing': {}, 'rel_claims': set(),
+                 'claim_links': collections.defaultdict(dict)})
+    texts: dict[str, list[str]] = {}
+
+    def lines_of(rel: str) -> list[str]:
+        if rel not in texts:
+            text = arch.text(arch.root / rel)
+            if text is None:
+                raise _unreadable_files_refusal([arch.root / rel], arch.root)
+            texts[rel] = text.split('\n')
+        return texts[rel]
+
+    def add(rel: str, op: dict, key: str | None = None, rid: str | None = None) -> None:
+        files[rel]['ops'].append(op)
+        if key is None:
+            lines = lines_of(rel)
+            key = _key_of_line(lines, frontmatter_fence_span(lines), op['line'] - 1)
+        if key:
+            files[rel]['touched'][key]
+            if rid:
+                files[rel]['touched'][key].add(rid)
+
+    for src in data['kept_sources']:
+        rel = src['path']
+        for r in src['people_removed']:
+            add(rel, {'kind': 'item', 'line': r['line'], 'id': r['id']}, 'people', r['id'])
+        for r in src.get('header_removed') or ():
+            if not r['line']:
+                raise _Refused(f"The {r['field']}: entry naming {arch.label(r['id'])} in {rel} "
+                               'could not be found line by line, so it cannot be taken off. '
+                               'Take it off by hand, then run the same command again. '
+                               'Nothing was written.', 'cannot-edit')
+            kind = ('item' if r['field'] in _HEADER_ID_LISTS else
+                    'scalar' if r['field'] in _HEADER_SCALARS else 'entry')
+            add(rel, {'kind': kind, 'line': r['line'], 'id': r['id'], 'field': r['field']},
+                r['field'], r['id'])
+        files[rel]['leaving'] |= {c['id'] for c in src['claims_leaving'] if c['id']}
+        for c in src['claims_losing']:
+            files[rel]['losing'][c['id']] = set(c['loses'])
+    for e in data['event_edits']:
+        add(e['path'], {'kind': 'item', 'line': e['line'], 'id': e['id']}, e['field'], e['id'])
+    for e in data['relationship_edits']:
+        if e['names_them']:
+            add(e['path'], {'kind': 'rel-entry', 'line': e['line'], 'id': e['to']},
+                'relationships', 'to')
+        else:
+            files[e['path']]['rel_claims'].update(e['claims'])
+            files[e['path']]['touched']['relationships']
+    for e in data.get('claim_link_edits') or ():
+        if e['field'] == 'merged_from':
+            add(e['path'], {'kind': 'merged-claims', 'line': e['line'], 'ids': set(e['ids'])},
+                'merged_from')
+        else:
+            files[e['path']]['claim_links'][e['claim']][e['field']] = set(e['ids'])
+    for e in data['list_edits']:
+        lines = lines_of(e['path'])
+        span = frontmatter_fence_span(lines)
+        in_header = bool(span) and span[0] < e['line'] - 1 < span[1]
+        if e['kind'] == 'value':
+            add(e['path'], {'kind': 'value', 'line': e['line'], 'id': e['id']}, e['field'])
+        elif in_header:
+            add(e['path'], {'kind': 'item', 'line': e['line'], 'id': e['id']},
+                e['field'], e['id'])
+        else:
+            add(e['path'], {'kind': 'refs', 'line': e['line'], 'id': e['id']}, '')
+    for link in data['links']:
+        add(link['path'], {'kind': 'link', 'line': link['line'], 'link': link['link'],
+                           'plain': link['plain']})
+    return files
+
+
+def _edited_records(arch: _Archive, data: dict, state: dict) -> list[dict]:
+    """Every record that stays, edited in memory and read back: [{'path',
+    'rel', 'before', 'after', 'claims_left'}]. Refused, naming the file,
+    when one cannot be edited as the plan says."""
+    out = []
+    for rel, spec in sorted(_file_ops(data, arch).items()):
+        path = arch.root / rel
+        before = arch.text(path)
+        if before is None:
+            raise _unreadable_files_refusal([path], arch.root)
+        try:
+            text = '\n'.join(_apply_line_ops(arch, before.split('\n'), spec['ops']))
+            expected = None
+            left: list[dict] = []
+            links = spec['claim_links']
+            if spec['leaving'] or spec['losing'] or links:
+                expected = []
+                for claim in claims_in_text(before) or []:
+                    cid = normalize_id(str(claim.get('id') or '')) if isinstance(claim, dict) \
+                        else ''
+                    if cid in spec['leaving']:
+                        continue
+                    expected.append(_expected_claim(arch, claim, spec['losing'].get(cid, set()),
+                                                    links.get(cid))
+                                    if cid in spec['losing'] or cid in links else claim)
+                text, left = _edit_claims(arch, text, spec['leaving'], spec['losing'], links)
+            if spec['rel_claims']:
+                removed = remove_claims_from_relationships(text, spec['rel_claims'])
+                if removed is None:
+                    raise _EditProblem('its relationships: list is not written as a simple '
+                                       'list')
+                text = removed[0]
+            _check_edit(arch, before, text, spec['touched'], expected,
+                        state['going'], state['leaving'])
+        except _EditProblem as e:
+            raise _Refused(
+                f'{rel} could not be changed safely ({e}), so nothing was written. Make that '
+                'change by hand (the plan lists it: run the same command without --apply), '
+                'or run `fha lint` to see what is unusual in the file, then run the same '
+                'command again.', 'cannot-edit') from e
+        if text != before:
+            out.append({'path': path, 'rel': rel, 'before': before, 'after': text,
+                        'claims_left': left})
+    return out
+
+
+def _line_edits(rel: str, before: str, after: str) -> list[dict]:
+    """Each run of changed lines in one file: the line it starts on (in the
+    file as it was) and its lines before and after, carriage returns off."""
+    old = [_bare(ln) for ln in before.split('\n')]
+    new = [_bare(ln) for ln in after.split('\n')]
+    out = []
+    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag != 'equal':
+            out.append({'file': rel, 'line': i1 + 1, 'before': old[i1:i2],
+                        'after': new[j1:j2]})
+    return out
+
+
+def _manifest_text(data: dict, edited: list[dict], moves: list[dict],
+                   views: list[str], command: str) -> str:
+    """MANIFEST.md: what was set aside, when, why and by which command, in
+    plain words, then the YAML block the readers and `--undo` read."""
+    names = data['names']
+    folder = data['folder']
+    name = folder.split('/', 1)[1]
+    day = _today()
+    when = humanize_edtf(day)
+
+    def label(rid: str) -> str:
+        return f'{names.get(rid, fmt_id_display(rid))} ({fmt_id_display(rid)})'
+    people = [label(p['id']) for p in data['people']]
+    if people:
+        who = ', '.join(people[:-1]) + f' and {people[-1]}' if len(people) > 1 else people[0]
+        lead = (f'{who} {"was" if len(people) == 1 else "were"} taken out of the archive on '
+                f'{when}, with the records that name only them.')
+    else:
+        lead = f'These records were taken out of the archive on {when}.'
+    out = [f'# Set aside on {when}', '',
+           lead + ' Nothing was deleted except generated views, which `fha views refresh` '
+           'makes again.', '',
+           f"Why: {data['reason']}", '',
+           f'Command: `{command}`', '',
+           f'To put it all back: `{fha_launcher()} set-aside --undo {name}`. By hand: move each '
+           'file under `moves:` below back to its `from:` path, put each claim under `claims:` '
+           "back at the end of its source's `## Claims` block, and in each file under `edits:` "
+           'put the `before:` lines back where the `after:` lines are.', '',
+           '## What went', '']
+    if people:
+        out.append(f'- People ({len(people)}): ' + ', '.join(people))
+    if data['sources_going']:
+        out.append(f"- Records ({len(data['sources_going'])}): "
+                   + ', '.join(label(s['id']) for s in data['sources_going']))
+    if data['events_going']:
+        out.append(f"- Events ({len(data['events_going'])}): "
+                   + ', '.join(label(e['id']) for e in data['events_going']))
+    claims_left = [c for e in edited for c in e['claims_left']]
+    if claims_left:
+        out.append(f'- Claims taken off records that stay ({len(claims_left)}): '
+                   + ', '.join(fmt_id_display(c['id']) for c in claims_left))
+    docs = [m for m in moves if m['kind'] == 'document']
+    if docs:
+        out.append(f'- Document files moved into documents/{DOCUMENTS_SET_ASIDE_DIR}/{name}/ '
+                   f'({len(docs)})')
+    if views:
+        out.append(f'- Generated views deleted ({len(views)}): ' + ', '.join(views))
+    if data['photos']:
+        out.append(f"- Photos left where they are ({len(data['photos'])}): "
+                   + ', '.join(p['path'] for p in data['photos']))
+    if edited:
+        out += ['', '## Records that stay, changed', '']
+        out += [f"- {e['rel']}" for e in edited]
+    out.append('')
+    records = (
+        [{'id': p['id'], 'name': p['name'], 'path': p['path']} for p in data['people']]
+        + [{'id': s['id'], 'name': s['title'], 'path': s['path']}
+           for s in data['sources_going']]
+        + [{'id': e['id'], 'name': e['title'], 'path': e['path']}
+           for e in data['events_going']])
+    source_of = {s['path']: s['id'] for s in data['kept_sources']}
+    claims = [{'id': c['id'], 'source': source_of.get(e['rel'], ''), 'file': e['rel'],
+               'text': c['text']}
+              for e in edited for c in e['claims_left']]
+    extra = {
+        'folder': folder,
+        'despite_tie': bool(data['despite_tie']),
+        'moves': moves,
+        'deleted_views': views,
+        'photos': [{'path': p['path'], 'source': p['source']} for p in data['photos']],
+        'documents_left': [{'path': d['path'], 'source': d['source'],
+                            'used_by': d['used_by']}
+                           for d in data.get('documents_staying') or ()],
+        'documents_not_found': list(data.get('missing_documents') or ()),
+        'changed_claims': [{'id': c['id'], 'source': s['id'], 'file': s['path'],
+                            'people_taken_off': c['loses']}
+                           for s in data['kept_sources'] for c in s['claims_losing']],
+        'edits': [edit for e in edited
+                  for edit in _line_edits(e['rel'], e['before'], e['after'])],
+    }
+    return '\n'.join(out) + '\n' + set_aside_manifest_block(
+        day, data['reason'], command, records, claims, extra=extra)
+
+
+def _site_targets(archive_root: Path) -> dict[str, str | None]:
+    """{pending-rebuild log name: build mode} for every site folder built
+    before (its build journal, `.cache/site-builds/journal-<key>.jsonl`, the
+    key the log's name shares, or a log already waiting). The workbench is
+    left out: it builds every page each time."""
+    out: dict[str, str | None] = {}
+    try:
+        journals = sorted((archive_root / '.cache' / 'site-builds').glob('journal-*.jsonl'))
+    except OSError:
+        journals = []
+    for path in journals:
+        mode = None
+        try:
+            with open(path, encoding='utf-8') as fh:
+                head = json.loads(fh.readline() or '{}')
+            mode = head.get('mode') if isinstance(head, dict) else None
+        except (OSError, ValueError):
+            pass
+        out[f"site-{path.stem[len('journal-'):]}"] = mode
+    for path in pending_rebuild_logs(archive_root, 'site'):
+        out.setdefault(path.stem[len(PENDING_REBUILD_PREFIX):], None)
+    return {target: mode for target, mode in out.items() if mode != 'workbench'}
+
+
+def _note_site_pages(archive_root: Path, ids: list[str]) -> int:
+    """Each set-aside id into every built site folder's pending-rebuild log
+    (TOOLING §12): the next quick build takes their pages away, and the log
+    says a full build is due. Returns how many site folders were told."""
+    told = 0
+    for target, mode in _site_targets(archive_root).items():
+        try:
+            pending_rebuild_add(archive_root, target, [(rid, 'set-aside') for rid in ids],
+                                header={'mode': mode} if mode else None)
+        except OSError:
+            continue
+        told += 1
+    return told
+
+
+def _apply(archive_root: Path, config: dict, result: Result, state: dict,
+           command: str) -> Result:
+    """Carry out the plan just made (`result.data`), with an undo journal."""
+    data = result.data
+    arch: _Archive = state['arch']
+    folder_rel = data['folder']
+    folder = archive_root / folder_rel
+    if folder.exists():
+        raise _Refused(f'{folder_rel}/ appeared while the plan was made. Run the same command '
+                       'again. Nothing was written.', 'folder-taken')
+
+    edited = _edited_records(arch, data, state)
+
+    # With links: obsidian a link names the record's file; the plan read
+    # those links too. Checked once more the way the rename verbs read them
+    # (`plan_rename_links`): no link to a record that goes may be left.
+    gone_paths = [archive_root / p['path'] for p in data['people']]
+    gone_paths += [archive_root / rel for rel in data['research_files'] + data['deleted_views']]
+    gone_paths += [archive_root / s['path'] for s in data['sources_going']]
+    gone_paths += [archive_root / e['path'] for e in data['events_going']]
+    gone_ids = ([p['id'] for p in data['people']] + [s['id'] for s in data['sources_going']]
+                + [e['id'] for e in data['events_going']])
+    left_over = plan_rename_links(
+        archive_root, rename_link_writer(archive_root, config, gone_ids),
+        pending={e['path']: e['after'] for e in edited}, gone=gone_paths)
+    if left_over:
+        shown = ', '.join(sorted(_rel(e.path, archive_root) for e in left_over)[:5])
+        raise _Refused(f'Links to the records that go would be left in {shown}. Run `fha '
+                       'normalize-links --obsidian --write`, then the same command again. '
+                       'Nothing was written.', 'links-left')
+
+    moves: list[dict] = []
+    for kind, rels in (('person', [p['path'] for p in data['people']]),
+                       ('research', data['research_files']),
+                       ('source', [s['path'] for s in data['sources_going']]),
+                       ('event', [e['path'] for e in data['events_going']])):
+        for rel in rels:
+            moves.append({'kind': kind, 'from': rel, 'to': f'{folder_rel}/{rel}',
+                          'src': archive_root / rel, 'dest': folder / rel})
+    documents_root = resolve_path('documents', config, archive_root)
+    if data['documents'] and not documents_root.is_dir():
+        raise _Refused(f'The documents folder ({documents_root}) is not there, so the document '
+                       'files of the records that go cannot move. Connect the drive it is on, '
+                       'then run the same command again. Nothing was written.',
+                       'documents-root')
+    missing = []
+    for d in data['documents']:
+        src = resolve_path(d['from'], config, archive_root)
+        dest = resolve_path(d['to'], config, archive_root)
+        if not src.is_file():
+            missing.append(d['from'])
+            continue
+        if dest.exists():
+            raise _Refused(f"{d['to']} is already there, so {d['from']} cannot move to it. "
+                           'Move that file out of the way, then run the same command again. '
+                           'Nothing was written.', 'document-taken')
+        moves.append({'kind': 'document', 'from': d['from'], 'to': d['to'],
+                      'src': src, 'dest': dest})
+    data['missing_documents'] = missing
+    views = []
+    for rel in data['deleted_views']:
+        path = archive_root / rel
+        text = arch.text(path)
+        if text is None:
+            raise _unreadable_files_refusal([path], archive_root)
+        if is_generated_text(text, after_frontmatter=True):
+            views.append((rel, path, text))
+    # A source's own folder in the documents root (`…_s-…/`), empty once its
+    # files have moved, goes too: no folder is left named for a record that
+    # is gone.
+    going_sids = {s['id'] for s in data['sources_going']}
+    moving_out = {m['src'] for m in moves if m['kind'] == 'document'}
+    emptied: list[Path] = []
+    for parent in sorted({src.parent for src in moving_out}):
+        named = re.search(r'_([sS]-[0-9a-zA-Z]{10})$', parent.name)
+        if not named or normalize_id(named.group(1)) not in going_sids:
+            continue
+        try:
+            inside = list(parent.iterdir())
+        except OSError:
+            continue
+        if all(child in moving_out for child in inside):
+            emptied.append(parent)
+
+    manifest = _manifest_text(data, edited,
+                              [{k: m[k] for k in ('kind', 'from', 'to')} for m in moves],
+                              [rel for rel, _path, _text in views], command)
+
+    # ── The journal, on disk before anything changes ──
+    # Every staying record's text as it was and as it will be, every move
+    # and the claims that leave, word for word: a run cut off part way (a
+    # power cut, the window closed) loses nothing, and the next run finds
+    # it (`_unfinished_refusal`) and puts everything back from it
+    # (`--resume-undo`).
+    made: list[str] = []
+    for target in [folder] + [m['dest'].parent for m in moves]:
+        probe = target
+        while not probe.exists() and probe != probe.parent:
+            if str(probe) not in made:
+                made.append(str(probe))
+            probe = probe.parent
+    journal = {
+        'what': (f'fha set-aside --apply into {folder_rel}/ started and did not finish. Run '
+                 f'`{fha_launcher()} set-aside --resume-undo` to put everything back as it '
+                 'was. By hand: write each `edits:` entry\'s `before` text back over its '
+                 'file, move each file under `moves:` from its `dest` back to its `src`, '
+                 'write each `views:` entry back, then delete this folder.'),
+        'command': command,
+        'folder': folder_rel,
+        'started': _today(),
+        'edits': [{'file': e['rel'], 'path': str(e['path']), 'before': e['before'],
+                   'after': e['after']} for e in edited],
+        'moves': [{'kind': m['kind'], 'from': m['from'], 'to': m['to'],
+                   'src': str(m['src']), 'dest': str(m['dest'])} for m in moves],
+        'views': [{'file': rel, 'path': str(path), 'text': text}
+                  for rel, path, text in views],
+        'emptied_folders': [str(p) for p in emptied],
+        'made_folders': made,
+        'claims_left': [dict(c, file=e['rel']) for e in edited for c in e['claims_left']],
+    }
+    journal_path = folder / SET_ASIDE_JOURNAL
+
+    # The dated folder is made only if no one else made it (two windows
+    # running the same set-aside): this run then touches nothing.
+    top = archive_root / SET_ASIDE_DIR
+    made_top = not top.exists()
+    top.mkdir(exist_ok=True)
+    try:
+        folder.mkdir()
+    except FileExistsError:
+        if made_top:
+            with contextlib.suppress(OSError):
+                top.rmdir()
+        raise _Refused(f'{folder_rel}/ appeared while the plan was made (is the same set-aside '
+                       'running in another window?). Run the same command again once that '
+                       'one finishes. Nothing was written.', 'folder-taken') from None
+
+    # ── Write: each step is noted in the journal before it is done; anything
+    # that fails, or Ctrl+C, puts back the steps noted, and nothing else ──
+    steps = folder / _STEPS_FILE
+    try:
+        write_text_exact_atomic(journal_path, json.dumps(journal, indent=1, ensure_ascii=False)
+                                + '\n')
+        for n, e in enumerate(edited):
+            if read_text_exact(e['path']) != e['before']:
+                raise RuntimeError(f"{e['rel']} changed while the set-aside ran")
+            _log_step(steps, f'edit {n}')
+            _write(e['path'], e['after'])
+        for n, m in enumerate(moves):
+            if m['dest'].exists():
+                raise RuntimeError(f"{m['to']} appeared while the set-aside ran")
+            _log_step(steps, f'move {n}')
+            m['dest'].parent.mkdir(parents=True, exist_ok=True)
+            _rename(m['src'], m['dest'])
+        for n, (_rel_view, path, _text) in enumerate(views):
+            _log_step(steps, f'view {n}')
+            path.unlink()
+        for n, parent in enumerate(emptied):
+            _log_step(steps, f'emptied {n}')
+            try:
+                parent.rmdir()
+            except OSError:
+                continue
+        _log_step(steps, 'manifest')
+        _write(folder / SET_ASIDE_MANIFEST, manifest)
+        journal_path.unlink()           # the run is done: nothing to put back
+        steps.unlink(missing_ok=True)
+    except BaseException as e:   # Ctrl+C too: a half-done set-aside is never left
+        put = _restore(journal, journal_path)
+        stopped = isinstance(e, KeyboardInterrupt)
+        if not stopped and not isinstance(e, Exception):
+            raise
+        what = ('the set-aside was stopped (Ctrl+C)' if stopped
+                else f'the set-aside failed ({e})')
+        status = 'stopped' if stopped else 'failed'
+        if put['problems']:
+            return result_fail(
+                result, status, _undo_failed_text(what, put['problems'])
+                + f' What it changed is kept in {folder_rel}/{SET_ASIDE_JOURNAL}: run '
+                  '`fha set-aside --resume-undo` to try again.', next_step='fha doctor')
+        if put['by_hand']:
+            return result_fail(result, status, f'{what[0].upper()}{what[1:]}, and everything '
+                               'else was put back as it was. ' + _by_hand_text(put))
+        return result_fail(result, status,
+                           f'{what[0].upper()}{what[1:]}, and everything was put back as it '
+                           'was. Nothing changed.',
+                           next_step=None if stopped else 'fha doctor')
+
+    data['status'] = 'applied'
+    data['manifest'] = f'{folder_rel}/{SET_ASIDE_MANIFEST}'
+    data['edited'] = [e['rel'] for e in edited]
+    for e in edited:
+        result.note_changed(e['path'])
+    for m in moves:
+        if m['kind'] != 'document':
+            result.note_changed(m['src'])       # gone now: the index forgets it
+    for _rel_view, path, _text in views:
+        result.note_changed(path)
+    ids = gone_ids + sorted({c['id'] for e in edited for c in e['claims_left']})
+    data['site_folders'] = _note_site_pages(archive_root, ids)
+    result.add('info', 'Next: run `fha index` so search, lint and the workbench see it.',
+               next_step='fha index')
+    return result
+
+
+# Beside the journal: one line per step, written and flushed to disk just
+# before the step is done, so a run cut off part way puts back exactly the
+# steps it began, and never touches a file it did not.
+_STEPS_FILE = 'UNFINISHED.steps'
+# Where a record's text from before the set-aside is kept when it cannot
+# be put back because it was changed since, with a note saying what to do.
+_BY_HAND_DIR = 'put-back-by-hand'
+_BY_HAND_NOTE = 'PUT-BACK-BY-HAND.md'
+
+
+def _log_step(path: Path, step: str) -> None:
+    with open(path, 'a', encoding='utf-8', newline='\n') as fh:
+        fh.write(step + '\n')
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def _steps_begun(folder: Path) -> set[str]:
+    """The steps a run began, from its steps file; a line cut off part way
+    is a step that never began."""
+    try:
+        text = read_text_exact(folder / _STEPS_FILE)
+    except FileNotFoundError:
+        return set()
+    lines = text.split('\n')
+    return {ln for ln in lines[:-1] if ln}      # the last is empty, or cut off
+
+
+def _restore(journal: dict, journal_path: Path) -> dict:
+    """Put back the steps a set-aside run began, from its journal and its
+    steps file: the MANIFEST.md taken away, each emptied folder made again,
+    each deleted view written back, each moved file moved back, each staying
+    record given its old text again. A file the run never wrote is never
+    touched. A step found not done is left as it is, so this can run any
+    number of times, and each step runs whatever happens to the others,
+    Ctrl+C included.
+
+    A record changed since the run wrote it (his editor saved it) is left
+    as he has it; its text from before is kept in the folder's
+    put-back-by-hand/ for him to compare. Returns {'problems': what could
+    not be done (the journal is kept, so it can be tried again), 'by_hand':
+    [(record, kept copy)], 'notes': moves found neither here nor there}.
+    With no problems the journal is removed, and the folders the run made
+    with it when nothing was kept by hand."""
+    folder = journal_path.parent
+    begun = _steps_begun(folder)
+    problems: list[str] = []
+    by_hand: list[tuple[str, str]] = []
+    notes: list[str] = []
+
+    def step(what: str, fn) -> None:
+        try:
+            fn()
+        except BaseException as e:  # noqa: BLE001 - Ctrl+C included: the rest still runs
+            problems.append(f'{what} ({str(e) or type(e).__name__})')
+
+    if 'manifest' in begun:
+        step(f"remove {journal['folder']}/{SET_ASIDE_MANIFEST}",
+             lambda: (folder / SET_ASIDE_MANIFEST).unlink(missing_ok=True))
+    for n, path in enumerate(journal.get('emptied_folders') or ()):
+        if f'emptied {n}' in begun:
+            step(f'make the folder {path} again',
+                 lambda p=Path(path): p.mkdir(parents=True, exist_ok=True))
+
+    def put_view(v: dict) -> None:
+        path = Path(v['path'])
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_text_exact_atomic(path, v['text'])
+    for n, v in enumerate(journal.get('views') or ()):
+        if f'view {n}' in begun:
+            step(f"put the generated view {v['file']} back", lambda v=v: put_view(v))
+
+    def move_back(m: dict) -> None:
+        src, dest = Path(m['src']), Path(m['dest'])
+        if src.exists():
+            if dest.exists():
+                notes.append(f"{m['from']} and {m['to']} are both there now: the one in "
+                             f"{journal['folder']}/ is the record as it was set aside")
+            return
+        if not dest.exists():
+            notes.append(f"{m['from']} was not found in either place")
+            return
+        src.parent.mkdir(parents=True, exist_ok=True)
+        dest.rename(src)
+    moves = list(enumerate(journal.get('moves') or ()))
+    for n, m in reversed(moves):
+        if f'move {n}' in begun:
+            step(f"move {m['to']} back to {m['from']}", lambda m=m: move_back(m))
+
+    def put_text(e: dict) -> None:
+        path = Path(e['path'])
+        try:
+            now = read_text_exact(path)
+        except FileNotFoundError:
+            now = None
+        if now == e['before']:
+            return
+        if now == e['after']:
+            write_text_exact_atomic(path, e['before'])
+            return
+        # Changed since the run wrote it: his edit stands, and the text
+        # from before is kept beside it for him to compare.
+        kept = folder / _BY_HAND_DIR / (e['file'] + '.txt')
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        write_text_exact_atomic(kept, e['before'])
+        by_hand.append((e['file'], _rel(kept, folder.parent.parent)))
+    for n, e in enumerate(journal.get('edits') or ()):
+        if f'edit {n}' in begun:
+            step(f"restore {e['file']}", lambda e=e: put_text(e))
+    result = {'problems': problems, 'by_hand': by_hand, 'notes': notes,
+              'folder': journal.get('folder')}
+    if problems:
+        return result
+    if by_hand or notes:
+        note = [f"# Put back by hand: {journal.get('folder')}", '',
+                'A set-aside was stopped part way and everything it did was put back, '
+                'except what is listed here.', '']
+        note += [f'- {rec} was changed after the set-aside wrote it, so it was left as you '
+                 f'have it. Its text from before the set-aside is in {copy}: compare the two '
+                 'and copy back what you want.' for rec, copy in by_hand]
+        note += [f'- {line}.' for line in notes]
+        step(f"write {journal.get('folder')}/{_BY_HAND_NOTE}",
+             lambda: write_text_exact_atomic(folder / _BY_HAND_NOTE, '\n'.join(note) + '\n'))
+    if problems:
+        return result
+    step(f"remove {journal['folder']}/{SET_ASIDE_JOURNAL}",
+         lambda: journal_path.unlink(missing_ok=True))
+    with contextlib.suppress(OSError):
+        (folder / _STEPS_FILE).unlink(missing_ok=True)
+    for path in sorted(journal.get('made_folders') or (), key=lambda p: -len(Path(p).parts)):
+        with contextlib.suppress(OSError):
+            Path(path).rmdir()      # only when empty: nothing of his is removed
+    return result
+
+
+def _by_hand_text(put: dict) -> str:
+    """One line per record kept as he has it, and per move found neither
+    here nor there."""
+    lines = [f'{rec} was changed after the set-aside wrote it, so it was left as you have it; '
+             f'its text from before the set-aside is in {copy}: compare the two and copy back '
+             'what you want.' for rec, copy in put['by_hand']]
+    lines += [f'{line}.' for line in put['notes']]
+    return ' '.join(lines) + (f" This is also written in {put['folder']}/{_BY_HAND_NOTE}.")
+
+
+def _unfinished(archive_root: Path) -> list[Path]:
+    """The journal of each set-aside run that was cut off part way."""
+    return [f / SET_ASIDE_JOURNAL for f in unfinished_set_asides(archive_root)]
+
+
+def _unfinished_refusal(archive_root: Path, journals: list[Path]) -> _Refused:
+    return _Refused(unfinished_set_aside_text(archive_root, [p.parent for p in journals])
+                    + ' Nothing was written.', 'unfinished')
+
+
+def resume_undo(archive_root: Path) -> Result:
+    """Put back each set-aside run that was cut off, from its journal."""
+    archive_root = Path(archive_root)
+    result = Result(data={'status': 'resume-undo', 'put_back': [], 'by_hand': []})
+    journals = _unfinished(archive_root)
+    if not journals:
+        result.add('info', 'No set-aside was left unfinished. Nothing to put back.')
+        return result
+    for path in journals:
+        rel = _rel(path, archive_root)
+        try:
+            journal = json.loads(read_text_exact(path))
+        except (OSError, ValueError) as e:
+            return result_fail(result, 'failed',
+                               f'{rel} could not be read ({e}). It holds every record the '
+                               'set-aside changed, as it was: put them back by hand from it.')
+        put = _restore(journal, path)
+        if put['problems']:
+            return result_fail(result, 'failed', _undo_failed_text(
+                f"putting back {journal.get('folder')}/ was started", put['problems'])
+                + f' {rel} is kept, with every record as it was: run `fha set-aside '
+                  '--resume-undo` again once that is fixed.')
+        for e in journal.get('edits') or ():
+            result.note_changed(Path(e['path']))
+        for m in journal.get('moves') or ():
+            if m['kind'] != 'document':
+                result.note_changed(Path(m['src']))
+        result.data['put_back'].append(journal.get('folder'))
+        if put['by_hand'] or put['notes']:
+            result.data['by_hand'] += [rec for rec, _copy in put['by_hand']]
+            result.add('warning', _by_hand_text(put))
+    return result
+
+
+def _undo_failed_text(what_happened: str, failed: list[str]) -> str:
+    """What a set-aside says when putting things back could not finish."""
+    return (f'{what_happened[0].upper()}{what_happened[1:]}, and putting things back could '
+            'not finish. Could not undo: ' + '; '.join(failed) + '. Run `fha doctor` to see '
+            'what is off.')
+
+
+def _command_words(ids, group_of, from_file, reason, despite_tie) -> str:
+    """The command as he would type it, for the manifest."""
+    words = [f'{fha_launcher()} set-aside', *[str(i) for i in ids]]
+    if group_of:
+        words += ['--group-of', str(group_of)]
+    if from_file:
+        words += ['--from-file', shell_quote(str(from_file))]
+    words += ['--reason', shell_quote((reason or '').strip())]
+    if despite_tie:
+        words.append('--despite-tie')
+    words.append('--apply')
+    return ' '.join(words)
 
 
 # ── Interface ────────────────────────────────────────────────────────────────
@@ -1222,11 +2591,13 @@ def _join(items: list[str]) -> str:
 
 def _print_plan(data: dict) -> None:
     names = data['names']
+    applied = data.get('status') == 'applied'
 
     def label(rid: str) -> str:
         return f'{names.get(rid, fmt_id_display(rid))} ({fmt_id_display(rid)})'
 
-    out = [f"Plan (nothing is written yet). These would go to {data['folder']}/:"]
+    out = [f"Set aside into {data['folder']}/:" if applied else
+           f"Plan (nothing is written yet). These would go to {data['folder']}/:"]
     if data['people']:
         out.append(f"  People ({len(data['people'])}): "
                    + _join(label(p['id']) + (f" (merged into {fmt_id_display(p['merged_into'])})"
@@ -1282,6 +2653,14 @@ def _print_plan(data: dict) -> None:
                     + _join(fmt_id_display(c) for c in e['claims']))
             out.append(f"    {e['path']} line {e['line']}: {label(e['person'])} to "
                        f"{label(e['to']) if e['to'] else 'someone'}{kind}, {what}")
+    if data.get('claim_link_edits'):
+        out.append(f"  Claims that leave, taken off what stays ({len(data['claim_link_edits'])}):")
+        for e in data['claim_link_edits']:
+            where = f"{e['path']} line {e['line']}" if e['line'] else e['path']
+            ids = _join(fmt_id_display(c) for c in e['ids'])
+            whose = (f"claim {fmt_id_display(e['claim'])} " if e['claim']
+                     else f"{label(e['source'])} ")
+            out.append(f"    {where}: {whose}{e['field']}: loses {ids}")
     if data['list_edits']:
         out.append(f"  Entries taken off notes and stories ({len(data['list_edits'])}):")
         for e in data['list_edits']:
@@ -1344,9 +2723,32 @@ def _print_plan(data: dict) -> None:
         elif not fam['shares'] and not fam['tied']:
             out.append('  No record they are named in names anyone in the family.')
     out.append(f"Reason: {data['reason']}")
-    out.append('This is the plan only: carrying it out (--apply) and undoing it are not built '
-               'yet. Nothing was written.')
+    if applied:
+        for missing in data.get('missing_documents') or ():
+            out.append(f'  {missing} was not on disk, so there was nothing to move.')
+        out.append(f"Done. Every move and every change is listed in {data['manifest']}, "
+                   'with the claims that left, word for word.')
+        if data.get('site_folders'):
+            out.append('The family site drops them at its next build (`fha site`); a full '
+                       'build (`fha site --full`) is due before you share it.')
+        if data['generated_lines']:
+            out.append('Run `fha views refresh` to rewrite the generated lines that still '
+                       'name them.')
+    else:
+        out.append('Run the same command with --apply to do it. Nothing was written.')
     print('\n'.join(out))
+
+
+def _cmd_messages(result: Result, use_json: bool) -> int:
+    """Print a result that is only messages (`--resume-undo`)."""
+    if use_json:
+        print(json.dumps(result.as_dict(), indent=2))
+        return result.exit_code
+    for m in result.messages:
+        stream = sys.stderr if m.level in ('warning', 'error') else sys.stdout
+        prefix = {'error': 'ERROR: ', 'warning': 'WARNING: '}.get(m.level, '')
+        print(f'{prefix}{m.text}', file=stream)
+    return result.exit_code
 
 
 def _cmd_set_aside(result: Result, use_json: bool = False) -> int:
@@ -1355,16 +2757,20 @@ def _cmd_set_aside(result: Result, use_json: bool = False) -> int:
         return result.exit_code
     if not result.ok:
         for m in result.messages:
-            print(f'ERROR: {m.text}', file=sys.stderr)
+            if m.level == 'error':
+                print(f'ERROR: {m.text}', file=sys.stderr)
         return result.exit_code
     _print_plan(result.data)
+    for m in result.messages:
+        stream = sys.stderr if m.level in ('warning', 'error') else sys.stdout
+        print(f'{"WARNING: " if m.level == "warning" else ""}{m.text}', file=stream)
     return result.exit_code
 
 
 _CLI_DESCRIPTION = """\
 Take people and records that do not belong out of the archive: a branch from
 an online tree whose tie to the family was disproved. Shows the plan; nothing
-is written.
+is written until you run the same command with --apply.
 
   fha set-aside --group-of P-ID --reason "..."   Everyone tied to that person
   fha set-aside P-ID P-ID S-ID --reason "..."    These people and records
@@ -1376,7 +2782,16 @@ becomes a plain name (by file and line), each document file and its new
 place, the photos left where they are, and any record they share with the
 family. A person tied to root_person's family is refused unless you add
 --despite-tie; the root person, the site's home and featured people and the
-numbered direct line are never set aside."""
+numbered direct line are never set aside.
+
+--apply makes the plan again and carries it out: the records move to
+set-aside/{date}_{name}/, their document files to documents/_set-aside/,
+the records that stay are edited as the plan lists, and MANIFEST.md in the
+folder lists every move and change. A failure or Ctrl+C puts everything
+back. Photos never move.
+
+If a run was cut off before it finished (a power cut, the window closed),
+the next run says so, and --resume-undo puts everything back as it was."""
 
 
 def _add_arguments(p: argparse.ArgumentParser) -> None:
@@ -1391,8 +2806,12 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument('--root', metavar='PATH', help='Archive root (overrides auto-detection)')
     p.add_argument('--json', action='store_true', dest='use_json',
                    help='Machine-readable JSON output')
+    p.add_argument('--apply', action='store_true',
+                   help='Carry the plan out (made again first; nothing changes without it)')
+    p.add_argument('--resume-undo', action='store_true', dest='resume_undo',
+                   help='Put back a set-aside that was cut off before it finished')
+    add_no_wait_argument(p)
     # Not built yet: refused plainly, kept out of --help until they are.
-    p.add_argument('--apply', action='store_true', help=argparse.SUPPRESS)
     p.add_argument('--undo', metavar='FOLDER', help=argparse.SUPPRESS)
     p.add_argument('--list', action='store_true', dest='list_folders', help=argparse.SUPPRESS)
 
@@ -1400,7 +2819,7 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
 def register(subparsers: argparse._SubParsersAction) -> None:
     p = subparsers.add_parser(
         'set-aside',
-        help='Plan taking people and records that do not belong out of the archive.',
+        help='Take people and records that do not belong out of the archive (plan, then --apply).',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -1409,24 +2828,61 @@ def register(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _run_set_aside(args: argparse.Namespace) -> int:
-    for flag, given in (('--apply', getattr(args, 'apply', False)),
-                        ('--undo', getattr(args, 'undo', None)),
+    archive_root = resolve_root_arg(args)
+    if archive_root is None:
+        return EXIT_FAILURE
+    if not (getattr(args, 'apply', False) or getattr(args, 'resume_undo', False)):
+        return _run_set_aside_in(args, archive_root)
+    # Writing runs one at a time (TOOLING §1): the same set-aside started
+    # in a second window waits for the first instead of running over it.
+    with heavy_run_lock_or_refusal(archive_root, 'fha set-aside',
+                                   wait=not getattr(args, 'no_wait', False)) as refused:
+        if refused:
+            print(refused, file=sys.stderr, flush=True)
+            return EXIT_FAILURE
+        return _run_set_aside_in(args, archive_root)
+
+
+def _run_set_aside_in(args: argparse.Namespace, archive_root: Path) -> int:
+    use_json = getattr(args, 'use_json', False)
+    if getattr(args, 'resume_undo', False):
+        result = resume_undo(archive_root)
+        if result.ok and result.data['put_back']:
+            result = index_after_write(result, archive_root, command='fha set-aside')
+            result.add('info', 'Put back as it was before: '
+                       + ', '.join(f'{f}/' for f in result.data['put_back'])
+                       + '. Run the set-aside again when you are ready.')
+        return _cmd_messages(result, use_json)
+    journals = _unfinished(archive_root)
+    if journals:
+        # Whatever was asked, a run cut off part way is put right first.
+        print(f'ERROR: {_unfinished_refusal(archive_root, journals).message}', file=sys.stderr)
+        return EXIT_FAILURE
+    for flag, given in (('--undo', getattr(args, 'undo', None)),
                         ('--list', getattr(args, 'list_folders', False))):
         if given:
             print(f'ERROR: {_NOT_BUILT.format(flag=flag)}', file=sys.stderr)
             return EXIT_FAILURE
-    archive_root = resolve_root_arg(args)
-    if archive_root is None:
-        return EXIT_FAILURE
     try:
         fha_config = load_fha_yaml(archive_root, strict=True)
     except FhaConfigError as e:
         print(f'ERROR: {e}', file=sys.stderr)
         return EXIT_FAILURE
-    result = run_set_aside(archive_root, fha_config, list(args.ids or ()),
-                           group_of=args.group_of, from_file=args.from_file,
-                           reason=args.reason, despite_tie=args.despite_tie)
-    return _cmd_set_aside(result, use_json=getattr(args, 'use_json', False))
+    apply = bool(getattr(args, 'apply', False))
+    try:
+        result = run_set_aside(archive_root, fha_config, list(args.ids or ()),
+                               group_of=args.group_of, from_file=args.from_file,
+                               reason=args.reason, despite_tie=args.despite_tie, apply=apply)
+    except KeyboardInterrupt:
+        # Before any write (once writing starts, `_apply` puts things back
+        # and says so itself).
+        print('Stopped (Ctrl+C). Nothing was written.', file=sys.stderr)
+        return EXIT_FAILURE
+    if apply and result.ok:
+        # The index catches up in the same run (TOOLING §2): the records set
+        # aside drop out of it, and the records that stay are read again.
+        result = index_after_write(result, archive_root, command='fha set-aside')
+    return _cmd_set_aside(result, use_json=use_json)
 
 
 def _standalone_main(argv: list[str] | None = None) -> int:

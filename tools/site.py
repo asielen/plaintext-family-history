@@ -439,6 +439,8 @@ from urllib.parse import quote as _urlquote
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    unfinished_set_aside_text,
+    unfinished_set_asides,
     RESEARCH_STATUS_TAGS,      # noqa: F401 - the words `fha person tag` refuses; tests read it here
     is_research_status_tag,
     tag_slug,
@@ -39109,6 +39111,8 @@ def _site_payload(
       'no-index'    - index absent/unreadable/stale (open_index_db already explained;
                       standalone builds refuse a stale index - run `fha index` first)
       'bad-config'  - fha.yaml is malformed (message carries the detail)
+      'set-aside-unfinished' - a shared build refused while a `fha set-aside`
+                      run cut off part way is not put back (the message says how)
       'bad-output'  - output dir would clobber archive content, or is a non-empty
                       folder fha site never built into (no .fha-site marker) -
                       the message names the fix in both cases
@@ -39157,6 +39161,16 @@ def _site_payload(
     unowned = _unowned_output_reason(out_dir)
     if unowned:
         return {'status': 'bad-output', 'messages': [unowned], 'out_dir': out_dir, 'pages': 0}
+
+    # A set-aside cut off part way leaves records half changed: the family
+    # site, made to be shared, is not built from them (the preview is).
+    if not linked and not workbench and not dry_run:
+        cut_off = unfinished_set_asides(archive_root)
+        if cut_off:
+            return {'status': 'set-aside-unfinished', 'messages': [
+                'ERROR: The family site was not built. '
+                + unfinished_set_aside_text(archive_root, cut_off)
+                + ' Then run `fha site` again.'], 'out_dir': out_dir, 'pages': 0}
 
     # The staging folder a full build writes into (TOOLING §12, "Journal,
     # staging folder and resume"), checked like the output folder itself.
@@ -40631,6 +40645,8 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
     if status == 'bad-config':
         return EXIT_FAILURE   # the config error message is already in result['messages']
     if status == 'bad-output':
+        return EXIT_FAILURE   # the refusal message is already in result['messages']
+    if status == 'set-aside-unfinished':
         return EXIT_FAILURE   # the refusal message is already in result['messages']
     if status == 'reset-failed':
         return EXIT_FAILURE   # the OSError detail is already in result['messages']

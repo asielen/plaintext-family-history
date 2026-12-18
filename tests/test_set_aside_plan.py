@@ -332,11 +332,18 @@ class NothingWrittenTests(_Base):
         self.assertNotEqual(code, EXIT_CLEAN)
         self.assertEqual(self.a.tree_hash(), before)
 
-    def test_apply_is_not_built_yet_and_says_so(self) -> None:
+    def test_the_plan_says_how_to_carry_it_out(self) -> None:
+        code, out, _err = self.a.cli('--group-of', EDWIN, '--reason', 'x')
+        self.assertEqual(code, EXIT_CLEAN)
+        self.assertIn('Run the same command with --apply to do it.', out)
+
+    def test_undo_and_list_are_not_built_yet_and_say_so(self) -> None:
         before = self.a.tree_hash()
-        code, _out, err = self.a.cli('--group-of', EDWIN, '--reason', 'x', '--apply')
-        self.assertNotEqual(code, EXIT_CLEAN)
-        self.assertIn('not built yet', err)
+        for argv in (('--undo', '2026-12-14_pryor'), ('--list',)):
+            with self.subTest(argv=argv):
+                code, _out, err = self.a.cli(*argv)
+                self.assertNotEqual(code, EXIT_CLEAN)
+                self.assertIn('not built yet', err)
         self.assertEqual(self.a.tree_hash(), before)
 
 
