@@ -1304,7 +1304,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "9125d0380a8f9ebfdcfc74b2198364892950e08ea8c820acad2c56d31f124302",
+      "sha256": "5c8246bcdaa1250bfbbea6ccfc1825bf581f8c813015db9e8123f2b3955b00dc",
       "spec_version": "2.88",
       "src": "tools/README.md"
     },
@@ -1528,7 +1528,7 @@
     {
       "path": ".fha/tools/fha.py",
       "category": "operating",
-      "sha256": "18162e92edd6e970c640be20145a0651ebf326efc6b59c02aac4d26ca21b0de1",
+      "sha256": "f4ff68eb9c61bc1bd8cf0bae5e7ace8a8b87bb9982cc1243862903cbb5b51e5e",
       "spec_version": "2.88",
       "src": "tools/fha.py"
     },
@@ -1874,6 +1874,13 @@
       "sha256": "b06f1cfa5a91180c32d9b8a42457b38c787841669d10ff2602f052c961e13dff",
       "spec_version": "2.88",
       "src": "tools/serve.py"
+    },
+    {
+      "path": ".fha/tools/set_aside.py",
+      "category": "operating",
+      "sha256": "9efb56496174f50cabbd29bd1892cd0a2085ab47debec28a8244e58a7071619c",
+      "spec_version": "2.88",
+      "src": "tools/set_aside.py"
     },
     {
       "path": ".fha/tools/shared_cm.json",
@@ -2757,7 +2764,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "63aebd430ab30fe43ac256273446ca0d1562cfe078a2e1ce9b24859377007ec3",
+      "sha256": "b79a0b82a50e858b48c371c40d1f8f83b8cfa47803d6b560abec91a5484f9080",
       "spec_version": "2.88"
     },
     {
@@ -2824,7 +2831,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "60089447ccf3f5d3b8ccd0432a43436aa9a5c2b4d2111b7af35db93ebaad43a6",
+      "sha256": "367e4fcd9723c8bb40b460aed4244b933e01417c057856de17414f729e4e3cbe",
       "spec_version": "2.88",
       "src": "TOOLING.md"
     },
