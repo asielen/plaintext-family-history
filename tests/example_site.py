@@ -41,7 +41,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
 _tmp: tempfile.TemporaryDirectory | None = None
-_built: dict[tuple[int, bool], tuple[Path, dict]] = {}
+_built: dict[tuple, tuple[Path, dict]] = {}
 
 
 def _archive() -> Path:
@@ -59,16 +59,22 @@ def _archive() -> Path:
     return Path(_tmp.name) / 'archive'
 
 
-def example_site(site, copy: int = 1, linked: bool = False) -> tuple[Path, dict]:
+def example_site(site, copy: int = 1, linked: bool = False,
+                 workbench: dict | None = None) -> tuple[Path, dict]:
     """(output folder, run_site result) for build number `copy` of the
     example archive's shared site, built with `site.run_site` on first use.
-    `linked=True` is the owner's own preview (links into the archive)."""
-    key = (copy, linked)
+    `linked=True` is the owner's own preview (links into the archive);
+    `workbench`, the workbench's context, builds the workbench's pages."""
+    wb = json.dumps(workbench, sort_keys=True) if workbench is not None else None
+    key = (copy, linked, wb)
     if key not in _built:
         root = _archive()
-        out = Path(_tmp.name) / (f'site{copy}' + ('-linked' if linked else ''))
+        name = (f'site{copy}' + ('-linked' if linked else '')
+                + (f'-workbench{len(_built)}' if wb is not None else ''))
+        out = Path(_tmp.name) / name
+        extra = {'workbench': True, 'workbench_context': workbench} if wb is not None else {}
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            res = site.run_site(root, out, linked=linked)
+            res = site.run_site(root, out, linked=linked, **extra)
         _built[key] = (out, res)
     return _built[key]
 

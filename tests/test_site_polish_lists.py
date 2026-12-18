@@ -72,6 +72,14 @@ class ScriptsWaitTests(lists._Lists):
         c = Cdp(idx.CHROME, 1050, 900, shared=True)
         try:
             c.send('Page.enable')
+            # The words stay in the fallback font from the first paint. The
+            # site's fonts swap in when they arrive (font-display: swap), and
+            # on a busy machine they arrive after the first paint: the swap
+            # nudges the header and title a few pixels (about 0.002, measured),
+            # which on top of the list's own move once read 0.0102. That is
+            # the font, not the lists; this measures what the lists move.
+            c.send('Network.enable')
+            c.send('Network.setBlockedURLs', urls=['*.woff2'])
             c.send('Page.addScriptToEvaluateOnNewDocument', source=(
                 "window.__cls=0;new PerformanceObserver(l=>{for(const e of l.getEntries())"
                 "if(!e.hadRecentInput)window.__cls+=e.value}).observe({type:'layout-shift',buffered:true})"))
@@ -79,6 +87,9 @@ class ScriptsWaitTests(lists._Lists):
                 c.open((self.out / rel).as_uri())
                 c.wait_for("document.querySelector('[data-index-q]') && !document.querySelector('.fbar[inert]')",
                            20, 'the script to bind the search box')
+                self.assertFalse(c.value("Array.prototype.some.call(document.fonts,"
+                                         " function (f) { return f.status === 'loaded'; })"),
+                                 'a site font got through: the measure would include its swap')
                 self.assertLess(c.value('window.__cls'), 0.01, rel)
         finally:
             c.close()
