@@ -58,6 +58,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `report.py` | fha report: the session report (research feed) |
 | `scaffold.py` | fha install / fha update-tools: vendor the operating layer into an archive; also writes manifest.json |
 | `serve.py` | fha serve: the local browser workbench (TOOLING_INTERFACE §1b) |
+| `set_aside.py` | fha set-aside: the plan for taking people and records that do not belong out of the archive (SPEC §9) |
 | `site.py` | fha site: the static-HTML family explorer (TOOLING §12). `--both` (the shareable site and the private preview in one run, each exactly as built alone; refuses `--linked`, `--out`, `--swap`, `--dry-run` and `fha site pictures`) ✓ implemented |
 | `site_both.py` | `fha site --both`: counting every read that could differ between the two sites while the family site's build works out a record page, and handing a page found the same to the preview's build (TOOLING §12) |
 | `site_pictures.py` | The Pictures step: which web copies a page could ask for, and saving the ones the picture cache lacks (`fha site pictures`; TOOLING §12) |

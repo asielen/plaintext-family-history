@@ -387,12 +387,12 @@ class RefusalTests(_Base):
         census.write_text(census.read_text(encoding='utf-8').replace(
             'status: suggested', 'status: accepted'), encoding='utf-8', newline='\n')
         self.a.reindex()
-        r = self.a.plan(group_of=EDWIN)
+        r = self.a.plan([EDWIN, NORA, WALTER])
         self.assertFalse(r.ok)
         text = r.messages[0].text
         self.assertIn(f'Nora Pryor ({NORA})', text)
         self.assertIn("Calvin George Hartley's neighbor", text)
-        self.assertIn('--despite-tie', text)
+        self.assertIn('run the same command with --despite-tie', text)
 
     def test_despite_tie_sets_the_tie_aside_with_them(self) -> None:
         census = self.a.root / f'sources/census/1900-census-fairview_{CENSUS_SRC}.md'
@@ -415,6 +415,7 @@ class RefusalTests(_Base):
 
     def test_the_featured_person_is_never_set_aside(self) -> None:
         self.a.write('fha.yaml', self.a.config_text + f'  featured_person: "[[{WALTER}]]"\n')
+        self.a.reindex()
         r = self.a.plan(group_of=EDWIN, despite_tie=True)
         self.assertFalse(r.ok)
         self.assertIn('featured_person', r.messages[0].text)
@@ -460,6 +461,139 @@ class RefusalTests(_Base):
         self.assertFalse(r.ok)
         self.assertIn('notes/private', r.messages[0].text)
         self.assertIn('Nothing was written', r.messages[0].text)
+
+
+
+def _accept_the_neighbor_tie(a: _Archive) -> Path:
+    census = a.root / f'sources/census/1900-census-fairview_{CENSUS_SRC}.md'
+    census.write_text(census.read_text(encoding='utf-8').replace(
+        'status: suggested', 'status: accepted'), encoding='utf-8', newline='\n')
+    return census
+
+
+class AuditFixTests(_Base):
+    """The six problems the first audit found, each pinned."""
+
+    def test_a_tie_added_since_the_last_index_refuses_the_plan(self) -> None:
+        # Without this, the plan reads the old index, says "not connected by
+        # any accepted tie", and sends the new tie away with the Pryors.
+        census = _accept_the_neighbor_tie(self.a)
+        later = census.stat().st_mtime + 60
+        os.utime(census, (later, later))
+        r = self.a.plan(group_of=EDWIN)
+        self.assertFalse(r.ok)
+        self.assertEqual(r.data['status'], 'no-index')
+        self.assertIn('fha index', r.messages[0].text)
+
+    def test_a_claim_that_still_ties_two_people_who_stay_keeps_its_place(self) -> None:
+        # "Walter is a child of Edwin and Nora": setting aside Edwin alone
+        # must not take Walter's mother away from him.
+        r = self.a.plan([EDWIN])
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        notes = {s['id']: s for s in r.data['kept_sources']}[NOTES_SRC]
+        self.assertEqual(notes['claims_leaving'], [])
+        losing = {c['id']: c for c in notes['claims_losing']}
+        self.assertEqual(losing[C_WALTER_CHILD]['loses'], [EDWIN])
+        self.assertEqual(losing[C_WALTER_CHILD]['keeps_tie'], [NORA, WALTER])
+        code, out, _err = self.a.cli(EDWIN, '--reason', 'x')
+        self.assertIn('still ties Nora Pryor', out)
+
+    def test_every_relationship_entry_citing_a_leaving_claim_is_listed(self) -> None:
+        self.a.write(f'people/stubs/pryor__walter_{WALTER}.md', self.a.person_text(
+            WALTER, extra_fm=(f'relationships:\n  - to: {_link(EDWIN)}\n    type: parent\n'
+                              f'    claims: ["[[{C_WALTER_CHILD}]]"]\n'
+                              f'  - to: {_link(NORA)}\n    type: parent\n'
+                              f'    claims: ["[[{C_WALTER_CHILD}]]"]\n')))
+        self.a.write(f'people/stubs/hartley__thomas_edward_{THOMAS}.md', self.a.person_text(
+            THOMAS, extra_fm=(f'relationships:\n  - to: {_link(CALVIN)}\n    type: child\n'
+                              f'    claims: ["[[{C_CALVIN_CHILD}]]", "[[{C_CENSUS_PRYORS}]]"]\n')))
+        self.a.reindex()
+        r = self.a.plan([EDWIN, NORA])
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        got = {(e['person'], e['to'], tuple(e['claims'])) for e in r.data['relationship_edits']}
+        self.assertIn((WALTER, EDWIN, (C_WALTER_CHILD,)), got)
+        self.assertIn((WALTER, NORA, (C_WALTER_CHILD,)), got)
+        self.assertIn((THOMAS, CALVIN, (C_CENSUS_PRYORS,)), got)
+
+    def test_a_prose_link_to_a_claim_that_leaves_is_listed(self) -> None:
+        self.a.write('notes/research-log.md',
+                     f'# Research log\n\nThe census line [[{C_CENSUS_PRYORS}]] came from the tree.\n')
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        links = {(l['path'], l['line']): l for l in r.data['links']}
+        self.assertEqual(links[('notes/research-log.md', 3)]['id'], C_CENSUS_PRYORS)
+        self.assertEqual(links[('notes/research-log.md', 3)]['plain'],
+                         'Edwin and Nora Pryor in Fairview')
+
+    def test_question_refs_lose_the_id_and_never_gain_a_name(self) -> None:
+        self.a.write('notes/questions.md', (
+            '# Open Questions\n\n## Q: Where did Edwin come from?\n- status: open\n'
+            f'- refs: [{EDWIN}]\n\n## Q: Were Nora and Calvin neighbors?\n- status: open\n'
+            f'- refs: [{NORA}, {CALVIN}]\n'))
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        self.assertNotIn('notes/questions.md', [l['path'] for l in r.data['links']])
+        refs = [(e['line'], e['field'], e['id']) for e in r.data['list_edits']
+                if e['path'] == 'notes/questions.md']
+        self.assertEqual(refs, [(5, 'refs', EDWIN), (9, 'refs', NORA)])
+
+    def test_a_story_naming_them_in_its_header_is_listed(self) -> None:
+        self.a.write('notes/narratives/the-pryors.md', (
+            f'---\ntitle: The Pryors\nauthor: {_link(EDWIN)}\npeople:\n  - {_link(NORA)}\n'
+            f'  - {_link(CALVIN)}\n---\n\n# The Pryors\n'))
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        got = [(e['line'], e['field'], e['id']) for e in r.data['list_edits']
+               if e['path'] == 'notes/narratives/the-pryors.md']
+        self.assertEqual(got, [(3, 'author', EDWIN), (5, 'people', NORA)])
+
+    def test_a_merged_record_goes_with_the_person_it_was_merged_into(self) -> None:
+        old = 'p-pe00000001'
+        self.a.write(f'people/stubs/MERGED-INTO-{EDWIN}__pryor__ed_{old}.md', (
+            f'---\nid: {old}\nname: Ed Pryor\nstatus: merged\nmerged_into: {EDWIN}\n'
+            f'merge_reason: same man\n---\n\n# Ed Pryor\n\nSee [[{EDWIN}]].\n'))
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        self.assertIn(old, [p['id'] for p in r.data['people']])
+        self.assertEqual([l for l in r.data['links'] if old in l['path']], [])
+
+    def test_their_own_guess_naming_someone_who_stays_is_refused(self) -> None:
+        self.a.write(f'people/stubs/pryor__edwin_{EDWIN}.md', self.a.person_text(
+            EDWIN, extra_fm=(f'relationships:\n  - to: {_link(THOMAS)}\n    type: sibling\n'
+                             '    status: hypothesis\n')))
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertFalse(r.ok)
+        self.assertIn(f'Edwin Pryor ({EDWIN}) has a guessed tie', r.messages[0].text)
+        self.assertIn(f'Thomas Edward Hartley ({THOMAS})', r.messages[0].text)
+        self.assertTrue(self.a.plan(group_of=EDWIN, despite_tie=True).ok)
+
+    def test_one_claim_leaves_in_the_singular(self) -> None:
+        code, out, _err = self.a.cli(NORA, EDWIN, WALTER, '--reason', 'x')
+        self.assertEqual(code, EXIT_CLEAN)
+        self.assertIn('2 claims leave with them', out)
+        census = self.a.root / f'sources/census/1900-census-fairview_{CENSUS_SRC}.md'
+        census.write_text(census.read_text(encoding='utf-8').replace(
+            'status: suggested', 'status: rejected'), encoding='utf-8', newline='\n')
+        text = census.read_text(encoding='utf-8')
+        start = text.index(f'- value: "Nora Pryor was a neighbor')
+        census.write_text(text[:start] + '```\n', encoding='utf-8', newline='\n')
+        self.a.reindex()
+        code, out, _err = self.a.cli(NORA, EDWIN, WALTER, '--reason', 'x')
+        self.assertIn('1 claim leaves with them', out)
+
+    def test_a_numbered_ancestor_is_never_offered_despite_tie(self) -> None:
+        _accept_the_neighbor_tie(self.a)
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertFalse(r.ok)
+        text = r.messages[0].text
+        self.assertIn('Ahnentafel number 3', text)
+        self.assertNotIn('run the same command with --despite-tie', text)
 
 
 if __name__ == '__main__':

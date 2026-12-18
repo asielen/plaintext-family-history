@@ -84,6 +84,9 @@ from _lib import (  # noqa: E402
     normalize_id,
     open_index_db,
     parentage_parties,
+    relationship_claim_parties,
+    relationship_entry_claim_ids,
+    extract_bare_ids,
     parse_filename,
     read_event,
     read_record,
@@ -219,6 +222,7 @@ class _Archive:
         self.sources: dict[str, dict] = {}
         self.events: dict[str, dict] = {}
         self.claim_ids: set[str] = set()
+        self.claim_values: dict[str, str] = {}
         self.prose_files: list[Path] = []
         files: dict[str, list[Path]] = {}
         for name in _RECORD_DIRS:
@@ -259,6 +263,7 @@ class _Archive:
             for c in claims:
                 if c.get('id'):
                     self.claim_ids.add(normalize_id(str(c['id'])))
+                    self.claim_values[normalize_id(str(c['id']))] = str(c.get('value') or '')
         for path in event_files(root, on_error=on_error):
             ev = read_event(path)
             if not ev.id:
@@ -283,6 +288,8 @@ class _Archive:
             return self.sources[rid]['title']
         if rid in self.events:
             return self.events[rid]['title']
+        if self.claim_values.get(rid):
+            return self.claim_values[rid]
         return fmt_id_display(rid)
 
     def label(self, rid: str) -> str:
@@ -318,26 +325,38 @@ def _crosses(people, going: set[str]) -> bool:
     return bool(people & going) and bool(people - going)
 
 
-def claim_ties_across(claim: dict, alias_map, going: set[str]) -> bool:
-    """Does this claim, whatever its status, tie someone going to someone
-    staying? A relationship claim naming both sides does; a marriage or
-    divorce when the couple is split; a birth when a parent and child are.
-    A witness or informant on the other side is not a tie. A negated claim
-    ("no marriage found") ties nobody."""
+def _pairs(people) -> set[frozenset]:
+    people = list(dict.fromkeys(people))
+    return {frozenset((a, b)) for i, a in enumerate(people) for b in people[i + 1:] if a != b}
+
+
+def claim_tie_pairs(claim: dict, alias_map) -> set[frozenset]:
+    """The pairs of people a claim, whatever its status, ties to each other:
+    a relationship claim's parties (`relationship_claim_parties`; everyone it
+    names when its roles say no tie), a marriage or divorce's couple, a
+    birth's child and parents. A witness or informant is in no pair, and a
+    negated claim ("no marriage found") ties nobody."""
     if claim.get('negated') in (True, 'true'):
-        return False
+        return set()
     ctype = str(claim.get('type') or '').strip().lower()
     pairs = claim_persons_with_roles(claim, alias_map)
+    out: set[frozenset] = set()
     if ctype == 'relationship':
-        # A relationship claim is about the people it names, whatever roles
-        # it gives them, so naming someone on each side is a tie.
-        return _crosses(claim_people(claim, alias_map), going)
+        for kind, parties in relationship_claim_parties(pairs, claim.get('subtype')):
+            if kind == 'parentage':
+                children, parents = parties
+                out |= {frozenset((c, q)) for c in children for q in parents if c != q}
+            elif kind == 'power':
+                out |= {frozenset((a, b)) for a, _la, b, _lb in parties if a != b}
+            else:
+                out |= _pairs(parties)
+        return out or _pairs(claim_people(claim, alias_map))
     if ctype in ('marriage', 'divorce'):
-        return _crosses(spouse_parties(pairs), going)
+        return _pairs(spouse_parties(pairs))
     if ctype == 'birth':
         children, parents = parentage_parties(pairs)
-        return _crosses(list(children) + list(parents), going)
-    return False
+        return {frozenset((c, q)) for c in children for q in parents if c != q}
+    return out
 
 
 # ── Selection ────────────────────────────────────────────────────────────────
@@ -448,8 +467,8 @@ def _site_person(config: dict, key: str) -> str | None:
     return pid if is_valid_id(pid) else None
 
 
-def _refuse_never(arch: _Archive, config: dict, conn, people: list[str],
-                  root_pid: str | None) -> None:
+def _never_set_aside(arch: _Archive, config: dict, conn, people: list[str],
+                     root_pid: str | None) -> list[str]:
     """The people no override sets aside: the root person, the site's home
     and featured people, and anyone with an Ahnentafel number."""
     numbers: dict[str, int] = {}
@@ -473,12 +492,15 @@ def _refuse_never(arch: _Archive, config: dict, conn, people: list[str],
             why.append(f'Ahnentafel number {numbers[pid]}')
         if why:
             lines.append(f'  {arch.label(pid)}: {", ".join(why)}')
-    if lines:
-        raise _Refused(
-            'These people are never set aside, even with --despite-tie: the root person, '
-            "the site's home and featured people, and the direct line numbered from the "
-            'root person.\n' + '\n'.join(lines) + '\nTake them out of the list (or change '
-            'fha.yaml first). Nothing was written.', 'protected')
+    return lines
+
+
+def _protected_refusal(lines: list[str]) -> _Refused:
+    return _Refused(
+        'These people are never set aside, even with --despite-tie: the root person, '
+        "the site's home and featured people, and the direct line numbered from the "
+        'root person.\n' + '\n'.join(lines) + '\nTake them out of the list (or change '
+        'fha.yaml first). Nothing was written.', 'protected')
 
 
 def _chain_words(kin, root_pid: str, root_name: str, pid: str) -> str:
@@ -492,7 +514,7 @@ def _chain_words(kin, root_pid: str, root_name: str, pid: str) -> str:
 
 
 def _family(arch: _Archive, conn, everyone: list[str], people: list[str],
-            root_pid: str | None, despite_tie: bool) -> dict:
+            root_pid: str | None, despite_tie: bool, protected: list[str]) -> dict:
     """Who in the set the family's ties reach (refused unless
     --despite-tie), and the records the set shares with the family."""
     going = set(people)
@@ -519,9 +541,14 @@ def _family(arch: _Archive, conn, everyone: list[str], people: list[str],
                 f"joined to {arch.label(root_pid)}'s family by an accepted relationship.\n"
                 + '\n'.join(f"  {arch.label(t['id'])}: {t['chain']}" for t in shown)
                 + (f'\n  … and {more} more' if more > 0 else '')
-                + '\nIf a tie is wrong, dispute the claim that makes it first (`fha relate` '
-                  'shows the chain). To set them aside anyway, with the ties, run the same '
-                  'command with --despite-tie. Nothing was written.', 'tied')
+                + ('\nSome of them are never set aside, even with --despite-tie:\n'
+                   + '\n'.join(protected)
+                   + '\nTake them out of the list (or change fha.yaml first). If a tie is '
+                     'wrong, dispute the claim that makes it (`fha relate` shows the chain). '
+                     'Nothing was written.' if protected else
+                   '\nIf a tie is wrong, dispute the claim that makes it first (`fha relate` '
+                   'shows the chain). To set them aside anyway, with the ties, run the same '
+                   'command with --despite-tie. Nothing was written.'), 'tied')
     family = family - going
     if not family:
         return out
@@ -541,37 +568,55 @@ def _family(arch: _Archive, conn, everyone: list[str], people: list[str],
     return out
 
 
-def _refuse_guesses(arch: _Archive, going: set[str]) -> list[dict]:
-    """Every `relationships:` entry on a person who stays that names someone
-    going, with its line; the guesses among them (`status: hypothesis`)."""
+def _relationship_entries(arch: _Archive, pid: str):
+    """(entry, line number) for each `relationships:` entry on one person,
+    the k-th `to:` line read as the k-th entry."""
+    entries = arch.people[pid]['meta'].get('relationships')
+    if not isinstance(entries, list):
+        return []
+    try:
+        lines = read_text_exact(arch.people[pid]['path']).split('\n')
+    except OSError:
+        lines = []
+    numbers = [i + 1 for i, key, _item in _frontmatter_items(lines) if key == 'relationships']
+    out = []
+    for k, entry in enumerate(e for e in entries if isinstance(e, dict)):
+        out.append((entry, numbers[k] if k < len(numbers) else None))
+    return out
+
+
+def _guesses_across(arch: _Archive, going: set[str]) -> list[dict]:
+    """Each guessed tie (`status: hypothesis`) between someone going and
+    someone staying, on either person's record: the owner's own guess that
+    they are family."""
+    out = []
+    for pid in sorted(arch.people):
+        for entry, line in _relationship_entries(arch, pid):
+            if not relationship_entry_is_guess(entry):
+                continue
+            to = arch.person(str(entry.get('to') or ''))
+            if to and (pid in going) != (to in going):
+                out.append({'path': _rel(arch.people[pid]['path'], arch.root), 'line': line,
+                            'person': pid, 'to': to})
+    return out
+
+
+def _plan_relationship_entries(arch: _Archive, going: set[str], leaving: set[str]) -> list[dict]:
+    """Each `relationships:` entry on a person who stays that names someone
+    going or cites a claim that leaves, with its line and the leaving claims
+    it cites."""
     edits = []
-    for pid, rec in sorted(arch.people.items()):
-        if pid in going:
+    for pid in sorted(arch.people):
+        if pid in going or is_merged_meta(arch.people[pid]['meta']):
             continue
-        entries = rec['meta'].get('relationships')
-        if not isinstance(entries, list):
-            continue
-        guesses = {}
-        for entry in entries:
-            if isinstance(entry, dict):
-                to = arch.person(str(entry.get('to') or ''))
-                if to in going:
-                    guesses.setdefault(to, relationship_entry_is_guess(entry))
-                    guesses[to] = guesses[to] or relationship_entry_is_guess(entry)
-        if not guesses:
-            continue
-        try:
-            lines = read_text_exact(rec['path']).split('\n')
-        except OSError:
-            lines = []
-        found = {}
-        for i, key, item in _frontmatter_items(lines):
-            to = arch.person(item) if key == 'relationships' else None
-            if to in guesses and to not in found:
-                found[to] = i + 1
-        for to, guess in guesses.items():
-            edits.append({'path': _rel(rec['path'], arch.root), 'line': found.get(to),
-                          'person': pid, 'to': to, 'guess': bool(guess)})
+        for entry, line in _relationship_entries(arch, pid):
+            to = arch.person(str(entry.get('to') or ''))
+            cited = [c for c in relationship_entry_claim_ids(entry) if c in leaving]
+            if to in going or cited:
+                edits.append({'path': _rel(arch.people[pid]['path'], arch.root), 'line': line,
+                              'person': pid, 'to': to, 'claims': cited,
+                              'names_them': to in going,
+                              'guess': relationship_entry_is_guess(entry)})
     return edits
 
 
@@ -599,12 +644,22 @@ def _plan_sources(arch: _Archive, going: set[str], asked: list[str]) -> tuple[li
                 continue
             cid = normalize_id(str(claim.get('id') or ''))
             entry = {'id': cid, 'value': str(claim.get('value') or '')}
-            if claim_ties_across(claim, arch.alias_map, going):
+            ties = claim_tie_pairs(claim, arch.alias_map)
+            crossing = [t for t in ties if len(t & going) == 1]
+            staying = sorted({p for t in ties if not t & going for p in t},
+                             key=lambda p: (arch.name(p).casefold(), p))
+            loses = dict(entry, loses=[p for p in who if p in going], keeps_tie=staying)
+            if crossing and staying:
+                # It also ties two people who stay ("Walter is a child of
+                # Edwin and Nora"): it keeps its place, so Walter keeps his
+                # mother, and only the set-aside person comes off it.
+                claims_losing.append(loses)
+            elif crossing:
                 claims_leaving.append(dict(entry, why='tie'))
             elif not set(who) - going:
                 claims_leaving.append(dict(entry, why='names-only-them'))
             else:
-                claims_losing.append(dict(entry, loses=[p for p in who if p in going]))
+                claims_losing.append(loses)
         leaving.update(c['id'] for c in claims_leaving if c['id'])
         kept.append({'id': sid, 'title': src['title'], 'path': _rel(src['path'], arch.root),
                      'stays': sorted(p for p in named if p not in going),
@@ -638,11 +693,34 @@ def _plan_events(arch: _Archive, going: set[str], going_sources: set[str],
     return goes, edits
 
 
-def _plan_links(arch: _Archive, targets: set[str], moving: set[Path]) -> tuple[list[dict], int]:
-    """Each link in prose to something going, by file and line, and how many
+_REFS_LINE_RE = re.compile(r'^\s*-\s*refs:\s*\[(.*?)\]')
+
+
+def _frontmatter_scalars(lines: list[str]) -> list[tuple[int, str, str]]:
+    """(line index, key, value as written) for each top-level frontmatter
+    key holding one value (`author: "[[p-…|Name]]"`)."""
+    span = frontmatter_fence_span(lines)
+    out = []
+    for i in range(span[0] + 1, span[1]) if span else ():
+        top = _TOP_KEY_RE.match(lines[i].rstrip('\r'))
+        if top and top.group(2).strip() and not top.group(2).strip().startswith('['):
+            out.append((i, top.group(1), _yaml_item(top.group(2))))
+    return out
+
+
+def _plan_links(arch: _Archive, targets: set[str], moving: set[Path],
+                ) -> tuple[list[dict], int, list[dict]]:
+    """Each link in prose to something going, by file and line; how many
     lines inside generated regions name them (the next views refresh
-    rewrites those)."""
-    links, generated = [], 0
+    rewrites those); and each entry a list outside the records' own lists
+    loses: a question's `refs:`, and the header fields of a note, story or
+    place page (`people:`, `author:`)."""
+    links, generated, list_edits = [], 0, []
+
+    def target(raw: str) -> str | None:
+        ref = strip_link_wrapper(str(raw))
+        rid = normalize_id(ref) if is_valid_id(ref) else arch.person(raw)
+        return rid if rid in targets else None
     for path in arch.prose_files:
         if path in moving:
             continue
@@ -655,6 +733,17 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path]) -> tuple[l
         lines = text.split('\n')
         span = frontmatter_fence_span(lines)
         start = span[1] + 1 if span else 0
+        rel = _rel(path, arch.root)
+        if span and rel.startswith(('notes/', 'places/')):
+            items = [(i, k, v, 'entry') for i, k, v in _frontmatter_items(lines)]
+            items += [(i, k, v, 'value') for i, k, v in _frontmatter_scalars(lines)]
+            for i, key, item, kind in sorted(items):
+                if key in ('id', 'aliases'):
+                    continue
+                rid = target(item)
+                if rid:
+                    list_edits.append({'path': rel, 'line': i + 1, 'field': key, 'id': rid,
+                                       'kind': kind})
         block = _find_claims_block(lines)
         in_region = False
         for i in range(start, len(lines)):
@@ -668,6 +757,13 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path]) -> tuple[l
             if stripped.startswith('<!-- GENERATED-END'):
                 in_region = False
                 continue
+            refs = _REFS_LINE_RE.match(line)
+            if refs:
+                for rid in dict.fromkeys(extract_bare_ids(refs.group(1))):
+                    if rid in targets:
+                        list_edits.append({'path': rel, 'line': i + 1, 'field': 'refs',
+                                           'id': rid, 'kind': 'entry'})
+                continue
             hits = [t for t in extract_tokens(line) if t[0] in targets]
             if not hits:
                 continue
@@ -678,7 +774,8 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path]) -> tuple[l
                 links.append({'path': _rel(path, arch.root), 'line': i + 1, 'id': tid,
                               'link': line[a:b], 'plain': display or arch.name(tid)})
     links.sort(key=lambda link: (link['path'], link['line']))
-    return links, generated
+    list_edits.sort(key=lambda e: (e['path'], e['line']))
+    return links, generated, list_edits
 
 
 def _plan_files(arch: _Archive, going_sources: list[str], folder: str) -> tuple[list, list]:
@@ -740,10 +837,13 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
             'that is not connected: reconnect it, then run the same command again. Nothing '
             'was written.', 'unreadable-folders')
 
-    conn = open_index_db(archive_root, _REQUIRED_TABLES)
+    # Strict: a tie accepted since the last `fha index` must not read as no
+    # tie, or the plan would send it away with them.
+    conn = open_index_db(archive_root, _REQUIRED_TABLES, strict=True)
     if conn is None:
-        raise _Refused('The plan needs the index: run `fha index`, then the same command '
-                       'again. Nothing was written.', 'no-index')
+        raise _Refused('The plan needs an index that is up to date with your records: run '
+                       '`fha index`, then the same command again. Nothing was written.',
+                       'no-index')
     try:
         everyone = [normalize_id(r[0]) for r in conn.execute(
             "SELECT id FROM persons WHERE COALESCE(status, '') != 'merged'")]
@@ -755,14 +855,30 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
         # A tie is the more useful answer when there is one (it says why a
         # whole group reaches the family), so it is checked first; the people
         # no override sets aside are refused whatever the ties.
-        going = set(people)
-        family = _family(arch, conn, everyone, people, root_pid, despite_tie)
-        _refuse_never(arch, config, conn, people, root_pid)
+        protected = _never_set_aside(arch, config, conn, people, root_pid)
+        family = _family(arch, conn, everyone, people, root_pid, despite_tie, protected)
+        if protected:
+            raise _protected_refusal(protected)
     finally:
         conn.close()
 
-    relationship_edits = _refuse_guesses(arch, going)
-    guesses = [e for e in relationship_edits if e['guess']]
+    # A record merged into someone going is the same person: it goes too.
+    def survivor(pid: str) -> str:
+        seen = set()
+        while pid in arch.people and is_merged_meta(arch.people[pid]['meta']) \
+                and pid not in seen:
+            seen.add(pid)
+            pid = normalize_id(strip_link_wrapper(
+                str(arch.people[pid]['meta'].get('merged_into') or '')))
+        return pid
+    chosen = set(people)
+    people += sorted((pid for pid in arch.people if pid not in chosen
+                      and is_merged_meta(arch.people[pid]['meta'])
+                      and survivor(pid) in chosen),
+                     key=lambda p: (arch.name(p).casefold(), p))
+    going = set(people)
+
+    guesses = _guesses_across(arch, going)
     if guesses and not despite_tie:
         raise _Refused(
             'Not set aside: a guess you entered says they are family.\n'
@@ -785,6 +901,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
                 'source-names-others')
 
     going_sources, kept, leaving = _plan_sources(arch, going, asked_sources)
+    relationship_edits = _plan_relationship_entries(arch, going, leaving)
     events_going, event_edits = _plan_events(arch, going, set(going_sources), leaving)
     folder = _folder_name(arch, people, going_sources)
     dest = f'{SET_ASIDE_DIR}/{folder}'
@@ -805,15 +922,17 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
     moving |= {path for p in people for path in arch.companions.get(p, ())}
     moving |= {arch.sources[s]['path'] for s in going_sources}
     moving |= {arch.events[e]['path'] for e in events_going}
-    links, generated_lines = _plan_links(
-        arch, going | set(going_sources) | set(events_going), moving)
+    links, generated_lines, list_edits = _plan_links(
+        arch, going | set(going_sources) | set(events_going) | leaving, moving)
     documents, photos = _plan_files(arch, going_sources, folder)
 
     result.data.update({
         'folder': dest,
         'reason': reason.strip(),
         'despite_tie': bool(despite_tie),
-        'people': [dict(moved(arch.people[p]['path']), id=p, name=arch.name(p))
+        'people': [dict(moved(arch.people[p]['path']), id=p, name=arch.name(p),
+                        merged_into=(survivor(p) if is_merged_meta(arch.people[p]['meta'])
+                                     else None))
                    for p in people],
         'research_files': research,
         'deleted_views': views,
@@ -824,6 +943,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
         'kept_sources': kept,
         'event_edits': event_edits,
         'relationship_edits': relationship_edits,
+        'list_edits': list_edits,
         'links': links,
         'generated_lines': generated_lines,
         'documents': documents,
@@ -834,6 +954,9 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
             | {e['id'] for e in event_edits if id_type_of(e['id']) != 'C'}
             | {p for s in kept for p in s['stays']}
             | {e['person'] for e in relationship_edits}
+            | {e['to'] for e in relationship_edits if e['to']}
+            | {e['id'] for e in list_edits}
+            | {p for s in kept for c in s['claims_losing'] for p in c['keeps_tie']}
             | {p for s in family['shares'] for p in s['theirs'] + s['family']}
             | {h[k] for h in family.get('chain') or () for k in ('from', 'to')}
             | ({family['root']} if family['root'] else set()))},
@@ -856,7 +979,9 @@ def _print_plan(data: dict) -> None:
     out = [f"Plan (nothing is written yet). These would go to {data['folder']}/:"]
     if data['people']:
         out.append(f"  People ({len(data['people'])}): "
-                   + _join(label(p['id']) for p in data['people']))
+                   + _join(label(p['id']) + (f" (merged into {fmt_id_display(p['merged_into'])})"
+                                             if p.get('merged_into') else '')
+                           for p in data['people']))
         if data['research_files']:
             out.append(f"    their research files go with them ({len(data['research_files'])}): "
                        + _join(data['research_files']))
@@ -879,14 +1004,16 @@ def _print_plan(data: dict) -> None:
                 out.append(f"      people: list loses {label(r['id'])}, {s['path']} line {r['line']}")
             n = len(s['claims_leaving'])
             if n:
-                out.append(f"      {n} claim{'s' if n != 1 else ''} leave with them:")
+                out.append(f"      {n} claim{'s leave' if n != 1 else ' leaves'} with them:")
                 for c in s['claims_leaving']:
                     why = ('it ties them to someone who stays' if c['why'] == 'tie'
                            else 'it names only them')
                     out.append(f"        {fmt_id_display(c['id'])} \"{c['value']}\" ({why})")
             for c in s['claims_losing']:
+                still = (' (it still ties ' + ' and '.join(names.get(p, p) for p in c['keeps_tie'])
+                         + ')' if c.get('keeps_tie') else '')
                 out.append(f"      claim {fmt_id_display(c['id'])} \"{c['value']}\" keeps its "
-                           f"place and loses " + _join(label(p) for p in c['loses']))
+                           f"place{still} and loses " + _join(label(p) for p in c['loses']))
     if data['event_edits']:
         out.append(f"  Entries taken off events that stay ({len(data['event_edits'])}):")
         for e in data['event_edits']:
@@ -894,12 +1021,19 @@ def _print_plan(data: dict) -> None:
                     else label(e['id']))
             out.append(f"    {e['path']} line {e['line']}: {e['field']}: {what}")
     if data['relationship_edits']:
-        out.append(f"  Relationship entries taken off people who stay "
-                   f"({len(data['relationship_edits'])}):")
+        out.append(f"  Relationship entries on people who stay ({len(data['relationship_edits'])}):")
         for e in data['relationship_edits']:
             kind = ' (a guess)' if e['guess'] else ''
+            what = ('taken off' if e['names_them'] else
+                    'loses the claim' + ('s ' if len(e['claims']) > 1 else ' ')
+                    + _join(fmt_id_display(c) for c in e['claims']))
             out.append(f"    {e['path']} line {e['line']}: {label(e['person'])} to "
-                       f"{label(e['to'])}{kind}")
+                       f"{label(e['to']) if e['to'] else 'someone'}{kind}, {what}")
+    if data['list_edits']:
+        out.append(f"  Entries taken off notes and stories ({len(data['list_edits'])}):")
+        for e in data['list_edits']:
+            what = 'becomes the plain name' if e['kind'] == 'value' else 'taken off'
+            out.append(f"    {e['path']} line {e['line']}: {e['field']}: {label(e['id'])}, {what}")
     if data['links']:
         files = len({link['path'] for link in data['links']})
         out.append(f"  Links turned into plain names ({len(data['links'])} in {files} "
