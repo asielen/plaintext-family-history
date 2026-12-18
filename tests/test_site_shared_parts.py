@@ -581,8 +581,12 @@ class InPageListTests(unittest.TestCase):
         page = fixture_page(self.dir, PROBE.replace('STEPS', '[' + steps + ']') if steps else '')
         url = page.as_uri() + (('#' + hash_) if hash_ else '')
         # A fresh tab of the shared browser for each load, so each address opens
-        # as a page that has never seen another.
-        return dump_dom(idx.CHROME, url, 4000, *((width, 900) if width else (800, 600)))
+        # as a page that has never seen another. Real time, read when the page
+        # says it is done: the probe's `data-out` mark, or (with no probe) every
+        # list's `data-drawn` mark.
+        until = "document.body.hasAttribute('data-out')" if steps else idx.LISTS_DRAWN
+        return dump_dom(idx.CHROME, url, width=width or 800, height=900 if width else 600,
+                        timeout=60, until=until)
 
     def out(self, dom):
         import html as _html
