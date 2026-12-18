@@ -2706,7 +2706,7 @@ class ReimportPlanTestCase(_ReimportCase):
 
     def test_a_person_he_set_aside_is_listed_as_set_aside_not_imported_again(self) -> None:
         # SPEC §9, TOOLING §3g: Ben's record went to a dated set-aside folder
-        # (laid out by hand as `fha set-aside --apply` will lay it out). The
+        # (laid out by hand as `fha set-aside --apply` lays it out). The
         # newer download still has him; he is matched as a removed person and
         # named as set aside on that day, not planned again.
         import _lib
@@ -2735,7 +2735,7 @@ class ReimportPlanTestCase(_ReimportCase):
 
     def _set_aside_whole_tree(self, *, keep_copy: bool = True) -> None:
         """The whole small.ged tree set aside, as `fha set-aside --apply`
-        will lay it out: records under set-aside/, the import's filed copy
+        lays it out: records under set-aside/, the import's filed copy
         under documents/_set-aside/ (or deleted by the owner since)."""
         import _lib
         folder = self.archive / 'set-aside' / '2026-12-14_hartley'

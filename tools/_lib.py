@@ -14047,17 +14047,40 @@ class SetAside(NamedTuple):
 
 
 def set_aside_manifest_block(date: str, reason: str, command: str,
-                             records: list[dict], claims: list[dict] = ()) -> str:
+                             records: list[dict], claims: list[dict] = (),
+                             extra: dict | None = None) -> str:
     """The fenced YAML block a set-aside folder's MANIFEST.md carries, in the
     shape `read_set_aside` reads: `records` are dicts with `id` and, where
-    known, `name` and `path`; `claims` dicts with `id` and `source`."""
+    known, `name` and `path`; `claims` dicts with `id` and `source`.
+
+    `extra` holds the further keys `fha set-aside --apply` writes (its moves
+    and edits), after these; the readers ignore them. A text that runs over
+    several lines (a claim as it was written) is written as a `|` block, so
+    a person reading the manifest sees it line for line."""
     _require_yaml()
     data = {'date': date, 'reason': reason, 'command': command,
             'records': [dict(r) for r in records]}
     if claims:
         data['claims'] = [dict(c) for c in claims]
-    body = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=1000)
+    for key, value in (extra or {}).items():
+        if key not in data:
+            data[key] = value
+    body = yaml.dump(data, Dumper=_SetAsideManifestDumper, sort_keys=False,
+                     allow_unicode=True, width=1000)
     return f'```yaml\n{body}```\n'
+
+
+if yaml is not None:
+    class _SetAsideManifestDumper(yaml.SafeDumper):
+        """SafeDumper that writes a text of several lines as a `|` block."""
+
+    def _manifest_str(dumper, data: str):
+        style = '|' if '\n' in data else None
+        return dumper.represent_scalar('tag:yaml.org,2002:str', data, style=style)
+
+    _SetAsideManifestDumper.add_representer(str, _manifest_str)
+else:  # pragma: no cover - _require_yaml refuses first
+    _SetAsideManifestDumper = None
 
 
 def _read_set_aside_manifest(path: Path) -> dict:

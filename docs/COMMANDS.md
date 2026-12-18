@@ -2974,12 +2974,12 @@ fha lint tells you when this is worth running: W183 counts sources whose files s
 
 ## `fha set-aside`
 
-Plan taking people and records that do not belong out of the archive.
+Take people and records that do not belong out of the archive (plan, then --apply).
 
 ```text
 Take people and records that do not belong out of the archive: a branch from
 an online tree whose tie to the family was disproved. Shows the plan; nothing
-is written.
+is written until you run the same command with --apply.
 
   fha set-aside --group-of P-ID --reason "..."   Everyone tied to that person
   fha set-aside P-ID P-ID S-ID --reason "..."    These people and records
@@ -2992,6 +2992,12 @@ place, the photos left where they are, and any record they share with the
 family. A person tied to root_person's family is refused unless you add
 --despite-tie; the root person, the site's home and featured people and the
 numbered direct line are never set aside.
+
+--apply makes the plan again and carries it out: the records move to
+set-aside/{date}_{name}/, their document files to documents/_set-aside/,
+the records that stay are edited as the plan lists, and MANIFEST.md in the
+folder lists every move and change. A failure or Ctrl+C puts everything
+back. Photos never move.
 ```
 
 | Argument | What it does |
@@ -3003,3 +3009,4 @@ numbered direct line are never set aside.
 | `--despite-tie` | Set aside people tied to the family, and those ties, anyway |
 | `--root` `PATH` | Archive root (overrides auto-detection) |
 | `--json` | Machine-readable JSON output |
+| `--apply` | Carry the plan out (made again first; nothing changes without it) |

@@ -13,10 +13,11 @@ attach. The documents walks skip `documents/_set-aside/`, `fha index` reads
 nothing under `set-aside/`, and the id walk still counts the ids there, so
 none is ever handed out again.
 
-`--apply` is not built yet, so each test lays the set-aside folder out by
-hand in the shape SPEC §9 and TOOLING §3g give, with the manifest written by
-`_lib.set_aside_manifest_block`, the writer `--apply` will use. Names are the
-example archive's: Calvin George Hartley stays; the Pryors go.
+Each test lays the set-aside folder out by hand in the shape SPEC §9 and
+TOOLING §3g give, with the manifest written by `_lib.set_aside_manifest_block`,
+the writer `--apply` uses (test_set_aside_apply.py reads back what `--apply`
+itself writes). Names are the example archive's: Calvin George Hartley stays;
+the Pryors go.
 
 Run: py -3.14 -m pytest tests/test_set_aside_readers.py -q
 """
@@ -110,7 +111,7 @@ class _SetAsideArchive(unittest.TestCase):
         return path
 
     def set_aside(self) -> None:
-        """The folder `fha set-aside --apply` will make: the records under
+        """The folder `fha set-aside --apply` makes: the records under
         their own paths, the documents under `documents/_set-aside/`, and the
         manifest. Nora's record file is left out on purpose: the manifest
         alone must be enough."""
