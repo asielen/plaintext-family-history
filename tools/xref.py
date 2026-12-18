@@ -862,15 +862,17 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
             claim_a, claim_b = claims_by_id[cid_a], claims_by_id[cid_b]
             if claim_a['source_id'] == claim_b['source_id']:
                 return
-            # Two copies of one record (`copy_of:`) are one witness: their
-            # claims never corroborate each other (SPEC §8.5).
-            copy_a = copy_groups.get(claim_a['source_id'])
-            if copy_a and copy_a == copy_groups.get(claim_b['source_id']):
-                return
             if pair_key in linked_pairs:
                 return
             kind = _classify_pair(claim_a, claim_b)
             if kind is None:
+                return
+            # Two copies of one record (`copy_of:`) are one witness: their
+            # claims never corroborate each other (SPEC §8.5). Copies that
+            # disagree are still a contradiction to look at.
+            copy_a = copy_groups.get(claim_a['source_id'])
+            if kind == 'corroborates' and copy_a \
+                    and copy_a == copy_groups.get(claim_b['source_id']):
                 return
             pairs.append({
                 'kind': kind,

@@ -68,7 +68,8 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     every person page when a family tie, the home person, an Ancestry tree
     number or `notes/research-log.md` changed;
   - source pages: the changed sources and the other copies of their
-    records (`copy_of:`, as the index now has it), every source whose claims or
+    records (`copy_of:`, as the index now has it and as the last build
+    had it), every source whose claims or
     `people:` name one of the people reached, and the records their pages
     name (the ones before and after in date order, at the same place and
     time, of the same event: `source_page_neighbours`);
@@ -378,7 +379,8 @@ def record_reach(builder) -> dict:
     places]}, 'records': {archive-relative path: id}, 'attached':
     {archive-relative path: sid}, 'generated': [paths of generated person
     views, which the site never reads], 'questions': {archive-relative
-    path: people its open questions name (linked preview)}}. A source's
+    path: people its open questions name (linked preview)}, 'copies':
+    {sid: its copy group's key} (`copy_of:`)}. A source's
     people are everyone its claims or `people:` name and its interview
     `speakers:`, merged ids followed to the page they now belong to."""
     conn = builder.conn
@@ -458,7 +460,8 @@ def record_reach(builder) -> dict:
     return {'sources': sources, 'steps': steps, 'records': records, 'attached': attached,
             'generated': sorted(generated), 'events': events,
             'cited_by': {rid: sorted(keys) for rid, keys in cited.items()},
-            'questions': {rel: sorted(pids) for rel, pids in builder.question_refs.items()}}
+            'questions': {rel: sorted(pids) for rel, pids in builder.question_refs.items()},
+            'copies': dict(sorted(builder._source_copy_map().items()))}
 
 
 @dataclass
@@ -1029,13 +1032,15 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
                 changed_sources.update(reach[1])
                 places.update(reach[2])
     # A record's page names its other copies (`copy_of:`), and pages count
-    # the copies once: a changed source reaches every copy of its record.
-    copy_map = builder._source_copy_map()
-    if copy_map:
+    # the copies once: a changed source reaches every copy of its record,
+    # as the index has them now and as the last build had them, so a copy
+    # link removed or pointed elsewhere still reaches the old partner.
+    touched = set(changed_sources)
+    for copy_map in (builder._source_copy_map(), old_reach.get('copies') or {}):
         copy_groups: dict[str, set[str]] = {}
         for sid, key in copy_map.items():
             copy_groups.setdefault(key, set()).add(sid)
-        for sid in list(changed_sources):
+        for sid in touched:
             changed_sources |= copy_groups.get(copy_map.get(sid, ''), set())
     old_sources = old_reach.get('sources') or {}
     for sid in changed_sources:

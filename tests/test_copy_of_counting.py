@@ -246,6 +246,13 @@ class XrefTests(_Archive):
         self.two_cards(link=False)
         self.assertEqual([p['kind'] for p in self.pairs()], ['corroborates'])
 
+    def test_copies_that_disagree_are_still_a_contradiction(self) -> None:
+        # The clerk's card says 1921 and the state's copy 1922: marking them
+        # copies of one record must not hide that they disagree.
+        self.source(COUNTY, claims=_birth('c-1111111111', '1921-03-04'))
+        self.source(STATE, f'copy_of: {COUNTY}\n', claims=_birth('c-2222222222', '1922-03-04'))
+        self.assertEqual([p['kind'] for p in self.pairs()], ['contradicts'])
+
 
 class TimelineTests(_Archive):
     def birth_line(self) -> str:

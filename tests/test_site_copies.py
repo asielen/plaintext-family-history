@@ -134,6 +134,35 @@ class DisagreeingCopyTests(_Copies):
         self.assertIn('<small>1922</small>', row.split('rrow-says', 1)[1])
 
 
+class PartlyReadCopyTests(_Copies):
+    """The county's card was read for Ethel's birth and the state's copy
+    only for where the family lived: folded into one row, both facts stay on
+    it and the row counts two facts."""
+
+    def seed_split(self) -> None:
+        self.person(ETHEL, 'Ethel Hartley')
+        self.source(COUNTY, 'Birth card, county copy', date='1921')
+        self.source(STATE, 'Birth card, state copy', date='1921', extra=f'copy_of: {COUNTY}')
+        self.conn.execute('INSERT INTO source_copies(source_id, copy_of) VALUES (?,?)',
+                          (STATE, COUNTY))
+        self.source(CENSUS, '1930 census, Fairview', source_type='census', date='1930')
+        self.claim('c-1111111111', COUNTY, 'birth', '1921', [ETHEL])
+        self.claim('c-2222222222', STATE, 'residence', '1921', [ETHEL])
+        self.claim('c-3333333333', CENSUS, 'census', '1930', [ETHEL])
+
+    def test_the_row_keeps_every_copys_facts(self) -> None:
+        self.seed_split()
+        self.build()
+        page = self.page(f'persons/{ETHEL}.html')
+        rows = re.findall(r'<li class="rrow".*?</li>\s*(?=<li class="rrow"|</ul>)', page, re.S)
+        found = [r for r in rows if 'Another copy of this record' in r]
+        self.assertEqual(len(found), 1)
+        says = found[0].split('rrow-says', 1)[1]
+        self.assertIn('birth record', says)
+        self.assertIn('residence record', says)
+        self.assertIn('<span class="rrow-n">2 facts</span>', found[0])
+
+
 class PlacePageTests(_Copies):
     FAIRVIEW = 'l-aaaaaaaaaa'
 

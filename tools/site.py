@@ -35801,8 +35801,8 @@ class _SiteBuilder:
         first in the list, and it lists the others under `copies` (each
         {'title', 'href', 'num', 'id'}), so a footnote number pointing at a
         copy still lands on the row that holds it. A copy's readings that
-        differ from the page stay on the row (`says`, each linking that
-        copy's page) and count in its `differ`. Rows without `_sid` (the
+        the kept row lacks stay on it (`says`, each linking that copy's
+        page), and its `facts` and `differ` count them. Rows without `_sid` (the
         shared "Restricted" line) are kept as they are."""
         groups = self._source_copy_map()
         if not groups:
@@ -35823,19 +35823,22 @@ class _SiteBuilder:
                 for r in group if r is not lead]
             lead['set_aside'] = [x for r in [lead, *(r for r in group if r is not lead)]
                                  for x in (r.get('set_aside') or [])]
-            # A copy typed differently (1922 where the card says 1921) keeps
-            # its differing reading on the row, and its ⚠ mark: one record,
-            # but the page still shows where a copy differs.
+            # What a copy says that the kept row does not stays on the row,
+            # linked to that copy's page: a copy typed differently (1922
+            # where the card says 1921) with its ⚠ mark, and a fact only
+            # that copy was read for (the state's card naming the parents
+            # when the county's gives only the birth). One record, every
+            # fact its copies give, each once.
             others = [r for r in group if r is not lead]
             if 'says' in lead:
-                seen = {(x.get('value'), str(x.get('where'))) for x in lead['says']
-                        if x.get('mark') == 'conflicts'}
+                seen = {(x.get('value'), str(x.get('where'))) for x in lead['says']}
                 for r in others:
                     for x in r.get('says') or []:
                         key = (x.get('value'), str(x.get('where')))
-                        if x.get('mark') == 'conflicts' and key not in seen:
+                        if key not in seen:
                             seen.add(key)
                             lead['says'] = [*lead['says'], x]
+                lead['facts'] = len(lead['says'])
                 lead['differ'] = sum(1 for x in lead['says'] if x.get('mark') == 'conflicts')
             else:
                 lead['differ'] = sum(r.get('differ') or 0 for r in group)

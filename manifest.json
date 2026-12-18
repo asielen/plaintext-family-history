@@ -209,7 +209,7 @@
     {
       "path": ".agents/skills/weigh-evidence/SKILL.md",
       "category": "operating",
-      "sha256": "a62fd309fa21cb9cff7bae3691ada285137f63b5b37cc669c1f446e5b3930d5a",
+      "sha256": "700e11cd51663c1121bdf25e77e523df6cc75e8da9261512d8f8090e6f08fbb8",
       "spec_version": "2.89",
       "src": ".claude/skills/weigh-evidence/SKILL.md"
     },
@@ -404,7 +404,7 @@
     {
       "path": ".claude/skills/weigh-evidence/SKILL.md",
       "category": "operating",
-      "sha256": "a62fd309fa21cb9cff7bae3691ada285137f63b5b37cc669c1f446e5b3930d5a",
+      "sha256": "700e11cd51663c1121bdf25e77e523df6cc75e8da9261512d8f8090e6f08fbb8",
       "spec_version": "2.89"
     },
     {
@@ -1311,7 +1311,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "4ba47133194691091c39da6ac6a602624a8279e249e8c99c7e1a8237df6ff1d7",
+      "sha256": "7e99ee1f406fe53eb1726a5f18e38bdb4a1260bb9672d01840b59e6c2452d00f",
       "spec_version": "2.89",
       "src": "tools/_lib.py"
     },
@@ -1479,7 +1479,7 @@
     {
       "path": ".fha/tools/compare.py",
       "category": "operating",
-      "sha256": "8d392ff730f6201c6e26be7461dde3e794ac42ad3dfe58e0d3e09ece2f176c86",
+      "sha256": "0685094530c5414fe558d87f8b0e34a045a8dea0900b18661ac53d91f326870c",
       "spec_version": "2.89",
       "src": "tools/compare.py"
     },
@@ -1500,7 +1500,7 @@
     {
       "path": ".fha/tools/cooccur.py",
       "category": "operating",
-      "sha256": "b5f4a500662d104d29d73e03c1803cc1a03ea76d6e8e9347c97e5621ee2edb9c",
+      "sha256": "58ea67dc72fd16337214c828746e6372e766950bc827a16593c60c42a84ca09d",
       "spec_version": "2.89",
       "src": "tools/cooccur.py"
     },
@@ -1535,14 +1535,14 @@
     {
       "path": ".fha/tools/find.py",
       "category": "operating",
-      "sha256": "e073c62429701822d58223ef2dd69f39988b7ffb5a8c314655eef6819bfd63da",
+      "sha256": "0df553efe93fb9baf192e4ce7d31f8f521091ad092820836d14b4e22a9c1df9f",
       "spec_version": "2.89",
       "src": "tools/find.py"
     },
     {
       "path": ".fha/tools/gedcom.py",
       "category": "operating",
-      "sha256": "c0124d016b9ce798d6c343e0903ac3404bc5c1fab91d9808d431675b567ce242",
+      "sha256": "8596aff4d040752caa0667b951466505770b45431d20fa9104a467a0a5d28fc9",
       "spec_version": "2.89",
       "src": "tools/gedcom.py"
     },
@@ -1892,7 +1892,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "bbde7be2a7c7751dbc2c3322da43ac9ed2a4ae04fa073fe6b84354f6d9018134",
+      "sha256": "29ff16767c15f521c0280b169db3b08394119e3ca7b7827d9c9ed12349e2e047",
       "spec_version": "2.89",
       "src": "tools/site.py"
     },
@@ -1913,7 +1913,7 @@
     {
       "path": ".fha/tools/site_changes.py",
       "category": "operating",
-      "sha256": "ae537b85451d3603d185704f989840681bc5c5610b9dcbd6eaf76465eb19404f",
+      "sha256": "2c1cb48e1b3ac8c72d458154793ae2d8c3c29b63b3efa8806dde9960ad4e5827",
       "spec_version": "2.89",
       "src": "tools/site_changes.py"
     },
@@ -2130,7 +2130,7 @@
     {
       "path": ".fha/tools/templates/_parts.html",
       "category": "operating",
-      "sha256": "de83165dfa63687e1fe0c485cf3446fe7d308edb9e7e78d751d9605b3a62a858",
+      "sha256": "2f5553e8ef5046c4111ac88b815602aa32736c9dd41dcb5d5cecd7512e6fc81a",
       "spec_version": "2.89",
       "src": "tools/templates/_parts.html"
     },
@@ -2396,7 +2396,7 @@
     {
       "path": ".fha/tools/templates/source.html",
       "category": "operating",
-      "sha256": "a1bda2a2bfd5d987fad816479cfd9a06c0604f2e7ef6d7959fe7c4da1b95e318",
+      "sha256": "1c7cad421cd6e3137f584afe1fdc7c75fbe401416b7e27cb7e7b8c2c8317f984",
       "spec_version": "2.89",
       "src": "tools/templates/source.html"
     },
@@ -2690,7 +2690,7 @@
     {
       "path": ".fha/tools/views.py",
       "category": "operating",
-      "sha256": "684db01344eee04e23da6cbb3360498e97952c9512f4310505e194f17d7b59bb",
+      "sha256": "9a1273e4c92623bd3f900a21caac80f5314df1c05561cac05908c73196ded3ba",
       "spec_version": "2.89",
       "src": "tools/views.py"
     },
@@ -2718,7 +2718,7 @@
     {
       "path": ".fha/tools/xref.py",
       "category": "operating",
-      "sha256": "ff0a5867ad3eb43fe08c0c9fb5a2109b8085b6412ab2f0c266c3a3d107947327",
+      "sha256": "3c643bc779a26a9a14aa55e0b783878dc0192e2f7da018961bb8698041e53320",
       "spec_version": "2.89",
       "src": "tools/xref.py"
     },
@@ -2831,7 +2831,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "ba7833972a286b708b478579469bfe6e644984a9f992d33c66ebb282c7560107",
+      "sha256": "d1beb707a4eceb2c57210f7ca234b21b2d2e6d2f468ad0816555d13145744cec",
       "spec_version": "2.89",
       "src": "TOOLING.md"
     },
