@@ -155,6 +155,7 @@ from _lib import (
     vital_subjects,
     walk_files,
     SET_ASIDE_DIR,
+    DOCUMENTS_SET_ASIDE_DIR,
     warm_page_text_cache,
     write_path_manifest,
     safe_load_yaml,
@@ -2312,7 +2313,9 @@ def _index_citations(
     # the archive, so their links are not citations either (TOOLING §3g).
     for path in walk_files(archive_root, suffix='.md', on_error=on_error,
                            skip_top=(SET_ASIDE_DIR,)):
-        if '.cache' in path.parts:
+        # A documents root inside the archive keeps its own set-aside files
+        # in `_set-aside/`: out of the archive too.
+        if '.cache' in path.parts or DOCUMENTS_SET_ASIDE_DIR in path.parts:
             continue
         if path.is_relative_to(packet_out_root):
             continue
@@ -3829,7 +3832,8 @@ def _scan_md_for(archive_root: Path, probes: set[str],
     for path in walk_files(archive_root, suffix='.md',
                            on_error=unreadable_dir_recorder(unreadable),
                            skip_top=(SET_ASIDE_DIR,)):
-        if '.cache' in path.parts or path.is_relative_to(packet_out_root):
+        if ('.cache' in path.parts or DOCUMENTS_SET_ASIDE_DIR in path.parts
+                or path.is_relative_to(packet_out_root)):
             continue
         try:
             text = path.read_text(encoding='utf-8', errors='ignore').lower()

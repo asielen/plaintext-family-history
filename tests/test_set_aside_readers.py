@@ -484,5 +484,39 @@ class PhotoCatalogTests(_SetAsideArchive):
         self.assertEqual(people, {CALVIN, EDWIN})
 
 
+    def test_a_staying_records_people_list_does_not_put_them_back_in_its_photo(self) -> None:
+        # The census stays and its `people:` list still names Edwin; its photo
+        # carries only its SOURCE: keyword. Edwin is in no photo.
+        original = photoindex._run_exiftool
+        photoindex._run_exiftool = lambda paths: [
+            {'SourceFile': str(p), 'Keywords': [f'SOURCE:{CENSUS_SRC.upper()}']} for p in paths]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                photoindex.run_scan(self.root, self.config())
+        finally:
+            photoindex._run_exiftool = original
+        conn = sqlite3.connect(self.root / '.cache' / 'photos.sqlite')
+        try:
+            rows = list(conn.execute('SELECT person_ref, via FROM photo_people'))
+        finally:
+            conn.close()
+        self.assertIn((CALVIN, 'source-people'), rows)
+        self.assertNotIn(EDWIN, [r[0] for r in rows])
+
+
+class SetAsideDocumentCitationTests(_SetAsideArchive):
+    def test_a_set_aside_document_is_not_a_citation_site(self) -> None:
+        self.write('documents/_set-aside/2026-12-14_pryor/other/note.md',
+                   f'Edwin is in [[{CENSUS_SRC}]].\n')
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            index_mod.build_index(self.root, self.config())
+        conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
+        try:
+            cited_from = [r[0] for r in conn.execute('SELECT path FROM citations')]
+        finally:
+            conn.close()
+        self.assertFalse([p for p in cited_from if '_set-aside' in str(p)], cited_from)
+
 if __name__ == '__main__':
     unittest.main()
