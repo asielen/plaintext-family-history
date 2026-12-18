@@ -517,7 +517,7 @@ def _every_tie_case() -> dict:
 
 @needs_node
 class ConnectedMatchesFhaRelateTests(unittest.TestCase):
-    """"Connected through records" gives `fha relate`'s chain and words:
+    """"How they are connected" gives `fha relate`'s chain and words:
     the same search (`_lib.connection_path`) over the same graph, and the
     same sentence for every step."""
 
@@ -1089,7 +1089,7 @@ class RelatedRenderTests(_RelatedBase):
         out = self._render({'a': 'p-aaaaaaaaaa', 'b': 'p-jjjjjjjjjj'})
         self.assertIn('No connection is recorded between these two people.', out['html'])
         self.assertTrue(out['needConnect'])
-        self.assertNotIn('Connected through records', out['html'])
+        self.assertNotIn('How they are connected', out['html'])
         # A pair with a family tie never asks for it.
         self.assertFalse(self._render({'a': 'p-aaaaaaaaaa', 'b': 'p-hhhhhhhhhh'})['needConnect'])
 
@@ -1100,8 +1100,10 @@ class RelatedRenderTests(_RelatedBase):
         self._run(linked=False)
         out = self._render_connected({'a': 'p-aaaaaaaaaa', 'b': 'p-jjjjjjjjjj'})
         page = html.unescape(out['html'])
-        self.assertIn('No connection is recorded between these two people.', page)
-        self.assertIn('<h2>Connected through records</h2>', page)
+        # A chain joins them, so only the family tie is missing.
+        self.assertIn('No family tie is recorded between these two people.', page)
+        self.assertNotIn('No connection is recorded', page)
+        self.assertIn('<h2>How they are connected</h2>', page)
         self.assertIn('<p>4 steps, 1 through a record</p>', page)
         # A Private card carries no sex, so the word is the plain one.
         for step in ("Thomas Hartley's child, a living relative",
@@ -1130,7 +1132,7 @@ class RelatedRenderTests(_RelatedBase):
         out = self._render_connected({'a': 'p-aaaaaaaaaa', 'b': 'p-jjjjjjjjjj'}, sources='pending')
         self.assertTrue(out['needSources'])
         self.assertFalse(out['needConnect'])
-        self.assertNotIn('Connected through records', out['html'])
+        self.assertNotIn('How they are connected', out['html'])
         out = self._render_connected({'a': 'p-aaaaaaaaaa', 'b': 'p-jjjjjjjjjj'}, sources='failed')
         self.assertFalse(out['needSources'])
         self.assertIn('Baby Hartley is named with Ida Castle in a record', out['html'])
@@ -1146,24 +1148,41 @@ class RelatedRenderTests(_RelatedBase):
         out = self._render_connected({'a': 'p-aaaaaaaaaa', 'b': 'p-jjjjjjjjjj'}, sources='pending')
         self.assertFalse(out['needSources'])
         page = html.unescape(out['html'])
-        self.assertIn('<p>2 steps</p>', page)
+        self.assertIn('<h2>How they are connected</h2><p>2 steps</p>', page)
         self.assertIn("<li>Thomas Hartley's daughter Ellen Hartley</li>", page)
         self.assertIn("<li>Ellen Hartley's friend Harold Lindqvist</li>", page)
 
-    def test_nothing_in_the_records_joins_them(self):
+    def test_with_nothing_joining_them_one_sentence_says_so(self):
         self._line_family()
         self._seed_person('p-kkkkkkkkkk', 'Chastina Reed', surname='Reed', sex='F')
         self._run(linked=False)
         out = self._render_connected({'a': 'p-aaaaaaaaaa', 'b': 'p-kkkkkkkkkk'})
-        self.assertIn('<p>Nothing in the records joins them.</p>', out['html'])
+        self.assertEqual(out['html'], '<p class="relate-words">No connection is recorded between '
+                                      'these two people.</p>')
+
+    def test_a_record_over_the_cap_alone_is_one_line_under_the_sentence(self):
+        self._line_family()
+        self._seed_person('p-kkkkkkkkkk', 'Chastina Reed', surname='Reed', sex='F')
+        crowd = [f'p-crowd{n:05d}' for n in range(_lib.CONNECTION_MAX_NAMED)]
+        for pid in crowd:
+            self._seed_person(pid, f'Crowd {pid[-2:]}', surname='Crowd')
+        self._seed_source('s-cemetery0', 'Cemetery list',
+                          people=(*crowd, 'p-aaaaaaaaaa', 'p-kkkkkkkkkk'))
+        self._run(linked=False)
+        out = self._render_connected({'a': 'p-aaaaaaaaaa', 'b': 'p-kkkkkkkkkk'})
+        self.assertEqual(html.unescape(out['html']), (
+            '<p class="relate-words">No connection is recorded between these two people.</p>'
+            '<p class="note">Not used: 1 record that names more than 15 people '
+            '(<a href="sources/s-cemetery0.html">Cemetery list</a>) would give a chain of 1 step.</p>'))
 
     def test_with_three_people_each_answer_names_its_pair(self):
         self._two_families()
         self._run(linked=False)
         out = self._render_connected({'a': 'p-aaaaaaaaaa', 'b': 'p-hhhhhhhhhh', 'c': 'p-jjjjjjjjjj'})
         page = html.unescape(out['html'])
-        self.assertIn('<h2>Connected through records: Harold Lindqvist and Thomas Hartley</h2>', page)
-        self.assertIn('<h2>Connected through records: Harold Lindqvist and Ellen Hartley</h2>', page)
+        self.assertIn('No family tie is recorded between Harold Lindqvist and Thomas Hartley.', page)
+        self.assertIn('<h2>How they are connected: Harold Lindqvist and Thomas Hartley</h2>', page)
+        self.assertIn('<h2>How they are connected: Harold Lindqvist and Ellen Hartley</h2>', page)
 
     def test_script_parses(self):
         self.assertTrue(HAS_NODE, 'node is not installed, and these tests must run in CI.')

@@ -24,11 +24,11 @@
  * is not in them. A Private card is never named: a sentence that has to
  * mention one says "a living relative", and the tree draws "Private".
  *
- * Connected through records. When no family tie joins two people the page
+ * How they are connected. When no family tie joins two people the page
  * loads data/connect-data.js (window.FHA_CONNECT: the records and the
  * friend, associate, neighbor and power ties that join people, through the
  * same privacy rules) and lists `fha relate`'s Connected chain under the
- * family answer, step by step: "Thomas Hartley is named with Ida Castle in
+ * family answer ("No family tie is recorded"), step by step: "Thomas Hartley is named with Ida Castle in
  * 1900 census, Fairview". The search is `_lib.connection_path`'s
  * (`connectSearch`), and data/sources-data.js is loaded only when a chain
  * names a record, for its title. A Private card is passed only along a
@@ -1048,19 +1048,21 @@
     return html.charAt(0).toUpperCase() + html.slice(1);
   }
 
-  /* "Connected through records" for a pair with no family tie: the count,
-   * the steps as a list, and the line about a record over the cap. */
+  /* What follows the family sentence for a pair with no family tie. With
+   * a chain: "How they are connected", the count, the steps as a list, and
+   * the line about a record over the cap. With only a record over the cap
+   * joining them: that line alone. With nothing: nothing, since the family
+   * sentence already says no connection is recorded. */
   function connectedHtml(g, a, b, found, cap, recordOf, canPick) {
+    if (!found || (!found.path && !found.skipped_wide)) return '';
     var lines = connectedLines(g, found, cap, recordOf);
-    var out = '<section class="relate-connected" data-relate-connected><h2>Connected through records' +
+    var steps = found.path ? found.path.length : 0;
+    if (!steps) return '<p class="note">' + lineHtml(lines[lines.length - 1]) + '</p>';
+    var out = '<section class="relate-connected" data-relate-connected><h2>How they are connected' +
       (canPick ? '' : ': ' + Charts.esc(nameOf(g, b)) + ' and ' + Charts.esc(nameOf(g, a))) + '</h2>';
-    var steps = found && found.path ? found.path.length : 0;
-    out += '<p>' + lineHtml(lines[0]) + (steps ? '' : '.') + '</p>';
-    if (steps) {
-      out += '<ol class="relate-routes relate-steps">';
-      for (var i = 1; i <= steps; i++) out += '<li>' + lineHtml(lines[i]) + '</li>';
-      out += '</ol>';
-    }
+    out += '<p>' + lineHtml(lines[0]) + '</p><ol class="relate-routes relate-steps">';
+    for (var i = 1; i <= steps; i++) out += '<li>' + lineHtml(lines[i]) + '</li>';
+    out += '</ol>';
     for (var j = steps + 1; j < lines.length; j++) out += '<p class="note">' + lineHtml(lines[j]) + '</p>';
     return out + '</section>';
   }
@@ -1130,8 +1132,10 @@
     var A = esc(nameOf(g, a)), B = esc(nameOf(g, b));
     if (d.kind === 'same') return '<p>Pick two different people.</p>';
     if (d.kind === 'none') {
-      // With three people the sentence names the pair it is about.
-      return '<p class="relate-words">No connection is recorded between ' +
+      // With three people the sentence names the pair it is about. When a
+      // chain of ties or records joins them (`d.chain`, listed below it),
+      // only the family tie is missing.
+      return '<p class="relate-words">' + (d.chain ? 'No family tie' : 'No connection') + ' is recorded between ' +
         (canPick ? 'these two people' : B + ' and ' + A) + '.</p>';
     }
     var out = '';
@@ -1485,8 +1489,8 @@
    * data/connect-data.js is asked for, false when it did not load;
    * sources: window.FHA_SOURCES, undefined before data/sources-data.js is
    * asked for, null when it did not load}. A pair with no family tie gets
-   * "Connected through records" once `cg` is there, and once the titles
-   * are there when its answer names a record. `needConnect` and
+   * "How they are connected" once `cg` is there, and once the titles are
+   * there when its answer names a record. `needConnect` and
    * `needSources` say which file the page should load next. */
   function render(chart, extra, g, state, conn) {
     conn = conn || {};
@@ -1509,15 +1513,17 @@
       var d = describe(g, pair[0], pair[1], life);
       var shown = i === 0 && !state.c ? state.r : 0;
       if (d.kind === 'blood') shown = Math.min(shown, d.blood.routes.length - 1);
-      html += sentencesHtml(g, pair[0], pair[1], d, shown, !state.c);
+      var below = '';
       if (d.kind === 'none') {
         if (conn.cg === undefined) needConnect = true;
         else if (conn.cg) {
           var found = connectionPath(conn.cg, pair[0], pair[1]);
+          d.chain = !!(found && found.path && found.path.length);
           if (namesRecord(found) && conn.sources === undefined) needSources = true;
-          else html += connectedHtml(g, pair[0], pair[1], found, conn.cg.cap, recordOf, !state.c);
+          else below = connectedHtml(g, pair[0], pair[1], found, conn.cg.cap, recordOf, !state.c);
         }
       }
+      html += sentencesHtml(g, pair[0], pair[1], d, shown, !state.c) + below;
       if (d.kind === 'same' || d.kind === 'none') return;
       any = true;
       connectionEdges(g, acc, pair[0], pair[1], d, shown);
