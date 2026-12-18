@@ -128,6 +128,7 @@ from _lib import (
     record_manifest_is_stale,
     resolve_path,
     resolve_root_arg,
+    source_copy_groups,
     transcript_text_is_unchecked,
     unsaved_image_checker_for_index,
     unreadable_dir_recorder,
@@ -136,6 +137,7 @@ from _lib import (
     read_set_aside,
     set_aside_words,
     SET_ASIDE_DIR,
+    DOCUMENTS_SET_ASIDE_DIR,
     ID_RE,
     american_soundex,
     claim_is_own_vital,
@@ -977,6 +979,9 @@ def _find_by_scan(id_str: str, archive_root: Path) -> int:
         if p.is_file()
         and p.suffix.lower() in ('.md', '.yaml', '.yml', '.txt')
         and '.cache' not in p.parts
+        # A documents root inside the archive keeps its set-aside files in
+        # `_set-aside/`: out of the archive, as the index's scans treat them.
+        and DOCUMENTS_SET_ASIDE_DIR not in p.parts
     ]
     for path in sorted(candidates):
         try:
@@ -1598,10 +1603,13 @@ def _person_cooccur_neighbors(
             '''
         )) + list(conn.execute('SELECT source_id, person_id FROM source_people'))
 
+    # Copies of one record (`copy_of:`) are one shared source (SPEC §8.5).
+    copies = source_copy_groups(conn)
     for row in rows:
-        persons_by_source.setdefault(row['source_id'], set()).add(row['person_id'])
+        key = copies.get(row['source_id'], row['source_id'])
+        persons_by_source.setdefault(key, set()).add(row['person_id'])
         if row['person_id'] == pid:
-            sources_for_pid.add(row['source_id'])
+            sources_for_pid.add(key)
 
     counts: dict[str, int] = {}
     for sid in sources_for_pid:
@@ -1916,7 +1924,8 @@ def _related_person(
         # means open-ended (no divorce/death recorded yet).
         edge_rows = conn.execute(
             f'''
-            SELECT r.rel, r.other_id, COUNT(DISTINCT c.source_id) AS source_count
+            SELECT r.rel, r.other_id, COUNT(DISTINCT c.source_id) AS source_count,
+                   GROUP_CONCAT(DISTINCT c.source_id) AS source_ids
             FROM relationships r JOIN claims c ON c.id = r.claim_id
             WHERE r.person_id = ?
               AND {_overlap_clause('r.date_start', 'r.date_end')}
@@ -1928,7 +1937,8 @@ def _related_person(
     else:
         edge_rows = conn.execute(
             '''
-            SELECT r.rel, r.other_id, COUNT(DISTINCT c.source_id) AS source_count
+            SELECT r.rel, r.other_id, COUNT(DISTINCT c.source_id) AS source_count,
+                   GROUP_CONCAT(DISTINCT c.source_id) AS source_ids
             FROM relationships r LEFT JOIN claims c ON c.id = r.claim_id
             WHERE r.person_id = ?
             GROUP BY r.rel, r.other_id
@@ -1938,10 +1948,15 @@ def _related_person(
         ).fetchall()
 
     if edge_rows:
+        # Copies of one record (`copy_of:`) count as one source (SPEC §8.5).
+        copies = source_copy_groups(conn)
         print('  relationships:')
         for r in edge_rows:
             other_name = names.get(r['other_id'], r['other_id'])
-            print(f"    {r['rel']}: {other_name} [{r['other_id']}] - {r['source_count']} source(s)")
+            n = r['source_count']
+            if copies:
+                n = len({copies.get(s, s) for s in (r['source_ids'] or '').split(',') if s})
+            print(f"    {r['rel']}: {other_name} [{r['other_id']}] - {n} source(s)")
     else:
         print('  relationships: none')
 

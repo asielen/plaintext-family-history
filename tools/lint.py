@@ -198,6 +198,7 @@ from _lib import (
     read_set_aside, set_aside_words, walk_documents,  # W217: set-aside records (SPEC §9)
     is_generated_text,
     SET_ASIDE_DIR,
+    DOCUMENTS_SET_ASIDE_DIR,
     generated_region_line_mask,
     site_setting_unknown_keys,
     read_page_sections, PAGE_SECTIONS,  # W203: a person's `page_sections:` (SPEC §9)
@@ -10415,7 +10416,7 @@ def run_lint(
             # `set-aside/` holds records the owner set aside (SPEC §9): kept
             # exactly as they left, so neither --format-check nor
             # --format-write reads them.
-            if path.is_relative_to(set_aside_dir):
+            if path.is_relative_to(set_aside_dir) or DOCUMENTS_SET_ASIDE_DIR in path.parts:
                 continue
             if '.cache' not in path.parts and not is_template_file(path):
                 _check_format(path, findings, on_decode_error=on_decode_error,

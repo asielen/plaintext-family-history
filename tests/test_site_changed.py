@@ -600,6 +600,54 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_targeted(result)
         self.assertIn('s:s-zz11111111', result['rebuilt'])
         self.assert_matches_full()
+    def _connect_data(self) -> dict:
+        text = (self.out / 'data' / 'connect-data.js').read_text(encoding='utf-8')
+        return json.loads(text[text.index('=') + 1:].strip().rstrip(';'))
+
+    def _source_at(self, sid: str) -> int:
+        text = (self.out / 'data' / 'sources-data.js').read_text(encoding='utf-8')
+        listed = json.loads(text[text.index('=') + 1:].strip().rstrip(';'))['sources']
+        return [e['href'] for e in listed].index(f'sources/{sid}.html')
+
+    def test_a_new_record_naming_two_people_reaches_the_connections_file(self) -> None:
+        """The relationship page's file of connections through records is
+        rewritten by a quick build: a new letter naming Calvin and Frank
+        Odell joins them, and setting its claim aside takes the link away."""
+        letter = 'sources/other/new-letter_s-zz22222222.md'
+        self.write(letter, (
+            '---\nid: s-zz22222222\ntitle: A letter from Calvin\nsource_type: letter\n'
+            'source_date: 1901\nsource_class: original\n---\n\n## Claims\n```yaml\n'
+            '- value: Calvin George Hartley wrote to Frank Odell in 1901\n  id: c-zz22222223\n'
+            '  type: residence\n  persons:\n    - "[[p-fa7541e871|Calvin George Hartley]]"\n'
+            '    - "[[p-kc7n0jhg99|Frank Odell]]"\n'
+            '  date: 1901\n  status: accepted\n  confidence: high\n```\n'))
+        self.changed_build()
+        data = self._connect_data()
+        at = self._source_at('s-zz22222222')
+        self.assertIn(at, data['src'])
+        named = data['records'][data['src'].index(at)]
+        self.assertEqual(sorted(data['people'][i] for i in named), ['p-fa7541e871', 'p-kc7n0jhg99'])
+        self.assert_matches_full()
+        self.edit(letter, 'status: accepted', 'status: rejected')
+        self.changed_build()
+        self.assertNotIn(self._source_at('s-zz22222222'), self._connect_data()['src'])
+        self.assert_matches_full()
+
+    def test_a_tie_set_aside_leaves_the_connections_file(self) -> None:
+        """Thomas Hartley and Charley Layng's lodge tie is in the file; a
+        quick build after the claim is rejected takes it out."""
+        def ties() -> list:
+            data = self._connect_data()
+            return [(data['people'][a], data['people'][b], rel) for a, b, rel in data['ties']]
+        self.assertEqual(ties(), [('p-ajnng40q36', 'p-de957bcda1', 'associate')])
+        text = (self.root / LODGE_ROSTER).read_text(encoding='utf-8')
+        start = text.index('  id: c-bfsjthr6sy')
+        claim = text[start:text.index('status: accepted', start) + len('status: accepted')]
+        self.edit(LODGE_ROSTER, claim, claim.replace('status: accepted', 'status: rejected'))
+        self.changed_build()
+        self.assertEqual(ties(), [])
+        self.assert_matches_full()
+
     def test_source_deleted(self) -> None:
         (self.root / LODGE_ROSTER).unlink()
         result = self.changed_build()
@@ -1189,6 +1237,32 @@ class TestChangedBuildRelatedSources(_ArchiveCase):
         self.edit(rel, 'title: ', 'title: A new title, ')
         result = self.changed_build()
         self.assertIn(f's:{sid}', result['rebuilt'])
+
+
+class TestChangedBuildCopyLinkRemoved(_ArchiveCase):
+    """Two undated cards that name nobody, the second marked a copy of the
+    first (`copy_of:`). When the owner takes the link off, a quick build
+    rebuilds the first card's page too, so it stops naming a copy it no
+    longer has, though nothing else joins the two."""
+
+    FIRST = 's-qq00000001'
+    SECOND = 's-qq00000002'
+    SECOND_REL = f'sources/vital-record/second-card_{SECOND}.md'
+
+    def prepare_archive(self) -> None:
+        for sid, rel, extra in (
+                (self.FIRST, f'sources/vital-record/first-card_{self.FIRST}.md', ''),
+                (self.SECOND, self.SECOND_REL, f'copy_of: {self.FIRST}\n')):
+            self.write(rel, f'---\nid: {sid}\ntitle: Card {sid[-1]}\nsource_type: vital-record\n'
+                            f'{extra}created: 2026-01-01\n---\n\n## Notes\n')
+
+    def test_the_old_partner_stops_naming_the_copy(self) -> None:
+        first = self.out / 'sources' / f'{self.FIRST}.html'
+        self.assertIn('Another copy of this record', first.read_text(encoding='utf-8'))
+        self.edit(self.SECOND_REL, f'copy_of: {self.FIRST}\n', '')
+        result = self.changed_build()
+        self.assertIn(f's:{self.FIRST}', result['rebuilt'])
+        self.assertNotIn('Another copy of this record', first.read_text(encoding='utf-8'))
 
 
 class TestChangedBuildGoneRelated(_ArchiveCase):

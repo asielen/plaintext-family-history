@@ -1371,7 +1371,10 @@ def _rebuild_photo_people(
                 (pid, via) for pid, via in preserved_by_path[path]
                 if pid not in resolved_pids and pid not in set_aside
             ]
-        matches_by_path[path] = resolved
+        # Every tier at once (keyword, face, a staying source's `people:`
+        # list, carried-over rows): a set-aside person is in no photo.
+        matches_by_path[path] = [(pid, via) for pid, via in resolved
+                                 if pid not in set_aside]
         key = group_id if group_id is not None else path
         paths_by_group.setdefault(key, []).append(path)
 

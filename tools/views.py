@@ -143,6 +143,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    source_copy_groups,
     tie_date_open_sql,
     claim_date_order_sql,
     PARKED_CLAIM_SQL,
@@ -1309,7 +1310,8 @@ def _timeline_claim_line(row: dict, conn: sqlite3.Connection) -> str:
     """Format one timeline line from a claims query row, or from a folded
     fact (`_collapse_timeline_rows`: the headline row with `members`, and
     `span_end` for a span), which cites every member's source once and ends
-    with the record count.
+    with the record count (copies of one record joined by `copy_of:` count
+    once).
 
     A claim that is not settled fact carries a plain-word tag at the end of
     its line: '[unconfirmed - parked {date}]' for a suggested claim that
@@ -1349,7 +1351,11 @@ def _timeline_claim_line(row: dict, conn: sqlite3.Connection) -> str:
     if row.get('age_text'):
         line += f' ({row["age_text"]})'
     if len(members) > 1:
-        line += f' ({len(members)} records)'
+        # Copies of one record (`copy_of:`, SPEC §8.5) are one record.
+        copies = source_copy_groups(conn)
+        n = len({copies.get(m['source_id']) or m.get('id') or id(m) for m in members})
+        if n > 1:
+            line += f' ({n} records)'
     # A folded line holds only records of one standing (`_collapse_timeline_rows`),
     # so the headline's parked tag speaks for all of them; low confidence is
     # said only when no record on the line is better.
@@ -1606,8 +1612,10 @@ def _timeline_event_line(ev: dict, conn: sqlite3.Connection) -> str:
         line += ' ' + ' '.join(_format_sid(sid) for sid in ev['sources'])
     if ev.get('age_text'):
         line += f' ({ev["age_text"]})'
-    if len(ev['sources']) > 1:
-        line += f' ({len(ev["sources"])} records)'
+    copies = source_copy_groups(conn) if len(ev['sources']) > 1 else {}
+    n = len({copies.get(sid, sid) for sid in ev['sources']})   # copies of one record once
+    if n > 1:
+        line += f' ({n} records)'
     return line + _event_standing_tag(ev, conn)
 
 
