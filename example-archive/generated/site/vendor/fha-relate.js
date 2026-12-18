@@ -24,7 +24,18 @@
  * is not in them. A Private card is never named: a sentence that has to
  * mention one says "a living relative", and the tree draws "Private".
  *
- * Nothing is fetched or stored. The pure functions are exported for node.
+ * How they are connected. When no family tie joins two people the page
+ * loads data/connect-data.js (window.FHA_CONNECT: the records and the
+ * friend, associate, neighbor and power ties that join people, through the
+ * same privacy rules) and lists `fha relate`'s Connected chain under the
+ * family answer ("No family tie is recorded"), step by step: "Thomas Hartley is named with Ida Castle in
+ * 1900 census, Fairview". The search is `_lib.connection_path`'s
+ * (`connectSearch`), and data/sources-data.js is loaded only when a chain
+ * names a record, for its title. A Private card is passed only along a
+ * family tie, as "a living relative"; no record step or tie touches one,
+ * because the file never names one. The tree keeps drawing family only.
+ *
+ * Nothing is stored. The pure functions are exported for node.
  *
  * CODE MAP
  *   Words and helpers   WORDS, cmp, pick, sexed, hopLabel, socialWord
@@ -35,6 +46,8 @@
  *   By marriage         kinBounds, lifeReader, stepState, marriageRanked,
  *                       marriageAnswer, kinshipAnswer
  *   Chain               kinshipPath, pathHop
+ *   Through records     connectGraph, connectLinks, connectSearch,
+ *                       connectionPath, connectedLines, connectedHtml
  *   The page's answer   describe, sentencesHtml
  *   The tree            connectionEdges, layout, treeSvg
  *   The page            parseState, hashFor, page, init
@@ -49,8 +62,10 @@
 
   /* Every word the page writes about a relationship, kept as _lib keeps
    * them (_KIN_ORDINALS, _KIN_TIMES, _KIN_HOP_WORDS, _KIN_SOCIAL_PARENT_WORDS,
-   * _KIN_SIBLING_PREFIX, _KIN_SIBLING_WORDS, _KIN_STEP_HEDGE). '' is the word
-   * for a person whose sex is not recorded as M or F. */
+   * _KIN_SIBLING_PREFIX, _KIN_SIBLING_WORDS, _KIN_STEP_HEDGE, and the tie
+   * words `_kin_hop_label` adds). '' is the word for a person whose sex is
+   * not recorded as M or F. Any other tie (friend, associate, neighbor,
+   * employer) reads as itself. */
   var WORDS = {
     ordinals: ['zeroth', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth',
       'seventh', 'eighth', 'ninth', 'tenth'],
@@ -61,6 +76,8 @@
       spouse: { M: 'husband', F: 'wife', '': 'spouse' },
       sibling: { M: 'brother', F: 'sister', '': 'sibling' }
     },
+    // A tie whose word is not the rel itself: "his grandfather's enslaved person".
+    tie: { enslaved: 'enslaved person' },
     lineal: {
       up: { M: 'father', F: 'mother', '': 'parent' },
       upGrand: { M: 'grandfather', F: 'grandmother', '': 'grandparent' },
@@ -87,7 +104,9 @@
     siblingPrefix: { adoptive: 'adoptive ', foster: 'foster ', step: 'step' },
     siblings: { M: 'brother', F: 'sister', '': 'sibling' },
     stepHedge: 'The marriage and birth dates that would settle this aren\'t all recorded',
-    privateName: 'a living relative'
+    privateName: 'a living relative',
+    // A record whose title did not load.
+    aRecord: 'a record'
   };
   // The parent kinds that are not by birth (SOCIAL_PARENT_SUBTYPES).
   var SOCIAL_KINDS = { adoptive: 1, step: 1, foster: 1, guardian: 1, 'surrogate-gestational': 1, social: 1 };
@@ -132,7 +151,8 @@
   function repeat(text, n) { var out = ''; for (var i = 0; i < n; i++) out += text; return out; }
 
   function hopLabel(rel, sex) {
-    return has(WORDS.hop, rel) ? sexed(WORDS.hop[rel], sex) : rel;
+    if (has(WORDS.hop, rel)) return sexed(WORDS.hop[rel], sex);
+    return has(WORDS.tie, rel) ? WORDS.tie[rel] : rel;
   }
 
   function socialWord(kind, sex, parent) {
@@ -157,7 +177,8 @@
    * other person), a tie seen twice is one hop, a parent tie of an
    * unlisted kind counts as by birth, and two people with a parent in
    * common are joined as siblings. An unsourced guess (mark 'h') is left
-   * out. */
+   * out. The rows and the sibling pairs are kept (`rows`, `sibs`), so
+   * `connectGraph` can sort the ties in among them as `kin_graph` does. */
   function buildGraph(chart, extra) {
     var people = (chart && chart.people) || {};
     extra = extra || {};
@@ -183,7 +204,8 @@
     rows = rows.filter(function (r) { return has(people, r[0]) && has(people, r[2]); });
     rows.sort(function (x, y) { return cmp([x[0], x[1], x[2]], [y[0], y[1], y[2]]); });
 
-    var g = { people: {}, gp: {}, op: {}, spouses: {}, adj: {}, half: {}, ancMemo: {}, kids: null };
+    var g = { people: {}, gp: {}, op: {}, spouses: {}, adj: {}, half: {}, ancMemo: {}, kids: null,
+      rows: rows, sibs: [] };
     keys(people).forEach(function (key) {
       var p = people[key];
       g.people[key] = { name: p.pv ? WORDS.privateName : (p.n || key),
@@ -220,7 +242,10 @@
       var kids = sortedKeys(childrenOf[par]);
       kids.forEach(function (a) {
         kids.forEach(function (b) {
-          if (a !== b) (g.adj[a] = g.adj[a] || []).push([b, 'sibling', null]);
+          if (a !== b) {
+            (g.adj[a] = g.adj[a] || []).push([b, 'sibling', null]);
+            g.sibs.push([a, b]);
+          }
         });
       });
     });
@@ -787,6 +812,267 @@
     return { path: path, rendered: 'your ' + path.map(function (h) { return h.label; }).join('\'s ') };
   }
 
+  // ── Through records ───────────────────────────────────────────────────────
+
+  /* A power tie read from the other side (b is a's employer, so a is b's
+   * employee), and the index's own rel behind each word, the person's own
+   * role (`_POWER_TIE_OTHER_ROLE` the other way round), so the ties sort
+   * in among the family rows as `kin_graph` sorts them. */
+  var TIE_BACK = { employer: 'employee', employee: 'employer', enslaver: 'enslaved', enslaved: 'enslaver' };
+  var TIE_RAW = { employer: 'employee', employee: 'employer', enslaver: 'enslaved-by', enslaved: 'enslaver' };
+  var FAMILY_RELS = { parent: 1, child: 1, spouse: 1, sibling: 1 };
+
+  /* The connection graph `fha relate`'s Connected answer searches
+   * (`_lib.connection_graph`), from the family graph and
+   * data/connect-data.js (window.FHA_CONNECT). Family and tie links per
+   * person in `kin_graph`'s order: every row sorted by (person, the
+   * index's rel, other person), a tie seen twice is one link, then the
+   * derived sibling links. Records keep the file's order, which is
+   * `connection_graph`'s best-first order (fewest people named, then
+   * oldest, then lowest s-id), the records over the cap after the rest. */
+  function connectGraph(g, connect) {
+    connect = connect || {};
+    var names = connect.people || [];
+    var rows = (g.rows || []).map(function (r) { return [r[0], r[1], r[2], r[1]]; });
+    (connect.ties || []).forEach(function (t) {
+      var a = names[t[0]], b = names[t[1]], word = t[2];
+      var back = has(TIE_BACK, word) ? TIE_BACK[word] : word;
+      rows.push([a, has(TIE_RAW, word) ? TIE_RAW[word] : word, b, word]);
+      rows.push([b, has(TIE_RAW, back) ? TIE_RAW[back] : back, a, back]);
+    });
+    rows = rows.filter(function (r) { return has(g.people, r[0]) && has(g.people, r[2]); });
+    rows.sort(function (x, y) { return cmp([x[0], x[1], x[2]], [y[0], y[1], y[2]]); });
+    var cg = { g: g, cap: connect.cap || 0, adj: {}, recs: [], personRecs: {}, personWide: {}, anyWide: false };
+    var seen = {};
+    rows.forEach(function (r) {
+      var tag = r[0] + '\u0000' + r[3] + '\u0000' + r[2];
+      if (seen[tag]) return;
+      seen[tag] = true;
+      (cg.adj[r[0]] = cg.adj[r[0]] || []).push([r[2], has(FAMILY_RELS, r[3]) ? 'family' : 'tie', r[3]]);
+    });
+    (g.sibs || []).forEach(function (pr) {
+      (cg.adj[pr[0]] = cg.adj[pr[0]] || []).push([pr[1], 'family', 'sibling']);
+    });
+    function addRecord(at, positions, wide) {
+      var i = cg.recs.length;
+      var people = positions.map(function (n) { return names[n]; });
+      cg.recs.push({ at: at, people: people });
+      var into = wide ? cg.personWide : cg.personRecs;
+      people.forEach(function (p) { (into[p] = into[p] || []).push(i); });
+      if (wide) cg.anyWide = true;
+    }
+    (connect.records || []).forEach(function (positions, i) { addRecord((connect.src || [])[i], positions, false); });
+    (connect.wide || []).forEach(function (w) { addRecord(w[0], w.slice(1), true); });
+    return cg;
+  }
+
+  /* Every link out of `pid` as [other, kind, rel, record] (`_connection_links`):
+   * family and tie links first, then one record link per person reached,
+   * through the best record naming both; with `wide`, records over the
+   * cap too, after the rest. */
+  function connectLinks(cg, pid, wide) {
+    var out = (cg.adj[pid] || []).map(function (l) { return [l[0], l[1], l[2], null]; });
+    var recs = (cg.personRecs[pid] || []).concat(wide ? cg.personWide[pid] || [] : []);
+    var reached = {};
+    recs.forEach(function (i) {
+      cg.recs[i].people.forEach(function (other) {
+        if (other !== pid && !has(reached, other)) {
+          reached[other] = true;
+          out.push([other, 'record', null, i]);
+        }
+      });
+    });
+    return out;
+  }
+
+  /* A small binary heap, lowest `cmp` key first (Python's heapq). */
+  function heapPush(heap, item) {
+    heap.push(item);
+    for (var i = heap.length - 1; i > 0;) {
+      var up = (i - 1) >> 1;
+      if (cmp(heap[i][0], heap[up][0]) >= 0) break;
+      var t = heap[i]; heap[i] = heap[up]; heap[up] = t;
+      i = up;
+    }
+  }
+
+  function heapPop(heap) {
+    var top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      for (var i = 0; ;) {
+        var l = 2 * i + 1, r = l + 1, m = i;
+        if (l < heap.length && cmp(heap[l][0], heap[m][0]) < 0) m = l;
+        if (r < heap.length && cmp(heap[r][0], heap[m][0]) < 0) m = r;
+        if (m === i) break;
+        var t = heap[i]; heap[i] = heap[m]; heap[m] = t;
+        i = m;
+      }
+    }
+    return top;
+  }
+
+  /* The best chain from a to b as [[from, to, kind, rel, record]], or null
+   * (`_connection_search`): a Dijkstra over (steps, record steps, tie
+   * steps), the first chain met winning among equals. With `maxSteps`, a
+   * longer chain is not looked for. */
+  function connectSearch(cg, a, b, wide, maxSteps) {
+    var best = {}, prev = {}, done = {}, heap = [], order = 0;
+    best[a] = [0, 0, 0];
+    heapPush(heap, [[0, 0, 0, order++], a]);
+    while (heap.length) {
+      var item = heapPop(heap), cost = item[0], node = item[1];
+      if (has(done, node)) continue;
+      done[node] = true;
+      if (node === b) {
+        var chain = [];
+        while (has(prev, node)) {
+          var p = prev[node];
+          chain.push([p[0], node, p[1], p[2], p[3]]);
+          node = p[0];
+        }
+        return chain.reverse();
+      }
+      connectLinks(cg, node, wide).forEach(function (link) {
+        var other = link[0];
+        if (has(done, other)) return;
+        var step = [cost[0] + 1, cost[1] + (link[1] === 'record' ? 1 : 0), cost[2] + (link[1] === 'tie' ? 1 : 0)];
+        if (maxSteps !== null && step[0] > maxSteps) return;
+        if (!has(best, other) || cmp(step, best[other]) < 0) {
+          best[other] = step;
+          prev[other] = [node, link[1], link[2], link[3]];
+          heapPush(heap, [step.concat([order++]), other]);
+        }
+      });
+    }
+    return null;
+  }
+
+  /* The shortest chain of family, tie and record links from a to b
+   * (`connection_path`): {steps, record_steps, tie_steps, path,
+   * skipped_wide}, each step {from, to, kind, rel, label, source}, source
+   * the record's position in FHA_SOURCES.sources. path is null when only a
+   * record over the cap joins them; skipped_wide names the records over
+   * the cap a shorter chain would have used. null when nothing joins them. */
+  function connectionPath(cg, a, b) {
+    if (a === b) return { steps: 0, record_steps: 0, tie_steps: 0, path: [], skipped_wide: null };
+    var chain = connectSearch(cg, a, b, false, null);
+    var wideChain = null;
+    if (cg.anyWide && (chain === null || chain.length > 1)) {
+      wideChain = connectSearch(cg, a, b, true, chain === null ? null : chain.length - 1);
+    }
+    if (chain === null && wideChain === null) return null;
+    var skipped = null;
+    if (wideChain !== null) {
+      var listed = {}, sources = [];
+      wideChain.forEach(function (c) {
+        if (c[2] !== 'record') return;
+        var rec = cg.recs[c[4]];
+        if (cg.cap && rec.people.length > cg.cap && !has(listed, c[4])) {
+          listed[c[4]] = true;
+          sources.push({ source: rec.at, named: rec.people.length });
+        }
+      });
+      skipped = { steps: wideChain.length, sources: sources };
+    }
+    if (chain === null) return { steps: null, record_steps: 0, tie_steps: 0, path: null, skipped_wide: skipped };
+    var path = chain.map(function (c) {
+      return { from: c[0], to: c[1], kind: c[2], rel: c[3],
+        label: c[3] ? pathHop(cg.g, c[0], c[1], c[3]) : null,
+        source: c[2] === 'record' ? cg.recs[c[4]].at : null };
+    });
+    var count = function (kind) { return path.filter(function (h) { return h.kind === kind; }).length; };
+    return { steps: path.length, record_steps: count('record'), tie_steps: count('tie'), path: path,
+      skipped_wide: skipped };
+  }
+
+  function stepsWord(n) { return n === 1 ? '1 step' : n + ' steps'; }
+
+  /* The Connected answer in `fha relate`'s words (`relate._connected_lines`),
+   * each line a list of parts: text, or {text, href} for a record's title.
+   * A record is named by its title alone, with no s-id, and the line about
+   * a record over the cap gives no command to run. A Private card is "a
+   * living relative", set off by a comma when it ends a step. `recordOf(at)`
+   * gives a record's {title, href}, or null when the titles did not load. */
+  function connectedLines(g, found, cap, recordOf) {
+    function name(k) { return nameOf(g, k); }
+    function record(at) {
+      var r = recordOf ? recordOf(at) : null;
+      return r && r.title ? { text: r.title, href: r.href || '' } : WORDS.aRecord;
+    }
+    var path = found ? found.path : null, wide = found ? found.skipped_wide : null;
+    if (path === null && !wide) return [['nothing in the records joins them']];
+    var lines = [];
+    if (path === null) lines.push(['no chain through records that name ' + cap + ' people or fewer']);
+    else {
+      var head = stepsWord(found.steps), k = found.record_steps;
+      if (k) head += k === 1 ? ', 1 through a record' : ', ' + k + ' through records';
+      lines.push([head]);
+      path.forEach(function (h) {
+        if (h.kind === 'record') {
+          lines.push([name(h.from) + ' is named with ' + name(h.to) + ' in ', record(h.source)]);
+        } else if (h.kind === 'tie' && h.rel === 'enslaver') {
+          lines.push([name(h.from) + ' was enslaved by ' + name(h.to)]);
+        } else if (h.kind === 'tie' && h.rel === 'enslaved') {
+          lines.push([name(h.from) + ' enslaved ' + name(h.to)]);
+        } else {
+          var priv = (g.people[h.to] || {}).pv;
+          lines.push([name(h.from) + '\'s ' + h.label + (priv ? ', ' : ' ') + name(h.to)]);
+        }
+      });
+    }
+    if (wide) {
+      var n = wide.sources.length;
+      var line = ['Not used: ' + (n === 1 ? '1 record that names' : n + ' records that name') +
+        ' more than ' + cap + ' people ('];
+      wide.sources.forEach(function (s, i) {
+        if (i) line.push('; ');
+        line.push(record(s.source));
+      });
+      line.push(') would give a chain of ' + stepsWord(wide.steps) + '.');
+      lines.push(line);
+    }
+    return lines;
+  }
+
+  function lineText(line) {
+    return line.map(function (part) { return typeof part === 'string' ? part : part.text; }).join('');
+  }
+
+  function lineHtml(line) {
+    var esc = Charts.esc;
+    var html = line.map(function (part) {
+      if (typeof part === 'string') return esc(part);
+      return part.href ? '<a href="' + esc(part.href) + '">' + esc(part.text) + '</a>' : esc(part.text);
+    }).join('');
+    return html.charAt(0).toUpperCase() + html.slice(1);
+  }
+
+  /* What follows the family sentence for a pair with no family tie. With
+   * a chain: "How they are connected", the count, the steps as a list, and
+   * the line about a record over the cap. With only a record over the cap
+   * joining them: that line alone. With nothing: nothing, since the family
+   * sentence already says no connection is recorded. */
+  function connectedHtml(g, a, b, found, cap, recordOf, canPick) {
+    if (!found || (!found.path && !found.skipped_wide)) return '';
+    var lines = connectedLines(g, found, cap, recordOf);
+    var steps = found.path ? found.path.length : 0;
+    if (!steps) return '<p class="note">' + lineHtml(lines[lines.length - 1]) + '</p>';
+    var out = '<section class="relate-connected" data-relate-connected><h2>How they are connected' +
+      (canPick ? '' : ': ' + Charts.esc(nameOf(g, b)) + ' and ' + Charts.esc(nameOf(g, a))) + '</h2>';
+    out += '<p>' + lineHtml(lines[0]) + '</p><ol class="relate-routes relate-steps">';
+    for (var i = 1; i <= steps; i++) out += '<li>' + lineHtml(lines[i]) + '</li>';
+    out += '</ol>';
+    for (var j = steps + 1; j < lines.length; j++) out += '<p class="note">' + lineHtml(lines[j]) + '</p>';
+    return out + '</section>';
+  }
+
+  /* Does the answer name a record, so the titles are needed? */
+  function namesRecord(found) {
+    if (!found) return false;
+    return !!(found.skipped_wide || (found.path || []).some(function (h) { return h.kind === 'record'; }));
+  }
+
   // ── The page's answer ─────────────────────────────────────────────────────
 
   /* How `b` is related to `a`, as the page says it: "b is a's ...". The
@@ -846,8 +1132,10 @@
     var A = esc(nameOf(g, a)), B = esc(nameOf(g, b));
     if (d.kind === 'same') return '<p>Pick two different people.</p>';
     if (d.kind === 'none') {
-      // With three people the sentence names the pair it is about.
-      return '<p class="relate-words">No connection is recorded between ' +
+      // With three people the sentence names the pair it is about. When a
+      // chain of ties or records joins them (`d.chain`, listed below it),
+      // only the family tie is missing.
+      return '<p class="relate-words">' + (d.chain ? 'No family tie' : 'No connection') + ' is recorded between ' +
         (canPick ? 'these two people' : B + ' and ' + A) + '.</p>';
     }
     var out = '';
@@ -1194,8 +1482,20 @@
   }
 
   /* Everything the page shows for a state: the answer HTML, the tree and
-   * its key. Pure, so the tests can read it. */
-  function render(chart, extra, g, state) {
+   * its key. Pure, so the tests can read it.
+   *
+   * `conn` is what the page has of the files loaded on demand: {cg: the
+   * connection graph (`connectGraph`), undefined before
+   * data/connect-data.js is asked for (the sentence then says only that no
+   * family tie is recorded), false when it did not load (the same, with a
+   * note to reload);
+   * sources: window.FHA_SOURCES, undefined before data/sources-data.js is
+   * asked for, null when it did not load}. A pair with no family tie gets
+   * "How they are connected" once `cg` is there, and once the titles are
+   * there when its answer names a record. `needConnect` and
+   * `needSources` say which file the page should load next. */
+  function render(chart, extra, g, state, conn) {
+    conn = conn || {};
     var people = [state.a, state.b, state.c].filter(Boolean);
     if (people.length < 2) {
       return { html: '<p class="note">' + (people.length ? 'Pick a second person.' : 'Pick two people.') + '</p>', svg: '', key: '' };
@@ -1209,11 +1509,30 @@
       if (state.b) pairs.push([state.b, state.c]);
     }
     var acc = newAcc(), html = '', direct = false, any = false;
+    var needConnect = false, needSources = false;
+    var recordOf = conn.sources ? function (at) { return (conn.sources.sources || [])[at] || null; } : null;
     pairs.forEach(function (pair, i) {
       var d = describe(g, pair[0], pair[1], life);
       var shown = i === 0 && !state.c ? state.r : 0;
       if (d.kind === 'blood') shown = Math.min(shown, d.blood.routes.length - 1);
-      html += sentencesHtml(g, pair[0], pair[1], d, shown, !state.c);
+      var below = '';
+      if (d.kind === 'none') {
+        // Until the connections file is in, only the missing family tie is
+        // known: the page never says "No connection" without having looked.
+        if (conn.cg === undefined) { needConnect = true; d.chain = true; }
+        else if (conn.cg === false) {
+          d.chain = true;
+          below = '<p class="note">Other connections, through friends, neighbors, work or records, ' +
+            'could not be loaded. Reload the page to look again.</p>';
+        }
+        else {
+          var found = connectionPath(conn.cg, pair[0], pair[1]);
+          d.chain = !!(found && found.path && found.path.length);
+          if (namesRecord(found) && conn.sources === undefined) needSources = true;
+          else below = connectedHtml(g, pair[0], pair[1], found, conn.cg.cap, recordOf, !state.c);
+        }
+      }
+      html += sentencesHtml(g, pair[0], pair[1], d, shown, !state.c) + below;
       if (d.kind === 'same' || d.kind === 'none') return;
       any = true;
       connectionEdges(g, acc, pair[0], pair[1], d, shown);
@@ -1222,15 +1541,18 @@
         direct = route.gens_a === 0 || route.gens_b === 0;
       }
     });
-    if (!any) return { html: html, svg: '', key: '' };
+    if (!any) return { html: html, svg: '', key: '', needConnect: needConnect, needSources: needSources };
     var label = 'How ' + people.map(function (k) { return nameOf(g, k); }).join(' and ') + ' are related';
     var drawn = treeSvg(chart, g, acc, people, label);
-    return { html: html, svg: drawn.svg, key: keyLine(drawn.marks, direct), nodes: acc.nodes.slice() };
+    return { html: html, svg: drawn.svg, key: keyLine(drawn.marks, direct), nodes: acc.nodes.slice(),
+      needConnect: needConnect, needSources: needSources };
   }
 
   var api = { WORDS: WORDS, cmp: cmp, buildGraph: buildGraph, ancestors: ancestors, kinshipWord: kinshipWord,
     bloodRoutes: bloodRoutes, bloodAnswer: bloodAnswer, marriageAnswer: marriageAnswer,
-    kinshipAnswer: kinshipAnswer, kinshipPath: kinshipPath, describe: describe, sentencesHtml: sentencesHtml, countedGreats: countedGreats,
+    kinshipAnswer: kinshipAnswer, kinshipPath: kinshipPath, hopLabel: hopLabel, TIE_BACK: TIE_BACK, TIE_RAW: TIE_RAW,
+    connectGraph: connectGraph, connectionPath: connectionPath, connectedLines: connectedLines, lineText: lineText,
+    describe: describe, sentencesHtml: sentencesHtml, countedGreats: countedGreats,
     connectionEdges: connectionEdges, newAcc: newAcc, layout: layout, treeSvg: treeSvg, keyLine: keyLine,
     parseState: parseState, hashFor: hashFor, render: render };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -1250,8 +1572,29 @@
     q('[data-relate-fallback]').hidden = true;
     q('[data-relate-tools]').hidden = false;
 
+    // The files a pair with no family tie needs, loaded when one is first
+    // asked about (`render`'s needConnect and needSources).
+    var conn = {};
+    if (global.FHA_CONNECT) conn.cg = connectGraph(g, global.FHA_CONNECT);
+    if (global.FHA_SOURCES) conn.sources = global.FHA_SOURCES;
+    var asked = {};
+    function load(name, done) {
+      if (asked[name]) return;
+      asked[name] = true;
+      var tag = doc.createElement('script');
+      tag.src = 'data/' + name;
+      tag.onload = tag.onerror = function () { done(); show(); };
+      doc.head.appendChild(tag);
+    }
+
     function show() {
-      var out = render(chart, extra, g, state);
+      var out = render(chart, extra, g, state, conn);
+      if (out.needConnect) {
+        load('connect-data.js', function () {
+          conn.cg = global.FHA_CONNECT ? connectGraph(g, global.FHA_CONNECT) : false;
+        });
+      }
+      if (out.needSources) load('sources-data.js', function () { conn.sources = global.FHA_SOURCES || null; });
       answer.innerHTML = out.html;
       tree.innerHTML = out.svg;
       keyEl.textContent = out.key;
