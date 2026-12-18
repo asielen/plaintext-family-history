@@ -186,5 +186,22 @@ class PhotoPageNoteTests(unittest.TestCase):
         self.assertIn(NOTE, page)
 
 
+class PhotoPageCardTests(unittest.TestCase):
+    def test_a_changed_reader_note_changes_what_a_photo_page_checks(self):
+        import sqlite3
+        from types import SimpleNamespace
+        import site_shared
+        conn = sqlite3.connect(':memory:')
+        conn.execute('CREATE TABLE source_places(source_id TEXT, place_id TEXT)')
+
+        def card(note):
+            b = SimpleNamespace(
+                photos_dir=Path('photos'), slots=None, conn=conn, source_pages={POEM},
+                source_meta={POEM: {'id': POEM, 'title': READER, 'display_note': note}},
+                _source_page_ctx={})
+            return site_shared.card(b, POEM)
+        self.assertNotEqual(card('One note.'), card('Another note.'))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -3,7 +3,7 @@ name: edit-site-page
 description: >
   Run when the human looks at a page of the family site and wants it different: "that heading is too small",
   "hide the map on Thomas's page", "that date is wrong", "where does this sentence come from?", "make the
-  writing bigger", "change the site's title". Finds the record, field and file behind the part with
+  writing bigger", "change the site's title", "that record's title reads like a note to myself". Finds the record, field and file behind the part with
   `fha site trace`, sorts the request (a fact, his words, a site setting, a part left off one page, a privacy
   switch, or the look), then makes one change at a time through the verb that owns it: previewed, shown
   before and after at phone and desktop width, applied on his yes, with the undo command kept. Never edits
@@ -57,6 +57,7 @@ If he only wanted to know where something comes from, stop here. That is the who
 | A part of one person's, source's or place's page left off | A part left off | 3d |
 | Someone living or passed away, kept off the site, a photo set to publish | A privacy lever | 3e |
 | Colours, text size, typefaces, spacing, portrait or picture size | The look | 3f |
+| A record's title or a line under it reads like paperwork, or he wants one title and sentence written for a relative on one record or a batch of them | A title for relatives | 3h |
 | The tools' own wording or the order of the parts or the menu | The tools' own | 3g |
 | An optional part put on (`page_sections:`, the map, roles) | No verb: say so and offer a tool change | 3g |
 
@@ -92,7 +93,8 @@ Show the old words (from the trace) and the new words in full, then write on his
 | A story | `fha story edit NAME --text "…"`, `fha story note NAME --text "…"`, `fha story edit-note NAME --old-text "…" --text "…"`, or its title, summary, author or date with `fha story set NAME --title "…"` |
 | An event's story or notes | `fha event edit e-… --section story --text "…"`, `fha event note`, `fha event edit-note` |
 | A place's note | `fha places note l-… --text "…"` or `fha places edit-note l-… --old-text "…" --text "…"` |
-| A source's note or title | `fha source note s-… --text "…"`, `fha source edit-note s-… --old-text "…" --text "…"`, `fha source set-title s-… "New title" --dry-run` |
+| What a relative reads as a record's title, or the sentence under it | `fha source set-display-title s-… "…"` and `fha source set-display-note s-… "…"` (`--clear` takes either off): see 3h. They leave the title he filed it under alone |
+| A source's own notes (private) or its filing title | `fha source note s-… --text "…"`, `fha source edit-note s-… --old-text "…" --text "…"`, `fha source set-title s-… "New title" --dry-run`. Neither reaches the family site's title or the sentence under it |
 | A tag | `fha person tag p-… --add TAG`, or `--remove TAG`; `--list` shows the tags in use |
 | The home page words | `fha site home --show` for what is there, then `fha site home --text "…"` (or `--file PATH`). It replaces the whole of `notes/home.md`: a dry run on the example archive deletes the picture line and every paragraph he did not mention. Write back every line he did not ask to change, the picture line included, and show the result whole before his yes |
 | A photo's AI-written caption | Hand to `photo-context`; it writes through `fha photoindex set-summary` and never over a caption he wrote |
@@ -168,6 +170,19 @@ How long it takes: a look change builds nothing and the next `fha site` copies t
 
 Words such as "Print this page", a heading's name, the order of the parts, the menu and its order, and the order of photos in a strip belong to the tools. They have no setting. Say so in one plain sentence, and log it first in `TOOL_ISSUES.md` at the archive root (AGENTS.md, "When a tool is wrong"). Filing it upstream is a separate step: propose it, file only on his explicit yes, search the project's open and closed issues for a duplicate first, and replace every real name and path with example ones (Thomas Hartley, `people/…`). What goes in the issue is what he saw, what he would prefer, and the kind of page, never the page itself. Do not patch the HTML, and do not hide a part to work around wording.
 
+### 3h. A title and a sentence for relatives
+
+Records are filed with a title for the researcher: "Potentially T.E. reciting poetry (check)", "Hartley mention p4 (check)". The family site prints that title unless the record carries `display_title:`, and prints `display_note:` under it (SPEC §14). `title:`, the citation and the file name never change. Run this for one record, or for a batch he names ("the clippings", "everything on Thomas's page whose title has a question mark").
+
+1. **Find the candidates.** For a person: `fha find --related p-…` lists their records. Read each record's title, its accepted claims and its transcript. A title with "potentially", "possibly", "check", "TODO" or "?" in it is a candidate. So is one that names the filing, not the record (a page number, a file name). Skip a record that already has a `display_title:` unless he asks.
+2. **Propose both lines for each record.** A title of a few plain words that says what the record is about, as a relative would say it ("Recites at the church social, March 1879"). A sentence, or at most two, that says what it has to do with the family or why it is kept ("Reported in the Easton paper the week after."). Every word comes from the record's accepted claims, its transcript and its own title; invent no detail and no date. A record whose claims are only `suggested` gets a title from the transcript's plain facts, and no sentence that states a claim as settled.
+3. **Move the doubt out.** A hedge in the old title ("potentially", "check", "?") does not go into either new line. Say where it belongs: the claim's confidence or status (`review-claims`), or an open question. List each such record for him, with the claim it is about, and write nothing about the doubt on the record's page.
+4. **Show the list whole.** One line per record: the s-id, the filing title, the proposed title, the proposed sentence, and the hedge you moved out. Wait for his yes on each line, or on the whole list. He can reword any line. Never write a line he did not see.
+5. **Write on his yes, one record at a time.** For each approved line: `fha source set-display-title s-… "…" --dry-run`, then without `--dry-run`; the same for `set-display-note`. Both print the old value and the command that puts it back. A record he leaves blank gets nothing, and the page keeps its title.
+6. **Link and finish.** Run `fha index`, then `fha site`, and check one page with `fha site trace`. Run `fha lint`: lint W193 names a title or note that is not plain one-line text.
+
+A record that links nobody reads "Kept as a lead. Not linked to anyone in this family." on its page; a `display_note:` can say why it is kept ("A household in Easton kept because the head shares Caleb Hartley's name. It is probably a different man."). Write that note only when he has told you the reason or the record's own notes state it. The record's `## Notes` stay private and are never copied to a relative-facing line unless he rewrites them for that. The lines are about the record, not about whose page is being read.
+
 ### 4. Show before and after
 
 For each change that alters how a page looks (3b to 3f), take a picture first. A living, unknown or restricted person has no page on the shared site: for them run `fha site --linked` and add `--site preview` to the snapshot commands below, or skip the pictures for a privacy change. After a site setting (3c), record pages wait for `fha site --full`, so photograph the home page instead (`fha site snapshot index.html`).
@@ -217,4 +232,5 @@ Confirm no new warning: a misspelt setting or a part name the page does not have
 - "Make the writing bigger" shows `fha site look text-size larger --dry-run`, takes before and after pictures at 390 and 1280 wide, applies on his yes, and prints the undo command; `custom.css` differs only inside the dial block.
 - "Hide the map on Thomas's page" says it hides nothing private, uses `fha site hide`, and changes only the `site:` key in his record; `fha site unhide` puts it back.
 - "She has died, she can show now" asks for its own yes, shows the `fha person set-living` preview, and says the folder waits for `fha site --full`.
+- "Give the clippings on Thomas's page titles a relative can read" lists the candidates, shows every proposed title and sentence beside the filing title, writes nothing before his yes, then uses `fha source set-display-title` and `set-display-note` (each with `--dry-run` first), leaves `title:` as filed, and sends any hedge from the old title to the claim's confidence or an open question.
 - "That date is wrong" writes nothing and hands to `review-claims` or `weigh-evidence`; no HTML file under `generated/` is ever edited; `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).

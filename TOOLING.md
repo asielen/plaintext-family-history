@@ -719,6 +719,8 @@ fha source edit-note <s-id> --old-text TEXT --text TEXT [--dry-run] [--root PATH
 fha source clear-keyword <s-id> --keyword TEXT [--replace-with TEXT] [--file NAME] [--dry-run] [--root PATH]
 fha source set-primary <s-id> --file NAME [--dry-run] [--root PATH]
 fha source set-title <s-id> TITLE [--dry-run] [--root PATH]
+fha source set-display-title <s-id> [TEXT | --clear] [--dry-run] [--root PATH]
+fha source set-display-note <s-id> [TEXT | --clear] [--dry-run] [--root PATH]
 fha source restrict <s-id> [--off] [--dry-run] [--root PATH]
 fha source merge <keeper> <retiree> [--dry-run] [--root PATH]
 ```
@@ -756,6 +758,8 @@ fha source merge <keeper> <retiree> [--dry-run] [--root PATH]
 Refuses, nothing written: `--file` matches none, several, or a non-photos-root entry; one-line list or entry form; 2+ other files already marked main; current main file not a photo; result without exactly one `is_primary: true`. The new text must parse to the planned list with all else unchanged before the atomic write (CRLF kept); then it is re-read and restored if wrong. `--dry-run` previews in words plus a diff; rerun is `already`.
 
 **`set-title`.** Changes the record's `title:` (SPEC §14). Refuses an empty title. The line is quoted where YAML needs it (a colon or ` #` in a title is safe), every other field and the whole body stay as they were, and the file name keeps its old slug: identity is the S-id, so nothing that links to the record moves. Prints the old title and the command that puts it back.
+
+**`set-display-title` and `set-display-note`.** Set or, with `--clear`, drop the record's `display_title:` or `display_note:` (SPEC §14), the title and the sentence the family site, packets and printed reports show a relative. The line lands right after `title:` (the note after `display_title:` when it is there), quoted where YAML needs it; text runs on one line, so spaces and line breaks collapse; `title:`, every other field, the body and the file name stay as they were. Empty text is refused and points at `--clear`; the same words, or clearing a line that is not there, change nothing (`already`). Both print the old value and the command that puts it back. Run `fha index` then `fha site` to see it.
 
 **`restrict`.** `restricted: true`, or `false` with `--off`, on a source (SPEC §14, §19), with the same privacy wording and the same rules as `fha person restrict` (§3c): `--off` lifts only a plain `true`, and a DNA source is always restricted.
 
@@ -2637,6 +2641,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 | `fha source edit-note <s-id> --old-text … --text …` (T C) | Rewrite ONE existing `## Notes` paragraph, named by its exact current text (§3d): the source-page twin of `person edit-note`. `--dry-run`. |
 | `fha source set-primary <s-id> --file NAME` (T C) | Make the named photo a source record's main image (§3d) by moving `is_primary: true` to its `files:` entry (and `is_primary: false` onto the old one): the fix `fha doctor` names when a record calls a photo's back its main image. Edits only the record's `files:` list; no photo is renamed. `--dry-run`. |
 | `fha source set-title <s-id> TITLE` (T C) | Change a source record's `title:` (§3d), quoted safely; the file name keeps its slug. `--dry-run`. |
+| `fha source set-display-title <s-id> TEXT` / `set-display-note <s-id> TEXT` (T C) | The title and the sentence a relative reads for a record (§3d): `display_title:` and `display_note:`, quoted safely; `--clear` takes one off. `--dry-run`. |
 | `fha source restrict <s-id> [--off]` (T C) | Keep a source out of the shared site, packets and exports (`restricted: true`; §3d). A privacy change, worded as for a person. `--dry-run`. |
 | `fha source merge <keeper> <retiree>` (T C) | Make two source records of one piece of evidence into one (§3d): an index entry and the document it indexes, or one record saved from two sites. The retiree's files are re-keyed to the keeper (documents renamed, photos keyword only), its claims move with their ids, its notes and links are added, and its record is removed; its id stays in the keeper's `aliases:`. Refused when the two records' accepted claims are about different people. `--dry-run`. |
 | `fha source clear-keyword <s-id> --keyword … [--replace-with …]` (T C) | Clear or correct one embedded keyword on a source's documents-root file (§3d): the tool-mediated fix for a stray keyword `fha lint --with-exif` (W131) finds. Removes the EXACT on-file value (case-insensitive match against `--keyword`) from every keyword field; `--replace-with` corrects it (into every keyword field the file takes) instead of just clearing it. `--dry-run`. |
