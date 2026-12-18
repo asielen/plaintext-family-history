@@ -337,13 +337,14 @@ class NothingWrittenTests(_Base):
         self.assertEqual(code, EXIT_CLEAN)
         self.assertIn('Run the same command with --apply to do it.', out)
 
-    def test_undo_and_list_are_not_built_yet_and_say_so(self) -> None:
+    def test_undo_and_list_with_nothing_set_aside_say_so(self) -> None:
         before = self.a.tree_hash()
-        for argv in (('--undo', '2026-12-14_pryor'), ('--list',)):
-            with self.subTest(argv=argv):
-                code, _out, err = self.a.cli(*argv)
-                self.assertNotEqual(code, EXIT_CLEAN)
-                self.assertIn('not built yet', err)
+        code, _out, err = self.a.cli('--undo', '2026-12-14_pryor')
+        self.assertNotEqual(code, EXIT_CLEAN)
+        self.assertIn('Nothing is set aside in this archive.', err)
+        code, out, err = self.a.cli('--list')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertIn('Nothing is set aside in this archive.', out)
         self.assertEqual(self.a.tree_hash(), before)
 
 

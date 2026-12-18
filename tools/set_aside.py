@@ -16,8 +16,9 @@ are, and any record the set shares with his family. Nothing is written
 until he runs the same command with `--apply`, which makes the plan again,
 carries it out with a journal on disk (a failure or Ctrl+C puts everything
 back; a run cut off harder is put back by `--resume-undo`) and writes the
-folder's MANIFEST.md. Putting a finished set-aside back (`--undo`, `--list`)
-is not built yet, and says so.
+folder's MANIFEST.md. `--list` shows every set-aside folder, and `--undo
+FOLDER` puts one back from its manifest (the plan, then `--apply`), through
+the same journal.
 
 Refused before anything, with the reason named: a person joined to
 `root_person`'s family by an accepted relationship (the chain printed in
@@ -46,12 +47,20 @@ CODE MAP
                                first, then the journal (UNFINISHED.json),
                                the writes, the manifest, the site's
                                pending-rebuild logs
+    _carry_out               - the journaled writes, shared by --apply and
+                               --undo --apply
     _restore / resume_undo   - put a run back from its journal
+    run_undo / _undo_plan / _put_lines_back
+                             - --undo: the moves, each run of lines put back
+                               where it still reads as the set-aside left it,
+                               the claims that left; the rest for a hand fix
+    run_list                 - --list
     _edited_records / _file_ops / _apply_line_ops / _edit_claims
                              - each record that stays, edited in memory
     _manifest_text           - MANIFEST.md: plain words, then the YAML block
   Interface
-    _print_plan / _cmd_set_aside - render the Result (text or --json)
+    _print_plan / _print_undo / _print_list / _cmd_set_aside
+                             - render the Result (text or --json)
     register / _run / _standalone_main - CLI wiring
 """
 
@@ -151,7 +160,9 @@ from _lib import (  # noqa: E402
     shell_quote,
     write_text_exact_atomic,
     _find_claims_block,
+    _read_set_aside_manifest,
     _relationship_block_items,
+    live_record_ids,
 )
 
 configure_utf8_stdout()
@@ -173,12 +184,6 @@ _TOP_KEY_RE = re.compile(r'^([A-Za-z_][\w-]*):\s*(?:#.*)?(.*)$')
 # YAML too).
 _LIST_ITEM_RE = re.compile(r'^\s*-\s+(.*?)\s*$')
 _TO_LINE_RE = re.compile(r'^(?:\s*-\s+|\s+)to:\s*(.*?)\s*$')
-
-_NOT_BUILT = ('{flag} is not built yet: this version of `fha set-aside` shows the plan '
-              'and carries it out (--apply), but cannot yet put a set-aside back or list '
-              'them. Each set-aside folder\'s MANIFEST.md lists every change, to undo by '
-              'hand. Nothing was written.')
-
 
 class _Refused(Exception):
     """A plan that cannot be made, found before anything is read further."""
@@ -2032,15 +2037,19 @@ def _edited_records(arch: _Archive, data: dict, state: dict) -> list[dict]:
 
 def _line_edits(rel: str, before: str, after: str) -> list[dict]:
     """Each run of changed lines in one file: the line it starts on (in the
-    file as it was) and its lines before and after, carriage returns off."""
+    file as it was) and its lines before and after, carriage returns off.
+    A run carries the unchanged line above and below it, where there is
+    one (two changes that close share a run), so a run of lines taken out
+    still says where they go, and `--undo` puts a run back only where its
+    lines, those two included, still read as the set-aside left them."""
     old = [_bare(ln) for ln in before.split('\n')]
     new = [_bare(ln) for ln in after.split('\n')]
     out = []
     matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag != 'equal':
-            out.append({'file': rel, 'line': i1 + 1, 'before': old[i1:i2],
-                        'after': new[j1:j2]})
+    for group in matcher.get_grouped_opcodes(1):
+        i1, j1 = group[0][1], group[0][3]
+        i2, j2 = group[-1][2], group[-1][4]
+        out.append({'file': rel, 'line': i1 + 1, 'before': old[i1:i2], 'after': new[j1:j2]})
     return out
 
 
@@ -2152,14 +2161,15 @@ def _site_targets(archive_root: Path) -> dict[str, str | None]:
     return {target: mode for target, mode in out.items() if mode != 'workbench'}
 
 
-def _note_site_pages(archive_root: Path, ids: list[str]) -> int:
-    """Each set-aside id into every built site folder's pending-rebuild log
-    (TOOLING §12): the next quick build takes their pages away, and the log
+def _note_site_pages(archive_root: Path, ids: list[str], reason: str = 'set-aside') -> int:
+    """Each id into every built site folder's pending-rebuild log (TOOLING
+    §12), with the reason (`set-aside`; `put-back` after an undo): the next
+    quick build takes their pages away or brings them back, and the log
     says a full build is due. Returns how many site folders were told."""
     told = 0
     for target, mode in _site_targets(archive_root).items():
         try:
-            pending_rebuild_add(archive_root, target, [(rid, 'set-aside') for rid in ids],
+            pending_rebuild_add(archive_root, target, [(rid, reason) for rid in ids],
                                 header={'mode': mode} if mode else None)
         except OSError:
             continue
@@ -2307,20 +2317,8 @@ def _apply(archive_root: Path, config: dict, result: Result, state: dict,
     # ── Write: each step is noted in the journal before it is done; anything
     # that fails, or Ctrl+C, puts back the steps noted, and nothing else ──
     steps = folder / _STEPS_FILE
-    try:
-        write_text_exact_atomic(journal_path, json.dumps(journal, indent=1, ensure_ascii=False)
-                                + '\n')
-        for n, e in enumerate(edited):
-            if read_text_exact(e['path']) != e['before']:
-                raise RuntimeError(f"{e['rel']} changed while the set-aside ran")
-            _log_step(steps, f'edit {n}')
-            _write(e['path'], e['after'])
-        for n, m in enumerate(moves):
-            if m['dest'].exists():
-                raise RuntimeError(f"{m['to']} appeared while the set-aside ran")
-            _log_step(steps, f'move {n}')
-            m['dest'].parent.mkdir(parents=True, exist_ok=True)
-            _rename(m['src'], m['dest'])
+
+    def finish() -> None:
         for n, (_rel_view, path, _text) in enumerate(views):
             _log_step(steps, f'view {n}')
             path.unlink()
@@ -2332,28 +2330,9 @@ def _apply(archive_root: Path, config: dict, result: Result, state: dict,
                 continue
         _log_step(steps, 'manifest')
         _write(folder / SET_ASIDE_MANIFEST, manifest)
-        journal_path.unlink()           # the run is done: nothing to put back
-        steps.unlink(missing_ok=True)
-    except BaseException as e:   # Ctrl+C too: a half-done set-aside is never left
-        put = _restore(journal, journal_path)
-        stopped = isinstance(e, KeyboardInterrupt)
-        if not stopped and not isinstance(e, Exception):
-            raise
-        what = ('the set-aside was stopped (Ctrl+C)' if stopped
-                else f'the set-aside failed ({e})')
-        status = 'stopped' if stopped else 'failed'
-        if put['problems']:
-            return result_fail(
-                result, status, _undo_failed_text(what, put['problems'])
-                + f' What it changed is kept in {folder_rel}/{SET_ASIDE_JOURNAL}: run '
-                  '`fha set-aside --resume-undo` to try again.', next_step='fha doctor')
-        if put['by_hand']:
-            return result_fail(result, status, f'{what[0].upper()}{what[1:]}, and everything '
-                               'else was put back as it was. ' + _by_hand_text(put))
-        return result_fail(result, status,
-                           f'{what[0].upper()}{what[1:]}, and everything was put back as it '
-                           'was. Nothing changed.',
-                           next_step=None if stopped else 'fha doctor')
+    failed = _carry_out(journal, journal_path, edited, moves, finish, 'the set-aside')
+    if failed:
+        return failed(result)
 
     data['status'] = 'applied'
     data['manifest'] = f'{folder_rel}/{SET_ASIDE_MANIFEST}'
@@ -2380,6 +2359,60 @@ _STEPS_FILE = 'UNFINISHED.steps'
 # be put back because it was changed since, with a note saying what to do.
 _BY_HAND_DIR = 'put-back-by-hand'
 _BY_HAND_NOTE = 'PUT-BACK-BY-HAND.md'
+
+
+def _carry_out(journal: dict, journal_path: Path, edited: list[dict], moves: list[dict],
+               finish, noun: str):
+    """Write the journal, then each record's new text (checked unchanged
+    first), then each move, then `finish()`, each step noted in the steps
+    file before it is done; then remove the journal. Used by `--apply` and
+    by `--undo --apply` alike. Any failure, or Ctrl+C, puts back the steps
+    begun (`_restore`). Returns None when it all went through, else a
+    function that turns the Result into the failure, in plain words
+    (`noun` is what ran: 'the set-aside', 'the undo')."""
+    steps = journal_path.parent / _STEPS_FILE
+    try:
+        write_text_exact_atomic(journal_path, json.dumps(journal, indent=1, ensure_ascii=False)
+                                + '\n')
+        for n, e in enumerate(edited):
+            if read_text_exact(e['path']) != e['before']:
+                raise RuntimeError(f"{e['rel']} changed while {noun} ran")
+            _log_step(steps, f'edit {n}')
+            _write(e['path'], e['after'])
+        for n, m in enumerate(moves):
+            if m['dest'].exists():
+                raise RuntimeError(f"{m['to']} appeared while {noun} ran")
+            _log_step(steps, f'move {n}')
+            m['dest'].parent.mkdir(parents=True, exist_ok=True)
+            _rename(m['src'], m['dest'])
+        finish()
+        journal_path.unlink()           # the run is done: nothing to put back
+        steps.unlink(missing_ok=True)
+        return None
+    except BaseException as e:   # Ctrl+C too: a half-done run is never left
+        put = _restore(journal, journal_path)
+        stopped = isinstance(e, KeyboardInterrupt)
+        if not stopped and not isinstance(e, Exception):
+            raise
+        what = f'{noun} was stopped (Ctrl+C)' if stopped else f'{noun} failed ({e})'
+        status = 'stopped' if stopped else 'failed'
+        folder_rel = journal['folder']
+
+        def failed(result: Result) -> Result:
+            if put['problems']:
+                return result_fail(
+                    result, status, _undo_failed_text(what, put['problems'])
+                    + f' What it changed is kept in {folder_rel}/{SET_ASIDE_JOURNAL}: run '
+                      '`fha set-aside --resume-undo` to try again.', next_step='fha doctor')
+            if put['by_hand']:
+                return result_fail(result, status, f'{what[0].upper()}{what[1:]}, and '
+                                   'everything else was put back as it was. '
+                                   + _by_hand_text(put))
+            return result_fail(result, status,
+                               f'{what[0].upper()}{what[1:]}, and everything was put back as '
+                               'it was. Nothing changed.',
+                               next_step=None if stopped else 'fha doctor')
+        return failed
 
 
 def _log_step(path: Path, step: str) -> None:
@@ -2482,17 +2515,18 @@ def _restore(journal: dict, journal_path: Path) -> dict:
     for n, e in enumerate(journal.get('edits') or ()):
         if f'edit {n}' in begun:
             step(f"restore {e['file']}", lambda e=e: put_text(e))
+    undo = journal.get('kind') == 'undo'
     result = {'problems': problems, 'by_hand': by_hand, 'notes': notes,
-              'folder': journal.get('folder')}
+              'folder': journal.get('folder'), 'undo': undo}
     if problems:
         return result
     if by_hand or notes:
         note = [f"# Put back by hand: {journal.get('folder')}", '',
-                'A set-aside was stopped part way and everything it did was put back, '
-                'except what is listed here.', '']
-        note += [f'- {rec} was changed after the set-aside wrote it, so it was left as you '
-                 f'have it. Its text from before the set-aside is in {copy}: compare the two '
-                 'and copy back what you want.' for rec, copy in by_hand]
+                ('Putting this set-aside back was stopped part way, and everything it did '
+                 'was undone, so it is still set aside, except what is listed here.' if undo
+                 else 'A set-aside was stopped part way and everything it did was put back, '
+                 'except what is listed here.'), '']
+        note += [f'- {_by_hand_line(rec, copy, undo)}' for rec, copy in by_hand]
         note += [f'- {line}.' for line in notes]
         step(f"write {journal.get('folder')}/{_BY_HAND_NOTE}",
              lambda: write_text_exact_atomic(folder / _BY_HAND_NOTE, '\n'.join(note) + '\n'))
@@ -2508,12 +2542,18 @@ def _restore(journal: dict, journal_path: Path) -> dict:
     return result
 
 
+def _by_hand_line(rec: str, copy: str, undo: bool) -> str:
+    """One record left as he has it, after a run was put back."""
+    run, when = (('the undo', 'from before the undo') if undo
+                 else ('the set-aside', 'from before the set-aside'))
+    return (f'{rec} was changed after {run} wrote it, so it was left as you have it. Its text '
+            f'{when} is in {copy}: compare the two and copy back what you want.')
+
+
 def _by_hand_text(put: dict) -> str:
     """One line per record kept as he has it, and per move found neither
     here nor there."""
-    lines = [f'{rec} was changed after the set-aside wrote it, so it was left as you have it; '
-             f'its text from before the set-aside is in {copy}: compare the two and copy back '
-             'what you want.' for rec, copy in put['by_hand']]
+    lines = [_by_hand_line(rec, copy, put.get('undo', False)) for rec, copy in put['by_hand']]
     lines += [f'{line}.' for line in put['notes']]
     return ' '.join(lines) + (f" This is also written in {put['folder']}/{_BY_HAND_NOTE}.")
 
@@ -2554,8 +2594,12 @@ def resume_undo(archive_root: Path) -> Result:
             result.note_changed(Path(e['path']))
         for m in journal.get('moves') or ():
             if m['kind'] != 'document':
-                result.note_changed(Path(m['src']))
+                # The file in the record trees: its old place after a
+                # set-aside, its new one after an undo.
+                result.note_changed(Path(m['dest' if journal.get('kind') == 'undo' else 'src']))
         result.data['put_back'].append(journal.get('folder'))
+        if journal.get('kind') == 'undo':
+            result.data.setdefault('undo_put_back', []).append(journal.get('folder'))
         if put['by_hand'] or put['notes']:
             result.data['by_hand'] += [rec for rec, _copy in put['by_hand']]
             result.add('warning', _by_hand_text(put))
@@ -2581,6 +2625,619 @@ def _command_words(ids, group_of, from_file, reason, despite_tie) -> str:
         words.append('--despite-tie')
     words.append('--apply')
     return ' '.join(words)
+
+
+# ── Putting a set-aside back (--undo) and listing them (--list) ──────────────
+#
+# `--undo FOLDER` reads the folder's MANIFEST.md and plans: each file under
+# `moves:` back to its `from:` place (refused when that place is taken
+# again), each run under `edits:` put back where its lines (with the
+# unchanged line above and below) still read as the set-aside left them,
+# and each claim under `claims:` that no run brought back put at the end of
+# its source's `## Claims`. A run whose lines were changed since is left as
+# he has it and listed for a hand fix, never overwritten. Nothing is
+# written without `--apply`, which carries the plan out through the same
+# journal and steps file as `--apply` (`_carry_out`, kind `undo`), so a
+# failure or Ctrl+C leaves it set aside as it was and a run cut off harder
+# is put right by `--resume-undo`. Then the folder and its documents
+# folder are removed, or the folder is kept with PUT-BACK-BY-HAND.md when
+# anything was left for him.
+
+_UNDO_RECORD_KINDS = ('person', 'source', 'event')
+
+
+def _set_aside_folders(archive_root: Path) -> list[Path]:
+    base = archive_root / SET_ASIDE_DIR
+    try:
+        return sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith('.'))
+    except OSError:
+        return []
+
+
+def _undo_folder(archive_root: Path, given: str) -> Path:
+    """The dated folder `--undo` names: `2026-12-14_pryor`, with or without
+    `set-aside/` before it or a slash after it, or its MANIFEST.md."""
+    raw = str(given or '').strip().strip('"\'').replace('\\', '/').rstrip('/')
+    if raw.endswith('/' + SET_ASIDE_MANIFEST):
+        raw = raw[:-len(SET_ASIDE_MANIFEST) - 1]
+    name = raw.rsplit('/', 1)[-1]
+    folder = archive_root / SET_ASIDE_DIR / name
+    if name and name not in ('.', '..') and folder.is_dir():
+        return folder
+    there = [f.name for f in _set_aside_folders(archive_root)]
+    listed = (' The set-aside folders are: ' + ', '.join(there) + '.') if there else \
+        ' Nothing is set aside in this archive.'
+    raise _Refused(f'There is no set-aside folder called {given!r}.{listed} `fha set-aside '
+                   '--list` shows each with its undo command. Nothing was written.', 'no-folder')
+
+
+def _safe_rel(rel: object) -> str | None:
+    """A manifest path as written, or None when it is not one this tool
+    would have written (empty, absolute, or climbing out with `..`)."""
+    if not isinstance(rel, str) or not rel.strip():
+        return None
+    rel = rel.strip().replace('\\', '/')
+    if rel.startswith('/') or re.match(r'^[A-Za-z]:', rel) or '..' in rel.split('/'):
+        return None
+    return rel
+
+
+def _read_or_none(path: Path) -> str | None:
+    try:
+        return read_text_exact(path)
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _find_block(lines: list[str], block: list[str], start: int = 0) -> list[int]:
+    n = len(block)
+    return [p for p in range(start, len(lines) - n + 1) if lines[p:p + n] == block]
+
+
+def _put_lines_back(text: str, runs: list[dict]) -> tuple[str, list[dict], list[dict]]:
+    """Put each run's `before:` lines back where its `after:` lines are
+    (`_line_edits`: a run carries the unchanged line above and below).
+    Read in order of `line:`, a run is looked for nearest where the file as
+    the set-aside left it had it, allowing for lines he added or took out
+    above. Returns (the text, the runs put back, the runs left for a hand
+    fix); a run whose `before:` lines already read there is neither."""
+    cur = text.split('\n')
+    bare = [_bare(ln) for ln in cur]
+    placed: list[tuple[int, int, list[str], dict]] = []
+    hand: list[dict] = []
+    shift = drift = low = 0
+    for run in sorted(runs, key=lambda r: r['line']):
+        after, before = list(run['after']), list(run['before'])
+        expected = run['line'] - 1 + shift
+        shift += len(after) - len(before)
+        hits = _find_block(bare, after, low) if after else []
+        if hits:
+            at = min(hits, key=lambda h: (abs(h - expected - drift), h))
+            placed.append((at, len(after), before, run))
+            drift, low = at - expected, at + len(after)
+            continue
+        if before and _find_block(bare, before):
+            continue        # already back: put back by hand, or by a run before this one
+        hand.append(run)
+    for at, n, before, _run in reversed(placed):
+        crlf = any(cur[i].endswith('\r') for i in range(at, at + n))
+        ends = at + n == len(cur)
+        cur[at:at + n] = [ln + ('\r' if crlf and not (ends and k == len(before) - 1) else '')
+                          for k, ln in enumerate(before)]
+    return '\n'.join(cur), [entry[3] for entry in placed], hand
+
+
+def _append_claim(text: str, claim_text: str) -> str | None:
+    """`claim_text` (a claim as it stood in its block) at the end of the
+    text's `## Claims` block, or None when the text has none."""
+    lines = text.split('\n')
+    block = _find_claims_block(lines)
+    if block is None:
+        return None
+    close = block[1]
+    crlf = lines[close].endswith('\r')
+    add = claim_text.rstrip('\n').split('\n')
+    if close - 1 > block[0] and _bare(lines[close - 1]).strip():
+        add.insert(0, '')       # a blank line between it and the claim above
+    lines[close:close] = [ln + ('\r' if crlf else '') for ln in add]
+    return '\n'.join(lines)
+
+
+def _claim_ids(text: str) -> set[str] | None:
+    claims = claims_in_text(text)
+    if claims is None:
+        return None
+    return {normalize_id(str(c.get('id'))) for c in claims if isinstance(c, dict) and c.get('id')}
+
+
+def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
+    """What `--undo` would do, read from the folder's MANIFEST.md and the
+    files as they are now. Refused when an original place is taken again,
+    when a record is back in the archive under another name, or when the
+    manifest does not list the moves."""
+    folder = _undo_folder(archive_root, given)
+    folder_rel = f'{SET_ASIDE_DIR}/{folder.name}'
+    manifest_path = folder / SET_ASIDE_MANIFEST
+    data = _read_set_aside_manifest(manifest_path) if manifest_path.is_file() else {}
+    raw_moves = data.get('moves')
+    if not isinstance(raw_moves, list) or not raw_moves:
+        why = ('has no MANIFEST.md' if not manifest_path.is_file() else
+               'has a MANIFEST.md that does not list its moves (it was not written by '
+               '`fha set-aside --apply`, or it was changed by hand)')
+        by_hand = ' PUT-BACK-BY-HAND.md in it says what is left to do.' \
+            if (folder / _BY_HAND_NOTE).is_file() else ''
+        raise _Refused(f'{folder_rel}/ {why}, so the tool cannot put it back.{by_hand} Each '
+                       'record in it keeps the path it had under the folder: move it back '
+                       'there by hand, then delete the folder. Nothing was written.',
+                       'no-manifest')
+    if is_working_copy(archive_root):
+        raise _Refused('This is a working copy (it holds no photos or documents), so the files '
+                       'of a set-aside cannot move back here. Run it in the full archive. '
+                       'Nothing was written.', 'working-copy')
+
+    def damaged(what: str) -> _Refused:
+        return _Refused(f'{folder_rel}/{SET_ASIDE_MANIFEST} has {what}, so it cannot be read '
+                        'safely. Put the folder back by hand from its plain words, or restore '
+                        'the manifest from your backup. Nothing was written.', 'bad-manifest')
+
+    moves, back, taken, notes, elsewhere = [], [], [], [], []
+    live = live_record_ids(archive_root)
+    documents_root = resolve_path('documents', config, archive_root)
+    for m in raw_moves:
+        if not isinstance(m, dict):
+            raise damaged('a move that is not a from/to pair')
+        kind = str(m.get('kind') or '')
+        old, new = _safe_rel(m.get('from')), _safe_rel(m.get('to'))
+        if not old or not new:
+            raise damaged(f'a move with a path this tool would not write ({m!r})')
+        if kind != 'document' and not new.startswith(folder_rel + '/'):
+            raise damaged(f'a record move that is not into the folder itself ({new})')
+        if kind == 'document':
+            src = resolve_path(new, config, archive_root)
+            dest = resolve_path(old, config, archive_root)
+        else:
+            src, dest = archive_root / new, archive_root / old
+        here, there = src.exists(), dest.exists()
+        if here and there:
+            taken.append((old, new))
+        elif here:
+            parsed = parse_filename(dest)
+            rid = normalize_id(parsed['id_str']) if parsed and parsed.get('id_str') else ''
+            if kind in _UNDO_RECORD_KINDS and rid and rid in live:
+                elsewhere.append((rid, old))
+            moves.append({'kind': kind, 'from': new, 'to': old, 'src': src, 'dest': dest})
+        elif there:
+            back.append(old)
+        else:
+            notes.append(f'{old} was not found in {folder_rel}/ or at its old place, so there '
+                         'was nothing to move back')
+    if taken:
+        raise _Refused(
+            'Not put back: ' + ('this place is' if len(taken) == 1 else 'these places are')
+            + ' taken again, so the set-aside copy cannot go back to it: '
+            + '; '.join(f'{old} (the set-aside copy is {new})' for old, new in taken)
+            + '. Move the file that is there now out of the way, or, if it is the same record '
+              'put back by hand, delete the set-aside copy; then run the same command again. '
+              'Nothing was written.', 'path-taken')
+    if elsewhere:
+        raise _Refused(
+            'Not put back: ' + '; '.join(
+                f'{fmt_id_display(rid)} ({old}) is in the archive again under another file name'
+                for rid, old in elsewhere)
+            + '. Putting the set-aside copy back too would make two records with one id. '
+              '`fha find <id>` shows where it is now: keep one of the two, delete the set-aside '
+              'copy if that one is it, then run the same command again. Nothing was written.',
+            'back-elsewhere')
+    if any(m['kind'] == 'document' for m in moves) and not documents_root.is_dir():
+        raise _Refused(f'The documents folder ({documents_root}) is not there, so the document '
+                       'files set aside cannot move back. Connect the drive it is on, then run '
+                       'the same command again. Nothing was written.', 'documents-root')
+
+    # The lines of the records that stay, put back run by run.
+    runs_by_file: dict[str, list[dict]] = collections.defaultdict(list)
+    for run in data.get('edits') or ():
+        rel = _safe_rel(run.get('file')) if isinstance(run, dict) else None
+        if not rel or not isinstance(run.get('line'), int) \
+                or not isinstance(run.get('before'), list) \
+                or not isinstance(run.get('after'), list):
+            raise damaged('a changed-lines entry without its file, line, before and after')
+        runs_by_file[rel].append({'file': rel, 'line': run['line'],
+                                  'before': [str(x) for x in run['before']],
+                                  'after': [str(x) for x in run['after']]})
+    texts: dict[str, str] = {}
+    now: dict[str, str] = {}
+    lines_back, hand = [], []
+    for rel, runs in sorted(runs_by_file.items()):
+        text = _read_or_none(archive_root / rel)
+        if text is None:
+            hand += [dict(r, why='gone') for r in runs]
+            continue
+        new, put, left = _put_lines_back(text, runs)
+        if _claim_ids(text) is not None and _claim_ids(new) is None:
+            # The lines put back would leave claims that do not read: left
+            # whole for him, the file as he has it.
+            hand += [dict(r, why='claims') for r in runs]
+            new, put = text, []
+        else:
+            hand += [dict(r, why='changed') for r in left]
+        now[rel], texts[rel] = text, new
+        lines_back += [{'file': rel, 'line': r['line']} for r in put]
+
+    # The claims that left: back through their lines above, else at the
+    # end of their source's `## Claims`.
+    claims_back, claims_appended = [], []
+    for c in data.get('claims') or ():
+        if not isinstance(c, dict) or not c.get('id') or not c.get('text'):
+            continue
+        cid = normalize_id(str(c['id']))
+        rel = _safe_rel(c.get('file'))
+        if not rel:
+            continue
+        if rel not in texts:
+            text = _read_or_none(archive_root / rel)
+            if text is None:
+                hand.append({'file': rel, 'line': 0, 'before': str(c['text']).split('\n'),
+                             'after': [], 'why': 'claim-gone', 'claim': cid})
+                continue
+            now[rel] = texts[rel] = text
+        if cid in (_claim_ids(texts[rel]) or set()):
+            if cid not in (_claim_ids(now[rel]) or set()):
+                claims_back.append({'id': cid, 'file': rel})
+            continue
+        if cid in live:
+            notes.append(f'claim {fmt_id_display(cid)} is in another record again, so it was '
+                         f'not put back into {rel}')
+            continue
+        added = _append_claim(texts[rel], str(c['text']))
+        if added is None or cid not in (_claim_ids(added) or set()):
+            hand.append({'file': rel, 'line': 0, 'before': str(c['text']).split('\n'),
+                         'after': [], 'why': 'claim', 'claim': cid})
+            continue
+        texts[rel] = added
+        claims_back.append({'id': cid, 'file': rel})
+        claims_appended.append({'id': cid, 'file': rel})
+
+    edited = [{'path': archive_root / rel, 'rel': rel, 'before': now[rel], 'after': texts[rel]}
+              for rel in sorted(texts) if texts[rel] != now[rel]]
+    records = [r for r in data.get('records') or () if isinstance(r, dict) and r.get('id')]
+    views_people = sorted({normalize_id(p['id_str']) for p in
+                           (parse_filename(Path(v)) for v in data.get('deleted_views') or ()
+                            if isinstance(v, str))
+                           if p and p.get('id_str')})
+    day = re.match(r'^(\d{4}-\d{2}-\d{2})', folder.name)
+    return {
+        'folder_path': folder, 'folder': folder_rel, 'name': folder.name,
+        'date': str(data.get('date') or (day.group(1) if day else '')),
+        'reason': str(data.get('reason') or ''),
+        'records': [{'id': normalize_id(str(r['id'])), 'name': str(r.get('name') or ''),
+                     'path': str(r.get('path') or '')} for r in records],
+        'moves': moves, 'already_back': back, 'notes': notes,
+        'lines_back': lines_back, 'claims_back': claims_back,
+        'claims_appended': claims_appended, 'hand': hand, 'edited': edited,
+        'views_people': views_people, 'documents_root': documents_root,
+    }
+
+
+def _hand_fix_copy(rel: str, runs: list[dict]) -> str:
+    """put-back-by-hand/{file}.txt after an undo: each run left for him,
+    the lines as they were before the set-aside and as it left them."""
+    out = [f'{rel}: lines the set-aside changed and that were changed again since, so '
+           '`fha set-aside --undo` left them as you have them. Below, each one as it was '
+           'before the set-aside, then as the set-aside left it (what to look for in the '
+           'file). Copy back what you want.', '']
+    for run in runs:
+        if run.get('claim'):
+            out += [f'----- claim {run["claim"]}, as it stood in the ## Claims block -----',
+                    *run['before'], '']
+            continue
+        out += [f'----- near line {run["line"]}, as it was before the set-aside -----',
+                *run['before'], '----- as the set-aside left it -----', *run['after'], '']
+    return '\n'.join(out)
+
+
+def _hand_fix_line(run: dict, copy: str) -> str:
+    if run.get('claim'):
+        where = ('the record is not there any more' if run['why'] == 'claim-gone'
+                 else 'its ## Claims block could not be found')
+        return (f'Claim {fmt_id_display(run["claim"])} of {run["file"]} was not put back '
+                f'({where}). It is in {copy}, word for word.')
+    if run['why'] == 'gone':
+        return (f'{run["file"]} is not there any more, so its lines near line {run["line"]} '
+                f'were not put back. They are in {copy}.')
+    why = ('putting them back would leave its claims unreadable' if run['why'] == 'claims'
+           else 'they were changed after the set-aside')
+    return (f'{run["file"]} near line {run["line"]}: not put back, because {why}. The lines '
+            f'as they were are in {copy}: compare and copy back what you want.')
+
+
+def _undo_note(plan: dict, copies: dict[str, str]) -> str:
+    lines = [f"# Put back by hand: {plan['folder']}", '',
+             f'`fha set-aside --undo` put this set-aside back on {humanize_edtf(_today())}: '
+             'every record and document file it could is back in its place. What is listed '
+             'here was left for you, and nothing of yours was overwritten.', '']
+    lines += [f'- {_hand_fix_line(run, copies[run["file"]])}' for run in plan['hand']]
+    lines += [f'- {note[0].upper()}{note[1:]}.' for note in plan['notes']]
+    hand_files = {r['file'] for r in plan['hand']}
+    lines += [f"- Claim {fmt_id_display(c['id'])} was put back at the end of the ## Claims "
+              f"block of {c['file']}, because the lines it stood among were changed."
+              for c in plan['claims_appended'] if c['file'] in hand_files]
+    lines += ['', f"When you have copied back what you want, delete this folder "
+              f"({plan['folder']}/)."]
+    return '\n'.join(lines) + '\n'
+
+
+def _is_link(path: Path) -> bool:
+    """A symlink or a Windows junction: never followed, never removed."""
+    check = getattr(path, 'is_junction', None)
+    try:
+        return path.is_symlink() or bool(check and check())
+    except OSError:
+        return True
+
+
+def _prune_empty(top: Path) -> None:
+    """Remove `top` and the folders under it that are empty, deepest
+    first, never through a link."""
+    if not top.is_dir() or _is_link(top):
+        return
+    for dirpath, dirnames, _files in os.walk(top, topdown=False):
+        for name in dirnames:
+            path = Path(dirpath) / name
+            if not _is_link(path):
+                with contextlib.suppress(OSError):
+                    path.rmdir()
+    with contextlib.suppress(OSError):
+        top.rmdir()
+
+
+def run_undo(archive_root: Path, fha_config: dict, folder: str, *,
+             apply: bool = False) -> Result:
+    """Put a set-aside back (`fha set-aside --undo FOLDER`): the plan by
+    default, nothing written; with `apply` it is carried out
+    (`data['status']` 'undone')."""
+    archive_root = Path(archive_root)
+    result = Result(data={'status': 'undo-plan'})
+    try:
+        journals = _unfinished(archive_root)
+        if journals:
+            raise _unfinished_refusal(archive_root, journals)
+        plan = _undo_plan(archive_root, fha_config, folder)
+    except _Refused as e:
+        return result_fail(result, e.status, e.message)
+    result.data.update({
+        'folder': plan['folder'], 'name': plan['name'], 'date': plan['date'],
+        'reason': plan['reason'], 'records': plan['records'],
+        'moves': [{'kind': m['kind'], 'from': m['from'], 'to': m['to']} for m in plan['moves']],
+        'already_back': plan['already_back'], 'notes': plan['notes'],
+        'lines_back': plan['lines_back'], 'claims_back': plan['claims_back'],
+        'hand': [dict(r) for r in plan['hand']],
+        'views_people': plan['views_people'],
+    })
+    if apply:
+        return _undo_apply(archive_root, result, plan)
+    return result
+
+
+def _undo_apply(archive_root: Path, result: Result, plan: dict) -> Result:
+    folder: Path = plan['folder_path']
+    folder_rel = plan['folder']
+    edited, moves = plan['edited'], plan['moves']
+    made: list[str] = []
+    for target in [m['dest'].parent for m in moves]:
+        probe = target
+        while not probe.exists() and probe != probe.parent:
+            if str(probe) not in made:
+                made.append(str(probe))
+            probe = probe.parent
+    journal = {
+        'kind': 'undo',
+        'what': (f'fha set-aside --undo {plan["name"]} --apply started and did not finish. Run '
+                 f'`{fha_launcher()} set-aside --resume-undo` to leave {folder_rel}/ set aside '
+                 'as it was before the undo started. By hand: write each `edits:` entry\'s '
+                 '`before` text back over its file, and move each file under `moves:` from its '
+                 '`dest` back to its `src`.'),
+        'command': f'{fha_launcher()} set-aside --undo {plan["name"]} --apply',
+        'folder': folder_rel,
+        'started': _today(),
+        'edits': [{'file': e['rel'], 'path': str(e['path']), 'before': e['before'],
+                   'after': e['after']} for e in edited],
+        'moves': [{'kind': m['kind'], 'from': m['from'], 'to': m['to'],
+                   'src': str(m['src']), 'dest': str(m['dest'])} for m in moves],
+        'views': [], 'emptied_folders': [], 'made_folders': made, 'claims_left': [],
+    }
+    failed = _carry_out(journal, folder / SET_ASIDE_JOURNAL, edited, moves, lambda: None,
+                        'the undo')
+    if failed:
+        return failed(result)
+
+    # Done: the journal is gone. Tidy the folders away, or keep the folder
+    # with a note when anything was left for him.
+    left = bool(plan['hand'] or plan['notes'])
+    if left:
+        copies: dict[str, str] = {}
+        runs_of: dict[str, list[dict]] = collections.defaultdict(list)
+        for run in plan['hand']:
+            runs_of[run['file']].append(run)
+        for rel, runs in runs_of.items():
+            copy = folder / _BY_HAND_DIR / (rel + '.txt')
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            write_text_exact_atomic(copy, _hand_fix_copy(rel, runs))
+            copies[rel] = _rel(copy, archive_root)
+        write_text_exact_atomic(folder / _BY_HAND_NOTE, _undo_note(plan, copies))
+    else:
+        for name in (SET_ASIDE_MANIFEST, _BY_HAND_NOTE):
+            with contextlib.suppress(OSError):
+                (folder / name).unlink(missing_ok=True)
+        _prune_empty(folder)
+        if not _set_aside_folders(archive_root):
+            _prune_empty(archive_root / SET_ASIDE_DIR)
+    documents_folder = plan['documents_root'] / DOCUMENTS_SET_ASIDE_DIR
+    _prune_empty(documents_folder / plan['name'])
+    if not _is_link(documents_folder):
+        with contextlib.suppress(OSError):
+            documents_folder.rmdir()        # only when empty
+
+    data = result.data
+    data['status'] = 'undone'
+    data['kept'] = left
+    for e in edited:
+        result.note_changed(e['path'])
+    for m in moves:
+        if m['kind'] != 'document':
+            result.note_changed(m['dest'])
+    ids = [r['id'] for r in plan['records']] + [c['id'] for c in plan['claims_back']]
+    data['site_folders'] = _note_site_pages(archive_root, ids, reason='put-back')
+    result.add('info', 'Next: run `fha index` so search, lint and the workbench see it.',
+               next_step='fha index')
+    return result
+
+
+def run_list(archive_root: Path) -> Result:
+    """Every set-aside folder (`fha set-aside --list`): its day, why, who,
+    how many records, and the command that puts it back."""
+    archive_root = Path(archive_root)
+    result = Result(data={'status': 'list', 'folders': []})
+    journals = _unfinished(archive_root)
+    if journals:
+        return result_fail(result, 'unfinished',
+                           _unfinished_refusal(archive_root, journals).message)
+    for folder in _set_aside_folders(archive_root):
+        manifest = folder / SET_ASIDE_MANIFEST
+        data = _read_set_aside_manifest(manifest) if manifest.is_file() else {}
+        day = re.match(r'^(\d{4}-\d{2}-\d{2})', folder.name)
+        records = [r for r in data.get('records') or () if isinstance(r, dict) and r.get('id')]
+        kinds = collections.Counter(id_type_of(normalize_id(str(r['id']))) for r in records)
+        moves = [mv for mv in data.get('moves') or () if isinstance(mv, dict)]
+        in_folder = sum(1 for mv in moves if mv.get('kind') != 'document'
+                        and _safe_rel(mv.get('to')) and (archive_root / mv['to']).exists())
+        result.data['folders'].append({
+            'folder': f'{SET_ASIDE_DIR}/{folder.name}', 'name': folder.name,
+            'date': str(data.get('date') or (day.group(1) if day else '')),
+            'reason': str(data.get('reason') or ''),
+            'people': [str(r.get('name') or r['id']) for r in records
+                       if id_type_of(normalize_id(str(r['id']))) == 'P'],
+            'titles': [str(r.get('name') or r['id']) for r in records
+                       if id_type_of(normalize_id(str(r['id']))) != 'P'],
+            'records': len(records),
+            'counts': {'people': kinds.get('P', 0), 'sources': kinds.get('S', 0),
+                       'events': kinds.get('E', 0)},
+            'has_manifest': manifest.is_file(),
+            'can_undo': bool(moves),
+            'records_in_folder': in_folder,
+            'by_hand_note': (f'{SET_ASIDE_DIR}/{folder.name}/{_BY_HAND_NOTE}'
+                             if (folder / _BY_HAND_NOTE).is_file() else None),
+            'undo': f'{fha_launcher()} set-aside --undo {folder.name}',
+        })
+    return result
+
+
+def _count_words(counts: dict) -> str:
+    parts = []
+    for key, one, many in (('people', 'person', 'people'), ('sources', 'source', 'sources'),
+                           ('events', 'event', 'events')):
+        n = counts.get(key, 0)
+        if n:
+            parts.append(f'{n} {one if n == 1 else many}')
+    return ', '.join(parts)
+
+
+def _print_list(data: dict) -> None:
+    folders = data['folders']
+    if not folders:
+        print('Nothing is set aside in this archive.')
+        return
+    out = [f'Set aside ({len(folders)}):']
+    for f in folders:
+        when = humanize_edtf(f['date']) if f['date'] else 'no date'
+        out.append(f"  {f['folder']}/, {when}")
+        if f['by_hand_note'] and not f['records_in_folder']:
+            out.append(f"    Put back, with some lines left for you: {f['by_hand_note']} lists "
+                       'them. Delete the folder when you have copied back what you want.')
+            continue
+        if not f['has_manifest']:
+            out.append('    It has no MANIFEST.md saying why or what went: move its records '
+                       'back by hand (each keeps the path it had under the folder).')
+            continue
+        if f['reason']:
+            out.append(f"    Why: {f['reason']}")
+        who = f['people'] or f['titles']
+        if who:
+            shown = ', '.join(who[:6]) + (f' and {len(who) - 6} more' if len(who) > 6 else '')
+            out.append(f'    Who: {shown}')
+        words = _count_words(f['counts'])
+        out.append(f"    {f['records']} record{'s' if f['records'] != 1 else ''}"
+                   + (f': {words}' if words else ''))
+        if f['can_undo']:
+            out.append(f"    To put it back: {f['undo']}")
+        else:
+            out.append('    Its MANIFEST.md does not list the moves, so it is put back by hand.')
+    print('\n'.join(out))
+
+
+def _hand_line_short(run: dict) -> str:
+    if run.get('claim'):
+        return (f"claim {fmt_id_display(run['claim'])} of {run['file']}: "
+                + ('the record is not there' if run['why'] == 'claim-gone'
+                   else 'its ## Claims block was not found'))
+    why = {'gone': 'the file is not there',
+           'claims': 'its claims would not read with the lines put back'}.get(
+        run['why'], 'changed since the set-aside')
+    return f"{run['file']} near line {run['line']}: {why}"
+
+
+def _print_undo(data: dict) -> None:
+    done = data.get('status') == 'undone'
+    when = f", set aside on {humanize_edtf(data['date'])}" if data.get('date') else ''
+    out = [f"Put back from {data['folder']}/{when}:" if done else
+           f"Plan (nothing is written yet). Putting back {data['folder']}/{when}:"]
+    if data['reason']:
+        out.append(f"  Why it was set aside: {data['reason']}")
+    records = [m for m in data['moves'] if m['kind'] != 'document']
+    documents = [m for m in data['moves'] if m['kind'] == 'document']
+    if records:
+        out.append(f'  Records moving back ({len(records)}):')
+        out += [f"    {m['from']} -> {m['to']}" for m in records]
+    if documents:
+        out.append(f'  Document files moving back ({len(documents)}):')
+        out += [f"    {m['from']} -> {m['to']}" for m in documents]
+    if data['already_back']:
+        out.append(f"  Already back in their places ({len(data['already_back'])}): "
+                   + _join(data['already_back']))
+    if data['lines_back']:
+        n = len(data['lines_back'])
+        files = len({e['file'] for e in data['lines_back']})
+        out.append(f"  Lines put back in records that stay ({n} place{'s' if n != 1 else ''} "
+                   f"in {files} file{'s' if files != 1 else ''}):")
+        out += [f"    {e['file']} line {e['line']}" for e in data['lines_back']]
+    if data['claims_back']:
+        out.append(f"  Claims back in their records ({len(data['claims_back'])}): "
+                   + _join(f"{fmt_id_display(c['id'])} in {c['file']}"
+                           for c in data['claims_back']))
+    if data['hand']:
+        out.append(f"  Left for you to put back by hand, never overwritten "
+                   f"({len(data['hand'])}):")
+        out += [f'    {_hand_line_short(run)}' for run in data['hand']]
+    for note in data['notes']:
+        out.append(f'  {note[0].upper()}{note[1:]}.')
+    if data['views_people']:
+        out.append('  Their generated views were deleted when they were set aside: `'
+                   f"{fha_launcher()} views refresh --around {' '.join(data['views_people'])} "
+                   '--degrees 0` makes them again.')
+    if not done:
+        if data['hand'] or data['notes']:
+            out.append(f"  {data['folder']}/ will be kept, with {_BY_HAND_NOTE} saying what is "
+                       'left for you and the lines as they were.')
+        out.append('Run the same command with --apply to do it. Nothing was written.')
+    else:
+        if data.get('kept'):
+            out.append(f"Done. {data['folder']}/ is kept, with {_BY_HAND_NOTE} listing what is "
+                       'left for you to put back by hand.')
+        else:
+            out.append(f"Done. {data['folder']}/ and its documents folder are removed.")
+        if data.get('site_folders'):
+            out.append('The family site brings their pages back at its next build (`fha site`); '
+                       'a full build (`fha site --full`) is due before you share it.')
+    print('\n'.join(out))
 
 
 # ── Interface ────────────────────────────────────────────────────────────────
@@ -2727,7 +3384,8 @@ def _print_plan(data: dict) -> None:
         for missing in data.get('missing_documents') or ():
             out.append(f'  {missing} was not on disk, so there was nothing to move.')
         out.append(f"Done. Every move and every change is listed in {data['manifest']}, "
-                   'with the claims that left, word for word.')
+                   'with the claims that left, word for word. To put it all back: '
+                   f"{fha_launcher()} set-aside --undo {data['folder'].split('/', 1)[1]}")
         if data.get('site_folders'):
             out.append('The family site drops them at its next build (`fha site`); a full '
                        'build (`fha site --full`) is due before you share it.')
@@ -2790,6 +3448,17 @@ the records that stay are edited as the plan lists, and MANIFEST.md in the
 folder lists every move and change. A failure or Ctrl+C puts everything
 back. Photos never move.
 
+  fha set-aside --list                           Every set-aside, with its undo
+  fha set-aside --undo FOLDER [--apply]          Put one back
+
+--undo reads the folder's MANIFEST.md: the records and document files move
+back to their places, and each line it changed in a record that stays is
+put back where it still reads as the set-aside left it, the claims and
+names it took off included. A line changed since is left as you have it
+and listed, with the line as it was, for you to copy back by hand. It is
+refused when a record's old place is taken again. The plan comes first;
+--apply does it.
+
 If a run was cut off before it finished (a power cut, the window closed),
 the next run says so, and --resume-undo puts everything back as it was."""
 
@@ -2811,9 +3480,11 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument('--resume-undo', action='store_true', dest='resume_undo',
                    help='Put back a set-aside that was cut off before it finished')
     add_no_wait_argument(p)
-    # Not built yet: refused plainly, kept out of --help until they are.
-    p.add_argument('--undo', metavar='FOLDER', help=argparse.SUPPRESS)
-    p.add_argument('--list', action='store_true', dest='list_folders', help=argparse.SUPPRESS)
+    p.add_argument('--undo', metavar='FOLDER',
+                   help='Put a set-aside back (its dated folder, as --list shows it); the plan '
+                        'first, --apply to do it')
+    p.add_argument('--list', action='store_true', dest='list_folders',
+                   help='Show every set-aside folder: when, why, who, and its undo command')
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:
@@ -2849,26 +3520,63 @@ def _run_set_aside_in(args: argparse.Namespace, archive_root: Path) -> int:
         result = resume_undo(archive_root)
         if result.ok and result.data['put_back']:
             result = index_after_write(result, archive_root, command='fha set-aside')
-            result.add('info', 'Put back as it was before: '
-                       + ', '.join(f'{f}/' for f in result.data['put_back'])
-                       + '. Run the set-aside again when you are ready.')
+            undone = result.data.get('undo_put_back') or []
+            redo = [f for f in result.data['put_back'] if f not in undone]
+            if redo:
+                result.add('info', 'Put back as it was before: '
+                           + ', '.join(f'{f}/' for f in redo)
+                           + '. Run the set-aside again when you are ready.')
+            for f in undone:
+                result.add('info', f'Left set aside as it was before the undo started: {f}/. '
+                           f'Run `{fha_launcher()} set-aside --undo {f.split("/", 1)[-1]}` '
+                           'again when you are ready.')
         return _cmd_messages(result, use_json)
     journals = _unfinished(archive_root)
     if journals:
         # Whatever was asked, a run cut off part way is put right first.
         print(f'ERROR: {_unfinished_refusal(archive_root, journals).message}', file=sys.stderr)
         return EXIT_FAILURE
-    for flag, given in (('--undo', getattr(args, 'undo', None)),
-                        ('--list', getattr(args, 'list_folders', False))):
-        if given:
-            print(f'ERROR: {_NOT_BUILT.format(flag=flag)}', file=sys.stderr)
+    undo = getattr(args, 'undo', None)
+    if getattr(args, 'list_folders', False) or undo is not None:
+        if (args.ids or args.group_of or args.from_file or args.reason or args.despite_tie
+                or (undo is not None and getattr(args, 'list_folders', False))):
+            print('ERROR: --undo FOLDER and --list each stand alone: say which folder to put '
+                  'back (`fha set-aside --undo FOLDER`), or list them (`fha set-aside --list`). '
+                  'Nothing was written.', file=sys.stderr)
             return EXIT_FAILURE
+    if getattr(args, 'list_folders', False):
+        if getattr(args, 'apply', False):
+            print('ERROR: --list only shows the set-aside folders; nothing to apply. '
+                  'Nothing was written.', file=sys.stderr)
+            return EXIT_FAILURE
+        result = run_list(archive_root)
+        if use_json or not result.ok:
+            return _cmd_messages(result, use_json)
+        _print_list(result.data)
+        return result.exit_code
     try:
         fha_config = load_fha_yaml(archive_root, strict=True)
     except FhaConfigError as e:
         print(f'ERROR: {e}', file=sys.stderr)
         return EXIT_FAILURE
     apply = bool(getattr(args, 'apply', False))
+    if undo is not None:
+        try:
+            result = run_undo(archive_root, fha_config, undo, apply=apply)
+        except KeyboardInterrupt:
+            print('Stopped (Ctrl+C). Nothing was written.', file=sys.stderr)
+            return EXIT_FAILURE
+        if apply and result.ok:
+            # The index catches up in the same run (TOOLING §2): the records
+            # put back are read again, and so are the records that stay.
+            result = index_after_write(result, archive_root, command='fha set-aside --undo')
+        if use_json or not result.ok:
+            return _cmd_set_aside(result, use_json=use_json)
+        _print_undo(result.data)
+        for m in result.messages:
+            stream = sys.stderr if m.level in ('warning', 'error') else sys.stdout
+            print(f'{"WARNING: " if m.level == "warning" else ""}{m.text}', file=stream)
+        return result.exit_code
     try:
         result = run_set_aside(archive_root, fha_config, list(args.ids or ()),
                                group_of=args.group_of, from_file=args.from_file,

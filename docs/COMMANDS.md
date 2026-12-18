@@ -2999,6 +2999,17 @@ the records that stay are edited as the plan lists, and MANIFEST.md in the
 folder lists every move and change. A failure or Ctrl+C puts everything
 back. Photos never move.
 
+  fha set-aside --list                           Every set-aside, with its undo
+  fha set-aside --undo FOLDER [--apply]          Put one back
+
+--undo reads the folder's MANIFEST.md: the records and document files move
+back to their places, and each line it changed in a record that stays is
+put back where it still reads as the set-aside left it, the claims and
+names it took off included. A line changed since is left as you have it
+and listed, with the line as it was, for you to copy back by hand. It is
+refused when a record's old place is taken again. The plan comes first;
+--apply does it.
+
 If a run was cut off before it finished (a power cut, the window closed),
 the next run says so, and --resume-undo puts everything back as it was.
 ```
@@ -3015,3 +3026,5 @@ the next run says so, and --resume-undo puts everything back as it was.
 | `--apply` | Carry the plan out (made again first; nothing changes without it) |
 | `--resume-undo` | Put back a set-aside that was cut off before it finished |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
+| `--undo` `FOLDER` | Put a set-aside back (its dated folder, as --list shows it); the plan first, --apply to do it |
+| `--list` | Show every set-aside folder: when, why, who, and its undo command |

@@ -6887,8 +6887,8 @@ def _structured_line_mask(lines: list[str]) -> list[bool]:
 
 
 def _check_unfinished_set_aside(archive_root: Path, findings: list[Finding]) -> None:
-    """E022: a `fha set-aside --apply` run that was cut off part way (a
-    power cut, the window closed) left its journal: some of its changes are
+    """E022: a `fha set-aside --apply` (or `--undo --apply`) run that was
+    cut off part way (a power cut, the window closed) left its journal: some of its changes are
     made and others not, until `fha set-aside --resume-undo` puts them back.
     One finding per folder, the first lint says."""
     for folder in unfinished_set_asides(archive_root):
