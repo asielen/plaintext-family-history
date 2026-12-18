@@ -448,9 +448,19 @@ def _read_id_file(path_text: str) -> list[str]:
     path = Path(path_text)
     try:
         text = path.read_text(encoding='utf-8-sig')
-    except (OSError, UnicodeDecodeError) as e:
-        raise _Refused(f'Could not read the list {path_text}: {e}. Nothing was written.',
+    except FileNotFoundError as e:
+        raise _Refused(f'There is no file at {path_text}. Check the path and run again, '
+                       'or give the ids on the command line instead. Nothing was written.',
                        'bad-file') from e
+    except UnicodeDecodeError as e:
+        raise _Refused(f'{path_text} is not saved as UTF-8 text. Save it again as UTF-8 '
+                       '(plain text) and run again, or give the ids on the command line '
+                       'instead. Nothing was written.', 'bad-file') from e
+    except OSError as e:
+        raise _Refused(f'{path_text} could not be opened ({e.strerror or e}). Close any '
+                       'program holding it or check it is a file you can read, then run '
+                       'again, or give the ids on the command line instead. Nothing was '
+                       'written.', 'bad-file') from e
     ids = []
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()

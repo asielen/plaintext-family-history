@@ -362,6 +362,23 @@ class SelectionTests(_Base):
         self.assertFalse(r.ok)
         self.assertIn('line 2', r.messages[0].text)
 
+    def test_a_list_that_cannot_be_read_says_what_to_do(self) -> None:
+        # A mistyped path or a list saved in the wrong encoding gets a plain
+        # next step, not a raw system error.
+        missing = self.a.root.parent / 'no-such-list.txt'
+        r = self.a.plan(from_file=str(missing))
+        self.assertFalse(r.ok)
+        text = r.messages[0].text
+        self.assertNotIn('Errno', text)
+        self.assertIn('Check the path', text)
+        self.assertIn('ids on the command line', text)
+        cp = self.a.root.parent / 'cp1252-list.txt'
+        cp.write_bytes(f'{EDWIN}  # Andr\xe9\n'.encode('ascii', 'backslashreplace')
+                       .decode('unicode_escape').encode('cp1252'))
+        r = self.a.plan(from_file=str(cp))
+        self.assertFalse(r.ok)
+        self.assertIn('UTF-8', r.messages[0].text)
+
     def test_a_source_given_with_its_people_goes(self) -> None:
         r = self.a.plan([MARRIAGE_SRC, EDWIN, NORA])
         self.assertTrue(r.ok, [m.text for m in r.messages])
