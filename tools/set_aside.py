@@ -162,6 +162,7 @@ from _lib import (  # noqa: E402
     _find_claims_block,
     _read_set_aside_manifest,
     _relationship_block_items,
+    _held_ids,
     live_record_ids,
 )
 
@@ -2506,6 +2507,16 @@ def _restore(journal: dict, journal_path: Path) -> dict:
     if 'manifest' in begun:
         step(f"remove {journal['folder']}/{SET_ASIDE_MANIFEST}",
              lambda: (folder / SET_ASIDE_MANIFEST).unlink(missing_ok=True))
+
+    def unwrite(h: dict) -> None:
+        path = Path(h['path'])
+        if h.get('before') is None:
+            path.unlink(missing_ok=True)
+        elif _read_or_none(path) != h['before']:
+            write_text_exact_atomic(path, h['before'])
+    if 'hand' in begun:     # an undo's notes for him, from before it ran
+        for h in journal.get('hand_files') or ():
+            step(f"take back {h['path']}", lambda h=h: unwrite(h))
     for n, path in enumerate(journal.get('emptied_folders') or ()):
         if f'emptied {n}' in begun:
             step(f'make the folder {path} again',
@@ -2877,14 +2888,30 @@ def _header_of(text: str):
     return meta if isinstance(meta, dict) else ({} if meta is None else None)
 
 
-def _restore_problem(now: str, new: str, left: dict[str, dict], live: set[str]):
+_HEADER_KEY_RE = re.compile(r'^([A-Za-z_][\w-]*)\s*:')
+
+
+def _keys_taken(runs: list[dict]) -> set[str]:
+    """The header fields these runs show the set-aside took off whole: a
+    `key:` line in what was there before and in no line it left."""
+    def keys(lines):
+        return {m.group(1) for m in (_HEADER_KEY_RE.match(ln) for ln in lines) if m}
+    return set().union(*(keys(r['before']) - keys(r['after']) for r in runs)) if runs else set()
+
+
+def _restore_problem(now: str, new: str, left: dict[str, dict], live: set[str],
+                     taken: set[str] = frozenset()):
     """Why putting lines back into one record, `now` becoming `new`, is not
     safe, or None. Every header field and claim he has now must come
-    through with only what the set-aside took off added back; a claim that
-    comes back must read word for word as it left (`left`: id -> the
-    claim as it left) and must not be in the archive already. Returns
-    (why, claim id or '')."""
+    through with only what the set-aside took off added back (`taken`: the
+    header fields it took off whole, such as a DNA test's `tested_person:`,
+    which come back when he has not set them since); a claim that comes
+    back must read word for word as it left (`left`: id -> the claim as it
+    left) and must not be in the archive already. Returns (why, claim id
+    or '')."""
     head_now, head_new = _header_of(now), _header_of(new)
+    if isinstance(head_now, dict) and isinstance(head_new, dict):
+        head_new = {k: v for k, v in head_new.items() if k in head_now or k not in taken}
     if head_now is not None and (head_new is None or not _only_adds(head_now, head_new)):
         return 'his-edit', ''
     claims_now, claims_new = claims_in_text(now), claims_in_text(new)
@@ -2924,6 +2951,23 @@ def _claim_ids(text: str) -> set[str] | None:
     if claims is None:
         return None
     return {normalize_id(str(c.get('id'))) for c in claims if isinstance(c, dict) and c.get('id')}
+
+
+def _holders(archive_root: Path, ids: set[str]) -> dict[str, str]:
+    """Which record in people/, sources/ or events/ holds each of `ids` now
+    (`id:` lines, claims included, or `aliases:`): the file to name when
+    one would be held twice."""
+    found: dict[str, str] = {}
+    for top in ('people', 'sources', 'events'):
+        for dirpath, dirnames, filenames in os.walk(archive_root / top):
+            dirnames.sort()
+            for name in sorted(filenames):
+                if not name.lower().endswith('.md'):
+                    continue
+                path = Path(dirpath) / name
+                for hid in _held_ids(_read_or_none(path) or '') & (ids - found.keys()):
+                    found[hid] = _rel(path, archive_root)
+    return found
 
 
 def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
@@ -2994,6 +3038,7 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
                        'the same command again. Nothing was written.', 'documents-root')
 
     moves, back, taken, notes, elsewhere = [], [], [], [], []
+    held_twice: list[tuple[str, str]] = []    # (id, set-aside file holding it)
     live = live_record_ids(archive_root)
     for kind, old, new in checked:
         if kind == 'document':
@@ -3009,6 +3054,9 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
             rid = normalize_id(parsed['id_str']) if parsed and parsed.get('id_str') else ''
             if kind in _UNDO_RECORD_KINDS and rid and rid in live:
                 elsewhere.append((rid, old))
+            elif kind in _UNDO_RECORD_KINDS:
+                inside = _held_ids(_read_or_none(src) or '') - {rid}
+                held_twice += [(hid, new) for hid in sorted(inside & live)]
             moves.append({'kind': kind, 'from': new, 'to': old, 'src': src, 'dest': dest})
         elif there:
             back.append(old)
@@ -3025,6 +3073,16 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
             + '. Move the file that is there now out of the way, or, if it is the same record '
               'put back by hand, delete the set-aside copy; then run the same command again. '
               'Nothing was written.', 'path-taken')
+    if held_twice:
+        holders = _holders(archive_root, {hid for hid, _new in held_twice})
+        raise _Refused(
+            'Not put back: ' + '; '.join(
+                f'{fmt_id_display(hid)} is in {new} and in '
+                f'{holders.get(hid, "another record")} now'
+                for hid, new in held_twice)
+            + '. Putting the set-aside record back would make two with one id. Keep it in only '
+              'one of the two files (it may be a claim you copied out by hand), then run the '
+              'same command again. Nothing was written.', 'id-twice')
     if elsewhere:
         raise _Refused(
             'Not put back: ' + '; '.join(
@@ -3092,7 +3150,8 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
                 elif where[1] != run['claims']:
                     problem = (('elsewhere', ', '.join(run['claims'])) if run['claims']
                                else ('other-claim', ', '.join(where[1])))
-            problem = problem or _restore_problem(text, trial, left_claims, live)
+            problem = problem or _restore_problem(text, trial, left_claims, live,
+                                                  _keys_taken(kept + [run]))
             if problem:
                 hand.append(dict(run, why=problem[0], claim_back=problem[1]))
                 continue
@@ -3294,8 +3353,23 @@ def _undo_apply(archive_root: Path, result: Result, plan: dict) -> Result:
     folder: Path = plan['folder_path']
     folder_rel = plan['folder']
     edited, moves = plan['edited'], plan['moves']
+    # What is left for him, written as the undo's last step while the
+    # journal still stands: if it will not write, the undo is put back
+    # whole (by `--resume-undo` too) rather than left done with no note.
+    left = bool(plan['hand'] or plan['notes'])
+    hand_writes: list[tuple[Path, str]] = []
+    if left:
+        copies: dict[str, str] = {}
+        runs_of: dict[str, list[dict]] = collections.defaultdict(list)
+        for run in plan['hand']:
+            runs_of[run['file']].append(run)
+        for rel, runs in runs_of.items():
+            copy = folder / _BY_HAND_DIR / (rel + '.txt')
+            hand_writes.append((copy, _hand_fix_copy(rel, runs)))
+            copies[rel] = _rel(copy, archive_root)
+        hand_writes.append((folder / _BY_HAND_NOTE, _undo_note(plan, copies)))
     made: list[str] = []
-    for target in [m['dest'].parent for m in moves]:
+    for target in [m['dest'].parent for m in moves] + [p.parent for p, _t in hand_writes]:
         probe = target
         while not probe.exists() and probe != probe.parent:
             if str(probe) not in made:
@@ -3316,27 +3390,24 @@ def _undo_apply(archive_root: Path, result: Result, plan: dict) -> Result:
         'moves': [{'kind': m['kind'], 'from': m['from'], 'to': m['to'],
                    'src': str(m['src']), 'dest': str(m['dest'])} for m in moves],
         'views': [], 'emptied_folders': [], 'made_folders': made, 'claims_left': [],
+        'hand_files': [{'path': str(path), 'before': _read_or_none(path)}
+                       for path, _text in hand_writes],
     }
-    failed = _carry_out(journal, folder / SET_ASIDE_JOURNAL, edited, moves, lambda: None,
-                        'the undo')
+
+    def write_hand_fixes() -> None:
+        _log_step(folder / _STEPS_FILE, 'hand')
+        for path, text in hand_writes:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_text_exact_atomic(path, text)
+
+    failed = _carry_out(journal, folder / SET_ASIDE_JOURNAL, edited, moves,
+                        write_hand_fixes if left else (lambda: None), 'the undo')
     if failed:
         return failed(result)
 
     # Done: the journal is gone. Tidy the folders away, or keep the folder
     # with a note when anything was left for him.
-    left = bool(plan['hand'] or plan['notes'])
-    if left:
-        copies: dict[str, str] = {}
-        runs_of: dict[str, list[dict]] = collections.defaultdict(list)
-        for run in plan['hand']:
-            runs_of[run['file']].append(run)
-        for rel, runs in runs_of.items():
-            copy = folder / _BY_HAND_DIR / (rel + '.txt')
-            copy.parent.mkdir(parents=True, exist_ok=True)
-            write_text_exact_atomic(copy, _hand_fix_copy(rel, runs))
-            copies[rel] = _rel(copy, archive_root)
-        write_text_exact_atomic(folder / _BY_HAND_NOTE, _undo_note(plan, copies))
-    else:
+    if not left:
         for name in (SET_ASIDE_MANIFEST, _BY_HAND_NOTE):
             with contextlib.suppress(OSError):
                 (folder / name).unlink(missing_ok=True)

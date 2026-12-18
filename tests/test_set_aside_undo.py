@@ -655,5 +655,90 @@ class HeadingEditedTests(_Base):
         self.assertFalse((self.a.root / 'set-aside').exists())
 
 
+class ClaimCopiedFromASourceSetAsideTests(_Base):
+    """He copied a claim out of a record set aside into one that stays. The
+    record cannot come back with it: one id in two records."""
+
+    def test_refused_naming_the_id_and_both_files(self) -> None:
+        cid = apply_fixture.C_WALTER_CHILD
+        copied = apply_fixture.plan_fixture._claim(
+            cid, 'note', 'Copied by hand', [CALVIN], {'subject': [CALVIN]})
+        target = self.a.read(HARTLEY_CENSUS)
+        at = target.rindex('```')
+        self.a.write(HARTLEY_CENSUS, target[:at] + '\n' + copied + target[at:])
+        self.a.reindex()
+        before = self.a.records_hash()
+        code, _out, err = self.a.undo('--apply')
+        self.assertNotEqual(code, EXIT_CLEAN)
+        self.assertIn(cid, err)
+        self.assertIn(HARTLEY_CENSUS, err)
+        self.assertIn(f'set-aside/{self.a.name}/{apply_fixture.NOTES}', err)
+        self.assertIn('Nothing was written.', err)
+        self.assertEqual(self.a.records_hash(), before)
+
+
+class HandFixNoteFailsTests(HandEditTests):
+    """Writing the hand-fix note fails: the undo is rolled back, never left
+    half done with no instructions."""
+
+    def setUp(self) -> None:
+        _Base.setUp(self)
+        census = self.a.read(CENSUS)
+        self.a.write(CENSUS, census.replace(f'    household_member: [{CALVIN}]',
+                                            f'    household_member: [{CALVIN}]  # mine', 1))
+        self.a.reindex()
+        self.before = self.a.records_hash()
+        real = set_aside.write_text_exact_atomic
+
+        def failing(path, text):
+            if Path(path).name == 'PUT-BACK-BY-HAND.md':
+                raise OSError('disk full')
+            return real(path, text)
+        with mock.patch.object(set_aside, 'write_text_exact_atomic', failing):
+            self.code, self.out, self.err = self.a.undo('--apply')
+
+    def test_rolled_back_and_said(self) -> None:
+        self.assertNotEqual(self.code, EXIT_CLEAN)
+        self.assertIn('disk full', self.err)
+        self.assertEqual(self.a.records_hash(), self.before)
+        self.assertFalse((self.a.folder() / 'UNFINISHED.json').exists())
+        self.assertFalse((self.a.folder() / 'put-back-by-hand').exists())
+
+    # The parent's checks are for an undo that went through.
+    test_his_line_is_kept_and_the_rest_is_back = None
+    test_the_folder_is_kept_with_the_lines_as_they_were = None
+    test_list_says_it_is_back_with_lines_left = None
+    test_nothing_reads_as_set_aside_any_more = None
+
+
+class TestedPersonRoundTripTests(_Base):
+    """A DNA record that stays loses its tested_person: when that person is
+    set aside, and gets it back."""
+
+    def prepare(self) -> None:
+        census = self.a.read(CENSUS)
+        self.a.write(CENSUS, census.replace(
+            'source_type: other\n',
+            f'source_type: other\ntested_person: "[[{EDWIN}|Edwin Pryor]]"\n', 1))
+        self.a.reindex()
+
+    def test_put_back_byte_for_byte(self) -> None:
+        self.assertNotIn('tested_person:', self.a.read(CENSUS))
+        code, out, err = self.a.undo('--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertNotIn('by hand', out)
+        self.assertEqual(self.a.kept(), self.original)
+
+    def test_one_he_set_since_is_his(self) -> None:
+        census = self.a.read(CENSUS)
+        self.a.write(CENSUS, census.replace(
+            'source_type: other\n', f'source_type: other\ntested_person: {CALVIN}\n', 1))
+        self.a.reindex()
+        code, _out, err = self.a.undo('--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertIn(f'tested_person: {CALVIN}\n', self.a.read(CENSUS))
+        self.assertNotIn(f'tested_person: "[[{EDWIN}', self.a.read(CENSUS))
+
+
 if __name__ == '__main__':
     unittest.main()
