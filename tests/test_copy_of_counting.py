@@ -152,6 +152,17 @@ class CopyGroupReadOnceTests(_Archive):
         conn.execute('DELETE FROM source_copies WHERE source_id = ?', (CARD,))
         self.assertEqual(_lib.source_copy_groups(conn), {COUNTY: COUNTY, STATE: COUNTY})
 
+    def test_a_link_rolled_back_is_not_remembered(self) -> None:
+        self.source(COUNTY)
+        self.source(STATE)
+        conn = self.build()
+        self.assertEqual(_lib.source_copy_groups(conn), {})
+        conn.execute('INSERT INTO source_copies(source_id, copy_of) VALUES (?, ?)',
+                     (STATE, COUNTY))
+        self.assertEqual(_lib.source_copy_groups(conn), {COUNTY: COUNTY, STATE: COUNTY})
+        conn.rollback()
+        self.assertEqual(_lib.source_copy_groups(conn), {})
+
     def test_a_write_by_another_connection_is_seen(self) -> None:
         self.source(COUNTY)
         self.source(STATE)

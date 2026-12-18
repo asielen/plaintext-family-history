@@ -15328,7 +15328,11 @@ def source_copy_groups(conn: Any) -> dict[str, str]:
     is read once per connection and kept until the index changes: a write
     on this connection (`total_changes`), a commit by another one (`PRAGMA
     data_version`) or a table made or dropped (`PRAGMA schema_version`).
-    Each caller gets its own copy of the map."""
+    Each caller gets its own copy of the map. Inside an open write
+    transaction it reads afresh and keeps nothing, since a rollback would
+    leave `total_changes` raised over links that were never kept."""
+    if getattr(conn, 'in_transaction', False):
+        return _read_source_copy_groups(conn)
     stamp = _copy_groups_stamp(conn)
     if stamp is not None:
         cached = _COPY_GROUPS_MEMO.get(stamp[0])
