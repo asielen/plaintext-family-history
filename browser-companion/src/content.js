@@ -1776,24 +1776,49 @@
   // A shared PDF the page's requests do not name: ask the viewer's own
   // media-info service (the call the page itself makes), in her session, on
   // this site only, and read the PDF's address from its answer
-  // (ancMediaPdfFromInfo). null when it does not say.
+  // (ancMediaPdfFromInfo). { url } when an answer names it; { url: null }
+  // when the service answered and named none; { failed } - in the image
+  // fetch's own shape, so a batch slows down, or stops for a lost login or
+  // connection, exactly as for a picture - when Ancestry refused, asked to
+  // slow down, was busy, or the connection broke off. Nothing more is asked
+  // after such an answer.
   async function ancPdfFromViewer(here) {
-    if (!here.treeId) return null;
+    if (!here.treeId) return { url: null };
     const asks = [
       location.origin + '/api/media/viewer/api/trees/' + here.treeId + '/media/' + here.mediaId,
       location.origin + '/api/media/viewer/v2/trees/' + here.treeId + '/media?id=' + here.mediaId,
     ];
     for (const ask of asks) {
+      let resp;
       try {
-        const resp = await fetch(ask, { credentials: 'include', headers: { accept: 'application/json' } });
-        if (!resp || !resp.ok) continue;
-        const url = ancMediaPdfFromInfo(JSON.parse(await resp.text()), here.mediaId, location.origin);
-        if (url) return url;
+        resp = await fetch(ask, { credentials: 'include', headers: { accept: 'application/json' } });
       } catch (e) {
-        /* not an answer this can read: the next one, or none */
+        return { failed: brokeOff(e) };
+      }
+      const status = resp ? Number(resp.status) || 0 : 0;
+      if (resp && !resp.ok && (status === 401 || status === 403 || status === 429 || status >= 500)) {
+        return { failed: ancRefusal('document', status) };
+      }
+      if (!resp || !resp.ok) continue; // this service does not know it: the next one
+      try {
+        const url = ancMediaPdfFromInfo(JSON.parse(await resp.text()), here.mediaId, location.origin);
+        if (url) return { url };
+      } catch (e) {
+        /* an answer this cannot read: the next one, or none */
       }
     }
-    return null;
+    return { url: null };
+  }
+
+  // Ancestry's refusal of the photo or document, as one shape for both: a
+  // lost login (401, 403) says to sign in; a slow-down (429, 503) says so to
+  // a batch; a 401, a 429 or a server fault may pass.
+  function ancRefusal(what, status) {
+    const why = status === 401 || status === 403
+      ? 'Ancestry refused the ' + what + ' (HTTP ' + status + ') - sign in on this page and press Capture again'
+      : 'Ancestry would not hand over the ' + what + ' (HTTP ' + status + ')';
+    return { ok: false, error: why, status, slowDown: status === 429 || status === 503,
+      transient: status === 401 || status === 429 || status >= 500 };
   }
 
   // Whether a file's own first bytes are a PDF's ("%PDF-").
@@ -1825,7 +1850,13 @@
     // the page draws, never for a photo still on its way.
     const fetched = url ? null : ancMediaPdfUrl(ancPageRequests(), here.mediaId, location.origin);
     const pdf = !!fetched || (!url && ancMediaShowsDocument(document));
-    if (pdf) url = fetched || await ancPdfFromViewer(here);
+    if (pdf && !fetched) {
+      const asked = await ancPdfFromViewer(here);
+      if (asked.failed) return asked.failed;
+      url = asked.url;
+    } else if (pdf) {
+      url = fetched;
+    }
     if (!url && pdf) {
       // Waiting will not bring it: the page has drawn the document already.
       return { ok: false, document: true, error: 'this item is a document (a PDF Ancestry draws page by page), and ' +
@@ -1848,13 +1879,7 @@
       const what = pdf ? 'document' : 'photo';
       const resp = await fetch(target.href, { credentials: 'include',
         headers: { accept: pdf ? 'application/pdf' : 'image/*' } });
-      if (!resp.ok) {
-        const why = resp.status === 401 || resp.status === 403
-          ? 'Ancestry refused the ' + what + ' (HTTP ' + resp.status + ') - sign in on this page and press Capture again'
-          : 'Ancestry would not hand over the ' + what + ' (HTTP ' + resp.status + ')';
-        return { ok: false, error: why, status: resp.status, slowDown: resp.status === 429 || resp.status === 503,
-          transient: resp.status === 401 || resp.status === 429 || resp.status >= 500 };
-      }
+      if (!resp.ok) return ancRefusal(what, resp.status);
       const blob = await resp.blob();
       const type = String(blob.type || (resp.headers && resp.headers.get('content-type')) || '').split(';')[0].trim();
       if (pdf) {

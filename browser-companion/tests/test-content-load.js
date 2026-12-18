@@ -1013,6 +1013,46 @@ test('#901: a document the page draws whose file cannot be found says so - never
   }
 });
 
+test('PR #919 review: when Ancestry asks to slow down, is busy, or signs her out during the PDF lookup, the capture says so', async () => {
+  const PDF_INFO_V2 = 'https://www.ancestry.com/api/media/viewer/v2/trees/90000001/media?id=' + PDF_ID;
+  const ask = async (answer) => {
+    const page = loadPage({ url: PDF_PAGE, tree: parse(SAMPLE('ancestry-media-pdf')), resources: [],
+      fetch: async (url) => {
+        if (url === PDF_INFO) return answer();
+        if (url === PDF_INFO_V2) return { ok: true, status: 200, headers: { get: () => 'application/json' },
+          text: async () => '{}' };
+        return { ok: false, status: 404, headers: { get: () => 'text/html' } };
+      } });
+    return { r: await page.ask({ action: 'ancestryPhoto', mediaId: PDF_ID }), page };
+  };
+  // Slow down: said as the image fetch says it, and nothing more is asked.
+  let { r, page } = await ask(() => ({ ok: false, status: 429, headers: { get: () => 'text/html' } }));
+  assert.deepStrictEqual([r.ok, r.status, r.slowDown, r.transient], [false, 429, true, true]);
+  assert.match(r.error, /would not hand over the document \(HTTP 429\)/);
+  assert.strictEqual(r.document, undefined);
+  assert.deepStrictEqual(page.calls.map((c) => c.url), [PDF_INFO], 'no second request after a 429');
+  ({ r, page } = await ask(() => ({ ok: false, status: 503, headers: { get: () => 'text/html' } })));
+  assert.deepStrictEqual([r.status, r.slowDown, r.transient], [503, true, true]);
+  assert.match(r.error, /HTTP 503/);
+  assert.deepStrictEqual(page.calls.map((c) => c.url), [PDF_INFO]);
+  // Signed out: the sign-in words the batch stops on.
+  ({ r, page } = await ask(() => ({ ok: false, status: 401, headers: { get: () => 'text/html' } })));
+  assert.deepStrictEqual([r.status, r.slowDown, r.transient], [401, false, true]);
+  assert.match(r.error, /refused the document \(HTTP 401\) - sign in/);
+  assert.deepStrictEqual(page.calls.map((c) => c.url), [PDF_INFO]);
+  // The connection broke off.
+  ({ r, page } = await ask(() => { throw new TypeError('Failed to fetch'); }));
+  assert.strictEqual(r.transient, true);
+  assert.match(r.error, /connection broke off/);
+  assert.doesNotMatch(r.error, /could not be found/);
+  // Both answered, neither names a PDF: only then is the file "not found".
+  ({ r, page } = await ask(() => ({ ok: true, status: 200, headers: { get: () => 'application/json' },
+    text: async () => JSON.stringify({ id: PDF_ID }) })));
+  assert.strictEqual(r.document, true);
+  assert.match(r.error, /its file could not be found on the page/);
+  assert.deepStrictEqual(page.calls.map((c) => c.url), [PDF_INFO, PDF_INFO_V2]);
+});
+
 test('#901 audit: a photo still loading on a page with a small canvas in its header is a photo on its way', async () => {
   const raw = SAMPLE('ancestry-media-photo').replace(new RegExp('<img[^>]*' + MEDIA + '[^>]*>', 'g'), '')
     .replace('<nav>', '<nav><canvas width="1" height="1"></canvas>');

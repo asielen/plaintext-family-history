@@ -922,6 +922,16 @@ test('a gallery item\'s causes: details that have not caught up are tried again,
     // does not name: tried once more at the end of the queue (a photo still
     // loading beside a canvas gets its second chance), then set aside.
     [PDF_NOT_FOUND, 'retry'],
+    // PR #919 review: the PDF lookup's own service answers sort as the
+    // image fetch's do - slow down, signed out, connection.
+    ['the item could not be fetched from Ancestry: Ancestry would not hand over the document (HTTP 429). Nothing ' +
+      'was saved. If you can download the photo yourself (right-click it, Save image as), drop that file into the ' +
+      'panel and press Capture this record', 'slowdown'],
+    ['the item could not be fetched from Ancestry: Ancestry would not hand over the document (HTTP 503)', 'slowdown'],
+    ['the item could not be fetched from Ancestry: Ancestry refused the document (HTTP 401) - sign in on this page ' +
+      'and press Capture again', 'stop'],
+    ['the item could not be fetched from Ancestry: the connection broke off (Failed to fetch) - press Capture ' +
+      'again later', 'stop'],
     ['the page it opened is not a photo or document page (it may have been removed, or made private)', 'skip'],
     ['the page shows Ancestry photo ' + GAL_B + ', not the one queued, so nothing was saved', 'skip'],
   ];
