@@ -457,7 +457,7 @@
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
-      "sha256": "a2653b4e66bde2b94b4d2f1742ba30c3915891fb5fba266537313015fd9a143f",
+      "sha256": "a0fce2732a79caa34d1f957c96bea8b79167ca9ee3e50775533575214baf76fd",
       "spec_version": "2.87",
       "src": "browser-companion/manifest.json"
     },
@@ -492,14 +492,14 @@
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "b3c7ac13de5c26d0a3c38f45194d5e4de84eece2e248b8875f5ecdde7c14770c",
+      "sha256": "1d2f4142360fcec7f343ba85e0204b0eb940100be3dff991686762be4390a08a",
       "spec_version": "2.87",
       "src": "browser-companion/src/content.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/ancestry-record.js",
       "category": "operating",
-      "sha256": "a2ce1248e28d78c19b01e8325cc68be148bb3dffc6e4cbe3018b2d236631c585",
+      "sha256": "fc8595c4841faba2b095ac70c308a9390d7bb2d54239d9979c651d6aec2d82d7",
       "spec_version": "2.87",
       "src": "browser-companion/src/lib/ancestry-record.js"
     },
@@ -541,7 +541,7 @@
     {
       "path": ".fha/browser-companion/src/lib/capture-batch.js",
       "category": "operating",
-      "sha256": "8de17f1d9c196b62468b45717e278f1a23e098488003e7df9cd30420c6c7187c",
+      "sha256": "658118697998e922a271940d4b88a9305464a9e933552dbe36e5f49550dd1801",
       "spec_version": "2.87",
       "src": "browser-companion/src/lib/capture-batch.js"
     },
@@ -667,7 +667,7 @@
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
-      "sha256": "ee1f6f15afcb6d14b4ee73715080699414436cd427a977ef057f8f1e8036c7da",
+      "sha256": "5a589c982fbe2bc281e483a1ebc16b8b4dffe8e9f29a4bf3eb86ae01d81b7250",
       "spec_version": "2.87",
       "src": "browser-companion/src/panel.js"
     },
