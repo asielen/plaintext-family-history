@@ -47,12 +47,12 @@ class _Index:
         return sid
 
     def claim(self, sid: str, pids: list[str], status: str = 'accepted',
-              ctype: str = 'residence') -> str:
+              ctype: str = 'residence', negated: bool = False) -> str:
         self._claims += 1
         cid = f'c-{self._claims:010d}'
         self.conn.execute(
-            'INSERT INTO claims(id, source_id, type, value, status) VALUES (?,?,?,?,?)',
-            (cid, sid, ctype, 'named', status))
+            'INSERT INTO claims(id, source_id, type, value, status, negated) VALUES (?,?,?,?,?,?)',
+            (cid, sid, ctype, 'named', status, int(negated)))
         for pos, pid in enumerate(pids):
             self.conn.execute(
                 'INSERT INTO claim_persons(claim_id, person_id, position, role) VALUES (?,?,?,?)',
@@ -264,6 +264,27 @@ class SuggestedClaimsTests(unittest.TestCase):
         self.assertFalse(any(h['unreviewed'] for h in got['path']))
 
 
+class NegatedClaimTests(unittest.TestCase):
+    """A record that says something did not happen ("no marriage found")
+    names the people it searched for, but does not put them together."""
+
+    def _negated(self, status: str) -> _Index:
+        ix = _four_people()
+        ix.conn.execute('DELETE FROM claim_persons')
+        ix.conn.execute('DELETE FROM claims')
+        ix.claim(CENSUS, [ADA, IDA], status=status, ctype='marriage', negated=True)
+        return ix
+
+    def test_an_accepted_negated_claim_makes_no_link(self) -> None:
+        ix = self._negated('accepted')
+        self.assertIsNone(connection_path(connection_graph(ix.conn), ETHEL, HAROLD))
+
+    def test_a_suggested_negated_claim_makes_no_link_either(self) -> None:
+        ix = self._negated('suggested')
+        self.assertIsNone(connection_path(connection_graph(ix.conn, suggested=True),
+                                          ETHEL, HAROLD))
+
+
 class MergedIdTests(unittest.TestCase):
 
     def test_a_merged_id_reads_as_the_survivor(self) -> None:
@@ -304,6 +325,16 @@ class ConnectedGroupsTests(unittest.TestCase):
         graph = connection_graph(ix.conn)
         groups = connected_groups(ix.conn, [ETHEL, THOMAS, ADA, IDA, HAROLD], graph=graph)
         self.assertEqual(groups, [{ETHEL, THOMAS, ADA}, {IDA, HAROLD}])
+
+    def test_a_record_joins_the_people_asked_about_when_its_first_name_is_not(self) -> None:
+        ix = _Index()
+        x = ix.person('p-0000000001', 'Charley Layng')       # sorts first, not asked
+        ann = ix.person('p-0a00000011', 'Ann Hartley')
+        bob = ix.person('p-0a00000012', 'Bob Cole')
+        ix.source(CENSUS, '1900 census, Fairview')
+        ix.claim(CENSUS, [x, ann, bob])
+        graph = connection_graph(ix.conn)
+        self.assertEqual(connected_groups(ix.conn, [ann, bob], graph=graph), [{ann, bob}])
 
     def test_only_the_people_asked_about_are_grouped(self) -> None:
         ix = _four_people()

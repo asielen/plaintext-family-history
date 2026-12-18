@@ -2380,7 +2380,8 @@ class LooseEndsSectionTests(unittest.TestCase):
 
     def _claim(self, ctype: str, value: str, pids: list[str], *, subtype: str = '',
                status: str = 'accepted', roles: str = '', date: str = '',
-               parked: bool = False, source: str | None = None) -> None:
+               parked: bool = False, source: str | None = None,
+               negated: bool = False) -> None:
         # Each claim sits on a source of its own unless one is named: two
         # people on one source share a record, which section 3b reports.
         cid = f'C-5{len(self._claims):09x}'
@@ -2393,7 +2394,10 @@ class LooseEndsSectionTests(unittest.TestCase):
             f'- value: "{value}"\n  id: {cid}\n  type: {ctype}\n{sub}'
             f'  persons: [{", ".join(pids)}]\n{rl}{dt}'
             f'  status: {status}\n{reviewed}  confidence: high\n'
-            f'  information: primary\n  evidence: direct\n  notes: x.\n')
+            f'  information: primary\n'
+            + ('  negated: true\n  evidence: negative\n' if negated
+               else '  evidence: direct\n')
+            + '  notes: x.\n')
         self._claim_source.append(source or f'S-6{len(self._claims):09x}')
 
     def _parent(self, child: str, parent: str, status: str = 'accepted') -> None:
@@ -2529,11 +2533,31 @@ class LooseEndsSectionTests(unittest.TestCase):
         frank = self._person('Frank S. Bradford', 'M')
         self._claim('residence', 'Fairview', [edwin, f], source='S-6000000c01')
         self._claim('residence', 'Easton', [frank, edwin], source='S-6000000c02')
+        self._titles['S-6000000c01'] = '1900 census, Fairview'
+        self._titles['S-6000000c02'] = 'Easton letter'
         body = self._body(self._build(r))
         shares = body.split('**Shares a record with the family (2 people):**')[1]
         self.assertIn('Frank S. Bradford', shares)
-        self.assertIn('(2 steps from the family)', shares)
+        frank = next(ln for ln in shares.splitlines() if ln.startswith('- Frank'))
+        # The line starts from the listed person's own record, then the one
+        # that reaches the family.
+        self.assertIn('named with Edwin Pryor in Easton letter [s-6000000c02]', frank)
+        self.assertIn('Edwin Pryor is named with Calvin George Hartley in 1900 census, '
+                      'Fairview [s-6000000c01]', frank)
+        self.assertLess(frank.index('Easton letter'), frank.index('1900 census'))
+        self.assertIn('(2 steps from the family)', frank)
         self.assertNotIn('**Touches nobody', body)
+
+    def test_a_record_that_says_no_marriage_was_found_shares_nothing(self) -> None:
+        r = self._person('Thomas Edward Hartley', 'M')
+        f = self._person('Calvin George Hartley', 'M')
+        self._parent(r, f)
+        nora = self._person('Nora Pryor', 'F')
+        self._claim('marriage', 'No marriage found', [f, nora], negated=True,
+                    roles=f'    spouse: [{f}, {nora}]\n', source='S-6000000c04')
+        body = self._body(self._build(r))
+        self.assertNotIn('**Shares a record with the family', body)
+        self.assertIn('**Touches nobody in the family (1 person):**', body)
 
     def test_a_record_naming_too_many_people_is_not_a_shared_record(self) -> None:
         r = self._person('Thomas Edward Hartley', 'M')

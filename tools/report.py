@@ -1992,19 +1992,26 @@ def _shared_record_lines(graph, groups: list[set[str]], main: set[str],
     def name(pid: str) -> str:
         return graph.kin.people.get(pid, {}).get('name') or pid
 
+    def step_words(step: dict, lead: str, single: bool) -> str:
+        who = ('' if single and step['from'] == lead
+               else f"{name(step['from'])} is ")
+        return (f"{who}named with {name(step['to'])} in "
+                f"{graph.sources[step['source']]['title']} "
+                f"[{fmt_id_display(step['source'])}]")
+
     lines = [f'**Shares a record with the family ({_people_words(sum(map(len, groups)))}):** '
-             'no tie is recorded, but a record names them, or someone tied to them, '
+             'no tie is recorded, but a record names them, or someone named with them, '
              'with someone in the family.']
     for g in groups[:_LOOSE_SHOWN]:
         lead = max(sorted(g), key=accepted_count)
         found = connection_path(graph, g, main)
-        last = found['path'][-1]
-        words = (f"named with {name(last['to'])}" if len(g) == 1 and last['from'] == lead
-                 else f"{name(last['from'])} is named with {name(last['to'])}")
-        words += (f" in {graph.sources[last['source']]['title']} "
-                  f"[{fmt_id_display(last['source'])}]")
+        first, last = found['path'][0], found['path'][-1]
+        # A longer chain starts from the group's own record, so the line
+        # never names only a record that does not name them.
+        words = step_words(first, lead, len(g) == 1)
         if found['steps'] > 1:
-            words += f" ({found['steps']} steps from the family)"
+            words += (f"; {step_words(last, lead, False)} "
+                      f"({found['steps']} steps from the family)")
         who = label(lead) if len(g) == 1 else f'A group of {len(g)} around {label(lead)}'
         lines.append(f'- {who}: {words}')
     if len(groups) > _LOOSE_SHOWN:
@@ -2110,10 +2117,10 @@ def _section_loose_ends(conn, direct_line: tuple, ctx: dict) -> list[str]:
         main = next((g for g in components if root_pid in g), components[0])
     unconnected = people - main
     main_words = (f"{root_name}'s family" if root_name and root_pid in main
-                  else f'the largest connected family group ({len(main)} people)')
+                  else f'the largest connected family group ({_people_words(len(main))})')
     if unconnected:
         lines.append(
-            f'**Not connected to the tree ({len(unconnected)} people):** no recorded tie '
+            f'**Not connected to the tree ({_people_words(len(unconnected))}):** no recorded tie '
             f'links them to {main_words}. After an import this is normal until the '
             'family ties are reviewed.')
         graph = connection_graph(conn)

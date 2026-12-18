@@ -29280,7 +29280,9 @@ def connection_graph(conn: sqlite3.Connection, *, max_named: int = CONNECTION_MA
 
     `max_named` is the most people a record may name and still link them
     (0 lifts the cap). `suggested=True` lets a still-suggested claim name
-    people too; ties stay accepted-only, as the index keeps them.
+    people too; ties stay accepted-only, as the index keeps them. A negated
+    claim ("no marriage found", SPEC §8.6) names the people searched for but
+    never puts them together, so it gives no link.
 
     `keep(row) -> bool`, when given, is asked once per row and a False row is
     left out (the shared site's privacy filter). A relationship row is
@@ -29321,6 +29323,7 @@ def connection_graph(conn: sqlite3.Connection, *, max_named: int = CONNECTION_MA
             f'''SELECT c.source_id, cp.person_id, c.id, c.status
                 FROM claim_persons cp JOIN claims c ON c.id = cp.claim_id
                 WHERE c.status IN ({','.join('?' * len(statuses))})
+                  AND COALESCE(c.negated, 0) = 0
                 ORDER BY c.source_id, c.id, cp.position''', statuses):
         add(sid, pid, cid, status)
 
@@ -29523,11 +29526,14 @@ def connected_groups(conn: sqlite3.Connection, people: Iterable[str], *,
         for pid, links in graph.kin.adjacency.items():
             for other, _rel, _subtype in links:
                 join(graph.resolve(pid), graph.resolve(other))
-        for pid, sids in graph.person_sources.items():
-            for sid in sids:
-                # Joining each person to the record's first name joins them
-                # all, with no pairs built.
-                join(pid, graph.sources[sid]['people'][0])
+        for sid, rec in graph.sources.items():
+            if graph.max_named and len(rec['people']) > graph.max_named:
+                continue
+            # Joining each person asked about to the first of them the record
+            # names joins them all, with no pairs built.
+            asked = [p for p in rec['people'] if p in parent]
+            for pid in asked[1:]:
+                join(pid, asked[0])
     groups: dict[str, set[str]] = {}
     for pid in parent:
         groups.setdefault(find(pid), set()).add(pid)
