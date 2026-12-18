@@ -281,7 +281,10 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
     names = {pid_a: people[pid_a]['name'], pid_b: people[pid_b]['name']}
     route_ancestors = [c for r in (blood['routes'] if blood else [])
                        for c in r['common_ancestors']]
-    chain = [h['to'] for h in (connected or {}).get('path') or []]
+    # Both ends of every step: the first step's 'from' is the survivor an
+    # old merged id was resolved to, not the id the human typed.
+    chain = [p for h in (connected or {}).get('path') or []
+             for p in (h.get('from'), h.get('to')) if p]
     for c in route_ancestors + (by_marriage['via'] if by_marriage else []) + chain:
         names[c] = people.get(c, {}).get('name') or fmt_id_display(c)
 

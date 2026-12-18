@@ -1304,7 +1304,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "9125d0380a8f9ebfdcfc74b2198364892950e08ea8c820acad2c56d31f124302",
+      "sha256": "a1d146e70f0c5cba15a7147f518139669ae04bed18418e4f088e50daef2fdf4f",
       "spec_version": "2.88",
       "src": "tools/README.md"
     },
@@ -1647,7 +1647,7 @@
     {
       "path": ".fha/tools/relate.py",
       "category": "operating",
-      "sha256": "963267c1fd5f8ce5b0c9d7a6e519dd344f6b4d9075fea7db19b8568874983cfe",
+      "sha256": "19bc6bf538cbe3f67bdcddbdb388028df6b09baf66dca38ee377ba4e3d4532f5",
       "spec_version": "2.88",
       "src": "tools/relate.py"
     },

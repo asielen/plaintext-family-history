@@ -319,6 +319,18 @@ class MergedIdTests(unittest.TestCase):
         path = json.loads(js)['data']['connected']['path']
         self.assertEqual(path[-1]['to'], IDA.lower())
 
+    def test_the_merged_id_first_still_names_the_first_step(self):
+        # Asking by Ida's old record first: the chain starts at the survivor,
+        # and that first step reads with her name, not a bare id.
+        _code, out = _relate(self.root, OLD_IDA, ETHEL)
+        block = _connected(out)
+        self.assertTrue(any('Ida Mae Castle' in line for line in block[1:]), block)
+        self.assertFalse(any(IDA.lower() in line.lower() for line in block[1:]), block)
+        _code, js = _relate(self.root, OLD_IDA, ETHEL, '--json')
+        data = json.loads(js)['data']
+        first = data['connected']['path'][0]['from']
+        self.assertEqual(data['names'].get(first), 'Ida Mae Castle')
+
     def test_a_merged_record_and_its_survivor_are_one_person(self):
         _code, out = _relate(self.root, OLD_IDA, IDA)
         self.assertEqual(_connected(out),
