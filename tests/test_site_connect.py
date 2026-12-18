@@ -2,7 +2,7 @@
 of connections through records (#813, TOOLING §12 "How are two people
 related? page").
 
-When no family tie joins two people, the page will say how the records do:
+When no family tie joins two people, the page says how the records do:
 Thomas is named with Ida in the 1900 census, and Ida's husband is Harold.
 The browser works that chain out from this file and the chart data, so the
 file must hold what `fha relate --connections` searches, and nothing the

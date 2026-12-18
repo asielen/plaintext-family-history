@@ -36,8 +36,9 @@ from test_site_charts import _ChartsBase  # noqa: E402
 from test_site import site  # noqa: E402
 
 import _lib  # noqa: E402
-from _lib import (KinshipGraph, is_genetic_parent_subtype, kinship_answer,  # noqa: E402
-                  kinship_path, _kin_bounds, _kinship_graph_from_rows)
+from _lib import (ConnectionGraph, KinshipGraph, is_genetic_parent_subtype,  # noqa: E402
+                  kinship_answer, kinship_path, connection_path, _kin_bounds,
+                  _kinship_graph_from_rows)
 
 ROOT = Path(__file__).resolve().parents[1]
 RELATE_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-relate.js'
@@ -51,20 +52,10 @@ HAS_NODE = shutil.which('node') is not None
 RELATE_PRIVATE_NAME = 'a living relative'
 
 
-def relate_kin_graph(chart: dict, extra: dict) -> KinshipGraph:
-    """The family graph the relationship page works on, built from the two
-    files it loads: `data/chart-data.js` (everyone, with parents and
-    husbands or wives) and `data/related-data.js` (dates and half-sibling
-    records). `vendor/fha-relate.js` builds the same graph from the same
-    files by the same steps, so its answers are `fha relate`'s answers for
-    that graph; these tests run both over every pair to keep it so.
-
-    The rows go through `_lib`'s one rule (`_kinship_graph_from_rows`) in
-    the order `kin_graph` reads the index (person, kind of tie, other
-    person), because the shortest chain takes the first of two equal ones
-    it meets. An unsourced guess (mark 'h', the workbench) is left out, as
-    `fha relate` leaves it out. A Private card is "a living relative" with
-    no sex, and a marriage's dates are already (earliest, latest) days."""
+def _relate_rows(chart: dict, extra: dict) -> tuple[list[dict], dict]:
+    """The family rows the page's two files give, sorted as `kin_graph`
+    reads the index, and the people as the page names them
+    (`relate_kin_graph`)."""
     people = chart.get('people') or {}
     dates = {}
     for a, b, s_lo, s_hi, e_lo, e_hi in extra.get('marriages') or []:
@@ -88,9 +79,166 @@ def relate_kin_graph(chart: dict, extra: dict) -> KinshipGraph:
     named = {key: {'name': RELATE_PRIVATE_NAME if p.get('pv') else (p.get('n') or key),
                    'sex': '' if p.get('pv') else str(p.get('s') or '').upper()}
              for key, p in people.items()}
+    return rows, named
+
+
+def relate_kin_graph(chart: dict, extra: dict) -> KinshipGraph:
+    """The family graph the relationship page works on, built from the two
+    files it loads: `data/chart-data.js` (everyone, with parents and
+    husbands or wives) and `data/related-data.js` (dates and half-sibling
+    records). `vendor/fha-relate.js` builds the same graph from the same
+    files by the same steps, so its answers are `fha relate`'s answers for
+    that graph; these tests run both over every pair to keep it so.
+
+    The rows go through `_lib`'s one rule (`_kinship_graph_from_rows`) in
+    the order `kin_graph` reads the index (person, kind of tie, other
+    person), because the shortest chain takes the first of two equal ones
+    it meets. An unsourced guess (mark 'h', the workbench) is left out, as
+    `fha relate` leaves it out. A Private card is "a living relative" with
+    no sex, and a marriage's dates are already (earliest, latest) days."""
+    rows, named = _relate_rows(chart, extra)
     graph = _kinship_graph_from_rows(named, rows)
     graph.half_sibling_pairs = {frozenset(pair) for pair in extra.get('half') or []}
     return graph
+
+
+# The index's rel behind each power-tie word: the row is filed under the
+# person whose own role it names (`_lib._POWER_TIE_OTHER_ROLE` read back).
+_TIE_RAW = {word: edge for edge, word in _lib._POWER_TIE_OTHER_ROLE.items()}
+# A power tie's word from the other side (`_lib.POWER_TIE_ROLES`).
+_TIE_BACK = {role_a: role_b for (role_a, _), (role_b, _) in _lib.POWER_TIE_ROLES}
+_TIE_BACK.update({b: a for a, b in list(_TIE_BACK.items())})
+
+
+def _source_id(entry: dict) -> str:
+    return entry['href'].rsplit('/', 1)[-1].rsplit('.', 1)[0]
+
+
+def relate_connection_graph(chart: dict, extra: dict, connect: dict,
+                            sources: dict) -> ConnectionGraph:
+    """The connection graph the page searches for "Connected through
+    records", built from the files it loads: the family rows of
+    `relate_kin_graph`, the ties of `data/connect-data.js` as the two rows
+    `fha index` writes for each (each person's own rel: an employee's row
+    says 'employee'), all sorted as `kin_graph` sorts the index, and the
+    records in the file's order with each title from
+    `data/sources-data.js`. `vendor/fha-relate.js` builds the same graph
+    (`connectGraph`), so `_lib.connection_path` on this graph is the chain
+    the page must give."""
+    rows, named = _relate_rows(chart, extra)
+    names = connect['people']
+    for a, b, word in connect['ties']:
+        back = _TIE_BACK.get(word, word)
+        rows.append({'person_id': names[a], 'rel': _TIE_RAW.get(word, word),
+                     'other_id': names[b]})
+        rows.append({'person_id': names[b], 'rel': _TIE_RAW.get(back, back),
+                     'other_id': names[a]})
+    rows = [r for r in rows if r['person_id'] in named and r['other_id'] in named]
+    rows.sort(key=lambda r: (r['person_id'], r['rel'], r['other_id']))
+    kin = _kinship_graph_from_rows(named, rows)
+    graph = ConnectionGraph(kin=kin, max_named=connect['cap'])
+    listed = sources['sources']
+    records = [(at, positions, graph.person_sources)
+               for positions, at in zip(connect['records'], connect['src'])]
+    records += [(at, positions, graph.person_wide) for at, *positions in connect['wide']]
+    for n, (at, positions, into) in enumerate(records):
+        sid = _source_id(listed[at])
+        # The date keeps the file's order when records over the cap are
+        # ranked in with the rest (fewest people first, then this).
+        graph.sources[sid] = {'title': listed[at]['title'], 'date': f'{n:06d}',
+                              'people': tuple(names[i] for i in positions)}
+        for pid in graph.sources[sid]['people']:
+            into.setdefault(pid, []).append(sid)
+    return graph
+
+
+def _chain_of(found, sid_of=None) -> object:
+    """A Connected answer reduced to what the page and `_lib` must agree
+    on: the counts, each step and the records over the cap passed over.
+    `sid_of` turns the page's record positions into s-ids."""
+    if found is None:
+        return None
+    sid = sid_of or (lambda x: x)
+    path = found['path']
+    wide = found['skipped_wide']
+    return {'steps': found['steps'], 'record_steps': found['record_steps'],
+            'tie_steps': found['tie_steps'],
+            'path': None if path is None else [
+                [h['from'], h['to'], h['kind'], h['rel'], h['label'],
+                 None if h['source'] is None else sid(h['source'])] for h in path],
+            'wide': None if wide is None else [
+                wide['steps'], [[sid(s['source']), s['named']] for s in wide['sources']]]}
+
+
+def _page_words(lines: list[str]) -> list[str]:
+    """`fha relate`'s Connected lines as the page words them: a record by
+    its title alone (no s-id), no command to run, and "a living relative"
+    set off by a comma when it ends a step."""
+    out = []
+    for line in lines:
+        line = re.sub(r' \(s-[0-9a-z]+\)$', '', line)
+        line = re.sub(r', s-[0-9a-z]+(?=[;)])', '', line)
+        line = re.sub(r' Add --max-named 0 to use (it|them)\.$', '', line)
+        line = re.sub(' (' + RELATE_PRIVATE_NAME + ')$', r', \1', line)
+        out.append(line)
+    return out
+
+
+_JS_CONNECTED = """
+out(data.map(c => {
+  const g = R.buildGraph(c.chart, c.extra);
+  const cg = R.connectGraph(g, c.connect);
+  const listed = c.sources.sources;
+  const recordOf = at => listed[at];
+  const res = {};
+  c.pairs.forEach(([a, b]) => {
+    if (a === b) return;
+    const found = R.connectionPath(cg, a, b);
+    res[a + ' ' + b] = {found: found,
+      lines: R.connectedLines(g, found, cg.cap, recordOf).map(R.lineText)};
+  });
+  return res;
+}));
+"""
+
+
+def _py_connected(case: dict, graph: ConnectionGraph | None = None) -> dict:
+    """`_lib`'s Connected answer and `fha relate`'s lines for every pair of
+    a case, on the graph the page's files make (`relate_connection_graph`)
+    unless `graph` is given."""
+    import relate
+    graph = graph or relate_connection_graph(case['chart'], case['extra'], case['connect'],
+                                             case['sources'])
+    names = {k: p['name'] for k, p in graph.kin.people.items()}
+    out = {}
+    for a, b in case['pairs']:
+        if a == b:
+            continue
+        found = connection_path(graph, a, b)
+        answer = relate._connected_answer(graph, a, b, False)
+        out[f'{a} {b}'] = {'chain': _chain_of(found),
+                           'lines': _page_words(relate._connected_lines(answer, names))}
+    return out
+
+
+def _assert_connected_match(test: unittest.TestCase, cases: list[dict], want=None) -> int:
+    """Run the page's search over every pair of every case and compare it
+    with `_lib`'s (`_py_connected`); returns how many pairs took a record
+    step."""
+    got_all = _node(_JS_CONNECTED, cases)
+    record_chains = 0
+    for i, (case, got) in enumerate(zip(cases, got_all)):
+        expected = want[i] if want else _py_connected(case)
+        listed = case['sources']['sources']
+        test.assertEqual(sorted(got), sorted(expected))
+        for pair, answer in expected.items():
+            mine = got[pair]
+            with test.subTest(case=i, pair=pair):
+                test.assertEqual(_chain_of(mine['found'], lambda at: _source_id(listed[at])),
+                                 answer['chain'])
+                test.assertEqual(mine['lines'], answer['lines'])
+            record_chains += bool(answer['chain'] and answer['chain']['record_steps'])
+    return record_chains
 
 
 def relate_life(extra: dict):
@@ -322,6 +470,92 @@ class EngineMatchesFhaRelateTests(unittest.TestCase):
         self.assertEqual(got, want)
 
 
+def _every_tie_case() -> dict:
+    """A family with every kind of tie in a row, a record that joins them
+    to a living relative's daughter, and a record over the cap that would
+    give a shorter chain, as the page's four files would carry them (a cap
+    of 2, so a record of four is "wide"); Edith is named in that record
+    only. Ellen's daughter is a Private card, the living relative a chain
+    may pass only along a family tie."""
+    people = {
+        'p-aaaa': {'n': 'Thomas Hartley', 's': 'm'},
+        'p-bbbb': {'n': 'Ellen Hartley', 's': 'f', 'p': [['p-aaaa', '', '']]},
+        'x1': {'pv': 1, 'p': [['p-bbbb', '', '']]},
+        'p-llll': {'n': 'Baby Hartley', 's': 'f', 'p': [['x1', '', '']]},
+        'p-cccc': {'n': 'Ida Castle', 's': 'f', 'sp': [['p-dddd', '']]},
+        'p-dddd': {'n': 'Harold Lindqvist', 's': 'm', 'sp': [['p-cccc', '']]},
+        'p-eeee': {'n': 'Frank Odell', 's': 'm'},
+        'p-ffff': {'n': 'Ada Easton', 's': 'f'},
+        'p-gggg': {'n': 'Otis Reed', 's': 'm'},
+        'p-hhhh': {'n': 'Nell Price', 's': 'f'},
+        'p-iiii': {'n': 'Calvin Webb', 's': 'm'},
+        'p-jjjj': {'n': 'Ann Reed', 's': 'f'},
+        'p-kkkk': {'n': 'Charley Layng', 's': 'm'},
+        'p-mmmm': {'n': 'Edith Cole', 's': 'f'},
+    }
+    for p in people.values():
+        p.setdefault('y', '')
+    ties = [('p-bbbb', 'p-cccc', 'friend'), ('p-dddd', 'p-eeee', 'associate'),
+            ('p-eeee', 'p-ffff', 'employer'), ('p-ffff', 'p-gggg', 'enslaver'),
+            ('p-gggg', 'p-hhhh', 'enslaved'), ('p-hhhh', 'p-iiii', 'neighbor'),
+            ('p-iiii', 'p-jjjj', 'employee'), ('p-jjjj', 'p-kkkk', 'member-of')]
+    records = [('p-jjjj', 'p-llll')]
+    wide = [('p-aaaa', 'p-gggg', 'p-kkkk', 'p-mmmm')]
+    named = sorted({p for t in ties for p in t[:2]} | {p for r in records + wide for p in r})
+    at = {p: i for i, p in enumerate(named)}
+    sources = {'sources': [{'href': 'sources/s-census1900.html', 'title': '1900 census, Fairview'},
+                           {'href': 'sources/s-bible00001.html', 'title': 'Castle family Bible'}]}
+    connect = {'version': 1, 'cap': 2, 'people': named,
+               'records': [sorted(at[p] for p in r) for r in records], 'src': [0],
+               'ties': [[at[a], at[b], w] for a, b, w in ties],
+               'wide': [[1, *sorted(at[p] for p in r)] for r in wide]}
+    chart = {'people': people, 'start': 'p-aaaa'}
+    extra = {'version': 1, 'home': '', 'life': {}, 'marriages': [], 'half': []}
+    return {'chart': chart, 'extra': extra, 'connect': connect, 'sources': sources,
+            'pairs': _every_pair(chart)}
+
+
+@needs_node
+class ConnectedMatchesFhaRelateTests(unittest.TestCase):
+    """"Connected through records" gives `fha relate`'s chain and words:
+    the same search (`_lib.connection_path`) over the same graph, and the
+    same sentence for every step."""
+
+    def test_every_tie_word_and_a_record_over_the_cap(self):
+        case = _every_tie_case()
+        self.assertGreater(_assert_connected_match(self, [case]), 0)
+        lines = _py_connected(case)
+        text = json.dumps(lines)
+        # The case asks for every sentence, so a word the page lacks fails.
+        for words in ("Ellen Hartley's friend Ida Castle", "Harold Lindqvist's associate Frank Odell",
+                      "Frank Odell's employer Ada Easton", 'Ada Easton was enslaved by Otis Reed',
+                      'Otis Reed enslaved Nell Price', "Nell Price's neighbor Calvin Webb",
+                      "Calvin Webb's employee Ann Reed", "Ann Reed's member-of Charley Layng",
+                      'Ann Reed is named with Baby Hartley in 1900 census, Fairview',
+                      "Ellen Hartley's child, a living relative",
+                      "a living relative's daughter Baby Hartley",
+                      'Not used: 1 record that names more than 2 people (Castle family Bible) '
+                      'would give a chain of 1 step.',
+                      'no chain through records that name 2 people or fewer'):
+            with self.subTest(words=words):
+                self.assertIn(words, text)
+
+    def test_hop_words_are_lib_words(self):
+        # Every word a tie can carry: the family hops, every power tie's
+        # word, the social ties, and one the tables do not hold.
+        rels = sorted(set(_lib._KIN_HOP_WORDS) | set(_lib._POWER_TIE_OTHER_ROLE.values())
+                      | set(_lib._POWER_TIE_OTHER_ROLE) | {'friend', 'associate', 'neighbor',
+                                                          'member-of', 'godparent'})
+        asks = [[rel, sex] for rel in rels for sex in ('M', 'F', '')]
+        got = _node("out(data.map(([r, s]) => R.hopLabel(r, s)));", asks)
+        self.assertEqual(got, [_lib._kin_hop_label(r, s) for r, s in asks])
+        self.assertIn('enslaved person', got)
+
+    def test_power_tie_tables_are_libs(self):
+        got = _node('out([R.TIE_RAW, R.TIE_BACK]);', {})
+        self.assertEqual(got, [_TIE_RAW, _TIE_BACK])
+
+
 @needs_node
 @unittest.skipUnless(EXAMPLE.is_dir(), 'example-archive not present')
 class ExampleArchiveTests(unittest.TestCase):
@@ -338,11 +572,14 @@ class ExampleArchiveTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             index_mod.build_index(cls.root, cls.cfg)
             cls.data = {}
+            cls.connect = {}
             for linked in (False, True):
                 out = Path(cls._tmp.name) / ('linked' if linked else 'shared')
                 site.run_site(cls.root, out, linked=linked)
                 cls.data[linked] = tuple(cls._load(out, name) for name in
                                          ('chart-data.js', 'related-data.js'))
+                cls.connect[linked] = tuple(cls._load(out, name) for name in
+                                            ('connect-data.js', 'sources-data.js'))
 
     @classmethod
     def tearDownClass(cls):
@@ -381,6 +618,56 @@ class ExampleArchiveTests(unittest.TestCase):
                             self.assertEqual(mine[key].get(field), want[key].get(field))
             checked += 1
         self.assertGreater(checked, 100)
+
+    def _connect_case(self, linked: bool) -> dict:
+        chart, extra = self.data[linked]
+        connect, sources = self.connect[linked]
+        return {'chart': chart, 'extra': extra, 'connect': connect, 'sources': sources,
+                'pairs': _every_pair(chart)}
+
+    def test_connected_chains_match_lib_on_both_builds(self):
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                self.assertGreater(
+                    _assert_connected_match(self, [self._connect_case(linked)]), 50)
+
+    def test_preview_connected_answer_is_fha_relates(self):
+        # On the owner's preview the page's chain and words are `fha
+        # relate`'s own over the index, through the site's filter (the
+        # records with a page, the people in the search list), not only
+        # over the graph rebuilt from the files.
+        import relate
+        from test_site_connect import _sid
+        case = self._connect_case(True)
+        chart, (_c, sources) = case['chart'], self.connect[True]
+        search = self._load(Path(self._tmp.name) / 'linked', 'search-data.js')
+        listed = {_sid(e) for e in sources['sources']}
+        shown = ({_sid(e) for e in search['people']}
+                 & {k for k, p in chart['people'].items() if not p.get('pv')})
+
+        def keep(row):
+            if row['kind'] == 'record':
+                return row['source_id'] in listed and row['person_id'] in shown
+            if row['rel'] in _lib._CONNECTION_FAMILY_RELS:
+                return True
+            return row['person_id'] in shown and row['other_id'] in shown
+
+        conn = site.open_index_db(self.root, site._REQUIRED_TABLES, strict=False)
+        try:
+            graph = _lib.connection_graph(conn, keep=keep)
+        finally:
+            conn.close()
+        # The page names people by their chart names and records by the
+        # titles their pages carry.
+        for pid, person in graph.kin.people.items():
+            if pid in chart['people']:
+                person['name'] = chart['people'][pid].get('n') or pid
+        titles = {_sid(e): e['title'] for e in sources['sources']}
+        for sid, rec in graph.sources.items():
+            rec['title'] = titles.get(sid, rec['title'])
+        want = _py_connected(case, graph)
+        self.assertGreater(_assert_connected_match(self, [case], [want]), 50)
+        self.assertTrue(any('named with' in line for a in want.values() for line in a['lines']))
 
 
 class _RelatedBase(_ChartsBase):
@@ -764,6 +1051,119 @@ class RelatedRenderTests(_RelatedBase):
         # A Private card or a withheld id is never a choice.
         self.assertEqual((got[2]['a'], got[2]['b']), ('', ''))
         self.assertEqual(got[3], 'a=p-hhhhhhhhhh&b=p-eeeeeeeeee')
+
+    def _render_connected(self, state: dict, sources: str = 'loaded') -> dict:
+        """`render` once data/connect-data.js has loaded; `sources` is
+        whether data/sources-data.js has loaded, is still to be asked for,
+        or failed."""
+        def load(name):
+            text = self._read(f'data/{name}')
+            return json.loads(text[text.index('=') + 1:].strip().rstrip(';'))
+        payload = {'chart': self._data(), 'extra': self._relate_data(), 'state': state,
+                   'connect': load('connect-data.js'), 'sources': load('sources-data.js'),
+                   'how': sources}
+        return _node("const g = R.buildGraph(data.chart, data.extra);"
+                     "const st = Object.assign({a: '', b: '', c: '', r: 0}, data.state);"
+                     "const conn = {cg: R.connectGraph(g, data.connect)};"
+                     "if (data.how === 'loaded') conn.sources = data.sources;"
+                     "if (data.how === 'failed') conn.sources = null;"
+                     "out(R.render(data.chart, data.extra, g, st, conn));", payload)
+
+    def _two_families(self):
+        """Thomas's family (`_line_family`, with the living Walter), Ida
+        Castle and her husband Harold, and two records: Walter's daughter
+        Baby, who has died, is named with Ida in the 1900 census, and the
+        living Walter is named with Ida in a letter."""
+        self._line_family()
+        self._seed_person('p-iiiiiiiiii', 'Ida Castle', surname='Castle', sex='F')
+        self._seed_person('p-jjjjjjjjjj', 'Harold Lindqvist', surname='Lindqvist')
+        self._spouses('p-iiiiiiiiii', 'p-jjjjjjjjjj', '1890-05-01', claim_id='c-spouseij0')
+        self._seed_source('s-census1900', '1900 census, Fairview',
+                          people=('p-eeeeeeeeee', 'p-iiiiiiiiii'))
+        self._seed_source('s-letter1960', 'Letter from Walter',
+                          people=('p-cccccccccc', 'p-iiiiiiiiii'))
+
+    def test_with_no_family_tie_the_page_asks_for_the_connections_file(self):
+        self._two_families()
+        self._run(linked=False)
+        out = self._render({'a': 'p-aaaaaaaaaa', 'b': 'p-jjjjjjjjjj'})
+        self.assertIn('No connection is recorded between these two people.', out['html'])
+        self.assertTrue(out['needConnect'])
+        self.assertNotIn('Connected through records', out['html'])
+        # A pair with a family tie never asks for it.
+        self.assertFalse(self._render({'a': 'p-aaaaaaaaaa', 'b': 'p-hhhhhhhhhh'})['needConnect'])
+
+    def test_a_living_middle_person_is_passed_only_along_a_family_tie(self):
+        # On the shared site Walter is a Private card: the chain may pass
+        # him as Thomas's child, never through the letter that names him.
+        self._two_families()
+        self._run(linked=False)
+        out = self._render_connected({'a': 'p-aaaaaaaaaa', 'b': 'p-jjjjjjjjjj'})
+        page = html.unescape(out['html'])
+        self.assertIn('No connection is recorded between these two people.', page)
+        self.assertIn('<h2>Connected through records</h2>', page)
+        self.assertIn('<p>4 steps, 1 through a record</p>', page)
+        # A Private card carries no sex, so the word is the plain one.
+        for step in ("Thomas Hartley's child, a living relative",
+                     "A living relative's daughter Baby Hartley",
+                     'Baby Hartley is named with Ida Castle in '
+                     '<a href="sources/s-census1900.html">1900 census, Fairview</a>',
+                     "Ida Castle's husband Harold Lindqvist"):
+            with self.subTest(step=step):
+                self.assertIn(f'<li>{step}</li>', page)
+        for leak in ('Walter', 'p-cccccccccc', 'Letter', 's-letter1960'):
+            self.assertNotIn(leak, json.dumps(out))
+        # The tree keeps drawing family only: none for this pair.
+        self.assertEqual(out['svg'], '')
+        # The owner's preview may take the letter: Thomas's son Walter is
+        # named with Ida in it.
+        self._run(linked=True)
+        page = html.unescape(self._render_connected(
+            {'a': 'p-aaaaaaaaaa', 'b': 'p-jjjjjjjjjj'})['html'])
+        self.assertIn('<p>3 steps, 1 through a record</p>', page)
+        self.assertIn('<li>Walter Hartley is named with Ida Castle in '
+                      '<a href="sources/s-letter1960.html">Letter from Walter</a></li>', page)
+
+    def test_a_record_step_waits_for_the_record_titles(self):
+        self._two_families()
+        self._run(linked=False)
+        out = self._render_connected({'a': 'p-aaaaaaaaaa', 'b': 'p-jjjjjjjjjj'}, sources='pending')
+        self.assertTrue(out['needSources'])
+        self.assertFalse(out['needConnect'])
+        self.assertNotIn('Connected through records', out['html'])
+        out = self._render_connected({'a': 'p-aaaaaaaaaa', 'b': 'p-jjjjjjjjjj'}, sources='failed')
+        self.assertFalse(out['needSources'])
+        self.assertIn('Baby Hartley is named with Ida Castle in a record', out['html'])
+
+    def test_a_tie_only_chain_needs_no_record_titles(self):
+        self._two_families()
+        self._seed_source('s-letter0001', 'Letter from Ada', source_type='letter')
+        self._seed_claim('c-friendhi0', 's-letter0001', 'relationship', 'Friends',
+                         persons=('p-hhhhhhhhhh', 'p-jjjjjjjjjj'))
+        self._seed_rel('p-hhhhhhhhhh', 'friend', 'p-jjjjjjjjjj', claim_id='c-friendhi0')
+        self._seed_rel('p-jjjjjjjjjj', 'friend', 'p-hhhhhhhhhh', claim_id='c-friendhi0')
+        self._run(linked=False)
+        out = self._render_connected({'a': 'p-aaaaaaaaaa', 'b': 'p-jjjjjjjjjj'}, sources='pending')
+        self.assertFalse(out['needSources'])
+        page = html.unescape(out['html'])
+        self.assertIn('<p>2 steps</p>', page)
+        self.assertIn("<li>Thomas Hartley's daughter Ellen Hartley</li>", page)
+        self.assertIn("<li>Ellen Hartley's friend Harold Lindqvist</li>", page)
+
+    def test_nothing_in_the_records_joins_them(self):
+        self._line_family()
+        self._seed_person('p-kkkkkkkkkk', 'Chastina Reed', surname='Reed', sex='F')
+        self._run(linked=False)
+        out = self._render_connected({'a': 'p-aaaaaaaaaa', 'b': 'p-kkkkkkkkkk'})
+        self.assertIn('<p>Nothing in the records joins them.</p>', out['html'])
+
+    def test_with_three_people_each_answer_names_its_pair(self):
+        self._two_families()
+        self._run(linked=False)
+        out = self._render_connected({'a': 'p-aaaaaaaaaa', 'b': 'p-hhhhhhhhhh', 'c': 'p-jjjjjjjjjj'})
+        page = html.unescape(out['html'])
+        self.assertIn('<h2>Connected through records: Harold Lindqvist and Thomas Hartley</h2>', page)
+        self.assertIn('<h2>Connected through records: Harold Lindqvist and Ellen Hartley</h2>', page)
 
     def test_script_parses(self):
         self.assertTrue(HAS_NODE, 'node is not installed, and these tests must run in CI.')

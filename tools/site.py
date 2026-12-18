@@ -33097,7 +33097,9 @@ class _SiteBuilder:
         `vendor/fha-relate.js` works out, in the browser, how any two or
         three people in `data/chart-data.js` are related, with `fha relate`'s
         words, and draws a tree of only the people who connect them in the
-        Charts page's boxes. A 2,000-person archive has two million pairs,
+        Charts page's boxes. With no family tie it loads
+        `data/connect-data.js` (`_connect_data`, written here too) and lists
+        how the records connect them. A 2,000-person archive has two million pairs,
         so no answer is written ahead. Without script the page says so and
         lists the home person's nearest relatives (`_relate_home_lines`)."""
         self._page_label = 'related.html'

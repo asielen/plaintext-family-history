@@ -10,8 +10,11 @@
     data/chart-data.js (the Charts page's file, already through the site's
     privacy rules: a living relative is a "Private" card and nothing else)
     and data/related-data.js (dates and half-sibling records for named
-    people only). Without script the page says so and lists how the home
-    person's nearest relatives are related to them. -#}
+    people only). When no family tie joins a pair, the script loads
+    data/connect-data.js (and data/sources-data.js when a chain names a
+    record) and lists how the records connect them. Without script the
+    page says so and lists how the home person's nearest relatives are
+    related to them. -#}
 <article class="relate-page" data-relate-page>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}How are two people related?</h1>
   <p class="index-lede">Pick any two people. You get the relationship in words and a tree of only the people who connect them.{% if not relate.linked %} Living people are not included, so start from a parent or grandparent who has died.{% endif %}</p>
