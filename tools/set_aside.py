@@ -110,13 +110,12 @@ from _lib import (  # noqa: E402
     stub_slug_name,
     unreadable_dir_recorder,
     walk_files,
+    DOCUMENTS_SET_ASIDE_DIR,
+    SET_ASIDE_DIR,
     _find_claims_block,
 )
 
 configure_utf8_stdout()
-
-SET_ASIDE_DIR = 'set-aside'
-DOCUMENTS_SET_ASIDE_DIR = '_set-aside'
 
 # The record folders the plan reads. A folder under any of them that will
 # not open means the plan would miss a claim, a list entry or a link.

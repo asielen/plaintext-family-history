@@ -284,6 +284,7 @@ from _lib import (
     newest_person_record_mtime,
     normalize_date,
     normalize_id,
+    read_set_aside,
     is_attached_role,
     parse_media_filename,
     path_to_alias,
@@ -1315,6 +1316,10 @@ def _rebuild_photo_people(
     face_regions_by_path = _load_face_regions_by_path(conn)
     source_people, unreadable_source_dirs = _load_source_people(
         conn, archive_root, index_fresh)
+    # A person the owner set aside (SPEC §9) is in no photo: the `p-`
+    # keyword stays in the file (photos are never changed for it), but it
+    # ties the photo to nobody, so no gallery or page counts them.
+    set_aside = {rid for rid in read_set_aside(archive_root) if rid.startswith('p-')}
 
     # source_id stored in the photos table uses normalize_id (lowercase).
     source_id_by_path: dict[str, str | None] = {
@@ -1347,7 +1352,9 @@ def _rebuild_photo_people(
     for path, group_id in conn.execute('SELECT path, group_id FROM photos ORDER BY path'):
         keywords = keywords_by_path.get(path, [])
         face_regions = face_regions_by_path.get(path, [])
-        resolved = _resolve_photo_people(keywords, face_regions, face_tags, names)
+        resolved = [(pid, via) for pid, via
+                    in _resolve_photo_people(keywords, face_regions, face_tags, names)
+                    if pid not in set_aside]
         # source-people tier: people listed in the source record are authoritative
         # even when no P-id keyword has been embedded in the file yet - the source
         # record is the human's canonical "who is in this photo" statement.
@@ -1361,9 +1368,13 @@ def _rebuild_photo_people(
         if path in preserved_by_path:
             resolved_pids = {pid for pid, _via in resolved}
             resolved = resolved + [
-                (pid, via) for pid, via in preserved_by_path[path] if pid not in resolved_pids
+                (pid, via) for pid, via in preserved_by_path[path]
+                if pid not in resolved_pids and pid not in set_aside
             ]
-        matches_by_path[path] = resolved
+        # Every tier at once (keyword, face, a staying source's `people:`
+        # list, carried-over rows): a set-aside person is in no photo.
+        matches_by_path[path] = [(pid, via) for pid, via in resolved
+                                 if pid not in set_aside]
         key = group_id if group_id is not None else path
         paths_by_group.setdefault(key, []).append(path)
 

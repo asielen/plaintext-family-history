@@ -36,6 +36,7 @@ from _lib import (
     mint_ids,
     normalize_id,
     read_record,
+    read_set_aside,
     render_person_body_scaffold,
     render_stub_content,
     stub_filename,
@@ -125,6 +126,9 @@ def _collect_unresolved_persons(archive_root: Path) -> dict[str, str | None]:
             pid = normalize_id(str(rec['meta'].get('id', '')))
             if pid and pid.startswith('p-'):
                 known_pids.add(pid)
+    # A person the owner set aside (SPEC §9) is never minted again: a claim
+    # still naming one is reported by `fha lint` (W217), not filled in.
+    known_pids |= set(read_set_aside(archive_root))
 
     # Scan source claims for P-ids not in known_pids. Entries go through
     # link_field_refs so a wrapped `[[P-…]]` / `[[P-…|Name]]` reference is seen
