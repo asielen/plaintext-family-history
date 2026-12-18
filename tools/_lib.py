@@ -14056,6 +14056,32 @@ def scan_ids_in_tree(archive_root: str | Path) -> set[str]:
 SET_ASIDE_DIR = 'set-aside'
 DOCUMENTS_SET_ASIDE_DIR = '_set-aside'
 SET_ASIDE_MANIFEST = 'MANIFEST.md'
+# The journal of a `fha set-aside --apply` run under way, in its dated
+# folder: gone once the run finishes or is put back. One still there means
+# a run was cut off part way (a power cut, the window closed).
+SET_ASIDE_JOURNAL = 'UNFINISHED.json'
+
+
+def unfinished_set_asides(archive_root: str | Path) -> list[Path]:
+    """The dated folder of each set-aside run that was cut off part way
+    (its journal still there), for `fha set-aside`, lint, doctor and the
+    site build to stop on."""
+    base = Path(archive_root) / SET_ASIDE_DIR
+    try:
+        return sorted(p.parent for p in base.glob(f'*/{SET_ASIDE_JOURNAL}') if p.is_file())
+    except OSError:
+        return []
+
+
+def unfinished_set_aside_text(archive_root: str | Path, folders: list[Path]) -> str:
+    """The one plain sentence every tool says about a set-aside cut off
+    part way."""
+    shown = ', '.join(f'{SET_ASIDE_DIR}/{f.name}/' for f in folders)
+    return (f'A set-aside into {shown} was cut off before it finished (the computer stopped, '
+            'or the window was closed), so some of its changes may be made and others not. '
+            'Run `fha set-aside --resume-undo` to put everything back as it was before it '
+            'started. Nothing is lost meanwhile: the folder keeps every record it changed, '
+            "word for word as it was, every file's old place, and the claims it took off.")
 
 _SET_ASIDE_DATE_RE = re.compile(r'^(\d{4}-\d{2}-\d{2})(?:_|$)')
 _MANIFEST_YAML_RE = re.compile(r'^```ya?ml[ \t]*\n(.*?)^```[ \t]*$', re.M | re.S)
@@ -14081,17 +14107,40 @@ class SetAside(NamedTuple):
 
 
 def set_aside_manifest_block(date: str, reason: str, command: str,
-                             records: list[dict], claims: list[dict] = ()) -> str:
+                             records: list[dict], claims: list[dict] = (),
+                             extra: dict | None = None) -> str:
     """The fenced YAML block a set-aside folder's MANIFEST.md carries, in the
     shape `read_set_aside` reads: `records` are dicts with `id` and, where
-    known, `name` and `path`; `claims` dicts with `id` and `source`."""
+    known, `name` and `path`; `claims` dicts with `id` and `source`.
+
+    `extra` holds the further keys `fha set-aside --apply` writes (its moves
+    and edits), after these; the readers ignore them. A text that runs over
+    several lines (a claim as it was written) is written as a `|` block, so
+    a person reading the manifest sees it line for line."""
     _require_yaml()
     data = {'date': date, 'reason': reason, 'command': command,
             'records': [dict(r) for r in records]}
     if claims:
         data['claims'] = [dict(c) for c in claims]
-    body = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=1000)
+    for key, value in (extra or {}).items():
+        if key not in data:
+            data[key] = value
+    body = yaml.dump(data, Dumper=_SetAsideManifestDumper, sort_keys=False,
+                     allow_unicode=True, width=1000)
     return f'```yaml\n{body}```\n'
+
+
+if yaml is not None:
+    class _SetAsideManifestDumper(yaml.SafeDumper):
+        """SafeDumper that writes a text of several lines as a `|` block."""
+
+    def _manifest_str(dumper, data: str):
+        style = '|' if '\n' in data else None
+        return dumper.represent_scalar('tag:yaml.org,2002:str', data, style=style)
+
+    _SetAsideManifestDumper.add_representer(str, _manifest_str)
+else:  # pragma: no cover - _require_yaml refuses first
+    _SetAsideManifestDumper = None
 
 
 def _read_set_aside_manifest(path: Path) -> dict:

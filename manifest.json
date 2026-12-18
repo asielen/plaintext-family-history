@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.89",
-  "generated": "2026-12-17",
+  "generated": "2026-12-18",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1304,14 +1304,14 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "da6d1e3c73936c1b8f6a9493412e21c6f07b6780d661e3ab69dabae00619ca89",
+      "sha256": "719b9368357a1fd90485b5c7d0dcc093032234e95bb2bc25366d711ccd47a46b",
       "spec_version": "2.89",
       "src": "tools/README.md"
     },
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "a6aae8409af5885144e63132df76773e080d875a7039fd0f304c2cf22861459d",
+      "sha256": "7af78f0859dc5541080efe389c0fc4cec2fc573b22ff4529a900ff5628731b34",
       "spec_version": "2.89",
       "src": "tools/_lib.py"
     },
@@ -1514,7 +1514,7 @@
     {
       "path": ".fha/tools/doctor.py",
       "category": "operating",
-      "sha256": "ddd801612ef590c93eb0c1d7452034f120550418da1e28644ceac0f1216f771e",
+      "sha256": "59064bb4850ae6b1ec7b6bdd7315c8636d2dd07ed953779fb1e4d2a9036255d9",
       "spec_version": "2.89",
       "src": "tools/doctor.py"
     },
@@ -1570,7 +1570,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "be13a4f3273260419b1858bb6db99b6642715bd700b6477c25607725f3b7e2cc",
+      "sha256": "19e5461f02a32e7cabc6c06afe68ace6f42466e759550e78962813cd1f3dc2b0",
       "spec_version": "2.89",
       "src": "tools/lint.py"
     },
@@ -1878,7 +1878,7 @@
     {
       "path": ".fha/tools/set_aside.py",
       "category": "operating",
-      "sha256": "41c09d1af78547845665afb52f4347bf28d94a1fb781dfd80f62b4ccdc3181b1",
+      "sha256": "c73b073c90b05188346f7f93f09ff7e8952ad3d54a57f8edbefc96800868ac20",
       "spec_version": "2.89",
       "src": "tools/set_aside.py"
     },
@@ -1892,7 +1892,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "83efd604f2b1e8dad13d05027310e25b655391f198f6002d2ae10d9fd9b2f48e",
+      "sha256": "376b41030dfe6526c37704b744effe433da42112ef86a1cb59fa016c20f29bfd",
       "spec_version": "2.89",
       "src": "tools/site.py"
     },
@@ -2764,7 +2764,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "1c8f5ef55ca042ef9fd712dd3f437250487850133d7e71ea11f0b440b76840d3",
+      "sha256": "347b18fe662102590f7c2fb57288c7b7a5db631e2af6cf9271f5d204fb35a24a",
       "spec_version": "2.89"
     },
     {
@@ -2831,7 +2831,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "669665269a20004322c55949037ae95b3e73e55de80eb12d445e857e8b758226",
+      "sha256": "411eaccb12374b8e70bebe27f99683f1447885fab70f669aebbba8057ecf6e57",
       "spec_version": "2.89",
       "src": "TOOLING.md"
     },
