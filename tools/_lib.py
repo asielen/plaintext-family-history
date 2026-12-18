@@ -542,6 +542,17 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    kinship_path              - shortest chain over every edge, "your brother's friend"
 #    kin_relationship          - one person as seen from an anchor: {words, note, kind, path}
 #
+#  Connections through records (fha report §3b; TOOLING §7): how two people with
+#  no family tie are joined by records that name them together
+#    ConnectionGraph           - family and tie links (from kin_graph) plus who each
+#                                 record names, merged ids read as the survivor
+#    connection_graph          - the index -> ConnectionGraph; max_named caps a
+#                                 record's size, suggested= adds unreviewed claims
+#    connection_path           - the shortest chain, family steps before record steps,
+#                                 and what a record over the cap would have given
+#    connected_groups          - people grouped by accepted ties (or, with graph=, by
+#                                 ties and shared records), largest group first
+#
 #  Connected facts (fha views draft-queue; TOOLING §14b): how a life ties to the family around it
 #    connected_facts           - orphaned or lost a parent before 16, widowed, shared a
 #                                 birthday or baptism day with a sibling, buried with a spouse,
@@ -29374,6 +29385,329 @@ def _kin_path_hop(graph: KinshipGraph, x: str, y: str, rel: str) -> str:
     return _kin_hop_label(rel, sex)
 
 
+# ── Connections through records ──────────────────────────────────────────────
+#
+# Two people with no family tie may still be joined by the records: his
+# grandmother is named in the 1900 census beside a woman whose husband is the
+# other man. The connection graph holds three kinds of link between people:
+#
+#   family  every parent, child, spouse and sibling edge `kin_graph` gives
+#   tie     an accepted friend, associate or neighbor, or a power tie
+#           (member-of, employer, employee, enslaver, enslaved-by)
+#   record  two people named in one source, by an accepted claim (any role,
+#           witnesses and informants included) or by the source's `people:`
+#
+# A record naming more than `max_named` people (a cemetery list, a compiled
+# tree, a family Bible of 22 names) gives no record link: everyone in it would
+# otherwise be one step from everyone else. The path search still notes when
+# such a record would have given a shorter chain, so the answer can say so.
+#
+# Who a record names is read person by person, never as a stored list of
+# pairs: 2,000 people make two million pairs, and the search only ever needs
+# the people one record names at the moment it reaches someone in it.
+
+CONNECTION_MAX_NAMED = 15
+_CONNECTION_FAMILY_RELS = frozenset({'parent', 'child', 'spouse', 'sibling'})
+
+
+@dataclasses.dataclass
+class ConnectionGraph:
+    """Everything `connection_path` and `connected_groups` read, built once
+    by `connection_graph`.
+
+      kin             the KinshipGraph: family and tie links, names and sexes
+      max_named       the cap in force (0: no cap)
+      sources         s-id -> {'title', 'date', 'people': (p-ids, sorted)}
+                      for every source naming two or more people, capped or not
+      person_sources  p-id -> s-ids under the cap that name them, best link
+                      first (fewest people named, then oldest, then lowest s-id)
+      person_wide     p-id -> s-ids over the cap that name them, same order
+      unreviewed      (s-id, p-id) pairs where only a suggested claim names
+                      the person (filled only when suggested=True)
+      survivors       merged p-id -> the survivor it reads as
+    """
+    kin: KinshipGraph
+    max_named: int = CONNECTION_MAX_NAMED
+    sources: dict[str, dict] = dataclasses.field(default_factory=dict)
+    person_sources: dict[str, list[str]] = dataclasses.field(default_factory=dict)
+    person_wide: dict[str, list[str]] = dataclasses.field(default_factory=dict)
+    unreviewed: set[tuple[str, str]] = dataclasses.field(default_factory=set)
+    survivors: dict[str, str] = dataclasses.field(default_factory=dict)
+
+    def resolve(self, pid: str) -> str:
+        """A p-id as the graph knows it: normalized, a merged id read as its
+        survivor."""
+        pid = normalize_id(str(pid))
+        return self.survivors.get(pid, pid)
+
+
+def connection_graph(conn: sqlite3.Connection, *, max_named: int = CONNECTION_MAX_NAMED,
+                     suggested: bool = False,
+                     keep: Callable[[dict], bool] | None = None) -> ConnectionGraph:
+    """Load the ConnectionGraph from an open index.
+
+    `max_named` is the most people a record may name and still link them
+    (0 lifts the cap). `suggested=True` lets a still-suggested claim name
+    people too; ties stay accepted-only, as the index keeps them. A negated
+    claim ("no marriage found", SPEC §8.6) names the people searched for but
+    never puts them together, so it gives no link.
+
+    `keep(row) -> bool`, when given, is asked once per row and a False row is
+    left out (the shared site's privacy filter). A relationship row is
+    `kin_graph`'s edge row with `kind: 'relationship'`; a naming row is
+    {'kind': 'record', 'source_id', 'person_id', 'claim_id', 'status'}, with
+    claim_id and status None for a name on the source's `people:` list. The
+    cap counts only the people kept, so a record never gains or loses a link
+    because of someone a page cannot show.
+
+    Merged ids read as the survivor (SPEC §9), so a tombstone is never a
+    step of its own."""
+    edge_ok = None if keep is None else (lambda row: keep(dict(row, kind='relationship')))
+    kin = kin_graph(conn, edge_ok)
+    survivors = index_merge_survivors(conn)
+    graph = ConnectionGraph(kin=kin, max_named=max(0, int(max_named or 0)),
+                            survivors=survivors)
+
+    # source -> {person: named by a reviewed record (True) or only by a
+    # suggested claim (False)}
+    named: dict[str, dict[str, bool]] = {}
+
+    def add(sid: str, pid: str, claim_id: str | None, status: str | None) -> None:
+        sid, pid = normalize_id(str(sid)), graph.resolve(pid)
+        if pid not in kin.people:
+            return      # an id no person record holds: no one to link
+        if keep is not None and not keep({'kind': 'record', 'source_id': sid,
+                                          'person_id': pid, 'claim_id': claim_id,
+                                          'status': status}):
+            return
+        people = named.setdefault(sid, {})
+        people[pid] = people.get(pid, False) or status != 'suggested'
+
+    for sid, pid in conn.execute(
+            'SELECT source_id, person_id FROM source_people ORDER BY source_id, person_id'):
+        add(sid, pid, None, None)
+    statuses = ('accepted', 'suggested') if suggested else ('accepted',)
+    for sid, pid, cid, status in conn.execute(
+            f'''SELECT c.source_id, cp.person_id, c.id, c.status
+                FROM claim_persons cp JOIN claims c ON c.id = cp.claim_id
+                WHERE c.status IN ({','.join('?' * len(statuses))})
+                  AND COALESCE(c.negated, 0) = 0
+                ORDER BY c.source_id, c.id, cp.position''', statuses):
+        add(sid, pid, cid, status)
+
+    info = {normalize_id(str(r[0])): (r[1], r[2]) for r in conn.execute(
+        'SELECT id, title, date_min FROM sources')}
+    ranked: list[tuple[int, str, str]] = []
+    for sid, people in named.items():
+        if len(people) < 2:
+            continue        # a record naming one person links nobody
+        title, date = info.get(sid, (None, None))
+        graph.sources[sid] = {'title': title or sid, 'date': date or None,
+                              'people': tuple(sorted(people))}
+        graph.unreviewed.update((sid, p) for p, ok in people.items() if not ok)
+        ranked.append((len(people), date or '9999-12-31', sid))
+    for count, _date, sid in sorted(ranked):
+        wide = graph.max_named and count > graph.max_named
+        into = graph.person_wide if wide else graph.person_sources
+        for pid in graph.sources[sid]['people']:
+            into.setdefault(pid, []).append(sid)
+    return graph
+
+
+def _connection_links(graph: ConnectionGraph, pid: str, wide: bool):
+    """Every link out of `pid` as (other, kind, rel, source): family and tie
+    links in `kin_graph`'s pinned row order, then record links, one per
+    person reached, through the best record that names both. With `wide`,
+    records over the cap count too (ranked with the rest by size, so a small
+    record still wins)."""
+    for other, rel, _subtype in graph.kin.adjacency.get(pid, ()):
+        kind = 'family' if rel in _CONNECTION_FAMILY_RELS else 'tie'
+        yield other, kind, rel, None
+    sids = graph.person_sources.get(pid, [])
+    if wide and graph.person_wide.get(pid):
+        sids = sorted(sids + graph.person_wide[pid],
+                      key=lambda s: (len(graph.sources[s]['people']),
+                                     graph.sources[s]['date'] or '9999-12-31', s))
+    reached: set[str] = set()
+    for sid in sids:
+        for other in graph.sources[sid]['people']:
+            if other != pid and other not in reached:
+                reached.add(other)
+                yield other, 'record', None, sid
+
+
+def _connection_search(graph: ConnectionGraph, starts: set[str], targets: set[str],
+                       wide: bool, max_steps: int | None = None,
+                       ) -> list[tuple[str, str, str, str | None, str | None]] | None:
+    """The best chain from any of `starts` to any of `targets`, as
+    [(from, to, kind, rel, source)], or None.
+
+    Best is fewest steps, then fewest record steps, then fewest tie steps: a
+    Dijkstra over that triple finds it in one pass. Among chains equal on all
+    three the first one met wins, and links are met in a fixed order, so the
+    answer is the same on every run. With `max_steps`, a chain longer than
+    that is not looked for (the search for a shorter chain through a record
+    over the cap stops there instead of walking the whole archive)."""
+    best: dict[str, tuple[int, int, int]] = {}
+    prev: dict[str, tuple[str, str, str | None, str | None]] = {}
+    heap: list = []
+    order = 0
+    for s in sorted(starts):
+        best[s] = (0, 0, 0)
+        heapq.heappush(heap, ((0, 0, 0), order, s))
+        order += 1
+    done: set[str] = set()
+    while heap:
+        cost, _n, node = heapq.heappop(heap)
+        if node in done:
+            continue
+        done.add(node)
+        if node in targets:
+            chain = []
+            while node in prev:
+                came, kind, rel, sid = prev[node]
+                chain.append((came, node, kind, rel, sid))
+                node = came
+            chain.reverse()
+            return chain
+        for other, kind, rel, sid in _connection_links(graph, node, wide):
+            if other in done:
+                continue
+            step = (cost[0] + 1, cost[1] + (kind == 'record'), cost[2] + (kind == 'tie'))
+            if max_steps is not None and step[0] > max_steps:
+                continue
+            if other not in best or step < best[other]:
+                best[other] = step
+                prev[other] = (node, kind, rel, sid)
+                heapq.heappush(heap, (step, order, other))
+                order += 1
+    return None
+
+
+def connection_path(graph: ConnectionGraph, a: str | Iterable[str],
+                    b: str | Iterable[str]) -> dict | None:
+    """The shortest chain of family, tie and record links from A to B.
+
+    `a` and `b` are each a p-id or a collection of them (then the chain runs
+    from the nearest of one group to the nearest of the other, as `fha
+    report` asks for a group and the family). Merged ids read as the
+    survivor.
+
+    Returns None when nothing joins them, not even a record over the cap.
+    Otherwise {steps, record_steps, tie_steps, path, skipped_wide}:
+
+      path          [{from, to, kind, rel, label, source, unreviewed}], kind
+                    'family', 'tie' or 'record'; `label` is the word for `to`
+                    seen from `from` on a family or tie step ("mother",
+                    "associate"), `source` the s-id of a record step, and
+                    `unreviewed` True when a suggested claim made that step.
+                    None (with steps None) when only a record over the cap
+                    joins them.
+      skipped_wide  None, or {steps, sources: [{source, title, named}]}: the
+                    records over the cap a shorter chain would have used, and
+                    that chain's length.
+
+    Among chains of one length, fewer record steps win, then fewer tie
+    steps, so a chain through relatives is preferred to an equally short one
+    through a record."""
+    def ids(x) -> set[str]:
+        items = [x] if isinstance(x, str) else list(x)
+        return {graph.resolve(p) for p in items if str(p or '').strip()}
+
+    starts, targets = ids(a), ids(b)
+    if not starts or not targets:
+        return None
+    if starts & targets:
+        return {'steps': 0, 'record_steps': 0, 'tie_steps': 0, 'path': [],
+                'skipped_wide': None}
+    chain = _connection_search(graph, starts, targets, wide=False)
+    wide_chain = None
+    if graph.person_wide and (chain is None or len(chain) > 1):
+        wide_chain = _connection_search(
+            graph, starts, targets, wide=True,
+            max_steps=None if chain is None else len(chain) - 1)
+    if chain is None and wide_chain is None:
+        return None
+
+    skipped = None
+    if wide_chain is not None:
+        capped = [sid for _f, _t, kind, _r, sid in wide_chain
+                  if kind == 'record' and len(graph.sources[sid]['people']) > graph.max_named]
+        skipped = {'steps': len(wide_chain),
+                   'sources': [{'source': sid, 'title': graph.sources[sid]['title'],
+                                'named': len(graph.sources[sid]['people'])}
+                               for sid in dict.fromkeys(capped)]}
+    if chain is None:
+        return {'steps': None, 'record_steps': 0, 'tie_steps': 0, 'path': None,
+                'skipped_wide': skipped}
+    path = []
+    for x, y, kind, rel, sid in chain:
+        path.append({
+            'from': x, 'to': y, 'kind': kind, 'rel': rel,
+            'label': _kin_path_hop(graph.kin, x, y, rel) if rel else None,
+            'source': sid,
+            'unreviewed': bool(sid) and ((sid, x) in graph.unreviewed
+                                         or (sid, y) in graph.unreviewed),
+        })
+    return {'steps': len(path),
+            'record_steps': sum(1 for h in path if h['kind'] == 'record'),
+            'tie_steps': sum(1 for h in path if h['kind'] == 'tie'),
+            'path': path, 'skipped_wide': skipped}
+
+
+def connected_groups(conn: sqlite3.Connection, people: Iterable[str], *,
+                     graph: ConnectionGraph | None = None) -> list[set[str]]:
+    """Groups of `people` joined to one another, largest first, then by
+    smallest p-id, so the order is the same on every run. A person joined to
+    nobody is a group of one.
+
+    With no `graph`, a group is everyone tied together by any accepted
+    relationship (family, social and power ties alike: a neighbour tied to an
+    ancestor is not a stranger), read from the index's relationships table.
+    That is the family `fha report` measures "not connected to the tree"
+    against.
+
+    With `graph`, the records under its cap join people too, so two groups
+    with no tie between them are one group when a record names someone in
+    each. `conn` is not read then.
+
+    Only `people` are grouped (the caller leaves merged tombstones out); a
+    link to anyone else is ignored."""
+    parent = {normalize_id(str(pid)): normalize_id(str(pid)) for pid in people}
+
+    def find(x: str) -> str:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def join(a: str, b: str) -> None:
+        if a in parent and b in parent:
+            ra, rb = find(a), find(b)
+            if ra != rb:
+                parent[max(ra, rb)] = min(ra, rb)
+
+    if graph is None:
+        for row in conn.execute('SELECT person_id, other_id FROM relationships'):
+            join(normalize_id(str(row[0])), normalize_id(str(row[1])))
+    else:
+        for pid, links in graph.kin.adjacency.items():
+            for other, _rel, _subtype in links:
+                join(graph.resolve(pid), graph.resolve(other))
+        for sid, rec in graph.sources.items():
+            if graph.max_named and len(rec['people']) > graph.max_named:
+                continue
+            # Joining each person asked about to the first of them the record
+            # names joins them all, with no pairs built.
+            asked = [p for p in rec['people'] if p in parent]
+            for pid in asked[1:]:
+                join(pid, asked[0])
+    groups: dict[str, set[str]] = {}
+    for pid in parent:
+        groups.setdefault(find(pid), set()).add(pid)
+    return sorted(groups.values(), key=lambda g: (-len(g), min(g)))
+
+
 # ── Ties by marriage and by a parent who is not a birth parent ───────────────
 #
 # A wife's brother is "brother-in-law", a father's later wife is "stepmother",
@@ -37157,9 +37491,9 @@ _bx_PART_MARKER = '.fha-unfinished-copy'
 # inside one of them would be read as records, scanned as photos, or swept up
 # by an update - so the setting may not point there.
 _bx_RESERVED_ARCHIVE_FOLDERS = frozenset({
-    'sources', 'people', 'places', 'notes', 'inbox', 'documents', 'photos',
-    'generated', 'docs', 'out', '.cache', '.fha', '.git', '.claude',
-    '.plaintext-backup',
+    'sources', 'people', 'places', 'notes', 'events', 'set-aside', 'inbox',
+    'documents', 'photos', 'generated', 'docs', 'out', '.cache', '.fha', '.git',
+    '.claude', '.plaintext-backup',
 })
 
 _bx_DECLINED = frozenset({'none', 'no', 'off', 'false'})

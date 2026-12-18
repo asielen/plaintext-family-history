@@ -39910,7 +39910,7 @@ def _unsafe_output_reason(out_dir: Path, archive_root: Path, fha_config: dict) -
     # The saved-picture cache holds a copy of every picture, withheld ones
     # included; a site built into it would publish them all.
     protected = ['sources', 'people', 'places', 'events', 'notes', 'inbox',
-                 Path('.cache') / 'site-derivatives']
+                 'set-aside', Path('.cache') / 'site-derivatives']
     candidates = [archive_root / name for name in protected]
     for alias in ('documents', 'photos'):
         try:

@@ -2359,6 +2359,8 @@ class LooseEndsSectionTests(unittest.TestCase):
         (self.root / 'sources' / 'notes').mkdir(parents=True)
         self._n = 0
         self._claims: list[str] = []
+        self._claim_source: list[str] = []
+        self._titles: dict[str, str] = {}
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -2378,7 +2380,10 @@ class LooseEndsSectionTests(unittest.TestCase):
 
     def _claim(self, ctype: str, value: str, pids: list[str], *, subtype: str = '',
                status: str = 'accepted', roles: str = '', date: str = '',
-               parked: bool = False) -> None:
+               parked: bool = False, source: str | None = None,
+               negated: bool = False) -> None:
+        # Each claim sits on a source of its own unless one is named: two
+        # people on one source share a record, which section 3b reports.
         cid = f'C-5{len(self._claims):09x}'
         reviewed = ('  reviewed: 2026-01-01\n' if status != 'suggested' or parked
                     else '')
@@ -2389,7 +2394,11 @@ class LooseEndsSectionTests(unittest.TestCase):
             f'- value: "{value}"\n  id: {cid}\n  type: {ctype}\n{sub}'
             f'  persons: [{", ".join(pids)}]\n{rl}{dt}'
             f'  status: {status}\n{reviewed}  confidence: high\n'
-            f'  information: primary\n  evidence: direct\n  notes: x.\n')
+            f'  information: primary\n'
+            + ('  negated: true\n  evidence: negative\n' if negated
+               else '  evidence: direct\n')
+            + '  notes: x.\n')
+        self._claim_source.append(source or f'S-6{len(self._claims):09x}')
 
     def _parent(self, child: str, parent: str, status: str = 'accepted') -> None:
         self._claim('relationship', 'child of', [child, parent], subtype='biological',
@@ -2400,9 +2409,16 @@ class LooseEndsSectionTests(unittest.TestCase):
         cfg = (f'root_person: {root_person}\n' if root_person else '') + extra_cfg
         (self.root / 'fha.yaml').write_text(
             cfg + 'roots:\n  documents: documents\n', encoding='utf-8')
-        (self.root / 'sources' / 'notes' / f'rel_{self.SID.lower()}.md').write_text(
-            f'---\nid: {self.SID}\ntitle: Rel\nsource_type: other\n---\n\n'
-            f'## Claims\n```yaml\n{"".join(self._claims)}```\n', encoding='utf-8')
+        by_source: dict[str, list[str]] = {}
+        for claim, sid in zip(self._claims, self._claim_source):
+            by_source.setdefault(sid, []).append(claim)
+        for old in (self.root / 'sources' / 'notes').glob('*.md'):
+            old.unlink()
+        for sid, claims in by_source.items():
+            title = self._titles.get(sid, 'Rel')
+            (self.root / 'sources' / 'notes' / f'rel_{sid.lower()}.md').write_text(
+                f'---\nid: {sid}\ntitle: {title}\nsource_type: other\n---\n\n'
+                f'## Claims\n```yaml\n{"".join(claims)}```\n', encoding='utf-8')
         return _lib.load_fha_yaml(self.root)
 
     def _body(self, cfg: dict) -> str:
@@ -2483,6 +2499,75 @@ class LooseEndsSectionTests(unittest.TestCase):
         self.assertIn('Frank S. Bradford', body)
         self.assertIn('2 of these 5 are named on family ties still waiting in the '
                       'review queue', body)
+
+    def test_a_shared_record_is_told_apart_from_touching_nobody(self) -> None:
+        r = self._person('Thomas Edward Hartley', 'M')
+        f = self._person('Calvin George Hartley', 'M')
+        self._parent(r, f)
+        edwin = self._person('Edwin Pryor', 'M')
+        nora = self._person('Nora Pryor', 'F')
+        self._claim('marriage', 'Edwin married Nora', [edwin, nora],
+                    roles=f'    spouse: [{edwin}, {nora}]\n')
+        census = 'S-6000000c01'
+        self._titles[census] = '1900 census, Fairview'
+        self._claim('residence', 'Fairview', [edwin, f], source=census)
+        self._claim('occupation', 'miller', [self._person('Frank S. Bradford', 'M')])
+        body = self._body(self._build(r))
+        self.assertIn('**Not connected to the tree (3 people):**', body)
+        shares = body.split('**Shares a record with the family (2 people):**')[1]
+        shares = shares.split('**Touches nobody in the family')[0]
+        self.assertIn('A group of 2 around Edwin Pryor', shares)
+        self.assertIn('Edwin Pryor is named with Calvin George Hartley in 1900 census, '
+                      'Fairview [s-6000000c01]', shares)
+        self.assertNotIn('Frank', shares)
+        nobody = body.split('**Touches nobody in the family (1 person):**')[1]
+        self.assertIn('1 person on their own', nobody)
+        self.assertIn('Frank S. Bradford', nobody)
+        self.assertNotIn('Pryor', nobody)
+
+    def test_a_chain_of_records_reaches_the_family(self) -> None:
+        r = self._person('Thomas Edward Hartley', 'M')
+        f = self._person('Calvin George Hartley', 'M')
+        self._parent(r, f)
+        edwin = self._person('Edwin Pryor', 'M')
+        frank = self._person('Frank S. Bradford', 'M')
+        self._claim('residence', 'Fairview', [edwin, f], source='S-6000000c01')
+        self._claim('residence', 'Easton', [frank, edwin], source='S-6000000c02')
+        self._titles['S-6000000c01'] = '1900 census, Fairview'
+        self._titles['S-6000000c02'] = 'Easton letter'
+        body = self._body(self._build(r))
+        shares = body.split('**Shares a record with the family (2 people):**')[1]
+        self.assertIn('Frank S. Bradford', shares)
+        frank = next(ln for ln in shares.splitlines() if ln.startswith('- Frank'))
+        # The line starts from the listed person's own record, then the one
+        # that reaches the family.
+        self.assertIn('named with Edwin Pryor in Easton letter [s-6000000c02]', frank)
+        self.assertIn('Edwin Pryor is named with Calvin George Hartley in 1900 census, '
+                      'Fairview [s-6000000c01]', frank)
+        self.assertLess(frank.index('Easton letter'), frank.index('1900 census'))
+        self.assertIn('(2 steps from the family)', frank)
+        self.assertNotIn('**Touches nobody', body)
+
+    def test_a_record_that_says_no_marriage_was_found_shares_nothing(self) -> None:
+        r = self._person('Thomas Edward Hartley', 'M')
+        f = self._person('Calvin George Hartley', 'M')
+        self._parent(r, f)
+        nora = self._person('Nora Pryor', 'F')
+        self._claim('marriage', 'No marriage found', [f, nora], negated=True,
+                    roles=f'    spouse: [{f}, {nora}]\n', source='S-6000000c04')
+        body = self._body(self._build(r))
+        self.assertNotIn('**Shares a record with the family', body)
+        self.assertIn('**Touches nobody in the family (1 person):**', body)
+
+    def test_a_record_naming_too_many_people_is_not_a_shared_record(self) -> None:
+        r = self._person('Thomas Edward Hartley', 'M')
+        f = self._person('Calvin George Hartley', 'M')
+        self._parent(r, f)
+        crowd = [self._person(f'Mourner{i} Easton', 'M') for i in range(15)]
+        self._claim('note', 'Fairview cemetery list', [f, *crowd], source='S-6000000c03')
+        body = self._body(self._build(r))
+        self.assertNotIn('**Shares a record with the family', body)
+        self.assertIn('**Touches nobody in the family (15 people):**', body)
 
     def test_a_neighbor_tie_connects_a_person(self) -> None:
         r = self._person('Thomas Edward Hartley', 'M')
@@ -2597,6 +2682,7 @@ class LooseEndsSectionTests(unittest.TestCase):
         body = self._body(self._build(r))
         self.assertIn('2 of these 2 are named on family ties', body)
         self._claims.clear()
+        self._claim_source.clear()
         self._parent(r, f)
         self._claim('marriage', 'Ann married Bob', [a, b], status='suggested',
                     parked=True, roles=f'    spouse: [{a}, {b}]\n')

@@ -1023,6 +1023,118 @@
       '/media/' + pick[1] + '?client=trees-mediaservice&imageQuality=hq';
   }
 
+  // A shared item whose file is a PDF (a scanned will or deed, issue #901):
+  // the viewer draws its pages on a <canvas>, and the page has no <img> of it.
+  // The file is the PDF the page fetched from Ancestry's media service, at
+  // /api/media/retrieval/v2/stream/namespaces/{ns}/media/{mediaId}.pdf?client=…
+  // - an address the page names only in its own requests. `urls` are those
+  // requests (the page's performance entries); the one for THIS item's PDF is
+  // returned, with its query, on the page's own site (`origin`), so the
+  // signed-in session the fetch carries goes nowhere else. null when the page
+  // has not fetched it (or the browser keeps no record of it).
+  const ANC_MEDIA_PDF_RE = new RegExp('^/api/media/retrieval/v2/stream/namespaces/(\\d+)/media/(' + ANC_GUID +
+    ')\\.pdf$', 'i');
+
+  function ancMediaPdfUrl(urls, mediaId, origin) {
+    const want = String(mediaId || '').toLowerCase();
+    const site = String(origin || 'https://www.ancestry.com');
+    if (!want || !urls) return null;
+    for (const raw of urls) {
+      let u;
+      try {
+        u = new URL(String(raw || ''), site);
+      } catch (e) {
+        continue;
+      }
+      const m = ANC_MEDIA_PDF_RE.exec(u.pathname);
+      if (m && m[2].toLowerCase() === want) return site + u.pathname + u.search;
+    }
+    return null;
+  }
+
+  // The same PDF from the viewer's own media-info answer (/api/media/viewer/…,
+  // JSON whose layout Ancestry does not publish), for when the page's requests
+  // are not on record: an address of this item's stream anywhere in it; or,
+  // in the part of it about this item (an object one of whose values is its
+  // media id), a numeric namespace and a file type that says PDF. The address
+  // is then built as the viewer asks for it. Whatever it names is fetched only
+  // from the page's own site, and kept only if what comes back is a PDF
+  // (content.js fetchAncestryPhoto). null otherwise.
+  const ANC_MEDIA_PDF_ANY_RE = new RegExp('/api/media/retrieval/v2/stream/namespaces/(\\d+)/media/(' + ANC_GUID +
+    ')\\.pdf(?:[?#][^\\s"]*)?', 'i');
+  const ANC_MEDIA_NS_KEY_RE = /^(name[-_ ]?space|ns)(id)?$/i;
+  const ANC_MEDIA_TYPE_KEY_RE = /^(mime[-_ ]?type|content[-_ ]?type|media[-_ ]?type|file[-_ ]?type|type|ext|extension|format)$/i;
+
+  function ancMediaPdfFromInfo(info, mediaId, origin) {
+    const want = String(mediaId || '').toLowerCase();
+    const site = String(origin || 'https://www.ancestry.com');
+    if (!want || !info || typeof info !== 'object') return null;
+    let found = null;
+    let built = null;
+    const seen = [];
+    const walk = (node, depth) => {
+      if (found || !node || typeof node !== 'object' || depth > 12 || seen.indexOf(node) >= 0) return;
+      seen.push(node);
+      const values = Array.isArray(node) ? node : Object.keys(node).map((k) => node[k]);
+      for (const v of values) {
+        if (typeof v !== 'string') continue;
+        const m = ANC_MEDIA_PDF_ANY_RE.exec(v);
+        if (m && m[2].toLowerCase() === want) {
+          found = ancMediaPdfUrl([m[0]], want, site);
+          return;
+        }
+      }
+      if (!built && !Array.isArray(node) && values.some((v) => typeof v === 'string' && v.trim().toLowerCase() === want)) {
+        let ns = null;
+        let pdf = false;
+        for (const k of Object.keys(node)) {
+          const v = node[k];
+          if (ANC_MEDIA_NS_KEY_RE.test(k) && /^\d+$/.test(String(v).trim())) ns = String(v).trim();
+          if (ANC_MEDIA_TYPE_KEY_RE.test(k) && /^(application\/pdf|\.?pdf)$/i.test(String(v).trim())) pdf = true;
+        }
+        if (ns && pdf) {
+          built = site + '/api/media/retrieval/v2/stream/namespaces/' + ns + '/media/' + want + '.pdf?client=trees-mediaservice';
+        }
+      }
+      for (const v of values) walk(v, depth + 1);
+    };
+    walk(info, 0);
+    return found || built;
+  }
+
+  // Whether the viewer draws the item on a <canvas>, as it does a PDF's
+  // pages (issue #901): a document, not a photo still on its way. Only a
+  // canvas the size of a page counts (at least 200 by 200, by its attributes
+  // or, on the live page, its own width and height), and never one in the
+  // site's header or navigation or in the Details panel: a small canvas
+  // anywhere on the page (a tracker, an icon) would otherwise make a photo
+  // still loading into a document.
+  const ANC_MEDIA_PAGE_CANVAS_MIN = 200;
+
+  function ancMediaShowsDocument(root) {
+    const size = (el, name) => {
+      const own = Number(el[name]);
+      if (own > 0) return own;
+      return Number(String((el.getAttribute && el.getAttribute(name)) || '').trim()) || 0;
+    };
+    let found = false;
+    (function walk(n) {
+      for (const c of (n && n.childNodes) || []) {
+        if (found) return;
+        if (c.nodeType !== 1 || ancIsSeenItNode(c)) continue;
+        const tag = ancTag(c);
+        if (tag === 'HEADER' || tag === 'NAV' || c.id === ANC_MEDIA_PANEL_ID) continue;
+        if (tag === 'CANVAS' && size(c, 'width') >= ANC_MEDIA_PAGE_CANVAS_MIN &&
+          size(c, 'height') >= ANC_MEDIA_PAGE_CANVAS_MIN) {
+          found = true;
+          return;
+        }
+        walk(c);
+      }
+    })(root);
+    return found;
+  }
+
   // The labels of the photo's Details panel, as the page shows them.
   const ANC_MEDIA_LABELS = [
     ['title', /^title$/i],
@@ -1452,8 +1564,13 @@
 
   // The whole shared photo from its viewer page (`root`: the document, or a
   // stand-in tree): { ok, media: { mediaId, treeId, personId, url, title,
-  // imageUrl, fileStem }, details }. `opts.title` is the document title (the photo's
-  // title, as whoever shared it wrote it); `opts.origin` the site origin.
+  // imageUrl, pdf?, fileStem }, details }. `opts.title` is the document title (the photo's
+  // title, as whoever shared it wrote it); `opts.origin` the site origin;
+  // `opts.resources` the addresses the page has fetched (its performance
+  // entries). An item with no picture of it on the page, whose file is a PDF
+  // the page fetched or which the viewer draws on a <canvas>, is a document:
+  // `pdf: true`, and `imageUrl` is that PDF's address, or null when the page's
+  // requests do not name it (issue #901).
   function ancMediaFrom(root, href, opts) {
     const o = opts || {};
     const id = ancParseMediaPage(href);
@@ -1466,6 +1583,11 @@
     } catch (e) {
       /* parsed above */
     }
+    const site = o.origin || origin;
+    const image = ancMediaImageUrl(root, id.mediaId, site);
+    const pdfUrl = image ? null : ancMediaPdfUrl(o.resources, id.mediaId, site);
+    const file = pdfUrl || (!image && ancMediaShowsDocument(root))
+      ? { imageUrl: pdfUrl, pdf: true } : { imageUrl: image };
     if (!ancMediaPanelIsFor(root, id.mediaId, details)) {
       // The panel is on another item: none of it. What names this item -
       // its address, its picture and that picture's alt text - is still given
@@ -1474,7 +1596,7 @@
         ok: false, transient: true, behind: true, error: ANC_MEDIA_PANEL_BEHIND,
         media: Object.assign({}, id, {
           title: ancMediaOwnAlts(root, id.mediaId)[0] || docTitle || null,
-          imageUrl: ancMediaImageUrl(root, id.mediaId, o.origin || origin),
+          ...file,
           fileStem: ancPhotoFileStem(id.mediaId),
         }),
       };
@@ -1483,7 +1605,7 @@
       ok: true,
       media: Object.assign({}, id, {
         title: details.title || docTitle || null,
-        imageUrl: ancMediaImageUrl(root, id.mediaId, o.origin || origin),
+        ...file,
         fileStem: ancPhotoFileStem(id.mediaId),
       }),
       details,
@@ -1570,10 +1692,14 @@
   // What a shared item says about itself, for filing: its kind (ancMediaKind:
   // a photo unless its Ancestry category says it is a document), dated by the
   // date its Details give when that is one the archive can read ("1925",
-  // "abt 1925", "12 Jun 1925"), else no date - never a guess.
-  function ancMediaHints(details) {
+  // "abt 1925", "12 Jun 1925"), else no date - never a guess. An item whose
+  // file is a PDF (`pdf`, ancMediaFrom) is a document whatever its category
+  // says: what its title says (recordHints), else other (issue #901).
+  function ancMediaHints(details, pdf) {
     const d = details || {};
-    return { sourceType: ancMediaKind(d.category, d.title), sourceDate: ancDateToEdtf(d.date) || null, sourceClass: null };
+    let kind = ancMediaKind(d.category, d.title);
+    if (pdf && kind === 'photo') kind = recordHints(String(d.title || '')).sourceType || 'other';
+    return { sourceType: kind, sourceDate: ancDateToEdtf(d.date) || null, sourceClass: null };
   }
 
   // The name the photo is filed under, without its extension. It lands in the
@@ -1622,22 +1748,94 @@
   // who it is linked to - never the "Saved by" list of other members), so it
   // files as a photo. The readers are in the ancestry block above.
 
+  // The addresses the page has fetched, as the browser records them (its
+  // performance entries): where a shared PDF's file is named (#901). Empty
+  // where the browser keeps no such record.
+  function ancPageRequests() {
+    try {
+      if (typeof performance === 'undefined' || !performance.getEntriesByType) return [];
+      return performance.getEntriesByType('resource').map((e) => String(e.name || ''));
+    } catch (e) {
+      return [];
+    }
+  }
+
   function ancestryPhotoInfo() {
     const info = ancMediaFrom(document, location.href, {
       title: document.title,
       origin: location.origin,
       hidden: ANC_CSS.hidden,
       block: ANC_CSS.block,
+      resources: ancPageRequests(),
     });
     if (!info.ok) return info;
-    info.hints = ancMediaHints(info.details);
+    info.hints = ancMediaHints(info.details, info.media.pdf);
     return info;
+  }
+
+  // A shared PDF the page's requests do not name: ask the viewer's own
+  // media-info service (the call the page itself makes), in her session, on
+  // this site only, and read the PDF's address from its answer
+  // (ancMediaPdfFromInfo). { url } when an answer names it; { url: null }
+  // when the service answered and named none; { failed } - in the image
+  // fetch's own shape, so a batch slows down, or stops for a lost login or
+  // connection, exactly as for a picture - when Ancestry refused, asked to
+  // slow down, was busy, or the connection broke off. Nothing more is asked
+  // after such an answer.
+  async function ancPdfFromViewer(here) {
+    if (!here.treeId) return { url: null };
+    const asks = [
+      location.origin + '/api/media/viewer/api/trees/' + here.treeId + '/media/' + here.mediaId,
+      location.origin + '/api/media/viewer/v2/trees/' + here.treeId + '/media?id=' + here.mediaId,
+    ];
+    for (const ask of asks) {
+      let resp;
+      try {
+        resp = await fetch(ask, { credentials: 'include', headers: { accept: 'application/json' } });
+      } catch (e) {
+        return { failed: brokeOff(e) };
+      }
+      const status = resp ? Number(resp.status) || 0 : 0;
+      if (resp && !resp.ok && (status === 401 || status === 403 || status === 429 || status >= 500)) {
+        return { failed: ancRefusal('document', status) };
+      }
+      if (!resp || !resp.ok) continue; // this service does not know it: the next one
+      try {
+        const url = ancMediaPdfFromInfo(JSON.parse(await resp.text()), here.mediaId, location.origin);
+        if (url) return { url };
+      } catch (e) {
+        /* an answer this cannot read: the next one, or none */
+      }
+    }
+    return { url: null };
+  }
+
+  // Ancestry's refusal of the photo or document, as one shape for both: a
+  // lost login (401, 403) says to sign in; a slow-down (429, 503) says so to
+  // a batch; a 401, a 429 or a server fault may pass.
+  function ancRefusal(what, status) {
+    const why = status === 401 || status === 403
+      ? 'Ancestry refused the ' + what + ' (HTTP ' + status + ') - sign in on this page and press Capture again'
+      : 'Ancestry would not hand over the ' + what + ' (HTTP ' + status + ')';
+    return { ok: false, error: why, status, slowDown: status === 429 || status === 503,
+      transient: status === 401 || status === 429 || status >= 500 };
+  }
+
+  // Whether a file's own first bytes are a PDF's ("%PDF-").
+  async function startsAsPdf(blob) {
+    try {
+      const head = new Uint8Array(await blob.slice(0, 5).arrayBuffer());
+      return String.fromCharCode.apply(null, Array.from(head)) === '%PDF-';
+    } catch (e) {
+      return false;
+    }
   }
 
   // The photo's image, in her session, from Ancestry's own site only: the
   // address ancMediaImageUrl builds is on this page's origin, and is checked
   // again here, so the session goes to no other host. The bytes are kept
-  // exactly as Ancestry sends them. `mediaId` is the photo the panel read;
+  // exactly as Ancestry sends them. An item whose file is a PDF is fetched
+  // the same way, as that PDF (`pdf: true`, ext pdf). `mediaId` is the photo the panel read;
   // the page must still be showing it.
   async function fetchAncestryPhoto(mediaId) {
     const here = ancParseMediaPage(location.href);
@@ -1645,7 +1843,25 @@
       return { ok: false, error: 'the page no longer shows this photo, so it was not fetched - go back to the ' +
         'photo and press Capture again' };
     }
-    const url = ancMediaImageUrl(document, here.mediaId, location.origin);
+    let url = ancMediaImageUrl(document, here.mediaId, location.origin);
+    // No picture of it: a PDF (a scanned will, a deed) the viewer draws page
+    // by page has none. Its file is the PDF the page fetched (#901), else the
+    // one the viewer's media-info answer names - asked only for a document
+    // the page draws, never for a photo still on its way.
+    const fetched = url ? null : ancMediaPdfUrl(ancPageRequests(), here.mediaId, location.origin);
+    const pdf = !!fetched || (!url && ancMediaShowsDocument(document));
+    if (pdf && !fetched) {
+      const asked = await ancPdfFromViewer(here);
+      if (asked.failed) return asked.failed;
+      url = asked.url;
+    } else if (pdf) {
+      url = fetched;
+    }
+    if (!url && pdf) {
+      // Waiting will not bring it: the page has drawn the document already.
+      return { ok: false, document: true, error: 'this item is a document (a PDF Ancestry draws page by page), and ' +
+        'its file could not be found on the page, so it was not fetched' };
+    }
     if (!url) {
       return { ok: false, transient: true, error: 'the photo has not appeared on the page yet - wait until it ' +
         'shows, then press Capture again' };
@@ -1660,16 +1876,22 @@
       return { ok: false, error: 'the photo’s address is not on Ancestry’s own site, so it was not fetched' };
     }
     try {
-      const resp = await fetch(target.href, { credentials: 'include', headers: { accept: 'image/*' } });
-      if (!resp.ok) {
-        const why = resp.status === 401 || resp.status === 403
-          ? 'Ancestry refused the photo (HTTP ' + resp.status + ') - sign in on this page and press Capture again'
-          : 'Ancestry would not hand over the photo (HTTP ' + resp.status + ')';
-        return { ok: false, error: why, status: resp.status, slowDown: resp.status === 429 || resp.status === 503,
-          transient: resp.status === 401 || resp.status === 429 || resp.status >= 500 };
-      }
+      const what = pdf ? 'document' : 'photo';
+      const resp = await fetch(target.href, { credentials: 'include',
+        headers: { accept: pdf ? 'application/pdf' : 'image/*' } });
+      if (!resp.ok) return ancRefusal(what, resp.status);
       const blob = await resp.blob();
       const type = String(blob.type || (resp.headers && resp.headers.get('content-type')) || '').split(';')[0].trim();
+      if (pdf) {
+        // Kept only when it is a PDF, by its own first bytes: Ancestry may
+        // label it as plain bytes, and a sign-in page is never the document.
+        if (!(await startsAsPdf(blob))) {
+          return { ok: false, error: 'Ancestry sent a page instead of the document - sign in on this page and ' +
+            'press Capture again' };
+        }
+        return { ok: true, base64: await blobToBase64(blob), ext: 'pdf', contentType: 'application/pdf', pdf: true,
+          imageUrl: target.href };
+      }
       if (!/^image\//i.test(type)) {
         return { ok: false, error: 'Ancestry sent a page instead of the photo - sign in on this page and press ' +
           'Capture again' };

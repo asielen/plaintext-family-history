@@ -53,7 +53,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `process.py` | fha process: Stage A of the intake pipeline |
 | `reconcile.py` | fha reconcile: heal record inventory paths after files move (TOOLING §9) |
 | `repositories.py` | fha repositories: which archives and record sites hold a place's records in a year (TOOLING §7c). Flags: `--place`, `--country`, `--year`, `--record`, `--topic`, `--access`, `--limit`, `--json`, `--root` all ✓ implemented; read-only, so no `--dry-run`. Exit codes 0 listed, 1 nothing matched, 2 bad arguments, 3 list or index missing |
-| `relate.py` | fha relate: how are two people related? |
+| `relate.py` | fha relate: how are two people related? `--connections` (how records connect two people, SPEC §14), `--suggested`, `--max-named` all ✓ implemented; `--suggested` and `--max-named` turn on `--connections` |
 | `reorganize.py` | fha reorganize: give each multi-file source its own documents folder (SPEC §12.1) |
 | `report.py` | fha report: the session report (research feed) |
 | `scaffold.py` | fha install / fha update-tools: vendor the operating layer into an archive; also writes manifest.json |
@@ -92,6 +92,14 @@ One test at a time, the whole suite takes about an hour on a Windows machine. Sp
 ```
 py -3.14 -m pytest tests -q -n auto --dist loadscope
 ```
+
+While fixing one tool, get first results sooner with the quick run, which leaves out the slowest test files (the ones `tests/ci_durations.json` records at 60 seconds or more, marked `slow` in `tests/conftest.py`):
+
+```
+py -3.14 -m pytest tests -q -n auto --dist loadscope -m "not slow"
+```
+
+Run the full command above before a PR; CI never filters by the mark.
 
 `--dist loadscope` keeps each test class on one worker, so a class's shared setup (`setUpClass`) is built once. CI runs the suite this way, split across five parallel jobs (shards). `tests/ci_shards.py` gives each shard whole test files, balanced by the per-file times in `tests/ci_durations.json`, and `tests/test_ci_shards.py` checks that every test file is in exactly one shard. A new test file runs in whichever shard is lightest. When the shards drift out of balance, download the `junit-shard-*` artifacts from a recent CI run and refresh the times with `py -3.14 tests/ci_shards.py --update junit-shard-*.xml`. A test that writes to a fixed path (the system temp folder, a fixed port, a file in the repo) can collide with another worker, so give each test its own temp folder or port 0.
 
