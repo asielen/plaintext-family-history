@@ -55,6 +55,9 @@ fha relate p-aaaa p-bbbb      # how are these two related?
 fha relate p-aaaa p-bbbb --connections   # how do the records join these two, step by step?
 fha relate p-aaaa --all       # everyone related to this person
 fha relate --cm 450           # which relationships fit 450 cM of shared DNA?
+fha set-aside p-aaaa p-bbbb --reason "the online tree's link was wrong"   # preview taking a family that is not yours out of the archive; add --apply to do it
+fha set-aside --list          # every family you set aside, and the command that puts each back
+fha set-aside --undo 2026-12-14_pryor   # preview putting one back; add --apply to do it
 fha metrics                   # who still lacks a birth, census or marriage record?
 fha metrics "Ann Smith"       # one person's checks in detail, by name or p-id
 fha compare p-aaaa --fact birth   # every record about his birth side by side, to see where they disagree
@@ -141,6 +144,7 @@ Relationships work the same way: under a person, list who they connect to and ho
 | `people/` | The people in your tree, in numbered family-couple folders. |
 | `places/` | The list of places, with their locations (`places.yaml`), and a page for each place you chose to write about. |
 | `events/` | A record for each wedding, funeral or reunion you chose to gather into one, with its story. Appears once you make the first. |
+| `set-aside/` | People and records you took out because they turned out not to be family, one dated folder each, with a MANIFEST.md saying why. Nothing in it is on your site or in your counts; `fha set-aside --undo` puts a folder back. Appears once you set something aside. |
 | `notes/` | Research in progress and your running questions. `notes/records-to-get.md` is your list of records to order or visit, by where you send for them; it never leaves the archive. |
 | `fha.yaml` | The one settings file: where your photos and documents live. If you point one outside the archive, its empty folder inside the archive is removed. |
 | `.fha/` | The program, its site design and the browser add-on. Hidden; you never edit it. |
