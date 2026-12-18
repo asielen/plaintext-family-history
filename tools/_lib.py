@@ -274,6 +274,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    _refuse_unwritable_target  - the read-only-record refusal os.replace skips
 #    _carry_ownership           - give the temp the record's owner/group before it lands
 #    replace_with_retry         - os.replace that waits out a Windows scanner holding the file
+#    read_text_waiting          - a small state file's read that waits out a swap in progress
 #    write_text_exact_atomic    - the record writer: temp + fsync + os.replace
 #    reapply_newline           - restore a record's CRLF/LF convention after a text edit
 #    yaml_inline                - single-line quoted YAML scalar (every surgical writer's rule)
@@ -8482,6 +8483,31 @@ def replace_with_retry(src: str | Path, dst: str | Path) -> None:
             if not retry or attempt == REPLACE_RETRY_ATTEMPTS:
                 raise
             time.sleep(REPLACE_RETRY_DELAY_SECONDS)
+
+
+READ_RETRY_DELAY_SECONDS = 0.02
+
+
+def read_text_waiting(path: str | Path) -> str:
+    """`Path(path).read_text('utf-8')`, retried while Windows refuses the read.
+
+    The reading side of `replace_with_retry`: a read that lands while another
+    command swaps a small state file in (a pending-rebuild log, the index's
+    refresh inputs) is refused for a moment on Windows. Only `PermissionError`,
+    only on Windows, a bounded number of times (well under a second); after
+    the last try the error reaches the caller. A missing file is not waited
+    for: most of these files are usually absent, and waiting would slow every
+    command that looks.
+    """
+    retry = _replace_retries_permission_errors()
+    for attempt in range(1, REPLACE_RETRY_ATTEMPTS + 1):
+        try:
+            return Path(path).read_text(encoding='utf-8')
+        except PermissionError:
+            if not retry or attempt == REPLACE_RETRY_ATTEMPTS:
+                raise
+            time.sleep(READ_RETRY_DELAY_SECONDS)
+    raise AssertionError('unreachable')
 
 
 def write_text_exact_atomic(path: str | Path, text: str) -> None:
@@ -38986,8 +39012,11 @@ def pending_rebuild_read(path: str | Path) -> tuple[dict[str, str], list[tuple[s
     header: dict[str, str] = {}
     entries: list[tuple[str, str]] = []
     damaged = ({PENDING_REBUILD_DAMAGED: 'yes'}, [('*', PENDING_REBUILD_PRIVACY)])
+    # A read refused while another command swaps the log in would read as
+    # damaged, and `pending_rebuild_add` would then write the "every page"
+    # entry back for good: `read_text_waiting` waits the refusal out.
     try:
-        text = Path(path).read_text(encoding='utf-8')
+        text = read_text_waiting(path)
     except FileNotFoundError:
         return header, entries
     except (OSError, UnicodeDecodeError):

@@ -102,6 +102,26 @@ class PendingIndexLintTests(unittest.TestCase):
                 self.assertTrue(damaged)
                 self.assertIn('damaged', _lib.index_pending_note(self.root))
 
+    def test_a_log_locked_for_a_moment_is_not_read_as_damaged(self) -> None:
+        # On Windows a read that lands while another command swaps the log
+        # in is refused for a moment. Read as damaged, a second note would
+        # write "every page" back into the log for good.
+        pending_rebuild_add(self.root, 'index', [('people/a.md', 'duplicate')])
+        log = pending_rebuild_path(self.root, 'index')
+        real = Path.read_text
+        refusals = [PermissionError(13, 'swapping'), PermissionError(13, 'swapping')]
+
+        def read_text(path, *a, **k):
+            if path == log and refusals:
+                raise refusals.pop(0)
+            return real(path, *a, **k)
+
+        with mock.patch.object(Path, 'read_text', read_text), \
+                mock.patch.object(_lib, '_replace_retries_permission_errors', return_value=True):
+            pending_rebuild_add(self.root, 'index', [('people/b.md', 'duplicate')])
+        self.assertEqual(pending_rebuild_read(log)[1],
+                         [('people/a.md', 'duplicate'), ('people/b.md', 'duplicate')])
+
     def test_w205_is_in_the_lint_catalogue_and_kept_by_changed(self) -> None:
         self.assertIn('W205', lint._ALWAYS_KEPT_WITH_CHANGED)
         table = (REPO / 'TOOLING.md').read_text(encoding='utf-8')

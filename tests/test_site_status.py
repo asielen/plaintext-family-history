@@ -18,6 +18,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -651,6 +652,72 @@ class StatusCommand(unittest.TestCase):
         with mock.patch.object(ss, 'pid_alive', return_value=True):
             self.assertEqual(ss.cmd_watch(self.root, out), 0)    # StringIO is not a terminal
         self.assertIn('Person pages', out.getvalue())
+
+    def test_status_during_a_swap_never_says_there_is_no_build(self):
+        # A build rewrites its status file every few seconds. On Windows a
+        # read that lands mid-swap could find the file locked or briefly
+        # missing, and `fha site --status` said no build had ever run, while
+        # the swap itself could be refused by the read and the build's write
+        # lost. Here a writer swaps the file nonstop while `--status`'s read
+        # (the one `--watch` and `--stop` use too) runs over and over.
+        self.put(status(updated=time.time()))
+        stop = threading.Event()
+        writes, lost = [], []
+
+        def write():
+            while not stop.is_set():
+                ok = ss.write_json_atomically(self.root / ss.STATUS_FILE,
+                                              status(updated=time.time()))
+                (writes if ok else lost).append(1)
+
+        writer = threading.Thread(target=write)
+        bad, reads = [], 0
+        writer.start()
+        try:
+            deadline = time.monotonic() + 2.5
+            while time.monotonic() < deadline:
+                data, problem = ss.read_status_checked(self.root)
+                reads += 1
+                if problem is not None or data.get('state') != 'running':
+                    bad.append(problem)
+                time.sleep(0.001)   # `--watch` reads once a second; this is far harder
+        finally:
+            stop.set()
+            writer.join()
+        self.assertGreater(reads, 50)
+        self.assertEqual((bad[:3], len(lost)), ([], 0),
+                         f'{len(bad)} of {reads} reads went wrong; '
+                         f'{len(lost)} of {len(writes) + len(lost)} writes lost to a read')
+
+    def test_a_file_gone_or_locked_for_a_moment_still_reads_as_the_build(self):
+        # What Windows shows a read that lands mid-swap, made certain: the
+        # file is missing at the first look and refused at the second.
+        self.put(status(updated=time.time()))
+        real = Path.read_text
+        hiccups = [FileNotFoundError(2, 'swapping'), PermissionError(13, 'swapping')]
+
+        def read_text(path, *a, **k):
+            if path.name == 'status.json' and hiccups:
+                raise hiccups.pop(0)
+            return real(path, *a, **k)
+
+        out = io.StringIO()
+        with mock.patch.object(Path, 'read_text', read_text), \
+                mock.patch.object(ss, 'pid_alive', return_value=True):
+            ss.cmd_status(self.root, out)
+        self.assertIn('Person pages', out.getvalue())
+        self.assertNotIn('No site build', out.getvalue())
+
+    def test_a_folder_with_no_status_file_says_no_build_without_waiting(self):
+        (self.root / ss.STATUS_FILE).parent.mkdir(parents=True)
+        began = time.monotonic()
+        self.assertEqual(ss.read_status_checked(self.root), (None, 'missing'))
+        self.assertLess(time.monotonic() - began, 1.0)
+        # No site-builds folder at all: the answer comes at once.
+        shutil.rmtree(self.root / ss.STATUS_FILE.parent)
+        began = time.monotonic()
+        self.assertEqual(ss.read_status_checked(self.root), (None, 'missing'))
+        self.assertLess(time.monotonic() - began, 0.2)
 
     def test_status_and_watch_exclude_each_other(self):
         parser = argparse.ArgumentParser()
