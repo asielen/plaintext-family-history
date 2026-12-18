@@ -851,6 +851,7 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path],
         span = frontmatter_fence_span(lines)
         start = span[1] + 1 if span else 0
         rel = _rel(path, arch.root)
+        handled: set[int] = set()
         if span and rel.startswith(('notes/', 'places/')):
             items = [(i, k, v, 'entry' if k in _LIST_FIELDS
                       or not _TOP_KEY_RE.match(lines[i].rstrip('\r')) else 'value')
@@ -861,11 +862,16 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path],
                     continue
                 rid = target(item)
                 if rid:
+                    handled.add(i)
                     list_edits.append({'path': rel, 'line': i + 1, 'field': key, 'id': rid,
                                        'kind': kind})
+        # A header line written as prose (an event's or a note's `summary:`,
+        # a `title:`) can link to someone going, the same as the body can.
+        header = [i for i, key, _v in (_frontmatter_scalars(lines) if span else ())
+                  if key not in ('id', 'aliases') and i not in handled]
         block = _find_claims_block(lines)
         in_region = False
-        for i in range(start, len(lines)):
+        for i in header + list(range(start, len(lines))):
             line = lines[i]
             if block and block[0] <= i <= block[1]:
                 continue

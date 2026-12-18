@@ -842,6 +842,20 @@ class ReviewFixTests(_Base):
                           ('claims', C_CENSUS_PRYORS, 16)])
 
 
+    def test_a_link_in_an_event_summary_is_listed(self) -> None:
+        # The picnic stays (Calvin stays), but its summary links to Nora, who
+        # goes: the plan lists that link with the body links.
+        picnic = self.a.root / f'events/fairview-picnic-1900_{PICNIC_EVENT}.md'
+        picnic.write_text(picnic.read_text(encoding='utf-8').replace(
+            'date: 1900\n', f'date: 1900\nsummary: "Picnic with [[{NORA}|Nora Pryor]]"\n', 1),
+            encoding='utf-8', newline='\n')
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        hits = [(l['line'], l['id'], l['plain']) for l in r.data['links']
+                if l['path'] == f'events/fairview-picnic-1900_{PICNIC_EVENT}.md']
+        self.assertEqual(hits, [(6, NORA, 'Nora Pryor')])
+
 def _index_without_freshness():
     """`open_index_db` that does not insist on freshness, for a test whose
     unreadable file the index would otherwise call a change."""
