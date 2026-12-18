@@ -426,5 +426,145 @@ class ListTests(unittest.TestCase):
         self.assertIn('has no MANIFEST.md, so the tool cannot put it back', err)
 
 
+HARTLEY_CENSUS = 'sources/census/1880-census-fairview-hartley_s-4f5f215e60.md'
+
+
+def _claims_of(text: str) -> list[dict]:
+    return [c for c in _lib.claims_in_text(text) or [] if isinstance(c, dict)]
+
+
+def _manifest_claim_text(a: _Archive, cid: str) -> str:
+    return next(c['text'] for c in a.manifest_data()['claims'] if c['id'] == cid)
+
+
+class EditedClaimTests(_Base):
+    """He corrected a claim that stayed after the set-aside. The undo never
+    gives his words to another claim or puts the old ones back."""
+
+    def test_his_edit_stays_on_his_claim(self) -> None:
+        census = self.a.read(CENSUS)
+        self.assertEqual(census.count('  information: primary'), 1)
+        census = census.replace('  information: primary', '  information: secondary', 1)
+        census = census.replace('  notes: x.', '  notes: Checked the page again.', 1)
+        self.a.write(CENSUS, census)
+        self.a.reindex()
+        code, out, err = self.a.undo('--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        claims = {c['id']: c for c in _claims_of(self.a.read(CENSUS))}
+        self.assertEqual(claims[C_CENSUS_SHARED]['information'], 'secondary')
+        self.assertEqual(claims[C_CENSUS_SHARED]['notes'], 'Checked the page again.')
+        # The claims that left come back as they were, word for word.
+        for cid in (C_CENSUS_PRYORS, C_CENSUS_NEIGHBOR):
+            self.assertEqual(claims[cid]['information'], 'primary', cid)
+            self.assertEqual(claims[cid]['notes'], 'x.', cid)
+        self.assertIn(f'{CENSUS} near line 20', out)
+        self.assertTrue((self.a.folder() / 'PUT-BACK-BY-HAND.md').is_file())
+
+
+class ClaimAlreadyBackTests(_Base):
+    """A claim he already pasted back by hand from the manifest is never put
+    back a second time."""
+
+    def check_once(self, rel: str) -> None:
+        text = _manifest_claim_text(self.a, C_CENSUS_PRYORS)
+        target = self.a.read(rel)
+        at = target.rindex('```')
+        self.a.write(rel, target[:at] + '\n' + text + target[at:])
+        self.a.reindex()
+        code, out, err = self.a.undo()
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertIn(f'{C_CENSUS_PRYORS} is already back', out)
+        code, out, err = self.a.undo('--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        found = [path for path in (CENSUS, HARTLEY_CENSUS)
+                 for c in _claims_of(self.a.read(path)) if c.get('id') == C_CENSUS_PRYORS]
+        self.assertEqual(found, [rel])
+        self.assertIn(C_CENSUS_NEIGHBOR, {c['id'] for c in _claims_of(self.a.read(CENSUS))})
+
+    def test_pasted_into_the_same_record(self) -> None:
+        self.check_once(CENSUS)
+
+    def test_pasted_into_another_record(self) -> None:
+        self.check_once(HARTLEY_CENSUS)
+
+
+class DocumentsDriveTests(_Base):
+    """The documents drive not connected: the undo waits for it."""
+
+    def test_refused_and_nothing_moves(self) -> None:
+        (self.a.root / 'documents').rename(self.a.root / 'documents-unplugged')
+        before = self.a.records_hash()
+        code, _out, err = self.a.undo('--apply')
+        self.assertNotEqual(code, EXIT_CLEAN)
+        self.assertIn('The documents folder', err)
+        self.assertIn('Nothing was written.', err)
+        self.assertEqual(self.a.records_hash(), before)
+
+
+@unittest.skipUnless(sys.platform == 'win32', 'junctions are a Windows thing')
+class JunctionTests(_Base):
+    """Tidying the folder away never follows a link out of it."""
+
+    def test_an_empty_folder_through_a_junction_is_left(self) -> None:
+        import _winapi
+        import os
+        import shutil
+        import tempfile
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside, True)
+        (outside / 'inner').mkdir()
+        link = self.a.folder() / 'linked'
+        _winapi.CreateJunction(str(outside), str(link))
+        self.addCleanup(lambda: os.path.lexists(link) and os.rmdir(link))
+        code, out, err = self.a.undo('--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertTrue((outside / 'inner').is_dir())
+        self.assertTrue(link.exists())
+        self.assertNotIn('are removed', out)
+        self.assertIn('is left in place', out)
+
+
+class DamagedManifestTests(_Base):
+
+    def damage(self, old: str, new: str) -> None:
+        path = self.a.folder() / 'MANIFEST.md'
+        text = path.read_text(encoding='utf-8')
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, 1), encoding='utf-8', newline='\n')
+
+    def test_list_carries_on_past_a_damaged_folder(self) -> None:
+        self.a.write('set-aside/2026-01-03_cole/MANIFEST.md',
+                     '# Set aside\n\n```yaml\nrecords: 5\nmoves: 5\n```\n')
+        code, out, err = self.a.cli('--list')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertIn('set-aside/2026-01-03_cole/', out)
+        self.assertIn('could not be read', out)
+        self.assertIn(f'set-aside --undo {self.a.name}', out)
+
+    def test_undo_refuses_a_damaged_list_plainly(self) -> None:
+        self.damage('deleted_views:\n- people/', 'deleted_views: 5\nold_views:\n- people/')
+        code, out, err = self.a.undo()
+        self.assertNotEqual(code, EXIT_CLEAN)
+        self.assertNotIn('Traceback', out + err)
+        self.assertIn('cannot be read safely', err)
+
+    def test_a_changed_line_outside_the_record_folders_is_refused(self) -> None:
+        self.damage('- file: notes/questions.md', '- file: fha.yaml')
+        code, _out, err = self.a.undo()
+        self.assertNotEqual(code, EXIT_CLEAN)
+        self.assertIn('outside the record folders (fha.yaml)', err)
+
+    def test_a_document_move_outside_its_folder_is_refused(self) -> None:
+        census_jpg = apply_fixture.CENSUS_JPG
+        self.damage(f'to: documents/_set-aside/{self.a.name}/{MARRIAGE_JPG.split("/", 1)[1]}',
+                    f'to: {census_jpg}')
+        before = self.a.records_hash()
+        code, _out, err = self.a.undo('--apply')
+        self.assertNotEqual(code, EXIT_CLEAN)
+        self.assertIn('cannot be read safely', err)
+        self.assertEqual(self.a.records_hash(), before)
+        self.assertTrue((self.a.root / census_jpg).is_file())
+
+
 if __name__ == '__main__':
     unittest.main()

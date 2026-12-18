@@ -2644,6 +2644,8 @@ def _command_words(ids, group_of, from_file, reason, despite_tie) -> str:
 # anything was left for him.
 
 _UNDO_RECORD_KINDS = ('person', 'source', 'event')
+# The manifest keys `--undo` and `--list` read as lists.
+_MANIFEST_LISTS = ('records', 'claims', 'moves', 'edits', 'deleted_views')
 
 
 def _set_aside_folders(archive_root: Path) -> list[Path]:
@@ -2694,31 +2696,40 @@ def _find_block(lines: list[str], block: list[str], start: int = 0) -> list[int]
     return [p for p in range(start, len(lines) - n + 1) if lines[p:p + n] == block]
 
 
-def _put_lines_back(text: str, runs: list[dict]) -> tuple[str, list[dict], list[dict]]:
+def _put_lines_back(text: str, runs: list[dict],
+                    only: list[dict] | None = None) -> tuple[str, list[dict], list[dict]]:
     """Put each run's `before:` lines back where its `after:` lines are
     (`_line_edits`: a run carries the unchanged line above and below).
-    Read in order of `line:`, a run is looked for nearest where the file as
-    the set-aside left it had it, allowing for lines he added or took out
-    above. Returns (the text, the runs put back, the runs left for a hand
-    fix); a run whose `before:` lines already read there is neither."""
+    Read in order of `line:`, a run goes back only where its place is
+    certain: where the file as the set-aside left it had it (allowing for
+    lines he added or took out above, as the runs before it found), or the
+    one place in the file its lines read. `only` limits which runs are put
+    back (the others still count for where the rest should be). Returns
+    (the text, the runs put back, the runs left for a hand fix, each with
+    `why`); a run whose `before:` lines already read there, in one place,
+    is neither."""
     cur = text.split('\n')
     bare = [_bare(ln) for ln in cur]
     placed: list[tuple[int, int, list[str], dict]] = []
     hand: list[dict] = []
+    wanted = None if only is None else {id(r) for r in only}
     shift = drift = low = 0
     for run in sorted(runs, key=lambda r: r['line']):
         after, before = list(run['after']), list(run['before'])
         expected = run['line'] - 1 + shift
         shift += len(after) - len(before)
+        if wanted is not None and id(run) not in wanted:
+            continue
         hits = _find_block(bare, after, low) if after else []
-        if hits:
-            at = min(hits, key=lambda h: (abs(h - expected - drift), h))
+        at = (expected + drift if expected + drift in hits
+              else hits[0] if len(hits) == 1 else None)
+        if at is not None:
             placed.append((at, len(after), before, run))
             drift, low = at - expected, at + len(after)
             continue
-        if before and _find_block(bare, before):
+        if before and len(_find_block(bare, before)) == 1:
             continue        # already back: put back by hand, or by a run before this one
-        hand.append(run)
+        hand.append(dict(run, why='uncertain' if hits else 'changed'))
     for at, n, before, _run in reversed(placed):
         crlf = any(cur[i].endswith('\r') for i in range(at, at + n))
         ends = at + n == len(cur)
@@ -2743,6 +2754,90 @@ def _append_claim(text: str, claim_text: str) -> str | None:
     return '\n'.join(lines)
 
 
+def _only_adds(cur, new) -> bool:
+    """Does `new` hold everything `cur` does, and add only list entries,
+    map keys holding lists or maps, or a link where `cur` has its plain
+    name? What putting a set-aside's lines back does to a header or a
+    claim: anything else would undo a change he made since."""
+    if isinstance(cur, dict):
+        if not isinstance(new, dict):
+            return False
+        if any(k not in new or not _only_adds(v, new[k]) for k, v in cur.items()):
+            return False
+        return all(isinstance(v, (list, dict)) for k, v in new.items() if k not in cur)
+    if isinstance(cur, list):
+        if not isinstance(new, list):
+            return False
+        j = 0
+        for item in cur:
+            while j < len(new) and not _only_adds(item, new[j]):
+                j += 1
+            if j == len(new):
+                return False
+            j += 1
+        return True
+    if cur == new:
+        return True
+    linked = _as_ref(new)
+    return isinstance(cur, str) and bool(cur) and '[[' in linked and cur in linked
+
+
+def _header_of(text: str):
+    """A record's frontmatter as YAML reads it: {} with none, None when it
+    will not read."""
+    lines = [_bare(ln) for ln in text.split('\n')]
+    span = frontmatter_fence_span(lines)
+    if span is None:
+        return {}
+    try:
+        meta = safe_load_yaml('\n'.join(lines[span[0] + 1:span[1]]))
+    except Exception:  # noqa: BLE001 - a header that will not read
+        return None
+    return meta if isinstance(meta, dict) else ({} if meta is None else None)
+
+
+def _restore_problem(now: str, new: str, left: dict[str, dict], live: set[str]):
+    """Why putting lines back into one record, `now` becoming `new`, is not
+    safe, or None. Every header field and claim he has now must come
+    through with only what the set-aside took off added back; a claim that
+    comes back must read word for word as it left (`left`: id -> the
+    claim as it left) and must not be in the archive already. Returns
+    (why, claim id or '')."""
+    head_now, head_new = _header_of(now), _header_of(new)
+    if head_now is not None and (head_new is None or not _only_adds(head_now, head_new)):
+        return 'his-edit', ''
+    claims_now, claims_new = claims_in_text(now), claims_in_text(new)
+    if claims_now is None:
+        return None
+    if claims_new is None:
+        return 'claims', ''
+
+    def by_id(claims) -> tuple[dict, list[str]]:
+        out, ids = {}, []
+        for c in claims:
+            if isinstance(c, dict) and c.get('id'):
+                cid = normalize_id(str(c['id']))
+                ids.append(cid)
+                out[cid] = c
+        return out, ids
+    was, _ids = by_id(claims_now)
+    will, ids = by_id(claims_new)
+    for cid in ids:
+        if ids.count(cid) > 1:
+            return 'twice', cid
+    for cid, claim in was.items():
+        if cid not in will or not _only_adds(claim, will[cid]):
+            return 'his-edit', ''
+    for cid in will:
+        if cid in was:
+            continue
+        if cid in live:
+            return 'claim-back', cid
+        if left.get(cid) != will[cid]:
+            return 'his-edit', ''
+    return None
+
+
 def _claim_ids(text: str) -> set[str] | None:
     claims = claims_in_text(text)
     if claims is None:
@@ -2759,8 +2854,16 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
     folder_rel = f'{SET_ASIDE_DIR}/{folder.name}'
     manifest_path = folder / SET_ASIDE_MANIFEST
     data = _read_set_aside_manifest(manifest_path) if manifest_path.is_file() else {}
+
+    def damaged(what: str) -> _Refused:
+        return _Refused(f'{folder_rel}/{SET_ASIDE_MANIFEST} has {what}, so it cannot be read '
+                        'safely. Put the folder back by hand from its plain words, or restore '
+                        'the manifest from your backup. Nothing was written.', 'bad-manifest')
+    for key in _MANIFEST_LISTS:
+        if data.get(key) is not None and not isinstance(data[key], list):
+            raise damaged(f'a `{key}:` that is not a list')
     raw_moves = data.get('moves')
-    if not isinstance(raw_moves, list) or not raw_moves:
+    if not raw_moves:
         why = ('has no MANIFEST.md' if not manifest_path.is_file() else
                'has a MANIFEST.md that does not list its moves (it was not written by '
                '`fha set-aside --apply`, or it was changed by hand)')
@@ -2775,14 +2878,10 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
                        'of a set-aside cannot move back here. Run it in the full archive. '
                        'Nothing was written.', 'working-copy')
 
-    def damaged(what: str) -> _Refused:
-        return _Refused(f'{folder_rel}/{SET_ASIDE_MANIFEST} has {what}, so it cannot be read '
-                        'safely. Put the folder back by hand from its plain words, or restore '
-                        'the manifest from your backup. Nothing was written.', 'bad-manifest')
-
-    moves, back, taken, notes, elsewhere = [], [], [], [], []
-    live = live_record_ids(archive_root)
-    documents_root = resolve_path('documents', config, archive_root)
+    # Every move checked before anything is looked at on disk: a record
+    # went to `set-aside/{folder}/` under the path it had, a document file
+    # to `documents/_set-aside/{folder}/` under its path in the root.
+    checked = []
     for m in raw_moves:
         if not isinstance(m, dict):
             raise damaged('a move that is not a from/to pair')
@@ -2790,8 +2889,35 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
         old, new = _safe_rel(m.get('from')), _safe_rel(m.get('to'))
         if not old or not new:
             raise damaged(f'a move with a path this tool would not write ({m!r})')
-        if kind != 'document' and not new.startswith(folder_rel + '/'):
-            raise damaged(f'a record move that is not into the folder itself ({new})')
+        head, _sep, rest = old.partition('/')
+        if kind == 'document':
+            if head != 'documents' or not rest or rest.split('/')[0] == DOCUMENTS_SET_ASIDE_DIR \
+                    or new != f'documents/{DOCUMENTS_SET_ASIDE_DIR}/{folder.name}/{rest}':
+                raise damaged(f'a document move that is not into its own set-aside folder '
+                              f'({old} to {new})')
+        elif kind in _UNDO_RECORD_KINDS + ('research',):
+            if head not in ('people', 'sources', 'events') or new != f'{folder_rel}/{old}':
+                raise damaged(f'a record move that is not into the folder itself '
+                              f'({old} to {new})')
+        else:
+            raise damaged(f'a move of a kind this tool does not write ({kind!r})')
+        checked.append((kind, old, new))
+
+    documents_root = resolve_path('documents', config, archive_root)
+    documents = [(old, new) for kind, old, new in checked if kind == 'document']
+    if documents:
+        held = documents_root / DOCUMENTS_SET_ASIDE_DIR / folder.name
+        if not documents_root.is_dir() or not (
+                held.is_dir() or any(resolve_path(old, config, archive_root).exists()
+                                     for old, _new in documents)):
+            where = documents_root if not documents_root.is_dir() else held
+            raise _Refused(f'The documents folder ({where}) is not there, so the document files '
+                           'set aside cannot move back. Connect the drive it is on, then run the '
+                           'same command again. Nothing was written.', 'documents-root')
+
+    moves, back, taken, notes, elsewhere = [], [], [], [], []
+    live = live_record_ids(archive_root)
+    for kind, old, new in checked:
         if kind == 'document':
             src = resolve_path(new, config, archive_root)
             dest = resolve_path(old, config, archive_root)
@@ -2828,11 +2954,6 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
               '`fha find <id>` shows where it is now: keep one of the two, delete the set-aside '
               'copy if that one is it, then run the same command again. Nothing was written.',
             'back-elsewhere')
-    if any(m['kind'] == 'document' for m in moves) and not documents_root.is_dir():
-        raise _Refused(f'The documents folder ({documents_root}) is not there, so the document '
-                       'files set aside cannot move back. Connect the drive it is on, then run '
-                       'the same command again. Nothing was written.', 'documents-root')
-
     # The lines of the records that stay, put back run by run.
     runs_by_file: dict[str, list[dict]] = collections.defaultdict(list)
     for run in data.get('edits') or ():
@@ -2841,9 +2962,21 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
                 or not isinstance(run.get('before'), list) \
                 or not isinstance(run.get('after'), list):
             raise damaged('a changed-lines entry without its file, line, before and after')
+        if rel.split('/')[0] not in _RECORD_DIRS:
+            raise damaged(f'a changed-lines entry for a file outside the record folders ({rel})')
         runs_by_file[rel].append({'file': rel, 'line': run['line'],
                                   'before': [str(x) for x in run['before']],
                                   'after': [str(x) for x in run['after']]})
+    # The claims that left, as they read when they left.
+    left_claims: dict[str, dict] = {}
+    for c in data.get('claims') or ():
+        if isinstance(c, dict) and c.get('id') and isinstance(c.get('text'), str):
+            try:
+                parsed = safe_load_yaml(c['text'])
+            except Exception:  # noqa: BLE001 - a hand-damaged entry: never matched
+                parsed = None
+            if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
+                left_claims[normalize_id(str(c['id']))] = parsed[0]
     texts: dict[str, str] = {}
     now: dict[str, str] = {}
     lines_back, hand = [], []
@@ -2852,16 +2985,25 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
         if text is None:
             hand += [dict(r, why='gone') for r in runs]
             continue
-        new, put, left = _put_lines_back(text, runs)
-        if _claim_ids(text) is not None and _claim_ids(new) is None:
-            # The lines put back would leave claims that do not read: left
-            # whole for him, the file as he has it.
-            hand += [dict(r, why='claims') for r in runs]
-            new, put = text, []
-        else:
-            hand += [dict(r, why='changed') for r in left]
+        # Run by run, each kept only while the record still reads as he
+        # left it with every run kept so far put back (`_restore_problem`).
+        kept: list[dict] = []
+        new = text
+        for run in sorted(runs, key=lambda r: r['line']):
+            trial, put, left = _put_lines_back(text, runs, kept + [run])
+            if left:
+                hand += left
+                continue
+            if not put:
+                continue            # already back
+            problem = _restore_problem(text, trial, left_claims, live)
+            if problem:
+                hand.append(dict(run, why=problem[0], claim_back=problem[1]))
+                continue
+            kept.append(run)
+            new = trial
         now[rel], texts[rel] = text, new
-        lines_back += [{'file': rel, 'line': r['line']} for r in put]
+        lines_back += [{'file': rel, 'line': r['line']} for r in sorted(kept, key=lambda r: r['line'])]
 
     # The claims that left: back through their lines above, else at the
     # end of their source's `## Claims`.
@@ -2873,6 +3015,8 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
         rel = _safe_rel(c.get('file'))
         if not rel:
             continue
+        if rel.split('/')[0] != 'sources':
+            raise damaged(f'a claim whose record is outside sources/ ({rel})')
         if rel not in texts:
             text = _read_or_none(archive_root / rel)
             if text is None:
@@ -2884,7 +3028,7 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
             if cid not in (_claim_ids(now[rel]) or set()):
                 claims_back.append({'id': cid, 'file': rel})
             continue
-        if cid in live:
+        if cid in live or any(cid in (_claim_ids(text) or set()) for text in texts.values()):
             notes.append(f'claim {fmt_id_display(cid)} is in another record again, so it was '
                          f'not put back into {rel}')
             continue
@@ -2935,6 +3079,23 @@ def _hand_fix_copy(rel: str, runs: list[dict]) -> str:
     return '\n'.join(out)
 
 
+_HAND_WHY = {
+    'changed': 'they were changed after the set-aside',
+    'uncertain': 'the same lines read in more than one place, so where they go is not certain',
+    'his-edit': 'putting them back would undo a change you made since',
+    'claims': 'putting them back would leave its claims unreadable',
+}
+
+
+def _hand_why(run: dict) -> str:
+    cid = fmt_id_display(run.get('claim_back') or '')
+    if run['why'] == 'twice':
+        return f'claim {cid} is already back in this record'
+    if run['why'] == 'claim-back':
+        return f'claim {cid} is already back, in another record'
+    return _HAND_WHY.get(run['why'], 'they were changed after the set-aside')
+
+
 def _hand_fix_line(run: dict, copy: str) -> str:
     if run.get('claim'):
         where = ('the record is not there any more' if run['why'] == 'claim-gone'
@@ -2944,10 +3105,8 @@ def _hand_fix_line(run: dict, copy: str) -> str:
     if run['why'] == 'gone':
         return (f'{run["file"]} is not there any more, so its lines near line {run["line"]} '
                 f'were not put back. They are in {copy}.')
-    why = ('putting them back would leave its claims unreadable' if run['why'] == 'claims'
-           else 'they were changed after the set-aside')
-    return (f'{run["file"]} near line {run["line"]}: not put back, because {why}. The lines '
-            f'as they were are in {copy}: compare and copy back what you want.')
+    return (f'{run["file"]} near line {run["line"]}: not put back, because {_hand_why(run)}. '
+            f'The lines as they were are in {copy}: compare and copy back what you want.')
 
 
 def _undo_note(plan: dict, copies: dict[str, str]) -> str:
@@ -2975,19 +3134,27 @@ def _is_link(path: Path) -> bool:
         return True
 
 
-def _prune_empty(top: Path) -> None:
+def _prune_empty(top: Path) -> bool:
     """Remove `top` and the folders under it that are empty, deepest
-    first, never through a link."""
-    if not top.is_dir() or _is_link(top):
-        return
-    for dirpath, dirnames, _files in os.walk(top, topdown=False):
-        for name in dirnames:
-            path = Path(dirpath) / name
-            if not _is_link(path):
-                with contextlib.suppress(OSError):
-                    path.rmdir()
-    with contextlib.suppress(OSError):
+    first. A link or junction is never gone into or removed, so a folder
+    holding one stays. True when `top` is gone (or was never there)."""
+    if not os.path.lexists(top):
+        return True
+    if _is_link(top) or not top.is_dir():
+        return False
+    try:
+        entries = list(os.scandir(top))
+    except OSError:
+        return False
+    for entry in entries:
+        path = Path(entry.path)
+        if not _is_link(path) and entry.is_dir(follow_symlinks=False):
+            _prune_empty(path)
+    try:
         top.rmdir()
+    except OSError:
+        return False
+    return True
 
 
 def run_undo(archive_root: Path, fha_config: dict, folder: str, *,
@@ -3072,7 +3239,7 @@ def _undo_apply(archive_root: Path, result: Result, plan: dict) -> Result:
         if not _set_aside_folders(archive_root):
             _prune_empty(archive_root / SET_ASIDE_DIR)
     documents_folder = plan['documents_root'] / DOCUMENTS_SET_ASIDE_DIR
-    _prune_empty(documents_folder / plan['name'])
+    documents_gone = _prune_empty(documents_folder / plan['name'])
     if not _is_link(documents_folder):
         with contextlib.suppress(OSError):
             documents_folder.rmdir()        # only when empty
@@ -3080,6 +3247,9 @@ def _undo_apply(archive_root: Path, result: Result, plan: dict) -> Result:
     data = result.data
     data['status'] = 'undone'
     data['kept'] = left
+    data['left_in_place'] = [rel for rel, gone in (
+        (folder_rel, left or not os.path.lexists(folder)),
+        (f'documents/{DOCUMENTS_SET_ASIDE_DIR}/{plan["name"]}', documents_gone)) if not gone]
     for e in edited:
         result.note_changed(e['path'])
     for m in moves:
@@ -3105,6 +3275,10 @@ def run_list(archive_root: Path) -> Result:
         manifest = folder / SET_ASIDE_MANIFEST
         data = _read_set_aside_manifest(manifest) if manifest.is_file() else {}
         day = re.match(r'^(\d{4}-\d{2}-\d{2})', folder.name)
+        damaged = [key for key in _MANIFEST_LISTS
+                   if data.get(key) is not None and not isinstance(data[key], list)]
+        if damaged:
+            data = {'date': data.get('date')}
         records = [r for r in data.get('records') or () if isinstance(r, dict) and r.get('id')]
         kinds = collections.Counter(id_type_of(normalize_id(str(r['id']))) for r in records)
         moves = [mv for mv in data.get('moves') or () if isinstance(mv, dict)]
@@ -3122,6 +3296,7 @@ def run_list(archive_root: Path) -> Result:
             'counts': {'people': kinds.get('P', 0), 'sources': kinds.get('S', 0),
                        'events': kinds.get('E', 0)},
             'has_manifest': manifest.is_file(),
+            'damaged': damaged,
             'can_undo': bool(moves),
             'records_in_folder': in_folder,
             'by_hand_note': (f'{SET_ASIDE_DIR}/{folder.name}/{_BY_HAND_NOTE}'
@@ -3158,6 +3333,12 @@ def _print_list(data: dict) -> None:
             out.append('    It has no MANIFEST.md saying why or what went: move its records '
                        'back by hand (each keeps the path it had under the folder).')
             continue
+        if f.get('damaged'):
+            out.append('    Its MANIFEST.md could not be read (' + _join(
+                f'`{key}:` is not a list' for key in f['damaged']) + '): put it back by hand '
+                '(each record keeps the path it had under the folder), or restore the '
+                'manifest from your backup.')
+            continue
         if f['reason']:
             out.append(f"    Why: {f['reason']}")
         who = f['people'] or f['titles']
@@ -3179,9 +3360,8 @@ def _hand_line_short(run: dict) -> str:
         return (f"claim {fmt_id_display(run['claim'])} of {run['file']}: "
                 + ('the record is not there' if run['why'] == 'claim-gone'
                    else 'its ## Claims block was not found'))
-    why = {'gone': 'the file is not there',
-           'claims': 'its claims would not read with the lines put back'}.get(
-        run['why'], 'changed since the set-aside')
+    why = ('the file is not there' if run['why'] == 'gone'
+           else 'changed since the set-aside' if run['why'] == 'changed' else _hand_why(run))
     return f"{run['file']} near line {run['line']}: {why}"
 
 
@@ -3232,6 +3412,11 @@ def _print_undo(data: dict) -> None:
         if data.get('kept'):
             out.append(f"Done. {data['folder']}/ is kept, with {_BY_HAND_NOTE} listing what is "
                        'left for you to put back by hand.')
+        elif data.get('left_in_place'):
+            out.append('Done. Everything is back in its place. '
+                       + _join(f'{rel}/' for rel in data['left_in_place'])
+                       + ' is left in place, because something that is not part of the '
+                       'set-aside is still in it: look inside, and delete it when you are sure.')
         else:
             out.append(f"Done. {data['folder']}/ and its documents folder are removed.")
         if data.get('site_folders'):
