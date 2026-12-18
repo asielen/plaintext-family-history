@@ -53,6 +53,7 @@ CENSUS_SRC = 's-c190000001'     # stays: it still names Calvin
 NOTES_SRC = 's-pn00000001'      # set aside with the Pryors
 C_CENSUS_CALVIN = 'c-c190000001'
 C_LEFT = 'c-c190000002'         # left with the Pryors, into the manifest
+C_NOTES = 'c-pn00000009'        # a claim of the set-aside notes source, in its own file
 
 FOLDER = 'set-aside/2026-12-14_pryor'
 
@@ -117,7 +118,10 @@ class _SetAsideArchive(unittest.TestCase):
         self.write(f'{FOLDER}/sources/other/pryor-family-notes_{NOTES_SRC}.md',
                    f'---\nid: {NOTES_SRC}\ntitle: Pryor family notes\nsource_type: other\n'
                    f'people: ["[[{EDWIN}|Edwin Pryor]]", "[[{CALVIN}|Calvin George Hartley]]"]\n'
-                   f'---\n\n## Notes\n\nEdwin is next door in [[{CENSUS_SRC}]].\n')
+                   f'---\n\n## Claims\n```yaml\n- value: "Edwin farmed in Fairview"\n'
+                   f'  id: {C_NOTES}\n  type: occupation\n  persons: [{EDWIN}]\n'
+                   '  status: accepted\n```\n\n'
+                   f'## Notes\n\nEdwin is next door in [[{CENSUS_SRC}]].\n')
         block = _lib.set_aside_manifest_block(
             '2026-12-14', 'From an online tree; the tie to the Hartleys was disproved',
             f'fha set-aside --group-of {EDWIN} --reason "..."',
@@ -147,7 +151,7 @@ class _SetAsideArchive(unittest.TestCase):
 class ReadSetAsideTests(_SetAsideArchive):
     def test_the_manifest_gives_every_id_its_folder_and_day(self) -> None:
         gone = _lib.read_set_aside(self.root)
-        self.assertEqual(sorted(gone), sorted([EDWIN, NORA, NOTES_SRC, C_LEFT]))
+        self.assertEqual(sorted(gone), sorted([EDWIN, NORA, NOTES_SRC, C_LEFT, C_NOTES]))
         nora = gone[NORA]
         self.assertEqual((nora.folder, nora.date, nora.name),
                          (FOLDER, '2026-12-14', 'Nora Pryor'))
@@ -173,6 +177,37 @@ class ReadSetAsideTests(_SetAsideArchive):
     def test_the_one_wording(self) -> None:
         self.assertEqual(_lib.set_aside_words(_lib.read_set_aside(self.root)[EDWIN]),
                          f'set aside on 14 December 2026: {FOLDER}/MANIFEST.md')
+
+    def test_a_record_put_back_by_hand_at_any_path_is_not_set_aside(self) -> None:
+        self.write(f'people/curated/pryor__nora_{NORA}.md', _person(NORA, 'Nora Pryor'))
+        self.assertNotIn(NORA, _lib.read_set_aside(self.root))
+
+    def test_an_id_a_live_record_keeps_in_its_aliases_is_not_set_aside(self) -> None:
+        # Edwin's record was merged into Calvin's by hand: Calvin holds his id.
+        self.write(f'people/stubs/hartley__calvin_george_{CALVIN}.md',
+                   _person(CALVIN, 'Calvin George Hartley').replace(
+                       'tier: stub\n', f'tier: stub\naliases:\n  - {CALVIN}\n  - {EDWIN}\n'))
+        self.assertNotIn(EDWIN, _lib.read_set_aside(self.root))
+
+    def test_a_written_manifest_date_is_read_whole_and_sorts_by_the_day(self) -> None:
+        text = (self.root / FOLDER / 'MANIFEST.md').read_text(encoding='utf-8')
+        self.write(f'{FOLDER}/MANIFEST.md',
+                   text.replace("date: '2026-12-14'", 'date: 14 December 2026')
+                   .replace('date: 2026-12-14', 'date: 14 December 2026'))
+        # A later folder, set aside again on the 9th: the 14th is still latest.
+        self.write(f'set-aside/2026-12-09_pryor/people/stubs/pryor__edwin_{EDWIN}.md',
+                   _person(EDWIN, 'Edwin Pryor'))
+        edwin = _lib.read_set_aside(self.root)[EDWIN]
+        self.assertEqual((edwin.date, edwin.folder), ('2026-12-14', FOLDER))
+
+    def test_a_folder_with_no_manifest_is_named_as_the_folder(self) -> None:
+        self.write(f'set-aside/2026-12-15_ross/people/stubs/ross__ada_{ADA}.md',
+                   _person(ADA, 'Ada Ross'))
+        words = _lib.set_aside_words(_lib.read_set_aside(self.root)[ADA])
+        self.assertNotIn('MANIFEST.md:', words)
+        self.assertNotIn('2026-12-15_ross/MANIFEST.md', words)
+        self.assertIn('set aside on 15 December 2026, into set-aside/2026-12-15_ross/', words)
+        self.assertIn('has no MANIFEST.md', words)
 
     def test_the_documents_walk_leaves_the_set_aside_folder_out(self) -> None:
         self.write('documents/letters/letter.pdf', 'pdf')
@@ -202,6 +237,65 @@ class LintTests(_SetAsideArchive):
         for finding in w217:
             self.assertIn(f'set aside on 14 December 2026: {FOLDER}/MANIFEST.md',
                           finding.message)
+
+    def test_several_lines_read_as_a_plural(self) -> None:
+        self.write('notes/questions.md',
+                   f'# Questions\n\n## Q: [[{EDWIN}|Edwin Pryor]]?\n\n'
+                   f'## Q: [[{EDWIN}|Edwin]] again?\n')
+        w217 = [f for f in self.codes(self.lint_findings(), 'W217')
+                if Path(f.path).name == 'questions.md']
+        self.assertEqual(len(w217), 1)
+        self.assertTrue(w217[0].message.startswith('Lines 3, 5 still name Edwin Pryor'),
+                        w217[0].message)
+
+    def test_a_record_put_back_by_hand_is_not_warned_about(self) -> None:
+        self.write(f'people/curated/pryor__nora_{NORA}.md', _person(NORA, 'Nora Pryor'))
+        findings = self.lint_findings()
+        self.assertFalse([f for f in self.codes(findings, 'W217') if NORA in f.message])
+        self.assertEqual(self.codes(findings, 'E004', 'E005'), [])
+
+    def test_a_bare_id_in_the_research_log_is_history_but_a_link_still_warns(self) -> None:
+        self.write('notes/research-log.md',
+                   '- date: 2026-12-14\n  question: "who were the Pryors?"\n'
+                   f'  result: partial (disproved; set aside {EDWIN})\n\n'
+                   '- date: 2026-12-15\n'
+                   f'  question: "parents of [[{NORA}|Nora Pryor]]"\n  result: nil\n')
+        log = [f for f in self.codes(self.lint_findings(), 'W217')
+               if Path(f.path).name == 'research-log.md']
+        self.assertEqual(len(log), 1, log)
+        self.assertIn('Nora Pryor', log[0].message)
+        self.assertTrue(log[0].message.startswith('Line 6 '), log[0].message)
+
+    def test_a_claim_that_left_inside_its_source_is_known(self) -> None:
+        # Calvin's census claim corroborates the notes' claim, and his
+        # relationships: entry cites it; both went with the notes.
+        census = self.root / f'sources/census/1900-census-fairview_{CENSUS_SRC}.md'
+        census.write_text(census.read_text(encoding='utf-8').replace(
+            '  status: accepted\n', f'  status: accepted\n  corroborates: [{C_NOTES}]\n', 1),
+            encoding='utf-8', newline='\n')
+        self.write(f'people/stubs/hartley__calvin_george_{CALVIN}.md',
+                   _person(CALVIN, 'Calvin George Hartley').replace(
+                       'tier: stub\n', 'tier: stub\nrelationships:\n'
+                       f'  - type: neighbor\n    to: "[[{EDWIN}|Edwin Pryor]]"\n'
+                       f'    claims: ["[[{C_NOTES}]]"]\n'))
+        findings = self.lint_findings()
+        self.assertEqual(self.codes(findings, 'E004', 'E005', 'W115'), [])
+        named = {(Path(f.path).name, f.message.split(' still name')[1].split(',')[0])
+                 for f in self.codes(findings, 'W217') if C_NOTES in f.message}
+        self.assertEqual({n for n, _ in named},
+                         {f'1900-census-fairview_{CENSUS_SRC}.md',
+                          f'hartley__calvin_george_{CALVIN}.md'})
+
+    def test_format_check_and_write_leave_the_set_aside_folder_alone(self) -> None:
+        moved = self.root / FOLDER / 'people' / 'stubs' / f'pryor__edwin_{EDWIN}.md'
+        moved.write_bytes(b'---\r\nid: ' + EDWIN.encode() + b'\r\nname: Edwin Pryor\r\n---')
+        before = moved.read_bytes()
+        with contextlib.redirect_stdout(io.StringIO()):
+            checked = lint.run_lint(self.root, self.config(), format_check=True)
+        self.assertFalse([m for m in checked.messages if 'set-aside' in str(m.path)])
+        with contextlib.redirect_stdout(io.StringIO()):
+            lint.run_lint(self.root, self.config(), format_write=True)
+        self.assertEqual(moved.read_bytes(), before)
 
     def test_without_the_folder_the_same_references_are_errors(self) -> None:
         # The control: the folder, not the fixture, is what quiets E005.
@@ -246,6 +340,27 @@ class LintTests(_SetAsideArchive):
         keyword = [f for f in self.codes(findings, 'W217') if 'SOURCE:' in f.message]
         self.assertEqual(len(keyword), 1, keyword)
         self.assertIn('Pryor family notes', keyword[0].message)
+        self.assertEqual(Path(keyword[0].path).resolve(), photo)
+        self.assertIn('change it in your photo program', keyword[0].message)
+        self.assertNotIn('write the plain name', keyword[0].message)
+
+    def test_an_unlisted_photo_keyword_is_filed_on_the_photo(self) -> None:
+        stray = self.root / 'photos' / 'pryor-farm.jpg'
+        stray.write_bytes(b'jpg')
+
+        def rows(paths):
+            return [{'SourceFile': str(p), 'Keywords': [f'SOURCE: {NOTES_SRC}']}
+                    if Path(p).resolve() == stray.resolve() else {'SourceFile': str(p)}
+                    for p in paths]
+        original = lint._run_exiftool_keyword_rows
+        lint._run_exiftool_keyword_rows = rows
+        try:
+            findings = self.lint_findings(with_exif=True)
+        finally:
+            lint._run_exiftool_keyword_rows = original
+        keyword = [f for f in self.codes(findings, 'W217') if 'SOURCE:' in f.message]
+        self.assertEqual(len(keyword), 1, keyword)
+        self.assertEqual(Path(keyword[0].path).resolve(), stray.resolve())
 
     def test_a_related_keyword_naming_a_set_aside_person_is_w217_not_w196(self) -> None:
         db = self.root / '.cache' / 'photos.sqlite'
@@ -282,9 +397,15 @@ class FindTests(_SetAsideArchive):
         self.assertIn('Edwin Pryor', out)
 
     def test_a_record_put_back_by_hand_is_found_as_a_record(self) -> None:
-        self.write(f'people/stubs/pryor__edwin_{EDWIN}.md', _person(EDWIN, 'Edwin Pryor'))
+        # At a path other than the one the manifest gives.
+        self.write(f'people/curated/pryor__edwin_{EDWIN}.md', _person(EDWIN, 'Edwin Pryor'))
         _code, out = self.find(EDWIN)
         self.assertNotIn('set aside', out)
+
+    def test_a_claim_that_left_inside_its_source_is_found(self) -> None:
+        code, out = self.find(C_NOTES)
+        self.assertEqual(code, EXIT_CLEAN)
+        self.assertIn(f'{C_NOTES}: set aside on 14 December 2026', out)
 
 
 class IndexTests(_SetAsideArchive):
@@ -340,6 +461,24 @@ class PhotoCatalogTests(_SetAsideArchive):
         finally:
             conn.close()
         self.assertEqual(people, {CALVIN})
+
+    def test_a_person_put_back_by_hand_keeps_their_photos(self) -> None:
+        self.write(f'people/curated/pryor__edwin_{EDWIN}.md', _person(EDWIN, 'Edwin Pryor'))
+        original = photoindex._run_exiftool
+        photoindex._run_exiftool = lambda paths: [
+            {'SourceFile': str(p), 'Keywords': [CALVIN, EDWIN]} for p in paths]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                photoindex.run_scan(self.root, self.config())
+        finally:
+            photoindex._run_exiftool = original
+        conn = sqlite3.connect(self.root / '.cache' / 'photos.sqlite')
+        try:
+            people = {r[0] for r in conn.execute('SELECT person_ref FROM photo_people')}
+        finally:
+            conn.close()
+        self.assertEqual(people, {CALVIN, EDWIN})
 
 
 if __name__ == '__main__':

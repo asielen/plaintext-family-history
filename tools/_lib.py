@@ -403,6 +403,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    read_set_aside            - {id: SetAside} from set-aside/*/MANIFEST.md (SPEC §9), the
 #                                readers' one view of what the owner set aside
 #    set_aside_manifest_block  - the manifest's YAML block, the shape read_set_aside reads
+#    live_record_ids           - ids the live records hold (id:, claim ids, aliases:): a
+#                                set-aside id one of them holds was put back
 #    set_aside_words           - "set aside on 14 December 2026: set-aside/…/MANIFEST.md"
 #
 #  Filename / path helpers
@@ -14031,13 +14033,15 @@ class SetAside(NamedTuple):
     `folder` and `manifest` are archive-relative POSIX paths
     (`set-aside/2026-12-14_pryor`, `set-aside/2026-12-14_pryor/MANIFEST.md`);
     `date` is `yyyy-mm-dd`, or '' when neither the manifest nor the folder
-    name gives one; `name` and `path` are the manifest's, '' when not given."""
+    name gives one; `name` and `path` are the manifest's, '' when not given;
+    `has_manifest` is False for a folder with no MANIFEST.md."""
     id: str
     folder: str
     date: str
     manifest: str
     name: str = ''
     path: str = ''
+    has_manifest: bool = True
 
 
 def set_aside_manifest_block(date: str, reason: str, command: str,
@@ -14072,54 +14076,157 @@ def _read_set_aside_manifest(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+_FULL_DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+
+
+def _set_aside_day(value: object, folder_day: str) -> str:
+    """The manifest's `date:` as `yyyy-mm-dd`: as written, or a written day
+    (`14 December 2026`, `Dec 14, 2026`) read by `normalize_date`; anything
+    less than a whole day falls back to the folder name's day."""
+    raw = str(value or '').strip()
+    if not raw:
+        return folder_day
+    if _FULL_DAY_RE.match(raw[:10]) and (len(raw) == 10 or not raw[10].isdigit()):
+        return raw[:10]
+    try:
+        day = normalize_date(raw)
+    except Exception:
+        day = None
+    return day if day and _FULL_DAY_RE.match(day) else folder_day
+
+
+# A line that holds a record's own id (`id: p-…`, `- id: c-…` in a claims
+# block): what `live_record_ids` counts, with the ids in `aliases:`.
+_HELD_ID_LINE_RE = re.compile(
+    r'^[ \t]*(?:-[ \t]+)?id[ \t]*:[ \t]*["\']?(' + _TOKEN_ID + r')(?![0-9A-Za-z])',
+    re.M | re.I)
+
+# The record trees whose files hold the archive's live ids.
+_LIVE_RECORD_DIRS = ('people', 'sources', 'events')
+
+
+def _held_ids(text: str) -> set[str]:
+    """The ids one record file holds: its own `id:`, its claims' `id:`, and
+    every id in its frontmatter `aliases:` (a merged record's old id)."""
+    held = {normalize_id(m) for m in _HELD_ID_LINE_RE.findall(text)}
+    if 'aliases' in text:
+        lines = text.splitlines()
+        span = frontmatter_fence_span(lines)
+        if span:
+            try:
+                meta = safe_load_yaml('\n'.join(lines[span[0] + 1:span[1]]))
+            except Exception:
+                meta = None
+            aliases = meta.get('aliases') if isinstance(meta, dict) else None
+            for alias in aliases if isinstance(aliases, list) else []:
+                ref = normalize_id(strip_link_wrapper(str(alias)).strip())
+                if is_valid_id(ref):
+                    held.add(ref)
+    return held
+
+
+def live_record_ids(archive_root: str | Path) -> set[str]:
+    """Every id a record in `people/`, `sources/` or `events/` holds, by
+    `id:` (claims included) or `aliases:`. A set-aside id one of them holds
+    has been put back (by hand, or by `--undo`), and is not set aside.
+    Kept in `.cache/live_ids.json` per file, as the ID walk keeps its answer
+    (`FileScanCache`), so only changed files are read again."""
+    root = os.fspath(archive_root)
+    cache = FileScanCache(archive_root, 'live_ids.json')
+    found: set[str] = set()
+    for top in _LIVE_RECORD_DIRS:
+        base = os.path.join(root, top)
+        if not os.path.isdir(base):
+            continue
+        for rel, entry in _scan_entries(base, lambda name: name.lower().endswith('.md')):
+            key = f'{top}/{rel}'
+            st = _entry_stat(entry)
+            hit, ids = cache.get(key, st)
+            if hit and isinstance(ids, str):
+                found.update(ids.split())
+                continue
+            try:
+                with open(entry.path, encoding='utf-8', errors='ignore') as fh:
+                    here = _held_ids(fh.read())
+            except OSError:
+                continue
+            found |= here
+            cache.put(key, st, ' '.join(sorted(here)))
+    cache.save()
+    return found
+
+
 def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
     """{id: SetAside} for every person, source, event and claim set aside.
 
-    Read from each `set-aside/*/MANIFEST.md`'s `records:` and `claims:`, and
-    from the record files in the folder (an id in a file name counts even
-    when the manifest is damaged or lost). The date is the manifest's
-    `date:`, else the folder name's. An id set aside twice (put back, then
-    set aside again) answers with the latest folder. Never raises: no
-    `set-aside/` folder, or one that will not open, is {}."""
+    Read from each `set-aside/*/MANIFEST.md`'s `records:` and `claims:`, from
+    the record files in the folder (an id in a file name counts even when
+    the manifest is damaged or lost), and from the claims blocks of the
+    source records in it (their claim ids went with them). The date is the
+    manifest's `date:` (as `yyyy-mm-dd` or a written day), else the folder
+    name's. An id set aside twice answers with the latest folder.
+
+    An id a live record holds (`live_record_ids`) is not set aside, so a
+    record put back by hand reads as the archive's own in every reader
+    alike: lint, find, the photo catalog, stubs, reconcile and gedcom
+    import. Never raises: no `set-aside/` folder, or one that will not
+    open, is {}."""
     base = Path(archive_root) / SET_ASIDE_DIR
     try:
         folders = sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith('.'))
     except OSError:
         return {}
-    out: dict[str, SetAside] = {}
     dated: list[tuple[str, str, dict[str, SetAside]]] = []
     for folder in folders:
         rel = f'{SET_ASIDE_DIR}/{folder.name}'
         manifest = f'{rel}/{SET_ASIDE_MANIFEST}'
-        data = _read_set_aside_manifest(folder / SET_ASIDE_MANIFEST)
+        has_manifest = (folder / SET_ASIDE_MANIFEST).is_file()
+        data = _read_set_aside_manifest(folder / SET_ASIDE_MANIFEST) if has_manifest else {}
         m = _SET_ASIDE_DATE_RE.match(folder.name)
-        date = str(data.get('date') or '').strip()[:10] or (m.group(1) if m else '')
+        date = _set_aside_day(data.get('date'), m.group(1) if m else '')
         here: dict[str, SetAside] = {}
+
+        def add(rid: str, name: str = '', path: str = '') -> None:
+            if rid and is_valid_id(rid) and rid not in here:
+                here[rid] = SetAside(rid, rel, date, manifest, name, path, has_manifest)
+
         for key in ('records', 'claims'):
             entries = data.get(key)
             for entry in entries if isinstance(entries, list) else []:
                 raw = entry.get('id') if isinstance(entry, dict) else entry
                 rid = normalize_id(str(raw or '').strip())
-                if not is_valid_id(rid):
-                    continue
                 name = str(entry.get('name') or '') if isinstance(entry, dict) else ''
                 path = str(entry.get('path') or '') if isinstance(entry, dict) else ''
-                here[rid] = SetAside(rid, rel, date, manifest, name, path)
-        for path in walk_files(folder, suffix='.md'):
+                add(rid, name, path)
+        for path in sorted(walk_files(folder, suffix='.md')):
             parsed = parse_filename(path)
-            rid = normalize_id(parsed['id_str']) if parsed and parsed.get('id_str') else ''
-            if rid and is_valid_id(rid) and rid not in here:
-                here[rid] = SetAside(rid, rel, date, manifest)
+            add(normalize_id(parsed['id_str']) if parsed and parsed.get('id_str') else '')
+            if path.relative_to(folder).parts[0] == 'sources':
+                try:
+                    claims = read_record(path).get('claims') or []
+                except Exception:
+                    claims = []
+                for claim in claims:
+                    if isinstance(claim, dict) and claim.get('id'):
+                        add(normalize_id(str(claim['id'])))
         dated.append((date, folder.name, here))
+    out: dict[str, SetAside] = {}
     for _date, _name, here in sorted(dated, key=lambda d: (d[0], d[1])):
         out.update(here)
+    if out:
+        live = live_record_ids(archive_root)
+        out = {rid: entry for rid, entry in out.items() if rid not in live}
     return out
 
 
 def set_aside_words(entry: SetAside) -> str:
     """'set aside on 14 December 2026: set-aside/2026-12-14_pryor/MANIFEST.md',
-    the one way every reader names a set-aside id's whereabouts."""
+    the one way every reader names a set-aside id's whereabouts. A folder
+    with no MANIFEST.md is named as the folder, and said to have none."""
     when = f' on {humanize_edtf(entry.date)}' if entry.date else ''
+    if not entry.has_manifest:
+        return (f'set aside{when}, into {entry.folder}/ (that folder has no MANIFEST.md '
+                'saying why)')
     return f'set aside{when}: {entry.manifest}'
 
 

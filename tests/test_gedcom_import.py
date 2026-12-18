@@ -2733,6 +2733,36 @@ class ReimportPlanTestCase(_ReimportCase):
         for claim in plan.claims:
             self.assertNotIn(ben_pid, claim.persons)
 
+    def test_a_tree_set_aside_whole_is_still_known_and_not_imported_again(self) -> None:
+        # Owner decision Q4 (#812): the import's own record went with its
+        # people, as the plan does when it names only them. The newer
+        # download is still that tree: everyone in it is listed as set aside,
+        # and only the one new person is planned.
+        import _lib
+        folder = self.archive / 'set-aside' / '2026-12-14_hartley'
+        moved = 0
+        for path in sorted((self.archive / 'people').rglob('*.md')) + [self.record1]:
+            rel = path.relative_to(self.archive)
+            (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+            path.rename(folder / rel)
+            moved += 1
+        copy_rel = self.filed1.relative_to(self.archive / 'documents')
+        target = self.archive / 'documents' / '_set-aside' / '2026-12-14_hartley' / copy_rel
+        target.parent.mkdir(parents=True)
+        self.filed1.rename(target)
+        (folder / 'MANIFEST.md').write_text(
+            '# Set aside on 14 December 2026\n\n' + _lib.set_aside_manifest_block(
+                '2026-12-14', 'Not ours', 'fha set-aside --from-file x --reason "Not ours"', []),
+            encoding='utf-8')
+        result, out, _err = self._run(SMALL_V2)
+        self.assertEqual(result.data['new_people'], 1, out)
+        self.assertEqual(result.data['removed_people'], [])
+        self.assertEqual(len(result.data['set_aside_people']), 10, out)
+        for line in result.data['set_aside_people']:
+            self.assertIn('set aside on 14 December 2026, not imported again', line)
+        plan = self._plan(SMALL_V2)
+        self.assertEqual([s.name for s in plan.stubs], ['Walter Hartley'])
+
     def test_a_merged_person_reads_as_the_survivor(self) -> None:
         # SPEC §9: the merged record stays as a tombstone that points at the
         # survivor, and every claim naming it counts for the survivor.

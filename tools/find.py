@@ -3854,10 +3854,10 @@ def find_by_id(
 
     # A record the owner set aside (SPEC §9) is not in the record trees any
     # more, so the index and a scan would answer "not found" for someone who
-    # is safe in a dated folder. Said first, unless the record has been put
-    # back by hand at the path it had.
+    # is safe in a dated folder. Said first. A record put back by hand, at
+    # any path, holds its id again and is not set aside (`read_set_aside`).
     gone = read_set_aside(archive_root).get(id_str)
-    if gone is not None and not (gone.path and (archive_root / gone.path).is_file()):
+    if gone is not None:
         print(f'{id_str}: {set_aside_words(gone)}')
         if gone.name:
             print(f'  name: {gone.name}')

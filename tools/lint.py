@@ -197,6 +197,7 @@ from _lib import (
     source_named_as, identified_by_near_miss,   # W216: a source's `named_as:` (SPEC §14)
     read_set_aside, set_aside_words, walk_documents,  # W217: set-aside records (SPEC §9)
     is_generated_text,
+    SET_ASIDE_DIR,
     generated_region_line_mask,
     site_setting_unknown_keys,
     read_page_sections, PAGE_SECTIONS,  # W203: a person's `page_sections:` (SPEC §9)
@@ -4224,6 +4225,8 @@ def _check_relationships_reconciliation(
             for cid in entry_cids:
                 referenced_cids.add(cid)
                 claim = _claim_by_id(registry, cid)
+                if claim is None and cid in registry.set_aside:
+                    continue   # it left with a set-aside record: W217 names the entry
                 if claim is None:
                     findings.append(Finding('W', 'W115', profile_path,
                         f"relationships: {role or 'edge'} entry links claim {fmt_id_display(cid)}, "
@@ -4251,6 +4254,8 @@ def _check_relationships_reconciliation(
                 matched_claims.append(claim)
             if not entry_cids:
                 sid = normalize_id(strip_link_wrapper(str(entry.get('source'))))
+                if sid in registry.set_aside and sid not in registry.source_paths:
+                    continue   # a set-aside source: W217 names the entry
                 cands = [c for c in registry.source_claims.get(sid, [])
                          if isinstance(c, dict) and _claim_backs_edge(c, pid, other_pid, role, alias_map)]
                 if not cands:
@@ -6802,6 +6807,17 @@ def _check_named_as(registry: Registry, findings: list[Finding],
 # set-aside (its links, lists and claims); place pages are read as well.
 _SET_ASIDE_REFERENCE_DIRS = ('people', 'sources', 'events', 'notes')
 
+# Where an id in running text is a reference: a wikilink (`[[p-…|Edwin]]`,
+# `[[pryor__edwin_p-…]]`), a markdown link's text or target, or a legacy
+# `[s-…]` token. A bare id in prose (a research-log `result:` saying "set
+# aside p-…") is the owner's own history, as E004 reads prose: no warning.
+_SET_ASIDE_LINK_SPAN_RE = re.compile(
+    r'\[\[[^\]\n]*\]\]|\[[^\[\]\n]*\]\([^)\n]*\)'
+    r'|\[[PSCLHE]-[0-9a-hjkmnp-tv-z]{10}[^\[\]\n]*\]', re.I)
+
+# A question entry's `refs:` line (SPEC §17b): a list of ids, not prose.
+_SET_ASIDE_REFS_LINE_RE = re.compile(r'^\s*-?\s*refs\s*:', re.I)
+
 
 def _set_aside_label(entry) -> str:
     """`Edwin Pryor (p-pk4bz9swq7)`, or the bare id when the manifest gives
@@ -6810,28 +6826,54 @@ def _set_aside_label(entry) -> str:
     return f'{entry.name} ({rid})' if entry.name else rid
 
 
-def _set_aside_finding(path, entry, where: str) -> Finding:
+def _set_aside_finding(path, entry, where: str, *, plural: bool = False,
+                       fix: str = '') -> Finding:
     """The one W217 sentence: what still names the set-aside record, where it
     went and when, and what to do. A warning: nothing is lost (the record is
     in its folder), and it is never an unknown-reference error (SPEC §9)."""
+    fix = fix or ('Take the reference out, or write the plain name; the record '
+                  'itself is kept in that folder.')
     return Finding('W', 'W217', path,
-        f'{where} still names {_set_aside_label(entry)}, which was '
-        f'{set_aside_words(entry)}. Take the reference out, or write the plain name; '
-        'the record itself is kept in that folder.')
+        f'{where} still {"name" if plural else "names"} {_set_aside_label(entry)}, '
+        f'which was {set_aside_words(entry)}. {fix}')
+
+
+def _structured_line_mask(lines: list[str]) -> list[bool]:
+    """True for each line whose ids are references wherever they sit: the
+    frontmatter, a fenced block (the claims), and a question's `refs:`."""
+    mask = [False] * len(lines)
+    span = frontmatter_fence_span(lines)
+    if span:
+        for k in range(span[0], span[1] + 1):
+            mask[k] = True
+    fenced = False
+    for k, line in enumerate(lines):
+        if span and k <= span[1]:
+            continue
+        if line.lstrip().startswith('```'):
+            fenced = not fenced
+            mask[k] = True
+            continue
+        if fenced or _SET_ASIDE_REFS_LINE_RE.match(line):
+            mask[k] = True
+    return mask
 
 
 def _check_set_aside_references(registry: Registry, findings: list[Finding]) -> None:
     """W217: a record that still names someone or something the owner set
-    aside: a link, a `people:` entry, a claim's `persons:` or `roles:`, an
-    event's `subjects:`, a question's `refs:`. One warning per file and id,
-    with its lines. Read only when something has been set aside.
+    aside: a link, a `people:` entry, a claim's `persons:`, `roles:` or
+    `corroborates:`, an event's `subjects:`, a `relationships:` entry, a
+    question's `refs:`. One warning per file and id, with its lines. Read
+    only when something has been set aside.
 
     The text of each record is searched for the ids themselves, so every way
     a record can name one is found without each check knowing about set-aside
     folders; `all_known_ids` and `has_person` count the ids, so none of those
     checks reports one as unknown (E004/E005) and `--mint-stubs` mints
-    nothing for them. A generated view, and a generated region inside the
-    owner's file, is left out: the next `fha views refresh` rewrites it."""
+    nothing for them. In running text only a link counts (a bare id in a
+    research-log line is his history, not a reference). A generated view,
+    and a generated region inside the owner's file, is left out: the next
+    `fha views refresh` rewrites it."""
     if not registry.set_aside:
         return
     pattern = re.compile(
@@ -6851,17 +6893,22 @@ def _check_set_aside_references(registry: Registry, findings: list[Finding]) -> 
             continue
         lines = text.splitlines()
         in_region = generated_region_line_mask(lines)
+        structured = _structured_line_mask(lines)
         found: dict[str, list[int]] = {}
         for k, line in enumerate(lines):
             if in_region[k]:
                 continue
-            for m in pattern.finditer(line):
-                found.setdefault(normalize_id(m.group(1)), []).append(k + 1)
+            spans = ([line] if structured[k]
+                     else [m.group(0) for m in _SET_ASIDE_LINK_SPAN_RE.finditer(line)])
+            for span in spans:
+                for m in pattern.finditer(span):
+                    found.setdefault(normalize_id(m.group(1)), []).append(k + 1)
         for rid, at in sorted(found.items()):
             at = sorted(set(at))
             shown = ', '.join(str(n) for n in at[:5]) + (' and more' if len(at) > 5 else '')
             where = f'Line{"s" if len(at) > 1 else ""} {shown}'
-            findings.append(_set_aside_finding(path, registry.set_aside[rid], where))
+            findings.append(_set_aside_finding(path, registry.set_aside[rid], where,
+                                               plural=len(at) > 1))
 
 
 # ── W203: the optional sections a person's page turns on (SPEC §9) ────────
@@ -8517,10 +8564,12 @@ def _check_embedded_source_keywords(registry: Registry, findings: list[Finding])
             if keyword_sid in registry.set_aside and keyword_sid not in registry.source_paths:
                 # Its source was set aside (SPEC §9) and the file stayed: a
                 # photo never moves, and a file a staying record lists stays.
+                # The finding is on the file itself; the tools never change it.
                 findings.append(_set_aside_finding(
-                    registry.source_paths.get(inventory_sid, registry.archive_root),
-                    registry.set_aside[keyword_sid],
-                    f'The embedded `SOURCE:` keyword of {alias_path or disk_path}'))
+                    disk_path, registry.set_aside[keyword_sid],
+                    f'The `SOURCE:` keyword inside {alias_path or disk_path}',
+                    fix='The tools never change a photo or scan for this: leave the '
+                        'keyword as it is, or change it in your photo program.'))
                 continue
             if inventory_sid and inventory_sid != keyword_sid:
                 findings.append(Finding('E', 'E012', source_path,
@@ -10342,7 +10391,13 @@ def run_lint(
     # Format checks / fixes
     if format_check or format_write:
         on_decode_error = registry.note_undecodable
+        set_aside_dir = archive_root / SET_ASIDE_DIR
         for path in archive_root.rglob('*.md'):
+            # `set-aside/` holds records the owner set aside (SPEC §9): kept
+            # exactly as they left, so neither --format-check nor
+            # --format-write reads them.
+            if path.is_relative_to(set_aside_dir):
+                continue
             if '.cache' not in path.parts and not is_template_file(path):
                 _check_format(path, findings, on_decode_error=on_decode_error,
                               archive_root=archive_root)
