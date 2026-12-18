@@ -65,6 +65,7 @@ from _lib import (  # noqa: E402
     build_ahnentafel_map,
     build_alias_map,
     claim_all_roles_by_person,
+    claim_subjects,
     claim_person_pids,
     claim_persons_with_roles,
     configure_utf8_stdout,
@@ -660,17 +661,26 @@ def _plan_sources(arch: _Archive, going: set[str], asked: list[str]) -> tuple[li
             staying = sorted({p for t in ties if not t & going for p in t},
                              key=lambda p: (arch.name(p).casefold(), p))
             loses = dict(entry, loses=[p for p in who if p in going], keeps_tie=staying)
-            roles = claim_all_roles_by_person(claim, arch.alias_map)
-            if any(p not in going for p in roles) or staying:
-                # Someone who stays holds a role in it (Nora's own birth
-                # record, naming the father who goes; "Walter is a child of
-                # Edwin and Nora"): it is their record too, so it keeps its
-                # place and only the people going come off it.
+            # Whose fact the claim is, by `_lib.claim_subjects` (SPEC §8.3):
+            # a birth's child, a death's deceased, a census household; every
+            # party of a marriage or relationship, which records the tie.
+            subjects = claim_subjects(claim.get('type'),
+                                      claim_persons_with_roles(claim, arch.alias_map))
+            if not set(who) - going:
+                claims_leaving.append(dict(entry, why='names-only-them'))
+            elif staying:
+                # It also ties two people who stay ("Walter is a child of
+                # Edwin and Nora" when only Edwin goes): it keeps its place,
+                # so Walter keeps his mother, and only Edwin comes off it.
+                claims_losing.append(loses)
+            elif subjects and not set(subjects) & going:
+                # A staying person's own life fact (Nora's birth naming the
+                # father who goes): it stays hers, without him.
                 claims_losing.append(loses)
             elif crossing:
+                # The tie between them is what it records (a marriage, a
+                # parent and child, neighbors): it leaves whole.
                 claims_leaving.append(dict(entry, why='tie'))
-            elif not set(who) - going:
-                claims_leaving.append(dict(entry, why='names-only-them'))
             else:
                 claims_losing.append(loses)
         leaving.update(c['id'] for c in claims_leaving if c['id'])
@@ -1096,8 +1106,8 @@ def _print_plan(data: dict) -> None:
         root = names.get(fam['root'], fmt_id_display(fam['root']))
         if fam['tied']:
             out.append(f"  Joined to {root}'s family, set aside anyway (--despite-tie); "
-                       'a claim someone who stays holds a role in keeps its place without '
-                       'them, and the others that tie them leave with them:')
+                       "a staying person's own records keep their place without them, and the "
+                       'claims that tie them leave with them:')
             for t in fam['tied']:
                 out.append(f"    {label(t['id'])}: {t['chain']}")
         else:

@@ -259,10 +259,9 @@ class PryorPlanTests(_Base):
         self.assertEqual([(r['id'], r['line']) for r in census['people_removed']],
                          [(EDWIN, 7), (NORA, 8)])
         self.assertEqual({c['id']: c['why'] for c in census['claims_leaving']},
-                         {C_CENSUS_PRYORS: 'names-only-them'})
-        # Calvin holds a role in the neighbor claim, so it stays his record.
+                         {C_CENSUS_PRYORS: 'names-only-them', C_CENSUS_NEIGHBOR: 'tie'})
         self.assertEqual([(c['id'], c['loses']) for c in census['claims_losing']],
-                         [(C_CENSUS_SHARED, [NORA]), (C_CENSUS_NEIGHBOR, [NORA])])
+                         [(C_CENSUS_SHARED, [NORA])])
 
     def test_an_event_whose_subjects_all_go_goes_too(self) -> None:
         self.assertEqual([e['id'] for e in self.data['events_going']], [WEDDING_EVENT])
@@ -404,11 +403,11 @@ class RefusalTests(_Base):
         self.assertTrue(r.ok, [m.text for m in r.messages])
         self.assertIn(NORA, [t['id'] for t in r.data['family']['tied']])
         census_plan = r.data['kept_sources'][0]
-        self.assertIn(C_CENSUS_NEIGHBOR, [c['id'] for c in census_plan['claims_losing']])
+        self.assertIn(C_CENSUS_NEIGHBOR, [c['id'] for c in census_plan['claims_leaving']])
         code, out, _err = self.a.cli(EDWIN, NORA, WALTER, '--despite-tie', '--reason', 'x')
         self.assertEqual(code, EXIT_CLEAN)
-        self.assertNotIn('the claims that tie them leave with them', out)
-        self.assertIn('a claim someone who stays holds a role in keeps its place', out)
+        self.assertIn("a staying person's own records keep their place without them, "
+                      'and the claims that tie them leave with them', out)
 
     def test_despite_tie_never_sets_aside_the_root_home_or_numbered_people(self) -> None:
         for pid, word in ((CALVIN, 'root_person'), (THOMAS, 'home_person'),
@@ -516,10 +515,8 @@ class AuditFixTests(_Base):
         r = self.a.plan([EDWIN, NORA])
         self.assertTrue(r.ok, [m.text for m in r.messages])
         got = {(e['person'], e['to'], tuple(e['claims'])) for e in r.data['relationship_edits']}
-        # Walter holds the child role in his own parentage claim, so the claim
-        # stays (losing Edwin and Nora); his entries naming them come off.
-        self.assertIn((WALTER, EDWIN, ()), got)
-        self.assertIn((WALTER, NORA, ()), got)
+        self.assertIn((WALTER, EDWIN, (C_WALTER_CHILD,)), got)
+        self.assertIn((WALTER, NORA, (C_WALTER_CHILD,)), got)
         self.assertIn((THOMAS, CALVIN, (C_CENSUS_PRYORS,)), got)
 
     def test_a_prose_link_to_a_claim_that_leaves_is_listed(self) -> None:
@@ -587,6 +584,13 @@ class AuditFixTests(_Base):
     def test_one_claim_leaves_in_the_singular(self) -> None:
         code, out, _err = self.a.cli(NORA, EDWIN, WALTER, '--reason', 'x')
         self.assertEqual(code, EXIT_CLEAN)
+        self.assertIn('2 claims leave with them', out)
+        census = self.a.root / f'sources/census/1900-census-fairview_{CENSUS_SRC}.md'
+        text = census.read_text(encoding='utf-8')
+        start = text.index('- value: "Nora Pryor was a neighbor')
+        census.write_text(text[:start] + '```\n', encoding='utf-8', newline='\n')
+        self.a.reindex()
+        code, out, _err = self.a.cli(NORA, EDWIN, WALTER, '--reason', 'x')
         self.assertIn('1 claim leaves with them', out)
 
     def test_a_numbered_ancestor_is_never_offered_despite_tie(self) -> None:
@@ -642,6 +646,44 @@ class SecondAuditTests(_Base):
         code, out, _err = self.a.cli(EDWIN, '--reason', 'x')
         self.assertEqual(code, EXIT_CLEAN)
         self.assertIn(f'(it still ties Nora Pryor ({NORA}) and Walter Pryor ({WALTER}))', out)
+
+
+
+LOUISA = 'p-nf819w33dy'
+
+
+class OwnLifeFactTests(_Base):
+    """A staying person's own life fact keeps its place without the people
+    going; a claim recording the tie between them leaves whole."""
+
+    def test_her_marriage_leaves_whole_and_her_daughters_birth_stays(self) -> None:
+        self.a.write(f'people/stubs/denton__louisa_may_{LOUISA}.md', (
+            f'---\nid: {LOUISA}\nname: Louisa May Denton\nsex: F\nliving: false\n'
+            'tier: stub\n---\n\n# Louisa May Denton\n'))
+        louisa = f'"[[{LOUISA}|Louisa May Denton]]"'
+        self.a.write('sources/newspaper/denton-pryor-marriage_s-dm00000001.md', (
+            '---\nid: s-dm00000001\ntitle: Denton-Pryor marriage notice\nsource_type: other\n'
+            '---\n\n## Claims\n```yaml\n'
+            '- value: "Louisa May Denton married Edwin Pryor in 1895"\n  id: c-dm00000001\n'
+            f'  type: marriage\n  persons:\n    - {louisa}\n    - {_link(EDWIN)}\n'
+            f'  roles:\n    spouse: [{LOUISA}, {EDWIN}]\n  status: accepted\n'
+            '  confidence: medium\n  information: primary\n  evidence: direct\n'
+            '  notes: x.\n```\n'))
+        self.a.write('sources/vital-record/nora-birth_s-nb00000001.md', _source(
+            's-nb00000001', 'Nora Pryor, birth', [NORA, EDWIN], [
+                _claim('c-nb00000001', 'birth', 'Nora Pryor born 1896, daughter of Edwin',
+                       [NORA, EDWIN], {'child': [NORA], 'parent': [EDWIN]}),
+            ]))
+        self.a.reindex()
+        r = self.a.plan([EDWIN])
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        kept = {s['id']: s for s in r.data['kept_sources']}
+        self.assertEqual([(c['id'], c['why']) for c in kept['s-dm00000001']['claims_leaving']],
+                         [('c-dm00000001', 'tie')])
+        self.assertEqual(kept['s-dm00000001']['claims_losing'], [])
+        self.assertEqual(kept['s-nb00000001']['claims_leaving'], [])
+        self.assertEqual([(c['id'], c['loses']) for c in kept['s-nb00000001']['claims_losing']],
+                         [('c-nb00000001', [EDWIN])])
 
 
 if __name__ == '__main__':
