@@ -170,6 +170,20 @@ class LivingPersonTests(_Work):
         self.build()
         self.assertFalse((self.out / 'sources' / f'{POEM}.html').exists())
 
+    def test_a_picture_form_in_several_words_stays_home_even_with_words_typed(self):
+        for form in ('oil painting', 'cross-stitch sampler', 'drawings', 'Pencil-Drawing'):
+            with self.subTest(form=form):
+                self.tearDown()
+                self.setUp()
+                self.seed_living(subtype=form, words=True, picture=True)
+                self.build()
+                self.assertFalse((self.out / 'sources' / f'{POEM}.html').exists())
+
+    def test_a_written_form_in_several_words_keeps_its_page(self):
+        self.seed_living(subtype='love poems', words=True, picture=True)
+        self.build()
+        self.assertTrue((self.out / 'sources' / f'{POEM}.html').exists())
+
     def test_an_unnamed_form_with_only_a_picture_stays_home(self):
         self.seed_living(subtype=None, words=False, picture=True)
         self.build()

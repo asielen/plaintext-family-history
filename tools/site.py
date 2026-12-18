@@ -1610,8 +1610,10 @@ _NO_REDACTED_PERSON_SQL = "AND NOT fha_claim_withheld(c.id)"
 _REPUBLISHABLE_SOURCE_TYPES = SOURCE_TYPES - {'photo', 'artifact', 'dna'}
 
 # A creative work's forms (SPEC §14: its `subtype:`) that are pictures of
-# what they show, and those that are words. A form on neither list is read
-# from the record: words typed out make it words, a picture alone a picture.
+# what they show, and those that are words, matched word by word
+# (`_creative_form_words`): "oil painting" and "cross-stitch sampler" are
+# pictures. A form on neither list is read from the record: words typed out
+# make it words, a picture alone a picture.
 _CREATIVE_PICTURE_FORMS = frozenset({
     'drawing', 'painting', 'needlework', 'embroidery', 'sampler', 'sketch', 'portrait',
     'watercolor', 'watercolour', 'etching', 'engraving', 'print', 'collage', 'cartoon',
@@ -9653,8 +9655,24 @@ def _creative_work_noun(subtype) -> str:
     """What a creative work is, in a reader's word, from its `subtype:`
     (SPEC §14): "poem", "drawing"; "work" when none is written. A form
     written in several words keeps them ("cross-stitch sampler")."""
-    form = re.sub(r'[\s_-]+', ' ', str(subtype or '')).strip().lower()
+    form = re.sub(r'[\s_]+', ' ', str(subtype or '')).strip().lower()
     return form or 'work'
+
+
+def _creative_form_words(form: str) -> set[str]:
+    """The words of a creative work's form, split at spaces and hyphens,
+    each also without a plural s: "pencil-drawings" gives pencil, drawing
+    and drawings, so any word of it can be looked up in the form lists."""
+    words = {w for w in re.split(r'[\s_\-/,&]+', str(form or '').lower()) if w}
+    return words | {w[:-1] for w in words if len(w) > 3 and w.endswith('s')}
+
+
+def _creative_form_is_plural(form: str) -> bool:
+    """Whether a form names several works ("drawings", "love poems"): its
+    last word is a listed form with a plural s."""
+    last = (re.split(r'[\s_\-/,&]+', str(form or '').lower().strip()) or [''])[-1]
+    return (len(last) > 3 and last.endswith('s')
+            and last[:-1] in (_CREATIVE_PICTURE_FORMS | _CREATIVE_WORD_FORMS))
 
 
 def _creative_work_words(subtype, makers_html: str) -> str:
@@ -9665,7 +9683,10 @@ def _creative_work_words(subtype, makers_html: str) -> str:
     the makers' names, already escaped and linked."""
     noun = _creative_work_noun(subtype)
     kind = 'creative work' if noun == 'work' else noun
-    words = ('An ' if kind[:1] in 'aeiou' else 'A ') + _escape(kind)
+    if _creative_form_is_plural(kind):
+        words = _escape(kind[:1].upper() + kind[1:])
+    else:
+        words = ('An ' if kind[:1] in 'aeiou' else 'A ') + _escape(kind)
     return f'{words} by {makers_html}' if makers_html else words
 
 
@@ -16070,14 +16091,17 @@ class _SiteBuilder:
     def _creative_work_is_picture(self, sid: str) -> bool:
         """Whether a creative work pictures what it shows, so a living person
         it names keeps it home the way a photo of them does (SPEC §21): a
-        drawing, painting or needlework by its form (`_CREATIVE_PICTURE_FORMS`),
-        never a poem or a song (`_CREATIVE_WORD_FORMS`). A form on neither
-        list, or none, is a picture unless the record has its words typed
-        out (`source_text_files`), so a scan nobody has named stays home."""
-        form = self._creative_work_form(sid)
-        if form in _CREATIVE_PICTURE_FORMS:
+        drawing, painting or needlework when any word of its form is one
+        (`_CREATIVE_PICTURE_FORMS`, `_creative_form_words`: "oil painting",
+        "cross-stitch sampler", "drawings"), checked first so a form that
+        mixes the two stays home; a poem or a song when a word of it is
+        (`_CREATIVE_WORD_FORMS`). A form on neither list, or none, is a
+        picture unless the record has its words typed out
+        (`source_text_files`), so a scan nobody has named stays home."""
+        words = _creative_form_words(self._creative_work_form(sid))
+        if words & _CREATIVE_PICTURE_FORMS:
             return True
-        if form in _CREATIVE_WORD_FORMS:
+        if words & _CREATIVE_WORD_FORMS:
             return False
         files = self.conn.execute(
             'SELECT path, role FROM source_files WHERE source_id = ?', (sid,)).fetchall()
