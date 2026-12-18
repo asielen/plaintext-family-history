@@ -984,3 +984,31 @@ test('#901: the viewer\'s media-info answer names the PDF when its own requests 
   assert.strictEqual(anc.ancMediaPdfFromInfo({ id: PDF_ID, mimeType: 'application/pdf' }, PDF_ID, origin), null);
   assert.strictEqual(anc.ancMediaPdfFromInfo(null, PDF_ID, origin), null);
 });
+
+test('#901 audit: only a canvas the size of the viewer is a document - never a small one in the header or the Details panel', () => {
+  // The photo page with no picture of the photo yet (still loading), and a
+  // 1x1 canvas in the header (a tracker, a sprite): a photo on its way.
+  const raw = fs.readFileSync(path.join(SAMPLES, 'ancestry-media-photo.html'), 'utf8')
+    .replace(new RegExp('<img[^>]*' + MEDIA_ID + '[^>]*>', 'g'), '');
+  assert.ok(!raw.includes('media/' + MEDIA_ID), 'the fixture edit took');
+  const loading = parse(raw.replace('<nav>', '<nav><canvas width="1" height="1"></canvas>'));
+  assert.strictEqual(anc.ancMediaShowsDocument(loading), false);
+  const r = anc.ancMediaFrom(loading, PHOTO_URL, { origin: 'https://www.ancestry.com' });
+  assert.strictEqual(r.media.imageUrl, null);
+  assert.strictEqual(r.media.pdf, undefined);
+  assert.strictEqual(anc.ancMediaHints(r.details, r.media.pdf).sourceType, 'photo');
+  // A large canvas in the header or the Details panel is not the viewer either.
+  const big = '<canvas width="1224" height="1584"></canvas>';
+  assert.strictEqual(anc.ancMediaShowsDocument(parse(raw.replace('<nav>', '<nav>' + big))), false);
+  assert.strictEqual(anc.ancMediaShowsDocument(parse('<header>' + big + '</header>')), false);
+  assert.strictEqual(anc.ancMediaShowsDocument(parse('<div id="mediaViewerDetailsPanel">' + big + '</div>')), false);
+  // A small canvas in the viewer is not a page of a document; a large one is.
+  assert.strictEqual(anc.ancMediaShowsDocument(parse('<main><canvas width="120" height="1584"></canvas></main>')), false);
+  assert.strictEqual(anc.ancMediaShowsDocument(parse('<main>' + big + '</main>')), true);
+  // A live canvas sized by the page's script, with no attributes.
+  const live = parse('<main><canvas></canvas></main>');
+  const c = find(live, (e) => String(e.tagName).toUpperCase() === 'CANVAS');
+  c.width = 900;
+  c.height = 1200;
+  assert.strictEqual(anc.ancMediaShowsDocument(live), true);
+});

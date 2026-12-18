@@ -699,11 +699,11 @@
   //                the rate-limit break before the next request;
   //   'skip'     - this record cannot be saved as the one queued (gone,
   //                merged, another record shown, a clipping that marks no
-  //                area, a record restricted to a FamilySearch center, a
-  //                shared document whose file the page does not name): set
+  //                area, a record restricted to a FamilySearch center): set
   //                it aside and go on;
   //   'retry'    - the page did not show the record, for a reason that may
-  //                pass (a memorial page with no memorial on it): once more
+  //                pass (a memorial page with no memorial on it, a shared
+  //                document whose file the page does not name): once more
   //                at the end of the queue, then set aside;
   //   'stop'     - the run's own cause (signed out, a security check, no
   //                connection, a download that would not write, the tab
@@ -718,9 +718,6 @@
     'HTTP 404', 'HTTP 410', 'no memorial at this address', 'no record at this address', 'not the one queued',
     'is not a record page', 'is not a photo or document page', 'not one the batch can save', 'marks no area',
     'tick at least one of your clippings', 'none of the clippings on this page are yours', 'restricted to a FamilySearch center',
-    // A document the viewer draws page by page whose file the page does not
-    // name (#901): trying again later cannot bring it.
-    'its file could not be found on the page',
   ].join('|'), 'i');
   const RUN_RE = new RegExp([
     'sign in', 'signed in', 'security check', 'HTTP 401', 'could not reach', 'internet connection', 'broke off',
@@ -738,6 +735,10 @@
   const RETRY_RE = new RegExp(['shows no memorial',
     'could not read the (Ancestry record|FamilySearch record|Find a Grave memorial)',
     'have not caught up', 'more details on the page', 'details have not appeared', 'has not appeared on the page',
+    // A document the viewer draws whose file the page does not name (#901):
+    // once more at the end of the queue (the page may not have finished),
+    // then set aside with that same message.
+    'its file could not be found on the page',
   ].join('|'), 'i');
   // The cause in a message, without the advice the panel or a site puts after
   // it ("Reload the page and open the panel again", "- sign in and reload the

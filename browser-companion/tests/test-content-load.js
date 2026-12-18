@@ -1013,6 +1013,20 @@ test('#901: a document the page draws whose file cannot be found says so - never
   }
 });
 
+test('#901 audit: a photo still loading on a page with a small canvas in its header is a photo on its way', async () => {
+  const raw = SAMPLE('ancestry-media-photo').replace(new RegExp('<img[^>]*' + MEDIA + '[^>]*>', 'g'), '')
+    .replace('<nav>', '<nav><canvas width="1" height="1"></canvas>');
+  const page = loadPage({ url: SHARED, tree: parse(raw), resources: [], fetch: ancestryMedia() });
+  const pre = await page.ask({ action: 'prefill' });
+  assert.strictEqual(pre.prefill.sourceType, 'photo');
+  const info = await page.ask({ action: 'ancestryPhotoInfo' });
+  assert.strictEqual(info.media.pdf, undefined);
+  const r = await page.ask({ action: 'ancestryPhoto', mediaId: MEDIA });
+  assert.strictEqual(r.transient, true);
+  assert.match(r.error, /has not appeared on the page yet/);
+  assert.strictEqual(page.calls.length, 0, 'no media-info call for a photo');
+});
+
 // ── WikiTree ──────────────────────────────────────────────────────────────────
 const WT_API = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'tests', 'fixtures',
   'capture-samples', 'wikitree-api.json'), 'utf8'));

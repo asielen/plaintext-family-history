@@ -599,9 +599,36 @@ function ancMediaPdfFromInfo(info, mediaId, origin) {
 }
 
 // Whether the viewer draws the item on a <canvas>, as it does a PDF's
-// pages (issue #901): a document, not a photo still on its way.
+// pages (issue #901): a document, not a photo still on its way. Only a
+// canvas the size of a page counts (at least 200 by 200, by its attributes
+// or, on the live page, its own width and height), and never one in the
+// site's header or navigation or in the Details panel: a small canvas
+// anywhere on the page (a tracker, an icon) would otherwise make a photo
+// still loading into a document.
+const ANC_MEDIA_PAGE_CANVAS_MIN = 200;
+
 function ancMediaShowsDocument(root) {
-  return ancElements(root, (e) => ancTag(e) === 'CANVAS' && !ancIsSeenItNode(e)).length > 0;
+  const size = (el, name) => {
+    const own = Number(el[name]);
+    if (own > 0) return own;
+    return Number(String((el.getAttribute && el.getAttribute(name)) || '').trim()) || 0;
+  };
+  let found = false;
+  (function walk(n) {
+    for (const c of (n && n.childNodes) || []) {
+      if (found) return;
+      if (c.nodeType !== 1 || ancIsSeenItNode(c)) continue;
+      const tag = ancTag(c);
+      if (tag === 'HEADER' || tag === 'NAV' || c.id === ANC_MEDIA_PANEL_ID) continue;
+      if (tag === 'CANVAS' && size(c, 'width') >= ANC_MEDIA_PAGE_CANVAS_MIN &&
+        size(c, 'height') >= ANC_MEDIA_PAGE_CANVAS_MIN) {
+        found = true;
+        return;
+      }
+      walk(c);
+    }
+  })(root);
+  return found;
 }
 
 // The labels of the photo's Details panel, as the page shows them.

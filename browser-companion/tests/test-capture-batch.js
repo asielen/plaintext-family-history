@@ -887,6 +887,25 @@ test('gallery items queue beside her records, keyed as Seen It knows them; the r
   assert.strictEqual(CB.nextPending(L).key, '90001:1000001');
 });
 
+const PDF_NOT_FOUND = 'the item could not be fetched from Ancestry: this item is a document (a PDF Ancestry draws ' +
+  'page by page), and its file could not be found on the page, so it was not fetched. Nothing was saved. Use ' +
+  'Ancestry’s Download button on the viewer to save the file, then drop it into the panel and press Capture this record';
+
+test('#901 audit: a document whose file is not found is tried once more, then set aside saying it is a document', () => {
+  const L = CB.newLedger();
+  const id = 'd0c5d0c5-1234-4abc-8def-0123456789ab';
+  CB.addRecords('ancestry', L, [{ mediaId: id,
+    url: 'https://www.ancestry.com/mediaui-viewer/tree/90000001/person/90000002/media/' + id }]);
+  const key = 'med:' + id;
+  assert.ok(L.items[key], Object.keys(L.items));
+  CB.markRetry(L, key, PDF_NOT_FOUND);
+  assert.strictEqual(L.items[key].state, 'retry');
+  CB.markRetry(L, key, PDF_NOT_FOUND);
+  assert.strictEqual(L.items[key].state, 'failed');
+  assert.match(L.items[key].lastError, /this item is a document/);
+  assert.strictEqual(CB.nextPending(L), null);
+});
+
 test('a gallery item\'s causes: details that have not caught up are tried again, never saved; a page that is not the item is set aside', () => {
   const table = [
     // content.js ANC_MEDIA_PANEL_BEHIND, as the batch's capture refuses with it.
@@ -900,10 +919,9 @@ test('a gallery item\'s causes: details that have not caught up are tried again,
       'then press Capture again. Nothing was saved. If you can download the photo yourself (right-click it, Save ' +
       'image as), drop that file into the panel and press Capture this photo', 'retry'],
     // #901: a document the viewer draws page by page, whose file the page
-    // does not name: trying again later cannot help, so it is set aside.
-    ['the item could not be fetched from Ancestry: this item is a document (a PDF Ancestry draws page by page), and ' +
-      'its file could not be found on the page, so it was not fetched. Nothing was saved. Use Ancestry’s Download ' +
-      'button on the viewer to save the file, then drop it into the panel and press Capture this record', 'skip'],
+    // does not name: tried once more at the end of the queue (a photo still
+    // loading beside a canvas gets its second chance), then set aside.
+    [PDF_NOT_FOUND, 'retry'],
     ['the page it opened is not a photo or document page (it may have been removed, or made private)', 'skip'],
     ['the page shows Ancestry photo ' + GAL_B + ', not the one queued, so nothing was saved', 'skip'],
   ];
