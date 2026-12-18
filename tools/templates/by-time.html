@@ -24,9 +24,12 @@
     </ul>
   </noscript>
   {%- if show_search %}
+  {#- The count line the script writes for everyone, oldest first, in the page from the start so the bar does not grow a line when it binds. -#}
+  {% set count_text = ('{:,}'.format(total) ~ (' person' if total == 1 else ' people')) if total <= 50
+                      else ('Showing 50 of ' ~ '{:,}'.format(total) ~ ' people') %}
   {%- call parts.filter_bar('Find a person born in this period',
         search={'label': 'Find a person by name', 'placeholder': 'Search these people by name', 'short': 'Search by name'},
-        size=50, reserve=true, wake=true) %}
+        size=50, count=count_text, reserve=true, wake=true) %}
     {{ parts.dropdown('sort', 'Order', [{'value': 'old', 'label': 'Oldest first'}, {'value': 'new', 'label': 'Youngest first'}, {'value': 'name', 'label': 'By name'}], icon_name='sort') }}
   {%- endcall %}
   <ul class="prows" data-index-list></ul>
