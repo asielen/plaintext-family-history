@@ -53,7 +53,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `process.py` | fha process: Stage A of the intake pipeline |
 | `reconcile.py` | fha reconcile: heal record inventory paths after files move (TOOLING §9) |
 | `repositories.py` | fha repositories: which archives and record sites hold a place's records in a year (TOOLING §7c). Flags: `--place`, `--country`, `--year`, `--record`, `--topic`, `--access`, `--limit`, `--json`, `--root` all ✓ implemented; read-only, so no `--dry-run`. Exit codes 0 listed, 1 nothing matched, 2 bad arguments, 3 list or index missing |
-| `relate.py` | fha relate: how are two people related? |
+| `relate.py` | fha relate: how are two people related? `--connections` (how records connect two people, SPEC §14), `--suggested`, `--max-named` all ✓ implemented; `--suggested` and `--max-named` turn on `--connections` |
 | `reorganize.py` | fha reorganize: give each multi-file source its own documents folder (SPEC §12.1) |
 | `report.py` | fha report: the session report (research feed) |
 | `scaffold.py` | fha install / fha update-tools: vendor the operating layer into an archive; also writes manifest.json |

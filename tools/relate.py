@@ -2,7 +2,8 @@
 """
 relate.py - fha relate: how are two people related?
 
-  fha relate <P-A> <P-B> [--json] [--root PATH]
+  fha relate <P-A> <P-B> [--connections] [--suggested] [--max-named N]
+                          [--json] [--root PATH]
 
 Answers three questions, all derived from accepted relationship claims and
 never stored (a layer-3 generated view, SPEC §3 / Part IV):
@@ -27,10 +28,18 @@ never stored (a layer-3 generated view, SPEC §3 / Part IV):
                 friend / associate / neighbor), e.g. "your brother's
                 friend's sister's father".
 
+  Connected:    only when Path finds nothing (or with --connections): the
+                shortest chain through the records as well, a step allowed
+                between two people named in one source, every step named
+                ("Thomas Edward Hartley is named with Ida Mae Castle in 1900
+                census, Fairview (s-...)"). A record naming more than
+                --max-named people (default 15) gives no step; one line says
+                when such a record would have given a shorter chain.
+
 They are reported separately because they answer different questions: the
-blood degree, the family tie through a marriage or an adoption, and the
+blood degree, the family tie through a marriage or an adoption, the
 shortest social connection (which may run through people who are not
-relatives at all).
+relatives at all), and how the records join two people no tie joins.
 
 This is a pure read query over `.cache/index.sqlite`; an absent index is a hard
 error (run `fha index`), never a silent wrong answer. SPEC Part IV, TOOLING §7.
@@ -52,6 +61,9 @@ command around it:
     blood route or when a spouse or close in-law is also a distant cousin, whose step-parent date rule reads each person's
     birth and death dates (`person_life_dates`).
   * `kinship_path` is a BFS over the adjacency, rendered hop by hop.
+  * `connection_graph` / `connection_path` (_lib's "Connections through
+    records") give the Connected chain; `_connected_answer` adds the source
+    titles, and `_connected_lines` words it.
 """
 
 from __future__ import annotations
@@ -73,6 +85,9 @@ from _lib import (
     Result,
     blood_answer,
     blood_routes,
+    CONNECTION_MAX_NAMED,
+    connection_graph,
+    connection_path,
     cm_fits,
     expected_shared_cm,
     fmt_id_display,
@@ -105,12 +120,15 @@ configure_utf8_stdout()
 #  Engine / interface
 #    run_relate               - resolve the two people, ask _lib for the
 #                               answers, return a Result
+#    _connected_answer        - the Connected chain with its record titles
+#    _connected_lines         - the Connected chain in words
 #    _cmd_relate              - render the Result (text or --json) -> exit code
 #    register / _run_relate / _standalone_main - CLI wiring
 #
 # ─────────────────────────────────────────────────────────────────────────────
 
-_REQUIRED_TABLES = ('persons', 'relationships', 'claims', 'claim_persons', 'aliases')
+_REQUIRED_TABLES = ('persons', 'relationships', 'claims', 'claim_persons', 'aliases',
+                    'sources', 'source_people')
 
 
 # ── Engine / interface ────────────────────────────────────────────────────────
@@ -121,7 +139,8 @@ _EXAMPLE_TWO = 'fha relate P-de957bcda1 P-83e768cacb'
 
 def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
                person_b: str | None = None, cm: str | None = None, *,
-               everyone: bool = False) -> Result:
+               everyone: bool = False, connections: bool = False,
+               suggested: bool = False, max_named: int | None = None) -> Result:
     """Compute the blood relationship, the tie by marriage and the shortest path between two
     people and return a structured Result; with `everyone`, list everyone
     related to one person instead. A pure read over the index; never
@@ -129,7 +148,24 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
 
     `cm` is the shared DNA a match page shows. With two people it says whether
     that amount fits their recorded tie; with no people it is the lookup alone
-    (no index needed)."""
+    (no index needed).
+
+    The Connected chain through the records is worked out when no Path joins
+    the two, or always with `connections` (or `suggested`, or `max_named`
+    given, which only shape that answer); `suggested` lets claims not yet
+    reviewed name people, and `max_named` is the most people a record may
+    name and still give a step (None: the default 15; 0: no limit)."""
+    if (connections or suggested or max_named is not None) and (everyone or not person_b):
+        return _usage_error(archive_root,
+                            '--connections, --suggested and --max-named go with two people, '
+                            f'for example `{_EXAMPLE_TWO} --connections`.')
+    if max_named is not None and max_named < 0:
+        return _usage_error(archive_root,
+                            '--max-named needs a number of people, 0 or more, for example '
+                            '--max-named 30 (0 uses every record, however many it names).')
+    # --suggested and --max-named only shape the Connected answer, so asking
+    # for either asks for that answer, as --connections does.
+    connections = connections or suggested or max_named is not None
     if everyone and cm is not None:
         return _usage_error(archive_root,
                             '`--all` and `--cm` do not go together. To list everyone related '
@@ -226,6 +262,12 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
                                  life=lambda p: person_life_dates(conn, p, vital_cache))
         path = kinship_path(graph, pid_a, pid_b)
         n_routes = len(blood_routes(graph, pid_a, pid_b))
+        connected = None
+        if pid_a != pid_b and (connections or path is None):
+            cap = CONNECTION_MAX_NAMED if max_named is None else max_named
+            connected = _connected_answer(
+                connection_graph(conn, max_named=cap, suggested=suggested),
+                pid_a, pid_b, suggested)
     finally:
         try:
             conn.close()
@@ -239,7 +281,11 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
     names = {pid_a: people[pid_a]['name'], pid_b: people[pid_b]['name']}
     route_ancestors = [c for r in (blood['routes'] if blood else [])
                        for c in r['common_ancestors']]
-    for c in route_ancestors + (by_marriage['via'] if by_marriage else []):
+    # Both ends of every step: the first step's 'from' is the survivor an
+    # old merged id was resolved to, not the id the human typed.
+    chain = [p for h in (connected or {}).get('path') or []
+             for p in (h.get('from'), h.get('to')) if p]
+    for c in route_ancestors + (by_marriage['via'] if by_marriage else []) + chain:
         names[c] = people.get(c, {}).get('name') or fmt_id_display(c)
 
     data = {
@@ -249,6 +295,9 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
         'blood': blood, 'by_marriage': by_marriage, 'any': path,
         'dna': _dna_answer(blood, n_routes, cm_value),
     }
+    # Only when worked out, so the answer for two relatives reads as before.
+    if connected is not None:
+        data['connected'] = connected
     # With links: obsidian (SPEC §18) each name is linked by its file name, so
     # the line can be pasted into a note Obsidian follows. The id mode's
     # output is unchanged.
@@ -256,6 +305,70 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
     if links.obsidian:
         data['links'] = {pid: links.link(pid, name) for pid, name in names.items()}
     return Result(ok=True, exit_code=EXIT_CLEAN, data=data)
+
+
+def _connected_answer(graph, pid_a: str, pid_b: str, suggested: bool) -> dict:
+    """`connection_path`'s answer for the pair, each record step carrying
+    its source's title, as `data['connected']`. Nothing joining them reads
+    as steps and path None with nothing skipped, so the text can say so."""
+    found = connection_path(graph, pid_a, pid_b) or {
+        'steps': None, 'record_steps': 0, 'tie_steps': 0, 'path': None, 'skipped_wide': None}
+    path = found['path']
+    if path is not None:
+        path = [dict(h, title=graph.sources[h['source']]['title'] if h['source'] else None)
+                for h in path]
+    return {'steps': found['steps'], 'record_steps': found['record_steps'],
+            'tie_steps': found['tie_steps'], 'max_named': graph.max_named,
+            'suggested': suggested, 'path': path, 'skipped_wide': found['skipped_wide']}
+
+
+def _steps_word(n: int) -> str:
+    return f'{n} step' if n == 1 else f'{n} steps'
+
+
+def _connected_lines(connected: dict, names: dict[str, str]) -> list[str]:
+    """The Connected answer in words, without the label column: the count,
+    one line per step (a family or tie step as the Path line words a hop,
+    with names; a record step naming the record), and the line for a record
+    over the limit that would have given a shorter chain."""
+    def name(pid: str) -> str:
+        return names.get(pid) or fmt_id_display(pid)
+
+    lines: list[str] = []
+    path, cap = connected['path'], connected['max_named']
+    wide = connected['skipped_wide']
+    if path is None and not wide:
+        return ['nothing in the records joins them']
+    if path == []:
+        return ['the same person: one record is merged into the other']
+    if path is None:
+        lines.append(f'no chain through records that name {cap} people or fewer')
+    else:
+        head = _steps_word(connected['steps'])
+        k = connected['record_steps']
+        if k:
+            head += f', {k} through a record' if k == 1 else f', {k} through records'
+        lines.append(head)
+        for h in path:
+            if h['kind'] == 'record':
+                sid = fmt_id_display(h['source'])
+                title = h.get('title') or sid
+                where = f'{title} ({sid})' if title != sid else sid
+                step = f"{name(h['from'])} is named with {name(h['to'])} in {where}"
+            else:
+                step = f"{name(h['from'])}'s {h['label']} {name(h['to'])}"
+            if h.get('unreviewed'):
+                step += ' (from a claim not yet reviewed)'
+            lines.append(step)
+    if wide:
+        n = len(wide['sources'])
+        which = '; '.join(f"{s['title']}, {fmt_id_display(s['source'])}"
+                          for s in wide['sources'])
+        what = ('1 record that names' if n == 1 else f'{n} records that name')
+        lines.append(f'Not used: {what} more than {cap} people ({which}) would give a chain '
+                     f"of {_steps_word(wide['steps'])}. Add --max-named 0 to use "
+                     f"{'it' if n == 1 else 'them'}.")
+    return lines
 
 
 _EVERYONE_KEYS = ('pid', 'name', 'kind', 'relationship', 'half', 'half_relationship', 'certain',
@@ -690,6 +803,13 @@ def _cmd_relate(result: Result, use_json: bool = False) -> int:
         print(f'{"Path:":<{_LABEL}}the same person')
     else:
         print(f'{"Path:":<{_LABEL}}no recorded connection between them')
+
+    # Two people no tie joins may still be joined by the records: each step
+    # named, so he can open the record that makes the link.
+    connected = data.get('connected')
+    if connected:
+        for i, text in enumerate(_connected_lines(connected, names)):
+            print(f'{"Connected:" if i == 0 else "":<{_LABEL}}{text}')
     return result.exit_code
 
 
@@ -704,6 +824,15 @@ Show how two people are related.
   fha relate "Ada Hart" P-B   Either person by full name instead of ID (a name
                               two people share is listed so you can pick one)
   fha relate P-A P-B --json   Same answer, as machine-readable JSON
+  fha relate P-A P-B --connections
+                              Also show how the records join them (shown
+                              anyway when no recorded tie joins them)
+  fha relate P-A P-B --suggested
+                              Let claims not yet reviewed join them too
+                              (shows the records answer, as --connections)
+  fha relate P-A P-B --max-named 0
+                              Use records that name more than 15 people too
+                              (shows the records answer, as --connections)
   fha relate P-A --all        Everyone related to one person: blood relatives
                               nearest first, then those related by marriage
   fha relate P-A P-B --cm 450 Does 450 cM of shared DNA fit their recorded tie?
@@ -725,6 +854,16 @@ def register(subparsers: argparse._SubParsersAction) -> None:
                    help='List everyone related to one person, by blood or by marriage')
     p.add_argument('--cm', metavar='CM',
                    help='Shared DNA in centimorgans from a match; shows the relationships it fits')
+    p.add_argument('--connections', action='store_true',
+                   help='Also show how the records join the two people, even when a family '
+                        'path does')
+    p.add_argument('--suggested', action='store_true',
+                   help='Let claims not yet reviewed join the two in the records answer, each '
+                        'such step marked; shows that answer, as --connections does')
+    p.add_argument('--max-named', metavar='N', type=int, dest='max_named',
+                   help='In the records answer, a record naming more than N people joins '
+                        f'nobody (default {CONNECTION_MAX_NAMED}; 0 uses every record); '
+                        'shows that answer, as --connections does')
     p.add_argument('--root', metavar='PATH', help='Archive root (overrides auto-detection)')
     p.add_argument('--json', action='store_true', dest='use_json',
                    help='Machine-readable JSON output')
@@ -742,7 +881,10 @@ def _run_relate(args: argparse.Namespace) -> int:
         return EXIT_FAILURE
     result = run_relate(archive_root, fha_config, args.person_a, args.person_b,
                         cm=getattr(args, 'cm', None),
-                        everyone=getattr(args, 'everyone', False))
+                        everyone=getattr(args, 'everyone', False),
+                        connections=getattr(args, 'connections', False),
+                        suggested=getattr(args, 'suggested', False),
+                        max_named=getattr(args, 'max_named', None))
     return _cmd_relate(result, use_json=getattr(args, 'use_json', False))
 
 
@@ -756,6 +898,9 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     parser.add_argument('person_b', metavar='P-B', nargs='?')
     parser.add_argument('--all', action='store_true', dest='everyone')
     parser.add_argument('--cm', metavar='CM')
+    parser.add_argument('--connections', action='store_true')
+    parser.add_argument('--suggested', action='store_true')
+    parser.add_argument('--max-named', metavar='N', type=int, dest='max_named')
     parser.add_argument('--root', metavar='PATH')
     parser.add_argument('--json', action='store_true', dest='use_json')
     args = parser.parse_args(argv)
