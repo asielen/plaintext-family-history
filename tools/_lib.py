@@ -36984,9 +36984,9 @@ _bx_PART_MARKER = '.fha-unfinished-copy'
 # inside one of them would be read as records, scanned as photos, or swept up
 # by an update - so the setting may not point there.
 _bx_RESERVED_ARCHIVE_FOLDERS = frozenset({
-    'sources', 'people', 'places', 'notes', 'inbox', 'documents', 'photos',
-    'generated', 'docs', 'out', '.cache', '.fha', '.git', '.claude',
-    '.plaintext-backup',
+    'sources', 'people', 'places', 'notes', 'events', 'set-aside', 'inbox',
+    'documents', 'photos', 'generated', 'docs', 'out', '.cache', '.fha', '.git',
+    '.claude', '.plaintext-backup',
 })
 
 _bx_DECLINED = frozenset({'none', 'no', 'off', 'false'})
