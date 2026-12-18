@@ -2049,8 +2049,50 @@ def _line_edits(rel: str, before: str, after: str) -> list[dict]:
     for group in matcher.get_grouped_opcodes(1):
         i1, j1 = group[0][1], group[0][3]
         i2, j2 = group[-1][2], group[-1][4]
-        out.append({'file': rel, 'line': i1 + 1, 'before': old[i1:i2], 'after': new[j1:j2]})
+        section, claims = _stretch_place(old, i1, i2)
+        out.append({'file': rel, 'line': i1 + 1, 'before': old[i1:i2], 'after': new[j1:j2],
+                    'section': section, 'claims': claims})
     return out
+
+
+_CLAIM_ID_LINE_RE = re.compile(r'^\s*(?:-\s+)?id:\s*["\']?([cC]-[0-9a-zA-Z]{10})')
+_HEADING_RE = re.compile(r'^#{1,6}\s')
+
+
+def _stretch_place(lines: list[str], start: int, end: int) -> tuple[str, list[str]]:
+    """Where lines [start, end) of a record stand: the part of the record
+    ('frontmatter', '## Claims', or the heading above them, '' with none)
+    and the ids of the claims whose lines they touch. `--apply` writes it
+    with each stretch of changed lines; `--undo` puts a stretch back only
+    where the lines it puts back stand the same way, so a person taken off
+    one claim never lands on a look-alike claim."""
+    bare = [_bare(ln) for ln in lines]
+    span = frontmatter_fence_span(bare)
+    block = _find_claims_block(bare)
+    ids: set[str] = set()
+    if block:
+        for s, e in _claim_item_spans(bare, block)[1]:
+            if s < end and start < e:
+                for i in range(s, e):
+                    m = _CLAIM_ID_LINE_RE.match(bare[i])
+                    if m:
+                        ids.add(normalize_id(m.group(1)))
+                        break
+    if span and span[0] <= start <= span[1]:
+        section = 'frontmatter'
+    elif block and block[0] <= start <= block[1]:
+        section = '## Claims'
+    else:
+        section = ''
+        for i in range(start - 1, -1, -1):
+            if block and block[0] <= i <= block[1]:
+                continue
+            if span and i <= span[1]:
+                break
+            if _HEADING_RE.match(bare[i]):
+                section = bare[i].strip()
+                break
+    return section, sorted(ids)
 
 
 def _manifest_text(data: dict, edited: list[dict], moves: list[dict],
@@ -2727,8 +2769,10 @@ def _put_lines_back(text: str, runs: list[dict],
             placed.append((at, len(after), before, run))
             drift, low = at - expected, at + len(after)
             continue
-        if before and len(_find_block(bare, before)) == 1:
-            continue        # already back: put back by hand, or by a run before this one
+        found = _find_block(bare, before) if before else []
+        if len(found) == 1 and (run.get('section') is None or _stretch_place(
+                bare, found[0], found[0] + len(before)) == (run['section'], run['claims'])):
+            continue        # already back, where it stood: by hand, or by a run before this one
         hand.append(dict(run, why='uncertain' if hits else 'changed'))
     for at, n, before, _run in reversed(placed):
         crlf = any(cur[i].endswith('\r') for i in range(at, at + n))
@@ -2736,6 +2780,30 @@ def _put_lines_back(text: str, runs: list[dict],
         cur[at:at + n] = [ln + ('\r' if crlf and not (ends and k == len(before) - 1) else '')
                           for k, ln in enumerate(before)]
     return '\n'.join(cur), [entry[3] for entry in placed], hand
+
+
+def _placed_starts(text: str, runs: list[dict], only: list[dict]) -> dict[int, int]:
+    """{id(run): the line its `before:` lines start on once put back} for
+    the runs `_put_lines_back` puts back."""
+    cur = [_bare(ln) for ln in text.split('\n')]
+    wanted = {id(r) for r in only}
+    out: dict[int, int] = {}
+    shift = drift = low = offset = 0
+    for run in sorted(runs, key=lambda r: r['line']):
+        after, before = list(run['after']), list(run['before'])
+        expected = run['line'] - 1 + shift
+        shift += len(after) - len(before)
+        if id(run) not in wanted:
+            continue
+        hits = _find_block(cur, after, low) if after else []
+        at = (expected + drift if expected + drift in hits
+              else hits[0] if len(hits) == 1 else None)
+        if at is None:
+            continue
+        out[id(run)] = at + offset
+        offset += len(before) - len(after)
+        drift, low = at - expected, at + len(after)
+    return out
 
 
 def _append_claim(text: str, claim_text: str) -> str | None:
@@ -2905,15 +2973,12 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
 
     documents_root = resolve_path('documents', config, archive_root)
     documents = [(old, new) for kind, old, new in checked if kind == 'document']
-    if documents:
-        held = documents_root / DOCUMENTS_SET_ASIDE_DIR / folder.name
-        if not documents_root.is_dir() or not (
-                held.is_dir() or any(resolve_path(old, config, archive_root).exists()
-                                     for old, _new in documents)):
-            where = documents_root if not documents_root.is_dir() else held
-            raise _Refused(f'The documents folder ({where}) is not there, so the document files '
-                           'set aside cannot move back. Connect the drive it is on, then run the '
-                           'same command again. Nothing was written.', 'documents-root')
+    if documents and not documents_root.is_dir():
+        # A drive not connected. Files missing from a root that is there
+        # are said one by one below, and the records still come back.
+        raise _Refused(f'The documents folder ({documents_root}) is not there, so the document '
+                       'files set aside cannot move back. Connect the drive it is on, then run '
+                       'the same command again. Nothing was written.', 'documents-root')
 
     moves, back, taken, notes, elsewhere = [], [], [], [], []
     live = live_record_ids(archive_root)
@@ -2935,8 +3000,10 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
         elif there:
             back.append(old)
         else:
-            notes.append(f'{old} was not found in {folder_rel}/ or at its old place, so there '
-                         'was nothing to move back')
+            where = (f'documents/{DOCUMENTS_SET_ASIDE_DIR}/{folder.name}' if kind == 'document'
+                     else folder_rel)
+            notes.append(f'not found in {where}/ or at its old place, so nothing moved back: '
+                         f'{old}')
     if taken:
         raise _Refused(
             'Not put back: ' + ('this place is' if len(taken) == 1 else 'these places are')
@@ -2964,9 +3031,15 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
             raise damaged('a changed-lines entry without its file, line, before and after')
         if rel.split('/')[0] not in _RECORD_DIRS:
             raise damaged(f'a changed-lines entry for a file outside the record folders ({rel})')
-        runs_by_file[rel].append({'file': rel, 'line': run['line'],
-                                  'before': [str(x) for x in run['before']],
-                                  'after': [str(x) for x in run['after']]})
+        entry = {'file': rel, 'line': run['line'],
+                 'before': [str(x) for x in run['before']],
+                 'after': [str(x) for x in run['after']]}
+        if 'section' in run or 'claims' in run:
+            if not isinstance(run.get('section'), str) or not isinstance(run.get('claims'), list):
+                raise damaged('a changed-lines entry whose section or claims cannot be read')
+            entry.update(section=run['section'],
+                         claims=sorted(normalize_id(str(c)) for c in run['claims']))
+        runs_by_file[rel].append(entry)
     # The claims that left, as they read when they left.
     left_claims: dict[str, dict] = {}
     for c in data.get('claims') or ():
@@ -2996,7 +3069,14 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
                 continue
             if not put:
                 continue            # already back
-            problem = _restore_problem(text, trial, left_claims, live)
+            problem = None
+            if run.get('section') is not None:
+                at = _placed_starts(text, runs, kept + [run]).get(id(run))
+                where = _stretch_place(trial.split('\n'), at, at + len(run['before'])) \
+                    if at is not None else None
+                if where != (run['section'], run['claims']):
+                    problem = ('elsewhere', ', '.join(run['claims']))
+            problem = problem or _restore_problem(text, trial, left_claims, live)
             if problem:
                 hand.append(dict(run, why=problem[0], claim_back=problem[1]))
                 continue
@@ -3093,6 +3173,11 @@ def _hand_why(run: dict) -> str:
         return f'claim {cid} is already back in this record'
     if run['why'] == 'claim-back':
         return f'claim {cid} is already back, in another record'
+    if run['why'] == 'elsewhere':
+        if run.get('claim_back'):
+            return (f'they belong to claim {run["claim_back"]}, which is not where they would '
+                    'go now (it was deleted or moved)')
+        return 'the lines around them are not in the part of the record they came from'
     return _HAND_WHY.get(run['why'], 'they were changed after the set-aside')
 
 
@@ -3415,8 +3500,12 @@ def _print_undo(data: dict) -> None:
         elif data.get('left_in_place'):
             out.append('Done. Everything is back in its place. '
                        + _join(f'{rel}/' for rel in data['left_in_place'])
-                       + ' is left in place, because something that is not part of the '
-                       'set-aside is still in it: look inside, and delete it when you are sure.')
+                       + (' are left in place, because something that is not part of the '
+                          'set-aside is still in each: look inside, and delete them when you '
+                          'are sure.' if len(data['left_in_place']) > 1 else
+                          ' is left in place, because something that is not part of the '
+                          'set-aside is still in it: look inside, and delete it when you are '
+                          'sure.'))
         else:
             out.append(f"Done. {data['folder']}/ and its documents folder are removed.")
         if data.get('site_folders'):

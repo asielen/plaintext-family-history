@@ -566,5 +566,71 @@ class DamagedManifestTests(_Base):
         self.assertTrue((self.a.root / census_jpg).is_file())
 
 
+C_EDWIN_CENSUS = 'c-c190000009'
+
+
+class LookAlikeClaimTests(_Base):
+    """Two claims on one census page read alike once the set-aside took a
+    Pryor off each. He deletes the first; its Pryor never lands on the
+    other."""
+
+    def prepare(self) -> None:
+        census = self.a.read(CENSUS)
+        extra = apply_fixture.plan_fixture._claim(
+            C_EDWIN_CENSUS, 'residence', 'Calvin Hartley and Edwin Pryor in Fairview',
+            [CALVIN, EDWIN], {'household_member': [CALVIN, EDWIN]})
+        self.a.write(CENSUS, census.replace('```yaml\n', '```yaml\n' + extra + '\n', 1))
+        self.a.reindex()
+
+    def test_the_deleted_claims_person_is_never_added_to_another(self) -> None:
+        census = self.a.read(CENSUS)
+        start = census.index('- value: "Calvin Hartley and Edwin Pryor in Fairview"')
+        end = census.index('- value: "Calvin Hartley and Nora Pryor in Fairview"')
+        self.a.write(CENSUS, census[:start] + census[end:])
+        self.a.reindex()
+        code, out, err = self.a.undo('--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        claims = {c['id']: c for c in _claims_of(self.a.read(CENSUS))}
+        self.assertNotIn(C_EDWIN_CENSUS, claims)
+        shared = claims[C_CENSUS_SHARED]
+        self.assertEqual(shared['roles'], {'household_member': [CALVIN, NORA]})
+        self.assertNotIn(EDWIN, ' '.join(str(p) for p in shared['persons']))
+        self.assertIn(f'claim {C_EDWIN_CENSUS}', out)
+
+
+class HeldFolderEmptiedTests(_Base):
+    """The drive is there, but he emptied the documents' set-aside folder by
+    hand: the records still come back, and the missing files are named."""
+
+    def test_records_come_back_and_the_files_are_named(self) -> None:
+        import shutil
+        shutil.rmtree(self.a.root / 'documents' / '_set-aside')
+        code, out, err = self.a.undo('--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertTrue((self.a.root / NORA_FILE).is_file())
+        said = (f'Not found in documents/_set-aside/{self.a.name}/ or at its old place, so '
+                f'nothing moved back: {NOTES_PDF}')
+        self.assertIn(said, out)
+        note = (self.a.folder() / 'PUT-BACK-BY-HAND.md').read_text(encoding='utf-8')
+        self.assertIn(said, note)
+
+
+class LeftInPlaceWordingTests(unittest.TestCase):
+
+    def test_two_folders_left_read_as_plural(self) -> None:
+        import contextlib
+        import io
+        data = {'status': 'undone', 'folder': 'set-aside/2026-12-14_pryor', 'date': '',
+                'reason': '', 'moves': [], 'already_back': [], 'lines_back': [],
+                'claims_back': [], 'hand': [], 'notes': [], 'views_people': [],
+                'kept': False, 'left_in_place': ['set-aside/2026-12-14_pryor',
+                                                 'documents/_set-aside/2026-12-14_pryor']}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            set_aside._print_undo(data)
+        self.assertIn('documents/_set-aside/2026-12-14_pryor/ are left in place', out.getvalue())
+        self.assertIn('delete them when you are sure', out.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()
