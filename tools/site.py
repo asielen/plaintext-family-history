@@ -638,6 +638,7 @@ from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
 from _lib import file_entry_is_page_copy  # noqa: E402 - a saved web page, by its suffix
 from _lib import reviewer_is_agent  # noqa: E402 - `reviewed_by:` naming an AI agent
+from _lib import identified_by_word as _lib_identified_word  # noqa: E402 - compare a word as every reader does
 import site_changes  # noqa: E402 - `fha site --changed`
 import site_css  # noqa: E402 - the owner's extra style sheets
 import site_journal  # noqa: E402 - the journal, the staging folder and resuming
@@ -22956,7 +22957,7 @@ class _SiteBuilder:
             # initials-only tie is not read as a full-name one (SPEC §14).
             tie = ''
             printed, words = self._source_named_as(sid).get(pid, ('', []))
-            if printed and words and 'full-name' not in words:
+            if printed and words and 'full-name' not in {_lib_identified_word(w) for w in words}:
                 tie = _printed_as_line(printed, words)
             says = []
             named = False

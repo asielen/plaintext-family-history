@@ -71,6 +71,12 @@ class SourcePageTests(src._SourcePage):
         self.build()
         self.assertIn('Identified by surname only, place and household.', self.people_named())
 
+    def test_words_of_his_own_print_as_he_wrote_them(self):
+        self.seed_census()
+        named_as(self.conn, CENSUS, THOMAS, 'Hartley', ['DNA', 'Bible record'])
+        self.build()
+        self.assertIn('Identified by DNA and Bible record.', self.people_named())
+
     def test_a_withheld_person_has_no_printed_name(self):
         self.seed_census()
         named_as(self.conn, CENSUS, LIVE, 'W. Livesey, lodger', ['initials'])
@@ -92,6 +98,12 @@ class PersonPageTests(rec._Records):
         self.build()
         row = rec._row(self.records(), rec.OBIT)
         self.assertIn('Printed as “T. E. Hartley”. Identified by initials and place.', row)
+
+    def test_a_capitalised_full_name_still_means_no_marker(self):
+        self.seed()
+        named_as(self.conn, rec.REGISTER, THOMAS, 'Thomas Edward Hartley', ['Full-Name'])
+        self.build()
+        self.assertNotIn('Printed as', self.records())
 
     def test_a_full_name_match_or_a_bare_entry_has_no_marker(self):
         self.seed()

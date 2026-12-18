@@ -197,6 +197,16 @@ class IndexTests(_Archive):
                          'FROM source_named_as').fetchall(),
             [(CARD, THOMAS, 0, 'T. E. Hartley, Clerk', 'initials\nplace')])
 
+    def test_named_as_words_are_kept_as_written(self) -> None:
+        self.source(CARD, 'named_as:\n'
+                          '  - person: "[[Thomas Hartley]]"\n'
+                          '    as_written: T. Hartley\n'
+                          '    identified_by: [Initials, DNA]\n',
+                    people=f'  - "[[{THOMAS}|Thomas Hartley]]"\n')
+        conn = self.build()
+        self.assertEqual(conn.execute('SELECT identified_by FROM source_named_as').fetchall(),
+                         [('Initials\nDNA',)])
+
     def test_targeted_update_matches_a_full_rebuild(self) -> None:
         from index_equivalence import assert_matches_full_rebuild
         self.source(COUNTY)

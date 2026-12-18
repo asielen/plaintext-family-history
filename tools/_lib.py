@@ -15361,8 +15361,14 @@ def source_named_as(meta: dict) -> tuple[list[dict], list[str]]:
                             'list of words, like `identified_by: [initials, place]`')
             words_raw = [w for w in words_raw if not isinstance(w, (list, dict, bool))]
         words = [w for w in dict.fromkeys(identified_by_word(w) for w in words_raw) if w]
+        # The words as the owner wrote them (`[DNA]`), one per distinct word,
+        # for a reader to print; `identified_by` is the form to compare by.
+        shown: dict[str, str] = {}
+        for w in words_raw:
+            shown.setdefault(identified_by_word(w), ' '.join(str(w).split()))
         entries.append({'person': refs[0], 'as_written': ' '.join(text.split()),
-                        'identified_by': words})
+                        'identified_by': words,
+                        'identified_by_shown': [shown[w] for w in words]})
     return entries, problems
 
 
