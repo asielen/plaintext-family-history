@@ -214,6 +214,14 @@
   <div class="source-head">
   <p class="page-kind">{{ source.kind_line }}</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ source.title }}</h1>
+  {#- What the owner wrote for a relative under the title (`display_note:`), and
+      the line that says a record linked to nobody is a lead. -#}
+  {%- if source.lead_line %}
+  <p class="note source-lead">{{ source.lead_line }}</p>{% endif %}
+  {%- if source.note %}
+  <p class="source-note">{{ source.note }}</p>{% endif %}
+  {%- if workbench and source.filing_title %}
+  <p class="note wb-filing-title">Filed as: {{ source.filing_title }}</p>{% endif %}
   {% if workbench %}
   <div class="wb-record">
     <span>record:</span>

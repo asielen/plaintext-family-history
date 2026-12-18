@@ -260,6 +260,8 @@ fha source set-primary <s-id> --file NAME          make the named photo the sour
                             image (the fix `fha doctor` names when a record calls a
                             photo's back its main image; record-only, nothing renamed)
 fha source set-title <s-id> "TITLE"                 change a source record's title
+fha source set-display-title|set-display-note <s-id> "TEXT" [--clear]   the title and the sentence a
+                            relative reads on the site (title: stays the filing title)
 fha source restrict <s-id> [--off]                 keep a source out of the shared site (a privacy
                             change, as for a person)
 fha source merge <keeper> <retiree> [--dry-run]    fold a second record of one piece of

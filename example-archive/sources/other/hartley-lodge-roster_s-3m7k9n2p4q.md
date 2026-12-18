@@ -2,6 +2,8 @@
 id: s-3m7k9n2p4q
 aliases: [s-3m7k9n2p4q, hartley-lodge-roster-1882]
 title: Fairview Masonic Lodge roster, 1882
+display_title: Members of the Fairview Lodge, 1882
+display_note: The lodge's printed list of members for the year. Both men are on it.
 source_type: other
 source_date: '1882'
 source_class: original
