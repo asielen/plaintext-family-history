@@ -2998,6 +2998,9 @@ set-aside/{date}_{name}/, their document files to documents/_set-aside/,
 the records that stay are edited as the plan lists, and MANIFEST.md in the
 folder lists every move and change. A failure or Ctrl+C puts everything
 back. Photos never move.
+
+If a run was cut off before it finished (a power cut, the window closed),
+the next run says so, and --resume-undo puts everything back as it was.
 ```
 
 | Argument | What it does |
@@ -3010,3 +3013,4 @@ back. Photos never move.
 | `--root` `PATH` | Archive root (overrides auto-detection) |
 | `--json` | Machine-readable JSON output |
 | `--apply` | Carry the plan out (made again first; nothing changes without it) |
+| `--resume-undo` | Put back a set-aside that was cut off before it finished |

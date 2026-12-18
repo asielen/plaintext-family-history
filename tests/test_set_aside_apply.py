@@ -357,12 +357,40 @@ class RollbackTests(_Base):
         self.assertNotEqual(code, EXIT_CLEAN)
         self.assertEqual(self.a.records_hash(), before)
 
-    def test_ctrl_c_part_way_puts_everything_back(self) -> None:
+    def test_ctrl_c_part_way_puts_everything_back_and_says_so(self) -> None:
         before = self.a.records_hash()
-        with self.fail_on('_rename', 6, KeyboardInterrupt()), \
-                self.assertRaises(KeyboardInterrupt):
-            self.a.apply()
+        with self.fail_on('_rename', 6, KeyboardInterrupt()):
+            code, out, err = self.a.apply()
+        self.assertNotEqual(code, EXIT_CLEAN)
+        self.assertEqual(err.strip(), 'ERROR: The set-aside was stopped (Ctrl+C), and '
+                                      'everything was put back as it was. Nothing changed.')
+        self.assertNotIn('Traceback', out + err)
         self.assertEqual(self.a.records_hash(), before)
+        self.assertFalse((self.a.root / 'set-aside').exists())
+
+    def test_ctrl_c_while_putting_back_does_not_stop_the_rest(self) -> None:
+        """A second Ctrl+C during the undo stops only that one step: the
+        others still run, the journal stays, and --resume-undo finishes."""
+        before = self.a.records_hash()
+        real = set_aside.write_text_exact_atomic
+        calls = {'n': 0}
+
+        def interrupted_once(path, text):
+            calls['n'] += 1
+            if calls['n'] == 1 + 5 + 1:   # the journal, five edits, then the first put-back
+                raise KeyboardInterrupt()
+            return real(path, text)
+        with self.fail_on('_rename', 4, OSError('the file is held open')), \
+                mock.patch.object(set_aside, 'write_text_exact_atomic', interrupted_once):
+            code, _out, err = self.a.apply()
+        self.assertNotEqual(code, EXIT_CLEAN)
+        self.assertIn('putting things back could not finish', err)
+        self.assertIn(set_aside.SET_ASIDE_JOURNAL, err)
+        self.assertEqual(len(list((self.a.root / 'set-aside').glob('*/UNFINISHED.json'))), 1)
+        code, out, err = self.a.cli('--resume-undo')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertEqual(self.a.records_hash(), before)
+        self.assertFalse((self.a.root / 'set-aside').exists())
 
     def test_a_refused_plan_writes_nothing(self) -> None:
         before = self.a.records_hash()
@@ -370,6 +398,96 @@ class RollbackTests(_Base):
         self.assertNotEqual(code, EXIT_CLEAN)
         self.assertIn('never set aside', err)
         self.assertEqual(self.a.records_hash(), before)
+
+
+# A run killed outright at the n-th call of a write seam: no except, no
+# finally, nothing of Python's own clean-up runs (a power cut, the window
+# closed).
+_KILL_SCRIPT = """
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import set_aside
+from _lib import load_fha_yaml
+seam, n, root, group_of, reason = sys.argv[2], int(sys.argv[3]), Path(sys.argv[4]), \\
+    sys.argv[5], sys.argv[6]
+real = getattr(set_aside, seam)
+calls = [0]
+def killed(*args, **kw):
+    calls[0] += 1
+    if calls[0] == n:
+        os._exit(9)
+    return real(*args, **kw)
+setattr(set_aside, seam, killed)
+set_aside.run_set_aside(root, load_fha_yaml(root), [], group_of=group_of, reason=reason,
+                        apply=True)
+os._exit(0)
+"""
+
+
+class KilledRunTests(_Base):
+    """A run cut off with no chance to put anything back leaves its journal
+    on disk: every staying record as it was, every move and the claims that
+    leave, word for word. The next run refuses until --resume-undo puts
+    everything back from it, byte for byte."""
+
+    def kill_at(self, seam: str, n: int) -> None:
+        import subprocess
+        done = subprocess.run(
+            [sys.executable, '-c', _KILL_SCRIPT, str(ROOT / 'tools'), seam, str(n),
+             str(self.a.root), EDWIN, REASON], capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 9, done.stderr)
+
+    def check_kill(self, seam: str, n: int) -> None:
+        texts = {rel: (self.a.root / rel).read_bytes()
+                 for rel in (CENSUS, PICNIC, CALVIN_FILE, 'notes/questions.md',
+                             'places/fairview_l-7c1a9f4e22.md')}
+        before = self.a.records_hash()
+        self.kill_at(seam, n)
+        journals = list((self.a.root / 'set-aside').glob('*/UNFINISHED.json'))
+        self.assertEqual(len(journals), 1)
+        import json
+        journal = json.loads(journals[0].read_text(encoding='utf-8'))
+        # Every staying record as it was, byte for byte.
+        self.assertEqual({e['file'] for e in journal['edits']}, set(texts))
+        for e in journal['edits']:
+            self.assertEqual(e['before'].encode('utf-8'), texts[e['file']], e['file'])
+        # The claims that leave, word for word.
+        census = texts[CENSUS].decode('utf-8')
+        left = {c['id']: c['text'] for c in journal['claims_left']}
+        self.assertEqual(set(left), {C_CENSUS_PRYORS, C_CENSUS_NEIGHBOR})
+        start = census.index('- value: "Edwin and Nora Pryor in Fairview"')
+        end = census.index('- value: "Nora Pryor was a neighbor of Calvin"')
+        self.assertEqual(left[C_CENSUS_PRYORS], census[start:end].rstrip('\n') + '\n')
+        self.assertEqual({m['from'] for m in journal['moves']} >= {NOTES, MARRIAGE}, True)
+        # Any next run refuses, naming the folder and the way back.
+        for argv in ((), ('--apply',)):
+            code, _out, err = self.a.cli('--group-of', EDWIN, '--reason', REASON, *argv)
+            self.assertNotEqual(code, EXIT_CLEAN)
+            self.assertIn('was cut off before it finished', err)
+            self.assertIn('fha set-aside --resume-undo', err)
+            self.assertIn(journals[0].parent.name, err)
+        code, out, err = self.a.cli('--resume-undo')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertIn('Put back as it was before', out)
+        self.assertEqual(self.a.records_hash(), before)
+        self.assertFalse((self.a.root / 'set-aside').exists())
+        self.assertFalse((self.a.root / 'documents' / '_set-aside').exists())
+        # And the set-aside then runs as if nothing had happened.
+        code, _out, err = self.a.apply()
+        self.assertEqual(code, EXIT_CLEAN, err)
+
+    def test_killed_before_the_first_edit(self) -> None:
+        self.check_kill('_write', 1)
+
+    def test_killed_part_way_through_the_edits(self) -> None:
+        self.check_kill('_write', 3)
+
+    def test_killed_part_way_through_the_moves(self) -> None:
+        self.check_kill('_rename', 4)
+
+    def test_killed_writing_the_manifest(self) -> None:
+        self.check_kill('_write', 6)
 
 
 class RefusalTests(_Base):
@@ -530,6 +648,41 @@ class ClaimLinkTests(_Base):
             self.assertEqual(lines[at:at + len(run['after'])], run['after'])
             lines[at:at + len(run['after'])] = run['before']
         self.assertEqual('\n'.join(lines), self.before)
+
+
+class HeaderFormTests(_Base):
+    """Header lists written in forms YAML allows: a comment after the key,
+    and entries flush with the key."""
+
+    def test_a_comment_after_a_list_key_still_reads_as_the_list(self) -> None:
+        rel = 'notes/stories/picnic.md'
+        self.a.write(rel, (
+            '---\ntitle: The picnic\n'
+            'people:   # named on the page\n'
+            f'  - "[[{CALVIN}|Calvin George Hartley]]"\n'
+            f'  - "[[{EDWIN}|Edwin Pryor]]"\n'
+            '---\n\nA picnic by the river.\n'))
+        self.a.reindex()
+        code, _out, err = self.a.apply()
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertEqual(self.a.read(rel), (
+            '---\ntitle: The picnic\n'
+            'people:   # named on the page\n'
+            f'  - "[[{CALVIN}|Calvin George Hartley]]"\n'
+            '---\n\nA picnic by the river.\n'))
+
+    def test_a_list_written_flush_with_its_key_keeps_who_stays(self) -> None:
+        text = self.a.read(CENSUS)
+        head, rest = text.split('\n---\n', 1)
+        flush = re.sub(r'\n  - (?=\S*\[\[)', '\n- ', head)
+        self.assertNotEqual(flush, head)
+        self.a.write(CENSUS, flush + '\n---\n' + rest)
+        self.a.reindex()
+        code, _out, err = self.a.apply()
+        self.assertEqual(code, EXIT_CLEAN, err)
+        meta = _lib.parse_frontmatter_strict(self.a.read(CENSUS))
+        self.assertEqual(meta['people'], [f'[[{CALVIN}|Calvin George Hartley]]'])
+        self.assertIn(f'people:\n- "[[{CALVIN}', self.a.read(CENSUS))
 
 
 class LineEndingTests(_Base):

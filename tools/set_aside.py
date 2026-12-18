@@ -14,9 +14,10 @@ removed from an event's lists, each link that becomes a plain name (by file
 and line), each document file and its new place, the photos left where they
 are, and any record the set shares with his family. Nothing is written
 until he runs the same command with `--apply`, which makes the plan again,
-carries it out with an undo journal (a failure or Ctrl+C puts everything
-back) and writes the folder's MANIFEST.md. Putting it back (`--undo`,
-`--list`) is not built yet, and says so.
+carries it out with a journal on disk (a failure or Ctrl+C puts everything
+back; a run cut off harder is put back by `--resume-undo`) and writes the
+folder's MANIFEST.md. Putting a finished set-aside back (`--undo`, `--list`)
+is not built yet, and says so.
 
 Refused before anything, with the reason named: a person joined to
 `root_person`'s family by an accepted relationship (the chain printed in
@@ -42,8 +43,10 @@ CODE MAP
     _refusals_*              - each refusal, before the plan
     _plan_*                  - each part of the plan
     _apply                   - carry the plan out (--apply): edits read back
-                               first, then the writes with an undo journal,
-                               the manifest, the site's pending-rebuild logs
+                               first, then the journal (UNFINISHED.json),
+                               the writes, the manifest, the site's
+                               pending-rebuild logs
+    _restore / resume_undo   - put a run back from its journal
     _edited_records / _file_ops / _apply_line_ops / _edit_claims
                              - each record that stays, edited in memory
     _manifest_text           - MANIFEST.md: plain words, then the YAML block
@@ -131,7 +134,6 @@ from _lib import (  # noqa: E402
     frontmatter_edit_problem,
     humanize_edtf,
     index_after_write,
-    make_folder_for,
     parse_frontmatter_strict,
     pending_rebuild_add,
     pending_rebuild_logs,
@@ -139,7 +141,6 @@ from _lib import (  # noqa: E402
     remove_claims_from_relationships,
     rename_link_writer,
     resolve_path,
-    run_undo_steps,
     set_aside_manifest_block,
     shell_quote,
     write_text_exact_atomic,
@@ -159,7 +160,9 @@ _EVENT_LIST_FIELDS = (('subjects', 'P'), ('people', 'P'), ('sources', 'S'), ('cl
 _REQUIRED_TABLES = ('persons', 'relationships', 'claims', 'claim_persons',
                     'sources', 'source_people')
 
-_TOP_KEY_RE = re.compile(r'^([A-Za-z_][\w-]*):\s*(.*)$')
+# A comment where the value would be (`people:   # named on the page`) is
+# no value: the key holds the list under it.
+_TOP_KEY_RE = re.compile(r'^([A-Za-z_][\w-]*):\s*(?:#.*)?(.*)$')
 # A list item, indented or at the left edge (`people:` then `- [[p-…]]` is
 # YAML too).
 _LIST_ITEM_RE = re.compile(r'^\s*-\s+(.*?)\s*$')
@@ -1153,6 +1156,9 @@ def run_set_aside(archive_root: Path, fha_config: dict, ids: list[str], *,
     result = Result(data={'status': 'plan'})
     state: dict = {}
     try:
+        journals = _unfinished(Path(archive_root))
+        if journals:
+            raise _unfinished_refusal(Path(archive_root), journals)
         _run(archive_root, fha_config, ids, group_of, from_file, reason, despite_tie,
              result, state)
         if apply:
@@ -1346,9 +1352,13 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
 #      (`_lib.set_aside_manifest_block`) with every move, every edit (file,
 #      line, the lines before and after) and the claims that left, verbatim,
 #      which is what `--undo` reads;
-#   3. the writes run with an undo journal, as `fha source merge` does (a list
-#      of steps that `_lib.run_undo_steps` runs in reverse): any failure, or
-#      Ctrl+C, puts everything back;
+#   3. before anything changes, a journal (UNFINISHED.json in the dated
+#      folder, flushed to disk) holds every staying record's text before and
+#      after, every move and the claims that leave, word for word; then the
+#      writes run, MANIFEST.md last, and the journal is removed. Any failure,
+#      or Ctrl+C, puts everything back from the journal (`_restore`); a run
+#      cut off harder (a power cut) leaves the journal, and the next
+#      `fha set-aside` refuses until `--resume-undo` puts it back;
 #   4. each site folder built before notes the ids in its pending-rebuild log,
 #      and the index catches up (`_lib.index_after_write`, in the CLI layer).
 
@@ -1451,12 +1461,17 @@ def _key_of_line(lines: list[str], span, i: int) -> str | None:
 
 
 def _block_end(lines: list[str], i: int, limit: int) -> int:
-    """The index after line `i` and the lines indented deeper under it."""
+    """The index after line `i` and the lines indented deeper under it; for
+    a key, also a list written flush with it (`people:` then `- [[p-…]]`
+    at the same column, which YAML reads as the key's list)."""
     indent = len(lines[i]) - len(lines[i].lstrip())
+    is_key = not re.match(r'-(\s|$)', _bare(lines[i]).lstrip())
     j = i + 1
     while j < limit:
         text = _bare(lines[j])
-        if text.strip() and len(text) - len(text.lstrip()) <= indent:
+        at = len(text) - len(text.lstrip())
+        if text.strip() and at <= indent and not (
+                is_key and at == indent and re.match(r'-(\s|$)', text.lstrip())):
             break
         j += 1
     while j > i + 1 and not _bare(lines[j - 1]).strip():
@@ -2234,54 +2249,80 @@ def _apply(archive_root: Path, config: dict, result: Result, state: dict,
                               [{k: m[k] for k in ('kind', 'from', 'to')} for m in moves],
                               [rel for rel, _path, _text in views], command)
 
-    # ── Write: every step has an undo, run in reverse on any failure ──
-    undo: list = []
+    # ── The journal, on disk before anything changes ──
+    # Every staying record's text as it was and as it will be, every move
+    # and the claims that leave, word for word: a run cut off part way (a
+    # power cut, the window closed) loses nothing, and the next run finds
+    # it (`_unfinished_refusal`) and puts everything back from it
+    # (`--resume-undo`).
+    made: list[str] = []
+    for target in [folder] + [m['dest'].parent for m in moves]:
+        probe = target
+        while not probe.exists() and probe != probe.parent:
+            if str(probe) not in made:
+                made.append(str(probe))
+            probe = probe.parent
+    journal = {
+        'what': (f'fha set-aside --apply into {folder_rel}/ started and did not finish. Run '
+                 f'`{fha_launcher()} set-aside --resume-undo` to put everything back as it '
+                 'was. By hand: write each `edits:` entry\'s `before` text back over its '
+                 'file, move each file under `moves:` from its `dest` back to its `src`, '
+                 'write each `views:` entry back, then delete this folder.'),
+        'command': command,
+        'folder': folder_rel,
+        'started': _today(),
+        'edits': [{'file': e['rel'], 'path': str(e['path']), 'before': e['before'],
+                   'after': e['after']} for e in edited],
+        'moves': [{'kind': m['kind'], 'from': m['from'], 'to': m['to'],
+                   'src': str(m['src']), 'dest': str(m['dest'])} for m in moves],
+        'views': [{'file': rel, 'path': str(path), 'text': text}
+                  for rel, path, text in views],
+        'emptied_folders': [str(p) for p in emptied],
+        'made_folders': made,
+        'claims_left': [dict(c, file=e['rel']) for e in edited for c in e['claims_left']],
+    }
+    journal_path = folder / SET_ASIDE_JOURNAL
+
+    # ── Write: anything that fails, or Ctrl+C, is put back from the journal ──
     try:
-        make_folder_for(folder, undo)
+        folder.mkdir(parents=True)
+        write_text_exact_atomic(journal_path, json.dumps(journal, indent=1, ensure_ascii=False)
+                                + '\n')
         for e in edited:
             if read_text_exact(e['path']) != e['before']:
                 raise RuntimeError(f"{e['rel']} changed while the set-aside ran")
             _write(e['path'], e['after'])
-            undo.append((f"restore {e['rel']}",
-                         lambda e=e: write_text_exact_atomic(e['path'], e['before'])))
         for m in moves:
             if m['dest'].exists():
                 raise RuntimeError(f"{m['to']} appeared while the set-aside ran")
-            make_folder_for(m['dest'].parent, undo)
+            m['dest'].parent.mkdir(parents=True, exist_ok=True)
             _rename(m['src'], m['dest'])
-            undo.append((f"move {m['to']} back to {m['from']}",
-                         lambda m=m: m['dest'].rename(m['src'])))
-        for rel, path, text in views:
+        for _rel_view, path, _text in views:
             path.unlink()
-            undo.append((f'put the generated view {rel} back',
-                         lambda p=path, t=text: write_text_exact_atomic(p, t)))
         for parent in emptied:
             try:
                 parent.rmdir()
             except OSError:
                 continue
-            undo.append((f'make the folder {parent.name} again',
-                         lambda f=parent: f.mkdir(exist_ok=True)))
         _write(folder / SET_ASIDE_MANIFEST, manifest)
-        undo.append((f'remove {folder_rel}/{SET_ASIDE_MANIFEST}',
-                     lambda: (folder / SET_ASIDE_MANIFEST).unlink(missing_ok=True)))
-    except (KeyboardInterrupt, SystemExit):
-        # Ctrl+C part-way is put back too: a set-aside stopped between files
-        # would leave links turned into names for records still in place.
-        failed = run_undo_steps(undo)
-        if failed:
-            print('ERROR: ' + _undo_failed_text('the set-aside was stopped (Ctrl+C)', failed),
-                  file=sys.stderr)
-        raise
-    except Exception as e:  # noqa: BLE001 - every failure is put back, then said
-        failed = run_undo_steps(undo)
-        if failed:
-            return result_fail(result, 'failed',
-                               _undo_failed_text(f'the set-aside failed ({e})', failed),
-                               next_step='fha doctor')
-        return result_fail(result, 'failed',
-                           f'The set-aside failed ({e}), and everything was put back as it '
-                           'was. Nothing changed.', next_step='fha doctor')
+        journal_path.unlink()
+    except BaseException as e:   # Ctrl+C too: a half-done set-aside is never left
+        problems = _restore(journal, journal_path)
+        stopped = isinstance(e, KeyboardInterrupt)
+        if not stopped and not isinstance(e, Exception):
+            raise
+        what = ('the set-aside was stopped (Ctrl+C)' if stopped
+                else f'the set-aside failed ({e})')
+        status = 'stopped' if stopped else 'failed'
+        if problems:
+            return result_fail(
+                result, status, _undo_failed_text(what, problems)
+                + f' What it changed is kept in {folder_rel}/{SET_ASIDE_JOURNAL}: run '
+                  '`fha set-aside --resume-undo` to try again.', next_step='fha doctor')
+        return result_fail(result, status,
+                           f'{what[0].upper()}{what[1:]}, and everything was put back as it '
+                           'was. Nothing changed.',
+                           next_step=None if stopped else 'fha doctor')
 
     data['status'] = 'applied'
     data['manifest'] = f'{folder_rel}/{SET_ASIDE_MANIFEST}'
@@ -2297,6 +2338,127 @@ def _apply(archive_root: Path, config: dict, result: Result, state: dict,
     data['site_folders'] = _note_site_pages(archive_root, ids)
     result.add('info', 'Next: run `fha index` so search, lint and the workbench see it.',
                next_step='fha index')
+    return result
+
+
+# The journal of a run under way, in its dated folder (`_apply`); gone
+# once the run finishes, or once everything is put back.
+SET_ASIDE_JOURNAL = 'UNFINISHED.json'
+
+
+def _restore(journal: dict, journal_path: Path) -> list[str]:
+    """Put back everything a set-aside run changed, from its journal: the
+    MANIFEST.md taken away, each emptied folder made again, each deleted
+    view written back, each moved file moved back, each staying record
+    given its old text again. A step already undone, or never done, is
+    left as it is, so this can run any number of times. Each step runs
+    whatever happens to the others, Ctrl+C included. Returns what could not
+    be put back; when nothing, the journal and the folders the run made are
+    removed."""
+    problems: list[str] = []
+
+    def step(what: str, fn) -> None:
+        try:
+            fn()
+        except BaseException as e:  # noqa: BLE001 - Ctrl+C included: the rest still runs
+            problems.append(f'{what} ({str(e) or type(e).__name__})')
+
+    folder = journal_path.parent
+    step(f"remove {journal['folder']}/{SET_ASIDE_MANIFEST}",
+         lambda: (folder / SET_ASIDE_MANIFEST).unlink(missing_ok=True))
+    for path in journal.get('emptied_folders') or ():
+        step(f'make the folder {path} again',
+             lambda p=Path(path): p.mkdir(parents=True, exist_ok=True))
+
+    def put_view(v: dict) -> None:
+        path = Path(v['path'])
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_text_exact_atomic(path, v['text'])
+    for v in journal.get('views') or ():
+        step(f"put the generated view {v['file']} back", lambda v=v: put_view(v))
+
+    def move_back(m: dict) -> None:
+        src, dest = Path(m['src']), Path(m['dest'])
+        if src.exists():
+            if dest.exists():
+                raise RuntimeError(f"both {m['from']} and {m['to']} are there")
+            return
+        if not dest.exists():
+            raise RuntimeError(f"{m['to']} is not there")
+        src.parent.mkdir(parents=True, exist_ok=True)
+        dest.rename(src)
+    for m in reversed(journal.get('moves') or ()):
+        step(f"move {m['to']} back to {m['from']}", lambda m=m: move_back(m))
+
+    def put_text(e: dict) -> None:
+        path = Path(e['path'])
+        now = read_text_exact(path)
+        if now == e['before']:
+            return
+        if now != e['after']:
+            raise RuntimeError('it was changed since; its old text is in the journal')
+        write_text_exact_atomic(path, e['before'])
+    for e in journal.get('edits') or ():
+        step(f"restore {e['file']}", lambda e=e: put_text(e))
+    if problems:
+        return problems
+    step(f"remove {journal['folder']}/{SET_ASIDE_JOURNAL}",
+         lambda: journal_path.unlink(missing_ok=True))
+    for path in sorted(journal.get('made_folders') or (), key=lambda p: -len(Path(p).parts)):
+        with contextlib.suppress(OSError):
+            Path(path).rmdir()      # only when empty: nothing of his is removed
+    return problems
+
+
+def _unfinished(archive_root: Path) -> list[Path]:
+    """The journal of each set-aside run that was cut off part way."""
+    try:
+        return sorted(p for p in (Path(archive_root) / SET_ASIDE_DIR).glob(
+            f'*/{SET_ASIDE_JOURNAL}') if p.is_file())
+    except OSError:
+        return []
+
+
+def _unfinished_refusal(archive_root: Path, journals: list[Path]) -> _Refused:
+    shown = ', '.join(f'{_rel(p.parent, archive_root)}/' for p in journals)
+    files = ', '.join(_rel(p, archive_root) for p in journals)
+    return _Refused(
+        f'A set-aside into {shown} was cut off before it finished (the computer stopped, or '
+        'the window was closed), so some of its changes may be made and others not. Run '
+        '`fha set-aside --resume-undo` to put everything back as it was before it started, '
+        f'then run your command again. {files} holds what is needed to do it by hand: every '
+        'record it changed, word for word as it was, every file\'s old place, and the claims '
+        'it took off. Nothing was written.', 'unfinished')
+
+
+def resume_undo(archive_root: Path) -> Result:
+    """Put back each set-aside run that was cut off, from its journal."""
+    archive_root = Path(archive_root)
+    result = Result(data={'status': 'resume-undo', 'put_back': []})
+    journals = _unfinished(archive_root)
+    if not journals:
+        result.add('info', 'No set-aside was left unfinished. Nothing to put back.')
+        return result
+    for path in journals:
+        rel = _rel(path, archive_root)
+        try:
+            journal = json.loads(read_text_exact(path))
+        except (OSError, ValueError) as e:
+            return result_fail(result, 'failed',
+                               f'{rel} could not be read ({e}). It holds every record the '
+                               'set-aside changed, as it was: put them back by hand from it.')
+        problems = _restore(journal, path)
+        if problems:
+            return result_fail(result, 'failed', _undo_failed_text(
+                f"putting back {journal.get('folder')}/ was started", problems)
+                + f' {rel} is kept, with every record as it was.')
+        for e in journal.get('edits') or ():
+            result.note_changed(Path(e['path']))
+        for m in journal.get('moves') or ():
+            if m['kind'] != 'document':
+                result.note_changed(Path(m['src']))
+        result.data['put_back'].append(journal.get('folder'))
     return result
 
 
@@ -2477,6 +2639,18 @@ def _print_plan(data: dict) -> None:
     print('\n'.join(out))
 
 
+def _cmd_messages(result: Result, use_json: bool) -> int:
+    """Print a result that is only messages (`--resume-undo`)."""
+    if use_json:
+        print(json.dumps(result.as_dict(), indent=2))
+        return result.exit_code
+    for m in result.messages:
+        stream = sys.stderr if m.level in ('warning', 'error') else sys.stdout
+        prefix = {'error': 'ERROR: ', 'warning': 'WARNING: '}.get(m.level, '')
+        print(f'{prefix}{m.text}', file=stream)
+    return result.exit_code
+
+
 def _cmd_set_aside(result: Result, use_json: bool = False) -> int:
     if use_json:
         print(json.dumps(result.as_dict(), indent=2))
@@ -2514,7 +2688,10 @@ numbered direct line are never set aside.
 set-aside/{date}_{name}/, their document files to documents/_set-aside/,
 the records that stay are edited as the plan lists, and MANIFEST.md in the
 folder lists every move and change. A failure or Ctrl+C puts everything
-back. Photos never move."""
+back. Photos never move.
+
+If a run was cut off before it finished (a power cut, the window closed),
+the next run says so, and --resume-undo puts everything back as it was."""
 
 
 def _add_arguments(p: argparse.ArgumentParser) -> None:
@@ -2531,6 +2708,8 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
                    help='Machine-readable JSON output')
     p.add_argument('--apply', action='store_true',
                    help='Carry the plan out (made again first; nothing changes without it)')
+    p.add_argument('--resume-undo', action='store_true', dest='resume_undo',
+                   help='Put back a set-aside that was cut off before it finished')
     # Not built yet: refused plainly, kept out of --help until they are.
     p.add_argument('--undo', metavar='FOLDER', help=argparse.SUPPRESS)
     p.add_argument('--list', action='store_true', dest='list_folders', help=argparse.SUPPRESS)
@@ -2548,28 +2727,48 @@ def register(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _run_set_aside(args: argparse.Namespace) -> int:
+    archive_root = resolve_root_arg(args)
+    if archive_root is None:
+        return EXIT_FAILURE
+    use_json = getattr(args, 'use_json', False)
+    if getattr(args, 'resume_undo', False):
+        result = resume_undo(archive_root)
+        if result.ok and result.data['put_back']:
+            result = index_after_write(result, archive_root, command='fha set-aside')
+            result.add('info', 'Put back as it was before: '
+                       + ', '.join(f'{f}/' for f in result.data['put_back'])
+                       + '. Run the set-aside again when you are ready.')
+        return _cmd_messages(result, use_json)
+    journals = _unfinished(archive_root)
+    if journals:
+        # Whatever was asked, a run cut off part way is put right first.
+        print(f'ERROR: {_unfinished_refusal(archive_root, journals).message}', file=sys.stderr)
+        return EXIT_FAILURE
     for flag, given in (('--undo', getattr(args, 'undo', None)),
                         ('--list', getattr(args, 'list_folders', False))):
         if given:
             print(f'ERROR: {_NOT_BUILT.format(flag=flag)}', file=sys.stderr)
             return EXIT_FAILURE
-    archive_root = resolve_root_arg(args)
-    if archive_root is None:
-        return EXIT_FAILURE
     try:
         fha_config = load_fha_yaml(archive_root, strict=True)
     except FhaConfigError as e:
         print(f'ERROR: {e}', file=sys.stderr)
         return EXIT_FAILURE
     apply = bool(getattr(args, 'apply', False))
-    result = run_set_aside(archive_root, fha_config, list(args.ids or ()),
-                           group_of=args.group_of, from_file=args.from_file,
-                           reason=args.reason, despite_tie=args.despite_tie, apply=apply)
+    try:
+        result = run_set_aside(archive_root, fha_config, list(args.ids or ()),
+                               group_of=args.group_of, from_file=args.from_file,
+                               reason=args.reason, despite_tie=args.despite_tie, apply=apply)
+    except KeyboardInterrupt:
+        # Before any write (once writing starts, `_apply` puts things back
+        # and says so itself).
+        print('Stopped (Ctrl+C). Nothing was written.', file=sys.stderr)
+        return EXIT_FAILURE
     if apply and result.ok:
         # The index catches up in the same run (TOOLING §2): the records set
         # aside drop out of it, and the records that stay are read again.
         result = index_after_write(result, archive_root, command='fha set-aside')
-    return _cmd_set_aside(result, use_json=getattr(args, 'use_json', False))
+    return _cmd_set_aside(result, use_json=use_json)
 
 
 def _standalone_main(argv: list[str] | None = None) -> int:
