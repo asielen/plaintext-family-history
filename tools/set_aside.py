@@ -48,6 +48,8 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
+import io
 import datetime
 import json
 import re
@@ -152,17 +154,26 @@ def _rel(path: Path, root: Path) -> str:
         return str(path).replace('\\', '/')
 
 
+def _as_ref(value) -> str:
+    """A YAML value read from a link field as the link text: an unquoted
+    `[[p-…|Name]]` reads as a nested list, which is turned back into the
+    link, however deep the nesting."""
+    if isinstance(value, list):
+        while isinstance(value, list) and len(value) == 1:
+            value = value[0]
+        if isinstance(value, list):
+            return ''
+        return f'[[{value}]]'
+    return '' if value is None else str(value)
+
+
 def _yaml_item(text: str) -> str:
     """A frontmatter list item as written, with its YAML quotes taken off."""
     try:
         value = safe_load_yaml(text)
     except Exception:  # noqa: BLE001 - a hand-typed item YAML cannot read stays as typed
         return text.strip().strip('"\'')
-    if isinstance(value, list) and len(value) == 1 and isinstance(value[0], list):
-        value = value[0]            # an unquoted [[link]] reads as a nested list
-    if isinstance(value, list):
-        return '[[' + ']]'.join(str(v) for v in value) + ']]' if value else ''
-    return '' if value is None else str(value)
+    return _as_ref(value)
 
 
 def _frontmatter_items(lines: list[str]) -> list[tuple[int, str, str]]:
@@ -184,11 +195,13 @@ def _frontmatter_items(lines: list[str]) -> list[tuple[int, str, str]]:
                     items = safe_load_yaml(rest)
                 except Exception:  # noqa: BLE001
                     items = None
-                if isinstance(items, list):
+                if isinstance(items, list) and rest.startswith('[[') \
+                        and not rest.startswith('[[[') and len(items) == 1:
+                    # `key: [[p-…|Name]]` unquoted: one link, not a list.
+                    out.append((i, key, _as_ref(items)))
+                elif isinstance(items, list):
                     for item in items:
-                        if isinstance(item, list):
-                            item = '[[' + ']]'.join(str(v) for v in item) + ']]'
-                        out.append((i, key, str(item)))
+                        out.append((i, key, _as_ref(item)))
             continue
         if key == 'relationships':
             to = _TO_LINE_RE.match(line)
@@ -288,8 +301,6 @@ class _Archive:
             return self.sources[rid]['title']
         if rid in self.events:
             return self.events[rid]['title']
-        if self.claim_values.get(rid):
-            return self.claim_values[rid]
         return fmt_id_display(rid)
 
     def label(self, rid: str) -> str:
@@ -649,10 +660,12 @@ def _plan_sources(arch: _Archive, going: set[str], asked: list[str]) -> tuple[li
             staying = sorted({p for t in ties if not t & going for p in t},
                              key=lambda p: (arch.name(p).casefold(), p))
             loses = dict(entry, loses=[p for p in who if p in going], keeps_tie=staying)
-            if crossing and staying:
-                # It also ties two people who stay ("Walter is a child of
-                # Edwin and Nora"): it keeps its place, so Walter keeps his
-                # mother, and only the set-aside person comes off it.
+            roles = claim_all_roles_by_person(claim, arch.alias_map)
+            if any(p not in going for p in roles) or staying:
+                # Someone who stays holds a role in it (Nora's own birth
+                # record, naming the father who goes; "Walter is a child of
+                # Edwin and Nora"): it is their record too, so it keeps its
+                # place and only the people going come off it.
                 claims_losing.append(loses)
             elif crossing:
                 claims_leaving.append(dict(entry, why='tie'))
@@ -693,6 +706,10 @@ def _plan_events(arch: _Archive, going: set[str], going_sources: set[str],
     return goes, edits
 
 
+# Header fields that hold a list: an entry naming them comes off whole.
+_LIST_FIELDS = frozenset({'people', 'persons', 'sources', 'subjects', 'claims', 'places',
+                          'refs', 'tags'})
+
 _REFS_LINE_RE = re.compile(r'^\s*-\s*refs:\s*\[(.*?)\]')
 
 
@@ -718,8 +735,14 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path],
     links, generated, list_edits = [], 0, []
 
     def target(raw: str) -> str | None:
+        # Only a link or an id counts: `title: Edwin Pryor` is his words.
         ref = strip_link_wrapper(str(raw))
-        rid = normalize_id(ref) if is_valid_id(ref) else arch.person(raw)
+        if is_valid_id(ref):
+            rid = normalize_id(ref)
+        elif '[[' in str(raw):
+            rid = arch.person(raw)
+        else:
+            return None
         return rid if rid in targets else None
     for path in arch.prose_files:
         if path in moving:
@@ -735,7 +758,9 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path],
         start = span[1] + 1 if span else 0
         rel = _rel(path, arch.root)
         if span and rel.startswith(('notes/', 'places/')):
-            items = [(i, k, v, 'entry') for i, k, v in _frontmatter_items(lines)]
+            items = [(i, k, v, 'entry' if k in _LIST_FIELDS
+                      or not _TOP_KEY_RE.match(lines[i].rstrip('\r')) else 'value')
+                     for i, k, v in _frontmatter_items(lines)]
             items += [(i, k, v, 'value') for i, k, v in _frontmatter_scalars(lines)]
             for i, key, item, kind in sorted(items):
                 if key in ('id', 'aliases'):
@@ -771,7 +796,14 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path],
                 generated += 1
                 continue
             for tid, display, _frag, (a, b) in hits:
-                links.append({'path': _rel(path, arch.root), 'line': i + 1, 'id': tid,
+                if id_type_of(tid) == 'C':
+                    # A link to a claim that leaves is taken out, with the
+                    # space before it, never swapped for the claim's words.
+                    start = a - 1 if a > 0 and line[a - 1] == ' ' else a
+                    links.append({'path': rel, 'line': i + 1, 'id': tid,
+                                  'link': line[start:b], 'plain': ''})
+                    continue
+                links.append({'path': rel, 'line': i + 1, 'id': tid,
                               'link': line[a:b], 'plain': display or arch.name(tid)})
     links.sort(key=lambda link: (link['path'], link['line']))
     list_edits.sort(key=lambda e: (e['path'], e['line']))
@@ -839,7 +871,8 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
 
     # Strict: a tie accepted since the last `fha index` must not read as no
     # tie, or the plan would send it away with them.
-    conn = open_index_db(archive_root, _REQUIRED_TABLES, strict=True)
+    with contextlib.redirect_stderr(io.StringIO()):     # one refusal, ours
+        conn = open_index_db(archive_root, _REQUIRED_TABLES, strict=True)
     if conn is None:
         raise _Refused('The plan needs an index that is up to date with your records: run '
                        '`fha index`, then the same command again. Nothing was written.',
@@ -1010,7 +1043,7 @@ def _print_plan(data: dict) -> None:
                            else 'it names only them')
                     out.append(f"        {fmt_id_display(c['id'])} \"{c['value']}\" ({why})")
             for c in s['claims_losing']:
-                still = (' (it still ties ' + ' and '.join(names.get(p, p) for p in c['keeps_tie'])
+                still = (' (it still ties ' + ' and '.join(label(p) for p in c['keeps_tie'])
                          + ')' if c.get('keeps_tie') else '')
                 out.append(f"      claim {fmt_id_display(c['id'])} \"{c['value']}\" keeps its "
                            f"place{still} and loses " + _join(label(p) for p in c['loses']))
@@ -1039,7 +1072,11 @@ def _print_plan(data: dict) -> None:
         out.append(f"  Links turned into plain names ({len(data['links'])} in {files} "
                    f"file{'s' if files != 1 else ''}):")
         for link in data['links']:
-            out.append(f"    {link['path']} line {link['line']}: {link['link']} -> {link['plain']}")
+            where = f"    {link['path']} line {link['line']}: "
+            if link['plain']:
+                out.append(f"{where}{link['link']} -> {link['plain']}")
+            else:
+                out.append(f"{where}{link['link'].strip()} is taken out (the claim leaves)")
     if data['generated_lines']:
         out.append(f"  Generated lines naming them ({data['generated_lines']}): the next "
                    '`fha views refresh` rewrites them.')
@@ -1059,7 +1096,8 @@ def _print_plan(data: dict) -> None:
         root = names.get(fam['root'], fmt_id_display(fam['root']))
         if fam['tied']:
             out.append(f"  Joined to {root}'s family, set aside anyway (--despite-tie); "
-                       'the claims that tie them leave with them:')
+                       'a claim someone who stays holds a role in keeps its place without '
+                       'them, and the others that tie them leave with them:')
             for t in fam['tied']:
                 out.append(f"    {label(t['id'])}: {t['chain']}")
         else:
