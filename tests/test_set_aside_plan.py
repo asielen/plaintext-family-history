@@ -703,5 +703,137 @@ class OwnLifeFactTests(_Base):
         self.assertEqual(death['claims_losing'], [])
 
 
+class ReviewFixTests(_Base):
+    """The PR #924 review: links and lists written in the other forms the
+    archive accepts are found, a shared document stays, and a file the plan
+    cannot read stops it."""
+
+    def test_a_name_link_to_someone_going_is_listed(self) -> None:
+        # SPEC §18: `[[Edwin Pryor]]` is a link to Edwin, same as his id.
+        self.a.write('notes/research-log.md', (
+            '# Research log\n\nThe tree put [[Edwin Pryor]] in Fairview.\n'
+            'Ask about [[Nora Pryor|Mrs. Pryor]] too.\n'))
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        got = [(l['line'], l['id'], l['link'], l['plain']) for l in r.data['links']
+               if l['path'] == 'notes/research-log.md']
+        self.assertEqual(got, [(3, EDWIN, '[[Edwin Pryor]]', 'Edwin Pryor'),
+                               (4, NORA, '[[Nora Pryor|Mrs. Pryor]]', 'Mrs. Pryor')])
+
+    def test_an_old_source_id_kept_in_aliases_is_listed(self) -> None:
+        # A source merged into the notes keeps its old id in `aliases:`, and
+        # a link or list entry written with that id still means the notes.
+        old = 's-pn00000002'
+        path = self.a.root / f'sources/other/pryor-family-notes_{NOTES_SRC}.md'
+        text = path.read_text(encoding='utf-8')
+        path.write_text(text.replace('title: Pryor family notes',
+                                     f'aliases:\n  - {old}\ntitle: Pryor family notes', 1),
+                        encoding='utf-8', newline='\n')
+        picnic = self.a.root / f'events/fairview-picnic-1900_{PICNIC_EVENT}.md'
+        picnic.write_text(picnic.read_text(encoding='utf-8').replace(
+            f'[[{NOTES_SRC}|', f'[[{old}|'), encoding='utf-8', newline='\n')
+        self.a.write('notes/research-log.md',
+                     f'# Research log\n\nSee [[{old}]] for the tree.\n'
+                     f'\n## Q: Who wrote the notes?\n- status: open\n- refs: [{old}]\n')
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        self.assertIn(('notes/research-log.md', 3, NOTES_SRC),
+                      [(l['path'], l['line'], l['id']) for l in r.data['links']])
+        self.assertIn(('notes/research-log.md', 7, NOTES_SRC),
+                      [(e['path'], e['line'], e['id']) for e in r.data['list_edits']])
+        self.assertIn(('sources', NOTES_SRC),
+                      [(e['field'], e['id']) for e in r.data['event_edits']])
+
+    def test_an_unquoted_guess_is_still_a_guess(self) -> None:
+        self.a.write(f'people/stubs/hartley__thomas_edward_{THOMAS}.md', self.a.person_text(
+            THOMAS, extra_fm=(f'relationships:\n  - to: [[{NORA}|Nora Pryor]]\n'
+                              '    type: child\n    status: hypothesis\n')))
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertFalse(r.ok)
+        self.assertIn(f'Thomas Edward Hartley ({THOMAS}) has a guessed tie', r.messages[0].text)
+        r = self.a.plan(group_of=EDWIN, despite_tie=True)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        self.assertEqual([(e['person'], e['to']) for e in r.data['relationship_edits']],
+                         [(THOMAS, NORA)])
+
+    def test_a_document_a_staying_record_also_uses_stays_put(self) -> None:
+        shared = f'documents/vital-record/pryor-marriage-1891_{MARRIAGE_SRC}.jpg'
+        census = self.a.root / f'sources/census/1900-census-fairview_{CENSUS_SRC}.md'
+        census.write_text(census.read_text(encoding='utf-8').replace(
+            'files:\n', f'files:\n  - file: {shared}\n    role: other\n', 1),
+            encoding='utf-8', newline='\n')
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        self.assertNotIn(shared, [d['from'] for d in r.data['documents']])
+        self.assertEqual(r.data['documents_staying'],
+                         [{'source': MARRIAGE_SRC, 'path': shared, 'used_by': [CENSUS_SRC]}])
+        code, out, _err = self.a.cli('--group-of', EDWIN, '--reason', 'x')
+        self.assertIn(f'{shared} stays where it is: 1900 census, Fairview ({CENSUS_SRC}) '
+                      'uses it too', out)
+
+    def test_a_record_file_that_cannot_be_read_stops_the_plan(self) -> None:
+        cases = {
+            'sources/other/pryor-letter_s-pq00000001.md':
+                b'---\nid: s-pq00000001\ntitle: Pryor letter \xe9\n---\n',
+            'people/stubs/pryor__ada_p-pa00000001.md':
+                b'---\nid: p-pa00000001\nname: [Ada Pryor\n---\n',
+            'events/pryor-funeral_e-pf00000001.md':
+                b'---\nid: e-pf00000001\ntitle: [Pryor funeral\n---\n',
+        }
+        for rel, data in cases.items():
+            with self.subTest(rel=rel):
+                path = self.a.root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                r = self.a.plan(group_of=EDWIN)
+                path.unlink()
+                self.assertFalse(r.ok)
+                text = r.messages[0].text
+                self.assertIn(rel, text)
+                self.assertIn('fha lint', text)
+                self.assertIn('Nothing was written', text)
+
+    def test_a_note_that_cannot_be_read_stops_the_plan(self) -> None:
+        (self.a.root / 'notes' / 'old-letter.md').write_bytes(
+            b'# Letter\n\nFrom Edwin Pryor, caf\xe9 owner.\n')
+        with mock.patch.object(set_aside, 'open_index_db', _index_without_freshness()):
+            r = self.a.plan(group_of=EDWIN)
+        self.assertFalse(r.ok)
+        self.assertIn('notes/old-letter.md', r.messages[0].text)
+
+    def test_list_items_at_the_left_edge_are_read(self) -> None:
+        census = self.a.root / f'sources/census/1900-census-fairview_{CENSUS_SRC}.md'
+        text = census.read_text(encoding='utf-8')
+        for pid in (CALVIN, EDWIN, NORA):
+            text = text.replace(f'\n  - {_link(pid)}\n', f'\n- {_link(pid)}\n', 1)
+        census.write_text(text, encoding='utf-8', newline='\n')
+        picnic = self.a.root / f'events/fairview-picnic-1900_{PICNIC_EVENT}.md'
+        picnic.write_text(picnic.read_text(encoding='utf-8').replace('\n  - ', '\n- '),
+                          encoding='utf-8', newline='\n')
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        census_plan = {s['id']: s for s in r.data['kept_sources']}[CENSUS_SRC]
+        self.assertEqual([(p['id'], p['line']) for p in census_plan['people_removed']],
+                         [(EDWIN, 7), (NORA, 8)])
+        self.assertEqual([(e['field'], e['id'], e['line']) for e in r.data['event_edits']],
+                         [('people', NORA, 10), ('sources', NOTES_SRC, 13),
+                          ('claims', C_CENSUS_PRYORS, 16)])
+
+
+def _index_without_freshness():
+    """`open_index_db` that does not insist on freshness, for a test whose
+    unreadable file the index would otherwise call a change."""
+    real = set_aside.open_index_db
+
+    def open_db(root, tables, strict=False):
+        return real(root, tables)
+    return open_db
+
+
 if __name__ == '__main__':
     unittest.main()

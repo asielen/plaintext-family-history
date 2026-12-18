@@ -22,8 +22,8 @@ Refused before anything, with the reason named: a person joined to
 site's home and featured people and anyone with an Ahnentafel number, even
 with `--despite-tie`; a `status: hypothesis` relationship on a person who
 stays that names someone in the set (unless `--despite-tie`); a source given
-by id that names a person who stays; a working copy; a folder that will not
-open.
+by id that names a person who stays; a working copy; a folder or a record
+file that will not open or read.
 
 The record files are the truth for everything the plan lists (people,
 sources, claims, events, links); the index gives the family graph, through
@@ -59,6 +59,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (  # noqa: E402
+    EVENT_UNREADABLE,
     EXIT_FAILURE,
     FhaConfigError,
     Result,
@@ -74,6 +75,7 @@ from _lib import (  # noqa: E402
     connection_path,
     event_files,
     extract_tokens,
+    extract_wikilinks,
     fmt_id_display,
     frontmatter_fence_span,
     id_type_of,
@@ -127,8 +129,10 @@ _REQUIRED_TABLES = ('persons', 'relationships', 'claims', 'claim_persons',
                     'sources', 'source_people')
 
 _TOP_KEY_RE = re.compile(r'^([A-Za-z_][\w-]*):\s*(.*)$')
-_LIST_ITEM_RE = re.compile(r'^\s+-\s+(.*?)\s*$')
-_TO_LINE_RE = re.compile(r'^\s+(?:-\s+)?to:\s*(.*?)\s*$')
+# A list item, indented or at the left edge (`people:` then `- [[p-…]]` is
+# YAML too).
+_LIST_ITEM_RE = re.compile(r'^\s*-\s+(.*?)\s*$')
+_TO_LINE_RE = re.compile(r'^(?:\s*-\s+|\s+)to:\s*(.*?)\s*$')
 
 _NOT_BUILT = ('{flag} is not built yet: this version of `fha set-aside` shows the plan '
               'only. Run it without {flag} to see what would be set aside. Nothing was '
@@ -142,6 +146,18 @@ class _Refused(Exception):
         super().__init__(message)
         self.message = message
         self.status = status
+
+
+def _unreadable_files_refusal(paths: list[Path], root: Path) -> _Refused:
+    """The plan refused over record files it cannot read, each named."""
+    shown = sorted(dict.fromkeys(_rel(p, root) for p in paths))
+    more = f' and {len(shown) - 5} more' if len(shown) > 5 else ''
+    return _Refused(
+        f'The plan was NOT made. {len(shown)} file(s) could not be read: '
+        f'{", ".join(shown[:5])}{more}. A set-aside changes every record that mentions the '
+        'people it takes out, and a file this run cannot read could be one of them. Run '
+        '`fha lint` to see what is wrong with it, fix it (or put it back from your backup), '
+        'then run the same command again. Nothing was written.', 'unreadable-files')
 
 
 def _today() -> str:
@@ -210,7 +226,7 @@ def _frontmatter_items(lines: list[str]) -> list[tuple[int, str, str]]:
                 out.append((i, key, _yaml_item(to.group(1))))
             continue
         item = _LIST_ITEM_RE.match(line)
-        if item and line.startswith((' ', '\t')):
+        if item and key:
             out.append((i, key, _yaml_item(item.group(1))))
     return out
 
@@ -238,6 +254,9 @@ class _Archive:
         self.claim_ids: set[str] = set()
         self.claim_values: dict[str, str] = {}
         self.prose_files: list[Path] = []
+        # Record files that will not read: the plan is refused, never drawn
+        # around them (`_unreadable_files_refusal`).
+        self.unreadable_files: list[Path] = []
         files: dict[str, list[Path]] = {}
         for name in _RECORD_DIRS:
             folder = root / name
@@ -250,10 +269,10 @@ class _Archive:
             pid = normalize_id(parsed['id_str'])
             meta = {}
             if not parsed.get('is_companion'):
-                try:
-                    meta = read_record(path).get('meta') or {}
-                except Exception:  # noqa: BLE001 - lint owns reporting a damaged record
-                    meta = {}
+                rec = self._read(path)
+                if rec is None:
+                    continue
+                meta = rec.get('meta') or {}
             if meta and pid not in self.people:
                 self.people[pid] = {'path': path, 'meta': meta,
                                     'name': str(meta.get('name') or fmt_id_display(pid))}
@@ -263,11 +282,10 @@ class _Archive:
             parsed = parse_filename(path)
             if not parsed or parsed.get('id_type') != 'S':
                 continue
-            try:
-                rec = read_record(path)
-                text = read_text_exact(path)
-            except Exception:  # noqa: BLE001
+            rec = self._read(path)
+            if rec is None:
                 continue
+            text = rec['text']
             meta = rec.get('meta') or {}
             sid = normalize_id(str(meta.get('id') or parsed['id_str']))
             claims = [c for c in rec.get('claims') or [] if isinstance(c, dict)]
@@ -280,12 +298,13 @@ class _Archive:
                     self.claim_values[normalize_id(str(c['id']))] = str(c.get('value') or '')
         for path in event_files(root, on_error=on_error):
             ev = read_event(path)
+            text = self.text(path)
+            if ev.state == EVENT_UNREADABLE or text is None:
+                self.unreadable_files.append(path)
+                continue
             if not ev.id:
                 continue
-            try:
-                lines = read_text_exact(path).split('\n')
-            except OSError:
-                lines = []
+            lines = text.split('\n')
             self.events[normalize_id(ev.id)] = {'path': path, 'event': ev, 'lines': lines,
                                                 'title': ev.title or fmt_id_display(ev.id)}
         for name in _RECORD_DIRS:
@@ -294,6 +313,34 @@ class _Archive:
             dict(rec['meta'], id=pid) for pid, rec in self.people.items())
         self.known_ids = (set(self.people) | set(self.sources) | self.claim_ids
                           | set(self.events))
+        # Names and every id a record answers to, its `aliases:` included
+        # (SPEC §18): a source merged into another keeps its old id there,
+        # and a link written with that id means the record that holds it.
+        self.ref_map = build_alias_map(
+            [dict(rec['meta'], id=pid) for pid, rec in self.people.items()]
+            + [dict(rec['meta'], id=sid) for sid, rec in self.sources.items()])
+
+    def text(self, path: Path) -> str | None:
+        """A file's text, or None when it will not open or decode."""
+        try:
+            return read_text_exact(path)
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    def _read(self, path: Path) -> dict | None:
+        """One person or source record with its text (`'text'`), or None,
+        noted in `unreadable_files`, when the file will not open or decode
+        or its frontmatter or claims will not parse: a record read as empty
+        would drop the claims and links it holds from the plan."""
+        text = self.text(path)
+        try:
+            rec = read_record(path) if text is not None else None
+        except Exception:  # noqa: BLE001 - refused below, by name
+            rec = None
+        if rec is None or any(code == 'E010' for code, _m in rec.get('parse_errors') or []):
+            self.unreadable_files.append(path)
+            return None
+        return dict(rec, text=text)
 
     def name(self, rid: str) -> str:
         if rid in self.people:
@@ -310,6 +357,28 @@ class _Archive:
     def person(self, ref) -> str | None:
         return resolve_typed_ref(ref, self.alias_map, want='P')
 
+    def canon(self, rid: str) -> str:
+        """An id as the record that holds it: an old id kept in another
+        record's `aliases:` reads as that record."""
+        if rid in self.known_ids:
+            return rid
+        held = self.ref_map.get(rid)
+        return held if held and id_type_of(held) == id_type_of(rid) else rid
+
+    def line_links(self, line: str) -> list[tuple[str, str | None, tuple[int, int]]]:
+        """(id, display, span) for each link on one line: id links (an old
+        aliased id read as its record) and `[[Name]]` links to a person
+        (SPEC §18), in the order written."""
+        out = [(self.canon(tid), display, span)
+               for tid, display, _frag, span in extract_tokens(line)]
+        for target, display, _frag, span in extract_wikilinks(line):
+            if id_type_of(target):
+                continue        # an id or file-stem link: read above
+            pid = self.person(target)
+            if pid:
+                out.append((pid, display, span))
+        return sorted(out, key=lambda hit: hit[2])
+
     def source_people(self, sid: str) -> list[str]:
         """Everyone a source names: its `people:` list, then every claim's
         persons and roles, any status, in the order first named."""
@@ -317,7 +386,7 @@ class _Archive:
         out: list[str] = []
         people = src['meta'].get('people')
         for ref in people if isinstance(people, list) else ([people] if people else []):
-            pid = self.person(ref)
+            pid = self.person(_as_ref(ref))
             if pid:
                 out.append(pid)
         for claim in src['claims']:
@@ -408,7 +477,7 @@ def _selection(arch: _Archive, conn, ids: list[str], group_of: str | None,
     people: list[str] = []
     sources: list[str] = []
     for raw in asked:
-        rid = normalize_id(strip_link_wrapper(str(raw)))
+        rid = arch.canon(normalize_id(strip_link_wrapper(str(raw))))
         kind = id_type_of(rid) if is_valid_id(rid) else None
         if kind not in ('P', 'S'):
             raise _Refused(f'{raw!r} is not a person or source id. Give p- and s- ids, for '
@@ -420,7 +489,8 @@ def _selection(arch: _Archive, conn, ids: list[str], group_of: str | None,
                            f'{fmt_id_display(rid)}. Check it with `fha find '
                            f'{fmt_id_display(rid)}`. Nothing was written.', 'not-found')
         if kind == 'P' and is_merged_meta(arch.people[rid]['meta']):
-            into = fmt_id_display(str(arch.people[rid]['meta'].get('merged_into') or ''))
+            into = fmt_id_display(strip_link_wrapper(_as_ref(
+                arch.people[rid]['meta'].get('merged_into'))))
             raise _Refused(f'{arch.label(rid)} was merged into {into}. Set aside {into} '
                            'instead. Nothing was written.', 'merged')
         (people if kind == 'P' else sources).append(rid)
@@ -473,9 +543,7 @@ def _site_person(config: dict, key: str) -> str | None:
     raw = site.get(key) if isinstance(site, dict) else None
     if not raw:
         return None
-    if isinstance(raw, list):           # an unquoted [[p-…]] reads as a nested list
-        raw = raw[0][0] if raw and isinstance(raw[0], list) and raw[0] else ''
-    pid = normalize_id(strip_link_wrapper(str(raw)))
+    pid = normalize_id(strip_link_wrapper(_as_ref(raw)))
     return pid if is_valid_id(pid) else None
 
 
@@ -586,10 +654,10 @@ def _relationship_entries(arch: _Archive, pid: str):
     entries = arch.people[pid]['meta'].get('relationships')
     if not isinstance(entries, list):
         return []
-    try:
-        lines = read_text_exact(arch.people[pid]['path']).split('\n')
-    except OSError:
-        lines = []
+    text = arch.text(arch.people[pid]['path'])
+    if text is None:
+        raise _unreadable_files_refusal([arch.people[pid]['path']], arch.root)
+    lines = text.split('\n')
     numbers = [i + 1 for i, key, _item in _frontmatter_items(lines) if key == 'relationships']
     out = []
     for k, entry in enumerate(e for e in entries if isinstance(e, dict)):
@@ -606,7 +674,7 @@ def _guesses_across(arch: _Archive, going: set[str]) -> list[dict]:
         for entry, line in _relationship_entries(arch, pid):
             if not relationship_entry_is_guess(entry):
                 continue
-            to = arch.person(str(entry.get('to') or ''))
+            to = arch.person(_as_ref(entry.get('to')))
             if to and (pid in going) != (to in going):
                 out.append({'path': _rel(arch.people[pid]['path'], arch.root), 'line': line,
                             'person': pid, 'to': to})
@@ -622,7 +690,7 @@ def _plan_relationship_entries(arch: _Archive, going: set[str], leaving: set[str
         if pid in going or is_merged_meta(arch.people[pid]['meta']):
             continue
         for entry, line in _relationship_entries(arch, pid):
-            to = arch.person(str(entry.get('to') or ''))
+            to = arch.person(_as_ref(entry.get('to')))
             cited = [c for c in relationship_entry_claim_ids(entry) if c in leaving]
             if to in going or cited:
                 edits.append({'path': _rel(arch.people[pid]['path'], arch.root), 'line': line,
@@ -703,7 +771,7 @@ def _plan_events(arch: _Archive, going: set[str], going_sources: set[str],
     goes, edits = [], []
 
     def resolve(raw: str, want: str) -> str | None:
-        return resolve_event_ref(raw, want, arch.known_ids, arch.alias_map)
+        return resolve_event_ref(raw, want, arch.known_ids, arch.ref_map)
 
     for eid, rec in sorted(arch.events.items()):
         subjects = [resolve(r, 'P') for r in rec['event'].subjects]
@@ -753,18 +821,19 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path],
         # Only a link or an id counts: `title: Edwin Pryor` is his words.
         ref = strip_link_wrapper(str(raw))
         if is_valid_id(ref):
-            rid = normalize_id(ref)
+            rid = arch.canon(normalize_id(ref))
         elif '[[' in str(raw):
             rid = arch.person(raw)
         else:
             return None
         return rid if rid in targets else None
+    unreadable = []
     for path in arch.prose_files:
         if path in moving:
             continue
-        try:
-            text = read_text_exact(path)
-        except (OSError, UnicodeDecodeError):
+        text = arch.text(path)
+        if text is None:
+            unreadable.append(path)
             continue
         if is_generated_text(text, after_frontmatter=True):
             continue
@@ -799,18 +868,19 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path],
                 continue
             refs = _REFS_LINE_RE.match(line)
             if refs:
-                for rid in dict.fromkeys(extract_bare_ids(refs.group(1))):
+                for rid in dict.fromkeys(arch.canon(r) for r in
+                                         extract_bare_ids(refs.group(1))):
                     if rid in targets:
                         list_edits.append({'path': rel, 'line': i + 1, 'field': 'refs',
                                            'id': rid, 'kind': 'entry'})
                 continue
-            hits = [t for t in extract_tokens(line) if t[0] in targets]
+            hits = [h for h in arch.line_links(line) if h[0] in targets]
             if not hits:
                 continue
             if in_region:
                 generated += 1
                 continue
-            for tid, display, _frag, (a, b) in hits:
+            for tid, display, (a, b) in hits:
                 if id_type_of(tid) == 'C':
                     # A link to a claim that leaves is taken out, with the
                     # space before it, never swapped for the claim's words.
@@ -818,31 +888,53 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path],
                     links.append({'path': rel, 'line': i + 1, 'id': tid,
                                   'link': line[start:b], 'plain': ''})
                     continue
+                written = line[a:b]
+                if not display and not id_type_of(strip_link_wrapper(written)):
+                    display = strip_link_wrapper(written)   # `[[Edwin Pryor]]`
                 links.append({'path': rel, 'line': i + 1, 'id': tid,
-                              'link': line[a:b], 'plain': display or arch.name(tid)})
+                              'link': written, 'plain': display or arch.name(tid)})
+    if unreadable:
+        raise _unreadable_files_refusal(unreadable, arch.root)
     links.sort(key=lambda link: (link['path'], link['line']))
     list_edits.sort(key=lambda e: (e['path'], e['line']))
     return links, generated, list_edits
 
 
-def _plan_files(arch: _Archive, going_sources: list[str], folder: str) -> tuple[list, list]:
-    """Each documents-root file of a source going and its new place, and the
-    photos (and any other file) left where they are."""
-    documents, photos = [], []
+def _source_files(arch: _Archive, sid: str) -> list[str]:
+    """The files one source lists, each as an archive path."""
+    files = arch.sources[sid]['meta'].get('files')
+    out = []
+    for entry in files if isinstance(files, list) else []:
+        raw = entry.get('file') if isinstance(entry, dict) else entry
+        if raw:
+            out.append(str(raw).replace('\\', '/').lstrip('./'))
+    return out
+
+
+def _plan_files(arch: _Archive, going_sources: list[str],
+                folder: str) -> tuple[list, list, list]:
+    """Each documents-root file of a source going and its new place; each one
+    a record that stays also lists, which stays put so that record keeps
+    it; and the photos (and any other file) left where they are."""
+    going = set(going_sources)
+    used: dict[str, list[str]] = collections.defaultdict(list)
+    for sid in sorted(arch.sources):
+        if sid not in going:
+            for path in _source_files(arch, sid):
+                used[path.casefold()].append(sid)
+    documents, staying, photos = [], [], []
     for sid in going_sources:
-        files = arch.sources[sid]['meta'].get('files')
-        for entry in files if isinstance(files, list) else []:
-            raw = entry.get('file') if isinstance(entry, dict) else entry
-            if not raw:
-                continue
-            path = str(raw).replace('\\', '/').lstrip('./')
+        for path in _source_files(arch, sid):
             head, _sep, rest = path.partition('/')
-            if head == 'documents' and rest:
+            if not (head == 'documents' and rest):
+                photos.append({'source': sid, 'path': path})
+            elif path.casefold() in used:
+                staying.append({'source': sid, 'path': path,
+                                'used_by': list(dict.fromkeys(used[path.casefold()]))})
+            else:
                 documents.append({'source': sid, 'from': path,
                                   'to': f'documents/{DOCUMENTS_SET_ASIDE_DIR}/{folder}/{rest}'})
-            else:
-                photos.append({'source': sid, 'path': path})
-    return documents, photos
+    return documents, staying, photos
 
 
 def run_set_aside(archive_root: Path, fha_config: dict, ids: list[str], *,
@@ -883,6 +975,8 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
             'would miss some of them. Usually a folder whose permissions changed, or a drive '
             'that is not connected: reconnect it, then run the same command again. Nothing '
             'was written.', 'unreadable-folders')
+    if arch.unreadable_files:
+        raise _unreadable_files_refusal(arch.unreadable_files, archive_root)
 
     # Strict: a tie accepted since the last `fha index` must not read as no
     # tie, or the plan would send it away with them.
@@ -897,7 +991,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
             "SELECT id FROM persons WHERE COALESCE(status, '') != 'merged'")]
         people, asked_sources = _selection(arch, conn, ids, group_of, from_file, everyone)
         root_raw = config.get('root_person')
-        root_pid = normalize_id(strip_link_wrapper(str(root_raw))) if root_raw else None
+        root_pid = normalize_id(strip_link_wrapper(_as_ref(root_raw))) if root_raw else None
         if root_pid and root_pid not in arch.people:
             root_pid = None
         # A tie is the more useful answer when there is one (it says why a
@@ -917,7 +1011,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
                 and pid not in seen:
             seen.add(pid)
             pid = normalize_id(strip_link_wrapper(
-                str(arch.people[pid]['meta'].get('merged_into') or '')))
+                _as_ref(arch.people[pid]['meta'].get('merged_into'))))
         return pid
     chosen = set(people)
     people += sorted((pid for pid in arch.people if pid not in chosen
@@ -961,10 +1055,10 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
     research, views = [], []
     for pid in people:
         for path in sorted(arch.companions.get(pid, ())):
-            try:
-                generated = is_generated_text(read_text_exact(path), after_frontmatter=True)
-            except (OSError, UnicodeDecodeError):
-                generated = False
+            text = arch.text(path)
+            if text is None:
+                raise _unreadable_files_refusal([path], archive_root)
+            generated = is_generated_text(text, after_frontmatter=True)
             (views if generated else research).append(_rel(path, archive_root))
     moving = {arch.people[p]['path'] for p in people}
     moving |= {path for p in people for path in arch.companions.get(p, ())}
@@ -972,7 +1066,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
     moving |= {arch.events[e]['path'] for e in events_going}
     links, generated_lines, list_edits = _plan_links(
         arch, going | set(going_sources) | set(events_going) | leaving, moving)
-    documents, photos = _plan_files(arch, going_sources, folder)
+    documents, documents_staying, photos = _plan_files(arch, going_sources, folder)
 
     result.data.update({
         'folder': dest,
@@ -995,6 +1089,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
         'links': links,
         'generated_lines': generated_lines,
         'documents': documents,
+        'documents_staying': documents_staying,
         'photos': photos,
         'family': family,
         'names': {rid: arch.name(rid) for rid in (
@@ -1004,6 +1099,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
             | {e['person'] for e in relationship_edits}
             | {e['to'] for e in relationship_edits if e['to']}
             | {e['id'] for e in list_edits}
+            | {s for d in documents_staying for s in d['used_by']}
             | {p for s in kept for c in s['claims_losing'] for p in c['keeps_tie']}
             | {p for s in family['shares'] for p in s['theirs'] + s['family']}
             | {h[k] for h in family.get('chain') or () for k in ('from', 'to')}
@@ -1101,6 +1197,12 @@ def _print_plan(data: dict) -> None:
                    f"({len(data['documents'])}):")
         for d in data['documents']:
             out.append(f"    {d['from']} -> {d['to']}")
+    if data.get('documents_staying'):
+        out.append(f"  Document files that stay, because a record that stays uses them too "
+                   f"({len(data['documents_staying'])}):")
+        for d in data['documents_staying']:
+            out.append(f"    {d['path']} stays where it is: "
+                       f"{_join(label(s) for s in d['used_by'])} uses it too")
     if data['photos']:
         out.append(f"  Photos left where they are ({len(data['photos'])}): "
                    + _join(f"{p['path']} ({fmt_id_display(p['source'])})" for p in data['photos']))
