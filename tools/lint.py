@@ -196,6 +196,7 @@ from _lib import (
     source_copy_of,                 # W215: a source's `copy_of:` (SPEC Appendix A.6)
     source_named_as, identified_by_near_miss,   # W216: a source's `named_as:` (SPEC §14)
     read_set_aside, set_aside_words, walk_documents,  # W217: set-aside records (SPEC §9)
+    unfinished_set_aside_text, unfinished_set_asides,  # E022: a set-aside cut off part way
     is_generated_text,
     SET_ASIDE_DIR,
     DOCUMENTS_SET_ASIDE_DIR,
@@ -498,6 +499,8 @@ configure_utf8_stdout()
 #                                   or written on both sides (Appendix A.6)
 #    _check_named_as             - W216: a source's named_as: the tools cannot read, or
 #                                   naming someone not in the archive or not on the source
+#    _check_unfinished_set_aside - E022: a `fha set-aside --apply` run cut off part way
+#                                   (its journal still there); `--resume-undo` puts it back
 #    _check_set_aside_references - W217: a record that still names someone or something
 #                                   the owner set aside (SPEC §9), never E004/E005
 #    _check_name_marked_private  - W185: a person's name: is the text the record
@@ -6883,6 +6886,16 @@ def _structured_line_mask(lines: list[str]) -> list[bool]:
     return mask
 
 
+def _check_unfinished_set_aside(archive_root: Path, findings: list[Finding]) -> None:
+    """E022: a `fha set-aside --apply` run that was cut off part way (a
+    power cut, the window closed) left its journal: some of its changes are
+    made and others not, until `fha set-aside --resume-undo` puts them back.
+    One finding per folder, the first lint says."""
+    for folder in unfinished_set_asides(archive_root):
+        findings.append(Finding('E', 'E022', folder / 'UNFINISHED.json',
+                                unfinished_set_aside_text(archive_root, [folder])))
+
+
 def _check_set_aside_references(registry: Registry, findings: list[Finding]) -> None:
     """W217: a record that still names someone or something the owner set
     aside: a link, a `people:` entry, a claim's `persons:`, `roles:` or
@@ -6900,9 +6913,15 @@ def _check_set_aside_references(registry: Registry, findings: list[Finding]) -> 
     `fha views refresh` rewrites it."""
     if not registry.set_aside:
         return
+    # A set-aside cut off part way is E022's: its references are put back by
+    # `--resume-undo`, not taken out by hand.
+    cut_off = {f'set-aside/{f.name}' for f in unfinished_set_asides(registry.archive_root)}
+    gone = {rid: e for rid, e in registry.set_aside.items() if e.folder not in cut_off}
+    if not gone:
+        return
     pattern = re.compile(
         r'(?<![0-9A-Za-z])('
-        + '|'.join(re.escape(i) for i in sorted(registry.set_aside, key=len, reverse=True))
+        + '|'.join(re.escape(i) for i in sorted(gone, key=len, reverse=True))
         + r')(?![0-9A-Za-z])', re.I)
     root = registry.archive_root
     paths: list[Path] = []
@@ -9849,6 +9868,8 @@ def _run_lint_core(
         registry.record_texts = {}
         registry.deferred_checks = []
     registry.unchanged_records = unchanged_records
+    # E022: a set-aside cut off part way, said before anything else
+    _check_unfinished_set_aside(archive_root, findings)
     _check_roots_change(archive_root, fha_config, findings)
     registry.lap('asset folder settings')
     _walk_archive(archive_root, registry, findings)

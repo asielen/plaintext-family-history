@@ -22,6 +22,7 @@ Run: py -3.14 -m pytest tests/test_set_aside_apply.py -q
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import re
 import sqlite3
@@ -488,6 +489,136 @@ class KilledRunTests(_Base):
 
     def test_killed_writing_the_manifest(self) -> None:
         self.check_kill('_write', 6)
+
+
+class EditedMeanwhileTests(_Base):
+    """A record his editor saves while the run goes, or that he edits after
+    a run was cut off, is never overwritten and never locks him out."""
+
+    kill_at = KilledRunTests.kill_at
+
+    def originals(self) -> dict[str, str]:
+        return {rel: self.a.read(rel) for rel in (CENSUS, PICNIC, CALVIN_FILE,
+                                                  'notes/questions.md',
+                                                  'places/fairview_l-7c1a9f4e22.md')}
+
+    def test_a_save_from_his_editor_during_the_run_is_left_alone(self) -> None:
+        before = self.originals()
+        saved = before[CENSUS] + '\nTyped in Obsidian while it ran.\n'
+        real = set_aside._write
+        calls = {'n': 0}
+
+        def editor_saves(path, text):
+            calls['n'] += 1
+            if calls['n'] == 1:       # his editor saves the census, not yet written
+                (self.a.root / CENSUS).write_text(saved, encoding='utf-8', newline='\n')
+            return real(path, text)
+        with mock.patch.object(set_aside, '_write', editor_saves):
+            code, _out, err = self.a.apply()
+        self.assertNotEqual(code, EXIT_CLEAN)
+        self.assertIn('everything was put back as it was', err)
+        self.assertEqual(self.a.read(CENSUS), saved)
+        for rel, text in before.items():
+            if rel != CENSUS:
+                self.assertEqual(self.a.read(rel), text, rel)
+        self.assertFalse((self.a.root / 'set-aside').exists())
+        self.a.reindex()            # his save is a hand edit: `fha index` reads it
+        code, _out, err = self.a.cli('--group-of', EDWIN, '--reason', REASON)
+        self.assertEqual(code, EXIT_CLEAN, err)
+
+    def test_an_edit_after_a_crash_is_kept_and_the_old_text_saved_beside_it(self) -> None:
+        before = self.originals()
+        self.kill_at('_rename', 1)          # every staying record written, nothing moved
+        folder = next((self.a.root / 'set-aside').iterdir())
+        mine = self.a.read(CENSUS) + '\nMy own note, typed after the crash.\n'
+        (self.a.root / CENSUS).write_text(mine, encoding='utf-8', newline='\n')
+        code, out, err = self.a.cli('--resume-undo')
+        self.assertNotEqual(code, set_aside.EXIT_FAILURE, err)
+        self.assertEqual(self.a.read(CENSUS), mine)
+        kept = folder / 'put-back-by-hand' / (CENSUS + '.txt')
+        self.assertEqual(kept.read_text(encoding='utf-8'), before[CENSUS])
+        self.assertIn('compare the two and copy back what you want', out + err)
+        self.assertIn(CENSUS, (folder / 'PUT-BACK-BY-HAND.md').read_text(encoding='utf-8'))
+        for rel, text in before.items():
+            if rel != CENSUS:
+                self.assertEqual(self.a.read(rel), text, rel)
+        self.assertFalse((folder / 'UNFINISHED.json').exists())
+        # Not locked out: the next run goes ahead.
+        code, _out, err = self.a.cli('--group-of', EDWIN, '--reason', REASON)
+        self.assertEqual(code, EXIT_CLEAN, err)
+
+
+class TwoWindowsTests(_Base):
+    """The same set-aside started twice at once: the second never undoes
+    the first's work."""
+
+    def test_the_second_run_refuses_and_leaves_the_first_alone(self) -> None:
+        real = set_aside._manifest_text
+        first = {}
+
+        def first_window_finishes(*args, **kw):
+            if not first:
+                first['result'] = None
+                first['result'] = set_aside.run_set_aside(
+                    self.a.root, load_fha_yaml(self.a.root), [], group_of=EDWIN,
+                    reason=REASON, apply=True)
+            return real(*args, **kw)
+        with mock.patch.object(set_aside, '_manifest_text', first_window_finishes):
+            code, _out, err = self.a.apply()
+        self.assertTrue(first['result'].ok)
+        self.assertNotEqual(code, EXIT_CLEAN)
+        self.assertIn('appeared while the plan was made', err)
+        done = self.a.read(CENSUS)
+        self.assertNotIn(C_CENSUS_PRYORS, done)
+        self.assertTrue((self.a.folder() / 'MANIFEST.md').is_file())
+        self.assertFalse((self.a.folder() / 'UNFINISHED.json').exists())
+
+    def test_apply_waits_its_turn_behind_another_long_run(self) -> None:
+        @contextlib.contextmanager
+        def busy(*_args, **_kw):
+            yield 'fha index is working on this archive (process 4242, started 10:02).'
+        before = self.a.records_hash()
+        with mock.patch.object(set_aside, 'heavy_run_lock_or_refusal', busy):
+            code, _out, err = self.a.cli('--group-of', EDWIN, '--reason', REASON, '--apply',
+                                         '--no-wait')
+        self.assertNotEqual(code, EXIT_CLEAN)
+        self.assertIn('fha index is working on this archive', err)
+        self.assertEqual(self.a.records_hash(), before)
+
+
+class CutOffElsewhereTests(_Base):
+    """After a crash, lint, doctor and the family site say so too."""
+
+    kill_at = KilledRunTests.kill_at
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.kill_at('_rename', 4)
+        self.folder = next((self.a.root / 'set-aside').iterdir())
+
+    def test_lint_says_it_first_as_an_error_and_not_w217(self) -> None:
+        findings, _registry = lint._run_lint_core(self.a.root, load_fha_yaml(self.a.root))
+        self.assertEqual(findings[0].code, 'E022')
+        self.assertIn(self.folder.name, findings[0].message)
+        self.assertIn('fha set-aside --resume-undo', findings[0].message)
+        self.assertEqual([f for f in findings if f.code == 'W217'], [])
+
+    def test_doctor_says_it_first(self) -> None:
+        import doctor
+        result = doctor.run_doctor(self.a.root, load_fha_yaml(self.a.root))
+        self.assertTrue(result.data['lines'][0].startswith('set-aside: '))
+        self.assertIn('--resume-undo', result.data['lines'][0])
+        self.assertEqual(result.data['checks'][0]['id'], 'set_aside_unfinished')
+
+    def test_the_family_site_is_not_built(self) -> None:
+        spec = importlib.util.spec_from_file_location('fha_site_tool', ROOT / 'tools' / 'site.py')
+        site_tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(site_tool)
+        out = self.a.root.parent / 'family-site'
+        result = site_tool.run_site(self.a.root, out)
+        self.assertEqual(result['status'], 'set-aside-unfinished')
+        self.assertIn('fha set-aside --resume-undo', result['messages'][0])
+        self.assertFalse(out.exists())
 
 
 class RefusalTests(_Base):

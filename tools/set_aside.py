@@ -64,6 +64,7 @@ import datetime
 import difflib
 import io
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -120,12 +121,15 @@ from _lib import (  # noqa: E402
     spouse_parties,
     strip_link_wrapper,
     stub_slug_name,
+    unfinished_set_aside_text,
+    unfinished_set_asides,
     unreadable_dir_recorder,
     walk_files,
     DOCUMENTS_SET_ASIDE_DIR,
     FRONT_RE,
     PENDING_REBUILD_PREFIX,
     SET_ASIDE_DIR,
+    SET_ASIDE_JOURNAL,
     SET_ASIDE_MANIFEST,
     claim_item_key_indent,
     claims_edit_problem,
@@ -133,6 +137,8 @@ from _lib import (  # noqa: E402
     fha_launcher,
     frontmatter_edit_problem,
     humanize_edtf,
+    add_no_wait_argument,
+    heavy_run_lock_or_refusal,
     index_after_write,
     parse_frontmatter_strict,
     pending_rebuild_add,
@@ -2283,42 +2289,67 @@ def _apply(archive_root: Path, config: dict, result: Result, state: dict,
     }
     journal_path = folder / SET_ASIDE_JOURNAL
 
-    # ── Write: anything that fails, or Ctrl+C, is put back from the journal ──
+    # The dated folder is made only if no one else made it (two windows
+    # running the same set-aside): this run then touches nothing.
+    top = archive_root / SET_ASIDE_DIR
+    made_top = not top.exists()
+    top.mkdir(exist_ok=True)
     try:
-        folder.mkdir(parents=True)
+        folder.mkdir()
+    except FileExistsError:
+        if made_top:
+            with contextlib.suppress(OSError):
+                top.rmdir()
+        raise _Refused(f'{folder_rel}/ appeared while the plan was made (is the same set-aside '
+                       'running in another window?). Run the same command again once that '
+                       'one finishes. Nothing was written.', 'folder-taken') from None
+
+    # ── Write: each step is noted in the journal before it is done; anything
+    # that fails, or Ctrl+C, puts back the steps noted, and nothing else ──
+    steps = folder / _STEPS_FILE
+    try:
         write_text_exact_atomic(journal_path, json.dumps(journal, indent=1, ensure_ascii=False)
                                 + '\n')
-        for e in edited:
+        for n, e in enumerate(edited):
             if read_text_exact(e['path']) != e['before']:
                 raise RuntimeError(f"{e['rel']} changed while the set-aside ran")
+            _log_step(steps, f'edit {n}')
             _write(e['path'], e['after'])
-        for m in moves:
+        for n, m in enumerate(moves):
             if m['dest'].exists():
                 raise RuntimeError(f"{m['to']} appeared while the set-aside ran")
+            _log_step(steps, f'move {n}')
             m['dest'].parent.mkdir(parents=True, exist_ok=True)
             _rename(m['src'], m['dest'])
-        for _rel_view, path, _text in views:
+        for n, (_rel_view, path, _text) in enumerate(views):
+            _log_step(steps, f'view {n}')
             path.unlink()
-        for parent in emptied:
+        for n, parent in enumerate(emptied):
+            _log_step(steps, f'emptied {n}')
             try:
                 parent.rmdir()
             except OSError:
                 continue
+        _log_step(steps, 'manifest')
         _write(folder / SET_ASIDE_MANIFEST, manifest)
-        journal_path.unlink()
+        journal_path.unlink()           # the run is done: nothing to put back
+        steps.unlink(missing_ok=True)
     except BaseException as e:   # Ctrl+C too: a half-done set-aside is never left
-        problems = _restore(journal, journal_path)
+        put = _restore(journal, journal_path)
         stopped = isinstance(e, KeyboardInterrupt)
         if not stopped and not isinstance(e, Exception):
             raise
         what = ('the set-aside was stopped (Ctrl+C)' if stopped
                 else f'the set-aside failed ({e})')
         status = 'stopped' if stopped else 'failed'
-        if problems:
+        if put['problems']:
             return result_fail(
-                result, status, _undo_failed_text(what, problems)
+                result, status, _undo_failed_text(what, put['problems'])
                 + f' What it changed is kept in {folder_rel}/{SET_ASIDE_JOURNAL}: run '
                   '`fha set-aside --resume-undo` to try again.', next_step='fha doctor')
+        if put['by_hand']:
+            return result_fail(result, status, f'{what[0].upper()}{what[1:]}, and everything '
+                               'else was put back as it was. ' + _by_hand_text(put))
         return result_fail(result, status,
                            f'{what[0].upper()}{what[1:]}, and everything was put back as it '
                            'was. Nothing changed.',
@@ -2341,21 +2372,55 @@ def _apply(archive_root: Path, config: dict, result: Result, state: dict,
     return result
 
 
-# The journal of a run under way, in its dated folder (`_apply`); gone
-# once the run finishes, or once everything is put back.
-SET_ASIDE_JOURNAL = 'UNFINISHED.json'
+# Beside the journal: one line per step, written and flushed to disk just
+# before the step is done, so a run cut off part way puts back exactly the
+# steps it began, and never touches a file it did not.
+_STEPS_FILE = 'UNFINISHED.steps'
+# Where a record's text from before the set-aside is kept when it cannot
+# be put back because it was changed since, with a note saying what to do.
+_BY_HAND_DIR = 'put-back-by-hand'
+_BY_HAND_NOTE = 'PUT-BACK-BY-HAND.md'
 
 
-def _restore(journal: dict, journal_path: Path) -> list[str]:
-    """Put back everything a set-aside run changed, from its journal: the
-    MANIFEST.md taken away, each emptied folder made again, each deleted
-    view written back, each moved file moved back, each staying record
-    given its old text again. A step already undone, or never done, is
-    left as it is, so this can run any number of times. Each step runs
-    whatever happens to the others, Ctrl+C included. Returns what could not
-    be put back; when nothing, the journal and the folders the run made are
-    removed."""
+def _log_step(path: Path, step: str) -> None:
+    with open(path, 'a', encoding='utf-8', newline='\n') as fh:
+        fh.write(step + '\n')
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def _steps_begun(folder: Path) -> set[str]:
+    """The steps a run began, from its steps file; a line cut off part way
+    is a step that never began."""
+    try:
+        text = read_text_exact(folder / _STEPS_FILE)
+    except FileNotFoundError:
+        return set()
+    lines = text.split('\n')
+    return {ln for ln in lines[:-1] if ln}      # the last is empty, or cut off
+
+
+def _restore(journal: dict, journal_path: Path) -> dict:
+    """Put back the steps a set-aside run began, from its journal and its
+    steps file: the MANIFEST.md taken away, each emptied folder made again,
+    each deleted view written back, each moved file moved back, each staying
+    record given its old text again. A file the run never wrote is never
+    touched. A step found not done is left as it is, so this can run any
+    number of times, and each step runs whatever happens to the others,
+    Ctrl+C included.
+
+    A record changed since the run wrote it (his editor saved it) is left
+    as he has it; its text from before is kept in the folder's
+    put-back-by-hand/ for him to compare. Returns {'problems': what could
+    not be done (the journal is kept, so it can be tried again), 'by_hand':
+    [(record, kept copy)], 'notes': moves found neither here nor there}.
+    With no problems the journal is removed, and the folders the run made
+    with it when nothing was kept by hand."""
+    folder = journal_path.parent
+    begun = _steps_begun(folder)
     problems: list[str] = []
+    by_hand: list[tuple[str, str]] = []
+    notes: list[str] = []
 
     def step(what: str, fn) -> None:
         try:
@@ -2363,79 +2428,110 @@ def _restore(journal: dict, journal_path: Path) -> list[str]:
         except BaseException as e:  # noqa: BLE001 - Ctrl+C included: the rest still runs
             problems.append(f'{what} ({str(e) or type(e).__name__})')
 
-    folder = journal_path.parent
-    step(f"remove {journal['folder']}/{SET_ASIDE_MANIFEST}",
-         lambda: (folder / SET_ASIDE_MANIFEST).unlink(missing_ok=True))
-    for path in journal.get('emptied_folders') or ():
-        step(f'make the folder {path} again',
-             lambda p=Path(path): p.mkdir(parents=True, exist_ok=True))
+    if 'manifest' in begun:
+        step(f"remove {journal['folder']}/{SET_ASIDE_MANIFEST}",
+             lambda: (folder / SET_ASIDE_MANIFEST).unlink(missing_ok=True))
+    for n, path in enumerate(journal.get('emptied_folders') or ()):
+        if f'emptied {n}' in begun:
+            step(f'make the folder {path} again',
+                 lambda p=Path(path): p.mkdir(parents=True, exist_ok=True))
 
     def put_view(v: dict) -> None:
         path = Path(v['path'])
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             write_text_exact_atomic(path, v['text'])
-    for v in journal.get('views') or ():
-        step(f"put the generated view {v['file']} back", lambda v=v: put_view(v))
+    for n, v in enumerate(journal.get('views') or ()):
+        if f'view {n}' in begun:
+            step(f"put the generated view {v['file']} back", lambda v=v: put_view(v))
 
     def move_back(m: dict) -> None:
         src, dest = Path(m['src']), Path(m['dest'])
         if src.exists():
             if dest.exists():
-                raise RuntimeError(f"both {m['from']} and {m['to']} are there")
+                notes.append(f"{m['from']} and {m['to']} are both there now: the one in "
+                             f"{journal['folder']}/ is the record as it was set aside")
             return
         if not dest.exists():
-            raise RuntimeError(f"{m['to']} is not there")
+            notes.append(f"{m['from']} was not found in either place")
+            return
         src.parent.mkdir(parents=True, exist_ok=True)
         dest.rename(src)
-    for m in reversed(journal.get('moves') or ()):
-        step(f"move {m['to']} back to {m['from']}", lambda m=m: move_back(m))
+    moves = list(enumerate(journal.get('moves') or ()))
+    for n, m in reversed(moves):
+        if f'move {n}' in begun:
+            step(f"move {m['to']} back to {m['from']}", lambda m=m: move_back(m))
 
     def put_text(e: dict) -> None:
         path = Path(e['path'])
-        now = read_text_exact(path)
+        try:
+            now = read_text_exact(path)
+        except FileNotFoundError:
+            now = None
         if now == e['before']:
             return
-        if now != e['after']:
-            raise RuntimeError('it was changed since; its old text is in the journal')
-        write_text_exact_atomic(path, e['before'])
-    for e in journal.get('edits') or ():
-        step(f"restore {e['file']}", lambda e=e: put_text(e))
+        if now == e['after']:
+            write_text_exact_atomic(path, e['before'])
+            return
+        # Changed since the run wrote it: his edit stands, and the text
+        # from before is kept beside it for him to compare.
+        kept = folder / _BY_HAND_DIR / (e['file'] + '.txt')
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        write_text_exact_atomic(kept, e['before'])
+        by_hand.append((e['file'], _rel(kept, folder.parent.parent)))
+    for n, e in enumerate(journal.get('edits') or ()):
+        if f'edit {n}' in begun:
+            step(f"restore {e['file']}", lambda e=e: put_text(e))
+    result = {'problems': problems, 'by_hand': by_hand, 'notes': notes,
+              'folder': journal.get('folder')}
     if problems:
-        return problems
+        return result
+    if by_hand or notes:
+        note = [f"# Put back by hand: {journal.get('folder')}", '',
+                'A set-aside was stopped part way and everything it did was put back, '
+                'except what is listed here.', '']
+        note += [f'- {rec} was changed after the set-aside wrote it, so it was left as you '
+                 f'have it. Its text from before the set-aside is in {copy}: compare the two '
+                 'and copy back what you want.' for rec, copy in by_hand]
+        note += [f'- {line}.' for line in notes]
+        step(f"write {journal.get('folder')}/{_BY_HAND_NOTE}",
+             lambda: write_text_exact_atomic(folder / _BY_HAND_NOTE, '\n'.join(note) + '\n'))
+    if problems:
+        return result
     step(f"remove {journal['folder']}/{SET_ASIDE_JOURNAL}",
          lambda: journal_path.unlink(missing_ok=True))
+    with contextlib.suppress(OSError):
+        (folder / _STEPS_FILE).unlink(missing_ok=True)
     for path in sorted(journal.get('made_folders') or (), key=lambda p: -len(Path(p).parts)):
         with contextlib.suppress(OSError):
             Path(path).rmdir()      # only when empty: nothing of his is removed
-    return problems
+    return result
+
+
+def _by_hand_text(put: dict) -> str:
+    """One line per record kept as he has it, and per move found neither
+    here nor there."""
+    lines = [f'{rec} was changed after the set-aside wrote it, so it was left as you have it; '
+             f'its text from before the set-aside is in {copy}: compare the two and copy back '
+             'what you want.' for rec, copy in put['by_hand']]
+    lines += [f'{line}.' for line in put['notes']]
+    return ' '.join(lines) + (f" This is also written in {put['folder']}/{_BY_HAND_NOTE}.")
 
 
 def _unfinished(archive_root: Path) -> list[Path]:
     """The journal of each set-aside run that was cut off part way."""
-    try:
-        return sorted(p for p in (Path(archive_root) / SET_ASIDE_DIR).glob(
-            f'*/{SET_ASIDE_JOURNAL}') if p.is_file())
-    except OSError:
-        return []
+    return [f / SET_ASIDE_JOURNAL for f in unfinished_set_asides(archive_root)]
 
 
 def _unfinished_refusal(archive_root: Path, journals: list[Path]) -> _Refused:
-    shown = ', '.join(f'{_rel(p.parent, archive_root)}/' for p in journals)
-    files = ', '.join(_rel(p, archive_root) for p in journals)
-    return _Refused(
-        f'A set-aside into {shown} was cut off before it finished (the computer stopped, or '
-        'the window was closed), so some of its changes may be made and others not. Run '
-        '`fha set-aside --resume-undo` to put everything back as it was before it started, '
-        f'then run your command again. {files} holds what is needed to do it by hand: every '
-        'record it changed, word for word as it was, every file\'s old place, and the claims '
-        'it took off. Nothing was written.', 'unfinished')
+    return _Refused(unfinished_set_aside_text(archive_root, [p.parent for p in journals])
+                    + ' Nothing was written.', 'unfinished')
 
 
 def resume_undo(archive_root: Path) -> Result:
     """Put back each set-aside run that was cut off, from its journal."""
     archive_root = Path(archive_root)
-    result = Result(data={'status': 'resume-undo', 'put_back': []})
+    result = Result(data={'status': 'resume-undo', 'put_back': [], 'by_hand': []})
     journals = _unfinished(archive_root)
     if not journals:
         result.add('info', 'No set-aside was left unfinished. Nothing to put back.')
@@ -2448,17 +2544,21 @@ def resume_undo(archive_root: Path) -> Result:
             return result_fail(result, 'failed',
                                f'{rel} could not be read ({e}). It holds every record the '
                                'set-aside changed, as it was: put them back by hand from it.')
-        problems = _restore(journal, path)
-        if problems:
+        put = _restore(journal, path)
+        if put['problems']:
             return result_fail(result, 'failed', _undo_failed_text(
-                f"putting back {journal.get('folder')}/ was started", problems)
-                + f' {rel} is kept, with every record as it was.')
+                f"putting back {journal.get('folder')}/ was started", put['problems'])
+                + f' {rel} is kept, with every record as it was: run `fha set-aside '
+                  '--resume-undo` again once that is fixed.')
         for e in journal.get('edits') or ():
             result.note_changed(Path(e['path']))
         for m in journal.get('moves') or ():
             if m['kind'] != 'document':
                 result.note_changed(Path(m['src']))
         result.data['put_back'].append(journal.get('folder'))
+        if put['by_hand'] or put['notes']:
+            result.data['by_hand'] += [rec for rec, _copy in put['by_hand']]
+            result.add('warning', _by_hand_text(put))
     return result
 
 
@@ -2710,6 +2810,7 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
                    help='Carry the plan out (made again first; nothing changes without it)')
     p.add_argument('--resume-undo', action='store_true', dest='resume_undo',
                    help='Put back a set-aside that was cut off before it finished')
+    add_no_wait_argument(p)
     # Not built yet: refused plainly, kept out of --help until they are.
     p.add_argument('--undo', metavar='FOLDER', help=argparse.SUPPRESS)
     p.add_argument('--list', action='store_true', dest='list_folders', help=argparse.SUPPRESS)
@@ -2730,6 +2831,19 @@ def _run_set_aside(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
+    if not (getattr(args, 'apply', False) or getattr(args, 'resume_undo', False)):
+        return _run_set_aside_in(args, archive_root)
+    # Writing runs one at a time (TOOLING §1): the same set-aside started
+    # in a second window waits for the first instead of running over it.
+    with heavy_run_lock_or_refusal(archive_root, 'fha set-aside',
+                                   wait=not getattr(args, 'no_wait', False)) as refused:
+        if refused:
+            print(refused, file=sys.stderr, flush=True)
+            return EXIT_FAILURE
+        return _run_set_aside_in(args, archive_root)
+
+
+def _run_set_aside_in(args: argparse.Namespace, archive_root: Path) -> int:
     use_json = getattr(args, 'use_json', False)
     if getattr(args, 'resume_undo', False):
         result = resume_undo(archive_root)

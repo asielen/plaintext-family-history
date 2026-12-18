@@ -14056,6 +14056,33 @@ def scan_ids_in_tree(archive_root: str | Path) -> set[str]:
 SET_ASIDE_DIR = 'set-aside'
 DOCUMENTS_SET_ASIDE_DIR = '_set-aside'
 SET_ASIDE_MANIFEST = 'MANIFEST.md'
+# The journal of a `fha set-aside --apply` run under way, in its dated
+# folder: gone once the run finishes or is put back. One still there means
+# a run was cut off part way (a power cut, the window closed).
+SET_ASIDE_JOURNAL = 'UNFINISHED.json'
+
+
+def unfinished_set_asides(archive_root: str | Path) -> list[Path]:
+    """The dated folder of each set-aside run that was cut off part way
+    (its journal still there), for `fha set-aside`, lint, doctor and the
+    site build to stop on."""
+    base = Path(archive_root) / SET_ASIDE_DIR
+    try:
+        return sorted(p.parent for p in base.glob(f'*/{SET_ASIDE_JOURNAL}') if p.is_file())
+    except OSError:
+        return []
+
+
+def unfinished_set_aside_text(archive_root: str | Path, folders: list[Path]) -> str:
+    """The one plain sentence every tool says about a set-aside cut off
+    part way."""
+    shown = ', '.join(f'{SET_ASIDE_DIR}/{f.name}/' for f in folders)
+    return (f'A set-aside into {shown} was cut off before it finished (the computer stopped, '
+            'or the window was closed), so some of its changes may be made and others not. '
+            'Run `fha set-aside --resume-undo` to put everything back as it was before it '
+            f'started. Its {SET_ASIDE_JOURNAL} holds what is needed to do it by hand: every '
+            "record it changed, word for word as it was, every file's old place, and the "
+            'claims it took off.')
 
 _SET_ASIDE_DATE_RE = re.compile(r'^(\d{4}-\d{2}-\d{2})(?:_|$)')
 _MANIFEST_YAML_RE = re.compile(r'^```ya?ml[ \t]*\n(.*?)^```[ \t]*$', re.M | re.S)

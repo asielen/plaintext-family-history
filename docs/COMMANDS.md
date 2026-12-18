@@ -3014,3 +3014,4 @@ the next run says so, and --resume-undo puts everything back as it was.
 | `--json` | Machine-readable JSON output |
 | `--apply` | Carry the plan out (made again first; nothing changes without it) |
 | `--resume-undo` | Put back a set-aside that was cut off before it finished |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |

@@ -133,6 +133,7 @@ from _lib import (
     browser_ext_doctor_check,
 )
 from _lib import heavy_run_lock_or_busy  # one long run at a time
+from _lib import unfinished_set_aside_text, unfinished_set_asides  # a set-aside cut off
 
 configure_utf8_stdout()
 
@@ -1940,6 +1941,16 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
                        'next_step': 'fix the roots: block in fha.yaml'})
         worst = max(worst, EXIT_WARNINGS)
         roots = {}
+    # A set-aside cut off part way leaves records half changed: said first,
+    # since every other check reads those records.
+    cut_off = unfinished_set_asides(archive_root)
+    if cut_off:
+        lines.append('set-aside: ' + unfinished_set_aside_text(archive_root, cut_off)
+                     + f'  next: {_LAUNCHER} set-aside --resume-undo --root "{root_arg}"')
+        checks.append({'id': 'set_aside_unfinished', 'status': 'error',
+                       'detail': ', '.join(f.name for f in cut_off),
+                       'next_step': 'fha set-aside --resume-undo'})
+        worst = max(worst, EXIT_ERRORS)
     is_fixture = is_fixture_path(archive_root)
     wc_mode = is_working_copy(archive_root)
     # Spelled with the launcher (see _LAUNCHER): every one of these is printed
