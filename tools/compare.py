@@ -20,7 +20,8 @@ CODE MAP
 --------
   _fact_claims        - the claims that are about this person's fact
   _rows               - claims -> numbered rows with every field the table shows
-  _same_origin        - which rows are one origin (one source, one record on two sites, someone's tree)
+  _same_origin        - which rows are one origin (one source, copies of one record,
+                        one record on two sites, someone's tree)
   _disagree           - do two rows' dates or places rule each other out
                         (_lib.same_fact_records_disagree, shared with the timeline and lint W174)
   run_compare         - engine: returns a Result
@@ -66,6 +67,7 @@ from _lib import (
     role_meaning,
     same_fact_records_disagree,
     same_record_subject,
+    source_copy_groups,
     site_data_reader,
     source_record_subjects,
     source_dates_agree,
@@ -212,6 +214,17 @@ def _same_origin(rows: list[dict], sources: dict[str, dict], metas: dict[str, di
     for sid, ns in by_source.items():
         if len(ns) > 1:
             groups.append(('one source', set(ns)))
+    # Copies of one record held in two offices, joined by `copy_of:` (SPEC
+    # Appendix A.6): one informant, one day's words, one piece of evidence.
+    copies: dict[str, set[int]] = {}
+    groups_of = source_copy_groups(conn)
+    for sid, ns in by_source.items():
+        if sid in groups_of:
+            copies.setdefault(groups_of[sid], set()).update(ns)
+    for key in sorted(copies):
+        members = copies[key]
+        if len({rows[n - 1]['source_id'] for n in members}) > 1:
+            groups.append(('copies of one record', members))
     trees = {r['n'] for r in rows if _is_someones_tree(metas[r['source_id']], sources[r['source_id']]['title'])}
     if len(trees) > 1:
         groups.append(("someone's tree", trees))

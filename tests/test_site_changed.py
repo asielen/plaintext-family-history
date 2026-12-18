@@ -1191,6 +1191,32 @@ class TestChangedBuildRelatedSources(_ArchiveCase):
         self.assertIn(f's:{sid}', result['rebuilt'])
 
 
+class TestChangedBuildCopyLinkRemoved(_ArchiveCase):
+    """Two undated cards that name nobody, the second marked a copy of the
+    first (`copy_of:`). When the owner takes the link off, a quick build
+    rebuilds the first card's page too, so it stops naming a copy it no
+    longer has, though nothing else joins the two."""
+
+    FIRST = 's-qq00000001'
+    SECOND = 's-qq00000002'
+    SECOND_REL = f'sources/vital-record/second-card_{SECOND}.md'
+
+    def prepare_archive(self) -> None:
+        for sid, rel, extra in (
+                (self.FIRST, f'sources/vital-record/first-card_{self.FIRST}.md', ''),
+                (self.SECOND, self.SECOND_REL, f'copy_of: {self.FIRST}\n')):
+            self.write(rel, f'---\nid: {sid}\ntitle: Card {sid[-1]}\nsource_type: vital-record\n'
+                            f'{extra}created: 2026-01-01\n---\n\n## Notes\n')
+
+    def test_the_old_partner_stops_naming_the_copy(self) -> None:
+        first = self.out / 'sources' / f'{self.FIRST}.html'
+        self.assertIn('Another copy of this record', first.read_text(encoding='utf-8'))
+        self.edit(self.SECOND_REL, f'copy_of: {self.FIRST}\n', '')
+        result = self.changed_build()
+        self.assertIn(f's:{self.FIRST}', result['rebuilt'])
+        self.assertNotIn('Another copy of this record', first.read_text(encoding='utf-8'))
+
+
 class TestChangedBuildGoneRelated(_ArchiveCase):
     """Two records of one household name each other under Related sources.
     When one goes, the other must not keep a link to it."""
