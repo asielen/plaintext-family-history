@@ -638,6 +638,7 @@ from _lib import (
     walk_files,)
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
+from _lib import VITAL_TYPES as _COPY_SAME_EVENT_TYPES  # noqa: E402 - one event per copy (`_fold_copy_rows`)
 from _lib import file_entry_is_page_copy  # noqa: E402 - a saved web page, by its suffix
 from _lib import reviewer_is_agent  # noqa: E402 - `reviewed_by:` naming an AI agent
 from _lib import identified_by_word as _lib_identified_word  # noqa: E402 - compare a word as every reader does
@@ -23278,8 +23279,13 @@ class _SiteBuilder:
                 says.append({
                     # What the fact is, apart from its wording: two copies
                     # worded differently give one fact (`_fold_copy_rows`).
+                    # A birth, marriage or death is its date and place; any
+                    # other fact (an occupation, a residence) is its words too,
+                    # so "farmer" and "carpenter" stay two facts.
                     '_fact': (str(c.get('type') or ''), str(c.get('date') or ''),
-                              str(c.get('place') or '')),
+                              str(c.get('place') or ''),
+                              '' if c.get('type') in _COPY_SAME_EVENT_TYPES
+                              else str(c.get('value') or '').strip().casefold()),
                     'mark': mark, 'supports': c.get('supports') or '',
                     'value': '' if c.get('unworded') else c.get('value') or '',
                     'where': self._markup(where),
@@ -35851,7 +35857,8 @@ class _SiteBuilder:
                             continue
                         seen.add(key)
                         lead['says'] = [*lead['says'], x]
-                        if not (x.get('mark') == 'conflicts' and key[0] in kinds):
+                        if not (x.get('mark') == 'conflicts' and key[0] in kinds
+                                and key[0] in _COPY_SAME_EVENT_TYPES):
                             facts += 1
                         kinds.add(key[0])
                 lead['facts'] = facts
