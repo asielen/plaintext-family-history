@@ -381,7 +381,9 @@ class _Archive:
 
     def source_people(self, sid: str) -> list[str]:
         """Everyone a source names: its `people:` list, then every claim's
-        persons and roles, any status, in the order first named."""
+        persons and roles, any status, then the people its header names
+        elsewhere (`header_people`: who speaks on its recordings, how it
+        writes a name), in the order first named."""
         src = self.sources[sid]
         out: list[str] = []
         people = src['meta'].get('people')
@@ -391,7 +393,75 @@ class _Archive:
                 out.append(pid)
         for claim in src['claims']:
             out.extend(claim_people(claim, self.alias_map))
+        out.extend(pid for _field, _line, pid in header_people(self, sid))
         return list(dict.fromkeys(out))
+
+
+# A source's header fields that name a person outside `people:` (SPEC §14,
+# Appendix A.8, A.10): a list of ids, a list of entries with a person key,
+# or one id.
+_HEADER_ID_LISTS = ('speakers',)
+_HEADER_ENTRY_LISTS = (('named_as', 'person'), ('quotes', 'speaker'))
+_HEADER_SCALARS = ('tested_person',)
+
+
+def _entry_starts(lines: list[str], key: str, count: int) -> list[int]:
+    """The line index where each entry of the top-level list `key` starts:
+    each `- ` line at the list's own indent, or the key's line for every
+    entry of an inline list (`key: [{…}, {…}]`)."""
+    span = frontmatter_fence_span(lines)
+    if span is None:
+        return []
+    starts: list[tuple[int, int]] = []
+    inside = False
+    for i in range(span[0] + 1, span[1]):
+        line = lines[i].rstrip('\r')
+        top = _TOP_KEY_RE.match(line)
+        if top:
+            if inside:
+                break
+            if top.group(1) == key:
+                if top.group(2).strip():
+                    return [i] * count       # inline: every entry on this line
+                inside = True
+            continue
+        dash = re.match(r'^(\s*)-\s', line)
+        if inside and dash:
+            starts.append((len(dash.group(1)), i))
+    indent = min((d for d, _i in starts), default=0)
+    return [i for d, i in starts if d == indent]
+
+
+def header_people(arch: '_Archive', sid: str) -> list[tuple[str, int | None, str]]:
+    """(field, line number, p-id) for each person a source's header names
+    outside `people:`: each `speakers:` id, each `named_as:` entry's
+    `person:`, each quote's `speaker:`, a DNA source's `tested_person:`."""
+    src = arch.sources[sid]
+    meta, lines = src['meta'], src['lines']
+    out: list[tuple[str, int | None, str]] = []
+    for i, key, item in _frontmatter_items(lines):
+        if key in _HEADER_ID_LISTS:
+            pid = arch.person(item)
+            if pid:
+                out.append((key, i + 1, pid))
+    for key, inner in _HEADER_ENTRY_LISTS:
+        entries = meta.get(key)
+        entries = [entries] if isinstance(entries, dict) else entries
+        if not isinstance(entries, list):
+            continue
+        starts = _entry_starts(lines, key, len(entries))
+        for k, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                continue
+            pid = arch.person(_as_ref(entry.get(inner)))
+            if pid:
+                out.append((key, starts[k] + 1 if k < len(starts) else None, pid))
+    for i, key, value in _frontmatter_scalars(lines):
+        if key in _HEADER_SCALARS:
+            pid = arch.person(value)
+            if pid:
+                out.append((key, i + 1, pid))
+    return out
 
 
 def claim_people(claim: dict, alias_map) -> list[str]:
@@ -727,6 +797,10 @@ def _plan_sources(arch: _Archive, going: set[str], asked: list[str]) -> tuple[li
         src = arch.sources[sid]
         removed = [{'id': pid, 'line': i + 1} for i, key, item in _frontmatter_items(src['lines'])
                    if key == 'people' for pid in [arch.person(item)] if pid in going]
+        # Who speaks on it, how it writes a name (SPEC §14 needs that person
+        # linked here), a quote's speaker: each entry naming them comes off.
+        header_removed = [{'field': field, 'id': pid, 'line': line}
+                          for field, line, pid in header_people(arch, sid) if pid in going]
         claims_leaving, claims_losing = [], []
         for claim in src['claims']:
             who = claim_people(claim, arch.alias_map)
@@ -769,7 +843,8 @@ def _plan_sources(arch: _Archive, going: set[str], asked: list[str]) -> tuple[li
         leaving.update(c['id'] for c in claims_leaving if c['id'])
         kept.append({'id': sid, 'title': src['title'], 'path': _rel(src['path'], arch.root),
                      'stays': sorted(p for p in named if p not in going),
-                     'people_removed': removed, 'claims_leaving': claims_leaving,
+                     'people_removed': removed, 'header_removed': header_removed,
+                     'claims_leaving': claims_leaving,
                      'claims_losing': claims_losing})
     return going_sources, kept, leaving
 
@@ -1162,6 +1237,9 @@ def _print_plan(data: dict) -> None:
                        + _join(label(p) for p in s['stays']) + '.')
             for r in s['people_removed']:
                 out.append(f"      people: list loses {label(r['id'])}, {s['path']} line {r['line']}")
+            for r in s.get('header_removed') or ():
+                where = f", {s['path']} line {r['line']}" if r['line'] else f", {s['path']}"
+                out.append(f"      {r['field']}: loses {label(r['id'])}{where}")
             n = len(s['claims_leaving'])
             if n:
                 out.append(f"      {n} claim{'s leave' if n != 1 else ' leaves'} with them:")

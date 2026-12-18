@@ -856,6 +856,71 @@ class ReviewFixTests(_Base):
                 if l['path'] == f'events/fairview-picnic-1900_{PICNIC_EVENT}.md']
         self.assertEqual(hits, [(6, NORA, 'Nora Pryor')])
 
+
+INTERVIEW_SRC = 's-pv00000001'
+
+
+def _line_of(path: Path, text: str) -> int:
+    lines = path.read_text(encoding='utf-8').split('\n')
+    return next(i for i, line in enumerate(lines, 1) if text in line)
+
+
+class HeaderPeopleTests(_Base):
+    """People a source names in its header outside `people:` and its claims:
+    who speaks on a recording, how the record writes a name, a quote's
+    speaker."""
+
+    def _interview(self) -> Path:
+        text = _source(INTERVIEW_SRC, 'Interview with Edwin Pryor', [EDWIN, NORA], [
+            _claim('c-pv00000001', 'occupation', 'Edwin Pryor kept a store', [EDWIN],
+                   {'subject': [EDWIN]}),
+        ])
+        text = text.replace('source_type: other\n', (
+            f'source_type: other\nspeakers: [{CALVIN}, {EDWIN}]\nquotes:\n'
+            f'  - {{speaker: {EDWIN}, text: "We came west in 1880.", anchor: "00:01:10"}}\n'
+            f'  - {{speaker: {CALVIN}, text: "Tell me about the store.", anchor: "00:01:00"}}\n'),
+            1)
+        return self.a.write(f'sources/interview/pryor-interview_{INTERVIEW_SRC}.md', text)
+
+    def test_a_recording_an_interviewer_who_stays_speaks_on_stays(self) -> None:
+        path = self._interview()
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        self.assertNotIn(INTERVIEW_SRC, [s['id'] for s in r.data['sources_going']])
+        kept = {s['id']: s for s in r.data['kept_sources']}[INTERVIEW_SRC]
+        self.assertEqual(kept['stays'], [CALVIN])
+        rel = f'sources/interview/pryor-interview_{INTERVIEW_SRC}.md'
+        self.assertEqual([(e['field'], e['id'], e['line']) for e in kept['header_removed']], [
+            ('speakers', EDWIN, _line_of(path, 'speakers:')),
+            ('quotes', EDWIN, _line_of(path, 'We came west')),
+        ])
+        code, out, _err = self.a.cli('--group-of', EDWIN, '--reason', 'x')
+        self.assertIn(f'speakers: loses Edwin Pryor ({EDWIN}), {rel} line '
+                      f'{_line_of(path, "speakers:")}', out)
+
+    def test_a_recording_named_by_id_with_a_staying_speaker_is_refused(self) -> None:
+        self._interview()
+        self.a.reindex()
+        r = self.a.plan([EDWIN, NORA, WALTER, INTERVIEW_SRC])
+        self.assertFalse(r.ok)
+        self.assertIn(f'Calvin George Hartley ({CALVIN})', r.messages[0].text)
+
+    def test_a_named_as_entry_for_someone_going_comes_off(self) -> None:
+        census = self.a.root / f'sources/census/1900-census-fairview_{CENSUS_SRC}.md'
+        census.write_text(census.read_text(encoding='utf-8').replace('files:\n', (
+            f'named_as:\n  - person: {_link(NORA)}\n    as_written: "Nora Pryor"\n'
+            f'    identified_by: [full-name]\n  - person: {_link(CALVIN)}\n'
+            '    as_written: "C. G. Hartley"\n    identified_by: [initials, place]\n'
+            'files:\n'), 1), encoding='utf-8', newline='\n')
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        kept = {s['id']: s for s in r.data['kept_sources']}[CENSUS_SRC]
+        self.assertEqual([(e['field'], e['id'], e['line']) for e in kept['header_removed']],
+                         [('named_as', NORA, _line_of(census, f'person: {_link(NORA)}'))])
+
+
 def _index_without_freshness():
     """`open_index_db` that does not insist on freshness, for a test whose
     unreadable file the index would otherwise call a change."""
