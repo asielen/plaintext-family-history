@@ -335,7 +335,7 @@ class TraceAuditTests(unittest.TestCase):
     def test_hidden_words_are_named_before_a_whole_section_edit(self):
         got = self._trace(f'persons/{THOMAS}.html', 'notes-research')
         self.assertIn('private', got['answer']['edit'])
-        self.assertIn('line 96', got['answer']['edit'])
+        self.assertIn('line 100', got['answer']['edit'])
         home = self._trace('index.html', 'A record of the Hartley family and the lines')
         self.assertIn('picture', home['answer']['edit'])
         self.assertIn('line 1', home['answer']['edit'])
@@ -1043,7 +1043,7 @@ def _file_verbs(rel: str) -> list[str]:
         return [f'fha person {v} {rid}' for v in (
             'rename', 'aka', 'tag', 'edit', 'edit-note', 'note', 'estimate')]
     if rid and rid.startswith('s-'):
-        return [f'fha source {v} {rid}' for v in ('set-title', 'edit-note')] + ['review-claims']
+        return [f'fha source {v} {rid}' for v in ('set-display-title', 'set-display-note', 'set-title', 'edit-note')] + ['review-claims']
     if rid and rid.startswith('e-'):
         return [f'fha event {v} {rid}' for v in ('edit', 'edit-note', 'note')]
     return []
@@ -1097,6 +1097,18 @@ class TraceEditTests(unittest.TestCase):
         self.assertEqual(feed.get('field'), 'name')
         self.assertIn(f'fha person rename {THOMAS}', answer['edit'])
         self.assertNotIn('story set', answer['edit'])
+
+    def test_a_reader_title_and_note_trace_to_their_own_lines_and_commands(self):
+        # The lodge roster carries display_title: and display_note:, so its
+        # heading and the sentence under it are not the filing title's.
+        got = self.st.trace(self.root, 'sources/s-3m7k9n2p4q.html', out_dir=self.out)
+        by_edit = {a['edit']: a for a in got['parts']}
+        title = next((a for e, a in by_edit.items() if 'set-display-title' in e), None)
+        note = next((a for e, a in by_edit.items() if 'set-display-note' in e), None)
+        self.assertIsNotNone(title, [a['edit'] for a in got['parts']])
+        self.assertIsNotNone(note, [a['edit'] for a in got['parts']])
+        self.assertIn('display_title', ' '.join(f.get('what', '') for f in title['feeds']))
+        self.assertIn('display_note', ' '.join(f.get('what', '') for f in note['feeds']))
 
     def test_every_command_named_exists_with_its_flags(self):
         self.assertTrue(self.answers)

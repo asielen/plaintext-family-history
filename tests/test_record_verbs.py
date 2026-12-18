@@ -585,6 +585,81 @@ class SourceSetTitleTests(_Base):
         self.assertEqual(parse_frontmatter_strict(self.text(self.src))['title'], 'A new title')
 
 
+# ── source set-display-title / set-display-note ─────────────────────────────
+
+class SourceReaderFieldsTests(_Base):
+    """`display_title:` and `display_note:` (SPEC §14): the title and the
+    sentence a relative reads, written without a hand edit."""
+
+    def meta(self) -> dict:
+        return parse_frontmatter_strict(self.text(self.src))
+
+    def test_the_reader_title_lands_after_title_and_nothing_else_moves(self) -> None:
+        before = self.text(self.src)
+        result = source.run_source_set_display(
+            self.root, SID, field='display_title', text='Recites at the church social, March 1879')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, self.said(result))
+        after = self.text(self.src)
+        self.assertEqual(self.meta()['display_title'], 'Recites at the church social, March 1879')
+        self.assertEqual(self.meta()['title'], '1880 census, Fairview')
+        b, a = before.split('\n'), after.split('\n')
+        self.assertEqual([x for x in a if x not in b],
+                         ['display_title: Recites at the church social, March 1879'])
+        self.assertEqual([x for x in b if x not in a], [])
+        lines = after.split('\n')
+        at = next(i for i, ln in enumerate(lines) if ln.startswith('display_title:'))
+        self.assertTrue(lines[at - 1].startswith('title:'))
+        self.assertIn('To undo:', self.said(result))
+
+    def test_a_note_with_a_colon_and_a_hash_reads_back_as_written(self) -> None:
+        source.run_source_set_display(
+            self.root, SID, field='display_note', text='Kept: the head shares a name #2.')
+        self.assertEqual(self.meta()['display_note'], 'Kept: the head shares a name #2.')
+
+    def test_clear_takes_the_line_off_and_clearing_twice_is_a_no_op(self) -> None:
+        source.run_source_set_display(self.root, SID, field='display_note', text='A note.')
+        result = source.run_source_set_display(self.root, SID, field='display_note', clear=True)
+        self.assertEqual(result.data['status'], 'ok', self.said(result))
+        self.assertNotIn('display_note', self.meta())
+        again = source.run_source_set_display(self.root, SID, field='display_note', clear=True)
+        self.assertEqual(again.data['status'], 'already')
+
+    def test_empty_text_is_refused_and_points_at_clear(self) -> None:
+        before = self.src.read_bytes()
+        for empty in ('', '   ', None):
+            result = source.run_source_set_display(self.root, SID, field='display_title', text=empty)
+            self.assertEqual(result.exit_code, EXIT_FAILURE)
+            self.assertIn('--clear', self.said(result))
+        self.assertEqual(self.src.read_bytes(), before)
+
+    def test_the_same_words_are_a_no_op_and_dry_run_writes_nothing(self) -> None:
+        source.run_source_set_display(self.root, SID, field='display_note', text='A note.')
+        before = self.src.read_bytes()
+        same = source.run_source_set_display(self.root, SID, field='display_note', text='A  note.')
+        self.assertEqual(same.data['status'], 'already')
+        dry = source.run_source_set_display(self.root, SID, field='display_note', text='Other.',
+                                            dry_run=True)
+        self.assertEqual(dry.data['status'], 'dry-run')
+        self.assertEqual(self.src.read_bytes(), before)
+
+    def test_unknown_source(self) -> None:
+        result = source.run_source_set_display(self.root, 's-9zzzzzzzzz', field='display_note',
+                                               text='x')
+        self.assertEqual(result.exit_code, EXIT_WARNINGS)
+
+    def test_cli(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            rc = fha.main(['source', 'set-display-title', SID, 'A reader title',
+                           '--root', str(self.root)])
+            rc2 = fha.main(['source', 'set-display-note', SID, 'A reader note.',
+                            '--root', str(self.root)])
+            rc3 = fha.main(['source', 'set-display-note', SID, '--clear', '--root', str(self.root)])
+        self.assertEqual((rc, rc2, rc3), (EXIT_CLEAN,) * 3, out.getvalue())
+        self.assertEqual(self.meta()['display_title'], 'A reader title')
+        self.assertNotIn('display_note', self.meta())
+
+
 # ── places set --kind ────────────────────────────────────────────────────────
 
 class PlaceKindTests(_Base):

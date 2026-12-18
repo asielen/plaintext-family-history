@@ -206,7 +206,7 @@ def card(builder, ref: str, encode=repr) -> str:
                 'SELECT place_id FROM source_places WHERE source_id = ?', (ref,)))
         except sqlite3.DatabaseError:
             places = None
-        return digest(('source', ref in b.source_pages, tuple(row) if row is not None else None,
+        return digest(('source', ref in b.source_pages, tuple(row.values()) if row is not None else None,
                        encode(b._source_page_ctx.get(ref)), places))
     return digest(('?', ref))
 

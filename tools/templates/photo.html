@@ -30,6 +30,8 @@
 <article class="photo-page" data-photo-page>
   <header class="photo-head">
     <h1>{{ photo.title }}</h1>
+    {%- if photo.source and photo.source.note %}
+    <p class="source-note">{{ photo.source.note }}</p>{% endif %}
   </header>
 
   <div class="ws" data-viewer data-viewer-noun="version">

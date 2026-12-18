@@ -64,6 +64,7 @@ SECTIONS: dict[str, dict[str, str]] = {
         'timeline': 'Life at a glance, with where they lived',
         'life-map': 'The map of the places in the life',
         'life-story': 'The written biography',
+        'own-work': 'The poems, songs and drawings the person made',
         'recordings': 'Recordings the person can be heard on',
         'photos': 'The photo strip',
         'stories': 'Stories that mention the person',

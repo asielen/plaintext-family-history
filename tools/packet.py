@@ -1768,7 +1768,8 @@ def _classify_sources(
     placeholders = ','.join('?' * len(source_ids))
     rows = conn.execute(
         f"""
-        SELECT id, title, source_type, restricted, publication_ok, path
+        SELECT id, COALESCE(NULLIF(display_title, ''), title) AS title, source_type,
+               restricted, publication_ok, path
         FROM sources WHERE id IN ({placeholders})
         ORDER BY title
         """,
@@ -2940,7 +2941,8 @@ def _build_events_text(
     file here. A story a damaged draft marker withholds is left out, and the
     run says which event so the owner can repair it."""
     names = {normalize_id(str(i)): n for i, n in conn.execute('SELECT id, name FROM persons')}
-    titles = {normalize_id(str(i)): t for i, t in conn.execute('SELECT id, title FROM sources')}
+    titles = {normalize_id(str(i)): t for i, t in conn.execute(
+        "SELECT id, COALESCE(NULLIF(display_title, ''), title) FROM sources")}
     place_names = {normalize_id(str(i)): n for i, n in conn.execute('SELECT id, name FROM places')}
     lines = [f'# Events: {person_name}\n']
     for v in views:

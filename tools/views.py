@@ -7516,7 +7516,8 @@ class _Footnotes:
                 out.append(f'{n}. {_REPORT_WITHHELD_NOTE}')
                 continue
             row = self.rp.conn.execute(
-                'SELECT title, path FROM sources WHERE id = ?', (key,)).fetchone()
+                "SELECT COALESCE(NULLIF(display_title, ''), title) AS title, path "
+                'FROM sources WHERE id = ?', (key,)).fetchone()
             title = ' '.join(str(row['title'] if row else key).split()).rstrip('.')
             citation = ''
             if row is not None and row['path']:
