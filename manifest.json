@@ -492,7 +492,7 @@
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
-      "sha256": "945e89fa137a76652b51cc0e4e79b809254bc0e7bb30b43ba3ae995c7bc61403",
+      "sha256": "9d4b036b4225b13a948478b8c521bf479d856a94aa73bbff20455f9068a67e91",
       "spec_version": "2.87",
       "src": "browser-companion/src/content.js"
     },
