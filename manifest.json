@@ -2817,14 +2817,14 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "d32f75b7fb4882a0e5ccf7bd40bc035ffff6969a99a8f36ce96847d81930b15a",
+      "sha256": "b5f281e3ff9a2292f49933e315a96adb976ba8f315967e7ed9bb8c2b36c94399",
       "spec_version": "2.88",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "2cf2365e7f4a5a075ad19e6185081b489d6b7d1ac398e7d1cc1cd04777f93f04",
+      "sha256": "b4a44c69842ee3a86640ac734d459eb311478ca45f4f3df29aa0a5034e00855d",
       "spec_version": "2.88",
       "src": "TOOLING.md"
     },
