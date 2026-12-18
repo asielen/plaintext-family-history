@@ -107,6 +107,33 @@ class PersonPageTests(_Copies):
         self.assertEqual(self.swarm_sources(), 3)
 
 
+class DisagreeingCopyTests(_Copies):
+    """The state's copy was typed 1922 where the county's card says 1921:
+    folded into one row, the copy's differing reading stays on it."""
+
+    def seed_typo(self) -> None:
+        self.seed()
+        self.conn.execute("UPDATE claims SET date_edtf = '1922', date_min = '1922-01-01', "
+                          "date_max = '1922-01-01' WHERE id = 'c-2222222222'")
+        self.conn.execute("UPDATE claims SET date_edtf = '1921', date_min = '1921-01-01', "
+                          "date_max = '1921-01-01' WHERE id = 'c-3333333333'")
+
+    def copy_row(self) -> str:
+        page = self.page(f'persons/{ETHEL}.html')
+        rows = re.findall(r'<li class="rrow".*?</li>\s*(?=<li class="rrow"|</ul>)', page, re.S)
+        found = [r for r in rows if 'Another copy of this record' in r]
+        self.assertEqual(len(found), 1)
+        return found[0]
+
+    def test_the_row_keeps_the_copys_differing_reading(self) -> None:
+        self.seed_typo()
+        self.build()
+        row = self.copy_row()
+        self.assertIn('rrow-differ', row)
+        self.assertIn('says-conflicts', row)
+        self.assertIn('<small>1922</small>', row.split('rrow-says', 1)[1])
+
+
 class PlacePageTests(_Copies):
     FAIRVIEW = 'l-aaaaaaaaaa'
 

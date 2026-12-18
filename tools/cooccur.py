@@ -30,7 +30,8 @@ honest residual gap.
 THREE OUTPUTS (TOOLING §690)
 ----------------------------
 1. Person co-occurrence: person-pairs named together in >= `--threshold`
-   (default 2) distinct sources, with no existing `relationships` edge
+   (default 2) distinct sources (copies of one record joined by
+   `copy_of:` count once), with no existing `relationships` edge
    between them, ranked by source count then source-type variety.
 
 2. Shared-place co-occurrence: accepted/parked claims of different,
@@ -88,6 +89,7 @@ from _lib import (
     normalize_place_text,
     open_index_db,
     resolve_root_arg,
+    source_copy_groups,
 )
 
 configure_utf8_stdout()
@@ -153,15 +155,20 @@ def _person_cooccurrence(conn: sqlite3.Connection, threshold: int, dismissed: se
     source_types = {row['id']: row['source_type'] for row in conn.execute('SELECT id, source_type FROM sources')}
     names = {row['id']: row['name'] for row in conn.execute('SELECT id, name FROM persons')}
 
+    # Copies of one record (`copy_of:`) are one source (SPEC §8.5): a
+    # certificate filed twice does not name a pair twice.
+    copies = source_copy_groups(conn)
+
     candidates = []
     for pair, sids in pair_sources.items():
-        if len(sids) < threshold:
+        records = {copies.get(sid, sid) for sid in sids}
+        if len(records) < threshold:
             continue
         if pair in existing_edges:
             continue
         if pair in dismissed:
             continue
-        variety = len({source_types.get(sid) for sid in sids})
+        variety = len({source_types.get(sid) for sid in records})
         a, b = sorted(pair)
         candidates.append({
             'person_a': a,
@@ -169,7 +176,7 @@ def _person_cooccurrence(conn: sqlite3.Connection, threshold: int, dismissed: se
             'name_a': names.get(a, a),
             'name_b': names.get(b, b),
             'source_ids': sorted(sids),
-            'source_count': len(sids),
+            'source_count': len(records),
             'variety': variety,
         })
 
@@ -247,6 +254,7 @@ def _place_cooccurrence(conn: sqlite3.Connection, dismissed: set[frozenset[str]]
     # place instead of one candidate whose claim_ids/source_ids blend places.
     pair_data: dict[tuple[frozenset[str], str], dict] = {}
     compared: set[frozenset[str]] = set()
+    copies = source_copy_groups(conn)      # copies of one record are one source
 
     def _consider(cid_a: str, cid_b: str) -> None:
         claim_pair = frozenset((cid_a, cid_b))
@@ -254,8 +262,9 @@ def _place_cooccurrence(conn: sqlite3.Connection, dismissed: set[frozenset[str]]
             return
         compared.add(claim_pair)
         claim_a, claim_b = claims[cid_a], claims[cid_b]
-        if claim_a['source_id'] == claim_b['source_id']:
-            return
+        if copies.get(claim_a['source_id'], claim_a['source_id']) == \
+                copies.get(claim_b['source_id'], claim_b['source_id']):
+            return          # one record (or its copy) placing both
         if not _same_place(claim_a, claim_b):
             return
         a_min, a_max = edtf_bounds(claim_a['date_edtf'])
@@ -302,7 +311,7 @@ def _place_cooccurrence(conn: sqlite3.Connection, dismissed: set[frozenset[str]]
             'place_label': data['place_label'],
             'claim_ids': sorted(data['claim_ids']),
             'source_ids': sorted(data['source_ids']),
-            'source_count': len(data['source_ids']),
+            'source_count': len({copies.get(s, s) for s in data['source_ids']}),
         })
 
     candidates.sort(key=lambda c: (-c['source_count'], c['person_a'], c['person_b']))
@@ -393,15 +402,17 @@ def _org_recurrence(conn: sqlite3.Connection, threshold: int = 2) -> list[dict]:
         group['person_ids'].update(persons_by_claim.get(cid, set()))
         group['source_ids'].add(claim['source_id'])
 
+    copies = source_copy_groups(conn)      # copies of one record are one source
     out = []
     for group in groups.values():
-        if len(group['person_ids']) >= threshold or len(group['source_ids']) >= threshold:
+        records = {copies.get(s, s) for s in group['source_ids']}
+        if len(group['person_ids']) >= threshold or len(records) >= threshold:
             out.append({
                 'label': group['label'],
                 'category': group['category'],
                 'claim_ids': sorted(group['claim_ids']),
                 'person_count': len(group['person_ids']),
-                'source_count': len(group['source_ids']),
+                'source_count': len(records),
             })
 
     out.sort(key=lambda g: (-g['person_count'], -g['source_count'], g['category'], g['label']))

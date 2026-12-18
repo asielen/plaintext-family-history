@@ -18331,7 +18331,8 @@ class _SiteBuilder:
         """`_lib.vital_pick_order` for rows this build has already filtered,
         reading a derivative's original the way the facts' notes do, so the
         record a page leads with is the one its note calls shown."""
-        return vital_pick_order(self.conn, rows, obtained=self._source_obtained)
+        return vital_pick_order(self.conn, rows, obtained=self._source_obtained,
+                                copy_groups=self._source_copy_map())
 
     def _person_vital_rows(self, pid: str, statuses: tuple[str, ...] = ('accepted',)) -> list:
         """A person's own vital records (birth, death, marriage, baptism,
@@ -35799,7 +35800,9 @@ class _SiteBuilder:
         row a group keeps is the one that gives the most facts, then the
         first in the list, and it lists the others under `copies` (each
         {'title', 'href', 'num', 'id'}), so a footnote number pointing at a
-        copy still lands on the row that holds it. Rows without `_sid` (the
+        copy still lands on the row that holds it. A copy's readings that
+        differ from the page stay on the row (`says`, each linking that
+        copy's page) and count in its `differ`. Rows without `_sid` (the
         shared "Restricted" line) are kept as they are."""
         groups = self._source_copy_map()
         if not groups:
@@ -35820,6 +35823,22 @@ class _SiteBuilder:
                 for r in group if r is not lead]
             lead['set_aside'] = [x for r in [lead, *(r for r in group if r is not lead)]
                                  for x in (r.get('set_aside') or [])]
+            # A copy typed differently (1922 where the card says 1921) keeps
+            # its differing reading on the row, and its ⚠ mark: one record,
+            # but the page still shows where a copy differs.
+            others = [r for r in group if r is not lead]
+            if 'says' in lead:
+                seen = {(x.get('value'), str(x.get('where'))) for x in lead['says']
+                        if x.get('mark') == 'conflicts'}
+                for r in others:
+                    for x in r.get('says') or []:
+                        key = (x.get('value'), str(x.get('where')))
+                        if x.get('mark') == 'conflicts' and key not in seen:
+                            seen.add(key)
+                            lead['says'] = [*lead['says'], x]
+                lead['differ'] = sum(1 for x in lead['says'] if x.get('mark') == 'conflicts')
+            else:
+                lead['differ'] = sum(r.get('differ') or 0 for r in group)
             for r in group:
                 if r is not lead:
                     lead_of[id(r)] = lead

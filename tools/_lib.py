@@ -2422,15 +2422,17 @@ def fact_evidence_key(rec: Any) -> str:
                             or rec.get('source_id') or rec.get('id') or ''))
 
 
-def fill_copy_groups(conn: Any, recs: Any) -> None:
+def fill_copy_groups(conn: Any, recs: Any, groups: dict[str, str] | None = None) -> None:
     """Give each record mapping that has no `copy_group` yet the copy group
-    of its evidence (`evidence_copy_group`, '' for none), reading the groups
-    from the index once. A caller that built its records with the key set
-    is not read again."""
+    of its evidence (`evidence_copy_group`, '' for none), from `groups`
+    (`source_copy_groups`, which a caller asking many times reads once and
+    passes) or else read from the index once. A caller that built its
+    records with the key set is not read again."""
     todo = [rec for rec in recs if 'copy_group' not in rec]
     if not todo:
         return
-    groups = source_copy_groups(conn) if conn is not None else {}
+    if groups is None:
+        groups = source_copy_groups(conn) if conn is not None else {}
     for rec in todo:
         rec['copy_group'] = evidence_copy_group(groups, rec)
 
@@ -2675,7 +2677,8 @@ def _index_source_obtained(conn: Any) -> Callable[[str], str]:
 
 
 def vital_pick_order(conn: Any, rows: Any,
-                     obtained: Callable[[str], str] | None = None) -> Callable[[Any], tuple]:
+                     obtained: Callable[[str], str] | None = None,
+                     copy_groups: dict[str, str] | None = None) -> Callable[[Any], tuple]:
     """Sort key for choosing which of a person's accepted vital claims is
     the headline Born/Died/Married date: the one every page, chart, view
     and export shows (TOOLING §12 "Which claim gives a life date").
@@ -2710,7 +2713,9 @@ def vital_pick_order(conn: Any, rows: Any,
     rows the caller will pick from, so a withheld record never tips the
     pick. `obtained` reads the source a derivative was made from (its s-id
     -> the original's s-id or ''); by default it reads the derivative's
-    record file.
+    record file. `copy_groups` is `source_copy_groups(conn)` when the
+    caller has it already (a site build asks once per person); by default
+    it is read from the index.
 
     Returns a key for `sorted`/`min`: the first row of each type (and
     person) is the pick. A row not passed in sorts after every one that was.
@@ -2741,7 +2746,7 @@ def vital_pick_order(conn: Any, rows: Any,
         person = normalize_id(str(_row_field(r, 'person_id') or ''))
         groups.setdefault((person, rec.get('type')), {})[cid] = rec
     # Copies of one record (`copy_of:`) weigh as one (`fact_evidence_key`).
-    fill_copy_groups(conn, recs.values())
+    fill_copy_groups(conn, recs.values(), copy_groups)
 
     ranks: dict[tuple[str, str], int] = {}
     for (person, _ctype), by_id in groups.items():
@@ -6553,6 +6558,9 @@ def event_candidates(conn: Any, dismissed: Iterable[str] = ()) -> list[dict]:
                 plist.append(pid)
     except sqlite3.Error:
         return []
+    # Copies of one record (`copy_of:`) are one source (SPEC §8.5): a
+    # baptism card filed in two copies is not two sources naming the day.
+    copies = source_copy_groups(conn)
 
     claims = []
     for r in rows:
@@ -6584,7 +6592,8 @@ def event_candidates(conn: Any, dismissed: Iterable[str] = ()) -> list[dict]:
     for day, day_claims in sorted(by_day.items()):
         src_people: dict[str, set[str]] = {}
         for c in day_claims:
-            src_people.setdefault(c['source_id'], set()).update(persons.get(c['id'], ()))
+            src_people.setdefault(copies.get(c['source_id'], c['source_id']), set()).update(
+                persons.get(c['id'], ()))
         counts: dict[str, int] = {}
         for people in src_people.values():
             for pid in people:
@@ -6628,7 +6637,8 @@ def event_candidates(conn: Any, dismissed: Iterable[str] = ()) -> list[dict]:
             if len(shared) < EVENT_CANDIDATE_MIN_PEOPLE:
                 continue
             members = [c for c in day_claims if shared & set(persons.get(c['id'], ()))]
-            if len({c['source_id'] for c in members}) < EVENT_CANDIDATE_MIN_SOURCES:
+            if len({copies.get(c['source_id'], c['source_id']) for c in members}) \
+                    < EVENT_CANDIDATE_MIN_SOURCES:
                 continue
             held.update(c['id'] for c in members)
             if day in dismissed or any(c['id'] in in_event for c in members):
@@ -15319,25 +15329,31 @@ def source_copy_groups(conn: Any) -> dict[str, str]:
         return {}
     if not rows:
         return {}
+    # Every id named, resolved in two reads rather than one per id: a
+    # person page asks for the groups each time it weighs a fact.
+    named = {normalize_id(str(v or '')) for row in rows for v in row} - {''}
     held: dict[str, str] = {}
+    try:
+        marks = ','.join('?' * len(named))
+        for (sid,) in conn.execute(f'SELECT id FROM sources WHERE id IN ({marks})', tuple(named)):
+            held[normalize_id(str(sid))] = normalize_id(str(sid))
+        missing = sorted(named - set(held))
+        if missing:
+            keepers: dict[str, set[str]] = {}
+            marks = ','.join('?' * len(missing))
+            for alias, cid in conn.execute(
+                    'SELECT a.alias, a.canonical_id FROM aliases a '
+                    'JOIN sources s ON s.id = a.canonical_id '
+                    f'WHERE a.alias IN ({marks})', tuple(missing)):
+                keepers.setdefault(normalize_id(str(alias)), set()).add(normalize_id(str(cid)))
+            for sid, found in keepers.items():
+                if len(found) == 1:
+                    held[sid] = found.pop()
+    except sqlite3.Error:
+        return {}
 
     def holder(sid: Any) -> str:
-        sid = normalize_id(str(sid or ''))
-        if not sid or sid in held:
-            return held.get(sid, '')
-        found = ''
-        try:
-            if conn.execute('SELECT 1 FROM sources WHERE id = ?', (sid,)).fetchone():
-                found = sid
-            else:
-                keepers = {normalize_id(str(r[0])) for r in conn.execute(
-                    'SELECT a.canonical_id FROM aliases a JOIN sources s ON s.id = a.canonical_id '
-                    'WHERE a.alias = ?', (sid,))}
-                found = keepers.pop() if len(keepers) == 1 else ''
-        except sqlite3.Error:
-            found = ''
-        held[sid] = found
-        return found
+        return held.get(normalize_id(str(sid or '')), '')
 
     parent: dict[str, str] = {}
 

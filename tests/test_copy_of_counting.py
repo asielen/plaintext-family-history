@@ -27,6 +27,8 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 import _lib  # noqa: E402
 import compare  # noqa: E402
+import cooccur  # noqa: E402
+import find  # noqa: E402
 import index  # noqa: E402
 import metrics  # noqa: E402
 import views  # noqa: E402
@@ -201,6 +203,91 @@ class MetricsTests(_Archive):
     def test_unlinked_cards_count_twice(self) -> None:
         self.two_cards(link=False)
         self.assertEqual(self.median(), 2)
+
+
+
+THOMAS = 'p-cccccccccc'
+MARGARET = 'p-dddddddddd'
+
+
+class _Family(_Archive):
+    """Ethel's baptism card, in a county and a state copy, names her
+    parents Thomas and Margaret on one day: one record, not two."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for pid, name, sex in ((THOMAS, 'Thomas Hartley', 'M'), (MARGARET, 'Margaret Hartley', 'F')):
+            (self.root / 'people' / f'hartley__{name.split()[0].lower()}_{pid}.md').write_text(
+                f'---\nid: {pid}\nname: {name}\nsex: {sex}\nliving: false\ntier: curated\n'
+                f'---\n\n# {name}\n', encoding='utf-8')
+
+    def card(self, sid: str, cid: str, extra: str = '') -> None:
+        everyone = [ETHEL, THOMAS, MARGARET]
+        links = ', '.join(f'"[[{p}]]"' for p in everyone)
+        claim = (f'- id: {cid}\n  type: baptism\n  persons: [{links}]\n'
+                 f'  roles:\n    child: [{ETHEL}]\n    parent: [{THOMAS}, {MARGARET}]\n'
+                 '  value: Ethel Hartley was baptized\n  date: "1921-04-10"\n'
+                 '  status: accepted\n  reviewed: 2026-01-01\n')
+        people = ''.join(f'  - "[[{p}]]"\n' for p in everyone)
+        (self.root / 'sources' / 'vital-record' / f'card_{sid}.md').write_text(
+            f'---\nid: {sid}\ntitle: Baptism card {sid[-2:]}\nsource_type: vital-record\n'
+            f'source_class: original\npeople:\n{people}{extra}created: 2026-01-01\n---\n'
+            f'\n## Claims\n```yaml\n{claim}```\n', encoding='utf-8')
+
+    def two_cards(self, link: bool = True) -> None:
+        self.card(COUNTY, 'c-1111111111')
+        self.card(STATE, 'c-2222222222', f'copy_of: {COUNTY}\n' if link else '')
+
+
+class CooccurTests(_Family):
+    """`fha report`'s "Possible connections" (cooccur): a pair named on one
+    record is not offered because the record was filed twice."""
+
+    def pairs(self) -> list:
+        self.build()
+        return cooccur.run_cooccur(self.root)['person_pairs']
+
+    def test_copies_are_one_source(self) -> None:
+        self.two_cards()
+        self.assertEqual(self.pairs(), [])
+
+    def test_unlinked_cards_are_two(self) -> None:
+        self.two_cards(link=False)
+        self.assertTrue(self.pairs())
+
+
+class EventCandidateTests(_Family):
+    """"2 sources name these people on one day: make it one record": never
+    for one record filed twice."""
+
+    def candidates(self) -> list:
+        return _lib.event_candidates(self.build())
+
+    def test_copies_are_not_two_sources(self) -> None:
+        self.two_cards()
+        self.assertEqual(self.candidates(), [])
+
+    def test_unlinked_cards_are(self) -> None:
+        self.two_cards(link=False)
+        self.assertEqual([c['basis'] for c in self.candidates()], ['day'])
+
+
+
+class FindRelatedTests(_Family):
+    """`fha find --related` on Ethel: Thomas shares one record with her."""
+
+    def shared(self) -> dict:
+        conn = self.build()
+        return {c['other_id']: c['source_count']
+                for c in find._person_cooccur_neighbors(conn, ETHEL, set(), None)}
+
+    def test_copies_are_one_shared_source(self) -> None:
+        self.two_cards()
+        self.assertEqual(self.shared()[THOMAS], 1)
+
+    def test_unlinked_cards_are_two(self) -> None:
+        self.two_cards(link=False)
+        self.assertEqual(self.shared()[THOMAS], 2)
 
 
 if __name__ == '__main__':
