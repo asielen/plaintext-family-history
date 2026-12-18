@@ -632,5 +632,28 @@ class LeftInPlaceWordingTests(unittest.TestCase):
         self.assertIn('delete them when you are sure', out.getvalue())
 
 
+class HeadingEditedTests(_Base):
+    """He fixed or renamed a heading above a link the set-aside made plain:
+    the link still goes back."""
+
+    def test_links_under_changed_headings_come_back(self) -> None:
+        place = 'places/fairview_l-7c1a9f4e22.md'
+        self.a.write(place, self.a.read(place).replace(
+            '## Description\n', '## About the town\n### Overview\n', 1))
+        questions = 'notes/questions.md'
+        self.a.write(questions, self.a.read(questions).replace(
+            "## Q: Who was Calvin's neighbor?", "## Q: Who was Calvin's next-door neighbor?", 1))
+        calvin = apply_fixture.CALVIN_FILE
+        self.a.write(calvin, self.a.read(calvin).replace('## Biography\n', '## Life\n', 1))
+        self.a.reindex()
+        code, out, err = self.a.undo('--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertIn(f'[[{EDWIN}|Edwin Pryor]] here in 1900', self.a.read(place))
+        self.assertIn(f'- guess: [[{NORA}|Nora Pryor]], from the census', self.a.read(questions))
+        self.assertIn(f'His neighbor [[{NORA}]] kept bees.', self.a.read(calvin))
+        self.assertNotIn('by hand', out)
+        self.assertFalse((self.a.root / 'set-aside').exists())
+
+
 if __name__ == '__main__':
     unittest.main()

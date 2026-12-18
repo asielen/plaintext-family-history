@@ -2770,8 +2770,8 @@ def _put_lines_back(text: str, runs: list[dict],
             drift, low = at - expected, at + len(after)
             continue
         found = _find_block(bare, before) if before else []
-        if len(found) == 1 and (run.get('section') is None or _stretch_place(
-                bare, found[0], found[0] + len(before)) == (run['section'], run['claims'])):
+        if len(found) == 1 and (run.get('section') is None or _same_place(_stretch_place(
+                bare, found[0], found[0] + len(before)), run)):
             continue        # already back, where it stood: by hand, or by a run before this one
         hand.append(dict(run, why='uncertain' if hits else 'changed'))
     for at, n, before, _run in reversed(placed):
@@ -2780,6 +2780,19 @@ def _put_lines_back(text: str, runs: list[dict],
         cur[at:at + n] = [ln + ('\r' if crlf and not (ends and k == len(before) - 1) else '')
                           for k, ln in enumerate(before)]
     return '\n'.join(cur), [entry[3] for entry in placed], hand
+
+
+def _part(section: str) -> str:
+    """The part of a record a stretch stands in, as the place check reads
+    it: the header, the claims block, or the prose (whatever its headings
+    say now: he may fix or rename one)."""
+    return section if section in ('frontmatter', '## Claims') else 'prose'
+
+
+def _same_place(where: tuple[str, list[str]], run: dict) -> bool:
+    """Do lines put back at `where` (`_stretch_place`) stand where the run's
+    lines stood: the same part of the record, touching the same claims?"""
+    return _part(where[0]) == _part(run['section']) and where[1] == run['claims']
 
 
 def _placed_starts(text: str, runs: list[dict], only: list[dict]) -> dict[int, int]:
@@ -3074,8 +3087,11 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
                 at = _placed_starts(text, runs, kept + [run]).get(id(run))
                 where = _stretch_place(trial.split('\n'), at, at + len(run['before'])) \
                     if at is not None else None
-                if where != (run['section'], run['claims']):
-                    problem = ('elsewhere', ', '.join(run['claims']))
+                if where is None or _part(where[0]) != _part(run['section']):
+                    problem = ('other-part', '')
+                elif where[1] != run['claims']:
+                    problem = (('elsewhere', ', '.join(run['claims'])) if run['claims']
+                               else ('other-claim', ', '.join(where[1])))
             problem = problem or _restore_problem(text, trial, left_claims, live)
             if problem:
                 hand.append(dict(run, why=problem[0], claim_back=problem[1]))
@@ -3174,10 +3190,14 @@ def _hand_why(run: dict) -> str:
     if run['why'] == 'claim-back':
         return f'claim {cid} is already back, in another record'
     if run['why'] == 'elsewhere':
-        if run.get('claim_back'):
-            return (f'they belong to claim {run["claim_back"]}, which is not where they would '
-                    'go now (it was deleted or moved)')
-        return 'the lines around them are not in the part of the record they came from'
+        return (f'they belong to claim {run["claim_back"]}, which is not where they would go '
+                'now (it was deleted or moved)')
+    if run['why'] == 'other-claim':
+        return (f'they would land in claim {run["claim_back"]}, and they belonged to no claim '
+                'before')
+    if run['why'] == 'other-part':
+        return ('where their lines read now is a different part of the record (its header, '
+                'its claims or its text) from the one they came from')
     return _HAND_WHY.get(run['why'], 'they were changed after the set-aside')
 
 
