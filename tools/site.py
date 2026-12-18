@@ -638,6 +638,7 @@ from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
 from _lib import file_entry_is_page_copy  # noqa: E402 - a saved web page, by its suffix
 from _lib import reviewer_is_agent  # noqa: E402 - `reviewed_by:` naming an AI agent
+from _lib import identified_by_word as _lib_identified_word  # noqa: E402 - compare a word as every reader does
 import site_changes  # noqa: E402 - `fha site --changed`
 import site_css  # noqa: E402 - the owner's extra style sheets
 import site_journal  # noqa: E402 - the journal, the staging folder and resuming
@@ -9848,6 +9849,25 @@ _KIN_ROLE_PREFIXES = ('step', 'grand', 'great', 'half')
 _REMOVED_WORDS = frozenset({'removed', 'once', 'twice', 'thrice'})
 
 
+def _identified_by_words(words) -> str:
+    """What tied a printed name to a person, in plain words for a reader:
+    "initials and place", "surname only, place and household"."""
+    said = [str(w).replace('-', ' ').replace('_', ' ').strip() for w in words]
+    said = [w for w in said if w]
+    if len(said) > 1:
+        return ', '.join(said[:-1]) + ' and ' + said[-1]
+    return said[0] if said else ''
+
+
+def _printed_as_line(printed: str, words) -> str:
+    """"Printed as “T. E. Hartley, Clerk”. Identified by initials and
+    place." (SPEC §14 `named_as:`): the name as the record prints it, and
+    what tied it to the person when the entry says."""
+    line = f'Printed as “{printed}”.'
+    by = _identified_by_words(words)
+    return f'{line} Identified by {by}.' if by else line
+
+
 def _people_named_role_hidden(role: str) -> bool:
     """Is this role a kin word or bookkeeping, in any spelling: "mother in
     law", "stepson", "foster son", "first cousins once removed"?"""
@@ -15245,6 +15265,24 @@ class _SiteBuilder:
                 out.append(('', shown or target, 'name'))
         return out
 
+    def _source_named_as(self, sid: str) -> dict[str, tuple[str, list[str]]]:
+        """How a record prints its people (SPEC §14 `named_as:`), as
+        {person id: (the name as printed, the words for what tied it to them)},
+        one entry per person, the first written. Persons come from the
+        index's `source_named_as` rows, merges already followed. A caller
+        looks a person up only once it has decided the person may be named
+        (`_source_people_named`, `_person_records`), so an entry about
+        someone this site withholds is never read out."""
+        found: dict[str, tuple[str, list[str]]] = {}
+        for r in self.conn.execute(
+                'SELECT person_id, as_written, identified_by FROM source_named_as '
+                'WHERE source_id = ? ORDER BY position', (sid,)):
+            pid = normalize_id(str(r['person_id'] or ''))
+            printed = str(r['as_written'] or '').strip()
+            if pid and printed and pid not in found:
+                found[pid] = (printed, [w for w in str(r['identified_by'] or '').split('\n') if w])
+        return found
+
     def _source_people_named(self, sid: str, shown_rows: list, page_dir: Path) -> list[dict]:
         """"People named" on a source page: everyone the shown claims name
         and everyone in the record's `people:` list, in that order, each
@@ -15341,6 +15379,7 @@ class _SiteBuilder:
             elif name and unresolved_ok:
                 add(('name', name.casefold()), ())
         free = {name.casefold(): name for _pid, name, kind in listed if kind == 'name'}
+        printed_as = self._source_named_as(sid)
         out = []
         for key in order:
             kind, ident = key
@@ -15362,6 +15401,8 @@ class _SiteBuilder:
                 row = {'href': '', 'name': name, 'years': '', 'face': '', 'drawn': False}
                 role = f'{role} · not in the tree yet' if role else 'Not in the tree yet'
             row['line'] = role
+            if kind == 'person' and ident in printed_as:
+                row['printed'] = _printed_as_line(*printed_as[ident])
             out.append(row)
         return out
 
@@ -22912,6 +22953,12 @@ class _SiteBuilder:
                 if after_life and (m := re.search(r'\d+', age)) and int(m.group(0)) >= 100:
                     age = ''
             ctx = self._records_ctx(sid)
+            # A match made without the full name is told on the row, so an
+            # initials-only tie is not read as a full-name one (SPEC §14).
+            tie = ''
+            printed, words = self._source_named_as(sid).get(pid, ('', []))
+            if printed and words and 'full-name' not in {_lib_identified_word(w) for w in words}:
+                tie = _printed_as_line(printed, words)
             says = []
             named = False
             others: list[str] = []      # whom the record is about, when not them
@@ -22944,7 +22991,7 @@ class _SiteBuilder:
                     'page_has': self._page_has_html(pid, c.get('type'), page_dir)
                                 if mark == 'conflicts' else ''})
             row.update({
-                'num': s['num'], 'id': f'fn-{s["num"]}', 'age': age,
+                'num': s['num'], 'id': f'fn-{s["num"]}', 'age': age, 'tie': tie,
                 'date': row['date'] or 'No date',
                 'facts': len(says), 'differ': sum(1 for x in says if x['mark'] == 'conflicts'),
                 'named': ('Named in this record' if named
