@@ -462,6 +462,76 @@ class RelationshipEntryTests(_Base):
             'claims': [f'[[{child}]]']}])
 
 
+class ClaimLinkTests(_Base):
+    """A claim that stays and names one that leaves (`corroborates:`,
+    `contradicts:`, a merge's list of the claims it brought in) loses that
+    id, so `fha lint` finds nothing that stays still pointing at it, and the
+    manifest's edits can put it back."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        child = plan_fixture.C_CALVIN_CHILD
+        text = self.a.read(CENSUS)
+        text = text.replace('  evidence: direct\n', (
+            '  evidence: direct\n'
+            f'  contradicts: [{C_CENSUS_PRYORS}]\n'
+            '  corroborates:\n'
+            f'    - "[[{C_PRYOR_MARRIAGE}]]"\n'
+            f'    - "[[{child}]]"\n'), 1)
+        text = text.replace('files:\n', (
+            'merged_from:\n'
+            '  - source: s-c190000098\n'
+            '    title: Census, second scan\n'
+            '    date: 2026-11-20\n'
+            f'    claims: [{C_CENSUS_NEIGHBOR}, {C_CENSUS_SHARED}]\n'
+            '  - source: s-c190000099\n'
+            '    title: Census, third scan\n'
+            '    date: 2026-11-21\n'
+            '    claims:\n'
+            f'      - {C_CENSUS_PRYORS}\n'
+            'files:\n'), 1)
+        self.a.write(CENSUS, text)
+        self.a.reindex()
+        self.before = text
+
+    def test_the_plan_lists_each_one(self) -> None:
+        plan = self.a.plan(group_of=EDWIN)
+        self.assertTrue(plan.ok, [m.text for m in plan.messages])
+        got = [(e['claim'], e['field'], e['ids']) for e in plan.data['claim_link_edits']]
+        self.assertEqual(got, [(C_CENSUS_SHARED, 'corroborates', [C_PRYOR_MARRIAGE]),
+                               (C_CENSUS_SHARED, 'contradicts', [C_CENSUS_PRYORS]),
+                               (None, 'merged_from', [C_CENSUS_NEIGHBOR]),
+                               (None, 'merged_from', [C_CENSUS_PRYORS])])
+        self.assertTrue(all(e['line'] for e in plan.data['claim_link_edits']))
+
+    def test_apply_takes_the_ids_off_and_lint_finds_nothing_naming_them(self) -> None:
+        code, out, err = self.a.apply()
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertIn('corroborates: loses', out)
+        text = self.a.read(CENSUS)
+        shared = {c['id']: c for c in _lib.claims_in_text(text)}[C_CENSUS_SHARED]
+        self.assertNotIn('contradicts', shared)
+        self.assertEqual(shared['corroborates'], [f'[[{plan_fixture.C_CALVIN_CHILD}]]'])
+        meta = _lib.parse_frontmatter_strict(text)
+        self.assertEqual([m['claims'] for m in meta['merged_from']], [[C_CENSUS_SHARED], []])
+        self.assertEqual([m['title'] for m in meta['merged_from']],
+                         ['Census, second scan', 'Census, third scan'])
+        findings, _registry = lint._run_lint_core(self.a.root, load_fha_yaml(self.a.root))
+        self.assertEqual([f.message for f in findings
+                          if f.code == 'W217' and Path(f.path).name == Path(CENSUS).name], [])
+
+    def test_the_manifest_edits_put_the_census_back(self) -> None:
+        code, _out, err = self.a.apply()
+        self.assertEqual(code, EXIT_CLEAN, err)
+        lines = self.a.read(CENSUS).split('\n')
+        runs = [e for e in self.a.manifest_data()['edits'] if e['file'] == CENSUS]
+        for run in sorted(runs, key=lambda r: r['line']):
+            at = run['line'] - 1
+            self.assertEqual(lines[at:at + len(run['after'])], run['after'])
+            lines[at:at + len(run['after'])] = run['before']
+        self.assertEqual('\n'.join(lines), self.before)
+
+
 class LineEndingTests(_Base):
     """A record saved with Windows line endings keeps them."""
 

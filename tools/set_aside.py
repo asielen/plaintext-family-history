@@ -812,6 +812,76 @@ def _plan_relationship_entries(arch: _Archive, going: set[str], leaving: set[str
     return edits
 
 
+# The claim fields that hold other claims' ids (SPEC §8.4). A claim that
+# stays and points at one that leaves loses that id, so `fha lint` finds
+# nothing that stays still naming a claim that left.
+_CLAIM_LINK_FIELDS = ('corroborates', 'contradicts')
+
+
+def _claim_ids_in(value) -> list[str]:
+    """The claim ids a `corroborates:`-style value names, as written: a
+    list, one id, or `[[c-…]]` links."""
+    items = value if isinstance(value, list) else ([] if value is None else [value])
+    return [normalize_id(strip_link_wrapper(_as_ref(v)).strip()) for v in items]
+
+
+def _plan_claim_links(arch: _Archive, going_sources: set[str],
+                      leaving: set[str]) -> list[dict]:
+    """Each id of a claim that leaves, named by a record that stays: a kept
+    claim's `corroborates:` or `contradicts:`, and a source's `merged_from:`
+    list of the claims a merge brought in. With file and line, so the owner
+    can see each one and `--apply` takes exactly those off."""
+    edits = []
+    for sid in sorted(arch.sources):
+        if sid in going_sources:
+            continue
+        src = arch.sources[sid]
+        rel = _rel(src['path'], arch.root)
+        lines = src['lines']
+        block = _find_claims_block(lines)
+        spans = _claim_item_spans(lines, block)[1] if block else []
+        by_id = {}
+        for k, (s, e) in enumerate(spans):
+            m = next((re.match(r'^\s*-?\s*id:\s*(\S+)', _bare(lines[n]))
+                      for n in range(s, e) if re.match(r'^\s*-?\s*id:', _bare(lines[n]))), None)
+            if m:
+                by_id[normalize_id(m.group(1).strip('"\''))] = (s, e)
+        for claim in src['claims']:
+            cid = normalize_id(str(claim.get('id') or ''))
+            if not cid or cid in leaving:
+                continue
+            for field in _CLAIM_LINK_FIELDS:
+                ids = [c for c in dict.fromkeys(_claim_ids_in(claim.get(field)))
+                       if c in leaving]
+                if not ids:
+                    continue
+                s, e = by_id.get(cid, (0, 0))
+                line = next((n + 1 for n in range(s, e)
+                             if re.match(rf'^\s*-?\s*{field}:', _bare(lines[n]))), None)
+                edits.append({'path': rel, 'source': sid, 'claim': cid, 'field': field,
+                              'ids': ids, 'line': line})
+        merged = src['meta'].get('merged_from')
+        if isinstance(merged, list) and any(
+                set(_claim_ids_in(m.get('claims'))) & leaving for m in merged
+                if isinstance(m, dict)):
+            span = frontmatter_fence_span(lines)
+            inside = False
+            for i in range(span[0] + 1, span[1]) if span else ():
+                text = _bare(lines[i])
+                if _TOP_KEY_RE.match(text):
+                    inside = text.startswith('merged_from:')
+                    continue
+                if not inside:
+                    continue
+                ids = [c for c in extract_bare_ids(text) if normalize_id(c) in leaving]
+                if ids:
+                    edits.append({'path': rel, 'source': sid, 'claim': None,
+                                  'field': 'merged_from',
+                                  'ids': [normalize_id(c) for c in dict.fromkeys(ids)],
+                                  'line': i + 1})
+    return edits
+
+
 def _plan_sources(arch: _Archive, going: set[str], asked: list[str]) -> tuple[list, list, set]:
     """The records that go and those kept with people taken off, and the
     ids of every claim that leaves."""
@@ -1194,6 +1264,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
 
     going_sources, kept, leaving = _plan_sources(arch, going, asked_sources)
     relationship_edits = _plan_relationship_entries(arch, going, leaving)
+    claim_link_edits = _plan_claim_links(arch, set(going_sources), leaving)
     events_going, event_edits = _plan_events(arch, going, set(going_sources), leaving)
     folder = _folder_name(arch, people, going_sources)
     dest = f'{SET_ASIDE_DIR}/{folder}'
@@ -1235,6 +1306,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
         'kept_sources': kept,
         'event_edits': event_edits,
         'relationship_edits': relationship_edits,
+        'claim_link_edits': claim_link_edits,
         'list_edits': list_edits,
         'links': links,
         'generated_lines': generated_lines,
@@ -1249,6 +1321,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
             | {e['person'] for e in relationship_edits}
             | {e['to'] for e in relationship_edits if e['to']}
             | {e['id'] for e in list_edits}
+            | {e['source'] for e in claim_link_edits}
             | {s for d in documents_staying for s in d['used_by']}
             | {p for s in kept for c in s['claims_losing'] for p in c['keeps_tie']}
             | {p for s in family['shares'] for p in s['theirs'] + s['family']}
@@ -1401,6 +1474,7 @@ def _apply_line_ops(arch: _Archive, lines: list[str], ops: list[dict]) -> list[s
     deleted: set[int] = set()
     emptied: set[int] = set()
     rel_items = None
+    merged_heads: dict[int, tuple[str, int]] = {}
     for op in sorted(ops, key=lambda o: o['line']):
         i = op['line'] - 1
         if not 0 <= i < len(lines) or i in deleted:
@@ -1466,12 +1540,48 @@ def _apply_line_ops(arch: _Archive, lines: list[str], ops: list[dict]) -> list[s
                     display = strip_link_wrapper(written)
                 line = line[:a] + (display or arch.name(rid)) + line[b:]
             lines[i] = _same_end(lines[i], line)
+        elif kind == 'merged-claims':
+            # A `merged_from:` entry's list of the claims a merge brought in.
+            def is_gone(item, ids=op['ids']) -> bool:
+                return bool(set(_claim_ids_in(_yaml_item(item))) & ids)
+            flow = re.match(r'^(\s*)(?:-\s+)?claims:\s*\[', line)
+            item = _LIST_ITEM_RE.match(line)
+            if flow:
+                new, before, after = _flow_without(line, flow.end() - 1, is_gone)
+                if after == before:
+                    raise _EditProblem(f'line {op["line"]} no longer names that claim')
+                lines[i] = _same_end(lines[i], new)
+            elif item and not item.group(1).rstrip().endswith(':') and is_gone(item.group(1)):
+                deleted.add(i)
+                indent = len(line) - len(line.lstrip())
+                key = i - 1
+                while key > 0 and (len(_bare(lines[key])) - len(_bare(lines[key]).lstrip())
+                                   >= indent and _LIST_ITEM_RE.match(_bare(lines[key]))):
+                    key -= 1
+                head = re.match(r'^(\s*(?:-\s+)?claims):\s*$', _bare(lines[key]))
+                if not head:
+                    raise _EditProblem(f'line {op["line"]} is not in a merged_from: claims: list')
+                merged_heads[key] = (head.group(1), indent)
+            else:
+                raise _EditProblem(f'line {op["line"]} is not in a merged_from: claims: list')
         elif kind == 'link':
             if op['link'] not in line:
                 raise _EditProblem(f'line {op["line"]} no longer reads as the plan read it')
             lines[i] = _same_end(lines[i], line.replace(op['link'], op['plain'], 1))
         else:   # pragma: no cover - the ops are made by _file_ops
             raise _EditProblem(f'an unknown edit ({kind})')
+    # A merged_from: claims: list that lost every entry reads `claims: []`.
+    def indent_of(n: int) -> int:
+        return len(_bare(lines[n])) - len(_bare(lines[n]).lstrip())
+    for key, (head, indent) in merged_heads.items():
+        n, kept = key + 1, False
+        while n < limit and _LIST_ITEM_RE.match(_bare(lines[n])) and indent_of(n) >= indent:
+            if n not in deleted:
+                kept = True
+                break
+            n += 1
+        if not kept:
+            lines[key] = _same_end(lines[key], f'{head}: []')
     # A block list that lost every entry reads `key: []`, never empty.
     for i in sorted(emptied):
         key = i - 1
@@ -1504,18 +1614,20 @@ def _claim_item_spans(lines: list[str], block: tuple[int, int]) -> tuple[str, li
 
 
 def _drop_from_key(arch: _Archive, item: list[str], j: int, prefix_len: int,
-                   drop: set[str], limit: int) -> tuple[set[int], bool]:
+                   drop: set[str], limit: int, gone=None) -> tuple[set[int], bool]:
     """One key of a claim (its line `j` in `item`, edited in place) with the
-    people in `drop` taken off its value: a flow list, one id, or a block
-    list under it. Returns (the lines to delete, whether it names nobody now)."""
+    people in `drop` taken off its value (or, given `gone`, each entry it
+    says goes): a flow list, one id, or a block list under it. Returns (the
+    lines to delete, whether it names nobody now)."""
     line = _bare(item[j])
     m = re.match(r'^(.{%d})([^:#\s][^:]*):[ \t]*(.*)$' % prefix_len, line)
     if not m:
         raise _EditProblem('a claim key is not where its claim puts its keys')
     body = m.group(3).split(' #', 1)[0].strip()
 
-    def gone(text) -> bool:
-        return arch.person(_yaml_item(text)) in drop
+    if gone is None:
+        def gone(text) -> bool:
+            return arch.person(_yaml_item(text)) in drop
     if body.startswith('{'):
         raise _EditProblem('a claim writes its roles: on one line, which this edit does '
                            'not change')
@@ -1543,10 +1655,13 @@ def _drop_from_key(arch: _Archive, item: list[str], j: int, prefix_len: int,
     return deleted, kept == 0 and bool(deleted)
 
 
-def _claim_without(arch: _Archive, item: list[str], base: str, drop: set[str]) -> list[str]:
+def _claim_without(arch: _Archive, item: list[str], base: str, drop: set[str],
+                   links: dict[str, set[str]] | None = None) -> list[str]:
     """One claim's lines with the people in `drop` taken off `persons:` and
     each role under `roles:`; a role left naming nobody comes off, and
-    `roles:` with it when no role is left (`_expected_claim` says the same)."""
+    `roles:` with it when no role is left (`_expected_claim` says the same).
+    `links` ({field: claim ids}) takes ids of claims that leave off its
+    `corroborates:`/`contradicts:`; a field left naming none comes off."""
     item = list(item)
     key_indent = claim_item_key_indent(item, base)
     first = re.match(r'^(' + re.escape(base) + r'-[ \t]+)', _bare(item[0]))
@@ -1595,14 +1710,39 @@ def _claim_without(arch: _Archive, item: list[str], base: str, drop: set[str]) -
                     left += 1
             if not left:
                 deleted.update(range(j, end))
+    for field, ids in sorted((links or {}).items()):
+        j = key_line(field)
+        if j is None:
+            raise _EditProblem(f'a claim\'s {field}: is not where the plan read it')
+        prefix = len(first.group(1)) if j == 0 else len(key_indent)
+        if j == 0:
+            raise _EditProblem(f'a claim starts with {field}:, which this edit does not change')
+        end = _block_end(item, j, len(item))
+        gone, empty = _drop_from_key(
+            arch, item, j, prefix, set(), end,
+            gone=lambda text, ids=ids: bool(set(_claim_ids_in(_yaml_item(text))) & ids))
+        if empty:
+            deleted.update(range(j, end))
+        else:
+            deleted |= gone
     return [ln for n, ln in enumerate(item) if n not in deleted]
 
 
-def _expected_claim(arch: _Archive, claim: dict, drop: set[str]) -> dict:
+def _expected_claim(arch: _Archive, claim: dict, drop: set[str],
+                    links: dict[str, set[str]] | None = None) -> dict:
     """The claim as the edit must leave it, as YAML reads it: the people in
     `drop` off `persons:` and its roles, a role naming nobody now taken off,
-    and `roles:` too when none is left."""
+    and `roles:` too when none is left; the ids in `links` off their fields,
+    and a field naming none taken off."""
     out = dict(claim)
+    for field, ids in (links or {}).items():
+        value = out.get(field)
+        items = value if isinstance(value, list) else [value]
+        left = [v for v in items if not set(_claim_ids_in(v)) & ids]
+        if left:
+            out[field] = left if isinstance(value, list) else left[0]
+        else:
+            out.pop(field, None)
 
     def gone(value) -> bool:
         return arch.person(_as_ref(value)) in drop
@@ -1627,7 +1767,9 @@ def _expected_claim(arch: _Archive, claim: dict, drop: set[str]) -> dict:
 
 
 def _edit_claims(arch: _Archive, text: str, leaving: set[str],
-                 losing: dict[str, set[str]]) -> tuple[str, list[dict]]:
+                 losing: dict[str, set[str]],
+                 links: dict[str, dict[str, set[str]]] | None = None,
+                 ) -> tuple[str, list[dict]]:
     """The source's text with the claims that leave taken out and the people
     who go taken off the others; and each claim that left, as written."""
     lines = text.split('\n')
@@ -1656,8 +1798,9 @@ def _edit_claims(arch: _Archive, text: str, leaving: set[str],
             left.append({'id': cid, 'text': '\n'.join(verbatim) + '\n'})
             continue
         item = lines[s:e]
-        if cid in losing:
-            item = _claim_without(arch, item, base, losing[cid])
+        if cid in losing or cid in (links or {}):
+            item = _claim_without(arch, item, base, losing.get(cid, set()),
+                                  (links or {}).get(cid))
         out.extend(item)
     # The last claims gone, the blank line that parted them from the one
     # before goes too, when the block had none before its closing fence.
@@ -1688,6 +1831,21 @@ def _check_edit(arch: _Archive, before: str, after: str, touched: dict,
             raise _EditProblem(problem)
         after_meta = parse_frontmatter_strict(after) or {}
         for key, rids in touched.items():
+            if key == 'merged_from':
+                def merges(meta) -> list:
+                    value = meta.get('merged_from')
+                    return [m for m in value if isinstance(m, dict)] \
+                        if isinstance(value, list) else []
+                old_m, new_m = merges(before_meta), merges(after_meta)
+                if len(old_m) != len(new_m) or any(
+                        {k: v for k, v in o.items() if k != 'claims'}
+                        != {k: v for k, v in n.items() if k != 'claims'}
+                        or set(_claim_ids_in(n.get('claims')))
+                        != set(_claim_ids_in(o.get('claims'))) - leaving
+                        for o, n in zip(old_m, new_m)):
+                    raise _EditProblem('its merged_from: would change more than the claims '
+                                       'that leave')
+                continue
             if key == 'relationships':
                 entries = [e for e in after_meta.get(key) or [] if isinstance(e, dict)]
                 if any(arch.person(_as_ref(e.get('to'))) in going for e in entries
@@ -1734,7 +1892,8 @@ def _file_ops(data: dict, arch: _Archive) -> dict[str, dict]:
     `relationships:` entries."""
     files: dict[str, dict] = collections.defaultdict(
         lambda: {'ops': [], 'touched': collections.defaultdict(set),
-                 'leaving': set(), 'losing': {}, 'rel_claims': set()})
+                 'leaving': set(), 'losing': {}, 'rel_claims': set(),
+                 'claim_links': collections.defaultdict(dict)})
     texts: dict[str, list[str]] = {}
 
     def lines_of(rel: str) -> list[str]:
@@ -1781,6 +1940,12 @@ def _file_ops(data: dict, arch: _Archive) -> dict[str, dict]:
         else:
             files[e['path']]['rel_claims'].update(e['claims'])
             files[e['path']]['touched']['relationships']
+    for e in data.get('claim_link_edits') or ():
+        if e['field'] == 'merged_from':
+            add(e['path'], {'kind': 'merged-claims', 'line': e['line'], 'ids': set(e['ids'])},
+                'merged_from')
+        else:
+            files[e['path']]['claim_links'][e['claim']][e['field']] = set(e['ids'])
     for e in data['list_edits']:
         lines = lines_of(e['path'])
         span = frontmatter_fence_span(lines)
@@ -1812,16 +1977,18 @@ def _edited_records(arch: _Archive, data: dict, state: dict) -> list[dict]:
             text = '\n'.join(_apply_line_ops(arch, before.split('\n'), spec['ops']))
             expected = None
             left: list[dict] = []
-            if spec['leaving'] or spec['losing']:
+            links = spec['claim_links']
+            if spec['leaving'] or spec['losing'] or links:
                 expected = []
                 for claim in claims_in_text(before) or []:
                     cid = normalize_id(str(claim.get('id') or '')) if isinstance(claim, dict) \
                         else ''
                     if cid in spec['leaving']:
                         continue
-                    expected.append(_expected_claim(arch, claim, spec['losing'][cid])
-                                    if cid in spec['losing'] else claim)
-                text, left = _edit_claims(arch, text, spec['leaving'], spec['losing'])
+                    expected.append(_expected_claim(arch, claim, spec['losing'].get(cid, set()),
+                                                    links.get(cid))
+                                    if cid in spec['losing'] or cid in links else claim)
+                text, left = _edit_claims(arch, text, spec['leaving'], spec['losing'], links)
             if spec['rel_claims']:
                 removed = remove_claims_from_relationships(text, spec['rel_claims'])
                 if removed is None:
@@ -2224,6 +2391,14 @@ def _print_plan(data: dict) -> None:
                     + _join(fmt_id_display(c) for c in e['claims']))
             out.append(f"    {e['path']} line {e['line']}: {label(e['person'])} to "
                        f"{label(e['to']) if e['to'] else 'someone'}{kind}, {what}")
+    if data.get('claim_link_edits'):
+        out.append(f"  Claims that leave, taken off what stays ({len(data['claim_link_edits'])}):")
+        for e in data['claim_link_edits']:
+            where = f"{e['path']} line {e['line']}" if e['line'] else e['path']
+            ids = _join(fmt_id_display(c) for c in e['ids'])
+            whose = (f"claim {fmt_id_display(e['claim'])} " if e['claim']
+                     else f"{label(e['source'])} ")
+            out.append(f"    {where}: {whose}{e['field']}: loses {ids}")
     if data['list_edits']:
         out.append(f"  Entries taken off notes and stories ({len(data['list_edits'])}):")
         for e in data['list_edits']:
