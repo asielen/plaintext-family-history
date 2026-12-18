@@ -197,6 +197,14 @@ def _start_dir() -> Path:
     return Path(_STARTS_TMP.name)
 
 
+def reads_the_start_only(test):
+    """Mark a test that only reads the start as built (it edits nothing and
+    builds nothing): once the start is kept, it reads the kept copy itself,
+    read only, instead of copying it first."""
+    test.reads_the_start_only = True
+    return test
+
+
 class _ArchiveCase(unittest.TestCase):
     """A fresh copy of example-archive, indexed, with one full build of its
     site (and that build's record) in `self.out`."""
@@ -218,6 +226,9 @@ class _ArchiveCase(unittest.TestCase):
         key = self._start_key()
         kept = _STARTS.get(key)
         if kept is not None:
+            if getattr(getattr(self, self._testMethodName), 'reads_the_start_only', False):
+                self.root, self.out = kept[0] / 'archive', kept[0] / 'site'
+                return
             self._copy_start(kept)
             return
         shutil.copytree(ROOT / 'example-archive', self.root,
@@ -1957,6 +1968,7 @@ class TestChangedBuildPhotoPages(_ArchiveCase):
             del self.changed_build
         return result, sorted(photos), sorted(galleries)
 
+    @reads_the_start_only
     def test_the_start_has_photo_pages_and_galleries(self) -> None:
         names = site_files(self.out)
         self.assertGreaterEqual(sum(1 for rel in names if rel.startswith('photos/')), 6)
@@ -2110,11 +2122,14 @@ class TestChangedBuildPhotoPagesLinked(TestChangedBuildPhotoPages):
 
     linked = True
 
+    # Skipped before setUp, which would copy a whole start for nothing.
+    @unittest.skip('the preview shows every photo, marked or not')
     def test_a_marked_photo_waits_with_every_page(self) -> None:
-        self.skipTest('the preview shows every photo, marked or not')
+        pass
 
+    @unittest.skip('the preview shows living people')
     def test_a_person_in_a_photo_marked_living(self) -> None:
-        self.skipTest('the preview shows living people')
+        pass
 
 
 class TestChangedBuildStalePhotoCatalog(_ArchiveCase):
@@ -2737,11 +2752,14 @@ class TestHeldPhotoMenu(unittest.TestCase):
 class TestChangedBuildStalePhotoCatalogLinked(TestChangedBuildStalePhotoCatalog):
     linked = True
 
+    # Skipped before setUp, which would copy a whole start for nothing.
+    @unittest.skip('the preview shows living people')
     def test_a_privacy_change_is_never_held(self) -> None:
-        self.skipTest('the preview shows living people')
+        pass
 
+    @unittest.skip('the preview shows restricted events')
     def test_an_event_restricted_is_never_held(self) -> None:
-        self.skipTest('the preview shows restricted events')
+        pass
 
 
 _STATUS = re.compile(r'^(  status: )(accepted|suggested|rejected)$', re.M)

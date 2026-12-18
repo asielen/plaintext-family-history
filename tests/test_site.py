@@ -11886,12 +11886,29 @@ class WorkbenchSearchLinksTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
-        self.root = self.tmp / 'archive'
-        shutil.copytree(ROOT / 'example-archive', self.root,
-                        ignore=shutil.ignore_patterns('generated', '.cache'))
+        self._root = None
 
     def tearDown(self):
         self._tmp.cleanup()
+
+    @property
+    def root(self) -> Path:
+        """This test's own copy of example-archive, made when a test first
+        edits or builds it. A test that only reads the example as it is
+        reads the shared build (`_shared`) and never makes one."""
+        if self._root is None:
+            self._root = self.tmp / 'archive'
+            shutil.copytree(ROOT / 'example-archive', self._root,
+                            ignore=shutil.ignore_patterns('generated', '.cache'))
+        return self._root
+
+    def _shared(self, linked: bool = False, workbench: bool = False) -> Path:
+        """The shared build of the unchanged example (tests/example_site.py),
+        in the mode asked for: read only."""
+        from example_site import example_site
+        out, res = example_site(site, linked=linked, workbench=self.CTX if workbench else None)
+        self.assertEqual(res['status'], 'ok', res['messages'])
+        return out
 
     def _edit(self, pid: str, old: str, new: str) -> None:
         [path] = [p for p in self.root.rglob(f'*{pid}.md')
@@ -11919,7 +11936,7 @@ class WorkbenchSearchLinksTests(unittest.TestCase):
         return (out / 'persons' / f'{self.THOMAS}.html').read_text(encoding='utf-8')
 
     def test_thomas_gets_a_familysearch_link_filled_in_with_his_parents(self):
-        page = self._thomas_page(self._build(linked=True, workbench=True))
+        page = self._thomas_page(self._shared(linked=True, workbench=True))
         self.assertIn('class="wb-research-links"', page)
         hrefs = self._research_hrefs(page)
         [fs] = [h for h in hrefs if 'familysearch.org/search' in h]
@@ -12127,7 +12144,7 @@ class WorkbenchSearchLinksTests(unittest.TestCase):
     def test_the_shared_site_never_carries_a_search_link(self):
         for mode in ({'linked': False}, {'linked': True}):
             with self.subTest(mode):
-                out = self._build(**mode)
+                out = self._shared(**mode)
                 for path in out.rglob('*.html'):
                     text = path.read_text(encoding='utf-8')
                     self.assertNotIn('data-wb-search', text, path.name)
