@@ -273,6 +273,10 @@ CODE MAP
                                  and half-sibling records fha relate's engine
                                  needs beside the chart data; vendor/fha-relate.js
                                  answers in the browser
+    _connect_data              - data/connect-data.js, beside related-data.js: who
+                                 the records and friend, associate and neighbor
+                                 ties join, from `_lib.connection_graph` through
+                                 the site's privacy rules (`_connect_keep`)
     _make_tree_ctx             - build a tree, write data/tree_*.json, return template ctx
     _copy_vendor               - copy the vendored renderer/adapter into the site
 
@@ -564,8 +568,10 @@ from _lib import (
     contribution_mailto,
     kin_graph,
     kin_relationship,
+    connection_graph,
     person_life_dates,
     _kin_bounds, _kin_life_reader, _kin_step_state,
+    _CONNECTION_FAMILY_RELS as _CONNECT_FAMILY_RELS,
     kinship_relatives,
     resolve_root_generation,
     root_generation_seed_position,
@@ -11246,6 +11252,8 @@ class _SiteBuilder:
         self._chart_kids: dict[str, list[str]] | None = None
         # The relationship page's own data (`_relate_data`), once per build.
         self._relate_cache: dict | None = None
+        # Who the records and ties join, for that page (`_connect_data`).
+        self._connect_cache: dict | None = None
         # Search's memos (`_vitals_cached`, `_public_other_names`).
         self._vitals_cache: dict[str, dict] = {}
         self._other_names_cache: dict[str, list[tuple[str, str]]] = {}
@@ -32888,6 +32896,124 @@ class _SiteBuilder:
         latest = max(r['date_max'] or '9999-12-31' for r in shown)
         return f"{earliest}/{'..' if latest == '9999-12-31' else latest}"
 
+    def _connect_people(self) -> set[str]:
+        """Who a record step or a friend, associate or neighbor tie in
+        `data/connect-data.js` may name: a named person in the chart data
+        (`_chart_people`, never a Private card) who is in the search list
+        (`_search_entries`: a page, and on a shared build past the shared
+        export reader too), the people `_link_sources` lets a record be
+        narrowed by. On a shared build that leaves out every living or
+        unknown adult, so no record step and no tie touches one; such a
+        person is passed only along a family tie the chart data draws."""
+        chart = (self._chart_people() or {}).get('people') or {}
+        paged = {_href_id(e['href']) for e in self._search_entries()['people']}
+        return {k for k, p in chart.items() if not p.get('pv') and k in paged}
+
+    def _connect_keep(self, people: set[str], src_at: dict[str, int]):
+        """The `keep` test `_lib.connection_graph` asks of each row, for
+        `data/connect-data.js`. A record names a person only when the record
+        is in `data/sources-data.js` (a page; on a shared build not
+        restricted or private) and the person is one of `people`
+        (`_connect_people`); a claim counts only when the site shows it on
+        the record (`_claim_row_is_publishable` and not withheld for a
+        living person, `_link_sources`' rule), and a `people:` list always
+        does. A family tie is the one `_relate_data` reads; a friend,
+        associate, neighbor or power tie also needs both people in `people`.
+        On a shared build every tie passes `_relate_claim_ok` and
+        `_kinship_edge_ok`; the preview reads every one."""
+        def keep(row: dict) -> bool:
+            if row.get('kind') == 'record':
+                if row['source_id'] not in src_at or row['person_id'] not in people:
+                    return False
+                if row.get('claim_id') is None:
+                    return True
+                return not self._withholds(lambda: (
+                    not self._claim_row_is_publishable(row['claim_id'], row['source_id'],
+                                                       row['status'])
+                    or self._claim_verdicts.get(row['claim_id']) == CLAIM_WITHHELD),
+                    'connect: claim')
+            if row.get('rel') not in _CONNECT_FAMILY_RELS and not (
+                    row.get('person_id') in people and row.get('other_id') in people):
+                return False
+            if self.linked:
+                return True
+            return self._kinship_edge_ok(row) and self._relate_claim_ok(
+                row.get('claim_id'), row.get('source_id'), row.get('status'))
+        return keep
+
+    def _connect_graph(self):
+        """`_lib.connection_graph` through the site's rules (`_connect_keep`),
+        with what it was filtered by: (graph, people, src_at), src_at each
+        record's place in `data/sources-data.js`. The graph `fha relate`
+        searches, as far as this site may show it; tests compare the file's
+        chains with `connection_path` on it. None with no chart data."""
+        if self._chart_people() is None:
+            return None
+        src_at = {_href_id(e['href']): i for i, e in enumerate(self._search_entries()['sources'])}
+        people = self._connect_people()
+        return connection_graph(self.conn, keep=self._connect_keep(people, src_at)), people, src_at
+
+    def _connect_data(self) -> dict | None:
+        """The relationship page's file of connections through records,
+        `data/connect-data.js` (`window.FHA_CONNECT`), for an answer when no
+        family tie joins two people (TOOLING §12, issue #813). Built from
+        `_connect_graph`, so the page and `fha relate` find the same chain:
+
+          version  1
+          cap      the most people a record may name and still join them
+                   (`_lib.CONNECTION_MAX_NAMED`)
+          people   chart-data keys of everyone a record or tie below names,
+                   sorted; never a Private card
+          records  each record under the cap as the positions in `people`
+                   of the people it names, best link first (fewest people,
+                   then oldest, then lowest s-id, `connection_graph`'s order)
+          src      each record's position in `FHA_SOURCES.sources`
+                   (`data/sources-data.js`, written by every build), so its
+                   title loads only when a chain uses it
+          ties     [[a, b, word]], positions in `people`: the word is what b
+                   is to a, as `kin_graph` reads every tie: friend, associate,
+                   neighbor, or for a power tie b's role on the claim
+                   (employer, employee, enslaver, enslaved)
+          wide     each record over the cap, in the same order, as [its
+                   position in `FHA_SOURCES.sources`, then the positions of
+                   the people it names], so the page can say a record left
+                   out would give a shorter chain
+
+        Family steps are the chart data's own, so they are not repeated.
+        Returns None when there is no chart data (no related.html then);
+        otherwise the file is written even when it joins nobody."""
+        if self._connect_cache is not None:
+            return self._connect_cache or None
+        built = self._connect_graph()
+        if built is None:
+            self._connect_cache = {}
+            return None
+        graph, _people, src_at = built
+        order = sorted(graph.sources, key=lambda sid: (
+            len(graph.sources[sid]['people']), graph.sources[sid]['date'] or '9999-12-31', sid))
+        ties: dict[tuple[str, str], str] = {}
+        for pid in sorted(graph.kin.adjacency):
+            for other, rel, _subtype in graph.kin.adjacency[pid]:
+                if rel in _CONNECT_FAMILY_RELS or (other, pid) in ties:
+                    continue
+                ties.setdefault((pid, other), rel)
+        named = sorted({p for sid in order for p in graph.sources[sid]['people']}
+                       | {p for pair in ties for p in pair})
+        at = {pid: i for i, pid in enumerate(named)}
+        records, src, wide = [], [], []
+        for sid in order:
+            positions = [at[p] for p in graph.sources[sid]['people']]
+            if graph.max_named and len(positions) > graph.max_named:
+                wide.append([src_at[sid], *positions])
+            else:
+                records.append(positions)
+                src.append(src_at[sid])
+        self._connect_cache = {
+            'version': 1, 'cap': graph.max_named, 'people': named, 'records': records,
+            'src': src, 'ties': [[at[a], at[b], rel] for (a, b), rel in sorted(ties.items())],
+            'wide': wide}
+        return self._connect_cache
+
     def _relate_home_lines(self) -> tuple[str, list[dict]]:
         """What the relationship page shows with JavaScript off: the home
         person's name and their nearest relatives with a page, each with how
@@ -32980,6 +33106,8 @@ class _SiteBuilder:
             return
         self._write_data_js('related-data.js', 'FHA_RELATE', data,
                             'the relationship page cannot work out how two people are related')
+        self._write_data_js('connect-data.js', 'FHA_CONNECT', self._connect_data(),
+                            'the relationship page cannot say how the records connect two people')
         home_name, lines = self._relate_home_lines()
         pairs = self._relate_pairs(home_name)
         self._write_page(self.out_dir / 'related.html', 'related.html', {

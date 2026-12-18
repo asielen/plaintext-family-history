@@ -329,7 +329,9 @@ def _steps_word(n: int) -> str:
 def _connected_lines(connected: dict, names: dict[str, str]) -> list[str]:
     """The Connected answer in words, without the label column: the count,
     one line per step (a family or tie step as the Path line words a hop,
-    with names; a record step naming the record), and the line for a record
+    with names, except an enslavement step, which is a sentence: "Ethel
+    Hartley was enslaved by Frank Odell"; a record step naming the record),
+    and the line for a record
     over the limit that would have given a shorter chain."""
     def name(pid: str) -> str:
         return names.get(pid) or fmt_id_display(pid)
@@ -355,6 +357,10 @@ def _connected_lines(connected: dict, names: dict[str, str]) -> list[str]:
                 title = h.get('title') or sid
                 where = f'{title} ({sid})' if title != sid else sid
                 step = f"{name(h['from'])} is named with {name(h['to'])} in {where}"
+            elif h['kind'] == 'tie' and h['rel'] == 'enslaver':
+                step = f"{name(h['from'])} was enslaved by {name(h['to'])}"
+            elif h['kind'] == 'tie' and h['rel'] == 'enslaved':
+                step = f"{name(h['from'])} enslaved {name(h['to'])}"
             else:
                 step = f"{name(h['from'])}'s {h['label']} {name(h['to'])}"
             if h.get('unreviewed'):

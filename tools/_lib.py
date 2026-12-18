@@ -29023,7 +29023,10 @@ class KinshipGraph:
                         string or None (`kin_graph` gives ranges: the
                         marriage claim's date, "earliest/latest" for the end)
       adjacency         pid -> [(other, rel, subtype)] in index row order,
-                        plus derived 'sibling' edges (subtype None)
+                        plus derived 'sibling' edges (subtype None); `rel`
+                        is what `other` is to `pid` ('parent', 'friend',
+                        'employer', 'enslaver'; a power row is read through
+                        `_POWER_TIE_OTHER_ROLE`)
       half_sibling_pairs  pairs an accepted `subtype: half` sibling claim
                         names (SPEC §8.2), so "half" can rest on a source
 
@@ -29082,7 +29085,7 @@ class KinshipGraph:
         """A graph built by hand, for tests that need no index.
 
         parent_edges: (child, parent, subtype); spouse_edges: (a, b, start, end);
-        social_edges: (a, b, rel); half_sibling_pairs: pairs a source calls
+        social_edges: (a, b, rel), a two-way tie such as friend; half_sibling_pairs: pairs a source calls
         half-siblings. Each edge is entered in both directions, as the index
         stores it, and read by the same rules as `kin_graph`."""
         rows: list[dict] = []
@@ -29106,6 +29109,21 @@ class KinshipGraph:
         return graph
 
 
+# A power tie's two rows in the index each carry the role of the person the
+# row is filed under (`POWER_TIE_ROLES`): the employee's row says 'employee'
+# and points at the employer. Every other row names the other person's part
+# (a 'parent' row points at the parent), and so does the graph: each
+# adjacency word is what the other person is to this one. So a power row's
+# word is the other side's role on the claim (SPEC §8.2 roles): an
+# employee's row reads 'employer', the enslaved person's row 'enslaver', the
+# enslaver's row 'enslaved'.
+_POWER_TIE_OTHER_ROLE: dict[str, str] = {}
+for (_role_a, _edge_a), (_role_b, _edge_b) in POWER_TIE_ROLES:
+    _POWER_TIE_OTHER_ROLE[_edge_a] = _role_b
+    _POWER_TIE_OTHER_ROLE[_edge_b] = _role_a
+del _role_a, _edge_a, _role_b, _edge_b
+
+
 def _kinship_graph_from_rows(people: dict[str, dict], rows: Iterable[dict]) -> KinshipGraph:
     """The one rule set that turns relationship rows into a KinshipGraph, shared
     by `kin_graph` (rows from the index) and `KinshipGraph.from_edges`.
@@ -29121,11 +29139,13 @@ def _kinship_graph_from_rows(people: dict[str, dict], rows: Iterable[dict]) -> K
             continue
         subtype = row.get('subtype')
         # Undirected adjacency for the shortest path (dedupe repeated edges:
-        # one tie backed by two claims is still one hop).
-        key = (pid, rel, other)
+        # one tie backed by two claims is still one hop), each word the
+        # other person's part (`_POWER_TIE_OTHER_ROLE`).
+        word = _POWER_TIE_OTHER_ROLE.get(rel, rel)
+        key = (pid, word, other)
         if key not in seen_adj:
             seen_adj.add(key)
-            graph.adjacency.setdefault(pid, []).append((other, rel, subtype))
+            graph.adjacency.setdefault(pid, []).append((other, word, subtype))
         if rel == 'parent':
             parents_any.setdefault(pid, set()).add(other)
             if is_genetic_parent_subtype(subtype):
@@ -29594,7 +29614,9 @@ def _kin_hop_label(rel: str, other_sex: str) -> str:
     s = (other_sex or '').upper()
     if rel in _KIN_HOP_WORDS:
         return _KIN_HOP_WORDS[rel].get(s, _KIN_HOP_WORDS[rel][''])
-    return rel          # friend / associate / neighbor read as themselves
+    if rel == 'enslaved':
+        return 'enslaved person'    # "your grandfather's enslaved person"
+    return rel          # friend, associate, neighbor, employer... read as themselves
 
 
 def kinship_path(graph: KinshipGraph, a: str, b: str) -> dict | None:
@@ -29658,8 +29680,9 @@ def _kin_path_hop(graph: KinshipGraph, x: str, y: str, rel: str) -> str:
 # other man. The connection graph holds three kinds of link between people:
 #
 #   family  every parent, child, spouse and sibling edge `kin_graph` gives
-#   tie     an accepted friend, associate or neighbor, or a power tie
-#           (member-of, employer, employee, enslaver, enslaved-by)
+#   tie     an accepted friend, associate or neighbor, or a power tie, its
+#           word what the other person is (employer, employee, enslaver,
+#           enslaved: `_POWER_TIE_OTHER_ROLE`)
 #   record  two people named in one source, by an accepted claim (any role,
 #           witnesses and informants included) or by the source's `people:`
 #
