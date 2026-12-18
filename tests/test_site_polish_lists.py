@@ -58,17 +58,22 @@ class ScriptsWaitTests(lists._Lists):
             page = self.text(rel)
             self.assertRegex(page, r'<div class="fbar"[^>]*data-reserve data-wake', rel)
             self.assertIn('<noscript><style>.fbar[data-reserve] { display: none; }</style></noscript>', page, rel)
+            # The count line the script writes is already there, so the bar
+            # does not grow a line when it binds.
+            self.assertRegex(page, r'<span class="fbar-count" data-index-count aria-live="polite">[^<\s][^<]*</span>', rel)
 
     def test_the_index_script_starts_at_once_when_the_page_is_already_loaded(self):
         js = (VENDOR / 'fha-index.js').read_text(encoding='utf-8')
         self.assertIn('document.currentScript', js)
         self.assertNotIn('setTimeout(start', js)
 
-    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
-    def test_in_a_browser_the_lists_arrive_and_nothing_moves(self):
+    def shifts(self, pages):
+        """Each page's layout-shift score once its script has bound the
+        search box, with the site's fonts held back."""
         from _cdp import Cdp
         self.many()
         self.build()
+        scores = {}
         c = Cdp(idx.CHROME, 1050, 900, shared=True)
         try:
             c.send('Page.enable')
@@ -83,16 +88,30 @@ class ScriptsWaitTests(lists._Lists):
             c.send('Page.addScriptToEvaluateOnNewDocument', source=(
                 "window.__cls=0;new PerformanceObserver(l=>{for(const e of l.getEntries())"
                 "if(!e.hadRecentInput)window.__cls+=e.value}).observe({type:'layout-shift',buffered:true})"))
-            for rel in ('people.html', 'people-by-time.html'):
+            for rel in pages:
                 c.open((self.out / rel).as_uri())
                 c.wait_for("document.querySelector('[data-index-q]') && !document.querySelector('.fbar[inert]')",
                            20, 'the script to bind the search box')
                 self.assertFalse(c.value("Array.prototype.some.call(document.fonts,"
                                          " function (f) { return f.status === 'loaded'; })"),
                                  'a site font got through: the measure would include its swap')
-                self.assertLess(c.value('window.__cls'), 0.01, rel)
+                scores[rel] = c.value('window.__cls')
         finally:
             c.close()
+        return scores
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_in_a_browser_the_lists_arrive_and_nothing_moves(self):
+        for rel, score in self.shifts(('people.html', 'people-by-time.html')).items():
+            self.assertLess(score, 0.01, rel)
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_the_people_by_time_list_does_not_drop_when_its_script_arrives(self):
+        # The count line under the search box is in the page from the start,
+        # so the bar does not grow a line (23 px, 0.0084) when the script
+        # writes the count and the list under it stays where she is reading.
+        score = self.shifts(('people-by-time.html',))['people-by-time.html']
+        self.assertLess(score, 0.001)
 
     def test_the_largest_name_is_open_in_the_html_itself(self):
         self.many()
