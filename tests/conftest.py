@@ -17,6 +17,15 @@ from pathlib import Path
 
 os.environ['FHA_DOWNLOADS_DIR'] = os.path.join(tempfile.gettempdir(), 'fha-tests-no-downloads')
 
+# Each test process compiles each page template once, not once per site build
+# (tests/_template_cache.py): most of a small test build's time.
+try:
+    import _template_cache
+except ImportError:   # no Jinja: the tests that need it skip themselves
+    pass
+else:
+    _template_cache.install()
+
 # The one place the cut is set: a file recorded at this many seconds or more is slow.
 SLOW_SECONDS = 60
 
