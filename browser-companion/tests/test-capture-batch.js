@@ -899,6 +899,11 @@ test('a gallery item\'s causes: details that have not caught up are tried again,
     ['the photo could not be fetched from Ancestry: the photo has not appeared on the page yet - wait until it shows, ' +
       'then press Capture again. Nothing was saved. If you can download the photo yourself (right-click it, Save ' +
       'image as), drop that file into the panel and press Capture this photo', 'retry'],
+    // #901: a document the viewer draws page by page, whose file the page
+    // does not name: trying again later cannot help, so it is set aside.
+    ['the item could not be fetched from Ancestry: this item is a document (a PDF Ancestry draws page by page), and ' +
+      'its file could not be found on the page, so it was not fetched. Nothing was saved. Use Ancestry’s Download ' +
+      'button on the viewer to save the file, then drop it into the panel and press Capture this record', 'skip'],
     ['the page it opened is not a photo or document page (it may have been removed, or made private)', 'skip'],
     ['the page shows Ancestry photo ' + GAL_B + ', not the one queued, so nothing was saved', 'skip'],
   ];

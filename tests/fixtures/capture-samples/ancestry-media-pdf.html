@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!-- A photo shared to an Ancestry tree whose file is a PDF (a scanned will),
+     open in the media viewer (/mediaui-viewer/tree/{treeId}/person/{personId}/media/{mediaId}),
+     as issue #901 describes the live page. Fictional Hartleys, invented ids.
+     The viewer draws the document's page on a <canvas>: there is no <img> of
+     it. The only pictures are the site's logo and 80-pixel thumbnails of
+     OTHER photos. The file itself the page fetched from Ancestry's media
+     service, at
+       /api/media/retrieval/v2/stream/namespaces/4242/media/d0c5d0c5-1234-4abc-8def-0123456789ab.pdf?client=trees-mediaservice&filename=will-page-1.pdf
+     and it also called
+       /api/media/viewer/api/trees/90000001/media/d0c5d0c5-1234-4abc-8def-0123456789ab
+       /api/media/viewer/v2/trees/90000001/media?id=d0c5d0c5-1234-4abc-8def-0123456789ab
+     None of these addresses is in the markup: the tests hand them in as the
+     page's own requests (its performance entries). The Details panel has
+     the shape of ancestry-media-panel.html; the category is "Other", so only
+     the file says this item is a document. Read by browser-companion/tests/
+     test-ancestry.js, test-content-load.js and test-panel-ancestry.js. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Will of Thomas Hartley</title>
+</head>
+<body>
+  <header><nav><a href="/"><img class="logo" alt="Ancestry" src="/cs/logo.svg" width="120" height="32"></a> <a href="/family-trees">Trees</a> <a href="/search">Search</a></nav></header>
+  <div id="mediaViewer">
+    <div class="viewerStage"><div class="pdfViewer"><div class="page" data-page-number="1"><canvas class="pdfPage" width="1224" height="1584" aria-label="Page 1"></canvas></div></div></div>
+    <ul class="filmstrip">
+      <li><img alt="" width="80" height="80" src="https://www.ancestry.com/api/media/retrieval/v2/image/namespaces/4242/media/7c0ffee0-1234-4abc-8def-0123456789ab.jpg?client=trees-mediaservice&amp;MaxSide=80"></li>
+      <li><img alt="" width="80" height="80" src="https://www.ancestry.com/api/media/retrieval/v2/image/namespaces/4242/media/1badf00d-5678-4def-9abc-ba9876543210.jpg?client=trees-mediaservice&amp;MaxSide=80"></li>
+    </ul>
+    <div class="taggingSidebarWrapper"><div class="sidenav bgColor8 taggingSidebar  noSideNavPadding" id="mediaViewerDetailsPanel" autocomplete="off"><div class="sidebarHeader mobile"><button type="button" class="link"><h2 class="sidebarTitle">Details</h2><span class="arrow icon iconArrowUp"></span></button></div><div class="sidePanelInner"><div class="detailsView facesScrollContainer"><div class="mediaInfo"><div class="information"><div class="flex flex-col"><div class="mediaDataFieldWrapper"><h1 class="mediaDataField flex mediaTitle "><span class="mediaDataFieldValue textWrap ">Will of Thomas Hartley</span></h1></div><div class="mediaDataFieldWrapper"><div class="mediaDataField flex  "><span aria-label="Date" class="icon iconCalendar"></span><span class="mediaDataFieldValue textWrap ">4 Feb 1958</span></div></div><div class="mediaDataFieldWrapper"><div class="mediaDataField flex  "><span aria-label="Location" class="icon iconMap"></span><span class="mediaDataFieldValue textWrap ">Fairview, Breton, Kansas, USA</span></div></div><div class="mediaDataFieldWrapper"><div class="mediaDataField flex  "><span aria-label="Category" class="icon iconTileLarge"></span><span class="mediaDataFieldValue textWrap ">Other</span></div></div></div></div><hr><div class="userCard userCardSize2 mediaOwnerCard topSpacingBlock"><a class="userCardImg userCardImgCenter avColor2" href="/account/profile/00000000-0000-4000-8000-000000000001" aria-hidden="true" tabindex="-1">HF</a><div class="userCardContent"><p class="userCardComment"><a href="/account/profile/00000000-0000-4000-8000-000000000001"><strong class="mediaOwnerFullName">hartley_family_tree </strong></a><span><span class="mediaOriginallyShared"> originally shared this on </span><span class="mediaOwnerDate">9 Sep 2021</span></span></p><div class="userCardInfo"></div></div></div></div><hr><div class="treeInfo topSpacingBlock"><section class="topSpacing linkedToSection"><fieldset class="linkedToGroup"><legend class="sectionHeading sectionHeadingLabel">Linked to</legend><div class="inThisTreeButtons"><button type="button" class="ancBtn sml inThisTreeButton iconRight iconAfter iconArrowSmallDownAfter silver extraSpacing true calloutTrigger" aria-expanded="false"><div class="profileCircle userCardImg icon iconMale" role="presentation"></div><span class="linkedToName textClipped extraSpace">Thomas Hartley</span></button></div></fieldset></section></div></div></div></div></div>
+  </div>
+  <footer>© 1997-2026 Ancestry</footer>
+</body>
+</html>

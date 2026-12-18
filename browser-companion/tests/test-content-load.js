@@ -35,7 +35,7 @@ const SAMPLE = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'tests
 // `clone` is what the page copy clones (a stand-in with the pictures to inline).
 // `named` is what the people harvest's schema.org Person name query finds.
 function loadPage({ url, cookie = '', links = [], fetch, canonical, tree, head = {}, title = 'A page', storage, scripts = [],
-  clone, named = [] } = {}) {
+  clone, named = [], resources } = {}) {
   const listeners = [];
   const el = (tag) => ({ tagName: tag, textContent: '', innerText: '', getAttribute: () => null, closest: () => null });
   const headTag = (sel) => {
@@ -86,6 +86,10 @@ function loadPage({ url, cookie = '', links = [], fetch, canonical, tree, head =
       }
     },
   };
+  // The page's own requests (its performance entries), when a test gives them.
+  if (resources) {
+    sandbox.performance = { getEntriesByType: (t) => (t === 'resource' ? resources.map((name) => ({ name })) : []) };
+  }
   sandbox.window = sandbox;
   sandbox.self = sandbox;
   vm.createContext(sandbox);
@@ -930,6 +934,83 @@ test('PR #258 review: on a shared photo, the form starts from its Details - link
   assert.strictEqual(r.prefill.title, 'Thomas and Margaret Hartley at the Fairview farm, about 1925');
   assert.strictEqual(r.prefill.sourceDate, '1925~');
   assert.deepStrictEqual(r.prefill.people, ['Thomas Hartley', 'Margaret Hartley']);
+});
+
+// ── a shared item whose file is a PDF (issue #901) ───────────────────────────
+// tests/fixtures/capture-samples/ancestry-media-pdf.html: the viewer draws a
+// scanned will on a <canvas>, with no <img> of it. The page fetched the PDF
+// itself; its address is in the page's own requests (performance entries).
+
+const PDF_ID = 'd0c5d0c5-1234-4abc-8def-0123456789ab';
+const PDF_PAGE = 'https://www.ancestry.com/mediaui-viewer/tree/90000001/person/90000002/media/' + PDF_ID;
+const PDF_STREAM = 'https://www.ancestry.com/api/media/retrieval/v2/stream/namespaces/4242/media/' + PDF_ID +
+  '.pdf?client=trees-mediaservice&filename=will-page-1.pdf';
+const PDF_INFO = 'https://www.ancestry.com/api/media/viewer/api/trees/90000001/media/' + PDF_ID;
+const PDF_BYTES = Buffer.from('%PDF-1.4\n% fictional will of Thomas Hartley\n%%EOF\n', 'latin1');
+const pdfAnswer = (bytes = PDF_BYTES, type = 'application/pdf') => ({ ok: true, status: 200, headers: { get: () => type },
+  blob: async () => new Blob([bytes], { type }) });
+
+test('#901: a shared PDF is read as a document and fetched as the PDF the page itself fetched', async () => {
+  const page = loadPage({ url: PDF_PAGE + '?hid=h1', tree: parse(SAMPLE('ancestry-media-pdf')),
+    resources: ['https://www.ancestry.com/cs/logo.svg', PDF_INFO, PDF_STREAM],
+    fetch: ancestryMedia({ [PDF_STREAM]: pdfAnswer() }) });
+  const pre = await page.ask({ action: 'prefill' });
+  assert.strictEqual(pre.prefill.ancestryPhoto, true);
+  assert.strictEqual(pre.prefill.sourceType, 'other', 'a PDF is filed as a document');
+  assert.strictEqual(pre.prefill.ancestryPhotoNotReady, null);
+  const info = await page.ask({ action: 'ancestryPhotoInfo' });
+  assert.strictEqual(info.ok, true, info.error);
+  assert.strictEqual(info.media.imageUrl, PDF_STREAM);
+  assert.strictEqual(info.media.pdf, true);
+  assert.strictEqual(page.calls.length, 0, 'reading the item asks nothing of the network');
+  const got = await page.ask({ action: 'ancestryPhoto', mediaId: PDF_ID });
+  assert.strictEqual(got.ok, true, got.error);
+  assert.strictEqual(got.ext, 'pdf');
+  assert.strictEqual(got.contentType, 'application/pdf');
+  assert.strictEqual(got.pdf, true);
+  assert.ok(Buffer.from(got.base64, 'base64').equals(PDF_BYTES), 'the PDF is kept byte for byte');
+  assert.deepStrictEqual(page.calls.map((c) => [c.url, c.init.credentials]), [[PDF_STREAM, 'include']]);
+  // Ancestry labels it only as bytes: the file's own start says it is a PDF.
+  const octet = loadPage({ url: PDF_PAGE, tree: parse(SAMPLE('ancestry-media-pdf')), resources: [PDF_STREAM],
+    fetch: ancestryMedia({ [PDF_STREAM]: pdfAnswer(PDF_BYTES, 'application/octet-stream') }) });
+  assert.strictEqual((await octet.ask({ action: 'ancestryPhoto', mediaId: PDF_ID })).ext, 'pdf');
+  // A sign-in page in its place is never saved as the document.
+  const html = loadPage({ url: PDF_PAGE, tree: parse(SAMPLE('ancestry-media-pdf')), resources: [PDF_STREAM],
+    fetch: ancestryMedia({ [PDF_STREAM]: pdfAnswer(Buffer.from('<html>sign in</html>'), 'text/html') }) });
+  const r = await html.ask({ action: 'ancestryPhoto', mediaId: PDF_ID });
+  assert.strictEqual(r.ok, false);
+  assert.match(r.error, /sent a page instead of the document - sign in/);
+});
+
+test('#901: with no request of the PDF on record, the viewer\'s own media-info answer names it', async () => {
+  const want = 'https://www.ancestry.com/api/media/retrieval/v2/stream/namespaces/4242/media/' + PDF_ID +
+    '.pdf?client=trees-mediaservice';
+  const page = loadPage({ url: PDF_PAGE, tree: parse(SAMPLE('ancestry-media-pdf')), resources: [],
+    fetch: ancestryMedia({
+      [PDF_INFO]: { ok: true, status: 200, headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify({ id: PDF_ID, namespace: 4242, mimeType: 'application/pdf' }) },
+      [want]: pdfAnswer(),
+    }) });
+  const got = await page.ask({ action: 'ancestryPhoto', mediaId: PDF_ID });
+  assert.strictEqual(got.ok, true, got.error);
+  assert.strictEqual(got.ext, 'pdf');
+  assert.deepStrictEqual(page.calls.map((c) => [c.url, c.init.credentials]), [[PDF_INFO, 'include'], [want, 'include']]);
+});
+
+test('#901: a document the page draws whose file cannot be found says so - never "wait until it shows"', async () => {
+  // No performance entries at all (an older browser), and the media-info call answers nothing useful.
+  for (const resources of [undefined, []]) {
+    const page = loadPage({ url: PDF_PAGE, tree: parse(SAMPLE('ancestry-media-pdf')), resources, fetch: ancestryMedia() });
+    const r = await page.ask({ action: 'ancestryPhoto', mediaId: PDF_ID });
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.transient, undefined, 'waiting does not help');
+    assert.strictEqual(r.document, true);
+    assert.match(r.error, /is a document/);
+    assert.match(r.error, /its file could not be found on the page/);
+    assert.doesNotMatch(r.error, /has not appeared|wait until/);
+    // Only Ancestry's own site was asked.
+    assert.ok(page.calls.every((c) => c.url.startsWith('https://www.ancestry.com/api/media/viewer/')), page.calls);
+  }
 });
 
 // ── WikiTree ──────────────────────────────────────────────────────────────────
