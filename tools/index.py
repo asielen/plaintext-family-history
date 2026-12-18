@@ -174,6 +174,7 @@ from _lib import (
     read_path_manifest,
 )
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
+from _lib import read_text_waiting  # a read refused mid-swap waits it out
 
 import yaml  # noqa: F401 - a missing PyYAML fails here, where fha.py explains it
 
@@ -3664,8 +3665,10 @@ def _write_refresh_inputs(archive_root: Path, outside: dict[str, list[int]],
 
 
 def _read_refresh_inputs(archive_root: Path) -> dict | None:
+    # Waits out a read refused while `fha index` swaps the file in, which
+    # would otherwise cost `fha report` a whole rebuild.
     try:
-        data = json.loads(_refresh_inputs_path(archive_root).read_text(encoding='utf-8'))
+        data = json.loads(read_text_waiting(_refresh_inputs_path(archive_root)))
     except (OSError, ValueError):
         return None
     if (not isinstance(data, dict) or data.get('version') != _REFRESH_INPUTS_VERSION

@@ -302,14 +302,31 @@ def load_estimate(archive_root: Path, mode: str) -> dict | None:
 
 # -- the status file --------------------------------------------------------
 
+# A file swapped in while someone reads it: on Windows the swap is refused
+# while a reader has the file open, and a reader that lands mid-swap can be
+# refused or even find no file for a moment. Both sides wait it out briefly,
+# a fixed number of times, well under a second in all.
+SWAP_WAITS = (0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.1, 0.1)
+
+
 def write_json_atomically(path: Path, data: dict) -> bool:
-    """Write `data` whole or not at all; False when it cannot be written."""
+    """Write `data` whole or not at all; False when it cannot be written.
+    The swap is retried while a reader (`fha site --status`, `--watch`) has the
+    old file open, so a build's last word (finished, stopped) is not lost to
+    an unlucky read."""
     tmp = path.with_name(f'{path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(tmp, 'w', encoding='utf-8') as fh:
             json.dump(data, fh)
-        os.replace(tmp, path)
+        for wait in SWAP_WAITS + (None,):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if wait is None or os.name != 'nt':
+                    raise
+                time.sleep(wait)
         return True
     except OSError:
         try:
@@ -321,22 +338,31 @@ def write_json_atomically(path: Path, data: dict) -> bool:
 
 def read_status_checked(archive_root: Path) -> tuple[dict | None, str | None]:
     """(status, problem): problem is None when read, 'missing' when there is
-    no status file, 'unreadable' when it is there but cannot be read."""
+    no status file, 'unreadable' when it is there but cannot be read.
+
+    A read that lands while a build swaps the file in can find it locked or,
+    on Windows, briefly not there at all. Either is looked at again a few
+    times (`SWAP_WAITS`) before the answer is "no build" or "unreadable", so
+    a running build is never reported as none. An archive that has never
+    built (no `site-builds` folder) answers at once."""
     path = Path(archive_root) / STATUS_FILE
-    for attempt in range(6):
+    problem = 'unreadable'
+    for wait in SWAP_WAITS + (None,):
         try:
             data = json.loads(path.read_text(encoding='utf-8'))
         except FileNotFoundError:
-            return None, 'missing'
+            if not path.parent.is_dir():
+                return None, 'missing'
+            problem = 'missing'
         except (OSError, ValueError):
-            # On Windows a read can land while the writer swaps the file in
-            # (access denied for a moment): look again before giving up.
-            time.sleep(0.02)
-            continue
-        if isinstance(data, dict) and data.get('version') == STATUS_VERSION:
-            return data, None
-        return None, 'unreadable'
-    return None, 'unreadable'
+            problem = 'unreadable'
+        else:
+            if isinstance(data, dict) and data.get('version') == STATUS_VERSION:
+                return data, None
+            return None, 'unreadable'
+        if wait is not None:
+            time.sleep(wait)
+    return None, problem
 
 
 def read_status(archive_root: Path) -> dict | None:
