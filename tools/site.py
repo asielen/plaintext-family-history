@@ -11237,7 +11237,8 @@ class _SiteBuilder:
         self.copy_failures: list[str] = []
 
         self.person_meta: dict[str, sqlite3.Row] = {}
-        self.source_meta: dict[str, sqlite3.Row] = {}
+        self.source_meta: dict[str, dict] = {}
+        self._linked_source_ids: set[str] = set()
         self.place_meta: dict[str, sqlite3.Row] = {}
         self.place_names: dict[str, str] = {}   # id → display name (token rendering)
         # pid -> its open '## Q:' blocks (issue #117), built once in prepare()
@@ -11655,10 +11656,22 @@ class _SiteBuilder:
         ):
             self.person_meta[row['id']] = row
         for row in self.conn.execute(
-            'SELECT id, title, source_type, date_edtf, date_min, repository, source_class, '
-            'restricted, publication_ok, status, path FROM sources'
+            'SELECT id, title, display_title, display_note, source_type, date_edtf, date_min, '
+            'repository, source_class, restricted, publication_ok, status, path FROM sources'
         ):
-            self.source_meta[row['id']] = row
+            # A source's `title` here is the one a relative reads: its
+            # `display_title:` when it has one (SPEC §14), else the filing
+            # title. The filing title stays under `filing_title` for the
+            # owner's workbench.
+            meta = {k: row[k] for k in row.keys()}
+            meta['filing_title'] = row['title']
+            meta['title'] = row['display_title'] or row['title']
+            self.source_meta[row['id']] = meta
+        # Read with the other rows, not on first use, so a page never changes
+        # the builder's state while it is being built (`--both` watches for it).
+        self._linked_source_ids = {r[0] for r in self.conn.execute(
+            'SELECT source_id FROM source_people UNION '
+            'SELECT c.source_id FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id')}
         for row in self.conn.execute(
             'SELECT id, name, hierarchy, within, lat, lon, notes, kind FROM places'
         ):
@@ -14844,6 +14857,12 @@ class _SiteBuilder:
 
         ctx = {
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
+            # The owner's `display_note:` under the title, and the line that
+            # says a record linked to nobody is a lead (SPEC §14); the
+            # workbench also shows the filing title the heading replaced.
+            'note': (row['display_note'] or '').strip(),
+            'lead_line': self._lead_line(sid, source_type),
+            'filing_title': (row['filing_title'] or '') if row['filing_title'] != row['title'] else '',
             'source_type': source_type, 'citation': citation,
             'kind_line': f'Source, {_source_type_label(source_type)}' if source_type else 'Source',
             'date': self._date_html(row['date_edtf']), 'repository': _unless_unknown(row['repository']),
@@ -14926,7 +14945,8 @@ class _SiteBuilder:
         except Exception:  # noqa: BLE001 - an unreadable record has no subtype to show
             pass
         self._source_page_ctx[sid] = {
-            'title': ctx['title'], 'date': ctx['date'], 'repository': ctx['repository'],
+            'title': ctx['title'], 'note': ctx['note'], 'date': ctx['date'],
+            'repository': ctx['repository'],
             'source_type': ctx['source_type'], 'subtype': subtype,
             # `unworded`: the sentence was held back, so a reader of this
             # context (a person's Records row, a photo page) leads with the
@@ -14941,6 +14961,22 @@ class _SiteBuilder:
         self._write_page(self.sources_dir / _page_filename(sid), 'source.html',
                          {'source': ctx, 'root_prefix': '..', 'linked': self.linked,
                           'page_symbol_stem': record_tag(source_type, subtype)})
+
+    def _source_is_linked(self, sid: str) -> bool:
+        """Whether a source links anyone: a `people:` entry or a claim
+        naming someone (SPEC §14). Read from the index, so a person the
+        build withholds still counts as linked."""
+        return sid in self._linked_source_ids
+
+    def _lead_line(self, sid: str, source_type: str) -> str:
+        """What a page says when its record is linked to nobody: a lead the
+        owner kept, or for ephemera background reading, so a relative
+        browsing Sources does not read it as an ancestor's record."""
+        if self._source_is_linked(sid):
+            return ''
+        if source_type == 'ephemera':
+            return 'Background reading. Not about anyone in this family.'
+        return 'Kept as a lead. Not linked to anyone in this family.'
 
     # A proof argument's sections that are not the argument: its claims, and
     # the owner's working notes, which stay in the workbench.
@@ -19475,7 +19511,7 @@ class _SiteBuilder:
             return ''
         of_the_grave = (
             str(meta['source_type'] or '').strip().lower() == 'photo'
-            or bool(self._GRAVE_WORDS_RE.search(str(meta['title'] or '')))
+            or bool(self._GRAVE_WORDS_RE.search(str(meta['filing_title'] or meta['title'] or '')))
             or any(str(r['role'] or '').strip().lower().startswith('grave')
                    for r in self.conn.execute(
                        'SELECT role FROM source_files WHERE source_id = ?', (sid,))))
@@ -33776,7 +33812,9 @@ class _SiteBuilder:
             excerpt = ''
             note = ''
             if transcript:
-                title = row['title'] or ''
+                # The headline the paper printed is the filing title, which
+                # a reader title may have replaced.
+                title = row['filing_title'] or row['title'] or ''
                 excerpt = _opening_lines(
                     _without_printed_headline(_article_words(transcript['text']), title),
                     _WEEK_NEWS_OPENING_WORDS)
@@ -35301,7 +35339,7 @@ class _SiteBuilder:
         many differ from a person's page. The list file carries what the
         row needs in short keys: `dt` the date in words when it says more
         than the year, `n` the facts, `x` those that differ, `th` the small
-        picture and `g` the tag, a position in the file's `tags`."""
+        picture, `nt` the owner's `display_note:` and `g` the tag, a position in the file's `tags`."""
         self._page_label = 'sources.html'
         entries = self._search_entries()
         sources = entries['sources']
@@ -35321,6 +35359,8 @@ class _SiteBuilder:
                 e['dt'] = r['date']
             if r['thumb']:
                 e['th'] = r['thumb']
+            if r['note']:
+                e['nt'] = r['note']
             if r['tag']:
                 if r['tag'] not in tag_at:
                     tag_at[r['tag']] = len(tags)
@@ -35406,6 +35446,8 @@ class _SiteBuilder:
         return {
             'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
             'title': row['title'] or fmt_id_display(sid),
+            # The owner's `display_note:`, a sentence under the title.
+            'note': (row['display_note'] or '').strip(),
             'date': _humanize_edtf(date) if date else '',
             'kind': _source_type_label(row['source_type']),
             'held': _unless_unknown(row['repository']),
@@ -38281,7 +38323,9 @@ class _SiteBuilder:
             'page:place': flags(self.place_pages),
             'page:event': flags(self.event_views),
             'row:person': {k: h(tuple(r)) for k, r in self.person_meta.items()},
-            'row:source': {k: h(tuple(r)) for k, r in self.source_meta.items()},
+            # A source's row is a dict (`_load_meta`, `_hidden_births`):
+            # its values, never its keys, say whether the row changed.
+            'row:source': {k: h(tuple(r.values())) for k, r in self.source_meta.items()},
             'row:place': {k: h(tuple(r)) for k, r in self.place_meta.items()},
             'row:person_variant': grouped('SELECT person_id, variant FROM person_variants'),
             'row:place_name': grouped('SELECT place_id, alt_name FROM place_names'),

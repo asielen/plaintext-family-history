@@ -1098,7 +1098,7 @@
   }
 
   /* A record row (`record_row` in _parts.html, the same markup): `r` has
-   * href, title, date, kind, held, people, facts, differ, thumb, tag, and on
+   * href, title, note, date, kind, held, people, facts, differ, thumb, tag, and on
    * a person's page num, id and age. */
   function recordRow(r) {
     var li = el('li', 'rrow' + (r.thumb || r.tag ? '' : ' no-pic'));
@@ -1125,6 +1125,7 @@
     main.appendChild(a);
     var line = [r.kind, r.held, r.people].filter(Boolean).join(' · ');
     if (line) main.appendChild(el('small', 'rrow-line', line));
+    if (r.note) main.appendChild(el('small', 'rrow-note', r.note));
     li.appendChild(main);
     if (!r.facts && !r.differ) return li;   // no empty column
     var n = el('span', 'rrow-n', r.facts ? r.facts + (r.facts === 1 ? ' fact' : ' facts') : '');
@@ -1195,7 +1196,7 @@
     return {
       href: row.href, title: row.title, date: row.dt || row.year || '',
       kind: row.type || '', held: row.r || '', people: peopleWords(row, names),
-      facts: row.n || 0, differ: row.x || 0, thumb: row.th || '',
+      facts: row.n || 0, differ: row.x || 0, thumb: row.th || '', note: row.nt || '',
       tag: tags && row.g !== undefined ? tags[row.g] || '' : ''
     };
   }

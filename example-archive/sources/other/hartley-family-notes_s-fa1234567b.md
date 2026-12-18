@@ -2,6 +2,7 @@
 id: s-fa1234567b
 aliases: [s-fa1234567b]
 title: Hartley family notes - typescript, circa 1940
+display_title: The Hartley family notes, typed about 1940
 source_type: other
 source_date: 1940~
 source_class: derivative
