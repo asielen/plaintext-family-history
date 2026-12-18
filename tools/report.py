@@ -164,6 +164,10 @@ from _lib import (
     build_ahnentafel_map,
     claim_is_own_vital,
     completeness_context,
+    CONNECTION_MAX_NAMED,
+    connected_groups,
+    connection_graph,
+    connection_path,
     suggest_birth_range,
     _own_vital_claims,
     person_name_key,
@@ -1787,35 +1791,6 @@ def _section_hypotheses(conn, archive_root: Path,
 _LOOSE_SHOWN = 5   # top few per bucket - leads for a briefing, not a backlog dump
 
 
-def _tree_components(conn, people: set[str]) -> list[set[str]]:
-    """Groups of people tied together by any recorded relationship.
-
-    Every accepted edge counts (family, social and power ties alike: a
-    neighbour tied to an ancestor is not a stranger), restricted to `people`
-    (merged tombstones are left out by the caller). A person with no edge is
-    a group of one. Largest group first, then by smallest p-id, so the order
-    is the same on every run.
-    """
-    parent = {pid: pid for pid in people}
-
-    def find(x: str) -> str:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for row in conn.execute('SELECT person_id, other_id FROM relationships'):
-        a, b = normalize_id(str(row[0])), normalize_id(str(row[1]))
-        if a in parent and b in parent:
-            ra, rb = find(a), find(b)
-            if ra != rb:
-                parent[max(ra, rb)] = min(ra, rb)
-    groups: dict[str, set[str]] = {}
-    for pid in people:
-        groups.setdefault(find(pid), set()).add(pid)
-    return sorted(groups.values(), key=lambda g: (-len(g), min(g)))
-
-
 def _loose_birth_phrase(ctx: dict, pid: str) -> str:
     """` (born 1815)`, ` (born about 1810)` or, when accepted birth claims
     differ, ` (records give 1871; 1881)`; '' when none carries a date.
@@ -2003,6 +1978,75 @@ def _birth_suggestion_lines(conn, ctx: dict, pid_to_pos: dict, label) -> list[st
     return lines
 
 
+def _people_words(n: int) -> str:
+    return '1 person' if n == 1 else f'{n} people'
+
+
+def _shared_record_lines(graph, groups: list[set[str]], main: set[str],
+                         accepted_count, label) -> list[str]:
+    """Bucket (b), first half: the groups with no tie to the family that a
+    record still joins to it (`_lib.connection_path`), each with the record
+    that reaches the family. Groups come largest first, as
+    `connected_groups` orders them; a chain that runs through other
+    records first says how many steps it takes."""
+    def name(pid: str) -> str:
+        return graph.kin.people.get(pid, {}).get('name') or pid
+
+    def step_words(step: dict, lead: str, single: bool) -> str:
+        who = ('' if single and step['from'] == lead
+               else f"{name(step['from'])} is ")
+        return (f"{who}named with {name(step['to'])} in "
+                f"{graph.sources[step['source']]['title']} "
+                f"[{fmt_id_display(step['source'])}]")
+
+    lines = [f'**Shares a record with the family ({_people_words(sum(map(len, groups)))}):** '
+             'no tie is recorded, but a record names them, or someone named with them, '
+             'with someone in the family.']
+    for g in groups[:_LOOSE_SHOWN]:
+        lead = max(sorted(g), key=accepted_count)
+        found = connection_path(graph, g, main)
+        first, last = found['path'][0], found['path'][-1]
+        # A longer chain starts from the group's own record, so the line
+        # never names only a record that does not name them.
+        words = step_words(first, lead, len(g) == 1)
+        if found['steps'] > 1:
+            words += (f"; {step_words(last, lead, False)} "
+                      f"({found['steps']} steps from the family)")
+        who = label(lead) if len(g) == 1 else f'A group of {len(g)} around {label(lead)}'
+        lines.append(f'- {who}: {words}')
+    if len(groups) > _LOOSE_SHOWN:
+        lines.append(f'- … and {len(groups) - _LOOSE_SHOWN} more')
+    return lines
+
+
+def _touches_nobody_lines(groups: list[set[str]], accepted_count, label) -> list[str]:
+    """Bucket (b), second half: the groups no tie and no shared record joins
+    to the family. Groups of two or more largest first, then the people on
+    their own, most mentioned first."""
+    multi = [g for g in groups if len(g) >= 2]
+    singles = sorted((pid for g in groups if len(g) == 1 for pid in g),
+                     key=lambda p: (-accepted_count(p), p))
+    lines = [f'**Touches nobody in the family ({_people_words(sum(map(len, groups)))}):** '
+             'no tie and no shared record joins them to it. A record naming more than '
+             f'{CONNECTION_MAX_NAMED} people is not counted as shared.']
+    for g in multi[:_LOOSE_SHOWN]:
+        lead = max(sorted(g), key=accepted_count)
+        lines.append(f'- A group of {len(g)} around {label(lead)} '
+                     f'({accepted_count(lead)} accepted facts)')
+    if len(multi) > _LOOSE_SHOWN:
+        lines.append(f'- … and {len(multi) - _LOOSE_SHOWN} more groups')
+    if singles:
+        named = [p for p in singles if accepted_count(p)][:_LOOSE_SHOWN]
+        text = f'- {_people_words(len(singles))} on their own'
+        if named:
+            text += ', most mentioned first: ' + ', '.join(
+                f'{label(p)} ({accepted_count(p)} facts)' for p in named)
+            if len(singles) > len(named):
+                text += f', and {len(singles) - len(named)} more'
+        lines.append(text)
+    return lines
+
+
 def _section_loose_ends(conn, direct_line: tuple, ctx: dict) -> list[str]:
     """Where each line of the tree stops, who is not tied to it, and which of
     those share a surname with it (TOOLING §15a, section 3b).
@@ -2067,37 +2111,27 @@ def _section_loose_ends(conn, direct_line: tuple, ctx: dict) -> list[str]:
                 lines.append(f'- … and {len(ends) - _LOOSE_SHOWN} more')
 
     # (b) Not connected to the tree.
-    components = _tree_components(conn, people)
+    components = connected_groups(conn, people)
     main: set[str] = set()
     if components:
         main = next((g for g in components if root_pid in g), components[0])
     unconnected = people - main
     main_words = (f"{root_name}'s family" if root_name and root_pid in main
-                  else f'the largest connected family group ({len(main)} people)')
+                  else f'the largest connected family group ({_people_words(len(main))})')
     if unconnected:
-        groups = [g for g in components if g is not main and len(g) >= 2]
-        singles = sorted((pid for g in components if g is not main and len(g) == 1
-                          for pid in g),
-                         key=lambda p: (-accepted_count(p), p))
         lines.append(
-            f'**Not connected to the tree ({len(unconnected)} people):** no recorded tie '
+            f'**Not connected to the tree ({_people_words(len(unconnected))}):** no recorded tie '
             f'links them to {main_words}. After an import this is normal until the '
             'family ties are reviewed.')
-        for g in groups[:_LOOSE_SHOWN]:
-            lead = max(sorted(g), key=accepted_count)
-            lines.append(f'- A group of {len(g)} around {label(lead)} '
-                         f'({accepted_count(lead)} accepted facts)')
-        if len(groups) > _LOOSE_SHOWN:
-            lines.append(f'- … and {len(groups) - _LOOSE_SHOWN} more groups')
-        if singles:
-            named = [p for p in singles if accepted_count(p)][:_LOOSE_SHOWN]
-            text = f'- {len(singles)} people on their own'
-            if named:
-                text += ', most mentioned first: ' + ', '.join(
-                    f'{label(p)} ({accepted_count(p)} facts)' for p in named)
-                if len(singles) > len(named):
-                    text += f', and {len(singles) - len(named)} more'
-            lines.append(text)
+        graph = connection_graph(conn)
+        reached = next((g for g in connected_groups(conn, people, graph=graph)
+                        if g & main), set())
+        sharing = [g for g in components if g is not main and g <= reached]
+        apart = [g for g in components if g is not main and not g <= reached]
+        if sharing:
+            lines.extend(_shared_record_lines(graph, sharing, main, accepted_count, label))
+        if apart:
+            lines.extend(_touches_nobody_lines(apart, accepted_count, label))
         waiting = _unconnected_waiting(conn, unconnected)
         if waiting:
             lines.append(
