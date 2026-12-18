@@ -1535,7 +1535,7 @@
     {
       "path": ".fha/tools/find.py",
       "category": "operating",
-      "sha256": "f7cc134762c6629179e2b3a81daff158242832b3bf611b05197fa31d1b8f0306",
+      "sha256": "f308712047632e066090e9a5ff7e9f638ed43d4f595ea09b0fffcf576b06bab0",
       "spec_version": "2.89",
       "src": "tools/find.py"
     },
@@ -1570,7 +1570,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "7978059e2a2828276997186c44fb8679b86b2eeabdd5bbefa13f2a8fe164f112",
+      "sha256": "be13a4f3273260419b1858bb6db99b6642715bd700b6477c25607725f3b7e2cc",
       "spec_version": "2.89",
       "src": "tools/lint.py"
     },

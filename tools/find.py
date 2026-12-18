@@ -137,6 +137,7 @@ from _lib import (
     read_set_aside,
     set_aside_words,
     SET_ASIDE_DIR,
+    DOCUMENTS_SET_ASIDE_DIR,
     ID_RE,
     american_soundex,
     claim_is_own_vital,
@@ -978,6 +979,9 @@ def _find_by_scan(id_str: str, archive_root: Path) -> int:
         if p.is_file()
         and p.suffix.lower() in ('.md', '.yaml', '.yml', '.txt')
         and '.cache' not in p.parts
+        # A documents root inside the archive keeps its set-aside files in
+        # `_set-aside/`: out of the archive, as the index's scans treat them.
+        and DOCUMENTS_SET_ASIDE_DIR not in p.parts
     ]
     for path in sorted(candidates):
         try:

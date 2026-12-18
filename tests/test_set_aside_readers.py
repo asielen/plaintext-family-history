@@ -393,6 +393,17 @@ class FindTests(_SetAsideArchive):
             code = find_mod.find_by_id(rid, self.root, self.config())
         return code, out.getvalue()
 
+    def test_a_set_aside_document_is_not_listed_without_an_index(self) -> None:
+        # With no index, find scans the archive; a note filed under the
+        # documents' _set-aside/ folder is not a live reference.
+        self.write('documents/_set-aside/2026-12-14_pryor/other/old-note.md',
+                   f'Edwin is in [[{CENSUS_SRC}]].\n')
+        index_db = self.root / '.cache' / 'index.sqlite'
+        if index_db.exists():
+            index_db.unlink()
+        _code, out = self.find(CENSUS_SRC)
+        self.assertNotIn('old-note', out)
+
     def test_find_says_where_and_when_it_was_set_aside(self) -> None:
         code, out = self.find(EDWIN)
         self.assertEqual(code, EXIT_CLEAN)
