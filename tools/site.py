@@ -1604,8 +1604,28 @@ _NO_REDACTED_PERSON_SQL = "AND NOT fha_claim_withheld(c.id)"
 # names a living person (`prepare`): records that print a name, such as a
 # census. Not `photo` or `artifact`, which picture the people they name
 # (SPEC §21 withholds the photos naming a living person), and not a type the
-# archive does not know, which cannot say it is a document.
+# archive does not know, which cannot say it is a document. A `creative-work`
+# is here when it is words (a poem, a song) and held to the photo rule when
+# it is a picture (`_SiteBuilder._creative_work_is_picture`): a drawing of a
+# living grandson pictures him.
 _REPUBLISHABLE_SOURCE_TYPES = SOURCE_TYPES - {'photo', 'artifact', 'dna'}
+
+# A creative work's forms (SPEC §14: its `subtype:`), matched word by word
+# (`_creative_form_words`). A work is written only when its form has a word
+# from the written list and none from the picture list
+# (`_SiteBuilder._creative_work_is_picture`); any other form, or none, is held
+# to the photo rule when the work has a picture. The picture list also tells
+# the two apart for a form like "illustrated poem", and both lists say when a
+# form is plural ("Sketches by ...").
+_CREATIVE_PICTURE_FORMS = frozenset({
+    'drawing', 'painting', 'needlework', 'embroidery', 'sampler', 'sketch', 'portrait',
+    'watercolor', 'watercolour', 'etching', 'engraving', 'print', 'collage', 'cartoon',
+    'sculpture', 'carving', 'quilt', 'tapestry', 'photograph', 'canvas', 'charcoal',
+    'pastel', 'crayon', 'illustration', 'illustrated', 'silhouette', 'miniature',
+    'lithograph', 'woodcut', 'mural', 'picture', 'image'})
+_CREATIVE_WORD_FORMS = frozenset({
+    'poem', 'song', 'story', 'essay', 'memoir', 'hymn', 'verse', 'play', 'novel',
+    'lyric', 'lyrics', 'speech', 'sermon', 'diary', 'journal', 'letter', 'book'})
 
 # Ownership stamp written into the output dir after every successful build.
 # `_reset_output` clears generic-named subtrees (sources/, media/, ...), so a
@@ -9636,6 +9656,67 @@ def _record_kind_words(source_class: str | None, information: set[str],
     return kind or (info[:1].upper() + info[1:])
 
 
+def _creative_work_noun(subtype) -> str:
+    """What a creative work is, in a reader's word, from its `subtype:`
+    (SPEC §14): "poem", "drawing"; "work" when none is written. A form
+    written in several words keeps them ("cross-stitch sampler")."""
+    form = re.sub(r'[\s_]+', ' ', str(subtype or '')).strip().lower()
+    return form or 'work'
+
+
+_FORM_SPLIT_RE = re.compile(r'[\s_\-/,&]+')
+
+
+def _singulars(word: str) -> set[str]:
+    """A word as written and the singulars it may be the plural of:
+    "embroideries" embroidery, "sketches" sketch, "poems" poem."""
+    out = {word}
+    if len(word) > 3 and word.endswith('ies'):
+        out.add(word[:-3] + 'y')
+    if len(word) > 3 and word.endswith('es'):
+        out.add(word[:-2])
+    if len(word) > 3 and word.endswith('s'):
+        out.add(word[:-1])
+    return out
+
+
+def _creative_form_words(form: str) -> set[str]:
+    """The words of a creative work's form to look up in the form lists:
+    each word split at spaces and hyphens, the whole form with those taken
+    out ("water colour" is watercolour), and the singulars of each
+    ("pencil sketches" gives sketch)."""
+    text = str(form or '').lower().strip()
+    words = [w for w in _FORM_SPLIT_RE.split(text) if w]
+    if len(words) > 1:
+        words.append(''.join(words))
+    return {s for w in words for s in _singulars(w)}
+
+
+def _creative_form_is_plural(form: str) -> bool:
+    """Whether a form names several works ("drawings", "speeches", "song
+    lyrics"): its last word is the plural of a listed form, or "lyrics"."""
+    last = ([w for w in _FORM_SPLIT_RE.split(str(form or '').lower().strip()) if w] or [''])[-1]
+    if last == 'lyrics':
+        return True
+    forms = _CREATIVE_PICTURE_FORMS | _CREATIVE_WORD_FORMS
+    return last not in forms and bool((_singulars(last) - {last}) & forms)
+
+
+def _creative_work_words(subtype, makers_html: str) -> str:
+    """The "Kind of record" fact of a creative work on the family site
+    (SPEC §14: presented as the work, by its maker, never as an account
+    told by witnesses), as HTML: "A poem by <a>Thomas Edward Hartley</a>",
+    or "A poem" when no accepted claim names who made it. `makers_html` is
+    the makers' names, already escaped and linked."""
+    noun = _creative_work_noun(subtype)
+    kind = 'creative work' if noun == 'work' else noun
+    if _creative_form_is_plural(kind):
+        words = _escape(kind[:1].upper() + kind[1:])
+    else:
+        words = ('An ' if kind[:1] in 'aeiou' else 'A ') + _escape(kind)
+    return f'{words} by {makers_html}' if makers_html else words
+
+
 _CSS_BUILT_NOTE = '/* Built from design/styles.css, which has the notes on every rule. */\n'
 
 
@@ -11039,6 +11120,8 @@ class _SiteBuilder:
         # `_source_texts` per source, read once: the source page and the home
         # page's featured article both ask, and a damaged marker warns once.
         self._source_texts_cache: dict[str, tuple[dict | None, dict | None]] = {}
+        # A creative work's form (`_creative_work_form`), read once from its record.
+        self._creative_forms: dict[str, str] = {}
         self._birth_periods_cache: list[dict] | None = None
         # The owner's written stories this build gives a page (`_story_views`).
         self._stories_cache: dict[str, dict] | None = None
@@ -11828,7 +11911,9 @@ class _SiteBuilder:
                     "WHERE status = 'accepted' AND source_id IS NOT NULL"):
                 meta = self.source_meta.get(row['source_id'])
                 stype = (meta['source_type'] or '').strip().lower() if meta is not None else ''
-                if stype not in _REPUBLISHABLE_SOURCE_TYPES:
+                if stype not in _REPUBLISHABLE_SOURCE_TYPES or (
+                        stype == 'creative-work'
+                        and self._creative_work_is_picture(row['source_id'])):
                     continue
                 if (self._claim_verdicts.get(row['id']) != CLAIM_WITHHELD
                         and row['id'] in people
@@ -14872,6 +14957,13 @@ class _SiteBuilder:
                 (pictures, transcript, translation), their_words, 'scans differ')
         # Who gave the facts the page shows, for how far to trust it.
         information = {str(c['information'] or '').strip().lower() for c in shown_rows}
+        # A poem or a drawing is the work of whoever made it (SPEC §14): the
+        # family site says what it is and who made it, from the accepted
+        # authorship claims the page shows, where another record says who
+        # told it, and its words are the work, under its own heading.
+        creative = source_type == 'creative-work'
+        work_noun = self._creative_work_form(sid) if creative else ''
+        makers_html = self._work_makers_html(shown_rows, page_dir) if creative else ''
         years_later = _years_told_later(
             row['date_edtf'], [c['date_max'] or c['date_edtf'] for c in shown_rows])
 
@@ -14895,8 +14987,10 @@ class _SiteBuilder:
             # The owner reads the genealogist's terms; a relative on the
             # shared site reads what kind of record it is and who said it.
             'reliability': self._slot(
-                shared=lambda: _record_kind_words(row['source_class'], information, source_type,
-                                                  years_later),
+                shared=lambda: (self._markup(_creative_work_words(work_noun, makers_html))
+                                if creative else
+                                _record_kind_words(row['source_class'], information, source_type,
+                                                   years_later)),
                 linked=lambda: _reliability_words(row['source_class'], information)),
             'reliability_label': self._slot(shared=lambda: 'Kind of record',
                                             linked=lambda: 'Reliability'),
@@ -14933,6 +15027,7 @@ class _SiteBuilder:
             'related': self._note_related_sources(sid, row, shown_rows),
             'step': self._source_step(sid, row, page_dir),
             'transcript': transcript, 'translation': translation, 'language': language,
+            'words_heading': f'The {work_noun}' if creative else 'What it reads',
             'text_dir': _text_direction(language),
             # A proof argument's written parts (SPEC §14: its body is the
             # argument), each under its own heading.
@@ -14997,6 +15092,39 @@ class _SiteBuilder:
         if source_type == 'ephemera':
             return 'Background reading. Not about anyone in this family.'
         return 'Kept as a lead. Not linked to anyone in this family.'
+
+    def _work_makers_html(self, shown_rows: list, page_dir: Path) -> str:
+        """Who made a creative work, as its page names them: each maker
+        (`_work_makers_of_claim`) of an accepted, not negated `authorship`
+        event claim among `shown_rows`, linked, once each, in the claims' order ("A and B",
+        "A, B and C"); '' when no such claim is shown."""
+        makers: list[str] = []
+        for c in shown_rows:
+            if (c['type'] != 'event' or c['status'] != 'accepted' or c['negated']
+                    or str(c['subtype'] or '').strip().lower() != 'authorship'):
+                continue
+            for pid in self._work_makers_of_claim(c['id']):
+                if pid not in makers:
+                    makers.append(pid)
+        links = [str(self._person_link(pid, page_dir)) for pid in makers]
+        if len(links) > 1:
+            return ', '.join(links[:-1]) + ' and ' + links[-1]
+        return links[0] if links else ''
+
+    def _work_makers_of_claim(self, claim_id) -> list[str]:
+        """Who an `authorship` claim says made the work: the people it is
+        about (`_lib.claim_subjects`: those under `subject:`, else everyone
+        it names), never someone it only mentions, such as the person a poem
+        was written for; and of those only the people this page may show
+        who have a record. The caller leaves out a negated claim (SPEC
+        Appendix A.2), which says someone did not make it."""
+        pairs = claim_role_pairs(
+            (r['person_id'], r['role']) for r in self.conn.execute(
+                'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                'ORDER BY position', (claim_id,)))
+        shown = set(self._shown_claim_people(claim_id))
+        return [pid for pid in claim_subjects('event', pairs)
+                if pid in shown and pid in self.person_meta]
 
     # A proof argument's sections that are not the argument: its claims, and
     # the owner's working notes, which stay in the workbench.
@@ -16061,6 +16189,40 @@ class _SiteBuilder:
         asks again, and a damaged marker must warn once, not twice."""
         return self._memo(self._source_texts_cache, sid, lambda: self._read_source_texts(sid))
 
+    def _creative_work_form(self, sid: str) -> str:
+        """A creative work's form, its record's `subtype:` as a reader's
+        word (`_creative_work_noun`): "poem", "drawing", "work" when none is
+        written or the record cannot be read."""
+        if sid not in self._creative_forms:
+            form = ''
+            meta = self.source_meta.get(sid)
+            if meta is not None and meta['path']:
+                try:
+                    form = (read_record(self.archive_root / meta['path'],
+                                        on_decode_error=_ignore_decode_error)['meta']
+                            or {}).get('subtype')
+                except Exception:  # noqa: BLE001 - an unreadable record names no form
+                    form = ''
+            self._creative_forms[sid] = _creative_work_noun(form)
+        return self._creative_forms[sid]
+
+    def _creative_work_is_picture(self, sid: str) -> bool:
+        """Whether a creative work is held to the photo rule, so a living
+        person it names keeps it home the way a photo of them does (SPEC
+        §21). Privacy errs toward home: a work is written (a poem, a song,
+        `_CREATIVE_WORD_FORMS`) only when a word of its form says so and no
+        word names a picture (`_CREATIVE_PICTURE_FORMS`, `_creative_form_words`).
+        Any other work (a drawing, a form no list knows, no `subtype:` at
+        all) follows the photo rule whenever it has a picture file, typed
+        words or not; with no picture it has only words to show, and the
+        record rule applies."""
+        words = _creative_form_words(self._creative_work_form(sid))
+        if words & _CREATIVE_WORD_FORMS and not words & _CREATIVE_PICTURE_FORMS:
+            return False
+        return any(Path(f['path'] or '').suffix.lower() in _PICTURE_SUFFIXES
+                   for f in self.conn.execute(
+                       'SELECT path FROM source_files WHERE source_id = ?', (sid,)))
+
     def _words_kept_home(self, sid: str) -> bool:
         """Whether this build withholds the record's words: the source holds
         a recording that may not play here (SPEC §19). The transcript, the
@@ -16870,6 +17032,9 @@ class _SiteBuilder:
         written_stories = self._story_cards(self._stories_mentioning('people', pid), page_dir)
         newspaper_rows = self._newspaper_rows(page_dir, self._person_newspapers(pid, page_dir))
         newspaper_stories, newspaper_fold = self._fold_newspaper_rows(newspaper_rows)
+        # What the person made: their poems, songs and drawings (SPEC §14),
+        # each a record row under "Thomas's own work".
+        works = self._person_work_rows(pid, page_dir)
         # Every photo of the person, and every photo placed in their life
         # story or stories, each once (plan B2).
         photos = self._photo_strip(self._person_photo_rows(pid) + self._embed_photo_rows(),
@@ -16892,7 +17057,7 @@ class _SiteBuilder:
         # undated line (any tie with no date) is not on the page outside the
         # workbench, so it never does. The workbench keeps every section for its editing links.
         thin = not (biography_html or stories_html or lived or boxes or written_stories
-                    or newspaper_stories or photos or related_photos or recordings
+                    or newspaper_stories or works or photos or related_photos or recordings
                     or any(g['entries'] for g in timeline))
         short = thin and not self.workbench
         # A person with fewer accepted facts of their own than the promotion
@@ -17032,6 +17197,7 @@ class _SiteBuilder:
             'written_stories': written_stories,
             # The newspaper clippings about this person (#606, "Stories").
             'newspaper_stories': newspaper_stories,
+            'works': works,
             # Past ten of them, the fold: the count, the eight in view and the
             # decades of the opened list (`_fold_newspaper_rows`); else None.
             'newspaper_fold': newspaper_fold,
@@ -17202,6 +17368,47 @@ class _SiteBuilder:
         if not chosen:
             return []
         return [a for a in self._newspaper_stories(page_dir, chosen) if a['sid'] in chosen]
+
+    def _person_work_ids(self, pid: str) -> list[str]:
+        """The creative works this person made (SPEC §14), by this build's
+        own rules: every `creative-work` record with a page on which an
+        accepted, not negated `authorship` event claim the site keeps names
+        them as its maker (`_work_makers_of_claim`: not someone it only
+        mentions), oldest first."""
+        living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
+        found: dict[str, str] = {}
+        for r in self.conn.execute(
+                'SELECT DISTINCT c.id, c.source_id FROM claim_persons cp JOIN claims c '
+                'ON cp.claim_id = c.id JOIN sources s ON s.id = c.source_id '
+                "WHERE cp.person_id = ? AND c.status = 'accepted' AND c.type = 'event' "
+                "AND COALESCE(c.negated, 0) = 0 "
+                "AND LOWER(TRIM(COALESCE(c.subtype, ''))) = 'authorship' "
+                "AND LOWER(TRIM(COALESCE(s.source_type, ''))) = 'creative-work' "
+                f'{living_filter}', (pid,)):
+            sid = r['source_id']
+            if sid in found or sid not in self.source_pages:
+                continue
+            if self._withholds(lambda: normalize_id(str(r['id'])) in self.restricted_claims):
+                continue
+            if pid not in self._work_makers_of_claim(r['id']):
+                continue
+            meta = self.source_meta[sid]
+            found[sid] = str(meta['date_min'] or meta['date_edtf'] or '')
+        return sorted(found, key=lambda sid: (found[sid] == '', found[sid], sid))
+
+    def _person_work_rows(self, pid: str, page_dir: Path) -> list[dict]:
+        """`_person_work_ids` as record rows, each saying what the work is
+        ("Poem", "Drawing") where another row says the kind of record. In
+        `fha site --both` which works they are is checked against the
+        preview's (`_twin_checked`)."""
+        rows = []
+        for sid in self._twin_checked('_person_work_ids', pid):
+            row = self._record_row(sid, page_dir, counts=False)
+            noun = self._creative_work_form(sid)
+            kind = 'creative work' if noun == 'work' else noun
+            row['kind'] = kind[:1].upper() + kind[1:]
+            rows.append(row)
+        return rows
 
     def _fold_newspaper_rows(self, rows: list[dict]) -> tuple[list[dict], dict | None]:
         """A person's newspaper rows as the Stories section shows them: (the
@@ -21043,6 +21250,11 @@ class _SiteBuilder:
             elif r['type'] == 'event' and self._milestone_about(pid, r) \
                     and not self._milestone_news(r):
                 kind = str(r['subtype'] or '').strip()
+                if kind.lower() == 'authorship':
+                    # "Authorship" alone says nothing of what they made:
+                    # the line keeps the record's words ("Wrote the poem
+                    # 'The Evening Freight'", SPEC §14).
+                    kind = ''
                 prep, place = self._milestone_place(self._milestone_town(r), r['place_text'],
                                                     page_dir)
                 words = site_milestones.event_words(

@@ -194,6 +194,7 @@
   {%- if (person.timeline or person.periods or person.has_boxes or workbench) %}{% set _ = menu.append(('timeline', 'At a glance')) %}{% endif %}
   {%- if person.biography_html %}{% set _ = menu.append(('life-story', 'Life story')) %}{% endif %}
   {%- if person.stories_html or person.written_stories or person.newspaper_stories %}{% set _ = menu.append(('stories', 'Other stories' if person.biography_html else 'Stories')) %}{% endif %}
+  {%- if person.works %}{% set _ = menu.append(('own-work', 'Own work')) %}{% endif %}
   {%- if person.friends %}{% set _ = menu.append(('friends', 'Friends')) %}{% endif %}
   {%- if person.shared_records %}{% set _ = menu.append(('shared-records', 'Shared records')) %}{% endif %}
   {%- if (person.research_items or person.question_items) and not workbench or (workbench and person.research_html) %}{% set _ = menu.append(('research-notes', 'Research notes')) %}{% endif %}
@@ -436,6 +437,14 @@
   </section>
   {% endif %}
 
+  {% if person.works -%}
+  {#- What the person made (SPEC 14 creative works): their poems, songs and
+      drawings, each a record row saying what it is. -#}
+  {{ section_open('own-work') }}
+  <h2 class="section-heading">{{ person.given }}'s own work</h2>
+  <ul class="rrows own-work">{% for r in person.works %}{{ parts.record_row(r) }}{% endfor %}</ul>
+  </section>
+  {% endif -%}
   {% if person.recordings -%}
   {{ section_open('recordings') }}
   <h2 class="section-heading">Recordings</h2>
