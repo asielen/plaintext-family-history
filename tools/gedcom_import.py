@@ -148,6 +148,9 @@ from _lib import (
     render_person_body_scaffold,  # the full §16 profile body every new person record gets
     link_list_lines,
     normalize_id,
+    read_set_aside,
+    DOCUMENTS_SET_ASIDE_DIR,
+    SET_ASIDE_DIR,
     stub_slug_name,
     surname_frontmatter_line,
     person_alias_mirror,
@@ -1144,6 +1147,7 @@ class ImportPlan:
     gone_facts: list[str] = field(default_factory=list)          # plain lines, as are the four below
     gone_people: list[str] = field(default_factory=list)
     removed_people: list[str] = field(default_factory=list)
+    set_aside_people: list[str] = field(default_factory=list)    # removed, but set aside (SPEC §9)
     name_changes: list[str] = field(default_factory=list)
     death_now: list[str] = field(default_factory=list)
     confirmed: int = 0                     # likely matches he said yes to (`--confirm-matches`)
@@ -1771,6 +1775,7 @@ class _PriorPerson:
     windows: list[tuple[int, int]] = field(default_factory=list)
     uid: str = ''
     note: str = ''                 # 'split': the ids the statements name
+    set_aside_on: str = ''         # 'removed' because he set the person aside: the day (SPEC §9)
 
     @property
     def ident(self) -> str:
@@ -1961,19 +1966,44 @@ def _gedcom_source_paths(archive_root: Path) -> list[Path]:
 
     Found by what the record says (`subtype: gedcom`), with a byte check first
     so a large archive's other sources are not parsed. The caller confirms each
-    one with a full read."""
-    root = archive_root / 'sources'
-    if not root.is_dir():
-        return []
+    one with a full read.
+
+    An import record the owner set aside with its people (SPEC §9) is read
+    from its `set-aside/{folder}/sources/` copy too, so a newer download of
+    that tree is still known as one, and its people are not imported again
+    (`_read_prior_imports` keeps it only while its id is still set aside)."""
+    roots = [archive_root / 'sources']
+    roots += sorted((archive_root / SET_ASIDE_DIR).glob('*/sources'))
     out: list[Path] = []
-    for path in sorted(root.rglob('*.md')):
-        try:
-            raw = path.read_bytes()
-        except OSError:
+    for root in roots:
+        if not root.is_dir():
             continue
-        if _GEDCOM_SUBTYPE_RE.search(raw):
-            out.append(path)
+        for path in sorted(root.rglob('*.md')):
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            if _GEDCOM_SUBTYPE_RE.search(raw):
+                out.append(path)
     return out
+
+
+def _set_aside_folder_of(path: Path, archive_root: Path) -> str:
+    """The set-aside folder (`2026-12-14_pryor`) a record sits in, else ''."""
+    try:
+        return path.relative_to(archive_root / SET_ASIDE_DIR).parts[0]
+    except (ValueError, IndexError):
+        return ''
+
+
+def _set_aside_copy_alias(file_alias: str, folder: str) -> str:
+    """Where a set-aside import's filed copy went: `documents/gedcom/x.ged`
+    becomes `documents/_set-aside/{folder}/gedcom/x.ged` (SPEC §12.1); ''
+    for a file outside the documents root, which never moves."""
+    head, _sep, rest = file_alias.replace('\\', '/').partition('/')
+    if head != 'documents' or not rest:
+        return ''
+    return f'documents/{DOCUMENTS_SET_ASIDE_DIR}/{folder}/{rest}'
 
 
 def _audit_people(archive_root: Path) -> tuple[dict[str, dict[str, tuple[str, str]]],
@@ -2048,6 +2078,7 @@ def _read_prior_imports(archive_root: Path, fha_config: dict, record_paths: list
     by_pid = {normalize_id(p['pid']): p for p in existing if p['pid']}
     alias_map = person_alias_map({pid: (p['path'], p['meta']) for pid, p in by_pid.items()})
     audits, updated = _audit_people(archive_root)
+    gone = read_set_aside(archive_root)
     priors: list[_PriorImport] = []
     unreadable: list[Path] = []
     for path in record_paths:
@@ -2069,16 +2100,26 @@ def _read_prior_imports(archive_root: Path, fha_config: dict, record_paths: list
             # tree, and skipped quietly its people would all be planned again.
             unreadable.append(path)
             continue
+        folder = _set_aside_folder_of(path, archive_root)
+        if folder and sid not in gone:
+            continue    # put back since: its live record is read from sources/
         priors.append(_read_prior_import(
             archive_root, fha_config, path, rec, sid, alias_map, by_pid,
             audits.get(sid, {}), is_update=bool(updated.get(sid)) or _UPDATE_LEAD
-            in str(rec.get('body') or '')))
+            in str(rec.get('body') or ''), set_aside_folder=folder))
     # Newest first. `created:` is only a day: on the same day an update comes
     # after every import it updated (the more it updated, the later it is),
     # never in the order of its random id, or which download's record
     # numbers win would be a coin toss and a match he confirmed forgotten.
     priors.sort(key=lambda p: (p.imported, len(updated.get(p.sid, ())), p.sid),
                 reverse=True)
+    # A record that is gone because he set the person aside (SPEC §9) is
+    # matched as a removed one, so it is not imported again, and is named as
+    # set aside rather than as deleted.
+    for prior in priors:
+        for person in prior.people:
+            if person.state == 'removed' and person.pid in gone:
+                person.set_aside_on = gone[person.pid].date or '?'
     return priors, unreadable
 
 
@@ -2122,9 +2163,11 @@ def _read_filed_copy(archive_root: Path, fha_config: dict,
 def _read_prior_import(archive_root: Path, fha_config: dict, path: Path, rec: dict,
                        sid: str, alias_map, by_pid: dict[str, dict],
                        audit: dict[str, tuple[str, str]],
-                       is_update: bool = False) -> _PriorImport:
+                       is_update: bool = False, set_aside_folder: str = '') -> _PriorImport:
     """One earlier import: its people (who each record number became) and its
-    statements, each tied to its line in the filed copy when that can be read."""
+    statements, each tied to its line in the filed copy when that can be read.
+    A set-aside import (`set_aside_folder`) finds its filed copy in the
+    documents root's `_set-aside/` folder when it is not at its own path."""
     meta = rec.get('meta') or {}
     claims = [c for c in (rec.get('claims') or []) if isinstance(c, dict)]
     file_alias = file_name = ''
@@ -2135,13 +2178,21 @@ def _read_prior_import(archive_root: Path, fha_config: dict, path: Path, rec: di
                 or Path(file_alias).name
             break
     copy = _read_filed_copy(archive_root, fha_config, file_alias)
+    if copy is None and set_aside_folder and file_alias:
+        moved = _set_aside_copy_alias(file_alias, set_aside_folder)
+        copy = _read_filed_copy(archive_root, fha_config, moved) if moved else None
     copy_hash, old_indis, old, legacy_ties = copy if copy else ('', [], None, [])
     if _TIES_READ_NOTE in str(rec.get('body') or ''):
         legacy_ties = []    # this import read each parent's tie: no older reading
     folder_missing = ''
     if copy is None and file_alias:
+        # A set-aside tree's copy may simply have been deleted with the rest
+        # of it: only a documents root that is not here at all is a drive to
+        # plug in. Otherwise the plan goes on, as for a deleted live copy.
+        moved = _set_aside_copy_alias(file_alias, set_aside_folder) if set_aside_folder else ''
         try:
-            folder = resolve_path(file_alias, fha_config, archive_root).parent
+            folder = (resolve_path('documents', fha_config, archive_root) if moved
+                      else resolve_path(file_alias, fha_config, archive_root).parent)
             if not folder.is_dir():
                 folder_missing = str(folder)
         except Exception:
@@ -2512,7 +2563,15 @@ def _who(person: _PriorPerson) -> str:
     if not person.pid:
         return name
     removed = ', a record you removed' if person.state == 'removed' else ''
+    if person.set_aside_on:
+        removed = f', a record you set aside{_set_aside_day(person)}'
     return f'{name} ({fmt_id_display(person.pid)}{removed})'
+
+
+def _set_aside_day(person: _PriorPerson) -> str:
+    """' on 14 December 2026' for a person he set aside, '' when no day is known."""
+    day = person.set_aside_on
+    return f' on {humanize_edtf(day)}' if day and day != '?' else ''
 
 
 def _sex_differs(new: _Incoming, old: _PriorPerson) -> bool:
@@ -3146,7 +3205,12 @@ def _plan_update(plan: ImportPlan, incoming: list[_Incoming], lineage: list[_Pri
     plan.gone_facts, plan.gone_people = gone_facts, list(gone_people.values())
     plan.removed_people = [
         f'{xref} {stub_of[xref].name or "(no name)"} (was {fmt_id_display(m.pid)})'
-        for xref, m in matches.items() if m.person.state == 'removed']
+        for xref, m in matches.items()
+        if m.person.state == 'removed' and not m.person.set_aside_on]
+    plan.set_aside_people = [
+        f'{xref} {stub_of[xref].name or "(no name)"} (was {fmt_id_display(m.pid)}): '
+        f'set aside{_set_aside_day(m.person)}, not imported again'
+        for xref, m in matches.items() if m.person.set_aside_on]
     plan.name_changes, plan.death_now = name_changes, death_now
     plan.placed = [(xref, m.pid, stub_of[xref].name or 'unknown', m.how)
                    for xref, m in matches.items() if m.person.state == 'present']
@@ -4535,6 +4599,8 @@ def _update_plan_lines(plan: ImportPlan, *, capped: bool, applied: bool = False,
     lines += section(f'People you removed that the earlier import had added '
                      f'({len(plan.removed_people):,}); they are not added back:',
                      plan.removed_people)
+    lines += section(f'People you set aside that the earlier import had added '
+                     f'({len(plan.set_aside_people):,}):', plan.set_aside_people)
     lines += section(f'Names that differ in the newer file ({len(plan.name_changes):,}); '
                      'your records keep their names:', plan.name_changes)
     lines += section(f'The newer file records a death for {len(plan.death_now):,} '
@@ -5113,6 +5179,7 @@ def run_import(archive_root: Path, fha_config: dict, ged_path: Path, *,
             'gone_facts': list(plan.gone_facts),
             'gone_people': list(plan.gone_people),
             'removed_people': list(plan.removed_people),
+            'set_aside_people': list(plan.set_aside_people),
             'name_changes': list(plan.name_changes),
             'death_now': list(plan.death_now),
         })
