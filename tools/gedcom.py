@@ -139,6 +139,7 @@ from _lib import (
     spouse_parties,
     strip_generational_suffix,
     vital_pick_order,
+    source_copy_groups,
 )
 
 configure_utf8_stdout()
@@ -628,7 +629,8 @@ def _load_marriages(
         persons = _spouse_persons_for_claim(conn, r['id'])
         if len(persons) >= 2:
             by_couple.setdefault(frozenset(persons), []).append(r)
-    return {key: min(group, key=vital_pick_order(conn, group))
+    copies = source_copy_groups(conn)     # read once, not per couple
+    return {key: min(group, key=vital_pick_order(conn, group, copy_groups=copies))
             for key, group in by_couple.items()}
 
 

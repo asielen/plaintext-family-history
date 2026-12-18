@@ -245,6 +245,10 @@
     {#- The event this record is evidence for, linked to its page (P11). -#}
     {%- if source.events %}
     <dt>{{ icon('event') }}{{ 'Event' if source.events | length == 1 else 'Events' }}</dt><dd>{{ source.events | join(', ') }}</dd>{% endif %}
+    {#- The same record filed again as its own source (`copy_of:`): one
+        record, held in two places. -#}
+    {%- if source.copies %}
+    <dt>{{ icon('source') }}{{ 'Another copy of this record' if source.copies | length == 1 else 'Other copies of this record' }}</dt><dd>{{ source.copies | join(', ') }}</dd>{% endif %}
   </dl>
 
   {#- How to cite the record, in a soft box with a small Copy button (shown
