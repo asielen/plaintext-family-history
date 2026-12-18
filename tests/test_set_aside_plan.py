@@ -899,6 +899,23 @@ class HeaderPeopleTests(_Base):
         self.assertIn(f'speakers: loses Edwin Pryor ({EDWIN}), {rel} line '
                       f'{_line_of(path, "speakers:")}', out)
 
+    def test_a_tested_person_link_is_listed_once(self) -> None:
+        # The header entry is listed under the source; the prose sweep of
+        # header lines does not list the same line a second time.
+        path = self._interview()
+        path.write_text(path.read_text(encoding='utf-8').replace(
+            'source_type: other\n', f'source_type: other\ntested_person: "[[{EDWIN}|Edwin Pryor]]"\n', 1),
+            encoding='utf-8', newline='\n')
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        kept = {s['id']: s for s in r.data['kept_sources']}[INTERVIEW_SRC]
+        line = _line_of(path, 'tested_person:')
+        self.assertIn(('tested_person', EDWIN, line),
+                      [(e['field'], e['id'], e['line']) for e in kept['header_removed']])
+        rel = f'sources/interview/pryor-interview_{INTERVIEW_SRC}.md'
+        self.assertNotIn((rel, line), [(l['path'], l['line']) for l in r.data['links']])
+
     def test_a_recording_named_by_id_with_a_staying_speaker_is_refused(self) -> None:
         self._interview()
         self.a.reindex()

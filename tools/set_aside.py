@@ -943,7 +943,7 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path],
         # A header line written as prose (an event's or a note's `summary:`,
         # a `title:`) can link to someone going, the same as the body can.
         header = [i for i, key, _v in (_frontmatter_scalars(lines) if span else ())
-                  if key not in ('id', 'aliases') and i not in handled]
+                  if key not in ('id', 'aliases', *_HEADER_SCALARS) and i not in handled]
         block = _find_claims_block(lines)
         in_region = False
         for i in header + list(range(start, len(lines))):
