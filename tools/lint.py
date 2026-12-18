@@ -195,6 +195,9 @@ from _lib import (
     source_display_title, source_display_note,  # W193: a source's reader title and note
     source_copy_of,                 # W215: a source's `copy_of:` (SPEC Appendix A.6)
     source_named_as, identified_by_near_miss,   # W216: a source's `named_as:` (SPEC §14)
+    read_set_aside, set_aside_words, walk_documents,  # W217: set-aside records (SPEC §9)
+    is_generated_text,
+    generated_region_line_mask,
     site_setting_unknown_keys,
     read_page_sections, PAGE_SECTIONS,  # W203: a person's `page_sections:` (SPEC §9)
     TEXT,                           # W157: the free-text marker for text_fields_cut_by_hash
@@ -493,6 +496,8 @@ configure_utf8_stdout()
 #                                   or written on both sides (Appendix A.6)
 #    _check_named_as             - W216: a source's named_as: the tools cannot read, or
 #                                   naming someone not in the archive or not on the source
+#    _check_set_aside_references - W217: a record that still names someone or something
+#                                   the owner set aside (SPEC §9), never E004/E005
 #    _check_name_marked_private  - W185: a person's name: is the text the record
 #                                   marks private in another name field
 #    _check_question_priority    - W190: a question's priority: that is not
@@ -732,6 +737,13 @@ class Registry:
         # here, so every check that needs its CONTENT correctly skips it.
         self.unread_record_ids: set[str] = set()
 
+        # Every id the owner set aside (SPEC §9: `set-aside/*/MANIFEST.md`,
+        # `_lib.read_set_aside`), read once at the start of Pass 1. Counted by
+        # `all_known_ids` and `has_person` as unread ids are, so a leftover
+        # link to Edwin Pryor is never an E004/E005 and `--mint-stubs` never
+        # makes a new stub for him; W217 names each such reference instead.
+        self.set_aside: dict = {}
+
         # The alias resolve map (alias_lower → canonical id), built once at the
         # start of Pass 2 from everything Pass 1 collected. Claim persons:/roles:
         # references resolve through it (TOOLING §3 E004: "resolved through the
@@ -797,6 +809,7 @@ class Registry:
         ids.update(self.hypothesis_ids)
         ids.update(self.event_paths.keys())
         ids.update(self.unread_record_ids)
+        ids.update(self.set_aside)
         return ids
 
     def has_person(self, pid: str) -> bool:
@@ -804,7 +817,8 @@ class Registry:
         pid = normalize_id(pid)
         return (pid in self.person_profile_paths
                 or pid in self.person_companion_paths
-                or pid in self.unread_record_ids)
+                or pid in self.unread_record_ids
+                or pid in self.set_aside)
 
 
 # ── Filename grammar patterns (SPEC §13) ─────────────────────────────────────
@@ -1720,6 +1734,7 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
     # caught at the end of the run.
     on_error = unreadable_dir_recorder(registry.unreadable_dirs)
     on_decode_error = registry.note_undecodable
+    registry.set_aside = read_set_aside(archive_root)
 
     # W152: capture history left at `.cache/capture_log.jsonl`, where no tool
     # reads it and backups and git skip it - one cache wipe from gone.
@@ -5284,6 +5299,8 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # W215, W216: a source's copy_of: and named_as: (SPEC §14, Appendix A.6)
     _check_source_copies(registry, findings, alias_map)
     _check_named_as(registry, findings, alias_map)
+    # W217: what still names a record the owner set aside (SPEC §9)
+    _check_set_aside_references(registry, findings)
 
     # W203: a person's page_sections: (SPEC §9)
     _check_page_sections(registry, findings)
@@ -6779,6 +6796,74 @@ def _check_named_as(registry: Registry, findings: list[Finding],
                         f'archive, so every record says it one way. Change it to `{listed}`.'))
 
 
+# ── W217: references to a record the owner set aside (SPEC §9) ────────────
+
+# The record trees whose files can still name a set-aside id after the
+# set-aside (its links, lists and claims); place pages are read as well.
+_SET_ASIDE_REFERENCE_DIRS = ('people', 'sources', 'events', 'notes')
+
+
+def _set_aside_label(entry) -> str:
+    """`Edwin Pryor (p-pk4bz9swq7)`, or the bare id when the manifest gives
+    no name."""
+    rid = fmt_id_display(entry.id)
+    return f'{entry.name} ({rid})' if entry.name else rid
+
+
+def _set_aside_finding(path, entry, where: str) -> Finding:
+    """The one W217 sentence: what still names the set-aside record, where it
+    went and when, and what to do. A warning: nothing is lost (the record is
+    in its folder), and it is never an unknown-reference error (SPEC §9)."""
+    return Finding('W', 'W217', path,
+        f'{where} still names {_set_aside_label(entry)}, which was '
+        f'{set_aside_words(entry)}. Take the reference out, or write the plain name; '
+        'the record itself is kept in that folder.')
+
+
+def _check_set_aside_references(registry: Registry, findings: list[Finding]) -> None:
+    """W217: a record that still names someone or something the owner set
+    aside: a link, a `people:` entry, a claim's `persons:` or `roles:`, an
+    event's `subjects:`, a question's `refs:`. One warning per file and id,
+    with its lines. Read only when something has been set aside.
+
+    The text of each record is searched for the ids themselves, so every way
+    a record can name one is found without each check knowing about set-aside
+    folders; `all_known_ids` and `has_person` count the ids, so none of those
+    checks reports one as unknown (E004/E005) and `--mint-stubs` mints
+    nothing for them. A generated view, and a generated region inside the
+    owner's file, is left out: the next `fha views refresh` rewrites it."""
+    if not registry.set_aside:
+        return
+    pattern = re.compile(
+        r'(?<![0-9A-Za-z])('
+        + '|'.join(re.escape(i) for i in sorted(registry.set_aside, key=len, reverse=True))
+        + r')(?![0-9A-Za-z])', re.I)
+    root = registry.archive_root
+    paths: list[Path] = []
+    for top in _SET_ASIDE_REFERENCE_DIRS:
+        paths += sorted(walk_files(root / top, suffix='.md'))
+    paths += [p for p in place_page_files(root) if p not in paths]
+    for path in paths:
+        if is_template_file(path) or not registry.reports_on(path):
+            continue
+        text = read_text_or_report(path)
+        if text is None or not pattern.search(text) or is_generated_text(text):
+            continue
+        lines = text.splitlines()
+        in_region = generated_region_line_mask(lines)
+        found: dict[str, list[int]] = {}
+        for k, line in enumerate(lines):
+            if in_region[k]:
+                continue
+            for m in pattern.finditer(line):
+                found.setdefault(normalize_id(m.group(1)), []).append(k + 1)
+        for rid, at in sorted(found.items()):
+            at = sorted(set(at))
+            shown = ', '.join(str(n) for n in at[:5]) + (' and more' if len(at) > 5 else '')
+            where = f'Line{"s" if len(at) > 1 else ""} {shown}'
+            findings.append(_set_aside_finding(path, registry.set_aside[rid], where))
+
+
 # ── W203: the optional sections a person's page turns on (SPEC §9) ────────
 
 def _check_page_sections(registry: Registry, findings: list[Finding]) -> None:
@@ -7029,7 +7114,13 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
             g['albums'].add(album_name_key(name))
         if is_related_keyword(keyword):
             target = related_keyword_target(keyword)
-            if target and target in known:
+            if target and target in registry.set_aside:
+                if (path, keyword) not in reported_bad:
+                    reported_bad.add((path, keyword))
+                    findings.append(_set_aside_finding(
+                        _photo_finding_path(registry, path), registry.set_aside[target],
+                        f'The photo {path}\'s `{keyword}`'))
+            elif target and target in known:
                 g['related'].add(target)
             elif (path, keyword) not in reported_bad:
                 reported_bad.add((path, keyword))
@@ -8322,7 +8413,9 @@ def _check_reverse_inventory(
     """Detect files carrying known S-ids that are absent from source inventories."""
     documents_root = _mapped_root('documents', registry)
     if documents_root.exists():
-        for file_path in sorted(p for p in documents_root.rglob('*') if p.is_file()):
+        # A set-aside source's files sit in `_set-aside/` (SPEC §12.1): not
+        # the archive's documents, never an inventory finding.
+        for file_path in sorted(p for p in walk_documents(documents_root) if p.is_file()):
             parsed = parse_filename(file_path)
             if not parsed or parsed.get('id_type') != 'S':
                 continue
@@ -8351,6 +8444,10 @@ def _files_to_keyword_scan(alias: str, root: Path, registry: Registry):
     whole. A malformed `photos_ignore:` prunes nothing here rather than
     guessing, and `fha photoindex` is where the human sees the parse error.
     """
+    if alias == 'documents':
+        # The set-aside files' keywords name the set-aside source, rightly.
+        yield from (p for p in walk_documents(root) if p.is_file())
+        return
     if alias != 'photos':
         yield from (p for p in root.rglob('*') if p.is_file())
         return
@@ -8417,6 +8514,14 @@ def _check_embedded_source_keywords(registry: Registry, findings: list[Finding])
         inventory_sid = inventory_by_alias.get(alias_path or '')
         for keyword_sid in keyword_sids:
             source_path = registry.source_paths.get(keyword_sid, registry.archive_root)
+            if keyword_sid in registry.set_aside and keyword_sid not in registry.source_paths:
+                # Its source was set aside (SPEC §9) and the file stayed: a
+                # photo never moves, and a file a staying record lists stays.
+                findings.append(_set_aside_finding(
+                    registry.source_paths.get(inventory_sid, registry.archive_root),
+                    registry.set_aside[keyword_sid],
+                    f'The embedded `SOURCE:` keyword of {alias_path or disk_path}'))
+                continue
             if inventory_sid and inventory_sid != keyword_sid:
                 findings.append(Finding('E', 'E012', source_path,
                     f'Embedded SOURCE {keyword_sid} disagrees with inventory source '

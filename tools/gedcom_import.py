@@ -148,6 +148,7 @@ from _lib import (
     render_person_body_scaffold,  # the full §16 profile body every new person record gets
     link_list_lines,
     normalize_id,
+    read_set_aside,
     stub_slug_name,
     surname_frontmatter_line,
     person_alias_mirror,
@@ -1144,6 +1145,7 @@ class ImportPlan:
     gone_facts: list[str] = field(default_factory=list)          # plain lines, as are the four below
     gone_people: list[str] = field(default_factory=list)
     removed_people: list[str] = field(default_factory=list)
+    set_aside_people: list[str] = field(default_factory=list)    # removed, but set aside (SPEC §9)
     name_changes: list[str] = field(default_factory=list)
     death_now: list[str] = field(default_factory=list)
     confirmed: int = 0                     # likely matches he said yes to (`--confirm-matches`)
@@ -1771,6 +1773,7 @@ class _PriorPerson:
     windows: list[tuple[int, int]] = field(default_factory=list)
     uid: str = ''
     note: str = ''                 # 'split': the ids the statements name
+    set_aside_on: str = ''         # 'removed' because he set the person aside: the day (SPEC §9)
 
     @property
     def ident(self) -> str:
@@ -2079,6 +2082,14 @@ def _read_prior_imports(archive_root: Path, fha_config: dict, record_paths: list
     # numbers win would be a coin toss and a match he confirmed forgotten.
     priors.sort(key=lambda p: (p.imported, len(updated.get(p.sid, ())), p.sid),
                 reverse=True)
+    # A record that is gone because he set the person aside (SPEC §9) is
+    # matched as a removed one, so it is not imported again, and is named as
+    # set aside rather than as deleted.
+    gone = read_set_aside(archive_root)
+    for prior in priors:
+        for person in prior.people:
+            if person.state == 'removed' and person.pid in gone:
+                person.set_aside_on = gone[person.pid].date or '?'
     return priors, unreadable
 
 
@@ -2512,7 +2523,15 @@ def _who(person: _PriorPerson) -> str:
     if not person.pid:
         return name
     removed = ', a record you removed' if person.state == 'removed' else ''
+    if person.set_aside_on:
+        removed = f', a record you set aside{_set_aside_day(person)}'
     return f'{name} ({fmt_id_display(person.pid)}{removed})'
+
+
+def _set_aside_day(person: _PriorPerson) -> str:
+    """' on 14 December 2026' for a person he set aside, '' when no day is known."""
+    day = person.set_aside_on
+    return f' on {humanize_edtf(day)}' if day and day != '?' else ''
 
 
 def _sex_differs(new: _Incoming, old: _PriorPerson) -> bool:
@@ -3146,7 +3165,12 @@ def _plan_update(plan: ImportPlan, incoming: list[_Incoming], lineage: list[_Pri
     plan.gone_facts, plan.gone_people = gone_facts, list(gone_people.values())
     plan.removed_people = [
         f'{xref} {stub_of[xref].name or "(no name)"} (was {fmt_id_display(m.pid)})'
-        for xref, m in matches.items() if m.person.state == 'removed']
+        for xref, m in matches.items()
+        if m.person.state == 'removed' and not m.person.set_aside_on]
+    plan.set_aside_people = [
+        f'{xref} {stub_of[xref].name or "(no name)"} (was {fmt_id_display(m.pid)}): '
+        f'set aside{_set_aside_day(m.person)}, not imported again'
+        for xref, m in matches.items() if m.person.set_aside_on]
     plan.name_changes, plan.death_now = name_changes, death_now
     plan.placed = [(xref, m.pid, stub_of[xref].name or 'unknown', m.how)
                    for xref, m in matches.items() if m.person.state == 'present']
@@ -4535,6 +4559,8 @@ def _update_plan_lines(plan: ImportPlan, *, capped: bool, applied: bool = False,
     lines += section(f'People you removed that the earlier import had added '
                      f'({len(plan.removed_people):,}); they are not added back:',
                      plan.removed_people)
+    lines += section(f'People you set aside that the earlier import had added '
+                     f'({len(plan.set_aside_people):,}):', plan.set_aside_people)
     lines += section(f'Names that differ in the newer file ({len(plan.name_changes):,}); '
                      'your records keep their names:', plan.name_changes)
     lines += section(f'The newer file records a death for {len(plan.death_now):,} '
@@ -5113,6 +5139,7 @@ def run_import(archive_root: Path, fha_config: dict, ged_path: Path, *,
             'gone_facts': list(plan.gone_facts),
             'gone_people': list(plan.gone_people),
             'removed_people': list(plan.removed_people),
+            'set_aside_people': list(plan.set_aside_people),
             'name_changes': list(plan.name_changes),
             'death_now': list(plan.death_now),
         })

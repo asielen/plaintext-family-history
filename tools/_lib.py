@@ -400,6 +400,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                              contradicts: pair, shared by lint.py's
 #                              --spawn-questions and confirm.py's xref write
 #    scan_ids_in_tree          - full-tree scan used by id mint for collision checking
+#    read_set_aside            - {id: SetAside} from set-aside/*/MANIFEST.md (SPEC §9), the
+#                                readers' one view of what the owner set aside
+#    set_aside_manifest_block  - the manifest's YAML block, the shape read_set_aside reads
+#    set_aside_words           - "set aside on 14 December 2026: set-aside/…/MANIFEST.md"
 #
 #  Filename / path helpers
 #    is_working_copy           - WORKING_COPY marker present at archive root?
@@ -654,6 +658,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #  Walking a tree that might not open
 #    unreadable_dir_recorder   - os.walk onerror collector: the folders it failed on
 #    walk_files                - rglob replacement WITH that error seam
+#    walk_documents            - walk_files over a documents root, its _set-aside/ folder left out
 #    unreadable_dir_hold_mtimes - times to hold a cache behind so it reads 'stale'
 #
 #  Archive freshness
@@ -13988,6 +13993,136 @@ def scan_ids_in_tree(archive_root: str | Path) -> set[str]:
     return found
 
 
+# ── Set-aside records (SPEC §9 "Setting aside", TOOLING §3g) ─────────────────
+#
+# A branch the owner set aside sits in `set-aside/{yyyy-mm-dd}_{slug}/` at the
+# archive root, its records under the paths they had, with a MANIFEST.md that
+# says in words what went and why, then one ```yaml block. The readers (lint,
+# find, reconcile, the photo catalog, gedcom import) need only which ids went,
+# when, and where the manifest is, so a leftover link to Edwin Pryor reads as
+# "set aside on 14 December 2026", never as a broken link or a stub to mint.
+#
+# The YAML block's shape, which `fha set-aside --apply` writes through
+# `set_aside_manifest_block` (it adds its moves and edits as further keys,
+# which the readers ignore):
+#
+#   date: 2026-12-14
+#   reason: From an online tree; the tie to the Hartleys was disproved
+#   command: fha set-aside --group-of p-pk4bz9swq7 --reason "..."
+#   records:                       # every person, source and event set aside
+#     - id: p-pk4bz9swq7
+#       name: Edwin Pryor
+#       path: people/stubs/pryor__edwin_p-pk4bz9swq7.md   # its path before
+#   claims:                        # the claims that left with them
+#     - id: c-...
+#       source: s-...
+
+SET_ASIDE_DIR = 'set-aside'
+DOCUMENTS_SET_ASIDE_DIR = '_set-aside'
+SET_ASIDE_MANIFEST = 'MANIFEST.md'
+
+_SET_ASIDE_DATE_RE = re.compile(r'^(\d{4}-\d{2}-\d{2})(?:_|$)')
+_MANIFEST_YAML_RE = re.compile(r'^```ya?ml[ \t]*\n(.*?)^```[ \t]*$', re.M | re.S)
+
+
+class SetAside(NamedTuple):
+    """One id the owner set aside: where it went, and when.
+
+    `folder` and `manifest` are archive-relative POSIX paths
+    (`set-aside/2026-12-14_pryor`, `set-aside/2026-12-14_pryor/MANIFEST.md`);
+    `date` is `yyyy-mm-dd`, or '' when neither the manifest nor the folder
+    name gives one; `name` and `path` are the manifest's, '' when not given."""
+    id: str
+    folder: str
+    date: str
+    manifest: str
+    name: str = ''
+    path: str = ''
+
+
+def set_aside_manifest_block(date: str, reason: str, command: str,
+                             records: list[dict], claims: list[dict] = ()) -> str:
+    """The fenced YAML block a set-aside folder's MANIFEST.md carries, in the
+    shape `read_set_aside` reads: `records` are dicts with `id` and, where
+    known, `name` and `path`; `claims` dicts with `id` and `source`."""
+    _require_yaml()
+    data = {'date': date, 'reason': reason, 'command': command,
+            'records': [dict(r) for r in records]}
+    if claims:
+        data['claims'] = [dict(c) for c in claims]
+    body = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=1000)
+    return f'```yaml\n{body}```\n'
+
+
+def _read_set_aside_manifest(path: Path) -> dict:
+    """The manifest's YAML block as a dict; {} when the file is missing, will
+    not read, has no block, or the block is not a mapping (the folder's own
+    file names and its dated name still say what went and when)."""
+    try:
+        text = path.read_text(encoding='utf-8-sig')
+    except (OSError, UnicodeDecodeError):
+        return {}
+    m = _MANIFEST_YAML_RE.search(text.replace('\r\n', '\n'))
+    if not m:
+        return {}
+    try:
+        data = safe_load_yaml(m.group(1))
+    except Exception:   # a hand-damaged block: fall back to the file names
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
+    """{id: SetAside} for every person, source, event and claim set aside.
+
+    Read from each `set-aside/*/MANIFEST.md`'s `records:` and `claims:`, and
+    from the record files in the folder (an id in a file name counts even
+    when the manifest is damaged or lost). The date is the manifest's
+    `date:`, else the folder name's. An id set aside twice (put back, then
+    set aside again) answers with the latest folder. Never raises: no
+    `set-aside/` folder, or one that will not open, is {}."""
+    base = Path(archive_root) / SET_ASIDE_DIR
+    try:
+        folders = sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith('.'))
+    except OSError:
+        return {}
+    out: dict[str, SetAside] = {}
+    dated: list[tuple[str, str, dict[str, SetAside]]] = []
+    for folder in folders:
+        rel = f'{SET_ASIDE_DIR}/{folder.name}'
+        manifest = f'{rel}/{SET_ASIDE_MANIFEST}'
+        data = _read_set_aside_manifest(folder / SET_ASIDE_MANIFEST)
+        m = _SET_ASIDE_DATE_RE.match(folder.name)
+        date = str(data.get('date') or '').strip()[:10] or (m.group(1) if m else '')
+        here: dict[str, SetAside] = {}
+        for key in ('records', 'claims'):
+            entries = data.get(key)
+            for entry in entries if isinstance(entries, list) else []:
+                raw = entry.get('id') if isinstance(entry, dict) else entry
+                rid = normalize_id(str(raw or '').strip())
+                if not is_valid_id(rid):
+                    continue
+                name = str(entry.get('name') or '') if isinstance(entry, dict) else ''
+                path = str(entry.get('path') or '') if isinstance(entry, dict) else ''
+                here[rid] = SetAside(rid, rel, date, manifest, name, path)
+        for path in walk_files(folder, suffix='.md'):
+            parsed = parse_filename(path)
+            rid = normalize_id(parsed['id_str']) if parsed and parsed.get('id_str') else ''
+            if rid and is_valid_id(rid) and rid not in here:
+                here[rid] = SetAside(rid, rel, date, manifest)
+        dated.append((date, folder.name, here))
+    for _date, _name, here in sorted(dated, key=lambda d: (d[0], d[1])):
+        out.update(here)
+    return out
+
+
+def set_aside_words(entry: SetAside) -> str:
+    """'set aside on 14 December 2026: set-aside/2026-12-14_pryor/MANIFEST.md',
+    the one way every reader names a set-aside id's whereabouts."""
+    when = f' on {humanize_edtf(entry.date)}' if entry.date else ''
+    return f'set aside{when}: {entry.manifest}'
+
+
 # ── Which sources a text search can see inside (#46) ─────────────────────────
 
 def file_entry_carries_text(
@@ -15099,7 +15234,7 @@ def warm_page_text_cache(
     docs = resolve_path('documents', fha_config, archive_root)
     if not docs.is_dir():
         return 0
-    pages = [p for p in walk_files(docs) if is_markup_text_file(p)]
+    pages = [p for p in walk_documents(docs) if is_markup_text_file(p)]
     cache = PageTextCache(archive_root) if pages or (
         Path(archive_root) / '.cache' / 'page-text.sqlite').exists() else None
     if cache is None or cache.conn is None:
@@ -24226,7 +24361,8 @@ def unreadable_dir_recorder(into: list):
     return note
 
 
-def walk_files(root: Path, suffix: str | None = None, on_error=None):
+def walk_files(root: Path, suffix: str | None = None, on_error=None,
+               skip_top: Iterable[str] = ()):
     """Yield the files under `root`, with the error seam `rglob` does not have.
 
     The drop-in replacement for `root.rglob('*')` / `root.rglob('*.md')` in
@@ -24241,16 +24377,33 @@ def walk_files(root: Path, suffix: str | None = None, on_error=None):
 
     Order is `os.walk`'s, not sorted - callers that need a stable order sort
     the result, exactly as they had to with `rglob`.
+
+    `skip_top` names folders directly under `root` that are not walked at
+    all (case as the disk folds it): a documents walk passes
+    `DOCUMENTS_SET_ASIDE_DIR`, so the files of a set-aside source are never
+    read as the archive's own (SPEC §12.1, `walk_documents`).
     """
     if not root.is_dir():
         return
     want = suffix.lower() if suffix else None
-    for dirpath, _dirnames, filenames in os.walk(root, onerror=on_error):
+    skip = {os.path.normcase(name) for name in skip_top}
+    for dirpath, dirnames, filenames in os.walk(root, onerror=on_error):
         here = Path(dirpath)
+        if skip and here == root:
+            dirnames[:] = [d for d in dirnames if os.path.normcase(d) not in skip]
         for name in filenames:
             if want is not None and not name.lower().endswith(want):
                 continue
             yield here / name
+
+
+def walk_documents(documents_root: Path, suffix: str | None = None, on_error=None):
+    """`walk_files` over a documents root, leaving out its `_set-aside/`
+    folder: the files of a source the owner set aside (SPEC §12.1) are not
+    the archive's documents, so no walk files, heals, searches or reports
+    them as unlisted. A backup still copies them (it walks the root itself)."""
+    return walk_files(documents_root, suffix=suffix, on_error=on_error,
+                      skip_top=(DOCUMENTS_SET_ASIDE_DIR,))
 
 
 # `walk_files`/`unreadable_dir_recorder` close the "a folder that would not

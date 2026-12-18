@@ -29,7 +29,10 @@ photo side's embedded SOURCE: keyword re-match):
 
 A reverse pass reports on-disk files whose filename carries an S-id that no
 record inventory lists (TOOLING §9 "log as new"), grouped by source, naming
-`fha process --more` as the attach path.
+`fha process --more` as the attach path. A file carrying the id of a source
+the owner set aside (SPEC §9, `_lib.read_set_aside`) is that record's, and is
+said as set aside instead; the documents root's own `_set-aside/` folder is
+not walked at all (`_lib.walk_documents`).
 
 Photos filed on source records (#289) heal from the records' side too, by
 one rule (owner decision). A photo is never renamed by fha (SPEC §12.1/§13),
@@ -151,6 +154,10 @@ from _lib import (
     resolve_root_arg,
     unreadable_dir_recorder,
     walk_files,
+    walk_documents,
+    read_set_aside,
+    set_aside_words,
+    DOCUMENTS_SET_ASIDE_DIR,
     write_text_exact_atomic,
     yaml_inline,
     safe_load_yaml,
@@ -259,7 +266,9 @@ def _disk_index(documents_root: Path, unreadable: list[Path]) -> dict[str, list[
     list rather than heal from a partial picture.
     """
     by_name: dict[str, list[Path]] = {}
-    for p in walk_files(documents_root, on_error=unreadable_dir_recorder(unreadable)):
+    # `_set-aside/` holds the files of sources the owner set aside (SPEC
+    # §12.1): never healed onto, never reported unlisted.
+    for p in walk_documents(documents_root, on_error=unreadable_dir_recorder(unreadable)):
         if p.is_file():
             by_name.setdefault(p.name, []).append(p)
     return by_name
@@ -293,7 +302,7 @@ def _plan(
     unreadable: list[Path] = []
     by_name = _disk_index(documents_root, unreadable)
     if unreadable:
-        return {'heals': {}, 'ambiguous': [], 'missing': [], 'unlisted': {},
+        return {'heals': {}, 'ambiguous': [], 'missing': [], 'unlisted': {}, 'set_aside': {},
                 'unreadable_dirs': unreadable}
     by_sid: dict[str, list[Path]] = {}
     for paths in by_name.values():
@@ -419,6 +428,8 @@ def _plan(
     # Reverse pass (TOOLING §9 "log as new"): on-disk S-id files no record
     # lists - judged against the POST-heal alias set built above.
     unlisted: dict[str, list[str]] = {}
+    set_aside_files: dict[str, list[str]] = {}
+    gone = read_set_aside(archive_root)
     for sid, paths in by_sid.items():
         if sid in malformed_sids:
             # A source record with this S-id EXISTS but could not be parsed
@@ -430,10 +441,16 @@ def _plan(
         for p in paths:
             alias = path_to_alias(p, 'documents', fha_config, archive_root)
             if alias.replace('\\', '/') not in listed_aliases:
-                unlisted.setdefault(sid, []).append(alias)
+                # A file of a source the owner set aside (SPEC §9) that was
+                # left outside `_set-aside/`: it is that record's, not an
+                # unlisted file to attach.
+                bucket = set_aside_files if sid in gone else unlisted
+                bucket.setdefault(sid, []).append(alias)
 
     return {'heals': heals, 'ambiguous': ambiguous, 'missing': missing,
-            'unlisted': unlisted, 'unreadable_dirs': []}
+            'unlisted': unlisted, 'unreadable_dirs': [],
+            'set_aside': {sid: (gone[sid], aliases)
+                          for sid, aliases in set_aside_files.items()}}
 
 
 # -- Photos filed on source records (#289) -------------------------------------
@@ -1161,6 +1178,13 @@ def run_reconcile(
                 result.add('warning', line)
             for line in missing:
                 result.add('warning', line)
+            for sid, (entry, aliases) in sorted(plan['set_aside'].items()):
+                result.add('info',
+                           f'{", ".join(sorted(aliases))} carries {fmt_id_display(sid)}, '
+                           f'which was {set_aside_words(entry)}. It is left where it is; '
+                           f'to keep it with the record, move it into '
+                           f'{DOCUMENTS_SET_ASIDE_DIR}/{entry.folder.split("/", 1)[-1]}/ '
+                           'in your documents folder.')
             for sid, aliases in sorted(unlisted.items()):
                 shown = ', '.join(sorted(aliases))
                 result.add('warning',

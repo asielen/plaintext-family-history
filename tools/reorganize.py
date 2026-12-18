@@ -113,6 +113,7 @@ from _lib import (
     resolve_root_arg,
     unreadable_dir_recorder,
     walk_files,
+    walk_documents,
     write_text_exact_atomic,
     yaml_inline,
     safe_load_yaml,
@@ -474,7 +475,7 @@ def _plan(archive_root: Path, fha_config: dict, documents_root: Path,
     target): a clash is refused into `problems` and nothing is overwritten.
     """
     unreadable: list[Path] = []
-    for _ in walk_files(documents_root, on_error=unreadable_dir_recorder(unreadable)):
+    for _ in walk_documents(documents_root, on_error=unreadable_dir_recorder(unreadable)):
         pass
     sources_dir = archive_root / 'sources'
     for _ in walk_files(sources_dir, suffix='.md', on_error=unreadable_dir_recorder(unreadable)):

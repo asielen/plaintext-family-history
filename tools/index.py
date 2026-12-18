@@ -154,6 +154,7 @@ from _lib import (
     update_path_manifest,
     vital_subjects,
     walk_files,
+    SET_ASIDE_DIR,
     warm_page_text_cache,
     write_path_manifest,
     safe_load_yaml,
@@ -2307,7 +2308,10 @@ def _index_citations(
     packet_out_root = archive_root / 'out'
     cited_cids: set[str] = set()
     pages = set(place_page_files(archive_root))
-    for path in walk_files(archive_root, suffix='.md', on_error=on_error):
+    # `set-aside/` holds the records the owner set aside (SPEC §9): out of
+    # the archive, so their links are not citations either (TOOLING §3g).
+    for path in walk_files(archive_root, suffix='.md', on_error=on_error,
+                           skip_top=(SET_ASIDE_DIR,)):
         if '.cache' in path.parts:
             continue
         if path.is_relative_to(packet_out_root):
@@ -3823,7 +3827,8 @@ def _scan_md_for(archive_root: Path, probes: set[str],
     found: dict[Path, set[str]] = {}
     packet_out_root = archive_root / 'out'
     for path in walk_files(archive_root, suffix='.md',
-                           on_error=unreadable_dir_recorder(unreadable)):
+                           on_error=unreadable_dir_recorder(unreadable),
+                           skip_top=(SET_ASIDE_DIR,)):
         if '.cache' in path.parts or path.is_relative_to(packet_out_root):
             continue
         try:

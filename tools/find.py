@@ -132,6 +132,10 @@ from _lib import (
     unsaved_image_checker_for_index,
     unreadable_dir_recorder,
     walk_files,
+    walk_documents,
+    read_set_aside,
+    set_aside_words,
+    SET_ASIDE_DIR,
     ID_RE,
     american_soundex,
     claim_is_own_vital,
@@ -968,7 +972,8 @@ def _find_by_scan(id_str: str, archive_root: Path) -> int:
     unreadable: list[Path] = []
     candidates = [
         p for p in walk_files(
-            archive_root, on_error=unreadable_dir_recorder(unreadable))
+            archive_root, on_error=unreadable_dir_recorder(unreadable),
+            skip_top=(SET_ASIDE_DIR,))
         if p.is_file()
         and p.suffix.lower() in ('.md', '.yaml', '.yml', '.txt')
         and '.cache' not in p.parts
@@ -1334,8 +1339,10 @@ def _find_text(
         if not scan_dir.is_dir():
             continue
         suffixes = tuple(g.lstrip('*').lower() for g in globs)
+        # The documents root without its `_set-aside/` folder (SPEC §12.1).
+        walk = walk_documents if scan_dir == docs_root else walk_files
         files = sorted(
-            f for f in walk_files(scan_dir, on_error=text_on_error)
+            f for f in walk(scan_dir, on_error=text_on_error)
             if f.name.lower().endswith(suffixes)
         )
         pages = [f for f in files if is_markup_text_file(f)]
@@ -3844,6 +3851,17 @@ def find_by_id(
         return EXIT_FAILURE
 
     id_type = id_type_of(id_str)
+
+    # A record the owner set aside (SPEC §9) is not in the record trees any
+    # more, so the index and a scan would answer "not found" for someone who
+    # is safe in a dated folder. Said first, unless the record has been put
+    # back by hand at the path it had.
+    gone = read_set_aside(archive_root).get(id_str)
+    if gone is not None and not (gone.path and (archive_root / gone.path).is_file()):
+        print(f'{id_str}: {set_aside_words(gone)}')
+        if gone.name:
+            print(f'  name: {gone.name}')
+        return EXIT_CLEAN
 
     fresh = _index_is_fresh(archive_root)
     if not fresh:
