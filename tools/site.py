@@ -515,9 +515,11 @@ from _lib import (
     roles_by_person,
     same_fact_records_disagree,
     fact_certainty,
+    evidence_copy_group,
     fact_evidence_key,
     CERTAINTY_DISAGREE,
     CERTAINTY_SETTLED,
+    source_copy_groups,
     source_original,
     ID_RE,
     spouse_parties,
@@ -11181,6 +11183,9 @@ class _SiteBuilder:
         self._facts_by_place: dict[str, list] | None = None
         self._record_steps: tuple[dict, dict] | None = None
         self._source_claim_counts: dict[str, int] = {}
+        # Which records are copies of one record (`copy_of:`), read once
+        # (`_source_copy_map`).
+        self._copy_map: dict[str, str] | None = None
         # And how many of them differ from a person's page (the red mark on
         # a record row), filled at the same time.
         self._source_differ_counts: dict[str, int] = {}
@@ -11594,6 +11599,10 @@ class _SiteBuilder:
         # living/restricted person, rendering the literal name would leak it.
         # Kept so render_token can fail closed on that case (SPEC §21).
         self._alias_candidates: dict[str, set[str]] = idx
+        # Copies of one record (`copy_of:`), read before the first page: the
+        # same on both sites, so `fha site --both` never sees it worked out
+        # on a page that read something that differs.
+        self._source_copy_map()
         # A restricted name variant (deadname) is stored mangled in the index
         # alias table (as the stringified mapping), so `[[prior name]]` would not
         # resolve there. Register its value here so the link still resolves to
@@ -14902,6 +14911,10 @@ class _SiteBuilder:
             # page: only events the shared reader shows (SPEC §21a).
             'events': [self._markup(self._event_link(eid, page_dir))
                        for eid in self._events_of_source(sid)],
+            # The other copies of this record (`copy_of:`, SPEC A.6), each
+            # linking its page: only copies a reader can open here.
+            'copies': [self._markup(self._source_link(other, page_dir))
+                       for other in self._other_copies(sid)],
             # Workbench-only (template gates on `workbench`): S-id + record path,
             # the record-bar suggested-claims pointer, and the ## Notes render.
             # as_posix: the index stores the path with the building OS's
@@ -15385,7 +15398,9 @@ class _SiteBuilder:
         are related only when the same person is named in both. A place a
         shared build withholds is never the link. `repository:` says where a record is
         kept or was found, so it links nothing. Only records with a page
-        (a record kept for the dead that names the living among them)."""
+        (a record kept for the dead that names the living among them). A
+        copy of this same record (`copy_of:`) is named in Key facts as
+        another copy, so it is not listed again here."""
         def listable(other: str) -> bool:
             return other != sid and other in self.source_pages
 
@@ -15446,13 +15461,15 @@ class _SiteBuilder:
                     year and papers != 9999 and papers > _SAME_TIME_PAPERS)
                     else 'Same place and time')
         chosen: list[tuple[str, str]] = []
+        own = self._copy_key(sid)
         for group in (found, household, nearby):
             # Nearest paper first, then nearest fact: two facts in the same
             # year say less when one was written down fifty years later.
             key = (lambda o: gap(o)[:1] + (near_gap.get(o, 9999),) + gap(o)[1:]
                    ) if group is nearby else gap
             for other in sorted(group, key=key):
-                if other not in dict(chosen) and len(chosen) < 4:
+                if (other not in dict(chosen) and len(chosen) < 4
+                        and self._copy_key(other) != own):
                     chosen.append((other, group[other]))
         if chosen:
             self._related_pending[sid] = chosen
@@ -15644,6 +15661,15 @@ class _SiteBuilder:
         at = bisect.bisect_left(dated, mine)
         if at >= len(dated) or dated[at] != mine:
             return None, None
+        if self._source_copy_map():
+            # Copies of one record (`copy_of:`) are one step, its first copy
+            # in date order: a certificate never steps to its own copy.
+            firsts: dict[str, str] = {}
+            for entry in dated:
+                firsts.setdefault(self._copy_key(entry[2]), entry[2])
+            keys = list(firsts)
+            i = keys.index(self._copy_key(sid))
+            return tuple(firsts[keys[j]] if 0 <= j < len(keys) else None for j in (i - 1, i + 1))
         return tuple(dated[i][2] if 0 <= i < len(dated) else None for i in (at - 1, at + 1))
 
     def _source_photo_href(self, sid: str, page_dir: Path) -> str | None:
@@ -16618,19 +16644,24 @@ class _SiteBuilder:
             if sid in self.source_meta and sid in self.source_pages:
                 self._footnote_number(sid)
         sources = self._footnote_list(page_dir)
-        # The shared "Restricted" line is not a record a reader can open.
-        record_count = sum(1 for sid in self._footnote_seq if sid not in _WITHHELD_KEYS)
+        # The shared "Restricted" line is not a record a reader can open, and
+        # copies of one record (`copy_of:`) count once.
+        record_count = self._record_count(self._footnote_seq)
         # The member records as record rows (its tag or its scan, its date,
-        # kind and where it is held), each the target of its footnote number.
+        # kind and where it is held), each the target of its footnote number;
+        # a record's copies share its row.
         record_rows = []
         for entry in sources:
             if entry.get('sid'):
                 record_rows.append({**self._record_row(entry['sid'], page_dir),
                                     'num': entry['num'], 'id': f'fn-{entry["num"]}',
-                                    **_NOT_A_PERSON_PAGE})
+                                    '_sid': entry['sid'], **_NOT_A_PERSON_PAGE})
             else:
                 record_rows.append({'num': entry['num'], 'id': f'fn-{entry["num"]}',
                                     'title': '', 'html': entry['html']})
+        record_rows = self._fold_copy_rows(record_rows)
+        for r in record_rows:
+            r.pop('_sid', None)
         evidence = self._event_evidence(view, page_dir)
 
         # The member records' pictures and the photos marked `RELATED: e-…`
@@ -18639,6 +18670,8 @@ class _SiteBuilder:
         rec['source_class'] = (src['source_class'] if src is not None else '') or ''
         rec['source_type'] = (src['source_type'] if src is not None else '') or ''
         rec['original_source'] = self._source_obtained(r['source_id'])
+        # Copies of one record (`copy_of:`) are one piece of evidence.
+        rec['copy_group'] = evidence_copy_group(self._source_copy_map(), rec)
         if r['type'] == 'marriage':
             rec['couple'] = frozenset(spouse_parties(claim_role_pairs(
                 (p['person_id'], p['role']) for p in self.conn.execute(
@@ -19108,9 +19141,11 @@ class _SiteBuilder:
         """The records of one version, each named once and linked to its
         claim's row: "the 1850 census, Easton birth register". An index or
         transcription made from another record says so, and that it counts
-        once; a record of low confidence only says so."""
+        once; so does a copy of a record named before it (`copy_of:`); a
+        record of low confidence only says so."""
         parts: list[str] = []
         seen: set[str] = set()
+        first_copy: dict[str, str] = {}
         for rec in version:
             sid = normalize_id(str(rec.get('source_id') or ''))
             if sid in seen:
@@ -19118,9 +19153,15 @@ class _SiteBuilder:
             seen.add(sid)
             part = self._fact_note_line(rec, page_dir)
             original = rec.get('original_source')
+            group = rec.get('copy_group') or ''
             if original:
                 part += (f' (made from {self._fact_note_title({"source_id": original})}, '
                          'counted once)')
+            elif group and group in first_copy:
+                part += (f' (another copy of {self._fact_note_title({"source_id": first_copy[group]})}, '
+                         'counted once)')
+            elif group:
+                first_copy[group] = sid
             if all(r.get('confidence') == 'low' for r in version
                    if normalize_id(str(r.get('source_id') or '')) == sid):
                 part += ' (low confidence)'
@@ -20507,7 +20548,8 @@ class _SiteBuilder:
         """(the citation, how many records) for a row standing for `claims`
         (rows or dicts with `id` and `source_id`): one record's number when
         one record the reader can open backs it, "(14 records)" for more,
-        counting each record once. A record with no page on this site (a
+        counting each record once, and copies of one record (`copy_of:`)
+        as one. A record with no page on this site (a
         withheld source) is not counted, and a row resting only on such
         records cites `r` as the timeline always has (the restricted
         mark)."""
@@ -20521,13 +20563,14 @@ class _SiteBuilder:
                 continue
             sids.append(sid)
             one = one or c
-        if len(sids) >= 2:
+        n = self._record_count(sids)
+        if n >= 2:
             return (self._markup(f'<span class="tl-count">'
-                                 f'{site_milestones.count_words(len(sids))}</span>'), len(sids))
+                                 f'{site_milestones.count_words(n)}</span>'), n)
         c = one or r
         if not c['source_id']:
-            return '', len(sids)
-        return self._markup(self._cite_claim(c['id'], c['source_id'], page_dir)), len(sids)
+            return '', n
+        return self._markup(self._cite_claim(c['id'], c['source_id'], page_dir)), n
 
     def _milestone_date_html(self, raw):
         """A row's date in words on both sites (`_date_words_html`), with the
@@ -22952,9 +22995,15 @@ class _SiteBuilder:
                          if not says else '',
                 'says': says, 'set_aside': s.get('set_aside') or [],
                 'year': year, 'decade': f'{year[:3]}0' if year else 'undated',
-                'sort_date': mid.replace('-', '') if year else '', 'first_day': lo})
+                'sort_date': mid.replace('-', '') if year else '', 'first_day': lo,
+                '_sid': sid})
             rows.append(row)
         rows.sort(key=lambda r: (r['sort_date'] or '99999999', r['first_day'], r['num']))
+        # Copies of one record (`copy_of:`) are one row, which names the
+        # others and holds their footnote anchors, and count once.
+        rows = self._fold_copy_rows(rows)
+        for r in rows:
+            r.pop('_sid', None)
         # Records that only mention the person (no fact of theirs on them)
         # fold under "Also linked" (#838), once at least one record does say
         # something about them; the list's pager and filters work on the rest.
@@ -29469,8 +29518,9 @@ class _SiteBuilder:
         for sid in listed:
             self._footnote_number(sid)
         sources = self._footnote_list(page_dir)
-        # The shared "Restricted" line is not a record a reader can open.
-        record_count = sum(1 for sid in self._footnote_seq if sid not in _WITHHELD_KEYS)
+        # The shared "Restricted" line is not a record a reader can open, and
+        # copies of one record (`copy_of:`) count once.
+        record_count = self._record_count(self._footnote_seq)
         self._footnotes = None
         self._footnote_seq = []
 
@@ -29526,6 +29576,7 @@ class _SiteBuilder:
             if sid and sid in self.source_pages and sid in self.source_meta:
                 r = self._record_row(sid, page_dir)
                 r.update({'num': s['num'], 'id': f"fn-{s['num']}", **_NOT_A_PERSON_PAGE,
+                          '_sid': sid,
                           '_order': (0, self.source_meta[sid]['date_min'] or '9999',
                                      fold_accents(self.source_meta[sid]['title'] or '').lower())})
                 records.append(r)
@@ -29535,9 +29586,13 @@ class _SiteBuilder:
         # Listed in the order of their dates, each keeping its own number (the
         # footnotes above count in the order the page cites them, so the
         # numbers alone would jump about in time). A line with no record to
-        # open (the shared "Restricted" line) closes the list.
+        # open (the shared "Restricted" line) closes the list. A record's
+        # copies (`copy_of:`) share its row.
         records = [r for _k, r in sorted(
             enumerate(records), key=lambda kr: kr[1].pop('_order') + (kr[0],))]
+        records = self._fold_copy_rows(records)
+        for r in records:
+            r.pop('_sid', None)
 
         # "Elsewhere", under the map (plan W3): the place on OpenStreetMap,
         # directions there, and its pin on the family map when it has one.
@@ -30941,7 +30996,8 @@ class _SiteBuilder:
         order: the most weight first, then the most shared, then by name.
         The chart draws the first `_SWARM_CAP`.
 
-        The weight says how much the sharing says about the two of them. A
+        The weight says how much the sharing says about the two of them,
+        copies of one record (`copy_of:`) being one record. A
         photograph of both counts 1, and so does a record with a fact
         naming both (`_shared_facts`). A record that names them both in
         different facts, or in its `people:` list, counts 1 when it names
@@ -30957,12 +31013,17 @@ class _SiteBuilder:
         src: dict[str, int] = {}
         weight: dict[str, Fraction] = {}
         in_fact: set[str] = set()
-        for sid in sources_of.get(pid, ()):
+        # Copies of one record (`copy_of:`) are one record shared, once.
+        records: dict[str, list[str]] = {}
+        for sid in sorted(sources_of.get(pid, ())):
+            records.setdefault(self._copy_key(sid), []).append(sid)
+        for copies in records.values():
             mates: set[str] = set()
-            for fact in self._shared_facts.get(sid, ()):
-                if pid in fact:
-                    mates |= fact
-            named = people_of.get(sid, ())
+            for sid in copies:
+                for fact in self._shared_facts.get(sid, ()):
+                    if pid in fact:
+                        mates |= fact
+            named = set().union(*(people_of.get(sid, ()) for sid in copies))
             crowd = Fraction(_SWARM_CROWD, max(len(named), _SWARM_CROWD))
             for other in named:
                 if other == pid:
@@ -33193,16 +33254,19 @@ class _SiteBuilder:
         sources = self._footnote_list(page_dir)
         # The records as shared record rows, as an event page lists them:
         # the scan or tag, date, kind and where held, each keeping its
-        # footnote number and anchor.
+        # footnote number and anchor; a record's copies share its row.
         record_rows = []
         for entry in sources:
             if entry.get('sid'):
                 record_rows.append({**self._record_row(entry['sid'], page_dir),
                                     'num': entry['num'], 'id': f'fn-{entry["num"]}',
-                                    **_NOT_A_PERSON_PAGE})
+                                    '_sid': entry['sid'], **_NOT_A_PERSON_PAGE})
             else:
                 record_rows.append({'num': entry['num'], 'id': f'fn-{entry["num"]}',
                                     'title': '', 'html': entry['html']})
+        record_rows = self._fold_copy_rows(record_rows)
+        for r in record_rows:
+            r.pop('_sid', None)
         mentions = {
             'people': [self._story_person_row(p, page_dir) for p in view['people']],
             'places': [self._markup(self.render_token(fmt_id_display(lid), page_dir))
@@ -33224,7 +33288,11 @@ class _SiteBuilder:
                       'has_popup': self._decided(lambda t: 'data-popup="' in t, str(body)),
                       'previous': before, 'next': after,
                       'body': self._markup(body), 'sources': sources, 'record_rows': record_rows,
-                      'source_count': len(sources), **mentions}})
+                      # A record's copies (`copy_of:`) count once.
+                      'source_count': (sum(1 for e in sources if not e.get('sid'))
+                                       + self._record_count(e['sid'] for e in sources
+                                                            if e.get('sid'))),
+                      **mentions}})
         self._footnotes = None
         self._footnote_seq = []
 
@@ -35031,7 +35099,7 @@ class _SiteBuilder:
             entry['sources'].add(sid)
         out = []
         for entry in found.values():
-            n = len(entry.pop('sources'))
+            n = self._record_count(entry.pop('sources'))   # copies of one record once
             entry['line'] = f'named in {n} record{"" if n == 1 else "s"}'
             out.append(entry)
         out.sort(key=lambda e: (e['name'].lower(), e['href']))
@@ -35390,6 +35458,74 @@ class _SiteBuilder:
         source_type = ctx.get('source_type', row['source_type'] if row is not None else '')
         return self._symbol_href(record_tag(source_type, ctx.get('subtype')), page_dir)
 
+    # - copies of one record (`copy_of:`, SPEC Appendix A.6) -
+
+    def _source_copy_map(self) -> dict[str, str]:
+        """{s-id: its copy group's key} for every record joined to another
+        by `copy_of:` (`_lib.source_copy_groups`), read once per build."""
+        if self._copy_map is None:
+            self._copy_map = source_copy_groups(self.conn)
+        return self._copy_map
+
+    def _copy_key(self, sid: str | None) -> str:
+        """The key a record counts under: its copy group's, else its own id.
+        The county's and the state's copy of one birth card share one."""
+        sid = normalize_id(str(sid or ''))
+        return self._source_copy_map().get(sid, sid)
+
+    def _record_count(self, sids) -> int:
+        """How many records `sids` are when copies of one record count once
+        (SPEC §8.5): the "N records" a page's Key facts and Records heading
+        give. The shared "Restricted" line is not a record."""
+        return len({self._copy_key(sid) for sid in sids if sid and sid not in _WITHHELD_KEYS})
+
+    def _other_copies(self, sid: str) -> list[str]:
+        """The other copies of `sid`'s record that a reader can open on this
+        build, oldest first: on the family site only those with a page here,
+        so a withheld copy is never named."""
+        sid = normalize_id(str(sid or ''))
+        groups = self._source_copy_map()
+        key = groups.get(sid)
+        if key is None:
+            return []
+        out = [other for other, k in groups.items()
+               if k == key and other != sid and other in self.source_meta
+               and not self._withholds(lambda o=other: o not in self.source_pages)]
+        return sorted(out, key=lambda o: (self.source_meta[o]['date_min'] or '9999',
+                                          fold_accents(self.source_meta[o]['title'] or '').lower(), o))
+
+    def _fold_copy_rows(self, rows: list[dict]) -> list[dict]:
+        """A list of record rows with each record's copies (`copy_of:`)
+        shown on one row, as one record (SPEC §8.5). Rows carry `_sid`; the
+        row a group keeps is the one that gives the most facts, then the
+        first in the list, and it lists the others under `copies` (each
+        {'title', 'href', 'num', 'id'}), so a footnote number pointing at a
+        copy still lands on the row that holds it. Rows without `_sid` (the
+        shared "Restricted" line) are kept as they are."""
+        groups = self._source_copy_map()
+        if not groups:
+            return rows
+        members: dict[str, list[dict]] = {}
+        for r in rows:
+            key = groups.get(r.get('_sid') or '')
+            if key:
+                members.setdefault(key, []).append(r)
+        lead_of: dict[int, dict] = {}
+        for group in members.values():
+            if len(group) < 2:
+                continue
+            lead = max(group, key=lambda r: (r.get('facts') or 0, -group.index(r)))
+            lead['copies'] = [
+                {'title': r.get('title') or '', 'href': r.get('href') or '',
+                 'num': r.get('num'), 'id': r.get('id') or ''}
+                for r in group if r is not lead]
+            lead['set_aside'] = [x for r in [lead, *(r for r in group if r is not lead)]
+                                 for x in (r.get('set_aside') or [])]
+            for r in group:
+                if r is not lead:
+                    lead_of[id(r)] = lead
+        return [r for r in rows if id(r) not in lead_of]
+
     def _record_row(self, sid: str, page_dir: Path, counts: bool = True) -> dict:
         """One record as a record row (`record_row` in _parts.html,
         `recordRow` in vendor/fha-index.js) on a page in `page_dir`:
@@ -35533,7 +35669,8 @@ class _SiteBuilder:
                 group = name if name in tops else _OTHER_PLACES
             kind_text = str(meta['kind'] or '').strip()
             pids, sids = self._place_tally.get(lid, (set(), set()))
-            people, records = len(pids & shown_people), len(sids & shown_sources)
+            # Copies of one record (`copy_of:`) count once, as on its page.
+            people, records = len(pids & shown_people), self._record_count(sids & shown_sources)
             glance = self._place_glance.get(lid) or {}
             line = [kind_text[:1].upper() + kind_text[1:]] if kind_text else []
             if where_of[lid]:
@@ -35645,7 +35782,9 @@ class _SiteBuilder:
                 'name': str(self.place_meta[lid]['name'] or fmt_id_display(lid)),
                 'href': f'places/{_page_filename(lid)}',
                 'where': ', '.join(self._place_where(lid)[:2]),
-                'people': len(pids & shown_people), 'sources': len(sids & shown_sources)})
+                # Copies of one record (`copy_of:`) count once, as on its page.
+                'people': len(pids & shown_people),
+                'sources': self._record_count(sids & shown_sources)})
         if not any(by_kind):
             return []
         words, _warning = place_kind_words(self.fha_config)

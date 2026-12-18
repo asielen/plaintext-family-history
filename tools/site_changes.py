@@ -67,7 +67,8 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     `_SWARM_CAP`, when the change was a rename that kept their records);
     every person page when a family tie, the home person, an Ancestry tree
     number or `notes/research-log.md` changed;
-  - source pages: the changed sources, every source whose claims or
+  - source pages: the changed sources and the other copies of their
+    records (`copy_of:`, as the index now has it), every source whose claims or
     `people:` name one of the people reached, and the records their pages
     name (the ones before and after in date order, at the same place and
     time, of the same event: `source_page_neighbours`);
@@ -1027,6 +1028,15 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
                 people.update(reach[0])
                 changed_sources.update(reach[1])
                 places.update(reach[2])
+    # A record's page names its other copies (`copy_of:`), and pages count
+    # the copies once: a changed source reaches every copy of its record.
+    copy_map = builder._source_copy_map()
+    if copy_map:
+        copy_groups: dict[str, set[str]] = {}
+        for sid, key in copy_map.items():
+            copy_groups.setdefault(key, set()).add(sid)
+        for sid in list(changed_sources):
+            changed_sources |= copy_groups.get(copy_map.get(sid, ''), set())
     old_sources = old_reach.get('sources') or {}
     for sid in changed_sources:
         for reach in (old_sources.get(sid), new_reach['sources'].get(sid)):

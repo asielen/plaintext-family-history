@@ -80,7 +80,7 @@ The family remembered it as a place where everyone knew the depot clock, and set
 <!-- GENERATED-END timeline -->
 
 ## Sources
-<!-- GENERATED-BEGIN sources by fha views places on 2026-12-04 -->
+<!-- GENERATED-BEGIN sources by fha views places on 2026-12-17 -->
 
 *(Written by `fha views places` from accepted claims. It is rewritten on every refresh, so do not edit it here.)*
 
@@ -88,6 +88,7 @@ The family remembered it as a place where everyone knew the depot clock, and set
 
 - 1880 U.S. Census - Hartley household, Fairview, Kansas [[s-4f5f215e60]] - 2 claims here
 - Birth certificate - James Robert Bradford, 1955 [[s-fd4567890e]] - 1 claim here
+- Birth record - James Robert Bradford, 1955 (county clerk's copy) [[s-h6dk4mktwd]] - names this place
 - Bradford family genealogy notes - handwritten, undated [[s-fc3456789d]] - 2 claims here
 - Hartley family notes - typescript, circa 1940 [[s-fa1234567b]] - 1 claim here
 - Hunters return from the Marsh Creek, 1883 [[s-ge9ac9h64p]] - names this place

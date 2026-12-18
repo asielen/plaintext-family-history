@@ -239,6 +239,7 @@ from _lib import (
     resolve_root_arg,
     claim_role_pairs,
     role_meaning,
+    source_copy_groups,
     spouse_parties,
     vital_subjects,
 )
@@ -616,6 +617,7 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
         linked_pairs.add(frozenset((row['claim_id'], row['target_id'])))
 
     person_names = {row['id']: row['name'] for row in conn.execute('SELECT id, name FROM persons')}
+    copy_groups = source_copy_groups(conn)
 
     _COUNTERPART_VITAL_TYPES = {'marriage', 'divorce'}
 
@@ -859,6 +861,11 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
             seen_pairs.add(pair_key)
             claim_a, claim_b = claims_by_id[cid_a], claims_by_id[cid_b]
             if claim_a['source_id'] == claim_b['source_id']:
+                return
+            # Two copies of one record (`copy_of:`) are one witness: their
+            # claims never corroborate each other (SPEC §8.5).
+            copy_a = copy_groups.get(claim_a['source_id'])
+            if copy_a and copy_a == copy_groups.get(claim_b['source_id']):
                 return
             if pair_key in linked_pairs:
                 return

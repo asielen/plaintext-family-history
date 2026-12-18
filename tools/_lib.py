@@ -2413,9 +2413,26 @@ def fact_evidence_key(rec: Any) -> str:
     Two claims from one source are one piece of evidence. An index entry,
     abstract or transcription and the original it was made from are one
     piece too: a derivative whose `original.obtained:` names the original's
-    source counts as that source (SPEC Appendix A.6)."""
-    return normalize_id(str(rec.get('original_source') or rec.get('source_id')
-                            or rec.get('id') or ''))
+    source counts as that source. So are copies of one record joined by
+    `copy_of:` (SPEC Appendix A.6, §8.5): a record carrying `copy_group`
+    (`evidence_copy_group`, filled by `fill_copy_groups`) counts as its
+    group, so the county's and the state's copy of one birth card are one
+    record, never two that agree."""
+    return normalize_id(str(rec.get('copy_group') or rec.get('original_source')
+                            or rec.get('source_id') or rec.get('id') or ''))
+
+
+def fill_copy_groups(conn: Any, recs: Any) -> None:
+    """Give each record mapping that has no `copy_group` yet the copy group
+    of its evidence (`evidence_copy_group`, '' for none), reading the groups
+    from the index once. A caller that built its records with the key set
+    is not read again."""
+    todo = [rec for rec in recs if 'copy_group' not in rec]
+    if not todo:
+        return
+    groups = source_copy_groups(conn) if conn is not None else {}
+    for rec in todo:
+        rec['copy_group'] = evidence_copy_group(groups, rec)
 
 
 def _evidence_weight(rec: Any) -> float:
@@ -2481,7 +2498,8 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
     - `set_aside`: the set-aside records that disagree with a record of the
       picked version (one that agrees was not a ruling on this version).
     - `pieces`: how many independent pieces of evidence agree
-      (`fact_evidence_key`).
+      (`fact_evidence_key`: copies of one record joined by `copy_of:` are
+      one; a record without `copy_group` has it read from `conn`).
     - `years_only`: several records agree, but fewer than two of them give
       the date to the month or day, so they agree on the year, not the day.
     - `settled_on`: the latest day a disagreeing version was set aside.
@@ -2493,6 +2511,10 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
         if picked['type'] == 'marriage':
             return rec.get('couple') == picked.get('couple')
         return True
+
+    # Copies of one record (`copy_of:`) count once (`fact_evidence_key`).
+    others, set_aside = list(others), list(set_aside)
+    fill_copy_groups(conn, [picked, *others, *set_aside])
 
     def _fits(version: list, rec: Any) -> bool:
         return not any(same_fact_records_disagree(conn, m, rec) for m in version)
@@ -2718,6 +2740,8 @@ def vital_pick_order(conn: Any, rows: Any,
             rec['couple'] = couples[cid]
         person = normalize_id(str(_row_field(r, 'person_id') or ''))
         groups.setdefault((person, rec.get('type')), {})[cid] = rec
+    # Copies of one record (`copy_of:`) weigh as one (`fact_evidence_key`).
+    fill_copy_groups(conn, recs.values())
 
     ranks: dict[tuple[str, str], int] = {}
     for (person, _ctype), by_id in groups.items():
@@ -15269,6 +15293,80 @@ def source_copy_of(meta: dict) -> tuple[list[str], list[str]]:
         else:
             not_ids.append(ref)
     return ids, not_ids
+
+
+def source_copy_groups(conn: Any) -> dict[str, str]:
+    """Which sources are copies of one record (`copy_of:`, SPEC Appendix
+    A.6), read from the index: {s-id: its group's key} for every source
+    joined to another, the key being the group's lowest s-id. A source in no
+    group is not in the map.
+
+    The county clerk's card and the state's copy of Ethel's birth are two
+    sources with one informant and one day's words, so every count of
+    independent records reads them as one (SPEC §8.5): `fact_evidence_key`,
+    a person page's record count, the shared-records chart, `fha compare`
+    and `fha metrics` all key a source through this map.
+
+    The link is written on one side and read both ways, and links chain (C
+    names B, B names A: one group). `source_copies` keeps each id as
+    written, so a merged-away id is read here as the source whose
+    `aliases:` keeps it (SPEC §9), the way citations are; an id no source
+    holds joins nothing. An index without the table (an older one) has no
+    groups."""
+    try:
+        rows = conn.execute('SELECT source_id, copy_of FROM source_copies').fetchall()
+    except (sqlite3.Error, AttributeError):
+        return {}
+    if not rows:
+        return {}
+    held: dict[str, str] = {}
+
+    def holder(sid: Any) -> str:
+        sid = normalize_id(str(sid or ''))
+        if not sid or sid in held:
+            return held.get(sid, '')
+        found = ''
+        try:
+            if conn.execute('SELECT 1 FROM sources WHERE id = ?', (sid,)).fetchone():
+                found = sid
+            else:
+                keepers = {normalize_id(str(r[0])) for r in conn.execute(
+                    'SELECT a.canonical_id FROM aliases a JOIN sources s ON s.id = a.canonical_id '
+                    'WHERE a.alias = ?', (sid,))}
+                found = keepers.pop() if len(keepers) == 1 else ''
+        except sqlite3.Error:
+            found = ''
+        held[sid] = found
+        return found
+
+    parent: dict[str, str] = {}
+
+    def top(sid: str) -> str:
+        while parent.get(sid, sid) != sid:
+            parent[sid] = parent.get(parent[sid], parent[sid])
+            sid = parent[sid]
+        return sid
+
+    for a, b in rows:
+        a, b = holder(a), holder(b)
+        if not a or not b or a == b:
+            continue
+        ta, tb = top(a), top(b)
+        parent.setdefault(ta, ta)
+        parent.setdefault(tb, tb)
+        if ta != tb:
+            low, high = sorted((ta, tb))
+            parent[high] = low
+    return {sid: top(sid) for sid in parent}
+
+
+def evidence_copy_group(groups: dict[str, str], rec: Any) -> str:
+    """The copy group (`source_copy_groups`) of the record one claim is
+    evidence from: the original an index or transcription was made from
+    when its `original.obtained:` names one, else the claim's own source;
+    '' when that record has no other copy."""
+    base = normalize_id(str(rec.get('original_source') or rec.get('source_id') or ''))
+    return groups.get(base, '') if base else ''
 
 
 # SPEC §14's `identified_by:` words, spelled one way: what ties the name a
@@ -31679,7 +31777,8 @@ def _median(values: list[int]) -> float | None:
 def archive_metrics(conn: sqlite3.Connection, ctx: dict, *,
                     direct_line: dict[str, int] | None = None) -> dict:
     """Archive-wide counts: people, sources by type, claims by status, the
-    median sources and accepted claims per curated person, the share of
+    median sources (copies of one record joined by `copy_of:` counted once)
+    and accepted claims per curated person, the share of
     sources holding searchable text (the same predicate lint W124 reads), and
     the thinnest direct-line people. `direct_line` is {pid: Ahnentafel
     position} from `build_ahnentafel_map`, or None when no root_person is set.
@@ -31695,11 +31794,15 @@ def archive_metrics(conn: sqlite3.Connection, ctx: dict, *,
     for c in ctx['claims'].values():
         claims_by_status[c['status'] or 'unknown'] = claims_by_status.get(c['status'] or 'unknown', 0) + 1
 
+    copies = source_copy_groups(conn)
+
     def _sources_of(pid: str) -> set[str]:
         # Claim-linked sources, plus sources naming them in `people:` (the
-        # union `fha views sources-index` lists).
-        return ({ctx['claims'][cid]['source_id'] for cid in ctx['person_claims'].get(pid, ())
-                 if cid in ctx['claims']} | ctx['source_people'].get(pid, set()))
+        # union `fha views sources-index` lists). Copies of one record
+        # (`copy_of:`) are one record about the person (SPEC §8.5).
+        found = ({ctx['claims'][cid]['source_id'] for cid in ctx['person_claims'].get(pid, ())
+                  if cid in ctx['claims']} | ctx['source_people'].get(pid, set()))
+        return {copies.get(sid, sid) for sid in found}
 
     def _accepted_of(pid: str) -> int:
         return sum(1 for cid in ctx['person_claims'].get(pid, ())
