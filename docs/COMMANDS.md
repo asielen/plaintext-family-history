@@ -660,8 +660,10 @@ Show how two people are related.
                               anyway when no recorded tie joins them)
   fha relate P-A P-B --suggested
                               Let claims not yet reviewed join them too
+                              (shows the records answer, as --connections)
   fha relate P-A P-B --max-named 0
                               Use records that name more than 15 people too
+                              (shows the records answer, as --connections)
   fha relate P-A --all        Everyone related to one person: blood relatives
                               nearest first, then those related by marriage
   fha relate P-A P-B --cm 450 Does 450 cM of shared DNA fit their recorded tie?
@@ -677,8 +679,8 @@ A read-only view over accepted relationship claims: nothing is written.
 | `--all` | List everyone related to one person, by blood or by marriage |
 | `--cm` `CM` | Shared DNA in centimorgans from a match; shows the relationships it fits |
 | `--connections` | Also show how the records join the two people, even when a family path does |
-| `--suggested` | Let claims not yet reviewed join people in that answer, each such step marked |
-| `--max-named` `N` | A record naming more than N people joins nobody (default 15; 0 uses every record) |
+| `--suggested` | Let claims not yet reviewed join the two in the records answer, each such step marked; shows that answer, as --connections does |
+| `--max-named` `N` | In the records answer, a record naming more than N people joins nobody (default 15; 0 uses every record); shows that answer, as --connections does |
 | `--root` `PATH` | Archive root (overrides auto-detection) |
 | `--json` | Machine-readable JSON output |
 

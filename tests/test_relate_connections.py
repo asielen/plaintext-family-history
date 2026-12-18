@@ -191,6 +191,16 @@ class FourPeopleTests(unittest.TestCase):
             "              Ethel Hartley's father Thomas Edward Hartley",
         ])
 
+    def test_suggested_or_max_named_asks_for_the_chain_too(self):
+        # They only mean something for the Connected answer, so asking for
+        # either shows it even for a married couple.
+        for flag in (['--suggested'], ['--max-named', '0']):
+            _code, out = _relate(self.root, IDA, HAROLD, *flag)
+            self.assertEqual(_connected(out), [
+                'Connected:    1 step',
+                "              Ida Mae Castle's husband Harold Lindqvist",
+            ], flag)
+
     def test_the_flags_go_with_two_people_only(self):
         code, out = _relate(self.root, ETHEL, '--all', '--connections')
         self.assertEqual(code, EXIT_ERRORS)

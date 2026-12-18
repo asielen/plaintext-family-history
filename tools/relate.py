@@ -151,7 +151,8 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
     (no index needed).
 
     The Connected chain through the records is worked out when no Path joins
-    the two, or always with `connections`; `suggested` lets claims not yet
+    the two, or always with `connections` (or `suggested`, or `max_named`
+    given, which only shape that answer); `suggested` lets claims not yet
     reviewed name people, and `max_named` is the most people a record may
     name and still give a step (None: the default 15; 0: no limit)."""
     if (connections or suggested or max_named is not None) and (everyone or not person_b):
@@ -162,6 +163,9 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
         return _usage_error(archive_root,
                             '--max-named needs a number of people, 0 or more, for example '
                             '--max-named 30 (0 uses every record, however many it names).')
+    # --suggested and --max-named only shape the Connected answer, so asking
+    # for either asks for that answer, as --connections does.
+    connections = connections or suggested or max_named is not None
     if everyone and cm is not None:
         return _usage_error(archive_root,
                             '`--all` and `--cm` do not go together. To list everyone related '
@@ -822,8 +826,10 @@ Show how two people are related.
                               anyway when no recorded tie joins them)
   fha relate P-A P-B --suggested
                               Let claims not yet reviewed join them too
+                              (shows the records answer, as --connections)
   fha relate P-A P-B --max-named 0
                               Use records that name more than 15 people too
+                              (shows the records answer, as --connections)
   fha relate P-A --all        Everyone related to one person: blood relatives
                               nearest first, then those related by marriage
   fha relate P-A P-B --cm 450 Does 450 cM of shared DNA fit their recorded tie?
@@ -849,11 +855,12 @@ def register(subparsers: argparse._SubParsersAction) -> None:
                    help='Also show how the records join the two people, even when a family '
                         'path does')
     p.add_argument('--suggested', action='store_true',
-                   help='Let claims not yet reviewed join people in that answer, each such '
-                        'step marked')
+                   help='Let claims not yet reviewed join the two in the records answer, each '
+                        'such step marked; shows that answer, as --connections does')
     p.add_argument('--max-named', metavar='N', type=int, dest='max_named',
-                   help='A record naming more than N people joins nobody (default '
-                        f'{CONNECTION_MAX_NAMED}; 0 uses every record)')
+                   help='In the records answer, a record naming more than N people joins '
+                        f'nobody (default {CONNECTION_MAX_NAMED}; 0 uses every record); '
+                        'shows that answer, as --connections does')
     p.add_argument('--root', metavar='PATH', help='Archive root (overrides auto-detection)')
     p.add_argument('--json', action='store_true', dest='use_json',
                    help='Machine-readable JSON output')
