@@ -15058,22 +15058,37 @@ class _SiteBuilder:
                           'page_symbol_stem': record_tag(source_type, subtype)})
 
     def _work_makers_html(self, shown_rows: list, page_dir: Path) -> str:
-        """Who made a creative work, as its page names them: each person an
-        accepted `authorship` event claim among `shown_rows` names and the
-        page may show, linked, once each, in the claims' order ("A and B",
+        """Who made a creative work, as its page names them: each maker
+        (`_work_makers_of_claim`) of an accepted, not negated `authorship`
+        event claim among `shown_rows`, linked, once each, in the claims' order ("A and B",
         "A, B and C"); '' when no such claim is shown."""
         makers: list[str] = []
         for c in shown_rows:
-            if (c['type'] != 'event' or c['status'] != 'accepted'
+            if (c['type'] != 'event' or c['status'] != 'accepted' or c['negated']
                     or str(c['subtype'] or '').strip().lower() != 'authorship'):
                 continue
-            for pid in self._shown_claim_people(c['id']):
-                if pid in self.person_meta and pid not in makers:
+            for pid in self._work_makers_of_claim(c['id']):
+                if pid not in makers:
                     makers.append(pid)
         links = [str(self._person_link(pid, page_dir)) for pid in makers]
         if len(links) > 1:
             return ', '.join(links[:-1]) + ' and ' + links[-1]
         return links[0] if links else ''
+
+    def _work_makers_of_claim(self, claim_id) -> list[str]:
+        """Who an `authorship` claim says made the work: the people it is
+        about (`_lib.claim_subjects`: those under `subject:`, else everyone
+        it names), never someone it only mentions, such as the person a poem
+        was written for; and of those only the people this page may show
+        who have a record. The caller leaves out a negated claim (SPEC
+        Appendix A.2), which says someone did not make it."""
+        pairs = claim_role_pairs(
+            (r['person_id'], r['role']) for r in self.conn.execute(
+                'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                'ORDER BY position', (claim_id,)))
+        shown = set(self._shown_claim_people(claim_id))
+        return [pid for pid in claim_subjects('event', pairs)
+                if pid in shown and pid in self.person_meta]
 
     # A proof argument's sections that are not the argument: its claims, and
     # the owner's working notes, which stay in the workbench.
@@ -17321,14 +17336,16 @@ class _SiteBuilder:
     def _person_work_ids(self, pid: str) -> list[str]:
         """The creative works this person made (SPEC §14), by this build's
         own rules: every `creative-work` record with a page on which an
-        accepted `authorship` event claim the site keeps names them among
-        the people it shows, oldest first."""
+        accepted, not negated `authorship` event claim the site keeps names
+        them as its maker (`_work_makers_of_claim`: not someone it only
+        mentions), oldest first."""
         living_filter = '' if self._for_preview() else _NO_REDACTED_PERSON_SQL
         found: dict[str, str] = {}
         for r in self.conn.execute(
                 'SELECT DISTINCT c.id, c.source_id FROM claim_persons cp JOIN claims c '
                 'ON cp.claim_id = c.id JOIN sources s ON s.id = c.source_id '
                 "WHERE cp.person_id = ? AND c.status = 'accepted' AND c.type = 'event' "
+                "AND COALESCE(c.negated, 0) = 0 "
                 "AND LOWER(TRIM(COALESCE(c.subtype, ''))) = 'authorship' "
                 "AND LOWER(TRIM(COALESCE(s.source_type, ''))) = 'creative-work' "
                 f'{living_filter}', (pid,)):
@@ -17337,7 +17354,7 @@ class _SiteBuilder:
                 continue
             if self._withholds(lambda: normalize_id(str(r['id'])) in self.restricted_claims):
                 continue
-            if pid not in self._shown_claim_people(r['id']):
+            if pid not in self._work_makers_of_claim(r['id']):
                 continue
             meta = self.source_meta[sid]
             found[sid] = str(meta['date_min'] or meta['date_edtf'] or '')

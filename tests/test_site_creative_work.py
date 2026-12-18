@@ -136,6 +136,31 @@ class OwnWorkOnThePersonPageTests(_Work):
         self.assertIn('Wrote "The Fall of Troy"', glance)
         self.assertNotRegex(glance, r'class="tl-what">Authorship')
 
+    def test_the_person_a_poem_is_for_is_not_its_maker(self):
+        # One authorship claim: Thomas made it (subject), Margaret is the one
+        # it was written for (mentioned).
+        self.seed()
+        cid = 'c-' + POEM[2:]
+        self.conn.execute('UPDATE claim_persons SET role = ? WHERE claim_id = ?', ('subject', cid))
+        self.conn.execute('INSERT INTO claim_persons(claim_id, person_id, position, role) '
+                          "VALUES (?, ?, 1, 'mentioned')", (cid, base.MARGARET))
+        self.build()
+        page = self.page()
+        self.assertRegex(page, r'A poem by <a [^>]*>Thomas Edward Hartley</a></dd>')
+        self.assertNotIn('own work', self.person_page(base.MARGARET))
+        self.assertIn("Thomas's own work", self.person_page())
+
+    def test_a_finding_that_someone_did_not_make_it_credits_no_one(self):
+        self.seed()
+        cid = 'c-' + POEM[2:]
+        self.conn.execute('UPDATE claims SET negated = 1, value = ? WHERE id = ?',
+                          ('Thomas did not write "The Fall of Troy"', cid))
+        self.build()
+        self.assertNotIn('A poem by', self.page())
+        page = self.person_page()
+        self.assertNotIn('own work', page)
+        self.assertNotIn('Wrote "The Fall of Troy"', page)
+
     def test_with_no_work_there_is_no_section(self):
         self.seed_couple()
         self.build()
