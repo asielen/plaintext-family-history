@@ -672,6 +672,7 @@ ul.rrows > li, ul.prows > li { margin: 0; }
 .rrow-main { grid-area: main; min-width: 0; }
 .rrow-main:last-child { grid-column-end: -1; }
 .rrow-line { display: block; color: var(--muted); font-size: var(--text-sm); }
+.rrow-note { display: block; font-size: var(--text-sm); }
 .rrow-n { grid-area: n; text-align: right; color: var(--muted); font-size: var(--text-sm); white-space: nowrap; }
 .rrow-differ { color: var(--accent); font-weight: 700; }
 .rrow.no-pic { grid-template-columns: 8.5rem minmax(0, 1fr) auto; grid-template-areas: "date main n"; }
@@ -2605,3 +2606,5 @@ table.event-people .ep-part { width: 25%; }
 table.event-people .ep-age { width: 25%; }
 .event-people-rest table.event-people { border-top: 0; }
 .record-top .drawn-map { max-width: 20rem; }
+.source-lead { margin: 0.25rem 0; font-weight: 600; }
+.source-note { margin: 0.25rem 0 0.75rem; }

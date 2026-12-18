@@ -1083,6 +1083,20 @@ class HomeFamilyFirstTests(_Home):
         self._run()
         return self._news()[0]
 
+    def test_a_week_card_reads_the_reader_title_and_still_drops_the_printed_headline(self):
+        # SPEC §14: the card names the clipping by its `display_title:`, and
+        # the excerpt still skips the headline the paper printed, which is
+        # the filing title.
+        self._article('s-1111111111', 'Hunters return', 'Hunters return\n\n' + LONG_TEXT,
+                      people=(THOMAS,))
+        self.conn.execute("UPDATE sources SET display_title = 'Thomas is home from the hunt' "
+                          "WHERE id = 's-1111111111'")
+        self._config('  calendar: true\n')
+        self._run()
+        card = self._news()[0]
+        self.assertEqual(card[2], 'Thomas is home from the hunt')
+        self.assertTrue(card[5].startswith('The hunting party came home'), card[5])
+
     def test_a_notice_with_no_marker_still_labels_the_reading_unchecked(self):
         # The file's own sentence was the only disclosure: stripping it must
         # not leave relatives an AI reading with no note.

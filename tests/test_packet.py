@@ -448,6 +448,21 @@ class PacketTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(str(external), stdout.getvalue())
 
+    def test_the_readme_names_a_source_by_the_title_written_for_relatives(self):
+        # SPEC §14: a packet shows `display_title:` wherever it shows the
+        # source's title; the record's own file keeps its filing title.
+        self._seed_person()
+        self._seed_source('s-1111111111', 'Potentially T.E. reciting poetry (check)')
+        self.conn.execute(
+            "UPDATE sources SET display_title = 'Recites at the church social, March 1879' "
+            "WHERE id = 's-1111111111'")
+        self._commit_fresh()
+
+        result = packet.run_packet(self.archive_root, 'p-aaaaaaaaaa', self.out_dir, no_photos=True)
+        readme = (result['packet_dir'] / 'README.txt').read_text(encoding='utf-8')
+        self.assertIn('[S-1111111111] Recites at the church social, March 1879', readme.replace('s-1111111111', 'S-1111111111'))
+        self.assertNotIn('Potentially', readme)
+
     def test_restricted_source_excluded_by_default(self):
         self._seed_person()
         self._seed_source('s-1111111111', 'Restricted Source', restricted=1)

@@ -2112,7 +2112,7 @@ entry stays a hand edit to the record file.
 
 ## `fha source`
 
-Change a source record: note (append), edit-note (rewrite one), extract (PDF text layer), clear-keyword (fix a stray keyword), set-primary (choose the main image), set-title (rename it), restrict (keep it out of what you share), merge (two records into one)
+Change a source record: note (append), edit-note (rewrite one), extract (PDF text layer), clear-keyword (fix a stray keyword), set-primary (choose the main image), set-title (rename it), set-display-title and set-display-note (what a relative reads), restrict (keep it out of what you share), merge (two records into one)
 
 ```text
 Update a source record directly, one field or section at a time, or merge
@@ -2125,6 +2125,8 @@ two records of one piece of evidence into one.
   fha source clear-keyword s-2b3c4d5e6f --keyword "..." [--replace-with "..."]
   fha source set-primary s-2b3c4d5e6f --file "front-scan.tif"
   fha source set-title s-2b3c4d5e6f "New title"
+  fha source set-display-title s-2b3c4d5e6f "Title for relatives" [--clear]
+  fha source set-display-note s-2b3c4d5e6f "A sentence for relatives" [--clear]
   fha source restrict s-2b3c4d5e6f [--off]
   fha source merge s-2b3c4d5e6f s-7q2x9c4m1k
 
@@ -2137,7 +2139,8 @@ helper package); clear-keyword removes (or corrects) one embedded keyword on
 a documents-root file, the tool-mediated fix for a stray tag `fha lint
 --with-exif` (W131) finds; set-primary chooses which photo is a source's main
 image (its front, not its back), the fix `fha doctor` names; set-title
-renames the record's title; restrict keeps a source out of what you share (a
+renames the record's title; set-display-title and set-display-note write
+the title and the sentence a relative reads on the site; restrict keeps a source out of what you share (a
 privacy change); merge folds the
 second source into the first (files, claims, notes) and removes its record.
 ```
@@ -2310,6 +2313,57 @@ or a # in it is safe). The old title is printed so you can put it back.
 |---|---|
 | `s-id` | The source to retitle (e.g. s-2b3c4d5e6f). |
 | `TITLE` | The new title, in your own words. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the one-line change without writing. |
+
+### `fha source set-display-title`
+
+Set the title a relative reads for a source.
+
+```text
+Set the title a relative reads for a source.
+
+  fha source set-display-title s-2b3c4d5e6f "Recites at the church social, March 1879" --dry-run
+  fha source set-display-title s-2b3c4d5e6f "Recites at the church social, March 1879"
+  fha source set-display-title s-2b3c4d5e6f --clear
+
+Writes display_title: under the title: line. The family site, packets and
+printed reports show it wherever they name the record; the title you filed it
+under, the file name and the citation do not change. Leave doubt out of it
+("possibly", "check"): that belongs on the fact. --clear takes it off. The old
+words are printed so you can put them back.
+```
+
+| Argument | What it does |
+|---|---|
+| `s-id` | The source (e.g. s-2b3c4d5e6f). |
+| `[TEXT]` | The words a relative should read. |
+| `--clear` | Take the line off instead of setting it. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the one-line change without writing. |
+
+### `fha source set-display-note`
+
+Set the sentence a relative reads under a source's title.
+
+```text
+Set the sentence a relative reads under a source's title.
+
+  fha source set-display-note s-2b3c4d5e6f "Reported in the Easton paper the week after." --dry-run
+  fha source set-display-note s-2b3c4d5e6f "Reported in the Easton paper the week after."
+  fha source set-display-note s-2b3c4d5e6f --clear
+
+Writes display_note: on the record: a sentence or two on what the record has to
+do with the family, or why it is kept. The family site shows it under the
+title, as written, and it is the caption of a record that is a picture. Your
+own notes under ## Notes stay private. --clear takes it off.
+```
+
+| Argument | What it does |
+|---|---|
+| `s-id` | The source (e.g. s-2b3c4d5e6f). |
+| `[TEXT]` | The words a relative should read. |
+| `--clear` | Take the line off instead of setting it. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the one-line change without writing. |
 

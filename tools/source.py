@@ -3572,6 +3572,73 @@ def run_source_set_title(
     return result
 
 
+_DISPLAY_FIELDS = {
+    'display_title': ('reader title', 'set-display-title'),
+    'display_note': ('reader note', 'set-display-note'),
+}
+
+
+def run_source_set_display(
+    archive_root: Path, source_id: str, *, field: str, text: str | None = None,
+    clear: bool = False, dry_run: bool = False,
+) -> Result:
+    """Set or clear a source's `display_title:` or `display_note:` (SPEC §14),
+    the title and the sentence a relative reads in place of the filing title;
+    return a Result.
+
+    `title:` stays the researcher's handle and is never touched. The line
+    lands right after `title:` (after `display_title:` for the note), is
+    quoted where YAML needs it, and every other field and the whole body stay
+    as they were. The text is one line: runs of spaces and line breaks
+    collapse. `clear` drops the line; empty text is refused, since clearing
+    is its own flag.
+
+    `data`: {'status': 'ok'|'already'|'dry-run'|'not-found'|'refused',
+    'source_id', 'path', 'old', 'new'}."""
+    noun, verb = _DISPLAY_FIELDS[field]
+    result = Result(data={'status': None, 'source_id': None, 'path': None,
+                          'old': None, 'new': None})
+    new_text = ' '.join(str(text or '').split())
+    if not clear and not new_text:
+        return result_fail(result, 'refused',
+                           f'a {noun} cannot be empty: give the words a relative should read, '
+                           f'or use --clear to take the {noun} off. Nothing was changed.')
+    located = _locate_source_for_edit(archive_root, source_id, result)
+    if located is None:
+        return result
+    path, text_exact, before_meta, sid = located
+    shown = fmt_id_display(sid)
+    label = _source_label(text_exact, sid)
+    old_raw = before_meta.get(field)
+    old = ' '.join(str(old_raw).split()) if old_raw not in (None, '') and not isinstance(
+        old_raw, (dict, list)) else ''
+    if clear and field not in before_meta:
+        result.data.update(status='already', old='', new='')
+        result.add('info', f'{label} has no {noun} - nothing to clear.')
+        return result
+    if not clear and old == new_text and field in before_meta:
+        result.data.update(status='already', old=old, new=new_text)
+        result.add('info', f'{label} already has this {noun} - nothing to change.')
+        return result
+    base = [fha_launcher(), 'source', verb, shown]
+    if old:
+        undo = ' '.join(base + [shell_quote(old)])
+    else:
+        undo = ' '.join(base + ['--clear'])
+    if clear:
+        edit = FieldEdit(None, old or '(none)', '(none)', undo)
+    else:
+        edit = FieldEdit([f'{field}: {yaml_inline(new_text)}'], old or '(none)', new_text, undo,
+                         expected=new_text)
+    edit_frontmatter_field(path, text_exact, before_meta, field, edit,
+                           order=SOURCE_FRONTMATTER_KEY_ORDER, label=label, noun=noun,
+                           dry_run=dry_run, result=result)
+    if result.data['status'] == 'ok':
+        result.add('info', 'Run `fha index`, then `fha site`, so the site shows it.',
+                   next_step='fha index')
+    return result
+
+
 def run_source_restrict(
     archive_root: Path, source_id: str, *, off: bool = False, dry_run: bool = False,
 ) -> Result:
@@ -3864,6 +3931,27 @@ def _cmd_source_set_title(args: argparse.Namespace) -> int:
         dry_run=bool(getattr(args, 'dry_run', False))))
 
 
+def _cmd_source_set_display(args: argparse.Namespace, field: str, verb: str) -> int:
+    archive_root = resolve_root_arg(args, command=f'fha source {verb}')
+    if archive_root is None:
+        return EXIT_FAILURE
+    clear = bool(getattr(args, 'clear', False))
+    if clear and args.text:
+        print(f'fha source {verb}: give the new words or --clear, not both.', file=sys.stderr)
+        return EXIT_FAILURE
+    return _emit_write(f'fha source {verb}', args, archive_root, run_source_set_display(
+        archive_root, source_id=args.source_id, field=field, text=args.text, clear=clear,
+        dry_run=bool(getattr(args, 'dry_run', False))))
+
+
+def _cmd_source_set_display_title(args: argparse.Namespace) -> int:
+    return _cmd_source_set_display(args, 'display_title', 'set-display-title')
+
+
+def _cmd_source_set_display_note(args: argparse.Namespace) -> int:
+    return _cmd_source_set_display(args, 'display_note', 'set-display-note')
+
+
 def _cmd_source_restrict(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha source restrict')
     if archive_root is None:
@@ -3910,6 +3998,52 @@ def _add_set_title_arguments(sub: argparse._SubParsersAction) -> None:
     st.add_argument('--dry-run', action='store_true', dest='dry_run',
                     help='Preview the one-line change without writing.')
     st.set_defaults(func=_cmd_source_set_title)
+
+
+_SET_DISPLAY_TITLE_DESCRIPTION = """Set the title a relative reads for a source.
+
+  fha source set-display-title s-2b3c4d5e6f "Recites at the church social, March 1879" --dry-run
+  fha source set-display-title s-2b3c4d5e6f "Recites at the church social, March 1879"
+  fha source set-display-title s-2b3c4d5e6f --clear
+
+Writes display_title: under the title: line. The family site, packets and
+printed reports show it wherever they name the record; the title you filed it
+under, the file name and the citation do not change. Leave doubt out of it
+("possibly", "check"): that belongs on the fact. --clear takes it off. The old
+words are printed so you can put them back."""
+
+_SET_DISPLAY_NOTE_DESCRIPTION = """Set the sentence a relative reads under a source's title.
+
+  fha source set-display-note s-2b3c4d5e6f "Reported in the Easton paper the week after." --dry-run
+  fha source set-display-note s-2b3c4d5e6f "Reported in the Easton paper the week after."
+  fha source set-display-note s-2b3c4d5e6f --clear
+
+Writes display_note: on the record: a sentence or two on what the record has to
+do with the family, or why it is kept. The family site shows it under the
+title, as written, and it is the caption of a record that is a picture. Your
+own notes under ## Notes stay private. --clear takes it off."""
+
+
+def _add_set_display_arguments(sub: argparse._SubParsersAction) -> None:
+    """Register set-display-title and set-display-note (shared by both mains)."""
+    for verb, desc, helptext, func in (
+        ('set-display-title', _SET_DISPLAY_TITLE_DESCRIPTION,
+         'Set the title a relative reads for a source.', _cmd_source_set_display_title),
+        ('set-display-note', _SET_DISPLAY_NOTE_DESCRIPTION,
+         "Set the sentence a relative reads under a source's title.", _cmd_source_set_display_note),
+    ):
+        sp = sub.add_parser(verb, help=helptext, description=desc,
+                            formatter_class=argparse.RawDescriptionHelpFormatter)
+        sp.add_argument('source_id', metavar='s-id', help='The source (e.g. s-2b3c4d5e6f).')
+        sp.add_argument('text', metavar='TEXT', nargs='?', default=None,
+                        help='The words a relative should read.')
+        sp.add_argument('--clear', action='store_true', dest='clear',
+                        help='Take the line off instead of setting it.')
+        sp.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
+                        help='Archive root (auto-detected if omitted).')
+        sp.add_argument('--dry-run', action='store_true', dest='dry_run',
+                        help='Preview the one-line change without writing.')
+        sp.set_defaults(func=func)
 
 
 def _add_restrict_arguments(sub: argparse._SubParsersAction) -> None:
@@ -5042,6 +5176,8 @@ two records of one piece of evidence into one.
   fha source clear-keyword s-2b3c4d5e6f --keyword "..." [--replace-with "..."]
   fha source set-primary s-2b3c4d5e6f --file "front-scan.tif"
   fha source set-title s-2b3c4d5e6f "New title"
+  fha source set-display-title s-2b3c4d5e6f "Title for relatives" [--clear]
+  fha source set-display-note s-2b3c4d5e6f "A sentence for relatives" [--clear]
   fha source restrict s-2b3c4d5e6f [--off]
   fha source merge s-2b3c4d5e6f s-7q2x9c4m1k
 
@@ -5054,7 +5190,8 @@ helper package); clear-keyword removes (or corrects) one embedded keyword on
 a documents-root file, the tool-mediated fix for a stray tag `fha lint
 --with-exif` (W131) finds; set-primary chooses which photo is a source's main
 image (its front, not its back), the fix `fha doctor` names; set-title
-renames the record's title; restrict keeps a source out of what you share (a
+renames the record's title; set-display-title and set-display-note write
+the title and the sentence a relative reads on the site; restrict keeps a source out of what you share (a
 privacy change); merge folds the
 second source into the first (files, claims, notes) and removes its record."""
 
@@ -5128,7 +5265,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
         'source',
         help='Change a source record: note (append), edit-note (rewrite one), '
              'extract (PDF text layer), clear-keyword (fix a stray keyword), '
-             'set-primary (choose the main image), set-title (rename it), restrict '
+             'set-primary (choose the main image), set-title (rename it), set-display-title and set-display-note (what a relative reads), restrict '
              '(keep it out of what you share), merge (two records into one)',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -5142,6 +5279,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     _add_clear_keyword_arguments(sub)
     _add_set_primary_arguments(sub)
     _add_set_title_arguments(sub)
+    _add_set_display_arguments(sub)
     _add_restrict_arguments(sub)
     _add_merge_arguments(sub)
     p.set_defaults(func=_make_group_help(p))
@@ -5163,6 +5301,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     _add_clear_keyword_arguments(sub)
     _add_set_primary_arguments(sub)
     _add_set_title_arguments(sub)
+    _add_set_display_arguments(sub)
     _add_restrict_arguments(sub)
     _add_merge_arguments(sub)
     parser.set_defaults(func=_make_group_help(parser))

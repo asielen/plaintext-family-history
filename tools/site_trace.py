@@ -87,7 +87,8 @@ _PHOTO_EDIT = ('`fha photoindex tag-person`, `fha photoindex untag-person` or '
                '`fha photoindex publish` choose which photos show; '
                '`fha photoindex set-summary` writes a caption.')
 _CITED = Feed(TOOLS, 'cited', 'the records this page cites, with their titles and claims')
-_CITED_EDIT = ('A record\'s title: `fha source set-title s-... "New title"`. What it says: '
+_CITED_EDIT = ('A record\'s title: `fha source set-display-title s-... "Title for relatives"` '
+               '(or `fha source set-title s-... "New title"` for the one it was filed under). What it says: '
                'the review-claims skill.')
 _STORIES = Feed(NOTE, 'notes/narratives/', 'the stories in notes/narratives/ that link this '
                 'record and are shared')
@@ -147,6 +148,11 @@ TRACE: dict[str, dict[str, Trace]] = {
             'fha person edit {id} --section biography --text "..." (it writes the whole Biography; '
             'the write-biography skill drafts new words, `fha confirm draft {id}` accepts a draft)',
             Feed(HEADING, 'Biography', 'the `## Biography` part of the person file')),
+        'own-work': _t(
+            'Each work\'s own source record ({linked}): its `authorship` claim says who made '
+            'it, and its `subtype:` what it is (poem, song, drawing).',
+            Feed(LINKED, 'sources', 'the creative works whose accepted `authorship` claim names '
+                 'this person')),
         'recordings': _t(
             'The recording\'s own source record ({linked}): its `speakers:` line says who is '
             'heard. A voice goes public only with `recording_ok: true` on that source, which you '
@@ -381,8 +387,18 @@ PARTS: dict[str, dict[str, tuple[str, Trace]]] = {
                               Feed(FIELD, 'name', 'the `name:` line of the person file'))),
     },
     'source': {
-        'h1': ('The title', _t('fha source set-title {id} "New title"',
-                               Feed(FIELD, 'title', 'the `title:` line of the source record'))),
+        'h1': ('The title', _t(
+            'fha source set-display-title {id} "Title for relatives" (the title you filed it under '
+            'stays; `fha source set-title {id} "New title"` changes that one)',
+            Feed(FIELD, 'display_title,title',
+                 'the `display_title:` line of the source record, else its `title:` line'))),
+        'source-note': ('The sentence under the title', _t(
+            'fha source set-display-note {id} "A sentence for relatives"',
+            Feed(FIELD, 'display_note', 'the `display_note:` line of the source record'))),
+        'source-lead': ('The line saying the record is kept as a lead', _t(
+            'The tools add this line when the record links nobody. Link a person in `people:` '
+            'or on a claim and it goes; `display_note:` says why it is kept.',
+            Feed(FIELD, 'people', 'the `people:` line of the source record'))),
     },
     'place': {
         'person-summary': ('The words under the name', _t(
@@ -1500,6 +1516,10 @@ def _edit_for_hit(hit: dict, ctx: dict) -> str:
     if rid and rid.startswith('s-'):
         if field.split('.')[0] == 'title':
             return f'fha source set-title {rid} "New title"'
+        if field.split('.')[0] == 'display_title':
+            return f'fha source set-display-title {rid} "Title for relatives"'
+        if field.split('.')[0] == 'display_note':
+            return f'fha source set-display-note {rid} "A sentence for relatives"'
         if (heading or '').lower() == 'notes':
             return f'fha source edit-note {rid} --old-text "..." --text "..."'
         return near
