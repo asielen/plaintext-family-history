@@ -864,3 +864,15 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Dropping every record that names many people.** A census of a large household or a long letter can name a dozen family members, all close; counting such a record for less keeps them on the chart, smaller.
 - **Relabelling a wide fact "Same place".** The section would fill with every record at the town; a fact that covers a decade relates nothing in time.
 - **Dropping people whose lives did not overlap even when a fact names both.** "Named for his grandfather" is a real tie, and a father who died months before his son's birth shares the birth record.
+
+## 45. A connection through records counts steps, with a cap on a record's size
+
+**The rule.** Two people with no family tie are connected through the records by the shortest chain of steps, where a step is a family tie, an accepted friend, associate, neighbor or power tie, or two people named in one source. A source naming more than 15 people gives no step. Among chains of one length, the one with fewer record steps wins, then fewer tie steps. When a source over the cap would have given a shorter chain, the answer names it.
+
+**Why.** A chain of steps can be said in a sentence and checked against the records it names. Without a cap, one cemetery list or compiled tree puts everyone in it one step from everyone else, and the answer says nothing. A household census page fits under 15; a list of a whole town does not. Naming the capped source keeps the shorter chain in view instead of hiding it.
+
+**Rejected.**
+
+- **Weighting a record step by how many people the record names.** A weighted answer cannot be explained in a sentence: "3 steps, 1 through a record" can, "a score of 2.4" cannot.
+- **Storing every pair of people who share a record.** 2,000 people make two million pairs. The search reads who a record names when it reaches someone in it.
+- **Counting two people at one place in one year as a step.** That is a lead for the report, too loose to call a connection.
