@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.93, 2026-12-22**
+**Version 2.94, 2026-12-22**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -869,7 +869,9 @@ The `files:` inventory documents roles and provenance for humans. Each entry's k
 
 The frontmatter `people:` / `places:` are the human cross-link surface: link-valued so someone working only in an editor can cross-link by name, hand-editable, normalized to the stable `[[p-…|Name]]` / `[[l-…|Name]]` form by the tools. The claims block (§8) is structured data in a fenced block, and its links are not clickable there; its written forms are §8.7's (`persons:` as pinned links with the name beside them, `roles:` and `place:` as bare IDs). `places:` is optional and may be hand-added or linter-synced from the claims' `place:` fields.
 
-**Source type vocabulary** (controlled, expandable by spec change; same pattern as claim types): `census` · `vital-record` · `newspaper` · `photo` · `interview` · `letter` · `military-record` · `land-record` · `probate` · `directory` · `dna` · `book` · `website` · `artifact` · `creative-work` · `proof-argument` · `ephemera` · `other` (+ free-text `subtype` when nothing fits). A passenger list, naturalization or other immigration record that is not itself a vital record is `other` with `subtype: immigration`.
+**Source type vocabulary** (controlled, expandable by spec change; same pattern as claim types): `census` · `vital-record` · `newspaper` · `photo` · `interview` · `letter` · `military-record` · `land-record` · `probate` · `directory` · `dna` · `book` · `website` · `artifact` · `creative-work` · `proof-argument` · `ephemera` · `other` (+ free-text `subtype` when nothing fits). On a source, spell these common subtypes one way, lowercase: `immigration`, `naturalization`, `passport`, `draft card`, `school record`, `yearbook`, `church register`, `family bible`, `gravestone`, `obituary`, `postcard`, `map`, `audio recording`, `home movie`. Any other word is allowed too. A passenger list or other record of an arrival, when it is not itself a vital record, is `other` with `subtype: immigration`; a naturalization paper is `other` with `subtype: naturalization`.
+
+*Why these words are fixed.* The site shows each of these kinds of record with its own drawn tag, so a relative scanning a long list can tell a passport from a postcard, and a tool cannot do that from words that vary. A record with any other subtype shows the tag for its `source_type`, except that an `other` record whose subtype is itself a source type (`letter`) shows that type's tag. The word refines the type and never replaces it: an obituary cut from a paper is still `newspaper`, a postcard is still `letter` or `photo`, a draft card is still `military-record`.
 
 **Proof-argument sources.** A conclusion resting on indirect or negative evidence is written as an **authored source**: `sources/proofs/{slug}_{s-id}.md`, `source_type: proof-argument`, `source_class: authored` (Appendix A.3). The body *is* the argument, citing the contributing claims and sources with normal `[[c-…]]`/`[[s-…]]` links (the linter verifies them); the concluded claim(s) live in the proof's own `## Claims` block (the proof is their source), typically with `evidence: indirect`. Biographies then cite the proof like any source.
 

@@ -223,7 +223,7 @@ CODE MAP
   Drawn symbols (design/symbols/; the builder copies them, `_symbol_href`)
     _PAGE_SYMBOLS: which page symbol each kind of page shows
     _SYMBOL_SIZES: the width and height each kind is drawn at
-    record_tag: a source page's tag, from its source_type
+    record_tag: a source page's tag, from its source_type and a subtype the tools know
     timeline_mark: a timeline line's mark, from its claim or event type
 
   Source pages (census answers, SPEC §14)
@@ -9502,8 +9502,8 @@ _SYMBOL_SIZES = {
     'mark': (15, 15),       # viewBox 24 x 24, the text's own size
 }
 
-# A source page's tag, by its `source_type` (SPEC §14's vocabulary). A type
-# with no tag of its own (dna, website, ephemera, or none) shows the general
+# A source page's tag, by its `source_type` (SPEC §14's vocabulary). Every
+# type has its own; a word outside the vocabulary, or none, shows the general
 # source symbol.
 _RECORD_TAGS = {
     'census': 'record-census',
@@ -9513,13 +9513,54 @@ _RECORD_TAGS = {
     'interview': 'record-interview',
     'letter': 'record-letter',
     'military-record': 'record-military',
-    'land-record': 'record-will-or-deed',
+    'land-record': 'record-land',
     'probate': 'record-will-or-deed',
-    'directory': 'record-book',
+    'directory': 'record-directory',
+    'dna': 'record-dna',
     'book': 'record-book',
+    'website': 'record-website',
     'artifact': 'record-keepsake',
+    'creative-work': 'record-creative-work',
     'proof-argument': 'record-proof-argument',
+    'ephemera': 'record-ephemera',
     'other': 'record-other',
+}
+
+# A kind of record inside a type, by the exact word in the record's
+# `subtype:` (case, and a hyphen for a space, aside). These are the words SPEC
+# §14 fixes, in its order; a test holds the two lists together. Never read from a title,
+# a filename or part of a longer phrase: "obituary index" is not an obituary.
+_SUBTYPE_TAGS = {
+    'immigration': 'record-passenger-list',
+    'naturalization': 'record-naturalization',
+    'passport': 'record-passport',
+    'draft card': 'record-draft-card',
+    'school record': 'record-school',
+    'yearbook': 'record-school',
+    'church register': 'record-church-record',
+    'family bible': 'record-family-bible',
+    'gravestone': 'record-gravestone',
+    'obituary': 'record-obituary',
+    'postcard': 'record-postcard',
+    'map': 'record-map',
+    'audio recording': 'record-recording',
+    'home movie': 'record-film',
+}
+
+# The types whose subtype may change the tag, and to which: a postcard is
+# filed as a letter, an obituary as a newspaper cutting. `other` takes them
+# all; a type not listed (a census, a DNA test) always keeps its own.
+_SUBTYPES_READ = {
+    'other': frozenset(_SUBTYPE_TAGS.values()),
+    'vital-record': frozenset({'record-church-record'}),
+    'newspaper': frozenset({'record-obituary'}),
+    'letter': frozenset({'record-postcard'}),
+    'photo': frozenset({'record-gravestone', 'record-postcard'}),
+    'military-record': frozenset({'record-draft-card'}),
+    'land-record': frozenset({'record-map'}),
+    'book': frozenset({'record-family-bible', 'record-church-record', 'record-school'}),
+    'artifact': frozenset({'record-family-bible'}),
+    'interview': frozenset({'record-recording', 'record-film'}),
 }
 
 # A timeline line's mark, by the claim type it shows (SPEC §8.2). A type not
@@ -9550,13 +9591,18 @@ _EVENT_KIND_MARKS = {
 
 def record_tag(source_type, subtype=None) -> str:
     """The symbol a source page shows beside its title: the tag for its
-    `source_type`, else the general source symbol. SPEC §14 files a passenger
-    list or other immigration record as `other` with `subtype: immigration`,
-    so that one subtype gets the passenger-list tag; every other subtype is
-    free text and is not read."""
+    `source_type`, or for the kind of record its `subtype:` names when that
+    is one of the words in `_SUBTYPE_TAGS` and the type can hold one
+    (`_SUBTYPES_READ`). A record filed as `other` whose subtype is itself a
+    source type ("letter") shows that type's tag. Any other subtype is free
+    text and changes nothing."""
     kind = str(source_type or '').strip().lower()
-    if kind == 'other' and str(subtype or '').strip().lower() == 'immigration':
-        return 'record-passenger-list'
+    word = ' '.join(str(subtype or '').lower().replace('-', ' ').split())
+    tag = _SUBTYPE_TAGS.get(word)
+    if tag in _SUBTYPES_READ.get(kind, ()):
+        return tag
+    if kind == 'other':
+        kind = word.replace(' ', '-') if word.replace(' ', '-') in _RECORD_TAGS else kind
     return _RECORD_TAGS.get(kind, 'page-source')
 
 

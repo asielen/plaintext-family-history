@@ -130,7 +130,7 @@ class ShippedFilesTests(unittest.TestCase):
     def test_every_symbol_the_tools_name_ships(self):
         named = (set(site._PAGE_SYMBOLS.values()) | set(site._RECORD_TAGS.values())
                  | set(site._CLAIM_TYPE_MARKS.values()) | set(site._EVENT_KIND_MARKS.values())
-                 | {'record-passenger-list'})
+                 | set(site._SUBTYPE_TAGS.values()))
         for stem in named:
             self.assertTrue((SYMBOLS / f'{stem}.svg').is_file(), stem)
 
@@ -175,14 +175,26 @@ class RecordTagTests(unittest.TestCase):
                 ('census', 'census'), ('vital-record', 'birth-marriage-death'),
                 ('newspaper', 'newspaper'), ('photo', 'photograph'),
                 ('interview', 'interview'), ('letter', 'letter'),
-                ('military-record', 'military'), ('land-record', 'will-or-deed'),
-                ('probate', 'will-or-deed'), ('directory', 'book'), ('book', 'book'),
+                ('military-record', 'military'), ('land-record', 'land'),
+                ('probate', 'will-or-deed'), ('directory', 'directory'), ('book', 'book'),
                 ('artifact', 'keepsake'), ('proof-argument', 'proof-argument'),
+                ('dna', 'dna'), ('website', 'website'), ('ephemera', 'ephemera'),
+                ('creative-work', 'creative-work'),
                 ('other', 'other')):
             self.assertEqual(site.record_tag(source_type), f'record-{tag}', source_type)
 
-    def test_a_type_with_no_tag_falls_back_to_the_source_symbol(self):
-        for source_type in ('dna', 'website', 'ephemera', '', None, 'scrapbook'):
+    def test_every_source_type_has_a_tag_of_its_own(self):
+        # A saved web page and a poem used to show the same general charm, and
+        # a deed the will's tag.
+        self.assertEqual(set(site._RECORD_TAGS), set(site.SOURCE_TYPES))
+        self.assertEqual(len(set(site._RECORD_TAGS.values())), len(site.SOURCE_TYPES))
+
+    def test_every_shipped_tag_is_one_a_record_can_show(self):
+        self.assertEqual({f'record-{k}' for k in RECORD_KINDS},
+                         set(site._RECORD_TAGS.values()) | set(site._SUBTYPE_TAGS.values()))
+
+    def test_a_word_that_is_no_source_type_falls_back_to_the_source_symbol(self):
+        for source_type in ('', None, 'scrapbook'):
             self.assertEqual(site.record_tag(source_type), 'page-source', source_type)
 
     def test_an_immigration_record_gets_the_passenger_list(self):
@@ -191,6 +203,43 @@ class RecordTagTests(unittest.TestCase):
         self.assertEqual(site.record_tag('Other', ' Immigration '), 'record-passenger-list')
         self.assertEqual(site.record_tag('other', 'campaign card'), 'record-other')
         self.assertEqual(site.record_tag('census', 'immigration'), 'record-census')
+
+    def test_a_kind_named_in_the_subtype_gets_its_own_tag(self):
+        for source_type, subtype, tag in (
+                ('newspaper', 'obituary', 'obituary'), ('letter', 'Postcard', 'postcard'),
+                ('military-record', 'draft card', 'draft-card'),
+                ('military-record', 'draft-card', 'draft-card'),
+                ('other', 'naturalization', 'naturalization'), ('other', 'passport', 'passport'),
+                ('other', 'family bible', 'family-bible'), ('book', 'family bible', 'family-bible'),
+                ('other', 'yearbook', 'school'), ('other', 'church register', 'church-record'),
+                ('photo', 'gravestone', 'gravestone'), ('land-record', 'map', 'map'),
+                ('interview', 'audio recording', 'recording'), ('other', 'home movie', 'film'),
+                ('other', 'letter', 'letter')):
+            self.assertEqual(site.record_tag(source_type, subtype), f'record-{tag}', (source_type, subtype))
+
+    def test_the_words_are_the_ones_the_spec_fixes(self):
+        # The owner types the word he read in the SPEC, or picks the one the
+        # process-source skill offered; if the lists drift, his passport goes
+        # back to a blank sheet.
+        for name, start in (('SPEC.md', 'spell these common subtypes one way, lowercase: '),
+                            ('docs/DESIGN.md', 'and its type can hold one: '),
+                            ('.claude/skills/process-source/SKILL.md', "use it as the source's `subtype:`** (SPEC §14): ")):
+            text = (ROOT / name).read_text(encoding='utf-8')
+            self.assertEqual(text.count(start), 1, name)
+            words = re.findall(r'`([^`]+)`', text.split(start)[1].split('.')[0])
+            self.assertEqual(words, list(site._SUBTYPE_TAGS), name)
+
+    def test_any_other_subtype_keeps_the_general_tag(self):
+        for word in ('diploma', 'headstone', 'membership roster', 'campaign card'):
+            self.assertEqual(site.record_tag('other', word), 'record-other', word)
+
+    def test_a_subtype_is_never_guessed_at(self):
+        # A longer phrase, or a kind the type cannot hold, changes nothing.
+        for source_type, subtype, tag in (
+                ('newspaper', 'obituary index', 'newspaper'), ('other', 'letter to the editor', 'other'),
+                ('dna', 'map', 'dna'), ('census', 'yearbook', 'census'),
+                ('newspaper', 'postcard', 'newspaper'), ('other', 'family notes', 'other')):
+            self.assertEqual(site.record_tag(source_type, subtype), f'record-{tag}', (source_type, subtype))
 
     def test_case_does_not_matter(self):
         self.assertEqual(site.record_tag(' Census '), 'record-census')
@@ -276,9 +325,9 @@ class SitePageTests(_Base):
         self.assertEqual(_symbol_size(html, 'page-symbol record-tag'), [(48, 62)])
         self.assertIn('<p class="page-kind">Source, Census</p>', html)
 
-    def test_a_source_type_with_no_tag_shows_the_source_symbol(self):
+    def test_a_type_the_tools_do_not_know_shows_the_source_symbol(self):
         self._seed_person(self.PID, 'Thomas Edward Hartley', surname='Hartley')
-        self._seed_source('s-7k2m9q4w1e', 'A family web page', source_type='website',
+        self._seed_source('s-7k2m9q4w1e', 'A family scrapbook', source_type='scrapbook',
                           people=(self.PID,))
         self._run()
         html = self._read('sources/s-7k2m9q4w1e.html')
