@@ -1419,6 +1419,21 @@ class ClaimMarkTests(_SourcePage):
         marks = {x: _marks(self.page(f's-{x * 10}'))[f'birth {day}'] for x in 'abc'}
         self.assertEqual(marks, {'a': 'agrees', 'b': 'less', 'c': 'conflicts'})
 
+    def test_a_mark_reads_the_fullest_place_as_the_persons_page_does(self):
+        # "Breton, Kansas" looks like another town than "Fairview, Kansas"
+        # until a third record says Breton is the county.
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        day = '1840-03-03'
+        for letter, place in (('a', 'Fairview, Kansas'), ('b', 'Breton, Kansas'),
+                              ('c', 'Fairview, Breton County, Kansas'), ('d', 'Millbrook, Kansas')):
+            self.source(f's-{letter * 10}', f'Record {letter}', date='1840')
+            self.dated(f'c-{letter * 10}', f's-{letter * 10}', 'birth', day, day, day, [THOMAS], place=place)
+        self.conn.execute("UPDATE claims SET confidence = 'high' WHERE id = 'c-aaaaaaaaaa'")
+        self.build()
+        marks = {x: _marks(self.page(f's-{x * 10}'))[f'birth {day}'] for x in 'abcd'}
+        self.assertEqual(marks, {'a': 'agrees', 'b': '', 'c': 'agrees', 'd': 'conflicts'})
+
     def test_a_place_by_a_past_county_or_another_country_name_agrees(self):
         self.config(f'root_person: {THOMAS}\n')
         self.person(THOMAS, 'Thomas Edward Hartley', sex='M')

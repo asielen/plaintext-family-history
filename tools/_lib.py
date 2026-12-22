@@ -163,9 +163,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 words not say (PlaceReader keeps the registry
 #                                 for a caller with many records to compare)
 #    compare_same_fact         - the same three answers for dates and places
-#    place_as_known            - a written place read as the fuller one another
-#                                 record of the fact gives (fact_certainty,
-#                                 vital_pick_order, compare)
+#    fact_rules_out            - the same question with every record of the fact in
+#                                 hand, a short place read as the fuller one another
+#                                 gives (place_as_known; fact_certainty,
+#                                 vital_pick_order, compare, the site's record pages)
 #    claim_places_match        - do two records name exactly one place (timeline spans)
 #    fact_certainty            - how firmly a key fact is known: well supported, one
 #                                 record, records disagree or settled (#705); site
@@ -2494,7 +2495,9 @@ class PlaceReader:
     def paths(self, place_id: str) -> list[tuple[str, ...]]:
         """Every path the place has had, each smallest first: today's
         (`_registered_place_parts`), then the recorded history (SPEC §15) of
-        the place and of each place it sits `within`. Empty when no name is
+        the place and of each place it sits `within`. A past path of one part
+        ("Virginia") names a larger place, not this one, so it is left out
+        unless the place's own path is one part. Empty when no name is
         recorded."""
         if place_id not in self._paths:
             now = _registered_place_parts(self.conn, place_id)
@@ -2505,7 +2508,7 @@ class PlaceReader:
                 # front of what its town was called then.
                 below = now[:n] if len(now) >= n else ()
                 found += [(*below, *then) for then in self._place_history().get(larger, ())
-                          if (*below, *then) not in found]
+                          if (len(then) > 1 or len(now) - n == 1) and (*below, *then) not in found]
             self._paths[place_id] = found
         return self._paths[place_id]
 
@@ -2556,12 +2559,21 @@ class PlaceReader:
         a_in_b, b_in_a = a_id in self.chain(b_id), b_id in self.chain(a_id)
         if a_in_b or b_in_a:
             return PLACES_AGREE, a_in_b
-        for pa, pb in itertools.product(self.paths(a_id), self.paths(b_id)):
+        today = [(pa, pb) for pa in self.paths(a_id)[:1] for pb in self.paths(b_id)[:1]]
+        # Past paths are read as words are, so "Old Co." is Old County.
+        past = [(a.parts, b.parts) for a, b in itertools.product(self._read(a_id, ''), self._read(b_id, ''))]
+        for pa, pb in today + past[1:]:
             coarser = _registered_place_is_coarser(pa, pb)
             if coarser or _registered_place_is_coarser(pb, pa):
                 return PLACES_AGREE, coarser
         # A place with no written name to compare stays a different place.
         return PLACES_DISAGREE, False
+
+    def reading(self, place_id: str, text: str) -> tuple:
+        """Everything a comparison reads of one record's place. While it is
+        the same, so is every answer about it: a site build keeps a hash of
+        it to know which pages a registry change reaches."""
+        return ((self.chain(place_id), self.paths(place_id)) if place_id else (), self._read(place_id, text))
 
     def _read(self, place_id: str, text: str) -> list[_PlaceLevels]:
         """A record's place as levels: a registered place once per path it
@@ -2717,21 +2729,47 @@ def place_as_known(rec: Any, known: Iterable[Any], places: PlaceReader) -> Any:
     return {**dict(rec), 'place_id': best['place_id'], 'place_text': best['place_text']}
 
 
-def _version_rules_out(conn: Any, version: list, rec: Any, places: PlaceReader) -> bool:
-    """Does any record in one version of a fact rule `rec` out? The record
-    that leads the version says what place its others mean
-    (`place_as_known`)."""
-    return any(same_fact_records_disagree(conn, place_as_known(m, version[:1], places), rec, places)
-               for m in version)
+def fact_rules_out(conn: Any, recs: Iterable[Any], places: PlaceReader) -> Callable[[Any, Any], bool]:
+    """The test "do these two records of one fact rule each other out?",
+    given every record of the fact (`recs`): `same_fact_records_disagree`,
+    and still so when each place is read as the fullest one the others show
+    it to be (`place_as_known`). A person's page, a record's page and `fha
+    compare` all ask this one, so they never tell two stories."""
+    recs = list(recs)
+    known: dict[int, tuple[Any, Any]] = {}
+
+    def reading(rec: Any) -> Any:
+        if id(rec) not in known:
+            same = [r for r in recs if r['type'] == rec['type']
+                    and (rec['type'] != 'marriage' or r.get('couple') == rec.get('couple'))]
+            known[id(rec)] = (rec, place_as_known(rec, same, places))
+        return known[id(rec)][1]
+
+    def rules_out(a: Any, b: Any) -> bool:
+        return (same_fact_records_disagree(conn, a, b, places)
+                and same_fact_records_disagree(conn, reading(a), reading(b), places))
+    return rules_out
 
 
-def _fits_version(conn: Any, version: list, rec: Any, places: PlaceReader) -> bool:
+def _fits_version(conn: Any, version: list, rec: Any, places: PlaceReader,
+                  rules_out: Callable[[Any, Any], bool]) -> bool:
     """Does a record belong with one version of a fact: it agrees with the
-    record that leads the version, and nothing in the version rules it out?
-    A record that could not be compared with the leading one does not join:
-    it would count as support nobody checked."""
+    record that leads the version, and nothing in the version rules it out
+    (`fact_rules_out`)? A record that could not be compared with the leading
+    one does not join: it would count as support nobody checked."""
     return (compare_same_fact(conn, version[0], rec, places) == PLACES_AGREE
-            and not _version_rules_out(conn, version, place_as_known(rec, version[:1], places), places))
+            and not any(rules_out(m, rec) for m in version))
+
+
+def _fits_the_date(conn: Any, version: list, rec: Any, places: PlaceReader,
+                   rules_out: Callable[[Any, Any], bool]) -> bool:
+    """Does a record back the date of one version? One whose place could not
+    be compared counts here as one that gives no place does."""
+    if not claim_has_dates(rec['date_min'], rec['date_max']):
+        return False
+    return (compare_same_fact(conn, version[0], {**rec, 'place_id': None, 'place_text': None},
+                              places) == PLACES_AGREE
+            and not any(rules_out(m, rec) for m in version))
 
 
 # ── How firmly a key fact is known (#705) ─────────────────────────────────────
@@ -2880,8 +2918,9 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
             continue
         (candidates if _record_says_something(rec) else mentions).append(rec)
     versions: list[list] = [[picked]]
+    rules_out = fact_rules_out(conn, [picked, *candidates], places)
     for rec in sorted(candidates, key=vital_pick_key):
-        home = next((v for v in versions if _fits_version(conn, v, rec, places)), None)
+        home = next((v for v in versions if _fits_version(conn, v, rec, places, rules_out)), None)
         if home is None:
             versions.append([rec])
         else:
@@ -2889,13 +2928,13 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
     # A version nothing rules out is not a disagreement, only one that could
     # not be compared with the version shown.
     loose = [v for v in versions[1:]
-             if not any(_version_rules_out(conn, w, rec, places) for w in versions if w is not v for rec in v)]
+             if not any(rules_out(m, rec) for w in versions if w is not v for m in w for rec in v)]
     uncompared = [rec for v in loose for rec in v]
     versions = [v for v in versions if not any(v is w for w in loose)]
     agreeing = versions[0]
     disagreeing = [rec for v in versions[1:] for rec in v]
     ruled = [rec for rec in set_aside
-             if _same_fact(rec) and _version_rules_out(conn, agreeing, rec, places)]
+             if _same_fact(rec) and any(rules_out(m, rec) for m in agreeing)]
 
     weights: dict[str, float] = {}
     strong = False
@@ -3061,7 +3100,9 @@ def vital_pick_order(conn: Any, rows: Any,
          whose places cannot be compared (`fha compare`'s rule,
          `compare_same_fact`), are two versions, and a marriage only ever
          shares a version with records of the same couple. A record that fits
-         several versions counts toward each of them.
+         several versions counts toward each of them. One whose place cannot
+         be compared counts toward the date as one with no place does, and
+         breaks no tie about the place.
       4. Within a version, and between versions of equal weight, the most
          exact record (`vital_pick_key`).
     Records with neither a date nor a place come last: they say nothing to
@@ -3115,24 +3156,29 @@ def vital_pick_order(conn: Any, rows: Any,
     for (person, _ctype), by_id in groups.items():
         versions: list[list] = []
         quiet = []
+        rules_out = fact_rules_out(conn, by_id.values(), places)
         for rec in sorted(by_id.values(), key=vital_pick_key):
             if not _record_says_something(rec):
                 quiet.append(rec)
                 continue
-            home = next((v for v in versions if _fits_version(conn, v, rec, places)), None)
+            home = next((v for v in versions if _fits_version(conn, v, rec, places, rules_out)), None)
             if home is None:
                 versions.append([rec])
             else:
                 home.append(rec)
         # A record that fits several versions (an "1838/1841" census beside
         # 1838 and about 1840) supports each of them, so where it happened
-        # to be filed never decides the pick.
-        def _rank(v: list) -> tuple:
-            fitting = v + [rec for w in versions if w is not v for rec in w
-                           if _fits_version(conn, v, rec, places)]
+        # to be filed never decides the pick. The date is weighed first, then
+        # the date and place together.
+        def _rank(v: list, rules_out=rules_out) -> tuple:
+            others = [rec for w in versions if w is not v for rec in w]
+            fitting = v + [rec for rec in others if _fits_version(conn, v, rec, places, rules_out)]
+            backing = fitting + [rec for rec in others if not any(rec is f for f in fitting)
+                                 and _fits_the_date(conn, v, rec, places, rules_out)]
             dated = any(claim_has_dates(rec.get('date_min'), rec.get('date_max'))
                         for rec in v)
-            return (not dated, -_version_support(fitting), vital_pick_key(v[0]))
+            return (not dated, -_version_support(backing), -_version_support(fitting),
+                    vital_pick_key(v[0]))
         # A version that gives a date leads one that gives only a place, so
         # the Born line, the years and the exports always carry the date.
         versions = sorted(versions, key=_rank)   # not .sort(): _rank reads the list

@@ -65,8 +65,7 @@ from _lib import (
     record_collection_index,
     resolve_root_arg,
     role_meaning,
-    place_as_known,
-    same_fact_records_disagree,
+    fact_rules_out,
     PlaceReader,
     same_record_subject,
     source_copy_groups,
@@ -327,15 +326,13 @@ def _disagree(rows: list[dict], conn) -> bool:
     (`_lib.same_fact_records_disagree`: same type, same couple for a
     marriage, dates that cannot overlap or places that differ). Places the
     words cannot tell apart are not a disagreement, and a written place is
-    read as the fuller one another row gives (`_lib.place_as_known`)."""
+    read as the fuller one another row gives (`_lib.fact_rules_out`, which
+    the person's page asks too)."""
     facts = [{'type': r['type'], 'couple': r['_couple'], 'date_min': r['_date_min'],
               'date_max': r['_date_max'], 'place_id': r['place_id'],
               'place_text': r['place_text']} for r in rows]
-    places = PlaceReader(conn)
-    facts = [place_as_known(f, [g for g in facts if (g['type'], g['couple']) == (f['type'], f['couple'])],
-                            places) for f in facts]
-    return any(same_fact_records_disagree(conn, a, b, places)
-               for i, a in enumerate(facts) for b in facts[i + 1:])
+    rules_out = fact_rules_out(conn, facts, PlaceReader(conn))
+    return any(rules_out(a, b) for i, a in enumerate(facts) for b in facts[i + 1:])
 
 
 def _waiting_text(name: str, pid: str, fact: str | None = None) -> str:

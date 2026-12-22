@@ -396,6 +396,19 @@ class NotComparedFactTests(_WrittenPlaces):
             self.assertEqual(found['disagreeing'], [])
             self.assertEqual(self._ids(found['uncompared']), ['c-3'])
 
+    def test_the_page_and_fha_compare_never_tell_two_stories(self):
+        import compare
+        texts = ('Fairview, Kansas', 'Breton, Kansas', 'Fairview, Breton County, Kansas', 'Kansas',
+                 'Elm Hill Cemetery, Fairview, Kansas', 'Elm Hill Cemetery, Breton County, Kansas',
+                 'Mercy Hospital', 'Millbrook, Kansas', 'Lakeside, Breton, Kansas')
+        births = {t: self._birth(n, t) for n, t in enumerate(texts, 1)}
+        for combo in itertools.permutations(texts, 3):
+            recs = [births[t] for t in combo]
+            rows = [{'type': 'birth', '_couple': None, '_date_min': r['date_min'], '_date_max': r['date_max'],
+                     'place_id': r['place_id'], 'place_text': r['place_text']} for r in recs]
+            found = fact_certainty(self.c, recs[0], recs[1:])
+            self.assertEqual(found['level'] == 'disagree', compare._disagree(rows, self.c), combo)
+
     def test_a_shorter_shown_place_does_not_join_two_towns(self):
         found = fact_certainty(self.c, self._birth(1, 'Kansas'),
                                [self._birth(2, 'Fairview, Kansas'), self._birth(3, 'Millbrook, Kansas')])
@@ -508,6 +521,24 @@ class HistoryTests(_WrittenPlaces):
         self.assertDisagree(_p('town'), 'Fairview, Marsh County, Kansas')
         self.assertDisagree(_p('wheel'), 'Wheeling, Ohio')
 
+    def test_a_past_path_that_names_only_the_state_is_not_the_town(self):
+        self.c.execute("delete from place_history where place_id = 'wheel'")
+        self.c.execute("insert into place_history(place_id, hierarchy) values('wheel', 'Virginia')")
+        self.c.execute("insert into places values('rich', 'Richmond', 'Richmond, Virginia, USA', null)")
+        self.assertDisagree(_p('wheel'), _p('rich'))
+        self.assertDisagree(_p('wheel'), 'Richmond, Virginia')
+        # A place whose own path is one part may have had another name.
+        self.c.execute("insert into places values('land', 'Germany', 'Germany', null)")
+        self.c.execute("insert into place_history(place_id, hierarchy) values('land', 'Prussia')")
+        self.assertAgree(_p('land'), 'Berlin, Prussia')
+
+    def test_a_past_path_is_read_with_the_same_spellings_as_words(self):
+        self.c.execute("insert into places values('old', 'Old County', 'Old County, Kansas, USA', null)")
+        self.c.execute("update place_history set hierarchy = 'Fairview, Old Co., Kans.' "
+                       "where place_id = 'town' and hierarchy like '%Old%'")
+        self.assertAgree(_p('town'), _p('old'))
+        self.assertAgree(_p('town'), 'Old County, Kansas')
+
     def test_without_the_history_the_county_is_another(self):
         self.c.execute('drop table place_history')
         self.assertDisagree(_p('town'), 'Fairview, Old County, Kansas')
@@ -601,6 +632,12 @@ class HeadlineByOtherWordsTests(_WrittenPlaces):
                 birth(3, '1861-01-01', '1861-12-31', place_text=text),
                 birth(1, '1859-05-05', '1859-05-05', place_id=place_id)]
         return min(rows, key=vital_pick_order(self.c, rows))['date_min'][:4]
+
+    def test_a_place_that_cannot_be_compared_still_backs_the_date(self):
+        for text in ('Mercy Hospital', 'Breton County, Kansas Territory', 'Breton, Kansas', None):
+            self.assertEqual(self._headline('town', text), '1861', text)
+        # Another town is another birth, and backs nothing here.
+        self.assertEqual(self._headline('town', 'Millbrook, Kansas'), '1859')
 
     def test_the_united_kingdom_written_uk(self):
         self.c.execute("insert into places values('london', 'London', "

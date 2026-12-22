@@ -250,7 +250,7 @@ The same ordering guides which problems get fixed first: a confident wrong answe
 
 ### Two places written in words can be "not compared"
 
-**The rule.** Two places agree, disagree, or are not compared (TOOLING §7d). A pair that is not compared gets no mark on a record page, no "records differ", and no weight as support.
+**The rule.** Two places agree, disagree, or are not compared (TOOLING §7d). A pair that is not compared gets no mark on a record page, no "records differ", and no weight as support for the place. A dated record still counts toward the date, as one that gives no place does.
 
 **Why.** "Breton County, Kansas" and "Fairview, Kans." may be one place or two, and the words do not say. A warning sends the reader looking for a conflict that may not exist, and a tick says a check was made that was not.
 

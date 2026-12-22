@@ -430,7 +430,7 @@ import types
 import unicodedata
 import warnings
 import zlib
-from collections import deque
+from collections import Counter, deque
 from fractions import Fraction
 from pathlib import Path
 from typing import NamedTuple
@@ -522,6 +522,7 @@ from _lib import (
     PLACES_AGREE,
     PLACES_DISAGREE,
     PlaceReader,
+    fact_rules_out,
     fact_certainty,
     evidence_copy_group,
     fact_evidence_key,
@@ -1601,6 +1602,9 @@ _WITHHELD_KEYS = (_RESTRICTED_FN, _WITHHELD_FN)
 # reviewer looked at and could not settle yet - still `suggested`, but carrying
 # a `reviewed:` date (SPEC §8.1). Never-reviewed `suggested` never renders.
 _ACCEPTED_OR_PARKED_SQL = f"(c.status = 'accepted' OR {PARKED_CLAIM_SQL})"
+
+# The claims a page holds against each other (`_mark_against_page`).
+_VITAL_TYPES_SQL = "'birth','death','marriage','baptism','burial'"
 
 # The standalone filter that keeps a claim off every shared page when it is
 # about a living or unknown person, or names a restricted one. A claim about
@@ -15385,7 +15389,12 @@ class _SiteBuilder:
             return 'agrees'   # another of his marriages, not the one in Key facts
         held = compare_same_fact(self.conn, mine, page, self._place_reader())
         if held == PLACES_DISAGREE:
-            return 'conflicts'
+            # Another record of the fact may show the two places are one, as
+            # the notes on the person's page read them.
+            facts = [self._certainty_record(r) for r in self._person_vital_rows(pid)
+                     if r['type'] == c['type']]
+            rules_out = fact_rules_out(self.conn, facts, self._place_reader())
+            return 'conflicts' if rules_out(mine, page) else ''
         if held != PLACES_AGREE:
             return ''   # the words cannot say: neither a warning nor a tick
         return 'less' if self._says_less(mine, page) else 'agrees'
@@ -38925,6 +38934,11 @@ class _SiteBuilder:
             # New York" a different town, so the page of everyone whose
             # records say them is rebuilt (`site_changes.plan`).
             'row:town': self._town_decisions(),
+            # How each place on a record of a birth, marriage or death reads,
+            # and which record of each leads: a registry change can turn
+            # "differs" into "agrees", or move the date a page shows.
+            'row:place_read': self._place_read_decisions(),
+            'row:vital_lead': self._vital_lead_decisions(),
             'row:event': {k: h(v) for k, v in self.event_views.items()},
             'row:newspapers': {'list': h(list(self._public_newspapers()))},
             'alias': {k: v for k, v in aliases.items()},
@@ -38935,6 +38949,50 @@ class _SiteBuilder:
                                         and self._shown_row(self.person_meta[
                                             self._kinship_anchor()])['name']))},
         }
+
+    def _place_read_decisions(self) -> dict[str, str]:
+        """`site_decisions`' 'row:place_read': for each place a vital claim
+        gives, as "l-id|words", a short hash of all a comparison reads of it
+        (`PlaceReader.reading`)."""
+        reader = self._place_reader()
+        return {f'{lid}|{text}': hashlib.sha256(repr(reader.reading(lid, '' if lid else text))
+                                                .encode('utf-8')).hexdigest()[:12]
+                for lid, text in self.conn.execute(
+                    "SELECT DISTINCT COALESCE(place_id, ''), COALESCE(place_text, '') FROM claims "
+                    f"WHERE type IN ({_VITAL_TYPES_SQL}) "
+                    "AND (COALESCE(place_id, '') != '' OR TRIM(COALESCE(place_text, '')) != '')")}
+
+    def _vital_lead_decisions(self) -> dict[str, str]:
+        """`site_decisions`' 'row:vital_lead': for each person with two or
+        more accepted records of one vital, a short hash of the order the
+        records are picked in (`vital_pick_order`), over the records this
+        site may show. One record leads whatever its place reads as."""
+        rows: dict[str, list] = {}
+        for r in self.conn.execute(
+                "SELECT cp.person_id, c.id, c.type, c.date_edtf, c.date_min, c.date_max, c.place_id, "
+                "c.place_text, c.source_id, c.confidence FROM claims c "
+                "JOIN claim_persons cp ON cp.claim_id = c.id "
+                f"WHERE c.type IN ({_VITAL_TYPES_SQL}) AND c.status = 'accepted' "
+                "AND COALESCE(c.negated, 0) = 0 GROUP BY cp.person_id, c.id ORDER BY c.id"):
+            rows.setdefault(r['person_id'], []).append(r)
+        kept: list = []
+        for pid, own in rows.items():
+            if len({r['type'] for r in own}) == len(own):
+                continue
+            own = [r for r in own if self._claim_is_own_vital(pid, r['id'], r['type'])
+                   and (self._for_preview() or not (
+                       normalize_id(str(r['id'])) in self.restricted_claims
+                       or self._source_hard_restricted(r['source_id'])))]
+            count = Counter(r['type'] for r in own)
+            kept += [r for r in own if count[r['type']] > 1]
+        # One call for everybody; it weighs each person's facts apart.
+        order = vital_pick_order(self.conn, kept, copy_groups=self._source_copy_map(),
+                                 places=self._place_reader())
+        lead: dict[str, list] = {}
+        for r in sorted(kept, key=lambda r: (r['person_id'], r['type'], order(r))):
+            lead.setdefault(r['person_id'], []).append((r['type'], r['id']))
+        return {pid: hashlib.sha256(repr(ids).encode('utf-8')).hexdigest()[:12]
+                for pid, ids in lead.items()}
 
     def _town_decisions(self) -> dict[str, str]:
         """`site_decisions`' 'row:town': for each place a claim names, as
