@@ -909,14 +909,60 @@ class FinalAuditChartsInChromeTests(_Site):
             cdp.send('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='left', buttons=held, clickCount=1)
         cdp.wait_for(f"location.href.indexOf('{THOMAS}') < 0", 10, "the person's page to open")
 
-    def test_the_names_stand_beside_the_bubbles_and_over_them_on_a_phone(self):
-        where = '''(function () { var a = document.querySelector('.swarm-top').getBoundingClientRect(),
-            b = document.querySelector('.swarm-chart').getBoundingClientRect(); return [a.right <= b.left, a.bottom <= b.top, b.width]; })()'''
-        beside, over, width = self._swarm_tab(1440, 900, False).value(where)
-        self.assertEqual((beside, over), (True, False))
-        self.assertGreater(width, 480)
-        beside, over, width = self._swarm_tab(390, 844, True).value(where)
-        self.assertEqual((beside, over), (False, True))
+    # The fold of names under the bubbles, as the reader sees it.
+    NAMES = '''(function () { var fold = document.querySelector('.swarm-top'), chart = document.querySelector('.swarm-chart');
+        var s = document.querySelector('.swarm').getBoundingClientRect(), c = chart.getBoundingClientRect(), g = chart.querySelector('svg').getBoundingClientRect();
+        var f = fold.getBoundingClientRect(), t = fold.querySelector('summary').getBoundingClientRect();
+        var li = [].filter.call(fold.querySelectorAll('li'), function (x) { return x.checkVisibility(); });
+        return {under: f.top - c.bottom, tall: f.height, line: [t.left + t.width / 2, t.top + t.height / 2, t.height],
+                middle: (g.left + g.right) / 2 - (s.left + s.right) / 2, wide: c.width, room: Math.min(s.width, 896),
+                names: li.map(function (x) { return x.innerText.replace(/\\s+/g, ' ').trim(); }),
+                columns: new Set(li.map(function (x) { return Math.round(x.getBoundingClientRect().left); })).size,
+                above: [scrollY, c.top, t.top]}; })()'''
+
+    def test_the_names_are_a_closed_fold_under_the_bubbles(self):
+        for width, height, phone, columns in ((1440, 900, False, 2), (390, 844, True, 1)):
+            with self.subTest(width=width):
+                cdp = self._swarm_tab(width, height, phone)
+                shut = cdp.value(self.NAMES)
+                self.assertEqual(shut['names'], [])
+                # One line right under the bubbles, which have the whole
+                # column and stand in the middle of it.
+                self.assertGreaterEqual(shut['under'], 0)
+                self.assertLess(shut['under'], 24)
+                self.assertLess(shut['tall'], 46)
+                self.assertAlmostEqual(shut['wide'], shut['room'], delta=1)
+                self.assertAlmostEqual(shut['middle'], 0, delta=1)
+                x, y, tall = shut['line']
+                if phone:
+                    self.assertGreaterEqual(tall, 44)       # room for a finger
+                    cdp.send('Input.dispatchTouchEvent', type='touchStart', touchPoints=[{'x': x, 'y': y}])
+                    cdp.send('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+                else:
+                    for kind, held in (('mousePressed', 1), ('mouseReleased', 0)):
+                        cdp.send('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='left', buttons=held, clickCount=1)
+                cdp.wait_for("document.querySelector('.swarm-top').open", 5, 'the names to open')
+                cdp.frames(3)
+                seen = cdp.value(self.NAMES)
+                self.assertEqual(seen['above'], shut['above'])      # nothing above the names moved
+                self.assertEqual(seen['columns'], columns)
+                self.assertEqual(len(seen['names']), 9)
+                self.assertEqual(seen['names'][0], 'Margaret A. Cole wife, 3 shared sources')
+                # The next page starts with them closed again.
+                cdp.open((self.out / f'persons/{THOMAS}.html').as_uri())
+                self.assertFalse(cdp.value("document.querySelector('.swarm-top').open"))
+
+    def test_the_names_print_only_when_the_reader_has_opened_them(self):
+        cdp = self._swarm_tab(1440, 900, False)
+        cdp.paper()
+        on_paper = '''(function () { window.dispatchEvent(new Event('beforeprint'));
+            var out = ['.swarm h2', '.swarm-top summary', '.swarm-top li a', '.swarm-chart svg', '.swarm-lede'].map(function (s) {
+                return document.querySelector(s).checkVisibility(); });
+            window.dispatchEvent(new Event('afterprint'));
+            return out.concat(document.querySelector('.swarm-top').open); })()'''
+        self.assertEqual(cdp.value(on_paper), [False] * 6)
+        cdp.value("document.querySelector('.swarm-top').open = true")
+        self.assertEqual(cdp.value(on_paper), [True, True, True, False, False, True])
 
     def test_the_largest_bubbles_carry_names_that_touch_nothing(self):
         # The audit's phone saw nine dots and no names, the whole chart 120px

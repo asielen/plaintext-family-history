@@ -158,7 +158,8 @@ document.addEventListener('focusin', function (e) {
       last.appendChild(foot);
       footMoved = true;
     }
-    document.querySelectorAll('details:not([open])').forEach(function (d) {
+    // A fold marked data-print-shut prints as the reader left it.
+    document.querySelectorAll('details:not([open]):not([data-print-shut])').forEach(function (d) {
       d.open = true;
       opened.push(d);
     });

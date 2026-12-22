@@ -489,8 +489,9 @@
   {% macro shared_records_block(sr, level) -%}
   {{ section_open('shared-records', 'swarm', {'data-swarm': true}) }}
   <h{{ level }} class="section-heading">Who shares records with {{ sr.name }}</h{{ level }}>
-  {#- The words first, then the ten who share most by name beside the
-      bubbles; on a phone the names come over the bubbles. #}
+  {#- The words first, then the bubbles, then the ten who share most by
+      name in a fold under them. The fold starts closed on every page, and
+      prints only when the reader has opened it (data-print-shut). #}
   <div class="swarm-body">
   <div class="swarm-side">
   <p class="swarm-lede">Each bubble is someone named in the same records or photographs as {{ person.given }}. The bigger the bubble, the more records they share. Choose a bubble to open that person's page.</p>
@@ -500,18 +501,16 @@
   <ul class="swarm-key" hidden aria-label="Key">{% for g in sr.groups %}<li><span class="swarm-dot swarm-{{ g.id }}" aria-hidden="true"></span>{{ g.label }}</li>{% endfor %}</ul>
   <p class="note swarm-size" hidden>Size grows with shared sources and photographs together, and a fact naming both counts more than a mention in a long list of names. Immediate and close family start a little larger. A faded bubble has no page of its own yet.</p>
   </div>
-  <div class="swarm-show">
-  <div class="swarm-top">
-  <p class="swarm-top-head">{% if sr.nodes | length > sr.top | length %}The {{ sr.top | length }} who share most{% else %}Everyone, those who share most first{% endif %}</p>
+  <div class="swarm-chart" hidden></div>
+  <details class="stories-more swarm-top" data-print-shut>
+  <summary class="ctl">{{ sr.top_line }}{{ icon('down') }}</summary>
   <ol>
   {%- for n in sr.top %}
     <li><span class="swarm-dot swarm-{{ n.g }}" aria-hidden="true"></span><span>{% if n.u %}<a href="{{ n.u }}">{{ n.n }}</a>{% else %}{{ n.n }}{% endif %}
       <span class="swarm-top-line">{% if n.rel %}{{ n.rel }}, {% endif %}{{ n.counts }}</span></span></li>
   {%- endfor %}
   </ol>
-  </div>
-  <div class="swarm-chart" hidden></div>
-  </div>
+  </details>
   </div>
   <noscript>
   <ol class="swarm-list">
@@ -521,7 +520,7 @@
   </ol>
   </noscript>
   {%- if sr.more %}
-  <p class="note swarm-more">and {{ sr.more }} more</p>
+  <p class="note swarm-more">The {{ sr.nodes | length }} who share most are shown, and {{ sr.more }} more {{ 'is' if sr.more == 1 else 'are' }} not.</p>
   {%- endif %}
   <script type="application/json" class="swarm-data">{{ sr.json | safe }}</script>
   </section>

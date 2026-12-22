@@ -9,8 +9,8 @@
  * relationship and the counts, and clicking it (or pressing Enter) opens
  * that person's page. A finger cannot hover, so its first tap gives the
  * same words and a second tap on the bubble opens the page. A bubble with
- * no page is faded and does nothing. The ten who share most are also a
- * plain list beside the bubbles, which the page itself carries.
+ * no page is faded and does nothing. The ten who share most are also
+ * named in a fold under the bubbles, which the page itself carries.
  *
  * The data sits in the page itself, in a <script type="application/json"
  * class="swarm-data"> written by fha site: {name, nodes: [{id, n name,

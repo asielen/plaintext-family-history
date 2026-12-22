@@ -2394,20 +2394,23 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
    tokens, so custom.css can retint them. */
 .swarm { margin-top: var(--space-6); }
 .swarm-lede { max-width: var(--measure); margin-top: 0; color: var(--ink-soft); }
-.swarm-chart { position: relative; flex: 999 1 26rem; min-width: 0; max-width: 56rem; margin: 0 auto; }
-/* The ten who share most by name, a narrow column left of the bubbles; with
-   no room for both (a phone) the names come first and the bubbles under
-   them, across the column. */
-.swarm-show { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-4) var(--space-6); margin-top: var(--space-4); }
-.swarm-top { flex: 1 1 17rem; min-width: 0; }
-.swarm-top-head { margin: 0 0 var(--space-1); font-weight: 700; font-size: var(--text-sm); }
-.swarm-top ol { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
-.swarm-top li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 var(--space-3); align-items: baseline;
-                margin: 0; padding: var(--space-1) 0; border-bottom: 1px solid var(--rule); }
-.swarm-top-line { display: block; color: var(--muted); font-size: var(--text-sm); }
-/* The words, key and size note first, then the names and the chart, so its names are drawn large enough to read (fha-swarm.js drops
+/* The words, key and size note first, then the chart across the whole
+   column, so its names are drawn large enough to read (fha-swarm.js drops
    any name that would come out under 12px; the tip and the list carry
    them all). */
+.swarm-chart { position: relative; max-width: 56rem; margin: var(--space-4) auto 0; }
+/* The ten who share most by name, in a fold under the bubbles with the look
+   of the Stories fold (.stories-more). Its line does not change, so an
+   arrow says it opens. */
+.swarm-top > summary > .icon { color: var(--ink); }
+.swarm-top[open] > summary > .icon { transform: rotate(180deg); }
+.swarm-top ol { columns: 2 18rem; column-gap: 3rem; list-style: none; margin: var(--space-3) 0 0; padding: 0; }
+.swarm-top li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 var(--space-3); align-items: baseline;
+                margin: 0; padding: var(--space-1) 0; border-bottom: 1px solid var(--rule); break-inside: avoid; }
+.swarm-top-line { display: block; color: var(--muted); font-size: var(--text-sm); }
+@media (pointer: coarse), (max-width: 40rem) { .swarm-top > summary { min-height: 2.75rem; } }
+/* One line on the smallest phones too. */
+@media (max-width: 22rem) { .swarm-top > summary { gap: var(--space-1); padding-inline: var(--space-2); } }
 .swarm-lede-plain { max-width: var(--measure); margin-top: 0; color: var(--ink-soft); }
 /* fha-swarm.js cuts the drawing to its rings and caps it at one pixel a
    unit (an inline max-width), so a phone's column holds it whole and a wide
@@ -2443,8 +2446,6 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
    right-hand column's numbers. */
 .swarm-list { columns: 2 18rem; column-gap: 3rem; font-size: var(--text-sm); }
 .swarm-list li { break-inside: avoid; }
-@media print { .swarm-tip { display: none; }
-               .swarm-chart svg, .swarm-dot { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 
 /* A family group page (families/*.html): the couple drawn side by side (the
    .fgs block, below), then the children as a ledger table. It prints as a
@@ -3630,6 +3631,13 @@ table.family-children th:nth-child(2) { width: 38%; }
   .tag-pills, .swarm, .ftree-links, .ptree-charts, .portrait-empty, .portrait-placeholder, .cite-page, .graves-map-note,
   .site-footer, .screen-only, .elsewhere,
   .place-map:has(> iframe) { display: none !important; }
+  /* The names under those bubbles, once the reader has opened them, print
+     under the section's heading. */
+  .swarm:has(.swarm-top[open]) { display: block !important; }
+  .swarm-side, .swarm-chart, .swarm-more, .swarm-top .swarm-dot, .swarm-top .icon { display: none !important; }
+  .swarm-top[open] { display: block; margin-top: 0; }
+  .swarm-top > summary { min-height: 0; padding: 0; border: 0; }
+  .swarm-top li { display: block; }
   .print-only-inline { display: inline !important; }
   .source-reads .reads-scroll { max-height: none; overflow: visible; background: none; padding-right: 0; }
   .transcript pre.tr-columns { overflow: visible; font-size: 8.5pt; background: none; }

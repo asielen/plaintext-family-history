@@ -10149,9 +10149,10 @@ def _spread_picks(count: int, show: int = _STORIES_FOLD_SHOW) -> list[int]:
         return list(range(count))
     return [(2 * j * (count - 1) + (show - 1)) // (2 * (show - 1)) for j in range(show)]
 # The person page's shared-records chart draws at most this many people,
-# the ones who share the most records; the rest are counted ("and 12 more").
+# the ones who share the most records; the rest are counted ("The 60 who
+# share most are shown, and 12 more are not.").
 _SWARM_CAP = 60
-# How many of them, the largest bubbles, are named in the list beside it.
+# How many of them, the largest bubbles, are named in the fold under it.
 _SWARM_TOP = 10
 # A record that names more people than this (a long interview, a county
 # history) counts for less on the chart when no one fact in it names both
@@ -31495,9 +31496,9 @@ class _SiteBuilder:
         restricted or by-request people, SPEC §21) with no trace. The
         owner's preview draws everyone. The chart holds the `_SWARM_CAP`
         people who share the most and says how many more there are; the
-        `_SWARM_TOP` largest are named with their counts in a list beside
-        it (`top`). A
-        bubble links a page only when the person has one here.
+        `_SWARM_TOP` largest are named with their counts in a fold under it
+        (`top`, and `top_line` for the words on the fold). A bubble links a
+        page only when the person has one here.
 
         The ids the chart names are kept with the page's build record
         (`_unit['swarm']`), so a `--changed` build rebuilds only the charts
@@ -31523,6 +31524,8 @@ class _SiteBuilder:
             # The people of the largest bubbles by name, the highest count
             # first, so the numbers a reader sees run down.
             'top': sorted(listed[:_SWARM_TOP], key=lambda n: -(n['s'] + n['p'])),
+            'top_line': (f'The {_count_word(_SWARM_TOP)} who share most' if len(nodes) > _SWARM_TOP
+                         else 'Everyone, those who share most first'),
             'more': count - len(nodes),
             'groups': [{'id': g, 'label': label} for g, label in _SWARM_GROUPS if g in present],
             'json': self._site_json({'name': name, 'nodes': nodes}),
