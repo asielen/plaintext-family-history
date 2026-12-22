@@ -115,11 +115,10 @@ class ElsewhereLinkTests(unittest.TestCase):
             'wikitree': 'https://www.wikitree.com/wiki/Hartley-6084',
             'ancestry': 'Hartley', 'findagrave': 'abc', 'geni': '6000'}, '55555'), [])
 
-    def test_other_sites_ids_compare_exactly(self):
-        # A site's ids may tell capitals apart; only FamilySearch's (always
-        # written in capitals) and Ancestry's numbers are known not to.
-        self.assertFalse(_lib.same_external_id('custom', 'AbC123', 'abc123'))
-        self.assertFalse(_lib.same_external_id('wikitree', 'Hartley-1', 'hartley-1'))
+    def test_one_page_whatever_the_capitals_and_spaces(self):
+        # The same page typed two ways must not look like two pages to him.
+        self.assertTrue(_lib.same_external_id('custom', 'AbC123', 'abc123'))
+        self.assertTrue(_lib.same_external_id('wikitree', 'Hartley-1', 'hartley-1'))
         self.assertTrue(_lib.same_external_id('familysearch', 'kwcd-4pq', 'KWCD-4PQ'))
         self.assertTrue(_lib.same_external_id('custom', ' AbC123 ', 'AbC123'))
 

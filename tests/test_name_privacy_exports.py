@@ -72,6 +72,23 @@ class PacketTests(unittest.TestCase):
         self.assertIn('name: Thomas Edward Hartley\n', out)
         self.assertIn('living: false\n', out)
 
+    def test_a_field_name_typed_in_quotes_hides_nothing_from_the_check(self):
+        for q in ('"', "'"):
+            out = self._redact(_profile(
+                f'{q}name_at_birth{q}: {{value: Birthsecret, restricted: true}}\n'
+                f'{q}also_known_as{q}: [Ned, {{value: Akasecret, restricted: true}}]\n'
+                f'{q}relationships{q}:\n  - {{to: p-s5a8g87at3, status: hypothesis}}\n',
+                aliases=f'{q}aliases{q}: [{PID}, Thomas Edward Hartley, Akasecret]\n'))
+            for secret in ('Birthsecret', 'Akasecret', 'hypothesis'):
+                self.assertNotIn(secret, out)
+            self.assertIn('Ned', out)
+
+    def test_the_order_notes_stay_home_however_the_field_name_is_typed(self):
+        for typed in ('"original"', "'original'", 'original '):
+            out = packet._strip_source_original(
+                f'---\nid: s-1111111111\n{typed}:\n  cost: Joan pays\ntitle: A letter\n---\n')
+            self.assertEqual(out, '---\nid: s-1111111111\ntitle: A letter\n---\n')
+
     def test_the_owner_can_include_them_and_by_request_never_ships(self):
         text = _profile('name_at_birth: {value: Birthsecret, restricted: true}\n'
                         'married_name: {value: Marriedsecret, restricted: by-request}\n')

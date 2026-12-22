@@ -3471,6 +3471,16 @@ class ProcessTestCase(unittest.TestCase):
         docs = list((self.archive / 'documents' / 'photos').glob('caption*_s-*.txt'))
         self.assertEqual(len(docs), 1)
 
+    def test_a_title_he_types_beats_the_one_the_capture_left_in_the_bundle(self) -> None:
+        self._install_photo_store()
+        bundle = self._make_bundle()
+
+        rc = self._run([str(bundle), '--title', 'Hartley picnic, 1912'])
+        self.assertEqual(rc, EXIT_CLEAN)
+        records = list((self.archive / 'sources' / 'photos').glob('hartley-picnic-1912_s-*.md'))
+        self.assertEqual(len(records), 1)
+        self.assertEqual(read_record(records[0])['meta']['title'], 'Hartley picnic, 1912')
+
     def test_bundle_refuses_already_processed_photo_before_moves(self) -> None:
         store = self._install_photo_store()
         bundle = self._make_bundle()
@@ -3642,6 +3652,25 @@ class ProcessTestCase(unittest.TestCase):
         self.assertIn('Image 11 of the deed', notes)
         self.assertIn('Image 12 of the deed', notes)
         self.assertIn('Deeds, 1785-1851, image 12', notes)
+
+    def test_a_title_typed_for_a_folder_that_joins_a_source_does_not_rename_the_capture(self) -> None:
+        record, sid = self._filed_film_source()
+        bundle = self._film_bundle(12, f'attach_to: {sid}\n')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self._run([str(bundle), '--title', 'My own words']), EXIT_CLEAN)
+        text = record.read_text(encoding='utf-8')
+        self.assertNotIn('My own words', text)
+        self.assertNotIn('my-own-words', text)
+        self.assertIn('image-12', text)
+        self.assertIn(f'fha source set-title {sid}', out.getvalue())
+
+    def test_a_blank_title_counts_as_no_title(self) -> None:
+        self._install_photo_store()
+        bundle = self._make_bundle()
+        self.assertEqual(self._run([str(bundle), '--title', '  ']), EXIT_CLEAN)
+        record, = (self.archive / 'sources' / 'photos').glob('*_s-*.md')
+        self.assertEqual(read_record(record)['meta']['title'], 'The Reunion')
 
     def test_attach_to_dry_run_says_where_the_files_go_and_writes_nothing(self) -> None:
         record, sid = self._filed_film_source()
