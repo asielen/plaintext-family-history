@@ -11,7 +11,7 @@
     block is a checklist with a box to tick at the grave. -#}
 <article class="graves">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Graves to visit</h1>
-  <p class="index-lede">{{ '{:,}'.format(total) }} grave{% if total != 1 %}s{% endif %} in the family's records, by the place each one is in.</p>
+  <p class="index-lede">{{ '{:,}'.format(total) }} grave{% if total != 1 %}s{% endif %} in the family's records{% if total != 1 %}, by the place each one is in{% endif %}.</p>
   <div class="view-row screen-only">
     <a class="ctl ctl-link" href="places.html">{{ parts.kind_icon('place') }}All places</a>
   </div>

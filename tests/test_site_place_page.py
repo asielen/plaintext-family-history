@@ -178,7 +178,7 @@ class SharedFarmPageTests(unittest.TestCase):
 
     def test_a_deceased_residents_ties_and_years(self):
         line = _person_line(_section(self.farm, 'Who was here'), THOMAS)
-        self.assertIn('lived 1890–1895, buried 1920', line)
+        self.assertIn('lived 1890 to 1895, buried 1920', line)
         # The two residences five years apart join into one bar (the span
         # rule); the record that says so is in the page's Sources.
         self.assertIn('1890 to 1895', line)
@@ -238,7 +238,7 @@ class LinkedFarmPageTests(unittest.TestCase):
 
     def test_the_preview_shows_everyone_and_every_source(self):
         people = _section(self.farm, 'Who was here')
-        self.assertIn('lived 1890–1895, buried 1920', _person_line(people, THOMAS))
+        self.assertIn('lived 1890 to 1895, buried 1920', _person_line(people, THOMAS))
         self.assertIn('lived 1985', _row_of(people, 'Carol Anne Simmons'))
         sources = _section(self.farm, 'Sources')
         self.assertIn('Obituary - James Robert Bradford', sources)

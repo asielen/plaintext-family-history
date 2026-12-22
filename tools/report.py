@@ -79,6 +79,7 @@ CODE MAP
                                     twice (`_lib.possible_duplicate_people`)
     _section_search_log          - §5: search_log lookups for current leads
     _section_answerable_questions - §5b: open questions with a closeable gap
+    _section_needs_details       - §1c: sources filed from a bare file, not described yet
     _section_records_to_get      - §5c: index-only sources whose original is
                                     still to get (their `original:`), by
                                     repository, then what notes/records-to-get.md
@@ -225,6 +226,7 @@ SECTIONS: list[tuple[str, str, str]] = [
     ('on-this-day', '0b', 'This week in the family'),
     ('review-queue', '1', 'Review queue'),
     ('second-look', '1b', 'Worth a second look'),
+    ('needs-details', '1c', 'Sources needing details'),
     ('new-since-last', '2', 'New since last session'),
     ('vitals-gaps', '3', 'Vitals gaps'),
     ('loose-ends', '3b', 'Loose ends in the tree'),
@@ -241,6 +243,8 @@ SECTIONS: list[tuple[str, str, str]] = [
     ('promotion-candidates', '7b', 'Promotion candidates'),
     ('possible-connections', '8', 'Possible connections'),
 ]
+# Printed only when there is something in it, or when asked for by name.
+_ONLY_WHEN_FILLED = frozenset({'needs-details'})
 _SECTION_KEYS = {key for key, _num, _title in SECTIONS}
 
 _SEARCH_LOG_HORIZON_DAYS = 18 * 30   # TOOLING §15a §5 default re-run horizon
@@ -1037,6 +1041,15 @@ def _section_answerable_questions(conn, archive_root: Path) -> list[str]:
             lines.append(f'- {heading}: {proposal} (human confirmation required)')
 
     return lines or ['No open question currently has a closing proposal.']
+
+
+# ── Section 1c: Sources needing details (SPEC §14 `needs_info:`) ──────────────
+
+def _section_needs_details(registry) -> list[str]:
+    """Photos and PDFs filed from a bare file and not described yet: the same
+    list `fha lint` prints, or nothing."""
+    lines = [f'- {line}' for line in lint.sources_needing_details(registry)]
+    return [*lines, '', lint.NEEDS_DETAILS_HINT] if lines else []
 
 
 # ── Section 5c: Records to get (SPEC §17d, Appendix A.6) ──────────────────────
@@ -2566,9 +2579,11 @@ def _render_report(
     for key, number, title in SECTIONS:
         if section_filter and key != section_filter:
             continue
+        if key in _ONLY_WHEN_FILLED and not bodies.get(key) and not section_filter:
+            continue
         lines.append(f'## {number}. {title}')
         lines.append('')
-        lines.extend(bodies.get(key) or ['(no data)'])
+        lines.extend(bodies.get(key) or ['(none)' if key in _ONLY_WHEN_FILLED else '(no data)'])
         lines.append('')
     return '\n'.join(lines).rstrip() + '\n'
 
@@ -2710,6 +2725,7 @@ def run_report(
             'on-this-day': _section_on_this_day(conn, datetime.date.today()),
             'review-queue': _section_review_queue(conn),
             'second-look': _section_second_look(conn),
+            'needs-details': _section_needs_details(registry),
             'new-since-last': _section_new_since_last(prev, current),
             'vitals-gaps': _section_vitals_gaps(findings, registry),
             'loose-ends': _section_loose_ends(conn, direct_line, ctx),

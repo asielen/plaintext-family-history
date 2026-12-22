@@ -14,10 +14,17 @@
  * that differs from the page (else the first with facts), so the space
  * beside the list is never empty. It opens on a row of the page the list
  * shows: when the shared list's script is on the page, this waits for the
- * list to draw its first view, the page its address names included (a
- * footnote's #fn-30 lands on page 2) (its `fha-list-drawn` event, or the
- * `data-drawn` mark if that came first); with no list script, or if it
- * fails to load, it opens at once on the rows as built.
+ * list to draw its first view, the page its address names included (its
+ * `fha-list-drawn` event, or the `data-drawn` mark if that came first);
+ * with no list script, or if it fails to load, it opens at once on the
+ * rows as built.
+ *
+ * On a wide screen a footnote's number opens its own record, each time it
+ * is chosen, and puts the panel away when that record says nothing about
+ * the person. When the row is on another page of the list, the list turns
+ * to it and then says so (`fha-list-revealed`, and the row's id in
+ * `data-revealed`), because by then the address names the page (#rec.page=7)
+ * and no longer the row.
  *
  * The filter bar, paging and footnote anchors are the shared list's
  * (vendor/fha-index.js), which keeps each row's element as it pages, so
@@ -249,20 +256,44 @@
       else if (wide.addListener) wide.addListener(onChange);
     }
 
+    // A footnote's number (#fn-7) lands on its row: beside the list the
+    // panel shows that record, never the one it had open before, and closes
+    // if the record has no facts to show. False when `id` is no footnote or
+    // its row is not on the page shown (the list may yet turn to it).
+    function openNoted(id) {
+      var row = /^fn-/.test(id || '') && document.getElementById(id);
+      if (!isWide() || !row) return false;
+      if (!list.contains(row) || !row.classList.contains('has-says')) close(false);
+      else if (row !== chosen) choose(row, false);
+      return true;
+    }
+    function addressId() { return (window.location.hash || '').replace(/^#/, ''); }
+    function revealedId() { return listRoot && listRoot.getAttribute('data-revealed'); }
+
+    var listRoot = list.closest && list.closest('.index-page[data-index]');
+    window.addEventListener('hashchange', function () { if (!printing) openNoted(addressId()); });
+    if (listRoot) listRoot.addEventListener('fha-list-revealed', function () { openNoted(revealedId()); });
+    // Choosing the number the address already names changes no address.
+    document.addEventListener('click', function (ev) {
+      var a = ev.target.closest && ev.target.closest('a[href^="#fn-"]');
+      if (!a || ev.defaultPrevented || ev.button ||
+          ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      openNoted(a.getAttribute('href').slice(1));
+    });
+
     // On a wide screen, open on the first record shown that differs from
     // the page, else the first with facts. "Shown" means after the list has
     // drawn its first page: before that every row is in the list, and the
     // row that differs may be on a page the reader is not looking at (the
     // list would then redraw, and the panel would close on an empty space).
     function openFirst() {
-      if (chosen || !isWide()) return;
+      if (chosen || !isWide() || openNoted(addressId()) || openNoted(revealedId())) return;
       var rows = Array.prototype.filter.call(list.children, function (li) {
         return li.classList.contains('has-says');
       });
       var first = rows.filter(function (li) { return li.querySelector('.rrow-differ'); })[0] || rows[0];
       if (first) choose(first, false);
     }
-    var listRoot = list.closest && list.closest('.index-page[data-index]');
     var listScript = document.querySelector('script[src*="fha-index.js"]');
     if (!listRoot || !listScript || listRoot.hasAttribute('data-drawn')) {
       // No shared list to wait for (a short list has no bar), or it has

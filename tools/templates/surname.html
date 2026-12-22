@@ -70,7 +70,7 @@
   {% if records | length > 50 %}<p class="print-only">{{ '{:,}'.format(records | length + more_records - 50) }} more records that mention this family are on the site.</p>{% endif %}
   </section>
   {% endif %}
-  <p><a href="../people.html">All family names</a></p>
+  <p class="after-list"><a href="../people.html">All family names</a></p>
 </article>
 <script src="../vendor/fha-index.js"></script>
 {% endblock %}

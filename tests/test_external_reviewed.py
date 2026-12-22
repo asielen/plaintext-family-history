@@ -70,7 +70,9 @@ class ArchiveCase(unittest.TestCase):
         shutil.copytree(REPO / 'example-archive' / 'people', self.root / 'people')
 
     def path(self, pid: str) -> Path:
-        return next(p for p in self.root.rglob(f'*_{pid}.md') if '_view_' not in p.name)
+        # The folder order differs by system, so his own page is named, never "the first file".
+        return next(p for p in self.root.rglob(f'*_{pid}.md')
+                    if '_view_' not in p.name and '_research_' not in p.name)
 
     def meta(self, pid: str) -> dict:
         return read_record(self.path(pid))['meta']

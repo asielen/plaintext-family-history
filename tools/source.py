@@ -250,6 +250,7 @@ from _lib import (
     ExiftoolUnavailableError,
     files_entry_role,
     frontmatter_key_line_indexes,
+    frontmatter_value_end,
     link_field_refs,
     path_to_alias,
     read_embedded_keywords,
@@ -1811,7 +1812,7 @@ _MERGE_COMMAND = 'fha source merge'
 # nothing the retiree's record said is lost.
 _MERGE_LIST_KEYS = ('aliases', 'people', 'places', 'external_links', 'ai_passes',
                     'files', 'merged_from')
-_MERGE_NOT_NOTED = frozenset({'id', 'created', *_MERGE_LIST_KEYS})
+_MERGE_NOT_NOTED = frozenset({'id', 'created', 'needs_info', 'needs_info_reason', *_MERGE_LIST_KEYS})
 
 # Copy labels a moved file can take when its role is already taken on the
 # keeper (SPEC §13: `{slug}[-{copy}][-{role}]`, copies `b`, `c`, ...).
@@ -3669,6 +3670,38 @@ def run_source_restrict(
     return result
 
 
+def run_source_clear_needs_info(archive_root: Path, source_id: str, *, dry_run: bool = False) -> Result:
+    """Take the `needs_info:` mark and its reason off one source (SPEC §14),
+    for when its file name says enough; return a Result.
+
+    `data`: {'status': 'ok'|'already'|'dry-run'|'not-found'|'refused',
+    'source_id', 'path', 'old', 'new'}."""
+    result = Result(data={'status': None, 'source_id': None, 'path': None,
+                          'old': None, 'new': None})
+    located = _locate_source_for_edit(archive_root, source_id, result)
+    if located is None:
+        return result
+    path, text, before_meta, sid = located
+    label = _source_label(text, sid)
+    if 'needs_info' not in before_meta:
+        result.data['status'] = 'already'
+        result.add('info', f'{label} is not marked as needing details. Nothing was changed.')
+        return result
+
+    def drop_reason(new_text: str) -> str:
+        lines = new_text.split('\n')
+        start, end = frontmatter_fence_span(lines)
+        for at in reversed(frontmatter_key_line_indexes(lines, start + 1, end, 'needs_info_reason')):
+            del lines[at:frontmatter_value_end(lines, at, end)]
+        return '\n'.join(lines)
+
+    return edit_frontmatter_field(
+        path, text, before_meta, 'needs_info',
+        FieldEdit(None, 'needs details', 'not marked'),
+        order=SOURCE_FRONTMATTER_KEY_ORDER, label=label, noun='mark', dry_run=dry_run,
+        result=result, after_text=drop_reason, also_changed=('needs_info_reason',))
+
+
 _PROOF_SECTIONS = ('The question', 'The evidence', 'The reasoning', 'Conclusion')
 
 _NEW_REFUSE_OTHER_TYPE = (
@@ -3936,6 +3969,25 @@ def _cmd_source_restrict(args: argparse.Namespace) -> int:
         dry_run=bool(getattr(args, 'dry_run', False))))
 
 
+def _cmd_source_clear_needs_info(args: argparse.Namespace) -> int:
+    archive_root = resolve_root_arg(args, command='fha source clear-needs-info')
+    if archive_root is None:
+        return EXIT_FAILURE
+    return _emit_write('fha source clear-needs-info', args, archive_root, run_source_clear_needs_info(
+        archive_root, source_id=args.source_id, dry_run=bool(getattr(args, 'dry_run', False))))
+
+
+_CLEAR_NEEDS_INFO_DESCRIPTION = """Take the "needs details" mark off a source.
+
+  fha source clear-needs-info s-2b3c4d5e6f --dry-run
+  fha source clear-needs-info s-2b3c4d5e6f
+
+A photo or PDF that came in with only its file name is marked needs_info: true,
+and `fha lint` and `fha report` list it until it is described. Give it a title
+(`fha source set-title`) and a date or a claim, and it leaves the list by
+itself. Use this when the file name already says enough. Only the needs_info:
+and needs_info_reason: lines are removed."""
+
 _SET_TITLE_DESCRIPTION = """Change the title of a source record.
 
   fha source set-title s-2b3c4d5e6f "1880 census, Fairview, Kansas" --dry-run
@@ -4019,6 +4071,22 @@ def _add_set_display_arguments(sub: argparse._SubParsersAction) -> None:
         sp.add_argument('--dry-run', action='store_true', dest='dry_run',
                         help='Preview the one-line change without writing.')
         sp.set_defaults(func=func)
+
+
+def _add_clear_needs_info_arguments(sub: argparse._SubParsersAction) -> None:
+    """Register the clear-needs-info verb on a group subparser (shared by both mains)."""
+    cn = sub.add_parser(
+        'clear-needs-info',
+        help='Take the "needs details" mark off a source.',
+        description=_CLEAR_NEEDS_INFO_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    cn.add_argument('source_id', metavar='s-id', help='The source to change (e.g. s-2b3c4d5e6f).')
+    cn.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
+                    help='Archive root (auto-detected if omitted).')
+    cn.add_argument('--dry-run', action='store_true', dest='dry_run',
+                    help='Preview the change without writing.')
+    cn.set_defaults(func=_cmd_source_clear_needs_info)
 
 
 def _add_restrict_arguments(sub: argparse._SubParsersAction) -> None:
@@ -5154,6 +5222,7 @@ two records of one piece of evidence into one.
   fha source set-display-title s-2b3c4d5e6f "Title for relatives" [--clear]
   fha source set-display-note s-2b3c4d5e6f "A sentence for relatives" [--clear]
   fha source restrict s-2b3c4d5e6f [--off]
+  fha source clear-needs-info s-2b3c4d5e6f
   fha source merge s-2b3c4d5e6f s-7q2x9c4m1k
 
 new starts a written proof argument as a source record with no file; note
@@ -5167,7 +5236,8 @@ a documents-root file, the tool-mediated fix for a stray tag `fha lint
 image (its front, not its back), the fix `fha doctor` names; set-title
 renames the record's title; set-display-title and set-display-note write
 the title and the sentence a relative reads on the site; restrict keeps a source out of what you share (a
-privacy change); merge folds the
+privacy change); clear-needs-info takes the "needs details" mark off a source
+that came in as a bare file; merge folds the
 second source into the first (files, claims, notes) and removes its record."""
 
 _NOTE_DESCRIPTION = """\
@@ -5256,6 +5326,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     _add_set_title_arguments(sub)
     _add_set_display_arguments(sub)
     _add_restrict_arguments(sub)
+    _add_clear_needs_info_arguments(sub)
     _add_merge_arguments(sub)
     p.set_defaults(func=_make_group_help(p))
     return p
@@ -5278,6 +5349,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     _add_set_title_arguments(sub)
     _add_set_display_arguments(sub)
     _add_restrict_arguments(sub)
+    _add_clear_needs_info_arguments(sub)
     _add_merge_arguments(sub)
     parser.set_defaults(func=_make_group_help(parser))
     args = parser.parse_args(argv)
