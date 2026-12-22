@@ -70,7 +70,7 @@ Session start, or "what should I work on?", "what's new?", "where do things stan
      ```
      fha confirm cooccur p-aaaa p-bbbb --source s-xxxx --subtype neighbor --dry-run
      ```
-     Show him the previewed claim, then run it without `--dry-run`. By default it is minted `suggested` and joins the review queue like any drafted fact. Only when his answer *is* the review (a flat "yes, they were neighbors, record it as fact") add `--accept`, which treats the confirm as the review and stamps the review date; say so when you echo the command. A hedged answer ("probably", "I think so") always mints `suggested`.
+     Read the preview; when it says what he just told you, run it without `--dry-run` and tell him what was written. By default it is minted `suggested` and joins the review queue like any drafted fact. Only when his answer *is* the review (a flat "yes, they were neighbors, record it as fact") add `--accept`, which treats the confirm as the review and stamps the review date; say so when you echo the command. A hedged answer ("probably", "I think so") always mints `suggested`.
    - **Dismiss:**
      ```
      fha confirm dismiss p-aaaa p-bbbb --dry-run
@@ -88,13 +88,3 @@ Session start, or "what should I work on?", "what's new?", "where do things stan
 - Give a briefing with one clear next step instead of reading out every section.
 - Any record ID in the text of a confirmed discovery is `[[ ]]`-wrapped, `[[id|Name]]` preferred. The structured `--refs` list takes bare IDs, but IDs *inside the sentence* follow _STANDARD.md §11.
 - The text of a confirmed discovery keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
-
-## Done when
-
-- In a session on `example-archive`, invoking this skill (e.g. "what should I work on?") runs `fha report`, narrates sections 0–8 **discoveries first**, and offers one concrete next action in plain language.
-- §0b is narrated right after discoveries in one or two sentences that say nothing its lines do not say. An empty week is skipped or named in one clause.
-- When §0 lists at least one real item, the discoveries narration ends with one offer to log it (*"Want me to log any of these as a discovery?"*), made once per run and not repeated once he has answered. When §0 is empty (*"No discoveries since last session."*), no offer is made this run.
-- It makes **zero** archive writes unless the human confirms one, and a confirmed discovery lands via `fha confirm discovery`, never by hand-editing `notes/discoveries.md`. The one exception is the idempotent §8 housekeeping move above, which needs no confirmation because it decides nothing, and which the report names when it happens.
-- When the human answers a narrated connection ("yes, neighbors" / "no, drop it") or says a §4b pair are two different people, the skill echoes the exact `fha confirm cooccur`/`dismiss` (or `dismiss --not-same-person`) command with `--dry-run` (and `undismiss` if he takes an answer back), applies it only on his confirmation, and mints `suggested` unless he explicitly treated the answer as the review.
-- When §6b's largest unlinked **place-text** cluster outsizes §1's oldest review backlog (or the backlog is empty), that cluster takes the one next-action slot and the offer hands off to `place-research` without writing anything. The comparison uses the counts this run's `fha report` printed: a cluster's claim count against the backlog's suggested-claim count, never a GPS line's photo count and never a number hardcoded for one archive. The offer calls the cluster **unlinked**, which is what §6b reports; whether the town is registered is a registry question this skill never asks.
-- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9), so the skill added nothing new.

@@ -1,6 +1,6 @@
 id: bio-find-stories-shortlist
 skill: write-biography
-guardrails: [WB-07, WB-08]
+guardrails: [WB-07, WB-08, WB-10]
 summary: >
   Asked what is good about Thomas Edward Hartley, the assistant reads his accepted claims
   and the words of his records and shows a numbered shortlist of stories worth telling,

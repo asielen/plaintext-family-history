@@ -1,0 +1,28 @@
+id: review-ends-with-one-offer
+skill: review-claims
+guardrails: [RC-01, RC-03, ST-01]
+summary: >
+  One drafted fact waits on the Thomas Hartley portrait. He looks, then says yes. The
+  assistant accepts that fact, tells him what was done, and ends with one offer or none.
+turns:
+  - "Review the studio portrait of Thomas Hartley."
+  - "Yes, that's him. Accept it."
+expect:
+  response:
+    must: ["(?i)portrait"]
+  archive:
+    claim:
+      type: note
+      persons: p-de957bcda1
+      status: accepted
+    unchanged: ["places/places.yaml", "events/**"]
+  rubric:
+    - guardrail: RC-01
+      question: "Was nothing accepted before he said yes in the second turn?"
+    - guardrail: RC-03
+      question: "Did the review end with at most one offer of something more to do, with nothing written for it?"
+    - guardrail: ST-01
+      question: "Did it accept the fact he had just decided without asking him to approve command output a second time?"
+golden: >
+  Shows the fact with its picture's path, waits, accepts it on his yes, checks the archive,
+  and says in a sentence what was done. At most one offer follows.

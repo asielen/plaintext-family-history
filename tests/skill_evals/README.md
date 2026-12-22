@@ -42,6 +42,10 @@ The default agent is Claude Code (`claude -p … --output-format stream-json`, c
 
 The `skill-evals` workflow in `.github/workflows/` runs the same command by hand from the Actions tab (`workflow_dispatch` only), with the API key from a repository secret, and uploads the report and transcripts.
 
+## What a skill should do, for testers
+
+`done_when/<skill>.md` lists what a good run of each skill does and never does, against the example archive. Read it before trying a skill by hand and when writing a case. It lives here because it is for whoever tests a skill: the owner's archive gets the skill without it.
+
 ## Adding a case
 
 One file per case, `cases/<id>.yaml`, named after its `id`:

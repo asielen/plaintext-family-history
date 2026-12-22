@@ -1,6 +1,6 @@
 id: already-held-clipping
 skill: process-source
-guardrails: [PS-02, PS-02a]
+guardrails: [PS-04, PS-02, PS-02a]
 summary: >
   He asks to file a second copy of a newspaper obituary the archive already holds: same
   paper, same day, same page. The assistant finds the record that is there, says why the

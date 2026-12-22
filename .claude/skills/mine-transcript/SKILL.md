@@ -85,9 +85,3 @@ Explicit invocation only: "mine grandpa's interview", "pull the claims out of th
 - Names resolve via candidate proposals or confirmed stubs, never silent guesses.
 - Any record ID written into `## Stories` or `## Notes` prose is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only inside claims-block YAML fields and tool arguments (_STANDARD.md §11).
 - Prose written into `## Stories` or `## Notes` keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
-
-## Done when
-
-- Mining a transcript in a session on `example-archive` drafts `suggested` claims with `anchor:`s for the substantive assertions, routes stories to `## Stories`, records the pass in `ai_passes:`, and leaves the transcript text **byte-unchanged**.
-- The skill takes no action unless explicitly invoked.
-- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).

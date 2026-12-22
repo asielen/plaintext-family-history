@@ -48,7 +48,7 @@ class SkillShapeTests(unittest.TestCase):
         self.assertEqual(head.get('name'), 'normalize-places')
         self.assertEqual(sorted(head), ['description', 'name'])
         for section in ('## When this runs', '## The contract for this skill',
-                        '## Flow', '## Guardrails', '## Done when'):
+                        '## Flow', '## Guardrails'):
             self.assertIn(section, text)
 
     def test_every_flag_shown_exists(self) -> None:

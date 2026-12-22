@@ -99,9 +99,3 @@ Two *source* records that are one piece of evidence (an index entry and the docu
 - Post-merge lint is clean of **new** W107/W115; merged files are renamed and kept, never deleted.
 - Any record ID written into prose (a split note on a record, a reason narrated into `## Notes`) is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only in structured fields and tool arguments (_STANDARD.md §11).
 - A split note or merge reason written into a record's `## Notes` keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
-
-## Done when
-
-- A merge or split proposal in a session on `example-archive` lays out the neighborhood evidence and **waits for explicit human confirmation** before any write.
-- Post-merge, `fha lint --root example-archive` shows no new **W107/W115** and still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).
-- No `merged_into` is set without an explicit human decision in the transcript.

@@ -1,0 +1,12 @@
+# Done when: process-source
+
+- Processing an inbox stub in a session on `example-archive` yields a real `sources/…` record with `suggested` claims and `anchor:`s, the stub or bundle **consumed**, the AI pass recorded in `ai_passes:`, and a hand-off into `review-claims`.
+- A loosely-written note (approximate dates, informal spellings) processes without a hard refusal; un-mappable prose lands in `## Notes`; informal dates are translated to EDTF in the drafted claims.
+- An item with nothing claim-worthy exits cleanly by the zero-claims path: `people:`/`places:` filled, context in `## Notes`, AI pass recorded (its `note:` says no claims), no review hand-off, no forced claims.
+- An ephemera item (`source_type: ephemera`) exits the same zero-claims path with its own criterion: `people:` stays strictly **empty** (never filled in to "complete" it), `places:` is filled in only when the source is tied to a place, context still lands in `## Notes`, the AI pass is still recorded, and there is no review hand-off and no forced claim.
+- An image-only item is transcribed at Stage A½ *before* any claim is drafted: the source carries a `role: transcript` companion, and the Stage B claims cite its `[Page N]` anchors.
+- A place text whose **settlement name** resolves to one registry place with an agreeing hierarchy gets `place:` set on the claim without asking, and several hits go to the human as candidates. A place text with no match that is already a recurring miss of 10 or more claims in `fha places candidates` gets exactly one question about it, in the short list at the end of filing. The question is worded from a registry lookup on the cluster's own town, so an already-registered town is offered as a `--into` merge rather than minted twice; it is written only via `fha confirm place` on an explicit yes, and followed straight away by `fha places lint`.
+- Every drafted claim is `suggested` (no claim is `accepted` at this stage).
+- An index-only item whose original is held elsewhere gets one question about recording `original:` (with its `repository:`), written only on his yes, after which `fha report --section records-to-get` lists it under that repository.
+- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).
+- The questions that do not stop the work (who has the paper, a record to order, an event, a place, a WikiTree page) are asked once, together, after the claims are drafted; who a person is was settled before.

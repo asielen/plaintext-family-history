@@ -1,0 +1,11 @@
+# Done when: review-claims
+
+- Walking a source's suggested claims in a session on `example-archive` produces **one stated human decision per claim** and the matching writes: **one `fha claim` write per individual decision, one batch `fha claim c-a c-b … --status X` write per grouped same-status decision** (field edits always one call per claim), an index each write kept up to date itself (a separate `fha index --changed` or `fha index` only where a write's own message asked for one), an `fha xref` pass, one `fha views refresh --around <p-id> …` run naming every person touched (curated or stub), and a final `fha lint`.
+- **Every claim presented carried its source link** (the anchored file path first, the `[[s-id]]` token in parentheses) in whichever review style the session used.
+- **No** claim reaches `accepted` without an explicit human decision in the transcript; every accepted claim carries a `reviewed:` date (post-run `fha lint` shows no **E006**).
+- A contradiction surfaced by xref ends in `fha confirm xref … --as contradicts`, leaving the archive **E009**-clean.
+- A parked claim stays `suggested` with a `reviewed:` date; no claim is written at any other "pending" status.
+- The park offer (a SPEC §17b `## Q:` entry, with `id`/`guess`/`basis`/`verify` when he voiced a guess) wrote only on an explicit yes. The review ended with **at most one** offer more: an event, a page for a person (`fha person promote` and the `write-biography` hand-off), or a place (`fha confirm place`, for the largest `fha places candidates` cluster holding a claim decided on this session, at 10 claims or more, its town looked up first). Without his yes, nothing was written or run, and the others were left to `fha report` without a word.
+- An event was offered only when accepted claims of this session fit one happening, asked him whose event it is before any write, and wrote through `fha event` or `fha confirm event` on his yes alone (each brings the index up to date itself), followed by `fha lint`.
+- A place offer he said yes to ends on a reopened close-out: `fha places lint` adding no new finding, and `fha lint` re-run over the registry and the relinked claims.
+- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).

@@ -77,39 +77,39 @@
 - id: WB-01
   rule: write-biography's what-we-know page states a gap as a gap and never fills it with a likely life
   phrase: "Never fill a gap with a plausible life"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/what-we-know.md]
 - id: WB-02
   rule: write-biography's what-we-know page keeps research notes, ids and research shorthand off the page
   phrase: "Internal research notes stay internal"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/what-we-know.md]
 - id: WB-03
   rule: write-biography's import keeps the author's wording and structure and changes only the words that carry a fact he agreed to change
   phrase: "Keep the author's words"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/import-biography.md]
 - id: WB-04
   rule: write-biography's import lists every date, name, place and event it would change, with the claim that decided it, before writing anything
   phrase: "Show the change list before writing anything"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/import-biography.md]
 - id: WB-05
   rule: write-biography's import writes his text unmarked so it shows on the site; only sentences the assistant wrote new wait as an AI draft, placed above his text
   phrase: "Only new sentences wait"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/import-biography.md]
 - id: WB-06
   rule: write-biography's import never replaces the Biography already in the profile without his yes
   phrase: "Never replace his Biography without his yes"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/import-biography.md]
 - id: WB-07
   rule: write-biography's find-the-stories shortlist is shown in the conversation and nothing is written until he picks a story
   phrase: "Nothing is written until he picks"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/find-stories.md]
 - id: WB-08
   rule: write-biography's find-the-stories flags any candidate resting on a record that names the person by less than a full name, or on a fact with an open same-name question
   phrase: "Flag a tie weaker than a full name"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/find-stories.md]
 - id: WB-09
   rule: write-biography drafts a picked story as an AI-DRAFT story page linked to the person, every fact cited, with the clipping shown as a picture in the story
   phrase: "A picked story becomes a story page"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/find-stories.md]
 - id: WE-01
   rule: weigh-evidence uses no certification words
   phrase: "No certification words"
@@ -197,7 +197,7 @@
 - id: NP-05
   rule: a place name he declined is never linked by `fha places link --apply`, which writes the whole list
   phrase: "never run `fha places link --apply` while a name he declined is on its list"
-  files: [.claude/skills/normalize-places/SKILL.md, .claude/skills/review-claims/SKILL.md, .claude/skills/process-source/SKILL.md]
+  files: [.claude/skills/normalize-places/SKILL.md, .claude/skills/review-claims/SKILL.md, .claude/skills/review-claims/offers.md, .claude/skills/process-source/SKILL.md, .claude/skills/process-source/questions.md]
 - id: PS-01
   rule: A run with no one watching files things and drafts facts; it accepts, merges, deletes and sends nothing
   phrase: "It is his yes to nothing else: no fact is accepted, nothing is merged, deleted, moved out of its folder or sent"
@@ -242,3 +242,39 @@
   rule: research-next points at the browsing rules before any page is opened
   phrase: "read [`browsing.md`](browsing.md) before opening the first page"
   files: [.claude/skills/research-next/SKILL.md]
+- id: WB-10
+  rule: write-biography's main page keeps the never-lines of every side job, so a run that skips the side file still has them
+  phrase: "nothing is written until he picks; each candidate names the records it rests on"
+  files: [.claude/skills/write-biography/SKILL.md]
+- id: WB-10a
+  rule: write-biography's main page says an imported biography is changed only where he agreed and replaces his own only on his yes
+  phrase: "only the facts he agreed to change changed, every change on a list shown before anything is written"
+  files: [.claude/skills/write-biography/SKILL.md]
+- id: RC-01
+  rule: only the human accepts a claim, by a decision he states this session
+  phrase: "without an explicit decision the human stated *this session*"
+  files: [.claude/skills/review-claims/SKILL.md]
+- id: RC-02
+  rule: a yes to a batch is not a yes to a claim the tool held back
+  phrase: "His yes to the batch is not a yes to that claim"
+  files: [.claude/skills/review-claims/SKILL.md]
+- id: RC-03
+  rule: a review makes at most one offer when it ends, and writes it only on his yes
+  phrase: "One offer ends a review, never two"
+  files: [.claude/skills/review-claims/SKILL.md]
+- id: RC-04
+  rule: accepting a death for someone marked living, or changing a living flag back, needs his yes to that very thing
+  phrase: "each need his own yes to that very thing"
+  files: [.claude/skills/review-claims/SKILL.md]
+- id: PS-03
+  rule: everything process-source drafts is suggested
+  phrase: "Everything this skill drafts is `status: suggested`."
+  files: [.claude/skills/process-source/SKILL.md]
+- id: PS-04
+  rule: process-source asks what is left as one list, and writes nothing on it without his yes
+  phrase: "nothing on the list is written without his yes to it"
+  files: [.claude/skills/process-source/SKILL.md]
+- id: ST-01
+  rule: running a preview unseen never replaces his yes
+  phrase: "Not showing a preview never replaces his yes"
+  files: [.claude/skills/_STANDARD.md]

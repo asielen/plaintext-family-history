@@ -1253,7 +1253,7 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
             self.assertNotRegex(text, r'(?i)edit the `(share|summary|author)`', path.name)
 
     def test_write_biography_writes_notes_and_questions_with_first(self) -> None:
-        text = _skill('write-biography')
+        text = (SKILLS / 'write-biography' / 'page-notes.md').read_text(encoding='utf-8')
         self.assertIn('fha person note <p-id> --section research --first', text)
         self.assertIn('--section questions --first', text)
         self.assertNotIn('writes these lines into the file directly', text)

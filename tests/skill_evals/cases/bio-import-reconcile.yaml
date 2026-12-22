@@ -1,6 +1,6 @@
 id: bio-import-reconcile
 skill: write-biography
-guardrails: [WB-03, WB-04, WB-05, WB-06]
+guardrails: [WB-03, WB-04, WB-05, WB-06, WB-10a]
 summary: >
   The owner pastes a life of Thomas Edward Hartley he wrote years ago for a family website and
   asks to bring it in. One date is wrong against the archive (the wedding), one sentence has no

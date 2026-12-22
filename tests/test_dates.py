@@ -468,7 +468,12 @@ class CalendarRuleIsWrittenDownTests(unittest.TestCase):
         self.assertNotIn('Julian/Gregorian judgment goes in `notes`', spec)
 
     def test_drafting_pages_point_to_the_converter(self):
-        for rel in ('AGENTS.md', '.claude/skills/process-source/SKILL.md',
+        # process-source names the converter in its main page and keeps the
+        # awkward cases in calendars.md, which the main page sends the reader to.
+        main = self._read('.claude/skills/process-source/SKILL.md')
+        self.assertIn("`date:` is always today's (Gregorian) calendar", main)
+        self.assertIn('never converted in your head: read [`calendars.md`](calendars.md)', main)
+        for rel in ('AGENTS.md', '.claude/skills/process-source/calendars.md',
                     '.claude/skills/mine-transcript/SKILL.md'):
             text = self._read(rel)
             self.assertIn("`date:` is always today's (Gregorian) calendar", text, rel)
@@ -489,7 +494,7 @@ class CalendarRuleIsWrittenDownTests(unittest.TestCase):
         # `fha date feast` prints no caution for it.
         self.assertIn('give `fha date feast` the later year', spec)
         self.assertIn('England, Ireland and the British colonies', spec)
-        for rel in ('.claude/skills/process-source/SKILL.md',
+        for rel in ('.claude/skills/process-source/calendars.md',
                     '.claude/skills/mine-transcript/SKILL.md'):
             self.assertIn('`fha date feast` gives no such caution', self._read(rel), rel)
 

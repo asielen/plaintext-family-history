@@ -75,6 +75,15 @@ class SkillsInventoryTests(unittest.TestCase):
                 self.assertFalse(text.startswith('---'), 'a side file has no frontmatter')
                 self.assertRegex(text, r'\A# .+\n\nRead this (when|before|if) ')
 
+    def test_the_tester_checks_stay_out_of_what_he_installs(self) -> None:
+        """`Done when` is for whoever tests a skill. Every skill has its list in
+        tests/skill_evals/done_when, and no file that ships carries one."""
+        done = ROOT / 'tests' / 'skill_evals' / 'done_when'
+        self.assertEqual(sorted(p.stem for p in done.glob('*.md')), sorted(self.names))
+        for path in sorted(SKILLS.glob('*/*.md')):
+            with self.subTest(file=f'{path.parent.name}/{path.name}'):
+                self.assertNotIn('\n## Done when', path.read_text(encoding='utf-8'))
+
     def test_every_link_between_skill_files_resolves(self) -> None:
         for path in sorted(SKILLS.glob('*/*.md')):
             text = path.read_text(encoding='utf-8')

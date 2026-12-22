@@ -51,7 +51,7 @@ fha places candidates --include-suggested
     ```
     fha places lint            # registry hygiene: orphan l-ids, duplicate names
     ```
-  - **On no, or silence:** say nothing more about it this session and move straight to step 1. `fha places candidates`, `review-claims`'s own place nudge, and `fha report`'s §6b/lead-in escalation all still cover it later.
+  - **On no, or silence:** say nothing more about it this session and move straight to step 1. `fha places candidates`, the offer at the end of a `review-claims` session, and `fha report`'s §6b/lead-in escalation all still cover it later.
 
 ### 1. Who are you?
 
@@ -203,12 +203,3 @@ Say plainly what happens next: *"That's everything. I've drafted N facts from wh
 - Runs once per archive in the ordinary case; if `root_person` is already set, this skill confirms with him before minting or writing anything else.
 - The step 0 place-backlog offer fires at most **once per run**, only past the 20-claim bar, only on an explicit yes, and is never repeated once declined or ignored in the same session, the same discipline `process-source`'s own place-registration offer uses. A registered cluster is written **only** via `fha places candidates --register` or `fha confirm place`, exactly as `process-source`/`place-research` write one, never by hand-editing `places.yaml`.
 - Prose written into the source's `## Notes` or the family part of `START_HERE.md` keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
-
-## Done when
-
-- Running the interview in a session against a freshly `fha install`-ed archive (or an equivalent scratch archive built from `archive-template/`) produces: the researcher's own person record with `sex:` and `living: true` set; `root_person` (and, when he chose it, `root_generation: children`) written into `fha.yaml`; a person record per named family member with `sex:`/`living:` set; one `source_type: interview`, `source_class: authored` source whose `people:` links everyone named; a `relationship` claim per parent-child edge (never a `birth` claim) and a `marriage` claim per spouse, each `status: suggested` with `information: primary`, `evidence: direct`, and an `anchor:`; the AI pass recorded in `ai_passes:`; the family part of `START_HERE.md` written in his approved words (or left as it was, when he had already written it), with his one optional answer about who looks after the archive later added only on a yes and nothing written, or asked again, on a skip; and a hand-off into `review-claims`.
-- Nothing reaches `accepted` without the human's own pass through `review-claims`.
-- A loosely answered question ("I don't really know my dad's exact birth year", "skip my mom's side for now") degrades gracefully: a skipped fact is omitted, with no stall or refusal.
-- On an archive that already carries a 20-plus-claim unlinked place-text cluster and zero registered places (e.g. a `fha gedcom import` run before this interview), step 0 makes exactly one offer to register the biggest cluster(s), before the family questions begin; on yes, the chosen clusters are registered via `fha places candidates --register` (all of them) or `fha confirm place` (one or two) and `fha places lint` afterward shows no new orphan/duplicate findings from it. On a fresh archive with no such backlog (the ordinary case), step 0 is silent and says nothing to him about it.
-- Run against a fresh scratch archive, `fha lint` afterward shows only the expected backlog: `W102` for the newly suggested claims, `W119` for any now-visible direct-line ancestors still filed as stubs, and (only if `root_generation` was left at `self` while a child was named) the `W127` anchor note. Nothing unexpected, and no error.
-- `fha lint --root example-archive` is unaffected (`_STANDARD.md` §9 baseline); this skill is exercised against a separate scratch archive, never against `example-archive/` itself.
