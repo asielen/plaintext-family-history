@@ -101,7 +101,11 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    SOURCE_TYPES              - controlled vocabulary for source_type field
 #    PERSON_SEX_VALUES         - controlled vocabulary for a person record's sex field (SPEC §9)
 #    SOURCE_CLASS_VALUES       - controlled vocabulary for a source's source_class (SPEC §14, A.3)
-#    PHOTO_EXTENSIONS          - recognised photo/scan file extensions (photoindex + process)
+#    PHOTO_EXTENSIONS          - every photo/scan file extension; JPEG_SUFFIXES, PICTURE_SUFFIXES and
+#                                CAMERA_RAW_SUFFIXES are its parts, and every tool's list is one of them
+#    jpeg_filing_name          - .jpg for a real JPEG saved as .jfif or .jpe (capture + process)
+#    free_filing_name          - that name, or name-2, name-3 when it is taken
+#    jpeg_filing_note          - the line that says so
 #    is_catalogued_photo_name  - does the photo catalog keep this file? (scan + freshness)
 #    is_back_scan_candidate    - could this `-back` file be a scan? (process + doctor)
 #    picture_data_hash         - a JPEG/PNG's picture identity, blind to metadata writes
@@ -261,6 +265,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    keyword_fields_from_row / keyword_values_from_row - one exiftool row -> keywords
 #    read_keyword_row / read_embedded_keywords - the shared keyword read
 #    clear_read_only_bit / cleanup_exiftool_tmp / format_exiftool_tmp_error - #110
+#    format_exiftool_webp_error - what to do about an exiftool too old for WebP
 #    exiftool_write_failure    - exit code AND report read (exit 0 can still fail)
 #    _argfile_line             - one UTF-8 exiftool argfile line (#[CSTR], survives any value)
 #    expected_keyword_fields  - the writer's resulting state, for previews and verifiers
@@ -3924,10 +3929,58 @@ def archive_root_missing_message() -> str:
 # Canonical home for the set so that `photoindex` (cataloguing) and `process`
 # (document-vs-photo intake detection) agree on what counts as a photo without
 # either tool importing the other (tools never import tools - TOOLING §15).
-PHOTO_EXTENSIONS: frozenset[str] = frozenset({
-    '.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.gif', '.heic', '.heif',
-    '.cr2', '.nef', '.dng', '.arw', '.orf', '.rw2',
-})
+#
+# Every other list of picture kinds is built from these. A photo of a living
+# person is held back from the shared site by what the catalog says of it, so
+# a kind the site draws and the catalog does not hold would be published with
+# nobody asked. Add a kind here and nowhere else.
+#
+# Other names for an ordinary JPEG. Chrome on Windows saves a photo as `.jfif`,
+# which few photo programs look for, so a photo that comes in under one of
+# these names is filed as `.jpg` (`jpeg_filing_name`). One already in the photo
+# library keeps its name, and is catalogued like any other photo.
+JPEG_ALIAS_SUFFIXES: frozenset[str] = frozenset({'.jfif', '.jpe'})
+JPEG_SUFFIXES: frozenset[str] = frozenset({'.jpg', '.jpeg'}) | JPEG_ALIAS_SUFFIXES
+CAMERA_RAW_SUFFIXES: frozenset[str] = frozenset({'.cr2', '.nef', '.dng', '.arw', '.orf', '.rw2'})
+# The picture kinds the site and a packet show as pictures.
+PICTURE_SUFFIXES: frozenset[str] = JPEG_SUFFIXES | {
+    '.png', '.tif', '.tiff', '.bmp', '.gif', '.webp', '.heic', '.heif'}
+PHOTO_EXTENSIONS: frozenset[str] = PICTURE_SUFFIXES | CAMERA_RAW_SUFFIXES
+
+
+def jpeg_filing_name(path: str | Path) -> str:
+    """The name a file coming into the archive is filed under.
+
+    A `.jfif` or `.jpe` file whose bytes are a JPEG gets the same name ending
+    in `.jpg`. Every other file keeps its own name, a `.jfif` that is not
+    really a JPEG or cannot be read included: a name must never claim a format
+    the file is not in. Shared by `fha capture` and `fha process`.
+    """
+    path = Path(path)
+    if path.suffix.lower() not in JPEG_ALIAS_SUFFIXES:
+        return path.name
+    try:
+        with open(path, 'rb') as fh:
+            head = fh.read(3)
+    except OSError:
+        return path.name
+    return f'{path.stem}.jpg' if head == b'\xff\xd8\xff' else path.name
+
+
+def free_filing_name(name: str, taken: set[str]) -> str:
+    """`name`, or `stem-2.ext`, `stem-3.ext` and so on when `taken` (lowercase
+    names) already holds it."""
+    out, n = name, 2
+    while out.lower() in taken:
+        out = f'{Path(name).stem}-{n}{Path(name).suffix}'
+        n += 1
+    return out
+
+
+def jpeg_filing_note(old_name: str, new_name: str) -> str:
+    """The line that tells the owner a photo is filed as `.jpg`."""
+    return (f'{old_name} is a JPEG photo under another name, so its copy in the archive is named '
+            f'{new_name}. The photo itself is not changed.')
 
 
 def is_catalogued_photo_name(name: str) -> bool:
@@ -4494,7 +4547,7 @@ def _heavy_run_stale_reason(path: Path, holder: dict | None) -> str | None:
 
 
 def _heavy_run_try_create(path: Path, command: str) -> bool | None:
-    """Create the lock file: True = ours, False = held by someone, None = cannot lock here."""
+    """Create the lock file: True = ours, False = held or just let go, None = cannot lock here."""
     import socket
     info = {
         'pid': os.getpid(),
@@ -4510,12 +4563,13 @@ def _heavy_run_try_create(path: Path, command: str) -> bool | None:
             _HEAVY_RUN_MINE.add(_heavy_run_key(path))
     except FileExistsError:
         return False
-    except PermissionError:
-        # Windows refuses to create a file whose delete is still pending (the
-        # holder is just letting go); a read-only folder refuses for good.
-        if path.exists() or os.access(str(path.parent), os.W_OK):
-            return False
-        return None
+    except (FileNotFoundError, PermissionError):
+        # The holder is just letting go: a run that made .cache/ only for its
+        # lock takes the folder away as it ends, and Windows refuses to create
+        # a file while it or its folder is still being deleted. The caller
+        # tries again, and stops after a few seconds where a read-only folder
+        # refuses for good.
+        return False
     except OSError:
         return None
     with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
@@ -7837,19 +7891,15 @@ KEYWORD_TAGS: tuple[str, ...] = (
     'IPTC:Keywords', 'XMP-dc:Subject', 'XMP-lr:HierarchicalSubject')
 
 # Formats where an IPTC block is standard. Everywhere else (PNG, GIF, HEIC,
-# PDF) only the two XMP fields are written: ExifTool puts IPTC into a PNG only
+# WebP, PDF) only the two XMP fields are written: ExifTool puts IPTC into a PNG only
 # as a "non-standard" block no photo manager reads, and silently skips it in a
 # PDF or GIF, so asking for it there would make a good write look partial.
-_IPTC_KEYWORD_SUFFIXES = frozenset({
-    '.jpg', '.jpeg', '.tif', '.tiff', '.dng', '.cr2', '.nef', '.arw', '.orf', '.rw2',
-})
+_IPTC_KEYWORD_SUFFIXES = JPEG_SUFFIXES | CAMERA_RAW_SUFFIXES | {'.tif', '.tiff'}
 
 # Documents-root formats that can hold an embedded keyword (#252 item 4). The
 # filename already carries a document's S-id, but a sync tool, an export or a
 # well-meaning rename can change a filename; the keyword survives that.
-EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES = frozenset({
-    '.jpg', '.jpeg', '.tif', '.tiff', '.png', '.pdf',
-})
+EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES = JPEG_SUFFIXES | {'.tif', '.tiff', '.png', '.webp', '.pdf'}
 
 # What a keyword read asks exiftool for. `-a -G1` returns every copy, named
 # by its group (`IPTC:Keywords`, `XMP-dc:Subject`, ...), so a value that sits
@@ -7992,6 +8042,18 @@ def format_exiftool_tmp_error(stderr_text: str, path: Path) -> str:
         f'{stderr_text} - this is a stray file left by a previous failed attempt, '
         f'not a new problem; delete {tmp_path} and try again'
     )
+
+
+_EXIFTOOL_CANNOT_WRITE_RE = re.compile(
+    r"writing of .* not (?:yet )?supported|can't currently write", re.I)
+
+
+def format_exiftool_webp_error(failure: str, path: Path) -> str:
+    """Say what to do when an exiftool too old to write WebP refuses one."""
+    if path.suffix.lower() != '.webp' or not _EXIFTOOL_CANNOT_WRITE_RE.search(failure):
+        return failure
+    return ('the exiftool on this computer is too old to write into a WebP photo. Install the '
+            'current version from exiftool.org, then run this again')
 
 
 def exiftool_write_failure(proc, *, expect_change: bool) -> str | None:
@@ -8254,7 +8316,7 @@ def write_embedded_keywords(
     failure = exiftool_write_failure(proc, expect_change=bool(add and tags_for_add))
     if failure is not None:
         cleanup_exiftool_tmp(path)
-        return format_exiftool_tmp_error(failure, path)
+        return format_exiftool_webp_error(format_exiftool_tmp_error(failure, path), path)
     if report is not None:
         report['written'] = True
         report['iptc_skipped'] = [v for v in add if v in iptc_skip]
@@ -22082,8 +22144,7 @@ def is_recording_path(path: str | Path) -> bool:
 # .VRO), so `may_be_recording` sends it through the recording rule.
 DOCUMENT_SUFFIXES = set(PHOTO_EXTENSIONS) | {
     # pictures and scans (and a photo editor's sidecar), past PHOTO_EXTENSIONS:
-    # Windows saves a downloaded JPEG as .jfif
-    '.aae', '.jfif', '.jp2', '.jpe', '.svg', '.webp', '.xmp',
+    '.aae', '.jp2', '.svg', '.xmp',
     # written and typed documents
     '.csv', '.djvu', '.doc', '.docx', '.eml', '.epub', '.htm', '.html', '.json',
     '.key', '.md', '.mht', '.mhtml', '.msg', '.numbers', '.odp', '.ods', '.odt',

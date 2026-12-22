@@ -3,7 +3,7 @@
 Not a test module (no `test_` prefix): shared bytes and two helpers for
 tests/test_embedded_keywords.py and tests/test_process_document_keyword.py.
 
-The files are embedded as base64 - a 2x2 grey JPEG, PNG and TIFF, and a
+The files are embedded as base64 - a 2x2 grey JPEG, PNG and TIFF, an 8x6 WebP, and a
 one-page PDF holding that JPEG - so the real-exiftool tests depend on the
 exiftool binary alone, never on Pillow being installed as a second, quieter
 reason to skip. `read_fields` reads a file back with exiftool directly, NOT
@@ -33,6 +33,7 @@ _B64 = {
         'GRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKj'
         'pKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/APf6'
         '/9k='),
+    '.webp': 'UklGRiIAAABXRUJQVlA4TBYAAAAvB0ABAAdQvDJWq/8BgCD8b5uI6H8I',
     '.png': 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGP8z8DEwAAABQ0BA7hKXG8AAAAASUVORK5CYII=',
     '.tif': (
         'SUkqAAgAAAAJAAABBAABAAAAAgAAAAEBBAABAAAAAgAAAAIBAwABAAAACAAAAAMBAwABAAAAAQAAAAYBAwABAAAA'

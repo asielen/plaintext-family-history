@@ -175,7 +175,7 @@ class LooseIntakeTests(LooseBase):
 
     def test_files_that_cannot_be_taken_are_named_and_left_where_they_are(self) -> None:
         wanted = {'empty.jpg': (b'', '0 bytes'), 'letter.docx': (b'PK', 'only when it is a photo or PDF'),
-                  'snap.webp': (b'RIFFxxxxWEBP', 'only when it is a photo or PDF'),
+                  'farm.avif': (b'\0\0\0 ftypavif', 'only when it is a photo or PDF'),
                   'page.jpg': (b'<html>Not found</html>', 'not a photo or PDF inside')}
         for name, (data, _why) in wanted.items():
             self.drop(name, data)

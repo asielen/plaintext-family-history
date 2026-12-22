@@ -3285,7 +3285,7 @@ class ProcessTestCase(unittest.TestCase):
         # The file being processed is a member of its own group even when the
         # directory listing cannot yield it: a dry-run inbox relocation hands
         # in a not-yet-existing destination, and an odd-extension photo (a
-        # .webp filed under the photos root) fails the extension filter. An
+        # .jfif filed under the photos root) fails the extension filter. An
         # empty result used to crash select_variation_primary downstream.
         d = self.archive / 'photos' / '1880'
         (d / 'portrait_1880-back.jpg').write_bytes(b'\xff\xd8\xff')
@@ -3294,19 +3294,19 @@ class ProcessTestCase(unittest.TestCase):
             [p.name for p in process._photo_variation_siblings(virtual)],
             ['portrait_1880-back.jpg', 'portrait_1880.jpg'],
         )
-        odd = d / 'ferrotype.webp'
-        odd.write_bytes(b'RIFF')
+        odd = d / 'ferrotype.jfif'
+        odd.write_bytes(b'\xff\xd8\xff')
         self.assertEqual(process._photo_variation_siblings(odd), [odd])
 
     def test_photo_odd_extension_under_photos_root_processes_cleanly(self) -> None:
-        # classify_asset calls a photos-root .webp a photo by location, but the
+        # classify_asset calls a photos-root .jfif a photo by location, but the
         # variation scan's extension filter used to drop the file from its own
         # group and the empty set crashed even on a live run. It must process
         # as a normal single photo: keyword embedded, record scaffolded, never
         # renamed.
         store = self._install_photo_store()
-        photo = self.archive / 'photos' / '1880' / 'ferrotype.webp'
-        photo.write_bytes(b'RIFF')
+        photo = self.archive / 'photos' / '1880' / 'ferrotype.jfif'
+        photo.write_bytes(b'\xff\xd8\xff')
 
         rc = self._run([str(photo)])
         self.assertEqual(rc, EXIT_CLEAN)

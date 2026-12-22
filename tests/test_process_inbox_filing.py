@@ -1782,15 +1782,15 @@ class ThirdReviewTests(InboxFilingTestCase):
                 self.assertEqual(list((self.archive / 'sources').rglob('*.md')), [])
 
     def test_an_unlisted_picture_format_in_the_library_is_still_a_photo(self) -> None:
-        # Only formats that are certainly not pictures are refused; a .webp
+        # Only formats that are certainly not pictures are refused; a .jfif
         # the library holds is still attached as a photo.
         front = self._put(self.inbox / 'card.jpg', JPEG)
         rc, _out, err = self._run(str(front))
         self.assertEqual(rc, EXIT_CLEAN, err)
-        webp = self._put(self.photos / 'card-reverse.webp', b'RIFF')
-        rc, _out, err = self._run(str(self.filed / 'card.jpg'), '--more', str(webp), 'back')
+        jfif = self._put(self.photos / 'card-reverse.jfif', JPEG)
+        rc, _out, err = self._run(str(self.filed / 'card.jpg'), '--more', str(jfif), 'back')
         self.assertEqual(rc, EXIT_CLEAN, err)
-        self.assertEqual(len(self.store.read(webp)), 1)
+        self.assertEqual(len(self.store.read(jfif)), 1)
 
     def test_dest_refusal_names_the_rule(self) -> None:
         self._rule('Postcards/**')
