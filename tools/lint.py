@@ -165,6 +165,7 @@ from _lib import (
     PERSON_SEX_VALUES,
     SOURCE_CLASS_VALUES,
     mint_ids,
+    external_pages,                # W109: a person's `external_duplicates:` (SPEC A.7)
     external_reviewed_days,         # W109: a person's `external_reviewed:` (SPEC A.7)
     extract_link_tokens,
     extract_tokens,
@@ -2109,6 +2110,12 @@ def _process_person_file(path: Path, registry: Registry,
                    if site else
                    f'reads {written!r}, not a list of sites. Write one indented line per '
                    'site under it, such as `wikitree: 2026-06-11`.')))
+        # W109: a second page (`external_duplicates:`) no list can read.
+        for site, wrong in external_pages(meta)[1]:
+            findings.append(Finding('W', 'W109', path,
+                f'Person record: external_duplicates: {(site + ": ") if site else ""}{wrong}. '
+                'Under each site, write one line per page, such as '
+                '`- {id: Hartley-7001, reviewed: 2026-06-11}`; the date may be left out.'))
         # W154: a `relationships:` entry backed by a single `claim:` key, the
         # old one-entry-per-claim shape. No tool reads that key, so the tie
         # reads as unsourced until it is written `claims: [...]`.

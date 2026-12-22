@@ -937,14 +937,15 @@ def _redact_frontmatter_files_field(fm_text: str) -> tuple[str, int] | None:
 
 
 _ORIGINAL_KEY_RE = re.compile(r'original[ \t]*:')
-_EXTERNAL_REVIEWED_KEY_RE = re.compile(r'external_reviewed[ \t]*:')
+_EXTERNAL_NOTES_KEY_RE = re.compile(r'external_(?:reviewed|duplicates)[ \t]*:')
 
 
-def _strip_external_reviewed(text: str) -> str:
-    """Leave `external_reviewed:` (SPEC A.7) out of the profile copy: the days
-    he last looked at other sites are his research notes, and mean nothing
+def _strip_external_notes(text: str) -> str:
+    """Leave `external_reviewed:` and `external_duplicates:` (SPEC A.7) out of
+    the profile copy: the days he last looked at other sites, and the second
+    pages he means to clean up there, are his research notes and mean nothing
     to the relative who gets the packet."""
-    return _strip_top_level_key(text, _EXTERNAL_REVIEWED_KEY_RE)
+    return _strip_top_level_key(text, _EXTERNAL_NOTES_KEY_RE)
 
 
 def _strip_source_original(text: str) -> str:
@@ -4174,7 +4175,7 @@ def _packet_payload(
                     'will point at the problem), then rebuild the packet.'
                 )
             redacted_profile_text, hidden_name_count, guess_count = profile_redaction
-            redacted_profile_text = _strip_external_reviewed(redacted_profile_text)
+            redacted_profile_text = _strip_external_notes(redacted_profile_text)
             # #75/#76/#125: the purpose block, the `## Sources` region and
             # never-written sections are scaffolding for the working
             # archive, not content for the family. Cut FIRST, from the
