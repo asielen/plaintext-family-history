@@ -166,7 +166,7 @@
       if (link) {
         var open = document.createElement('a');
         open.href = link.getAttribute('href');
-        open.textContent = "Open the record's page →";
+        open.textContent = 'Open the record’s page →';
         body.appendChild(para('says-open', open));
       }
     }

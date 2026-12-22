@@ -361,8 +361,8 @@
     clear(panel);
     panel.appendChild(el('h2', place.name));
     if (place.label && place.label !== place.name) panel.appendChild(el('p', place.label, 'note'));
-    panel.appendChild(el('p', place.count != null ? sizeText(place) + " in the family's records."
-                                                  : plural(place.events, 'event') + " in the family's records."));
+    panel.appendChild(el('p', place.count != null ? sizeText(place) + " in the family’s records."
+                                                  : plural(place.events, 'event') + " in the family’s records."));
     if (place.people.length) {
       var list = el('ul', null, 'map-people');
       place.people.forEach(function (person) {
