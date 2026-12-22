@@ -777,8 +777,8 @@ class TreeCaseTests(_ChartCaseIndex):
 
 
 class TreeFamilyKeyTests(unittest.TestCase):
-    """The tree data says which couple each child belongs to, so the
-    explorer can keep the children of a man's first and second marriages
+    """The tree data says which couple each child belongs to, so a
+    tree can keep the children of a man's first and second marriages
     under the right wife (chart plan 08-8). Every parent, child and spouse
     edge carries a `family` key naming the parent pair (TOOLING §7)."""
 
@@ -842,7 +842,7 @@ class TreeFamilyKeyTests(unittest.TestCase):
             fam = self._fam('husband', mother)
             self.assertEqual(keys[('child', p['husband'], p[kid])], fam, kid)
             # The mother is in the data as the child's other parent, under
-            # the same family, so the explorer can draw them as one couple.
+            # the same family, so a tree can draw them as one couple.
             self.assertEqual(keys[('child', p[mother], p[kid])], fam, kid)
         self.assertEqual(len({k for k in keys.values()}), 5)
 

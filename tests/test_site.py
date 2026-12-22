@@ -240,11 +240,11 @@ class _Base(unittest.TestCase):
 
 
 def _run_with_tree_data(self, *, linked=False, dry_run=False, workbench=False):
-    """Build the site, then write the family explorer's tree data the way
-    person pages once did (`data/tree_{p}_descendants.json` and
-    `_hourglass.json` for each person with a page and a family), straight
-    from the engine (`_build_tree_data`). No page draws the explorer now;
-    these tests keep its privacy rules proved for the page that will."""
+    """Build the site, then write the neutral tree data beside it
+    (`data/tree_{p}_descendants.json` and `_hourglass.json` for each person
+    with a page and a family), straight from the engine (`_build_tree_data`).
+    No page draws from it; these tests keep its privacy rules proved, and it
+    in step with `fha views tree`."""
     result = _Base._run(self, linked=linked, dry_run=dry_run, workbench=workbench)
     conn = site.open_index_db(self.archive_root, site._REQUIRED_TABLES, strict=False)
     try:
@@ -6861,29 +6861,9 @@ def _remote_urls_in_vendor_js(text):
 
 
 class TreeTests(_Base):
-    """Interactive trees (re-seeded by #115) - vendored renderer +
-    adapter, build-time neutral tree JSON. The home page no longer carries
-    this renderer at all (see HomePedigreeTests for its #115 replacement,
-    the static ancestor pedigree); the descendant explorer moved to a
-    per-person opt-in link, seeded on that person rather than once on the
-    root's apex. Ancestor pedigree per curated person is unchanged."""
-
-    def _seed_rels_chain(self):
-        # Grandparent -> parent -> child (root_person). Edges both directions,
-        # matching index.py's derivation (X parent Y = Y is X's parent;
-        # X child Y = Y is X's child).
-        self._seed_person('p-aaaaaaaaaa', 'Child Carl', surname='Carl')
-        self._seed_person('p-bbbbbbbbbb', 'Parent Pat', surname='Pat')
-        self._seed_person('p-cccccccccc', 'Grandparent Gus', surname='Gus')
-        for child, parent in (('p-aaaaaaaaaa', 'p-bbbbbbbbbb'), ('p-bbbbbbbbbb', 'p-cccccccccc')):
-            self.conn.execute(
-                'INSERT INTO relationships(person_id, rel, other_id, claim_id) VALUES (?,?,?,?)',
-                (child, 'parent', parent, 'c-1111111111'))
-            self.conn.execute(
-                'INSERT INTO relationships(person_id, rel, other_id, claim_id) VALUES (?,?,?,?)',
-                (parent, 'child', child, 'c-1111111111'))
-        (self.archive_root / 'fha.yaml').write_text(
-            'roots: {}\nroot_person: P-aaaaaaaaaa\n', encoding='utf-8')
+    """The chart scripts go out with the site and load nothing from the
+    network, a site with no root person still builds, and the neutral tree
+    data shows a living adult as Private and leaves a living child out."""
 
     def test_vendor_copied_and_offline(self):
         self._seed_person('p-aaaaaaaaaa', 'Solo')
@@ -6907,25 +6887,11 @@ class TreeTests(_Base):
             with self.subTest(loader):
                 self.assertNotEqual(_remote_urls_in_vendor_js(banner + loader), [])
 
-
-    def test_person_page_no_descendant_link_for_a_leaf(self):
-        # Child Carl has no children in this fixture - no descendant edges at
-        # all, so `_make_tree_ctx` returns None and the section/link simply
-        # does not render (matches the pre-#115 "no edges -> no tree" rule).
-        self._seed_rels_chain()
-        self._run(linked=True)
-        carl_page = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertNotIn('fha-tree-data', carl_page)
-        self.assertNotIn('fha-tree-explorer', carl_page)
-
-
     def test_no_tree_without_root_person(self):
         self._seed_person('p-aaaaaaaaaa', 'Solo')   # no fha.yaml root_person, no edges
         self._run(linked=True)
-        home = self._read('index.html')
-        self.assertNotIn('fha-tree-data', home)
-        # #115: no home family chart either. It would be on charts.html, which
-        # is still built (Solo can start the charts) but must not carry it.
+        # No home family chart. It would be on charts.html, which is still
+        # built (Solo can start the charts) but must not carry it.
         self.assertNotIn('id="fha-pedigree"', self._read('charts.html'))
 
     def test_mistyped_root_person_warns(self):
@@ -6934,23 +6900,17 @@ class TreeTests(_Base):
             'roots: {}\nroot_person: P-zzzzzzzzzz\n', encoding='utf-8')   # not in index
         res = self._run(linked=True)
         self.assertTrue(any('root_person' in m and 'not in the index' in m for m in res['messages']))
-        home = self._read('index.html')
-        self.assertNotIn('fha-tree-data', home)
-        # #115: no home family chart either (it would be on charts.html).
+        # No home family chart (it would be on charts.html).
         self.assertNotIn('id="fha-pedigree"', self._read('charts.html'))
 
     def test_tree_shows_a_living_adult_as_private_and_drops_a_living_child(self):
-        # #115: the descendants-mode tree pipeline lives on the seed
-        # person's OWN page, and `build_person_page` only ever runs for a
-        # page-owning (so, in standalone, already non-redacted) person - a
-        # living SEED's tree is therefore never built at all (no page, no
-        # call). A living node reached mid-tree used to be dropped outright
-        # with the whole line below it. Under owner decisions D16 and D20
-        # (chart plan 13-2) the explorer follows the home tree's rule
-        # instead: Pat is living with a recorded child, so an adult, and is
-        # a "Private" card under a placeholder id, and her dead son Carl
-        # shows below her. A living person not known to be an adult (Kim: no
-        # birth and no child recorded) is still dropped outright.
+        # A living person reached mid-tree used to be dropped outright with
+        # the whole line below. Under owner decisions D16 and D20 (chart plan
+        # 13-2) the tree data follows the home tree's rule instead: Pat is
+        # living with a recorded child, so an adult, and is a "Private" card
+        # under a placeholder id, and her dead son Carl shows below her. A
+        # living person not known to be an adult (Kim: no birth and no child
+        # recorded) is still dropped outright.
         self._seed_person('p-cccccccccc', 'Grandparent Gus', surname='Gus')
         self._seed_person('p-bbbbbbbbbb', 'Parent Pat', surname='Pat', living='true')
         self._seed_person('p-aaaaaaaaaa', 'Child Carl', surname='Carl')
@@ -6980,7 +6940,7 @@ class TreeTests(_Base):
 
 
 class TreeJsonConfidenceTests(_Base):
-    """The explorer's data says how well each parent tie is proven, so the
+    """The tree data says how well each parent tie is proven, so the
     charts can show which part of his tree rests on a family story (chart
     plan 08-6; the drawing is 08-7). On the shared site only evidence a
     visitor could see counts, and a living adult in the line is a card
@@ -7081,7 +7041,7 @@ class TreeJsonConfidenceTests(_Base):
         self._parent('p-dddddddddd', 'p-cccccccccc')
 
 
-    def test_the_shared_explorer_never_carries_a_private_persons_id_name_or_dates(self):
+    def test_the_shared_site_never_carries_a_private_persons_id_name_or_dates(self):
         self._seed_living_family()
         self._run(linked=False)
         for path in sorted(p for p in self.out_dir.rglob('*') if p.suffix in ('.html', '.json')):
@@ -7094,8 +7054,8 @@ class TreeJsonConfidenceTests(_Base):
     def test_nobody_behind_a_private_card_fades_for_her_ties(self):
         # Only Pat's tie to her father Gus is a family story. On dead Carl's
         # page, Gus sits behind Private Pat on the family chart and the fan;
-        # on Gus's page, Carl sits under her in the explorer. Fading either,
-        # or printing the key, would say Pat's parentage is weak.
+        # in Gus's tree data, Carl sits under her. Fading either, or printing
+        # the key, would say Pat's parentage is weak.
         self._seed_living_family()
         # Dated births give Carl and Gus more than family ties, so neither
         # page is the short "almost nothing is recorded" one: both draw
@@ -7178,8 +7138,8 @@ class TreeJsonConfidenceTests(_Base):
 
 
 class TreeFamilyKeyTests(_Base):
-    """The explorer's data says which couple each child belongs to, so the
-    explorer can keep the children of a man's first and second marriages
+    """The tree data says which couple each child belongs to, so a
+    tree can keep the children of a man's first and second marriages
     under the right wife (chart plan 08-8). The shared site names only
     couples a visitor may see: a withheld partner is never in a key, a
     sealed marriage never pairs anyone, and a living adult is a Private
@@ -7207,7 +7167,7 @@ class TreeFamilyKeyTests(_Base):
         return {(e['type'], e['from'], e['to']): e.get('family') for e in tree['edges']}
 
     def test_the_site_and_fha_views_name_the_same_families_in_every_case(self):
-        # One contract, two writers: the explorer and `fha views tree` must
+        # One contract, two writers: the site and `fha views tree` must
         # agree on every family, or a chart drawn from one disagrees with
         # the other.
         import views
@@ -7217,7 +7177,7 @@ class TreeFamilyKeyTests(_Base):
                 self._run(linked=True)
                 path = self.out_dir / 'data' / f"tree_{case['seed']}_descendants.json"
                 if not path.exists():
-                    continue   # no children: no explorer
+                    continue   # no children: no tree data
                 tree = json.loads(path.read_text(encoding='utf-8'))
                 nodes, edges = views._traverse_tree(self.conn, case['seed'], 'descendants', None)
                 want = json.loads(views._tree_to_json(case['seed'], 'descendants', nodes, edges))
@@ -7299,21 +7259,6 @@ class TreeFamilyKeyTests(_Base):
             self.conn.execute(
                 'INSERT INTO relationships(person_id, rel, other_id, claim_id, date_start) '
                 "VALUES (?,'spouse',?,'c-m000000001','1950-01-01')", (a, b))
-
-
-    def test_a_wife_but_no_children_still_gives_no_explorer(self):
-        # The descendant explorer is for people with descendants; a recorded
-        # marriage alone must not add an empty one to the page.
-        self._seed_source('s-1111111111', 'Family record', source_type='vital')
-        self._seed_person('p-aaaaaaaaaa', 'Tom Webb', surname='Webb')
-        self._seed_person('p-bbbbbbbbbb', 'Nell Webb', surname='Webb', sex='F')
-        self._seed_claim('c-m000000001', 's-1111111111', 'marriage', 'married',
-                         confidence='high', persons=('p-aaaaaaaaaa', 'p-bbbbbbbbbb'))
-        for a, b in (('p-aaaaaaaaaa', 'p-bbbbbbbbbb'), ('p-bbbbbbbbbb', 'p-aaaaaaaaaa')):
-            self._seed_rel(a, 'spouse', b, claim_id='c-m000000001')
-        self._run(linked=True)
-        self.assertFalse((self.out_dir / 'data' / 'tree_p-aaaaaaaaaa_descendants.json').exists())
-        self.assertNotIn('fha-tree-data', self._read('persons/p-aaaaaaaaaa.html'))
 
     def test_a_private_couple_is_two_placeholders_with_no_wedding_date_c13(self):
         case = self._case('C13')
@@ -13916,8 +13861,8 @@ class VendoredLibraryTests(_Base):
     """Third-party code in tools/templates/vendor/ ships pinned and unmodified,
     with its licence beside it, so a reader of the site (or the person who
     maintains the archive) can always see what they are running and under what
-    terms. D3 7.9.0 (ISC) is the first such library; the explorer (08-9) and the
-    family map (09) load it with a plain <script> tag."""
+    terms. D3 7.9.0 (ISC) is the first such library; the family map and the
+    shared records bubbles load it with a plain <script> tag."""
 
     VENDOR = ROOT / 'tools' / 'templates' / 'vendor'
     LICENCES = VENDOR / 'licenses'
@@ -13981,8 +13926,7 @@ class VendoredLibraryTests(_Base):
 
     def test_committed_showcase_vendor_folders_match_the_template(self):
         # Every file under the template vendor folder (licences included) must
-        # match both committed showcase copies byte for byte, not only
-        # fha-tree.js (TreeFitScaleTests covers that one file).
+        # match both committed showcase copies byte for byte.
         for path in sorted(p for p in self.VENDOR.rglob('*') if p.is_file()):
             rel_inside = path.relative_to(self.VENDOR).as_posix()
             for showcase in ('example-archive/generated/site',
@@ -15384,8 +15328,8 @@ class ChartCaseTests(_Base):
     site build as it is today: a man with five wives, a niece who married her
     uncle, a person who is their own ancestor must each still get a finished
     site, pages that read, and charts that draw. These pin behaviour that must
-    never regress; the chart changes that follow (fan, fading, couples in the
-    explorer) add their own assertions against the same cases."""
+    never regress; the chart tests add their own assertions against the same
+    cases."""
 
     def _case(self, name):
         # A fresh archive per case: ids repeat from case to case.
@@ -15424,7 +15368,7 @@ class ChartCaseTests(_Base):
 
     def test_a_person_who_is_their_own_ancestor_still_gets_a_finished_site(self):
         # C12: A's parent is B, B's parent is C, C's parent is A. The walks
-        # that fill the fan and the explorer must stop.
+        # that fill the fan and the tree data must stop.
         case = self._case('C12')
         res = self._run(linked=True)
         self.assertIn(res.exit_code, (site.EXIT_CLEAN, site.EXIT_WARNINGS))

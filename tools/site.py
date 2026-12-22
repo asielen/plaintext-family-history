@@ -7052,15 +7052,12 @@ def _render_pedigree_svg(labels: dict, spouses: list[dict] | None = None,
     # reserved rows, ~294px), but a real bug once D defaults to 5 for the home
     # pedigree: an archive that is not researched 5 generations deep on every
     # line got a chart reserved for up to 32 leaf rows it never used, spacing
-    # the few real cards hundreds of px apart and - via the JS pan/zoom
-    # viewport's fit-to-height calculation - shrinking the WHOLE chart's
-    # initial render scale (name text included) well below legible size. The
-    # band is now [0.0, 3.0] when a tree happens to reach 2 full generations
-    # (the pre-#115 shape, unchanged), [0.0, 0.0] (just the subject's own row)
-    # when `max_gen` is 0 - the redaction-safe hub-only fallback with no
-    # ancestor columns at all - and scales with whatever depth the walk
-    # actually placed cards at in between, no matter how deep it was
-    # CONFIGURED to look.
+    # the few real cards hundreds of px apart. The band is now [0.0, 3.0] when
+    # a tree happens to reach 2 full generations (the pre-#115 shape,
+    # unchanged), [0.0, 0.0] (just the subject's own row) when `max_gen` is 0
+    # - the redaction-safe hub-only fallback with no ancestor columns at all -
+    # and scales with whatever depth the walk actually placed cards at in
+    # between, no matter how deep it was CONFIGURED to look.
     ancestor_band = [0.0, float((1 << max_gen) - 1)]
     all_rows = ancestor_band + spouse_rows + children_rows + sib_rows
     min_row, max_row = min(all_rows), max(all_rows)
