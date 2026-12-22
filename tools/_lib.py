@@ -9529,6 +9529,7 @@ PERSON_FRONTMATTER_KEY_ORDER: tuple[str, ...] = (
     'living', 'birth', 'birth_place', 'death', 'death_place', 'tags',
     'summary', 'page_sections', 'site', 'restricted', 'relationships', 'created', 'tier',
     'no_known_marriages', 'no_known_children', 'gender', 'external_ids',
+    'external_reviewed',
 )
 
 # The research-status words an old template put in tags: ("brick-wall",
@@ -15973,6 +15974,51 @@ def same_external_id(site: str, a: object, b: object) -> bool:
     if pa is None or pb is None or pa[1] != pb[1]:
         return False
     return pa[0] is None or pb[0] is None or pa[0] == pb[0]
+
+
+_WHOLE_DAY_RE = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+
+
+def iso_day(value: object) -> str | None:
+    """One whole day written YYYY-MM-DD, or None for anything else (a month
+    alone, words, a day no calendar has). YAML reads an unquoted day as a
+    date and a quoted one as text; both come back as the text."""
+    if isinstance(value, datetime.date) and not isinstance(value, datetime.datetime):
+        return value.isoformat()
+    text = str(value).strip()
+    if not _WHOLE_DAY_RE.match(text):
+        return None
+    try:
+        return datetime.date.fromisoformat(text).isoformat()
+    except ValueError:
+        return None
+
+
+def external_reviewed_days(
+    meta: dict, today: str | None = None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """A person's `external_reviewed:` (SPEC A.7) as ({site: day}, {site: what
+    is written} for each entry that is not a past or present YYYY-MM-DD day).
+
+    A day still to come counts as unusable: it is a typing slip, and taken at
+    its word it would keep the person off the list of pages to look at again
+    until that day came. A value that is not a list of sites comes back as one
+    problem under the empty site name."""
+    block = meta.get('external_reviewed')
+    if block in (None, ''):
+        return {}, {}
+    if not isinstance(block, dict):
+        return {}, {'': str(block)}
+    today = today or datetime.date.today().isoformat()
+    days: dict[str, str] = {}
+    bad: dict[str, str] = {}
+    for site, value in block.items():
+        day = iso_day(value)
+        if day is None or day > today:
+            bad[str(site)] = '' if value is None else str(value)
+        else:
+            days[str(site)] = day
+    return days, bad
 
 
 # The other sites whose person pages a person page links under "Elsewhere"
@@ -25904,6 +25950,7 @@ def _person_merge_target(path: Path) -> str | None:
 
 def find_person_record_path(
     archive_root: str | Path, person_id: str, unreadable: list | None = None,
+    files: Iterable[Path] | None = None,
 ) -> Path | None:
     """Scan `people/` for one P-id's primary person record (not a companion view).
 
@@ -25936,6 +25983,9 @@ def find_person_record_path(
     an incomplete scan means "not found here, and I could not look everywhere";
     today's callers all refuse on None, which is already fail-closed, so the
     parameter exists for any future caller that would DELETE on it.
+
+    `files` is the list of person files to look in, for a caller looking up
+    many people that has already walked `people/` once.
     """
     target = normalize_id(person_id)
     people_dir = Path(archive_root) / 'people'
@@ -25943,7 +25993,9 @@ def find_person_record_path(
         return None
     named_like_a_companion: Path | None = None
     on_error = unreadable_dir_recorder(unreadable) if unreadable is not None else None
-    for path in sorted(walk_files(people_dir, suffix='.md', on_error=on_error)):
+    if files is None:
+        files = walk_files(people_dir, suffix='.md', on_error=on_error)
+    for path in sorted(files):
         parsed = parse_filename(path)
         if not parsed or parsed.get('id_str') != target:
             continue

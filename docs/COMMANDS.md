@@ -607,6 +607,8 @@ Locate anything in the archive, or search its full text.
   fha find --json <ID|text>  Machine-readable result list (add --kind/--limit to narrow it)
   fha find --sounds-like "Kowalski"   People whose names sound alike, in every spelling
   fha find --spelling-groups          Surnames in your records that sound alike (changes nothing)
+  fha find --not-looked-at-since 2026-06-01 --site wikitree
+                             People whose page there you have not looked at since then, or ever
 
 This is your search box. For plain word search, `fha search <words>` is the same
 as `fha find --text`.
@@ -619,10 +621,12 @@ as `fha find --text`.
 | `--related` `[ID]` | Neighborhood of an ID: the people, places and sources next to it. Combine with --date for a time slice, or pass --related --date EDTF alone for the standalone time-slice neighborhood. |
 | `--spelling-groups` | List surnames in your records that sound alike (Hartley, Hartly, Hartlie) with how many people write each. Names are never changed. Works with --json and --limit. |
 | `--sounds-like` `NAME` | People whose names sound like NAME in any spelling (Kowalski, Kowalska, Kovalsky), grouped by spelling, with the Daitch-Mokotoff and census Soundex codes. Works with --json and --limit. |
+| `--not-looked-at-since` `DATE` | People whose pages on other sites (WikiTree, FamilySearch, ...) were last looked at before DATE (YYYY-MM-DD), or never. Works with --site, --json and --limit. |
+| `--site` `SITE` | With --not-looked-at-since: only this site, e.g. wikitree. |
 | `--date` `EDTF` | Time-slice filter. With --related <ID>, narrows that neighborhood to the given EDTF range; with --related and no ID, reports everything active in that range. |
 | `--json` | Machine-readable result list instead of a human report. Valid with a bare ID/text query, --text or --sounds-like; combine with --kind/--limit to narrow it. Not yet valid with --related. |
 | `--kind` `KIND[,KIND...]` | With --json: only these result kinds (person, source, place, hypothesis, claim, text (comma list; photo-source = only sources that have photo files)). Default: every kind. |
-| `--limit` `N` | Maximum number of results: with --json (default 20), or the people --sounds-like lists (default 50). |
+| `--limit` `N` | Maximum number of results: with --json (default 20), or the people --sounds-like and --not-looked-at-since list (default 50). |
 | `[ID_OR_TEXT]` | Archive ID (P-/S-/C-/L-/H-) or text to search |
 
 ## `fha search`
@@ -1686,7 +1690,7 @@ Enact a human-confirmed identity merge: tombstone + rename + fold + relink (SPEC
 
 ## `fha person`
 
-Change a person record: new, promote, rename, set-living, set-profile-photo, set-sex, set-external-id, tag, restrict, relate, estimate, edit, note
+Change a person record: new, promote, rename, set-living, set-profile-photo, set-sex, set-external-id, set-external-reviewed, tag, restrict, relate, estimate, edit, note
 
 ```text
 Update a person's record directly, one field or section at a time.
@@ -1696,6 +1700,7 @@ Update a person's record directly, one field or section at a time.
   fha person rename <p-id> "New Name" [--keep-variant]
   fha person set-living <p-id> true|false|unknown
   fha person set-external-id <p-id> SITE ID [--replace]
+  fha person set-external-reviewed <p-id> SITE [--date DATE] [--id ID]
   fha person tag <p-id> --add TAG | --remove TAG | --list
   fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list [--field FIELD]
   fha person restrict <p-id> [--off]
@@ -1710,7 +1715,8 @@ a direct-line stub to curated (tier flip, couple-folder filing, research
 file). rename corrects a name: filename, research companion, stale generated
 companions, and (when unambiguous) the couple folder's own text all follow.
 set-living marks a person as living, passed away, or unknown (drives
-export privacy). tag adds or removes the labels under a name, aka adds or
+export privacy). set-external-reviewed notes the day you last looked at
+someone on another site. tag adds or removes the labels under a name, aka adds or
 removes a nickname or other name (and keeps aliases: in step), and
 restrict keeps a person out of what you share (a privacy change). relate jots an unsourced family-tie belief. estimate writes
 a provisional, unsourced birth/death date. edit and note add or replace
@@ -1919,6 +1925,45 @@ Writes or replaces one key in external_ids: and nothing else. A key the person a
 | `SITE` | The site: wikitree, ancestry, familysearch, ... |
 | `ID` | The id as the site shows it (e.g. Hartley-6084). |
 | `--replace` | Replace an id the person already has for this site. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+### `fha person set-external-reviewed`
+
+Record the day you last looked at a person on another site (WikiTree, ...).
+
+```text
+Record the day someone last looked at a person on another site.
+
+  fha person set-external-reviewed p-2b3c4d5e6f wikitree
+  fha person set-external-reviewed p-2b3c4d5e6f wikitree --date 2026-11-03
+  fha person set-external-reviewed p-2b3c4d5e6f familysearch --id KWCD-4PQ
+  fha person set-external-reviewed --from-file looks.csv --dry-run
+
+Writes the date (today unless --date says otherwise) under external_reviewed:
+in the person's record. A newer date replaces an older one; an older one is
+ignored, and the command says so. A date with no id for that site means you
+looked and found no page. --id adds the id too when the person has none,
+with the checks set-external-id makes; an id that differs from the one on
+record is refused. It is your research note: it never reaches the family site
+or an export.
+
+--from-file takes a CSV list whose first line is person,site,site_id,date
+(site_id may be empty, or the column left out). Every row is checked first,
+so one bad row means nothing is written. It shows what would change and asks
+once; --yes answers for you.
+
+`fha find --not-looked-at-since 2026-06-01` lists whom to look at again.
+```
+
+| Argument | What it does |
+|---|---|
+| `[p-id]` | The person you looked at (e.g. p-2b3c4d5e6f). Omit with --from-file. |
+| `[SITE]` | The site: wikitree, ancestry, familysearch, ... |
+| `--date` `DATE` | The day you looked, as YYYY-MM-DD (default: today). |
+| `--id` `ID` | The person's id there, to add when the record has none (e.g. Hartley-6084). |
+| `--from-file` `PATH` | Take the rows from a CSV file: person,site,site_id,date. |
+| `--yes` | With --from-file: skip the Apply? question (the preview still prints). |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
 

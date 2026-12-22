@@ -183,6 +183,7 @@ from _lib import (
     narrative_paths,
     claim_status as read_claim_status,
     ancestry_id_parts,
+    external_reviewed_days,
     same_external_id,
     event_files,
     LIVING_VALUES,
@@ -3177,7 +3178,8 @@ def _fm_parse_problem(text: str) -> str | None:
 
 # The merge's declared frontmatter intent, per record (the changed_keys
 # contract of `_lib.frontmatter_edit_problem`): the survivor gains folds in
-# exactly these keys (its names, aliases, external ids and relationships);
+# exactly these keys (its names, aliases, external ids, the days other sites
+# were last looked at, and relationships);
 # the tombstone additionally gains the four SPEC §9
 # tombstone fields and loses `tier:` (a redirect is not a curated profile, so
 # keeping the tier would keep regenerating companion views for it). Any other
@@ -3185,11 +3187,11 @@ def _fm_parse_problem(text: str) -> str | None:
 # strictness `fha person set-living` applies to its one-key edit.
 _MERGE_SURVIVOR_KEYS = frozenset(
     {'name_variants', 'name_at_birth', 'married_name', 'also_known_as',
-     'aliases', 'external_ids', 'relationships'})
+     'aliases', 'external_ids', 'external_reviewed', 'relationships'})
 # The tombstone keeps its own name_at_birth, married_name and also_known_as
 # as written, so those three are not in its set.
 _MERGE_TOMBSTONE_KEYS = frozenset(
-    {'name_variants', 'aliases', 'external_ids', 'relationships',
+    {'name_variants', 'aliases', 'external_ids', 'external_reviewed', 'relationships',
      'status', 'merged_into', 'merge_reason', 'merged_date', 'tier', 'living'})
 
 
@@ -3274,8 +3276,10 @@ def _fold_fm_list(text: str, key: str, rendered_items: list[str],
     return '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
 
 
-def _fold_external_ids(text: str, pairs: list[tuple[str, object]]) -> str:
-    """Append external-id keys the survivor lacks to its `external_ids:` mapping.
+def _fold_external_ids(text: str, pairs: list[tuple[str, object]],
+                       field: str = 'external_ids') -> str:
+    """Append site keys the survivor lacks to its `external_ids:` mapping (or,
+    with `field`, its `external_reviewed:` one).
 
     Extends a block mapping at its child indent, extends an inline flow
     mapping in place, and creates the key (block form) before the closing
@@ -3288,13 +3292,13 @@ def _fold_external_ids(text: str, pairs: list[tuple[str, object]]) -> str:
     fm = frontmatter_fence_span(lines)
     if fm is None:
         raise _EditRefused('the record has no frontmatter to edit')
-    span = _fm_key_span(lines, fm[0], fm[1], 'external_ids')
+    span = _fm_key_span(lines, fm[0], fm[1], field)
     rendered = [f'{k}: {_render_scalar(v)}' for k, v in pairs]
     if span is None:
-        lines[fm[1]:fm[1]] = ['external_ids:'] + [f'  {r}' for r in rendered]
+        lines[fm[1]:fm[1]] = [f'{field}:'] + [f'  {r}' for r in rendered]
     else:
         key_line, end = span
-        m = re.match(r'^(external_ids\s*:\s*)(.*)$', lines[key_line])
+        m = re.match(rf'^({field}\s*:\s*)(.*)$', lines[key_line])
         value, comment = _split_inline_comment(m.group(2))
         stripped = value.strip()
         if stripped.startswith('{') and stripped.endswith('}'):
@@ -3315,15 +3319,17 @@ def _fold_external_ids(text: str, pairs: list[tuple[str, object]]) -> str:
             lines[insert_at:insert_at] = [f'{child_indent}{r}' for r in rendered]
         else:
             raise _EditRefused(
-                'the external_ids: value is not a mapping this tool can extend; '
-                'add the folded ids by hand'
+                f'the {field}: value is not a mapping this tool can extend; '
+                'add the folded entries by hand'
             )
     return '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
 
 
-def _replace_external_ids(text: str, pairs: list[tuple[str, object]]) -> str:
-    """Set the value of external-id keys the survivor already has (an Ancestry
-    number the merged record gave with its tree). Works on a block mapping or
+def _replace_external_ids(text: str, pairs: list[tuple[str, object]],
+                          field: str = 'external_ids') -> str:
+    """Set the value of site keys the survivor already has (an Ancestry
+    number the merged record gave with its tree, a newer day under
+    `external_reviewed:`). Works on a block mapping or
     an inline flow mapping, keeping any comment on the line."""
     if not pairs:
         return text
@@ -3331,11 +3337,11 @@ def _replace_external_ids(text: str, pairs: list[tuple[str, object]]) -> str:
     fm = frontmatter_fence_span(lines)
     if fm is None:
         raise _EditRefused('the record has no frontmatter to edit')
-    span = _fm_key_span(lines, fm[0], fm[1], 'external_ids')
+    span = _fm_key_span(lines, fm[0], fm[1], field)
     if span is None:
-        raise _EditRefused('the external_ids: key to update is missing')
+        raise _EditRefused(f'the {field}: key to update is missing')
     key_line, end = span
-    m = re.match(r'^(external_ids\s*:\s*)(.*)$', lines[key_line])
+    m = re.match(rf'^({field}\s*:\s*)(.*)$', lines[key_line])
     value, comment = _split_inline_comment(m.group(2))
     stripped = value.strip()
     wanted = {str(k): v for k, v in pairs}
@@ -3359,8 +3365,8 @@ def _replace_external_ids(text: str, pairs: list[tuple[str, object]]) -> str:
             lines[j] = f'{mk.group(1)}{mk.group(2)}: {_render_scalar(wanted[k])}{tail}'
     else:
         raise _EditRefused(
-            'the external_ids: value is not a mapping this tool can extend; '
-            'add the folded ids by hand'
+            f'the {field}: value is not a mapping this tool can extend; '
+            'add the folded entries by hand'
         )
     return '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
 
@@ -3495,8 +3501,8 @@ def _replace_fm_inline_list(text: str, key: str, rendered_items: list[str]) -> s
     return '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
 
 
-def _strip_external_id_keys(text: str, keys: set[str]) -> str:
-    """Remove folded keys from the tombstone's `external_ids:`, keeping conflicts.
+def _strip_external_id_keys(text: str, keys: set[str], field: str = 'external_ids') -> str:
+    """Remove folded keys from the tombstone's `external_ids:` (or `field`), keeping conflicts.
 
     A key whose value folded to (or already matched) the survivor is stripped;
     a CONFLICTING key stays on the tombstone so the losing value is never
@@ -3509,11 +3515,11 @@ def _strip_external_id_keys(text: str, keys: set[str]) -> str:
     fm = frontmatter_fence_span(lines)
     if fm is None:
         return text
-    span = _fm_key_span(lines, fm[0], fm[1], 'external_ids')
+    span = _fm_key_span(lines, fm[0], fm[1], field)
     if span is None:
         return text
     key_line, end = span
-    m = re.match(r'^(external_ids\s*:\s*)(.*)$', lines[key_line])
+    m = re.match(rf'^({field}\s*:\s*)(.*)$', lines[key_line])
     value, comment = _split_inline_comment(m.group(2))
     stripped = value.strip()
     if stripped.startswith('{') and stripped.endswith('}'):
@@ -3984,7 +3990,7 @@ def run_confirm_merge(
     # ── Plan: survivor folds ────────────────────────────────────────────────
     folded = {'name_variants': 0, 'name_at_birth': 0, 'married_name': 0,
               'also_known_as': 0, 'aliases': 0, 'external_ids': 0,
-              'external_id_conflicts': 0, 'relationships': 0}
+              'external_id_conflicts': 0, 'external_reviewed': 0, 'relationships': 0}
     try:
         survivor_before = read_text_exact(survivor_path)
         merged_before = read_text_exact(merged_path)
@@ -4114,6 +4120,33 @@ def run_confirm_merge(
                        'record\'s value stays on its tombstone - reconcile by '
                        'hand if the survivor\'s is the wrong one.')
 
+    # The day each site was last looked at (SPEC A.7): the newer of the two
+    # records' days, whichever record's id for that site was kept. An entry
+    # either record holds that is not a readable day is left where it is, on
+    # the survivor and on the tombstone, and named.
+    merged_days, merged_bad = external_reviewed_days(merged_meta)
+    survivor_days, survivor_bad = external_reviewed_days(survivor_meta)
+    fold_day_pairs: list[tuple[str, object]] = []
+    newer_day_pairs: list[tuple[str, object]] = []
+    strip_day_keys: set[str] = set()
+    for site, day in merged_days.items():
+        if site in survivor_bad:
+            continue
+        strip_day_keys.add(site)
+        if site not in survivor_days:
+            fold_day_pairs.append((site, datetime.date.fromisoformat(day)))
+        elif day > survivor_days[site]:
+            newer_day_pairs.append((site, datetime.date.fromisoformat(day)))
+        else:
+            continue
+        folded['external_reviewed'] += 1
+    for site in sorted(set(merged_bad) | (set(survivor_bad) & set(merged_days))):
+        result.add('warning',
+                   f'external_reviewed: {(site + ": ") if site else ""}the day last looked '
+                   'at could not be compared, because it is not a past day written like '
+                   '2026-06-11 on both records. Each record keeps what it has; correct '
+                   'the survivor by hand if the merged record\'s day is the newer one.')
+
     # Fold relationships entries not already present (same to+type+subtype);
     # an edge pointing AT the survivor is evidence the two may be different
     # people, so it is skipped and warned about, never copied as a self-edge.
@@ -4195,6 +4228,8 @@ def run_confirm_merge(
         survivor_text, _, _ = sync_person_aliases(survivor_text)
         survivor_text = _fold_external_ids(survivor_text, fold_ext_pairs)
         survivor_text = _replace_external_ids(survivor_text, upgrade_ext_pairs)
+        survivor_text = _fold_external_ids(survivor_text, fold_day_pairs, 'external_reviewed')
+        survivor_text = _replace_external_ids(survivor_text, newer_day_pairs, 'external_reviewed')
         survivor_text = _fold_relationship_entries(survivor_text, fold_rel_entries)
         survivor_text, _merged = collapse_relationship_entries(
             survivor_text,
@@ -4234,6 +4269,7 @@ def run_confirm_merge(
         # exists as an identity. Absent tier reads as stub everywhere.
         tombstone_text = _remove_fm_key(tombstone_text, 'tier')
         tombstone_text = _strip_external_id_keys(tombstone_text, strip_ext_keys)
+        tombstone_text = _strip_external_id_keys(tombstone_text, strip_day_keys, 'external_reviewed')
         tombstone_text = _replace_fm_inline_list(tombstone_text, 'aliases', [pm_disp])
         tombstone_text = _set_fm_scalar(tombstone_text, 'status', 'merged')
         tombstone_text = _set_fm_scalar(tombstone_text, 'merged_into', ps_disp)
@@ -4581,7 +4617,9 @@ def run_confirm_merge(
                f'{folded["married_name"]} married name, '
                f'{folded["also_known_as"]} other name(s), {folded["aliases"]} alias(es), '
                f'{folded["external_ids"]} external id(s), '
-               f'{folded["relationships"]} relationship entr(y/ies).')
+               + (f'{folded["external_reviewed"]} newer day(s) last looked at, '
+                  if folded['external_reviewed'] else '')
+               + f'{folded["relationships"]} relationship entr(y/ies).')
     result.add('info',
                f'Relinked {relinked_claims} claim(s) and {relinked_profiles} '
                f'other record(s) to {ps_disp}.')
