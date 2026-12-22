@@ -5985,7 +5985,7 @@ def _hourglass_key(model: dict) -> str:
     plain = [b for b in boxes if b['kind'] not in ('private', 'empty')]
     out = []
     if any(b.get('sex') in ('m', 'f') for b in plain):
-        out.append('Pale blue boxes are men and lilac boxes women.')
+        out.append('Blue boxes are men and purple boxes women.')
     if any(b.get('step') for b in boxes):
         out.append('A dashed box is a stepchild or a husband’s or wife’s other family.')
     if any(b['kind'] == 'private' for b in boxes):
@@ -18774,17 +18774,18 @@ class _SiteBuilder:
             # By marriage when the children have more than one other
             # parent the page names: "4 · with Arthur Penrose: Paul, Mary
             # Ann and James; with Harold Lindqvist: Joan".
+            spouses = {normalize_id(str(o)) for o, t in family.items() if t['kind'] == 'spouse'}
             groups: dict[str, list[str]] = {}
             for k in self._by_life(kids):
-                # The child's other parent by birth: a stepmother who
-                # raised him is not whom he was born to.
-                others = [normalize_id(str(x['other_id'])) for x in self.conn.execute(
-                    "SELECT DISTINCT r.other_id FROM relationships r "
-                    "LEFT JOIN claims c ON c.id = r.claim_id "
-                    "WHERE r.person_id = ? AND r.rel = 'parent' "
-                    "AND LOWER(COALESCE(c.subtype, '')) NOT IN ('step', 'foster', 'adoptive') "
-                    "ORDER BY r.other_id", (k,))
-                    if normalize_id(str(x['other_id'])) != pid]
+                # The child's other parent, as the family tree seats him: a
+                # husband or wife who is his parent by birth, else whoever is
+                # tied to him the way the person is. So a stepmother is not
+                # whom he was born to, and the woman who bore an adopted
+                # child is not named as if she had him with his adopter.
+                natures = {normalize_id(str(p)): n for p, n in self._shown_parent_natures(k).items()}
+                mine = natures.pop(pid, None)
+                others = ([o for o, n in natures.items() if n is None and o in spouses]
+                          or [o for o, n in natures.items() if n == mine])
                 others = [o for o in others if o in self.person_meta and (
                     not self._withholds(lambda: self._person_is_redacted(self.person_meta[o])))]
                 groups.setdefault(others[0] if len(others) == 1 else '', []).append(k)
@@ -25033,10 +25034,11 @@ class _SiteBuilder:
                 if g['children']:
                     kids = [dict(c['box'], step=True, stepfam=True) for c in g['children']]
                     given = self._tree_given(u['spouse'])
+                    whose = 'child' if len(kids) == 1 else 'children'
                     out.append({'type': 'union', 'kind': 'step', 'label': '',
                                 'children': kids,
                                 'caption': step_caption(len(kids))
-                                + (f', children of {given}' if given else ''),
+                                + (f', {whose} of {given}' if given else ''),
                                 'stepfam': True})
             return out
 
@@ -25204,10 +25206,19 @@ class _SiteBuilder:
             if e is None:
                 continue
             # The child hangs under the marriage of a parent tied to them by
-            # birth, as the person is: never under a stepmother's marriage.
+            # birth, else of the one tied to them as the person is (the two
+            # who adopted the child together): never under a stepmother's
+            # marriage.
             natures = self._shown_parent_natures(ch['id'])
-            home = next((s for s in spouse_ids if s in ch.get('co_parents', [])
-                         and s in natures and natures[s] is None), None)
+            mine_is = natures.get(pid)
+            married = [s for s in spouse_ids if s in ch.get('co_parents', []) and s in natures]
+            home = next((s for s in married if natures[s] is None), None)
+            if home is None and mine_is:
+                home = next((s for s in married if natures[s] == mine_is), None)
+            # A child adopted or fostered says so on the box, as in
+            # Descendants; a Private box says nothing.
+            if mine_is and e['box']['kind'] in ('shown', 'stub'):
+                e['box']['tie'] = 'adopted' if mine_is == 'adoptive' else mine_is
             if not home:
                 # The other parent, never recorded married to the person,
                 # when the two have a family group sheet: the plain list

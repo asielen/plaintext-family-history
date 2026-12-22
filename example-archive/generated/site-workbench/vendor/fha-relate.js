@@ -1384,10 +1384,10 @@
    * outlined in ink, a Private card blank with "Private", every named box
    * a link to that person's page when there is one. Returns {svg, marks}. */
   function treeSvg(chart, g, acc, chosen, label) {
-    var esc = Charts.esc, fit = Charts.fit;
+    var esc = Charts.esc;
     var state = { hide: false, dates: true };
     var lay = layout(acc), pos = lay.pos;
-    var marks = { priv: false, other: false };
+    var marks = { priv: false, other: false, sex: false };
     var out = [];
     var parentsDrawn = {};
     acc.edges.forEach(function (e) {
@@ -1406,7 +1406,9 @@
       var p1 = pos[e[1]], p2 = pos[e[2]];
       var left = p1[0] < p2[0] ? p1 : p2, right = p1[0] < p2[0] ? p2 : p1;
       var y = left[1] + BOX_H / 2;
-      out.push('<path class="chart-line relate-couple" d="M' + (left[0] + BOX_W) + ' ' + y + 'H' + right[0] + '"/>');
+      // The close double line that means a marriage on every chart.
+      out.push('<path class="chart-marriage relate-couple" d="M' + (left[0] + BOX_W) + ' ' + (y - 1.5) + 'H' + right[0] +
+        'M' + (left[0] + BOX_W) + ' ' + (y + 1.5) + 'H' + right[0] + '"/>');
     });
     var drawnFrom = {};
     acc.edges.forEach(function (e) {
@@ -1422,7 +1424,7 @@
         if (drawnFrom[tag] && !e[3]) return;
         drawnFrom[tag] = true;
         sx = (par[0] + pos[other][0]) / 2 + BOX_W / 2;
-        sy = par[1] + BOX_H / 2;
+        sy = par[1] + BOX_H / 2 + 1.5;   // below the double line
       }
       var mid = kid[1] - (ROW - BOX_H) / 2;
       var cls = 'chart-line' + (e[3] ? ' chart-line-other' : '') + (coparents ? ' relate-coparents' : '');
@@ -1434,11 +1436,17 @@
       var priv = Charts.isPrivate(chart, key, state);
       if (priv) marks.priv = true;
       var cls = 'chart-node' + (chosen.indexOf(key) >= 0 ? ' chart-root' : '') + (priv ? ' chart-private' : '');
+      // Blue a man, lilac a woman, as on every other chart.
+      if (!priv && (person.s === 'm' || person.s === 'f')) { cls += ' chart-sex-' + person.s; marks.sex = true; }
       var name = Charts.nameOf(chart, key, state), yrs = Charts.yearsOf(chart, key, state);
+      // A long name takes a second line before it is cut.
+      var lines = Charts.nameLines(name, BOX_W, 12), top = p[1] + (yrs ? 18 : 27) - (lines.length > 1 ? (yrs ? 4 : 7) : 0);
       var box = '<g class="' + cls + '" data-id="' + esc(key) + '"><rect x="' + p[0] + '" y="' + p[1] + '" width="' + BOX_W +
-        '" height="' + BOX_H + '" rx="6"/><text x="' + (p[0] + 10) + '" y="' + (p[1] + (yrs ? 18 : 27)) + '" font-size="12"' +
-        (chosen.indexOf(key) >= 0 ? ' font-weight="700"' : '') + '>' + esc(fit(name, 25)) + '</text>' +
-        (yrs ? '<text class="chart-years" x="' + (p[0] + 10) + '" y="' + (p[1] + 34) + '" font-size="10">' + esc(yrs) + '</text>' : '') + '</g>';
+        '" height="' + BOX_H + '" rx="6"/>' + lines.map(function (text, i) {
+          return '<text x="' + (p[0] + 10) + '" y="' + (top + i * 13) + '" font-size="12"' +
+            (chosen.indexOf(key) >= 0 ? ' font-weight="700"' : '') + '>' + esc(text) + '</text>';
+        }).join('') +
+        (yrs ? '<text class="chart-years" x="' + (p[0] + 10) + '" y="' + (p[1] + (lines.length > 1 ? 39 : 34)) + '" font-size="10">' + esc(yrs) + '</text>' : '') + '</g>';
       out.push(!priv && person.u ? '<a href="' + esc(person.u) + '">' + box + '</a>' : box);
     });
     return {
@@ -1452,6 +1460,7 @@
   function keyLine(marks, direct) {
     var out = [];
     if (direct) out.push('A direct line.');
+    if (marks.sex) out.push('Blue: a man. Purple: a woman.');
     if (marks.priv) out.push('Private: a living relative.');
     if (marks.other) out.push('Dashed line: a step, adoptive or foster tie.');
     return out.join(' ');
