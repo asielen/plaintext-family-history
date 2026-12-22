@@ -15623,8 +15623,7 @@ def source_needs_details(meta: dict, claims: list | None = None) -> str | None:
             found += [PurePosixPath(str(entry[key]).replace('\\', '/')).stem
                       for key in ('file', 'original_filename') if entry.get(key)]
     for name in found:
-        slug = slugify(re.sub(r'(?i)_s-[0-9a-z]{10}$', '', name))
-        names |= {slug, re.sub(r'-\d+$', '', slug)}      # the inbox adds -2 to a name already taken
+        names.add(slugify(re.sub(r'(?i)_s-[0-9a-z]{10}$', '', name)))
     title = slugify(optional_scalar(meta.get('title')) or '')
     return reason if title in names else None
 

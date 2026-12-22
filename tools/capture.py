@@ -77,7 +77,8 @@ library (the project adds no dependency before Jinja2 in M8).
 #    _main_file_without_page / _files_not_taken / _is_unfinished
 #                                a bundle with no saved page: its files and photo-data.json
 #    _park_ingested
-#    _loose_files / _why_not_loose / _still_changing / _HeldFiles / _ingest_loose_files
+#    _loose_files / _where_in_archive / _why_not_loose / _still_changing / _HeldFiles /
+#    _set_aside / _ingest_loose_files
 #                                a photo or PDF lying loose in the staging folder
 #    _render_pointer_stub      - the --path mode's stub text (no recipe, no HTML)
 #    run_capture_path          - register a must-never-move asset by path
@@ -132,6 +133,7 @@ from _lib import (
     EXIT_ERRORS,
     EXIT_FAILURE,
     EXIT_WARNINGS,
+    INBOX_PROCESSED_DIRNAME,
     SOURCE_TYPES,
     FhaConfigError,
     PageTextParser,
@@ -140,6 +142,7 @@ from _lib import (
     configure_utf8_stdout,
     format_edtf_error,
     format_source_type_error,
+    get_roots,
     id_type_of,
     is_valid_edtf,
     load_fha_yaml,
@@ -921,6 +924,10 @@ def run_capture(
     inbox = resolve_path('inbox', fha_config, archive_root)
     asset_suffix = asset.suffix.lower() if asset is not None else None
     stem = _unique_stub_stem(inbox, slug, asset_suffix)
+    if needs_info and stem != slug:
+        # A second farm.jpg is `farm 2` in title as in file name, so the two can be told
+        # apart, and `source_needs_details` can tell a file-name title from one he wrote.
+        result.title += ' ' + stem[len(slug) + 1:]
     stub_path = inbox / f'{stem}.notes.md'
     stub_text = _render_stub(result, accessed=accessed, has_asset=asset is not None)
 
@@ -1529,8 +1536,9 @@ def staged_bundles(fha_config: dict, staging_dir: str | None = None,
         return staging, []
     ingested = staging / _INGESTED_DIRNAME
     waiting = [b for b in _iter_bundles(staging) if not (ingested / b.name).exists()]
-    return staging, waiting + [p for p in _loose_files(staging, archive_root, fha_config)
-                               if p.suffix.lower() in _LOOSE_SUFFIXES]
+    if archive_root is not None and _where_in_archive(staging, archive_root, fha_config):
+        return staging, waiting
+    return staging, waiting + [p for p in _loose_files(staging) if p.suffix.lower() in _LOOSE_SUFFIXES]
 
 
 def _read_bundle(bundle: Path) -> tuple[dict, str | None, list[tuple[Path, str]]]:
@@ -1803,7 +1811,8 @@ def _fill_without_page(bundle: Path, cap: dict, assets: list[tuple[Path, str]], 
         raise BundleError(
             f'the only picture here is the back of a photo ({", ".join(p.name for p, _r in pictures)}). Put the front '
             'in this folder, then re-run `fha capture --ingest`. If the back is all there is, move the picture out '
-            'of this folder, to sit beside it, and it is brought in as a photo of its own')
+            'of this folder, to sit beside it, and it is brought in as a photo of its own. Then copy out any title '
+            'or notes you want to keep, and delete this folder')
     if missing:
         names = ', '.join(missing)
         print(f'WARNING: {bundle.name}: capture.json lists {names}, which is not in the folder. The rest is '
@@ -2010,16 +2019,45 @@ _KEYWORD_ROOM = 64 * 1024
 _COMPARE_BUDGET_SECONDS = 30.0
 
 
-def _loose_files(staging: Path, archive_root: Path | None, fha_config: dict) -> list[Path]:
+def _same_place(one: Path, two: Path) -> bool:
+    """Whether two paths are one file or folder, however each is spelled or linked."""
+    if os.path.normcase(one) == os.path.normcase(two):
+        return True
+    try:
+        return os.path.samefile(one, two)
+    except OSError:
+        return False
+
+
+def _where_in_archive(staging: Path, archive_root: Path, fha_config: dict) -> tuple[str, str] | None:
+    """How the staging folder overlaps the archive, as (the place, a phrase
+    such as "is inside your photo library"), or None when the two are apart.
+
+    Loose files are swept only from a folder that is apart. Elsewhere a file
+    lying there may be his only copy, already filed: the sweep would find the
+    photo in the archive, call it a duplicate of itself and set it aside.
+    """
+    words = {'inbox': "your archive's inbox", 'photos': 'your photo library', 'documents': 'your documents folder'}
+    places = [(name, words.get(name, f'your {name} folder'), resolve_path(name, fha_config, archive_root).resolve())
+              for name in dict.fromkeys([*words, *get_roots(fha_config)])]
+    places.append(('archive', 'your archive', archive_root.resolve()))
+    staging = staging.resolve()
+    for name, called, place in places:
+        if _same_place(staging, place):
+            return name, f'is {called}'
+        if any(_same_place(up, place) for up in staging.parents):
+            return name, f'is inside {called}'
+    for name, called, place in reversed(places):
+        if any(_same_place(up, staging) for up in place.parents):
+            return name, f'has {called} inside it'
+    return None
+
+
+def _loose_files(staging: Path) -> list[Path]:
     """Files lying directly in the staging folder, leaving out what is not his:
     the system's own files, the add-on's batch lists and ledgers, and a
     download the browser has not finished (it comes in once it has). Shorter
-    names first, so of `farm.jpg` and `farm (1).jpg` the plain name is kept.
-
-    Empty when the staging folder is the archive's own inbox (some have the
-    add-on save straight into it): a photo lying there has arrived already."""
-    if archive_root is not None and resolve_path('inbox', fha_config, archive_root).resolve() == staging.resolve():
-        return []
+    names first, so of `farm.jpg` and `farm (1).jpg` the plain name is kept."""
     return sorted(
         (p for p in staging.iterdir()
         if p.is_file() and not p.name.startswith('.') and p.name.lower() not in _SYSTEM_FILES
@@ -2071,12 +2109,16 @@ def _why_not_loose(path: Path) -> str | None:
 class _HeldFiles:
     """Whether the archive already holds a file, without reading the archive.
 
-    Looks at, in order: files already taken in this sweep; the documents
-    folder and the inbox (with the originals kept in `inbox/processed/`); the
-    photo library, through the photo catalog; and the loose files parked by
-    earlier sweeps. Sizes come from the folder listings, and only a file
-    whose size fits is read. A photo is never looked for by reading the photo
-    library, which may be large and slow. `notes` says what could not be checked.
+    `find` looks at, in order: files already taken in this sweep; the
+    documents folder and what waits in the inbox; and the photo library,
+    through the photo catalog. Sizes come from the folder listings, and only a
+    file whose size fits is read. The photo library may be large and slow, so
+    only a photo the catalog says is the same is read there, to see that it
+    still is. `notes` says what could not be checked.
+
+    `came_before` looks at the originals kept from earlier runs, in
+    `inbox/processed/` and `.ingested/`. They show that a file came in once,
+    never that the archive still holds it.
 
     Three ways a file is the same: the same bytes; the same picture data (JPEG
     and PNG), which a keyword or caption does not change; or a PDF that starts
@@ -2087,10 +2129,11 @@ class _HeldFiles:
         self.archive_root = archive_root
         self.fha_config = fha_config
         self.staging = staging
+        self._inbox = resolve_path('inbox', fha_config, archive_root)
         self.notes: list[str] = []
         self.taken: list[tuple[int, Path]] = []
         self._listed: list[tuple[int, Path]] | None = None
-        self._parked: list[tuple[int, Path]] | None = None
+        self._earlier: list[tuple[int, Path]] | None = None
         self._fingerprints: dict[Path, str | None] = {}
         self._spent = 0.0
         self._catalog = self._open_catalog()
@@ -2104,23 +2147,27 @@ class _HeldFiles:
         match = self._match(path, size, self.taken)
         if match is None:
             if self._listed is None:
-                self._listed = [item for root in ('documents', 'inbox')
-                                for item in self._list(resolve_path(root, self.fha_config, self.archive_root))]
+                documents = resolve_path('documents', self.fha_config, self.archive_root)
+                if not documents.is_dir():
+                    self._note(_not_checked('Your documents folder was', documents))
+                self._listed = (self._list(documents)
+                                + self._list(self._inbox, skip=self._inbox / INBOX_PROCESSED_DIRNAME))
             match = self._match(path, size, self._listed)
-        if match is None:
-            match = self._in_catalog(path, size)
-        if match is None:
-            if self._parked is None:
-                self._parked = self._list(self.staging / _INGESTED_DIRNAME, deep=False)
-            match = self._match(path, size, self._parked)
-        return match
+        return match or self._in_catalog(path, size)
+
+    def came_before(self, path: Path, size: int) -> Path | None:
+        """The original of the same file kept by an earlier run, or None."""
+        if self._earlier is None:
+            self._earlier = (self._list(self.staging / _INGESTED_DIRNAME, deep=False)
+                             + self._list(self._inbox / INBOX_PROCESSED_DIRNAME))
+        return self._match(path, size, self._earlier)
 
     def _note(self, text: str) -> None:
         if text not in self.notes:
             self.notes.append(text)
 
-    def _list(self, folder: Path, *, deep: bool = True) -> list[tuple[int, Path]]:
-        """(size, path) of the photos and PDFs under `folder`."""
+    def _list(self, folder: Path, *, deep: bool = True, skip: Path | None = None) -> list[tuple[int, Path]]:
+        """(size, path) of the photos and PDFs under `folder`, leaving out the folder `skip`."""
         out: list[tuple[int, Path]] = []
         pending = [folder] if folder.is_dir() else []
         while pending:
@@ -2131,8 +2178,7 @@ class _HeldFiles:
                         if entry.name.startswith('.'):
                             continue
                         if entry.is_dir(follow_symlinks=False):
-                            # A staging folder kept inside the archive holds the very files being asked about.
-                            if deep and Path(entry.path).resolve() != self.staging:
+                            if deep and Path(entry.path) != skip:
                                 pending.append(Path(entry.path))
                         elif os.path.splitext(entry.name)[1].lower() in (*_LOOSE_SUFFIXES, '.jpe', '.jfif'):
                             out.append((entry.stat().st_size, Path(entry.path)))
@@ -2172,6 +2218,10 @@ class _HeldFiles:
 
     def _open_catalog(self) -> sqlite3.Connection | None:
         db = self.archive_root / '.cache' / 'photos.sqlite'
+        photos = resolve_path('photos', self.fha_config, self.archive_root)
+        if not photos.is_dir():
+            self._note(_not_checked('Your photo library was', photos))
+            return None
         try:
             if db.is_file():
                 conn = sqlite3.connect(sqlite_readonly_uri(db), uri=True)
@@ -2182,10 +2232,9 @@ class _HeldFiles:
                     raise
                 day = datetime.date.fromtimestamp(db.stat().st_mtime).isoformat()
                 self._note(f'Your photo library was checked through its catalog, last updated {day}. A photo added '
-                           'since then was not compared.')
+                           'or changed since then may have been missed.')
                 return conn
-            photos = resolve_path('photos', self.fha_config, self.archive_root)
-            if not photos.is_dir() or not any(photos.iterdir()):
+            if not any(photos.iterdir()):
                 return None
             why = 'there is no photo catalog yet'
         except (OSError, sqlite3.Error) as e:
@@ -2207,9 +2256,16 @@ class _HeldFiles:
             return None
         for alias, fingerprint in rows:
             other = resolve_path(alias, self.fha_config, self.archive_root)
-            if other.is_file() and ((mine is not None and fingerprint == mine) or _same_bytes(path, other)):
+            # The photo may have been cropped or replaced since the catalog was made, so it is read now.
+            if other.is_file() and (_same_bytes(path, other) or (
+                    mine is not None and fingerprint == mine and self._fingerprint(other) == mine)):
                 return other
         return None
+
+
+def _not_checked(what: str, folder: Path) -> str:
+    return (f'{what} not checked for copies, because {folder.as_posix()} cannot be found. If it is on a drive that '
+            'is not plugged in, plug it in before you process these, and look for a copy there first.')
 
 
 def _same_bytes(path: Path, other: Path, *, only: int | None = None) -> bool:
@@ -2240,6 +2296,24 @@ def _free_name(folder: Path, name: str) -> Path:
         path = folder / f'{Path(name).stem}-{n}{Path(name).suffix}'
         n += 1
     return path
+
+
+def _set_aside(path: Path, folder: Path) -> Path:
+    """Move a loose file into `folder` under a free name; its new path.
+
+    Windows will not move a file another program has open: the move then makes
+    a copy and fails to remove the original. The copy is taken away again, so
+    a failed move changes nothing and the next sweep does not add another.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    target = _free_name(folder, path.name)
+    try:
+        shutil.move(str(path), str(target))
+    except OSError:
+        if path.exists():
+            target.unlink(missing_ok=True)
+        raise
+    return target
 
 
 def _ingest_loose_files(archive_root: Path, fha_config: dict, staging: Path, loose: list[Path],
@@ -2278,24 +2352,39 @@ def _ingest_loose_files(archive_root: Path, fha_config: dict, staging: Path, loo
             try:
                 size = path.stat().st_size
                 copy = held.find(path, size)
+                if copy is not None and _same_place(path, copy):
+                    leave(path, f'it is the very file your archive holds at {_rel(copy, archive_root)}, reached '
+                                'through a link, so there is nothing to bring in. Leave it where it is')
+                    continue
                 if copy is not None:
                     shown = _rel(copy, archive_root)
                     # A filed PDF holds every byte of the one dropped, with a keyword after it.
                     exact = path.suffix.lower() == '.pdf' or _same_bytes(path, copy)
                     aside = _free_name(staging / _NOT_FILED_DIRNAME, path.name)
                     if not dry_run:
-                        aside.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.move(str(path), str(aside))
+                        try:
+                            aside = _set_aside(path, aside.parent)
+                        except OSError:
+                            leave(path, f'the same {"file" if exact else "picture"} is already at {shown}. It could '
+                                        'not be set aside, most likely because another program has it open. Close '
+                                        'that program, then re-run `fha capture --ingest`')
+                            continue
                     print(f'WARNING: {path.name} is a duplicate, so it was not brought in again. The same '
                           + ('file' if exact else 'picture') + f' is already at {shown}. '
                           + ('It would be set aside at ' if dry_run else 'It is set aside at ') + aside.as_posix()
                           + (', and you can delete it there.' if exact else
-                             '. Only its caption or keywords can differ, so look at those before you delete it.'),
+                             '. Only its caption, its keywords or its rotation can differ, so look at those '
+                             'before you delete it.'),
                           file=sys.stderr)
                     tally['duplicate'] += 1
                     tally['files'].append({'file': path.name, 'status': 'duplicate', 'held': shown})
                     continue
                 print(f'{prefix}Bringing in loose file {path.name}:')
+                earlier = held.came_before(path, size)
+                if earlier is not None:
+                    print(f'{prefix}It came in once before (the original is kept at {_rel(earlier, archive_root)}), '
+                          'but no copy was found in your archive now, so it comes in again. If you did not mean '
+                          'that, delete the new item from the inbox.')
                 result = run_capture(
                     archive_root, fha_config, url=None, title=_title_from_file_name(path),
                     source_type='other' if path.suffix.lower() == '.pdf' else 'photo',
@@ -2314,13 +2403,13 @@ def _ingest_loose_files(archive_root: Path, fha_config: dict, staging: Path, loo
                 continue
             held.taken.append((size, Path(result.changed[-1])))
             try:
-                (staging / _INGESTED_DIRNAME).mkdir(parents=True, exist_ok=True)
-                shutil.move(str(path), str(_free_name(staging / _INGESTED_DIRNAME, path.name)))
-            except OSError as e:
+                _set_aside(path, staging / _INGESTED_DIRNAME)
+            except OSError:
                 entry['status'] = 'ingested-not-parked'
                 tally['park_failed'] += 1
                 print(f'WARNING: {path.name} is in the inbox, but the original could not be moved to '
-                      f'{_INGESTED_DIRNAME}/: {e}. Move or delete {path} by hand.', file=sys.stderr)
+                      f'{_INGESTED_DIRNAME}/, most likely because another program has it open. Close that program, '
+                      'then re-run `fha capture --ingest`, which will set it aside.', file=sys.stderr)
         if tally['taken']:
             print(f'{prefix}These have only their file name for a title. Add a title, date and people when you '
                   'process them; `fha lint` lists the ones still waiting.')
@@ -2359,8 +2448,27 @@ def run_ingest(
 
     ingested_dir = staging / _INGESTED_DIRNAME
     bundles = _iter_bundles(staging)
-    loose = _loose_files(staging, archive_root, fha_config)
-    if not bundles and not loose:
+    loose = _loose_files(staging)
+    loose_tally: dict = {}
+    overlap = _where_in_archive(staging, archive_root, fha_config) if loose else None
+    if overlap:
+        lying = [p for p in loose if p.suffix.lower() in _LOOSE_SUFFIXES]
+        loose = []
+        if lying and overlap[0] == 'inbox':
+            # Some have the add-on save straight into the inbox, so this is nothing to warn about.
+            print(f'{len(lying)} photo(s) or PDF(s) in {staging} left where they are, because that folder '
+                  f'{overlap[1]}. File one that is waiting there with `fha process <the file>`.')
+        elif lying:
+            print(f'WARNING: {len(lying)} photo(s) or PDF(s) lying in {staging} were left alone, because that folder '
+                  f'{overlap[1]}, and moving files out of it could take away your only copy. To bring in new photos '
+                  'or PDFs, put them in a folder of their own outside the archive and run `fha capture --ingest '
+                  '<that folder>`, or name that folder as capture_staging: in fha.yaml.', file=sys.stderr)
+            loose_tally = {'left': len(lying)}
+    if any(p.suffix.lower() in _LOOSE_SUFFIXES for p in loose) and _same_place(staging, downloads_dir()):
+        print('WARNING: your capture folder is the Downloads folder itself, so every photo and PDF lying there '
+              'comes in, whatever it is. To keep the two apart, make a folder inside Downloads, such as '
+              f'{_DEFAULT_STAGING_NAME}, and name it as capture_staging: in fha.yaml.', file=sys.stderr)
+    if not bundles and not loose and not loose_tally:
         print(f'No staged bundles in {staging}.')
         return Result(exit_code=EXIT_CLEAN, data={'status': 'empty', 'ingested': 0})
 
@@ -2492,7 +2600,8 @@ def run_ingest(
         left = _files_not_taken(bundle, cap, assets)
         if html is not None:
             # Beside a saved page, a data file or a log is no surprise; a photo or PDF is.
-            left = [n for n in left if (bundle / n).is_file() and _is_picture(bundle / n)]
+            left = [n for n in left
+                    if n.lower() != 'page.html' and (bundle / n).is_file() and _is_picture(bundle / n)]
         if left:
             print(f'{prefix}Not brought in: {", ".join(left)}. '
                   + ('Would be kept in ' if dry_run else 'Kept in ')
@@ -2520,7 +2629,8 @@ def run_ingest(
                          'status': 'ingested' if parked_ok else 'ingested-not-parked',
                          'stub': result.data.get('stub')})
 
-    loose_tally = _ingest_loose_files(archive_root, fha_config, staging, loose, dry_run=dry_run) if loose else {}
+    if loose:
+        loose_tally = _ingest_loose_files(archive_root, fha_config, staging, loose, dry_run=dry_run)
     changed.extend(loose_tally.get('changed', []))
 
     verb = 'Would ingest' if dry_run else 'Ingested'

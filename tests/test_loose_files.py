@@ -13,6 +13,7 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import shutil
 import sqlite3
 import struct
@@ -91,6 +92,17 @@ class LooseBase(unittest.TestCase):
             self.assertEqual(process.run_process(args).exit_code, EXIT_CLEAN)
         record, = set((self.archive / 'sources').rglob('*.md')) - before
         return record
+
+    def catalog(self, *paths: Path) -> None:
+        db = self.archive / '.cache' / 'photos.sqlite'
+        db.parent.mkdir(exist_ok=True)
+        conn = sqlite3.connect(db)
+        conn.execute('CREATE TABLE photos(path TEXT PRIMARY KEY, size INTEGER, fingerprint TEXT)')
+        conn.executemany('INSERT INTO photos VALUES (?, ?, ?)', [
+            (p.relative_to(self.archive.resolve() if p.is_relative_to(self.archive.resolve()) else self.archive)
+             .as_posix(), p.stat().st_size, picture_fingerprint(p)) for p in paths])
+        conn.commit()
+        conn.close()
 
     def filed(self, name: str = 'thomas_hartley-farm.png', data: bytes = _png(1)) -> Path:
         self.drop(name, data)
@@ -211,13 +223,82 @@ class LooseIntakeTests(LooseBase):
         self.assertEqual(self.tree(), before)
         self.assertEqual(capture.staged_bundles(self.config, str(self.inbox), self.archive)[1], [])
 
-    def test_a_staging_folder_inside_the_inbox_is_not_its_own_duplicate(self) -> None:
-        self.staging = self.inbox / 'incoming'
-        self.staging.mkdir()
-        self.drop('farm.png', _png(1))
+    def test_files_lying_in_the_archive_are_never_swept_out_of_it(self) -> None:
+        # Swept from there, a photo is found in the archive, called a duplicate of itself and set aside.
+        for where, said in (('photos', 'is your photo library'), ('photos/1925', 'is inside your photo library'),
+                            ('PHOTOS/1925', 'is inside your photo library'),
+                            ('documents', 'is your documents folder'), ('documents/other', 'is inside your documents'),
+                            ('notes', 'is inside your archive'), ('.', 'is your archive'), ('..', 'has your archive'),
+                            ('inbox', "is your archive's inbox"), ('inbox/processed', "is inside your archive's inbox")):
+            with self.subTest(where=where):
+                self.setUp()
+                (self.archive / 'photos' / '1925').mkdir()
+                self.staging = self.archive / where
+                if not self.staging.is_dir():
+                    if where.startswith('PHOTOS'):
+                        continue                        # a system where letter case makes another folder
+                    self.staging.mkdir()
+                held = self.drop('farm.png', _png(1))
+                self.drop('probate.pdf', PDF)
+                if 'photos' in where.lower():
+                    self.catalog(held)
+                before = self.tree()
+                res, out, err = self.ingest()
+                self.assertEqual(self.tree(), before)
+                self.assertIn(said, out + err)
+                inbox = where.startswith('inbox')
+                self.assertEqual(err == '', inbox, 'the inbox is an ordinary place for them')
+                self.assertIn('fha process' if inbox else 'a folder of their own outside the archive', out + err)
+                _staging, waiting = capture.staged_bundles(self.config, str(self.staging), self.archive)
+                self.assertEqual([p.name for p in waiting if p.is_file()], [])
+
+    def test_a_link_into_the_photo_library_is_seen_through(self) -> None:
+        album = self.archive / 'photos' / '1925'
+        album.mkdir()
+        self.staging = self.staging / 'link'
+        try:
+            os.symlink(album, self.staging, target_is_directory=True)
+        except OSError:
+            if sys.platform != 'win32':
+                raise
+            import _winapi
+            _winapi.CreateJunction(str(album), str(self.staging))
+        self.addCleanup(lambda: os.path.lexists(self.staging) and (
+            os.unlink(self.staging) if self.staging.is_symlink() else os.rmdir(self.staging)))
+        held = self.drop('farm.png', _png(1))
+        self.catalog(album / 'farm.png')
+        _res, _out, err = self.ingest()
+        self.assertTrue(held.is_file())
+        self.assertIn('is inside your photo library', err)
+
+    def test_a_bundle_still_comes_in_from_a_folder_in_the_archive(self) -> None:
+        self.staging = self.archive / 'documents'
+        self.drop('probate.pdf', PDF)
+        self.bundle('farm', {'title': 'Hartley farm'}, farm__png=_png(1))
         res, _out, err = self.ingest()
-        self.assertEqual((res.exit_code, err), (EXIT_CLEAN, ''))
+        self.assertEqual([p.name for p in self.stubs()], ['hartley-farm.notes.md'])
+        self.assertTrue((self.staging / 'probate.pdf').is_file())
+        self.assertIn('were left alone', err)
+        self.assertEqual(res.exit_code, EXIT_WARNINGS)
+
+    def test_a_file_that_is_the_archives_own_through_a_link_stays(self) -> None:
+        held = self.archive / 'documents' / 'probate.pdf'
+        held.write_bytes(PDF)
+        os.link(held, self.staging / 'probate.pdf')
+        res, _out, err = self.ingest()
+        self.assertIn('it is the very file your archive holds at documents/probate.pdf', err)
+        self.assertTrue((self.staging / 'probate.pdf').is_file())
+        self.assertEqual((res.exit_code, self.stubs()), (EXIT_WARNINGS, []))
+
+    def test_he_is_warned_when_the_capture_folder_is_downloads_itself(self) -> None:
+        self.drop('farm.png', _png(1))
+        with mock.patch.object(capture, 'downloads_dir', return_value=self.staging):
+            _res, _out, err = self.ingest()
+        self.assertIn('your capture folder is the Downloads folder itself', err)
         self.assertEqual(len(self.stubs()), 1)
+        self.drop('deed.png', _png(2))
+        with mock.patch.object(capture, 'downloads_dir', return_value=self.staging.parent):
+            self.assertNotIn('Downloads', self.ingest()[2])
 
 
 class DuplicateTests(LooseBase):
@@ -230,7 +311,7 @@ class DuplicateTests(LooseBase):
         if same or name.endswith('.pdf'):
             self.assertIn('you can delete it there', err)
         else:
-            self.assertIn('caption or keywords can differ, so look at those before you delete', err)
+            self.assertIn('its caption, its keywords or its rotation can differ, so look at those before you', err)
         self.assertEqual(res.exit_code, EXIT_WARNINGS)
         self.assertEqual(len(self.stubs()), count, 'not brought in twice')
         self.assertFalse((self.staging / name).exists())
@@ -273,37 +354,89 @@ class DuplicateTests(LooseBase):
         self.drop('census-page.png', _png(1))
         self.assert_duplicate_of('census-page.png', 'documents/census.png')
 
-    def _catalog(self, *paths: Path) -> None:
-        db = self.archive / '.cache' / 'photos.sqlite'
-        db.parent.mkdir(exist_ok=True)
-        conn = sqlite3.connect(db)
-        conn.execute('CREATE TABLE photos(path TEXT PRIMARY KEY, size INTEGER, fingerprint TEXT)')
-        conn.executemany('INSERT INTO photos VALUES (?, ?, ?)', [
-            (p.relative_to(self.archive).as_posix(), p.stat().st_size, picture_fingerprint(p)) for p in paths])
-        conn.commit()
-        conn.close()
-
     def test_a_photo_in_the_library_is_found_through_the_catalog(self) -> None:
         held = self.archive / 'photos' / 'hartley.png'
         held.write_bytes(_png(1, b'Thomas and Margaret'))
-        self._catalog(held)
+        self.catalog(held)
         self.drop('farm.png', _png(1))
         self.assert_duplicate_of('farm.png', 'photos/hartley.png')
 
     def test_a_photo_gone_from_the_library_does_not_block_a_new_copy(self) -> None:
         held = self.archive / 'photos' / 'hartley.png'
         held.write_bytes(_png(1))
-        self._catalog(held)
+        self.catalog(held)
         held.unlink()
         self.drop('farm.png', _png(1))
         res, out, _err = self.ingest()
         self.assertEqual(res.exit_code, EXIT_CLEAN)
         self.assertIn('checked through its catalog, last updated', out)
 
-    def test_the_photo_library_is_never_read(self) -> None:
+    def test_a_library_photo_cropped_since_the_scan_is_not_a_copy(self) -> None:
+        held = self.archive / 'photos' / 'hartley.png'
+        held.write_bytes(_png(1))
+        self.catalog(held)
+        held.write_bytes(_png(7, b'cropped'))
+        self.drop('farm.png', _png(1))
+        res, _out, err = self.ingest()
+        self.assertEqual((res.exit_code, err), (EXIT_CLEAN, ''))
+        self.assertEqual(len(self.stubs()), 1)
+
+    def test_a_file_that_came_in_before_and_is_gone_comes_in_again(self) -> None:
+        for kept in ('.ingested', 'processed'):
+            with self.subTest(kept=kept):
+                self.setUp()
+                self.drop('farm.png', _png(1))
+                self.ingest()
+                (self.inbox / 'farm.notes.md').unlink()
+                if kept == 'processed':
+                    (self.inbox / kept).mkdir()
+                    (self.inbox / 'farm.png').rename(self.inbox / kept / 'farm.png')
+                    (self.staging / '.ingested' / 'farm.png').unlink()
+                else:
+                    (self.inbox / 'farm.png').unlink()
+                self.drop('farm.png', _png(1))
+                res, out, err = self.ingest()
+                self.assertEqual((res.exit_code, err), (EXIT_CLEAN, ''))
+                self.assertIn('It came in once before', out)
+                self.assertIn(f'{kept}/farm.png', out)
+                self.assertEqual(len(self.stubs()), 1)
+
+    def test_a_folder_that_is_not_there_is_never_said_to_be_checked(self) -> None:
         held = self.archive / 'photos' / 'hartley.png'
         held.write_bytes(_png(2))
-        self._catalog(held)
+        self.catalog(held)
+        shutil.rmtree(self.archive / 'photos')
+        shutil.rmtree(self.archive / 'documents')
+        self.drop('farm.png', _png(1))
+        _res, out, _err = self.ingest()
+        self.assertIn('Your photo library was not checked for copies', out)
+        self.assertIn('Your documents folder was not checked for copies', out)
+        self.assertNotIn('was checked', out)
+
+    def test_a_duplicate_another_program_has_open_leaves_no_copy_behind(self) -> None:
+        (self.archive / 'documents' / 'farm.png').write_bytes(_png(1))
+        photo = self.drop('farm.png', _png(1))
+        real_rename, real_unlink = os.rename, os.unlink
+
+        def locked(real):
+            def call(path, *args, **kwargs):
+                if Path(path) == photo:
+                    raise PermissionError(13, '[WinError 32] in use', str(path))
+                return real(path, *args, **kwargs)
+            return call
+        with mock.patch.object(os, 'rename', locked(real_rename)), mock.patch.object(os, 'unlink', locked(real_unlink)):
+            for _sweep in range(2):
+                res, _out, err = self.ingest()
+                self.assertIn('Close that program, then re-run `fha capture --ingest`', err)
+                self.assertNotIn('WinError', err)
+                self.assertEqual(res.exit_code, EXIT_WARNINGS)
+        self.assertTrue(photo.is_file())
+        self.assertEqual(list((self.staging / '.not-filed').iterdir()), [])
+
+    def test_a_photo_library_file_is_read_only_when_the_catalog_says_it_matches(self) -> None:
+        held = self.archive / 'photos' / 'hartley.png'
+        held.write_bytes(_png(2))
+        self.catalog(held)
         self.drop('farm.png', _png(1))
         seen = []
         real = capture.picture_fingerprint
@@ -343,8 +476,25 @@ class MarkTests(LooseBase):
         meta = read_record(self.stubs()[0])['meta']
         self.assertEqual(meta['needs_info_reason'], 'came in without a title, so its file name stands in for one')
 
+    def test_a_second_photo_of_the_same_name_keeps_its_own_file_name_as_title(self) -> None:
+        self.filed('farm.png', _png(1))
+        self.drop('farm.png', _png(2))
+        (self.inbox / 'farm.notes.md').write_text('---\ntitle: x\n---\n', encoding='utf-8')
+        self.ingest()
+        meta = read_record(self.process(self.inbox / 'farm-2.png'))['meta']
+        self.assertEqual(meta['title'], 'farm 2')
+        self.assertIsNotNone(source_needs_details({**meta, 'source_date': '1901'}))
+
+    def test_a_title_without_the_files_number_is_one_he_wrote(self) -> None:
+        for name, title in (('farm-1925.png', 'Farm'), ('smith-2.png', 'Smith')):
+            with self.subTest(name=name):
+                self.setUp()
+                meta = {**read_record(self.filed(name))['meta'], 'source_date': '1925'}
+                self.assertIsNotNone(source_needs_details(meta))
+                self.assertIsNone(source_needs_details({**meta, 'title': title}))
+
     def test_when_a_source_stops_needing_details(self) -> None:
-        base = {**MARK, 'title': 'IMG 0001', 'files': [{'file': 'photos/x/IMG_0001-2.jpg'}]}
+        base = {**MARK, 'title': 'IMG 0001', 'files': [{'file': 'photos/x/IMG_0001.jpg'}]}
         filed = {**MARK, 'title': 'old deed', 'files': [
             {'file': 'documents/other/deed_s-2b3c4d5e6f.pdf', 'original_filename': 'Old_deed.pdf'}]}
         claim = [{'id': 'c-2b3c4d5e6f'}]
@@ -410,6 +560,7 @@ class BundleLeftoverTests(LooseBase):
         res, _out, err = self.ingest()
         self.assertEqual(res.exit_code, EXIT_ERRORS)
         self.assertIn('the only picture here is the back of a photo (farm-back.png)', err)
+        self.assertIn('copy out any title or notes you want to keep, and delete this folder', err)
         self.assertTrue(folder.is_dir())
         self.assertEqual(self.stubs(), [])
         shutil.copy(folder / 'farm-back.png', folder / 'farm.png')
@@ -431,6 +582,11 @@ class BundleLeftoverTests(LooseBase):
         res, out, _err = self.ingest()
         self.assertEqual(res.exit_code, EXIT_CLEAN)
         self.assertIn('Not brought in: farm.png. Kept in', out)
+
+    def test_a_saved_page_is_not_opened_again_to_see_whether_it_is_a_photo(self) -> None:
+        self.bundle('page', {'title': 'Hartley farm'}, page__html=b'<title>Hartley farm</title>')
+        with mock.patch.object(capture, '_is_picture', side_effect=AssertionError('opened')):
+            self.assertEqual(self.ingest()[0].exit_code, EXIT_CLEAN)
 
 
 if __name__ == '__main__':
