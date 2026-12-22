@@ -2522,7 +2522,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-records.js",
       "category": "operating",
-      "sha256": "95da0220cf2e20d24ceb26ec3c979fec04db1092f2830f3ea5c707425b82a613",
+      "sha256": "a1f06fc96df68a57a57d2df5066f6df8a7b924d80ed9f27d1a750a596c827e4b",
       "spec_version": "2.90",
       "src": "tools/templates/vendor/fha-records.js"
     },

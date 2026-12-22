@@ -12,7 +12,7 @@
  * same; Escape or the panel's close button puts it away and focus back on
  * the row's button. On a wide screen the panel opens on the first record
  * that differs from the page (else the first with facts), so the space
- * beside the list is never empty. It opens on a row of the page the list
+ * beside the list is never empty; a footnote's number opens its own record. It opens on a row of the page the list
  * shows: when the shared list's script is on the page, this waits for the
  * list to draw its first view, the page its address names included (a
  * footnote's #fn-30 lands on page 2) (its `fha-list-drawn` event, or the
@@ -249,13 +249,26 @@
       else if (wide.addListener) wide.addListener(onChange);
     }
 
+    // A footnote's number (#fn-7) lands on its row: beside the list the panel
+    // shows that record, never the one it had open before. True when the row
+    // is on the page shown and has facts.
+    function openNoted() {
+      var id = (window.location.hash || '').replace(/^#/, '');
+      var row = id && document.getElementById(id);
+      if (!isWide() || !row || !list.contains(row) || !row.classList.contains('has-says')) return false;
+      if (row !== chosen) choose(row, false);
+      return true;
+    }
+    // After the shared list has turned to the footnote's page.
+    window.addEventListener('hashchange', function () { if (!printing) setTimeout(openNoted, 0); });
+
     // On a wide screen, open on the first record shown that differs from
     // the page, else the first with facts. "Shown" means after the list has
     // drawn its first page: before that every row is in the list, and the
     // row that differs may be on a page the reader is not looking at (the
     // list would then redraw, and the panel would close on an empty space).
     function openFirst() {
-      if (chosen || !isWide()) return;
+      if (chosen || !isWide() || openNoted()) return;
       var rows = Array.prototype.filter.call(list.children, function (li) {
         return li.classList.contains('has-says');
       });

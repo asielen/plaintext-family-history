@@ -406,6 +406,28 @@ class LateRecordsScriptTests(pr._Records):
             server.shutdown()
 
 
+class FootnoteOpensItsRecordTests(unittest.TestCase):
+    """Choosing "1" in a life story lands on the 1880 census row; the panel
+    beside the list went on showing the 1850 census."""
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_the_panel_shows_the_record_the_number_points_at(self):
+        from _cdp import Cdp
+        from example_site import example_site
+        out = example_site(site)[0]
+        c = Cdp(idx.CHROME, 1440, 900, shared=True)
+        title = "document.querySelector('[data-records] .says .says-title').textContent"
+        try:
+            c.open((out / 'persons' / 'p-de957bcda1.html').as_uri())
+            c.wait_for("!!document.querySelector('[data-records] .says .says-title')", 20, 'the panel')
+            self.assertIn('1850', c.value(title))
+            c.value("document.querySelector('a[href=\"#fn-1\"]').click()")
+            c.wait_for(f"{title}.indexOf('1880') === 0", 10, 'the record of footnote 1')
+            self.assertTrue(c.value("document.getElementById('fn-1').classList.contains('is-chosen')"))
+        finally:
+            c.close()
+
+
 class AvatarFocusTests(lists._Lists):
     """A list row's round face shows the tagged face of a wide portrait."""
 
