@@ -37,7 +37,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `event.py` | fha event: start an event record, add and remove its claims, sources and people, and write its story (TOOLING §3e) |
 | `story.py` | fha story: start a narrative under `notes/narratives/`, change its words and its settings, share it (TOOLING §3f) |
 | `fha.py` | the `fha` dispatcher |
-| `find.py` | fha find: the universal locator |
+| `find.py` | fha find: the universal locator. `--not-looked-at-since DATE` (people whose pages on other sites were last looked at before then, or never): `--site`, `--json`, `--limit` all ✓ implemented |
 | `gedcom.py` | fha gedcom: derive a GEDCOM 5.5.1 exchange file (TOOLING §13a) |
 | `gedcom_import.py` | fha gedcom import: import a family tree file such as an Ancestry export (TOOLING §13a2) |
 | `id.py` | fha id: mint and check archive IDs |
@@ -47,7 +47,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `metrics.py` | fha metrics: person completeness checks and archive totals (TOOLING §7a) |
 | `normalize_links.py` | fha normalize-links: settle citations to their canonical form |
 | `packet.py` | fha packet: build a person data-export packet |
-| `person.py` | fha person: deterministic person-field write-backs (TOOLING §3c). `set-external-id`: `--replace`, `--dry-run`, `--root` all ✓ implemented. `tag` (a person's own labels in `tags:`): `--add`, `--remove`, `--list`, `--dry-run`, `--root` all ✓ implemented. `aka` (other names and the `aliases:` mirror): `--add`, `--remove`, `--private`, `--field`, `--list`, `--dry-run`, `--root` all ✓ implemented. `restrict` (`restricted: true`, a privacy change): `--off`, `--dry-run`, `--root` all ✓ implemented |
+| `person.py` | fha person: deterministic person-field write-backs (TOOLING §3c). `set-external-id`: `--replace`, `--dry-run`, `--root` all ✓ implemented. `set-external-reviewed` (the day another site was last looked at, `external_reviewed:`): `--date`, `--id`, `--from-file`, `--yes`, `--dry-run`, `--root` all ✓ implemented. `tag` (a person's own labels in `tags:`): `--add`, `--remove`, `--list`, `--dry-run`, `--root` all ✓ implemented. `aka` (other names and the `aliases:` mirror): `--add`, `--remove`, `--private`, `--field`, `--list`, `--dry-run`, `--root` all ✓ implemented. `restrict` (`restricted: true`, a privacy change): `--off`, `--dry-run`, `--root` all ✓ implemented |
 | `photoindex.py` | fha photoindex: photo metadata catalog. `publish` (mark photos for the family site, SPEC §20 rule 9): `--album`, `--related`, `--remove`, `--recursive`, `--dry-run`, `--root` all ✓ implemented; exit codes 0 written, previewed, declined or refused in working-copy mode, 3 a target or code refused, a write failed, or the catalog is missing or out of date. `untag-person` (take a wrong p-id keyword off a photo, the inverse of `tag-person`, same preview, `[y/N]` and safety copy): `--dry-run`, `--root` ✓ implemented |
 | `places.py` | fha places: place registry hygiene, recurrence detection, linking claims to registered places and registering a backlog in one reviewed batch, geocoding from GeoNames (one reviewed batch) and human-directed edits. `set`: `--coords`, `--kind`, `--aka`, `--history`, `--dry-run`, `--root` all ✓ implemented |
 | `process.py` | fha process: Stage A of the intake pipeline |

@@ -44,6 +44,7 @@ fha report --section questions-to-ask   # before a call or visit: your open ques
 fha find --text "Rose Hartley"   # search everything
 fha find --sounds-like "Hartley"   # names that sound alike, every spelling
 fha find --spelling-groups         # surnames that probably belong together
+fha find --not-looked-at-since 2026-06-01 --site wikitree   # whose WikiTree page to look at again
 fha doctor                    # health check: run this when stuck
 fha lint                      # "is my archive shaped right?"
 fha lint --changed            # quick check before a commit: only what changed since the last one
@@ -74,6 +75,7 @@ fha date convert "11 Feb 1731/32" --from julian   # an old-calendar date as toda
 fha person new "Ann Smith" --sex F   # add one new person (refuses a name already on file)
 fha person new --from-file people.tsv   # add a list at once: name, sex, surname per line, tab-separated
 fha person set-external-id p-aaaa wikitree Hartley-6084   # note which WikiTree (or ancestry, familysearch) profile is this person's
+fha person set-external-reviewed p-aaaa wikitree   # I looked at their WikiTree page today (or --from-file looks.csv for a whole list)
 fha views timeline p-aaaa --format html   # a printable one-page timeline (lands in generated/views/)
 fha views family-sheet p-aaaa --format html   # a family group sheet to print for a relative (lands in generated/views/)
 fha views ahnentafel p-aaaa --format html   # a numbered list of his ancestors to print (lands in generated/views/)
