@@ -4938,16 +4938,22 @@ def _heavy_run_stale_reason(path: Path, holder: dict | None) -> str | None:
     return None
 
 
-def _heavy_run_try_create(path: Path, command: str) -> bool | None:
-    """Create the lock file: True = ours, False = held or just let go, None = cannot lock here."""
+def run_info(command: str) -> dict:
+    """Which run this is, for a file that outlives it: `_heavy_run_stale_reason`
+    tells from it whether that run has ended."""
     import socket
-    info = {
+    return {
         'pid': os.getpid(),
         'command': command,
         'started': datetime.datetime.now().isoformat(timespec='seconds'),
         'started_at': time.time(),
         'host': socket.gethostname(),
     }
+
+
+def _heavy_run_try_create(path: Path, command: str) -> bool | None:
+    """Create the lock file: True = ours, False = held or just let go, None = cannot lock here."""
+    info = run_info(command)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with _HEAVY_RUN_GUARD:
@@ -5184,6 +5190,49 @@ def heavy_run_busy_text(holder: str) -> str:
     """What the workbench shows when a long command holds the archive."""
     return (f'Another fha command is working on this archive ({holder}); '
             'try again when it finishes.')
+
+
+# ── A filing cut short (.cache/filing-*.jsonl) ────────────────────────────────
+#
+# The window is closed, the power goes or a time limit ends the run while fifty
+# scans are being filed. One of them is then half done: its original put aside,
+# and a copy in the library that no record knows. So `fha process` writes each
+# step down before it takes it, a line of JSON each, and removes the file when
+# it ends by itself. A file that is still there was cut short: the next `fha
+# process` puts that one item back where it was, and `fha doctor` names it.
+
+def filing_log_path(archive_root: str | Path) -> Path:
+    """Where this run writes down the steps of a filing."""
+    return Path(archive_root) / '.cache' / f'filing-{os.getpid()}.jsonl'
+
+
+def filings_cut_short(archive_root: str | Path) -> list[dict]:
+    """The filings that were cut short and not put right yet: the `log` file, the
+    `command` that was typed, what to say of it (`said`), the `item` it was at
+    (None between two), the newest time any file of that item had (`newest`),
+    and the `steps` written down for it. One that is still running is not among
+    them."""
+    found = []
+    for log in sorted((Path(archive_root) / '.cache').glob('filing-*.jsonl')):
+        rows: list = []
+        with contextlib.suppress(OSError, ValueError):      # the last line may be half a line
+            for line in log.read_text(encoding='utf-8').splitlines():
+                rows.append(json.loads(line))
+        if not rows or _heavy_run_stale_reason(log, rows[0]) is None:
+            continue
+        head, finished, item, newest, steps = rows[0], 0, None, 0.0, []
+        for what, path, other in rows[1:]:
+            if what == 'item':
+                item, newest, steps = path, other, []
+            elif what == 'done':
+                finished, item, steps = finished + 1, None, []
+            else:
+                steps.append((what, path, other))
+        found.append({
+            'log': log, 'command': head['command'], 'item': item, 'newest': newest, 'steps': steps,
+            'said': f'A filing that started {_heavy_run_started_text(head["started"])} was cut short '
+                    + (f'at {item}, ' if item else '') + f'after {finished} of {head["total"]}.'})
+    return found
 
 
 class FhaConfigError(Exception):

@@ -114,9 +114,11 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _batch_items              - names and patterns -> items (backs, notes, folders folded in)
 #    _preview_and_ask / _read_ahead - the preview, and what it reads first
 #    _look_for_copies / _why_a_double - what he has already, and what to do about it
-#    _command_to_file          - the command a preview ends with (`--yes --expect N`)
+#    _command_to_file / _typed_again - the command a preview ends with (`--yes --expect N`)
 #    _run_batch_item           - one item through `_run_process`, its printing held back
 #    _file_batch / _left_half_done / _finish_the_item_first - filing, failure, Ctrl+C
+#    _written_down / _step     - each step in .cache/filing-*.jsonl before it is taken
+#    _put_back_cut_short / _take_back - the item an earlier run was cut short at goes back
 #
 #  exiftool seams (monkeypatched in tests - process never imports photoindex)
 #    (all four delegate to _lib's shared keyword reader/writer - #252: every
@@ -215,6 +217,7 @@ import datetime
 import errno
 import glob
 import io
+import itertools
 import json
 import os
 import posixpath
@@ -267,6 +270,8 @@ from _lib import (
     EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES,
     ExiftoolUnavailableError,
     exiftool_apart,
+    filing_log_path,
+    filings_cut_short,
     FhaConfigError,
     HeldFiles,
     KEYWORD_READ_ARGS,
@@ -319,6 +324,7 @@ from _lib import (
     read_embedded_keywords,
     read_record,
     read_text_exact,
+    run_info,
     reapply_newline,
     resolve_path,
     resolve_photo_edtf,
@@ -408,7 +414,15 @@ def _record_subdir(source_type: str) -> str:
 # The rule itself lives in _lib, shared with `fha source merge`, so a file
 # attached here and a file that comes over in a merge land in the same place.
 _same_dir = same_dir
-_make_folder_for = make_folder_for
+
+
+def _make_folder_for(folder: Path, undo: list) -> None:
+    made = list(itertools.takewhile(lambda p: not p.exists(), (folder, *folder.parents)))
+    if made:
+        _step('folders', folder, made)
+    make_folder_for(folder, undo)
+
+
 _listed_by_another_record = listed_by_another_record
 _documents_home_for_existing_source = documents_home_for_existing_source
 
@@ -1064,6 +1078,7 @@ def _embed_document_keyword(
     variants = [kw for kw in existing if kw != canonical
                 and (m := _SOURCE_KEYWORD_RE.match(kw.strip()))
                 and m.group(1).lower() in own]
+    _step('keyword', path, {'sid': sid, 'bytes': str(undo_copy)})
     try:
         err = _run_exiftool_embed_source(
             path, sid, backup=backup, **({'remove_keywords': variants} if variants else {}))
@@ -1875,6 +1890,8 @@ def _relocate_from_inbox(
            and probe != probe.parent and probe != photos_root):
         created_dest_dirs.append(probe)
         probe = probe.parent
+    if created := [*created_park_dirs, *created_dest_dirs]:
+        _step('folders', dest_root, created)
     try:
         dest_root.mkdir(parents=True, exist_ok=True)
         parked_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1893,8 +1910,10 @@ def _relocate_from_inbox(
     # must leave inbox/ completely untouched: clean up any partial copy and
     # refuse before the original is touched at all.
     try:
+        _step('copy', file_path, new_path)
         shutil.copy2(file_path, new_path)
         if sidecar is not None:
+            _step('copy', sidecar, new_sidecar)
             shutil.copy2(sidecar, new_sidecar)
         if new_path.stat().st_size != file_path.stat().st_size:
             raise OSError(f'{new_path.name} landed at a different size than the original')
@@ -2877,15 +2896,13 @@ def process_document(
         backup = _open_backup(archive_root, fha_config, backup, keyword_targets)
     try:
         _make_folder_for(new_path.parent, undo)
-        file_path.rename(new_path)
-        _same_file_now_at(file_path, new_path)
+        _rename(file_path, new_path)
         undo.append((f'move {new_path.name} back to {file_path.name}',
                      lambda: new_path.rename(file_path)))
 
         if back_sibling is not None:
             back_new_path.parent.mkdir(parents=True, exist_ok=True)
-            back_sibling.rename(back_new_path)
-            _same_file_now_at(back_sibling, back_new_path)
+            _rename(back_sibling, back_new_path)
             undo.append((f'move {back_new_path.name} back to {back_sibling.name}',
                          lambda: back_new_path.rename(back_sibling)))
 
@@ -2902,13 +2919,12 @@ def process_document(
             undo.append((f'remove the SOURCE: {sid} keyword from {target.name}',
                          _document_keyword_undo(target, undo_copy)))
 
-        record_dir.mkdir(parents=True, exist_ok=True)
-        record_path.write_text(text, encoding='utf-8')
+        _write_new_record(record_path, text)
         undo.append((f'delete the half-written record {record_path.name}',
                      lambda: record_path.unlink(missing_ok=True)))
 
         if sidecar is not None:
-            sidecar.unlink()
+            _drop_notes(sidecar)
     except (KeyboardInterrupt, SystemExit):
         # Ctrl+C mid-run is not a rollback (that path stays as it was), but the
         # private pre-write copies must not be left behind in TEMP (#253 review).
@@ -3066,9 +3082,8 @@ def process_pointer_only(
         return EXIT_CLEAN
 
     try:
-        record_dir.mkdir(parents=True, exist_ok=True)
-        record_path.write_text(text, encoding='utf-8')
-        sidecar.unlink()
+        _write_new_record(record_path, text)
+        _drop_notes(sidecar)
     except Exception as e:
         record_path.unlink(missing_ok=True)
         print(f'ERROR: processing failed, rolled back: {e}', file=sys.stderr)
@@ -3232,6 +3247,7 @@ def process_photo(
         return EXIT_CLEAN
 
     backup = _open_backup(archive_root, fha_config, backup)
+    _step('keyword', file_path, {'sid': sid, 'people': new_people})
     err = _run_exiftool_embed_source(
         file_path, sid, extra_keywords=new_people or None, backup=backup)
     if err is not None:
@@ -3241,10 +3257,9 @@ def process_photo(
         return EXIT_FAILURE
 
     try:
-        record_dir.mkdir(parents=True, exist_ok=True)
-        record_path.write_text(text, encoding='utf-8')
+        _write_new_record(record_path, text)
         if sidecar is not None:
-            sidecar.unlink()
+            _drop_notes(sidecar)
     except Exception as e:
         try:
             record_path.unlink(missing_ok=True)
@@ -3479,15 +3494,15 @@ def process_photo_group(
     embedded: list[Path] = []
     try:
         for m in ordered:
+            _step('keyword', m, {'sid': sid, 'people': per_member_new_people[m]})
             err = _run_exiftool_embed_source(
                 m, sid, extra_keywords=per_member_new_people[m] or None, backup=backup)
             if err is not None:
                 raise RuntimeError(f'exiftool could not embed SOURCE keyword in {m.name}: {err}')
             embedded.append(m)
-        record_dir.mkdir(parents=True, exist_ok=True)
-        record_path.write_text(text, encoding='utf-8')
+        _write_new_record(record_path, text)
         if sidecar is not None:
-            sidecar.unlink()
+            _drop_notes(sidecar)
     except Exception as e:
         # Best-effort unwind that keeps its failures instead of swallowing them:
         # a SOURCE keyword left on a photo after the record is gone is a real
@@ -4342,7 +4357,6 @@ def process_bundle(
 
     if attach is not None:
         record_path = attach['record_path']
-        record_dir = record_path.parent
     else:
         record_dir = archive_root / 'sources' / _record_subdir(source_type)
         record_path = record_dir / f'{final_slug}_{sid}.md'
@@ -4456,14 +4470,13 @@ def process_bundle(
         if first_move is not None:
             _make_folder_for(doc_dir, undo)
             first_src, first_dest = first_move['src'], first_move['dest']
-            first_src.rename(first_dest)
+            _rename(first_src, first_dest)
             undo.append((f'move {first_dest.name} back to {_rel(first_src, archive_root)}',
                          lambda s=first_src, d=first_dest: d.rename(s)))
         for item in plan:
             _make_folder_for(item['dest'].parent, undo)
             src, dest = item['src'], item['dest']
-            src.rename(dest)
-            _same_file_now_at(src, dest)
+            _rename(src, dest)
             undo.append((f'move {dest.name} back to {src.name}',
                          lambda s=src, d=dest: d.rename(s)))
             if item['embed'] and item['kind'] == 'document':
@@ -4479,6 +4492,7 @@ def process_bundle(
                                  _document_keyword_undo(dest, undo_copy)))
             elif item['embed']:
                 extra = item['new_people']
+                _step('keyword', dest, {'sid': sid, 'people': extra})
                 err = _run_exiftool_embed_source(
                     dest, sid, backup=backup, **({'extra_keywords': extra} if extra else {}))
                 if err is not None:
@@ -4488,17 +4502,17 @@ def process_bundle(
             # Atomic: this REPLACES a complete record, so a failed write must
             # never leave a fragment where it was.
             old_record_text = attach['old_text']
+            _step('replace', record_path, old_record_text)
             write_text_exact_atomic(record_path, reapply_newline(text, old_record_text))
             undo.append((f'put {record_path.name} back as it was',
                          lambda: write_text_exact_atomic(record_path, old_record_text)))
         else:
-            record_dir.mkdir(parents=True, exist_ok=True)
-            record_path.write_text(text, encoding='utf-8')
+            _write_new_record(record_path, text)
             undo.append((f'delete the half-written record {record_path.name}',
                          lambda: record_path.unlink(missing_ok=True)))
 
         # Dissolve the now-asset-free folder: remove the notes stub, then rmdir.
-        notes_path.unlink()
+        _drop_notes(notes_path)
         undo.append((f'restore the bundle notes stub {notes_path.name}',
                      lambda p=notes_path, text=notes_text: p.write_text(text, encoding='utf-8')))
         folder.rmdir()
@@ -5937,6 +5951,7 @@ def _move_file(src: Path, dest: Path) -> None:
     timestamps then removes the source; a failed copy removes the partial
     destination first so an interrupted move never leaves two half-files.
     """
+    _step('move', src, dest)
     try:
         src.rename(dest)
         return
@@ -7330,6 +7345,8 @@ class _BatchRun:
         self.no_exiftool: str | None = None
         self.parked: list[Path] = []        # where the item in hand keeps its originals
         self.claimed: dict[str, _BatchItem] = {}    # a place a file goes to -> the item that takes it
+        self.log = None                     # where the steps are written down while it files (`_step`)
+        self.unsafe = False                 # an item failed and could not be put back
 
     def remember(self, path: Path, values: list[str]) -> None:
         with contextlib.suppress(OSError):
@@ -7356,6 +7373,31 @@ def _same_file_now_at(old: Path, new: Path) -> None:
     so a batch need not start exiftool to read it again."""
     if _RUN is not None and (held := _RUN.keywords.get(os.path.normcase(old))) is not None:
         _RUN.keywords[os.path.normcase(new)] = held
+
+
+def _step(what: str, path: Path | str, other=None) -> None:
+    """Write down a step of the item in hand before it is taken, so that it can
+    be taken back when this run is cut short (`_take_back`)."""
+    if _RUN is not None and _RUN.log is not None:
+        _RUN.log.write(json.dumps([what, str(path), other], default=str) + '\n')
+
+
+def _rename(old: Path, new: Path) -> None:
+    _step('move', old, new)
+    old.rename(new)
+    _same_file_now_at(old, new)
+
+
+def _write_new_record(record_path: Path, text: str) -> None:
+    _make_folder_for(record_path.parent, [])
+    _step('write', record_path)
+    record_path.write_text(text, encoding='utf-8')
+
+
+def _drop_notes(notes: Path) -> None:
+    """Remove a notes file whose words are in the record now."""
+    _step('remove', notes, notes.read_bytes().decode('latin-1'))    # any bytes at all, as text
+    notes.unlink()
 
 
 def _taken_in_batch(dest: Path) -> bool:
@@ -7776,6 +7818,8 @@ def process_batch(args: argparse.Namespace) -> int:
         print(f'ERROR: {e}', file=sys.stderr)
         return EXIT_ERRORS
 
+    if (stop := _put_back_cut_short(args, archive_root, fha_config, dry_run=args.dry_run)) is not None:
+        return stop
     try:
         try:
             items, skipped = _batch_items(args, archive_root, fha_config, source_type)
@@ -7801,16 +7845,21 @@ def _files_in(items: list[_BatchItem]) -> int:
 def _command_to_file(args: argparse.Namespace, ready: list[_BatchItem]) -> str:
     """The command that files what the preview showed, to paste or to run for
     him. `--expect` holds it to that: his inbox may have new files by then."""
-    words = [*args.file]
-    for flag, value in (('--type', args.source_type), ('--date', args.source_date), ('--people', args.people),
-                        ('--physical-location', args.physical_location), ('--dest', args.dest),
-                        ('--variants', args.variants), ('--root', args.root)):
-        if value is not None:
-            words += [flag, value]
+    return f'{_typed_again(args)} --yes --expect {_files_in(ready)}'
+
+
+def _typed_again(args: argparse.Namespace) -> str:
+    """The command as he typed it, but for --dry-run, --yes and --expect."""
+    words = [*([args.file] if isinstance(args.file, str) else args.file)]
+    for name in ('source_type', 'title', 'slug', 'source_date', 'people', 'physical_location', 'dest', 'variants',
+                 'more', 'root'):
+        if (value := getattr(args, name, None)) is not None:
+            words += ['--' + name.removeprefix('source_').replace('_', '-'),
+                      *(value if isinstance(value, list) else [value])]
     typed = [shell_quote(word) for word in words]
     # A pattern is for fha to work out, whichever shell this is pasted into.
     typed = [f'"{word}"' if set(word) & set('*?') and word[0] not in '"\'' else word for word in typed]
-    return ' '.join([fha_launcher(), 'process', *typed, '--yes', '--expect', str(_files_in(ready))])
+    return ' '.join([fha_launcher(), 'process', *typed])
 
 
 def _preview_and_ask(
@@ -7959,6 +8008,110 @@ def _same_name_in_batch(item: _BatchItem, first: _BatchItem, place: Path,
     return why + 'Give this one another name in the inbox, then file it'
 
 
+@contextlib.contextmanager
+def _written_down(args: argparse.Namespace, ready: list[_BatchItem], archive_root: Path):
+    """While the batch is filed, keep a file with every step of it (`_step`).
+    It goes when the batch ends by itself with nothing left half done; one that
+    is still there tells the next run what to put back."""
+    log = filing_log_path(archive_root)
+    log.parent.mkdir(exist_ok=True)
+    with log.open('w', encoding='utf-8', newline='\n', buffering=1) as _RUN.log:
+        _RUN.log.write(json.dumps({**run_info(_typed_again(args)), 'total': len(ready)}) + '\n')
+        yield
+    if not _RUN.unsafe:
+        log.unlink()
+
+
+def _take_back(cut: dict, archive_root: Path, fha_config: dict) -> tuple[list[str], list[Path]]:
+    """Take back what was done to the item a filing was cut short at, the last
+    step first. Returns (what stands in the way, where the item's files are).
+    A file somebody changed since is not touched, and nor is any other."""
+    steps = [(what, Path(path), other) for what, path, other in cut['steps']]
+    moves = [(old, Path(new)) for what, old, new in steps if what in ('copy', 'move')]
+    copies: set[Path] = set()
+    for what, old, new in steps:
+        if what == 'copy' or what == 'move' and old in copies:
+            copies.add(Path(new))
+    places = sorted({path for _what, path, _other in steps} | {new for _old, new in moves})
+    late = max(cut['log'].stat().st_mtime, cut['newest']) + 120     # the last step had ended by then
+    problems = [f'{_rel(p, archive_root)} was changed since' for p in places
+                if p.is_file() and p.stat().st_mtime > late]
+    if not problems:
+        cut['log'].touch()          # so that a second try does not take this one for his changes
+    backup = OriginalBackup(archive_root, fha_config)
+    for what, path, other in [] if problems else reversed(steps):
+        try:
+            _take_back_step(what, path, other, is_copy=path in copies, backup=backup)
+        except (OSError, RuntimeError) as e:
+            problems.append(f'{_rel(path, archive_root)}: {e}')
+            break
+    if not problems:
+        first = {old for old, _new in moves} - {new for _old, new in moves}
+        problems = [f'{_rel(p, archive_root)} is not there any more' for p in sorted(first) if not p.is_file()]
+    return problems, [p for p in places if p.is_file()]
+
+
+def _take_back_step(what: str, path: Path, other, *, is_copy: bool, backup: OriginalBackup) -> None:
+    """Take back one step. It looks at what is there: the last step written down
+    may not have been taken, and this may be the second try."""
+    if what == 'folders':
+        _remove_empty_dirs([Path(p) for p in other])
+    elif what == 'copy' and path.is_file():             # the file itself is there, so the copy can go
+        Path(other).unlink(missing_ok=True)
+    elif what == 'move' and Path(other).is_file():
+        if path.is_file():
+            Path(other).unlink()                        # half a move to another drive
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _move_file(Path(other), path)
+    elif what == 'keyword':
+        _cleanup_exiftool_tmp(path)
+        kept = Path(other.get('bytes') or '')
+        if is_copy:
+            _discard_undo_copies([kept])                # it goes, keyword and all
+        elif path.is_file() and kept.is_file():
+            _restore_undo_copy(kept, path)
+        elif path.is_file() and (err := _run_exiftool_remove_source(
+                path, other['sid'], extra_keywords=other.get('people') or None, backup=backup)):
+            raise RuntimeError(err)
+    elif what == 'write':
+        path.unlink(missing_ok=True)
+    elif what == 'replace':
+        write_text_exact_atomic(path, other)
+    elif what == 'remove' and not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(other.encode('latin-1'))
+
+
+def _put_back_cut_short(args: argparse.Namespace, archive_root: Path, fha_config: dict,
+                        *, dry_run: bool) -> int | None:
+    """When an earlier filing was cut short, say so, and put the item it was at
+    back where it was. Returns an exit code when that has to be seen to first."""
+    stop = None
+    for cut in filings_cut_short(archive_root):
+        if cut['item'] is None:
+            print(f'{cut["said"]} Nothing was left half done.')
+        elif dry_run:
+            print(f'{cut["said"]} To put that one back where it was and go on, run this. It shows a new preview '
+                  f'before it files anything:\n  {cut["command"]}')
+            stop = EXIT_WARNINGS
+        else:
+            problems, here = _take_back(cut, archive_root, fha_config)
+            if problems:
+                print(f'ERROR: {cut["said"]} It could not be put back where it was, so nothing was filed now: '
+                      f'{"; ".join(problems)}. These are its files:', file=sys.stderr)
+                for path in here:
+                    print(f'  {_rel(path, archive_root)}', file=sys.stderr)
+                print(f'Put them where you want them. Then delete {_rel(cut["log"], archive_root)} and run '
+                      'this again.', file=sys.stderr)
+                return EXIT_FAILURE
+            print(f'{cut["said"]} That one is back where it was.')
+        if not dry_run:
+            cut['log'].unlink()
+            print_index_after_write(archive_root, 'fha process')    # what it filed is not in there yet
+    return stop
+
+
 def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list[tuple[str, str]],
                 told: set[str], archive_root: Path) -> int:
     """File the items one after another, update the index once, and say which
@@ -7966,25 +8119,28 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
     filed: list[_BatchItem] = []
     failed: list[tuple[str, str]] = []
     altered: list[tuple[str, str]] = []
-    worst, reached, unsafe = EXIT_CLEAN, 0, False
+    worst, reached = EXIT_CLEAN, 0
     print()
-    with _finish_the_item_first() as stopping:
+    with _finish_the_item_first() as stopping, _written_down(args, ready, archive_root):
         for number, item in enumerate(ready, 1):
-            if stopping() or unsafe:
+            if stopping() or _RUN.unsafe:
                 break
             reached = number
             if (what := item.changed()) is not None:
                 altered.append((item.name, what))
                 print(f'{number:>3} of {len(ready)}  {item.name} was left alone: {what}')
                 continue
+            _step('item', item.name, max((seen[1] / 1e9 for seen in item.seen.values() if seen), default=0))
             rc = _run_batch_item(args, item, dry_run=False, told=told)
+            _RUN.unsafe = rc != EXIT_CLEAN and _left_half_done(item)
+            if not _RUN.unsafe:
+                _step('done', item.name)
             if rc == EXIT_CLEAN:
                 filed.append(item)
                 where = ', '.join(_rel(dest, archive_root) for dest in item.moves_to)
                 print(f'{number:>3} of {len(ready)}  {item.name} -> {where or item.report["source_id"]}')
                 continue
             worst = max(worst, rc)
-            unsafe = _left_half_done(item)
             failed.append((item.name, item.why))
             print(f'{number:>3} of {len(ready)}  {item.name} was not filed: {item.why}')
         _flush_backup_messages(_RUN.backup, wait=False)
@@ -7994,10 +8150,10 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
     waiting = ready[reached:]
     print(f'\nFiled {len(filed)} of {len(ready)}.')
     if failed:
-        if unsafe:
+        if _RUN.unsafe:
             *failed, half = failed
-            print('\nThis one failed and could not be put back as it was, so the filing stopped there. '
-                  'Look at it before you go on; `fha doctor` shows what is off:')
+            print('\nThis one failed and could not be put back as it was, so the filing stopped there. Close '
+                  'any program that has it open, then run the command again: it is put back first:')
             _list_with_reasons([half])
         if failed:
             print('\nFailed, and left where they were:')
@@ -8521,6 +8677,10 @@ def _run_process(args: argparse.Namespace) -> int:
         )
         return EXIT_CLEAN
 
+    dry_run = bool(getattr(args, 'dry_run', False))
+    if item is None and _put_back_cut_short(args, archive_root, fha_config, dry_run=dry_run) == EXIT_FAILURE:
+        return EXIT_FAILURE
+
     # Resolve to an absolute path before any alias derivation: a relative path
     # run from inside an asset subdirectory (`cd documents/census && fha
     # process deed.pdf`) can't otherwise be related back to the resolved
@@ -8545,7 +8705,6 @@ def _run_process(args: argparse.Namespace) -> int:
         print(f'ERROR: {path_error}', file=sys.stderr)
         return EXIT_ERRORS
 
-    dry_run = bool(getattr(args, 'dry_run', False))
     # Not a CLI flag (`_add_arguments` never registers it) - only `fha serve`'s
     # process.file verb sets it on the Namespace it builds by hand, threading
     # back an earlier dry-run's minted id so Apply commits exactly the source

@@ -82,6 +82,14 @@ Moving files around within the documents or photos folder is a different thing: 
 
 ---
 
+## The computer went off while my scans were being filed
+
+**What happened.** Filing a stack of scans was cut short by a power cut or a closed window. The scans filed before that are fine, and the rest are still in your inbox. Only the one in hand is half done, so it may seem to be missing: the original can be in `inbox/processed/` while a copy sits in your photo library without a record.
+
+**Fix.** Ask: *"File all the scans in my inbox."* (Or run the same `fha process` command again.) It first puts the one that was in hand back where it was, then shows you the list of what is left to file. `fha doctor` tells you when a filing was cut short.
+
+---
+
 ## I edited a record and now something's broken (bad YAML)
 
 **What happened.** The top of each record is structured text called YAML. A stray quote, a tab or a missing colon can make a record unreadable. It's easy to do and easy to undo.
