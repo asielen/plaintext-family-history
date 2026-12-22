@@ -228,6 +228,16 @@ class ReadsAsOneSiteTests(unittest.TestCase):
         self.assertIn('lived 1880 to 1885', page)
         self.assertNotIn('1880–1885', page)
 
+    def test_a_town_s_decades_come_in_order(self):
+        # "About 1980" at Fairview was drawn above the June 1979 wedding, so
+        # the page read 1980s, 1970s, 2010s with the 1970s heading twice.
+        out = example_site(site, linked=True)[0]
+        page = (out / 'places' / 'l-7c1a9f4e22.html').read_text(encoding='utf-8')
+        timeline = page[page.index('id="timeline"'):page.index('id="history"')]
+        decades = re.findall(r'<h3[^>]*>(\d{4}s)</h3>', timeline)
+        self.assertIn('1980s', decades)
+        self.assertEqual(decades, sorted(set(decades)))
+
 
 class FileKindTests(unittest.TestCase):
 

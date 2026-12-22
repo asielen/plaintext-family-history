@@ -29681,11 +29681,16 @@ class _SiteBuilder:
         # A name change sorts before the events of its year and undated lines
         # come last; the sort is stable, so the SQL's order holds within a date.
         items.sort(key=lambda it: it[0])
+        # A date the sort cannot read (lint names it) files with the
+        # undated lines, under that heading, never under a decade out of order.
+        by_decade = [(_decade_header(edtf) if key[0] == 0 else None, edtf, entry)
+                     for key, edtf, entry in items]
+        # "About 1980" sorts from the year before, ahead of June 1979, but it
+        # reads under the 1980s: whole decades go in order, so no heading
+        # comes before an earlier one or twice. As on a person's timeline.
+        by_decade.sort(key=lambda it: (it[0] is None, int(it[0][:-1]) if it[0] else 0))
         groups: list[dict] = []
-        for key, edtf, entry in items:
-            # A date the sort cannot read (lint names it) files with the
-            # undated lines, under that heading, never under a decade out of order.
-            decade = _decade_header(edtf) if key[0] == 0 else None
+        for decade, edtf, entry in by_decade:
             span = entry.pop('span', '')
             entry['date'] = (self._markup(_escape(span)) if span
                              else self._date_html(edtf) if edtf else '')
