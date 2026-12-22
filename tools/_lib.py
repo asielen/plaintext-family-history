@@ -18058,6 +18058,98 @@ def relationship_entry_is_guess(entry: Any) -> bool:
             and str(entry.get('status') or '').strip().lower() == 'hypothesis')
 
 
+def relationship_guesses_naming(
+    meta: Any, other: str, alias_map: dict[str, str] | None = None,
+) -> list[tuple[int, dict]]:
+    """The guesses on one person's record that name `other`: `(position in the
+    relationships: list, entry)` for each entry with `status: hypothesis`
+    whose `to:` is that person, by id, by name, or through a merge."""
+    block = meta.get('relationships') if isinstance(meta, dict) else None
+    if not isinstance(block, list):
+        return []
+    return [(n, e) for n, e in enumerate(block)
+            if relationship_entry_is_guess(e)
+            and relationship_entry_target(e, alias_map) == other]
+
+
+_MIRROR_ROLE = {'parent': 'child', 'child': 'parent'}
+
+
+def relationship_guesses_between(
+    meta_a: Any, meta_b: Any, a: str, b: str, alias_map: dict[str, str] | None = None,
+) -> list[dict]:
+    """The guessed ties two people's records hold for each other, each read
+    from A's side and listed once however many records carry it:
+    `{role, subtype, working_answer, on}`, where `role` is what B is to A
+    ("parent") and `on` is the people whose record says so. A guess is never
+    in the index, whose ties come from accepted claims, so `fha relate` asks
+    this before it says that nothing joins the two."""
+    out: dict[tuple, dict] = {}
+    for owner, other, meta in ((a, b, meta_a), (b, a, meta_b)):
+        for _n, entry in relationship_guesses_naming(meta, other, alias_map):
+            role = str(entry.get('type') or '').strip().lower()
+            if owner == b:
+                role = _MIRROR_ROLE.get(role, role)
+            nature = str(entry.get('subtype') or '').strip().lower() or None
+            answer = relationship_entry_hypothesis(entry)
+            key = (role, relationship_nature_word(nature) or 'biological')
+            guess = out.setdefault(key, {'role': role, 'subtype': nature,
+                                         'working_answer': answer, 'on': []})
+            guess['working_answer'] = guess['working_answer'] or answer
+            if owner not in guess['on']:
+                guess['on'].append(owner)
+    return list(out.values())
+
+
+def drop_relationship_entries(
+    text: str, positions: Iterable[int],
+) -> tuple[str, list[list[str]]] | None:
+    """Take the entries at `positions` out of a person record's
+    `relationships:` list. Returns `(new_text, removed)`, each removed item
+    as its own lines, or None when the list is not in a form edited here (an
+    inline list, the key written twice).
+
+    A comment line under a removed entry, at the list's own indent, is about
+    the entry below it, so it stays. A list left with nothing in it becomes
+    `relationships: []`, keeping a comment on that line; the key is the
+    owner's."""
+    drop = set(positions)
+    lines = text.split('\n')
+    located = _relationship_block_items(lines)
+    if located is None:
+        return None
+    key, block_end, items = located
+    if not drop <= set(range(len(items))):
+        return None
+    removed: list[list[str]] = []
+    out = list(lines[:items[0][0]]) if items else list(lines)
+    for n, (s, e) in enumerate(items):
+        tail_end = items[n + 1][0] if n + 1 < len(items) else block_end
+        if n not in drop:
+            out.extend(lines[s:tail_end])
+            continue
+        dash = len(lines[s]) - len(lines[s].lstrip())
+        cut = e
+        while cut > s + 1:
+            ln = lines[cut - 1]
+            bare = ln.strip()
+            if bare and not (bare.startswith('#') and len(ln) - len(ln.lstrip()) <= dash):
+                break
+            cut -= 1
+        removed.append([ln.rstrip('\r') for ln in lines[s:cut]])
+        # Blank lines alone go with the entry; a kept comment keeps its own.
+        if cut < e:
+            out.extend(lines[cut:tail_end])
+    if items:
+        out.extend(lines[block_end:])
+        if len(drop) == len(items):
+            line = out[key].rstrip('\r')
+            cr = '\r' if out[key].endswith('\r') else ''
+            head, _colon, rest = line.partition(':')
+            out[key] = f'{head}: []' + (f'  {rest.strip()}' if rest.strip() else '') + cr
+    return '\n'.join(out), removed
+
+
 def relationship_entry_hypothesis(entry: Any) -> str | None:
     """The working answer an entry names with `hypothesis:` (SPEC §9), as a
     normalized h-id; the text as written when it is not one; None when the

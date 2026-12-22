@@ -105,6 +105,9 @@ from _lib import (
     person_life_dates,
     person_name_refusal,
     persons_named,
+    read_record,
+    relationship_guesses_between,
+    resolve_map_from_aliases,
     resolve_root_arg,
     shared_cm_table,
 )
@@ -120,6 +123,8 @@ configure_utf8_stdout()
 #  Engine / interface
 #    run_relate               - resolve the two people, ask _lib for the
 #                               answers, return a Result
+#    _guesses_between         - guessed ties on the two people's own records
+#    _guess_line              - one guessed tie in words
 #    _connected_answer        - the Connected chain with its record titles
 #    _connected_lines         - the Connected chain in words
 #    _cmd_relate              - render the Result (text or --json) -> exit code
@@ -262,6 +267,7 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
                                  life=lambda p: person_life_dates(conn, p, vital_cache))
         path = kinship_path(graph, pid_a, pid_b)
         n_routes = len(blood_routes(graph, pid_a, pid_b))
+        guesses = _guesses_between(archive_root, conn, pid_a, pid_b) if path is None else []
         connected = None
         if pid_a != pid_b and (connections or path is None):
             cap = CONNECTION_MAX_NAMED if max_named is None else max_named
@@ -295,6 +301,8 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
         'blood': blood, 'by_marriage': by_marriage, 'any': path,
         'dna': _dna_answer(blood, n_routes, cm_value),
     }
+    if guesses:
+        data['guesses'] = guesses
     # Only when worked out, so the answer for two relatives reads as before.
     if connected is not None:
         data['connected'] = connected
@@ -305,6 +313,33 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
     if links.obsidian:
         data['links'] = {pid: links.link(pid, name) for pid, name in names.items()}
     return Result(ok=True, exit_code=EXIT_CLEAN, data=data)
+
+
+def _guesses_between(archive_root: Path, conn, pid_a: str, pid_b: str) -> list[dict]:
+    """The guessed ties (`status: hypothesis`) the two people's records hold
+    for each other. Read from the records, since the index holds only ties an
+    accepted claim proves; a record that does not read gives none."""
+    metas = []
+    for pid in (pid_a, pid_b):
+        row = conn.execute('SELECT path FROM persons WHERE id = ?', (pid,)).fetchone()
+        try:
+            metas.append(read_record(archive_root / row[0])['meta'] if row and row[0] else {})
+        except (OSError, ValueError):
+            metas.append({})
+    return relationship_guesses_between(metas[0], metas[1], pid_a, pid_b,
+                                        resolve_map_from_aliases(conn))
+
+
+def _guess_line(guess: dict, data: dict) -> str:
+    """"a guess, not proven: Caleb Hartley as Thomas Edward Hartley's parent"."""
+    names = data['names']
+    role = ' '.join(w for w in (guess['subtype'], guess['role']) if w)
+    where = ' and '.join(f"{names[p]}'s" for p in guess['on'])
+    text = (f"a guess, not proven: {data['b_name']} as {data['a_name']}'s {role} "
+            f"(on {where} record{'s' if len(guess['on']) > 1 else ''}")
+    if guess['working_answer']:
+        text += f"; the reasoning is in {fmt_id_display(guess['working_answer'])}"
+    return text + ')'
 
 
 def _connected_answer(graph, pid_a: str, pid_b: str, suggested: bool) -> dict:
@@ -807,6 +842,9 @@ def _cmd_relate(result: Result, use_json: bool = False) -> int:
         print(f'{"Path:":<{_LABEL}}{path["rendered"]}')
     elif path and not path.get('path'):
         print(f'{"Path:":<{_LABEL}}the same person')
+    elif data.get('guesses'):
+        for i, guess in enumerate(data['guesses']):
+            print(f'{"Path:" if i == 0 else "":<{_LABEL}}{_guess_line(guess, data)}')
     else:
         print(f'{"Path:":<{_LABEL}}no recorded connection between them')
 
@@ -844,7 +882,8 @@ Show how two people are related.
   fha relate P-A P-B --cm 450 Does 450 cM of shared DNA fit their recorded tie?
   fha relate --cm 450         Which relationships 450 cM fits (no people needed)
 
-A read-only view over accepted relationship claims: nothing is written."""
+A read-only view over accepted relationship claims: nothing is written. Two
+people joined only by a guess (`fha person relate`) read as a guess."""
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:

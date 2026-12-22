@@ -4576,8 +4576,8 @@
   "text": "[[p-cd795c61e0|Margaret A. Cole]]  <->  [[p-s1dxbbn2j6|Paul Penrose]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\nConnected:    nothing in the records joins them\n"
  },
  "p-cd795c61e0 p-s5a8g87at3": {
-  "json_sha256": "d9ed2d6b0d2f6824834919533c346626b77b79d8b87f69e9837c14b633da8992",
-  "text": "[[p-cd795c61e0|Margaret A. Cole]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\nConnected:    nothing in the records joins them\n"
+  "json_sha256": "66749fcccd3922f1d7510fb4e0fd62585779f608a3f036315b6110e9afe4c5e0",
+  "text": "[[p-cd795c61e0|Margaret A. Cole]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         a guess, not proven: Susan Cole as Margaret A. Cole's sibling (on Susan Cole's record)\nConnected:    nothing in the records joins them\n"
  },
  "p-cd795c61e0 p-scy53nxt2z": {
   "json_sha256": "9e555e020900576399bdcb7929f9fc43a9852c6b7ff0232fa14896af0a4b0365",
@@ -7276,8 +7276,8 @@
   "text": "[[p-s5a8g87at3|Susan Cole]]  <->  [[p-c4b26bb4bc|Ethel Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\nConnected:    nothing in the records joins them\n"
  },
  "p-s5a8g87at3 p-cd795c61e0": {
-  "json_sha256": "bb41e4c7142dd41a055f88cf38f0b13ac6ae22a30c5464df1b50161456745f73",
-  "text": "[[p-s5a8g87at3|Susan Cole]]  <->  [[p-cd795c61e0|Margaret A. Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\nConnected:    nothing in the records joins them\n"
+  "json_sha256": "f4a1f09764c1163559cf581113afb5d27dcc057699576fb2705ae52aff5e00ea",
+  "text": "[[p-s5a8g87at3|Susan Cole]]  <->  [[p-cd795c61e0|Margaret A. Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         a guess, not proven: Margaret A. Cole as Susan Cole's sibling (on Susan Cole's record)\nConnected:    nothing in the records joins them\n"
  },
  "p-s5a8g87at3 p-d00c678c1a": {
   "json_sha256": "385ecc8e3707d1b1a477d11be0c1af3ad6f0a6a291d9894b264cd722ce3c33ea",

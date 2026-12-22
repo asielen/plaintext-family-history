@@ -677,7 +677,8 @@ Show how two people are related.
   fha relate P-A P-B --cm 450 Does 450 cM of shared DNA fit their recorded tie?
   fha relate --cm 450         Which relationships 450 cM fits (no people needed)
 
-A read-only view over accepted relationship claims: nothing is written.
+A read-only view over accepted relationship claims: nothing is written. Two
+people joined only by a guess (`fha person relate`) read as a guess.
 ```
 
 | Argument | What it does |
@@ -1716,7 +1717,7 @@ Update a person's record directly, one field or section at a time.
   fha person tag <p-id> --add TAG | --remove TAG | --list
   fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list [--field FIELD]
   fha person restrict <p-id> [--off]
-  fha person relate <p-id> --parent|--child|--sibling|--spouse <p-id2>
+  fha person relate <p-id> --parent|--child|--sibling|--spouse|--remove <p-id2>
   fha person estimate <p-id> --birth DATE --death DATE
   fha person edit <p-id> --section biography|stories|research|questions --text TEXT [--first]
   fha person note <p-id> --section stories|research|questions --text TEXT [--first]
@@ -1730,7 +1731,8 @@ set-living marks a person as living, passed away, or unknown (drives
 export privacy). set-external-reviewed notes the day you last looked at
 someone on another site. tag adds or removes the labels under a name, aka adds or
 removes a nickname or other name (and keeps aliases: in step), and
-restrict keeps a person out of what you share (a privacy change). relate jots an unsourced family-tie belief. estimate writes
+restrict keeps a person out of what you share (a privacy change). relate jots an unsourced
+family-tie belief, or removes one. estimate writes
 a provisional, unsourced birth/death date. edit and note add or replace
 prose in the curated profile's Biography, Stories, and Research Notes
 sections.
@@ -2042,7 +2044,7 @@ Add or remove one of the other names of a person (a nickname, a married name, th
 
 ### `fha person relate`
 
-Jot an unsourced family-tie belief (parent/child/sibling/spouse).
+Jot an unsourced family-tie belief (parent/child/sibling/spouse), or remove one.
 
 ```text
 Jot an unsourced family-tie belief, always recorded as a hypothesis.
@@ -2051,6 +2053,7 @@ Jot an unsourced family-tie belief, always recorded as a hypothesis.
   fha person relate p-2b3c4d5e6f --spouse p-cd795c61e0 --reciprocal
   fha person relate p-2b3c4d5e6f --child p-c4b26bb4bc --subtype adoptive
   fha person relate p-2b3c4d5e6f --parent p-de957bcda1 --working-answer h-4f20aa91c3
+  fha person relate p-2b3c4d5e6f --remove p-de957bcda1     Take the guess away again
 
 Appends one entry to the first person's relationships: list, naming the
 second person and the role (parent/child/sibling/spouse). --subtype names
@@ -2059,8 +2062,12 @@ adoptive, step, foster, guardian, and more). --reciprocal also writes the
 mirrored entry on the second person (parent<->child flips; sibling/spouse
 mirror as themselves). --working-answer names the question entry that says
 why the guess is believed and what would settle it. This is always an
-unsourced belief; a sourced tie comes from an accepted relationship claim,
-written in that source's record and accepted with `fha claim`.
+unsourced belief; a sourced tie comes from an accepted claim that says who is
+who (`fha claim new ... --role`).
+
+--remove takes every guess between the two people off both their records. A
+tie that a claim proves is never removed here: the claim is named instead,
+since that is where it is corrected.
 ```
 
 | Argument | What it does |
@@ -2070,6 +2077,7 @@ written in that source's record and accepted with `fha claim`.
 | `--child` `p-id2` | p-id2 is this person's child. |
 | `--sibling` `p-id2` | p-id2 is this person's sibling. |
 | `--spouse` `p-id2` | p-id2 is this person's spouse. |
+| `--remove` `p-id2` | Take away the guessed tie to p-id2, on both records (guesses only, never a tie a claim proves). |
 | `--subtype` `WORD` | The nature of the bond (SPEC §8.2), e.g. biological (default), adoptive, step, foster, guardian. |
 | `--reciprocal` | Also write the mirrored entry on p-id2's record. |
 | `--working-answer` `h-id` | The working answer this guess rests on (the h- id of its question entry); written as the entry's hypothesis: line. |

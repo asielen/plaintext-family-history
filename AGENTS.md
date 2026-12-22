@@ -229,7 +229,8 @@ fha person rename <p-id> "New Name" [--keep-variant]   correct a name: frontmatt
                             `fha views …`), and, when unambiguous, the couple folder text
 fha person relate <p-id> --parent|--child|--sibling|--spouse <p-id2>   unsourced family-tie
                             belief (always status: hypothesis; --working-answer h-…
-                            links the question entry that says why)
+                            links the question entry that says why); --remove <p-id2> takes the
+                            guess off both records (a proven tie is refused, naming its claim)
 fha person estimate <p-id> --birth|--death …      provisional, unsourced vitals estimate
 fha person set-sex <p-id> M|F|intersex|unknown    correct the one fact Ahnentafel placement
                             reads; ends with the `fha views brackets` nudge

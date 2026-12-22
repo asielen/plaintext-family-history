@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.95, 2026-12-22**
+**Version 2.96, 2026-12-22**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -1177,7 +1177,7 @@ Everything not yet proved climbs one ladder, written in one place: the question 
 
 1. **Question:** something not known. "Who were Margaret Cole's parents?"
 2. **Working answer:** the same entry, with a guess, the reason for it, and what would settle it. A guess is not a separate object: answering a question without proof is adding those lines, and the entry gains an `h-` id so it can be referred to.
-3. **Build on it:** research may continue past a guess. A guessed relationship may be entered on the person's `relationships:` with `status: hypothesis` and `hypothesis: h-…` naming this entry (§9), so the tree can be followed past it and anyone reading the tie can find why it is believed; the tree and the site draw it as a guess, and exports leave it out.
+3. **Build on it:** research may continue past a guess. A guessed relationship may be entered on the person's `relationships:` with `status: hypothesis` and `hypothesis: h-…` naming this entry (§9), so the tree can be followed past it and anyone reading the tie can find why it is believed; the tree and the site draw it as a guess, and exports leave it out. A guess is taken away as easily as it was made; a tie a claim proves is changed in that claim.
 4. **Settle:** one of three ways:
    - a source says it: process the source, and its claim carries the fact like any other;
    - the pieces add up: write the reasoning as a proof-argument source (§14), a short write-up of why the evidence, taken together, proves it, whose claim cites the evidence;
