@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 sys.path.insert(0, str(ROOT))
 
 import _lib
+import capture
 import doctor
 import find
 import index
@@ -114,6 +115,17 @@ class CaptureTests(PhotoKindBase):
         _res, out, _err = self.ingest()
         self.assertTrue((self.inbox / 'farm.jfif').is_file())
         self.assertNotIn('is a JPEG', out)
+
+    def test_a_loose_picture_of_any_kind_the_site_shows_comes_in(self) -> None:
+        for name, data in (('farm.heif', b'\0\0\0\x18ftypheif' + bytes(40)),
+                           ('farm.heic', b'\0\0\0\x18ftypheic' + bytes(40)),
+                           ('farm.gif', b'GIF89a' + bytes(40)), ('farm.bmp', b'BM' + bytes(40))):
+            with self.subTest(name=name):
+                self.setUp()
+                self.drop(name, data)
+                res, _out, err = self.ingest()
+                self.assertEqual((res.exit_code, err), (EXIT_CLEAN, ''))
+                self.assertEqual((self.inbox / name).read_bytes(), data)
 
     def test_a_loose_webp_comes_in_as_it_is(self) -> None:
         self.drop('farm.webp', WEBP)
@@ -286,6 +298,7 @@ class EveryToolTests(PhotoKindBase):
         self.assertEqual(held, _lib.PICTURE_SUFFIXES | _lib.CAMERA_RAW_SUFFIXES)
         self.assertEqual(site._IMAGE_SUFFIXES, _lib.PICTURE_SUFFIXES)
         self.assertEqual(packet._IMAGE_SUFFIXES, _lib.PICTURE_SUFFIXES)
+        self.assertEqual(set(capture._LOOSE_SUFFIXES), _lib.PICTURE_SUFFIXES | {'.pdf'})
         # What the site can make a picture of, the catalog holds: that is where
         # the living people tagged in a photo are read from.
         self.assertEqual(site._PHOTO_SUFFIXES - site._NEVER_READ_SUFFIXES - held, frozenset())

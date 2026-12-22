@@ -127,6 +127,7 @@ from _lib import (
     EXIT_CLEAN,
     downloads_dir,
     PHOTO_EXTENSIONS,
+    PICTURE_SUFFIXES,
     free_filing_name,
     jpeg_filing_name,
     jpeg_filing_note,
@@ -2039,7 +2040,8 @@ def _park_ingested(bundle: Path, ingested_dir: Path) -> None:
 
 # ── Loose files: a photo or PDF dropped straight into the staging folder ───────
 
-_LOOSE_SUFFIXES = ('.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.webp', '.tif', '.tiff', '.heic', '.pdf')
+# Every kind of picture the archive shows, and PDF.
+_LOOSE_SUFFIXES = (*sorted(PICTURE_SUFFIXES), '.pdf')
 # Files Windows and macOS leave in a folder by themselves (a Mac's start with a dot).
 _SYSTEM_FILES = frozenset({'thumbs.db', 'ehthumbs.db', 'desktop.ini'})
 # The add-on's own record of a batch download, `_{site}-batch-ledger.json`.
