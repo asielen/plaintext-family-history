@@ -1375,6 +1375,31 @@ class PacketTests(unittest.TestCase):
         self.assertIn('## Biography', copied)
         self.assertIn('Accepted paragraph about the farm.', copied)
 
+    def test_a_quotation_typed_under_the_notice_ships_with_the_copy(self):
+        """A quotation he puts straight under the notice, with no blank line
+        between, is his; the relative gets it, in the profile, a source and
+        the research file, whatever the line ends."""
+        from _lib import (
+            PERSON_PURPOSE_BLOCK, PROOF_PURPOSE_BLOCK, RESEARCH_PURPOSE_BLOCK,
+            SOURCE_PURPOSE_BLOCK)
+        quote = '\n> "He was the kindest man in Fairview."\n\n'
+        for source_notice in (SOURCE_PURPOSE_BLOCK, PROOF_PURPOSE_BLOCK):
+            for nl in ('\n', '\r\n'):
+                for is_person, title, notice in (
+                        (True, '# Test Person\n\n', PERSON_PURPOSE_BLOCK),
+                        (False, '# Research\n\n', RESEARCH_PURPOSE_BLOCK),
+                        (False, '', source_notice)):
+                    with self.subTest(notice=notice[:40], nl=nl):
+                        text = f'---\nid: x\n---\n\n{title}{notice}{quote}## Notes\nA note.\n'
+                        self.assertEqual(
+                            text.replace(notice + '\n', '').replace('\n', nl),
+                            packet._strip_scaffolding_blocks(
+                                text.replace('\n', nl), is_person_profile=is_person))
+
+    def test_his_own_quotation_where_the_notice_was_ships_with_the_copy(self):
+        text = '---\nid: x\n---\n\n> "He was kind."\n\n## Notes\nA note.\n'
+        self.assertEqual(text, packet._strip_scaffolding_blocks(text, is_person_profile=False))
+
     def test_summary_region_stripped_from_profile_copy(self):
         # SPEC §16: the Born/Died/.../Children lines under the title are a
         # generated region read from the index with none of the packet's

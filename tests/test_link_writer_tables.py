@@ -16,7 +16,10 @@ here:
     the written files it gave before, on the example archive and on a copy
     with merged people and sources, and it walks sources/ once;
   * the merged-record table is the one the full parse built, and only the
-    sources whose frontmatter names another source are parsed.
+    sources whose frontmatter names another source are parsed;
+  * a source or person merge, a rename and `fha lint --fix-ids` look up every
+    claim link they meet in one pass over sources/, with the same preview and
+    files as one pass per link, and make no pass when no claim is linked.
 
 Temp copies throughout; the example archive itself is never written.
 """
@@ -35,7 +38,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
 import _lib  # noqa: E402
+import confirm  # noqa: E402
+import lint  # noqa: E402
 import normalize_links  # noqa: E402
+import person  # noqa: E402
+import source  # noqa: E402
 from _lib import (  # noqa: E402
     ClaimTable,
     LinkWriter,
@@ -207,6 +214,26 @@ class ClaimTableTests(unittest.TestCase):
         self.assertEqual(table.find(ids), locate_claim_records(self.root, ids))
         self.assertEqual(table.find([CLAIM])[CLAIM][0].name, 'second-copy_s-zzzzzzzzz6.md')
 
+    def test_a_long_list_of_claims_gets_the_answers_of_single_lookups(self):
+        # A long list is matched by reading the ids off each file; the answer
+        # must be the one asking for each id alone gives, for an id only the
+        # prose names, one held twice, one nobody holds, and one whose text
+        # begins inside another run of id characters.
+        (self.root / 'sources/zzz/run-on_s-zzzzzzzzzb.md').write_text(
+            '---\nid: s-zzzzzzzzzb\n---\n\n## Claims\n\n```yaml\n'
+            '- id: "c-123456789c-abcdefghjk"\n  value: not a claim id\n'
+            '- id: c-abcdefghjk\n  type: note\n  value: held\n```\n', encoding='utf-8')
+        padding = [f'c-{n:010d}' for n in range(_lib._CLAIM_SCAN_MANY)]
+        ids = _all_claim_ids(self.root) + ['c-zzzzzzzzz8', 'c-123456789c']
+        ids = [i for i in ids if _lib._CLAIM_ID_BYTES_RE.fullmatch(i.encode())]
+        self.assertIn('c-abcdefghjk', ids)
+        alone = {}
+        for cid in ids:
+            alone.update(locate_claim_records(self.root, [cid]))
+        self.assertEqual(locate_claim_records(self.root, ids + padding), alone)
+        # One id of another shape in the list, and every answer still stands.
+        self.assertEqual(locate_claim_records(self.root, ids + padding + ['c-odd']), alone)
+
     def test_a_written_source_saved_as_upper_case_md_is_read_again(self):
         # A source a Windows tool saved as `.MD`: once normalize-links writes
         # it, its claims must still be found, or later links to them are
@@ -274,6 +301,96 @@ class NormalizeLinksSameOutputTests(unittest.TestCase):
         # The rewritten claim links still name their sources' files.
         self.assertIn('[[second-copy_s-zzzzzzzzz6#Claims|c-zzzzzzzzz7]]',
                       (root / 'notes/second.md').read_text(encoding='utf-8'))
+
+
+@contextlib.contextmanager
+def _counting_passes():
+    """The number of times sources/ is walked for claims, as a one-item list."""
+    passes = [0]
+    real = _lib._claim_scan_paths
+
+    def counting(sources_dir):
+        passes[0] += 1
+        return real(sources_dir)
+
+    with mock.patch.object(_lib, '_claim_scan_paths', counting):
+        yield passes
+
+
+class OnePassPerRenameTests(unittest.TestCase):
+    """Merging two records in an archive kept in Obsidian took many minutes on
+    7,500 sources, because each file with claim links not seen yet had every
+    source read again. Each verb now asks for all of them at once."""
+
+    # (name, passes allowed, the verb). A person merge asks twice: once for
+    # the lines it writes itself, once for the links across the archive.
+    VERBS = [
+        ('source merge', 1, lambda root, dry: source.run_source_merge(
+            root, load_fha_yaml(root), 's-fa1234567b', 's-fb2345678c', dry_run=dry)),
+        ('person rename', 1, lambda root, dry: person.run_rename(
+            root, TOM, 'Thomas E. Hartley', dry_run=dry)),
+        ('confirm merge', 2, lambda root, dry: confirm.run_confirm_merge(
+            root, person_merged='p-fa7541e871', into=TOM, reason='one person', dry_run=dry)),
+        ('lint --fix-ids', 1, lambda root, dry: lint.run_lint(
+            root, load_fha_yaml(root), fix_ids=True, dry_run=dry)),
+    ]
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='fha-onepass-'))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.base = _merged_fixture(self.tmp / 'base')
+        (self.base / 'sources/other/grandmas-album.md').write_text(
+            '---\ntitle: Grandma album\nsource_type: other\n---\n\n# Grandma album\n\n'
+            '## Notes\n\nPhotos from the farm.\n', encoding='utf-8')
+        with (self.base / 'notes/second.md').open('a', encoding='utf-8') as fh:
+            fh.write('\nSee [[grandmas-album|her album]].\n')
+
+    def _run(self, verb, dry, *, one_by_one=False):
+        """(passes, messages, files) of one run on a fresh copy."""
+        root = self.tmp / 'run'
+        shutil.copytree(self.base, root)
+        # `one_by_one` gives the lookups as they were: one per link line.
+        lookup = (mock.patch.object(LinkWriter, 'find_claim_links', lambda self, texts: None)
+                  if one_by_one else contextlib.nullcontext())
+        try:
+            with mock.patch.object(lint, 'mint_ids', lambda *a, **k: ['s-h7tsyf48ny']), \
+                    lookup, _counting_passes() as passes:
+                result = _quiet(verb, root, dry)
+            said = [(m.level, m.text) for m in result.messages]
+            return passes[0], (said, result.data.get('progress')), _tree(root)
+        finally:
+            shutil.rmtree(root)
+
+    def test_each_verb_reads_the_sources_once_for_all_its_claim_links(self):
+        for name, allowed, verb in self.VERBS:
+            for dry in (True, False):
+                with self.subTest(name, dry_run=dry):
+                    passes, _said, _files = self._run(verb, dry)
+                    self.assertGreater(passes, 0, 'the fixture links claims')
+                    self.assertLessEqual(passes, allowed)
+
+    def test_the_preview_and_the_files_are_those_of_one_lookup_per_link(self):
+        for name, allowed, verb in self.VERBS:
+            for dry in (True, False):
+                with self.subTest(name, dry_run=dry):
+                    _n, said, files = self._run(verb, dry)
+                    old_n, old_said, old_files = self._run(verb, dry, one_by_one=True)
+                    self.assertGreater(old_n, allowed)
+                    self.assertEqual(said, old_said)
+                    self.assertEqual(files, old_files)
+
+    def test_no_pass_when_no_link_names_a_claim(self):
+        for path in _lib.link_record_files(self.base):
+            text = path.read_text(encoding='utf-8')
+            path.write_text(re.sub(r'(?i)\[\[[^\]]*\bc-[0-9a-z]{10}[^\]]*\]\]', '', text),
+                            encoding='utf-8')
+        root = self.base
+        links = _lib.rename_link_writer(root, load_fha_yaml(root), [TOM],
+                                        stems={TOM: 'hartley__thomas_e_p-de957bcda1'})
+        with _counting_passes() as passes:
+            edits = _lib.plan_rename_links(root, links)
+        self.assertTrue(edits)
+        self.assertEqual(passes[0], 0)
 
 
 class SurvivorTableTests(unittest.TestCase):

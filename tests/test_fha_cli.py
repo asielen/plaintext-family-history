@@ -216,6 +216,15 @@ class SearchCheckAliasTests(unittest.TestCase):
         self.assertIn('search', text)
         self.assertIn('check', text)
 
+    def test_example_commands_each_keep_their_own_line_in_help(self) -> None:
+        # Run together, "fha packet <p-id> Build the packet" reads as one command.
+        for argv, line in ((['packet', '--help'], '  fha packet <p-id> --dry-run '),
+                           (['views', '--help'], '  fha views timeline <p-id> ')):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+                fha.main(argv)
+            self.assertTrue(any(ln.startswith(line) for ln in out.getvalue().splitlines()), argv)
+
 
 if __name__ == '__main__':
     unittest.main()

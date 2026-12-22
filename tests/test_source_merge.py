@@ -720,6 +720,23 @@ class HandWrittenTextTests(MergeTestCase):
         # The scaffold's purpose block is not copied a second time.
         self.assertEqual(body.count("This source's record"), 1)
 
+    def test_a_quotation_typed_under_the_notice_is_kept(self) -> None:
+        from _lib import SOURCE_PURPOSE_BLOCK
+        keeper, retiree = self._letters()
+        head = retiree.read_text(encoding='utf-8')
+        head, claims = head.split('## Claims', 1)
+        front = head[:head.index('---', 3) + 3]
+        retiree.write_text(
+            f'{front}\n\n{SOURCE_PURPOSE_BLOCK}\n> Written the week after the funeral.\n\n'
+            f'## Claims{claims}', encoding='utf-8')
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        body = keeper.read_text(encoding='utf-8')
+        self.assertIn('> Written the week after the funeral.', body)
+        self.assertEqual(body.count("This source's record"), 1)
+
     def test_a_private_fence_across_a_heading_stays_whole(self) -> None:
         secret = 'Uncle Fred was not her father; the family never spoke of it.'
         keeper, retiree = self._letters()

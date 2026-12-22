@@ -274,7 +274,9 @@ from _lib import (
     append_file_entry_to_record,
     append_paragraph_to_section,
     source_notes_is_unfilled,
+    PROOF_PURPOSE_BLOCK,
     SOURCE_NOTES_PLACEHOLDER,
+    strip_purpose_block,
     claims_edit_problem,
     configure_utf8_stdout,
     EXIT_CLEAN,
@@ -2525,26 +2527,10 @@ def _frontmatter_comment_pairs(lines: list[str]) -> list[tuple[str, str]]:
     return out
 
 
-def _is_source_purpose_block(block: list[str]) -> bool:
-    """Is this run of `>` lines the scaffold's purpose block (SPEC §16a)?
-    Matched by its signature, as `_lib` matches the person one; any other
-    blockquote is the human's own and is kept."""
-    return "This source's record" in ' '.join(block)
-
-
 def _without_purpose_block(preamble: list[str]) -> list[str]:
-    """The prose above a record's first section, less the purpose block."""
-    out: list[str] = []
-    run: list[str] = []
-    for ln in preamble + ['']:
-        if ln.lstrip().startswith('>'):
-            run.append(ln)
-            continue
-        if run and not _is_source_purpose_block(run):
-            out.extend(run)
-        run = []
-        out.append(ln)
-    return _trimmed(out[:-1])
+    """The prose above a record's first section, less the notice the tools
+    wrote (SPEC §16a); a quotation typed under it is the human's."""
+    return _trimmed(strip_purpose_block('\n'.join(preamble)).split('\n'))
 
 
 def _open_fence_depth(text: str) -> int:
@@ -3718,17 +3704,6 @@ def run_source_clear_needs_info(archive_root: Path, source_id: str, *, dry_run: 
 
 _PROOF_SECTIONS = ('The question', 'The evidence', 'The reasoning', 'Conclusion')
 
-# The first thing he reads in a new proof. The ordinary source block says
-# `fha process` made the file for one piece of evidence, which is not true
-# here. Packet and site strip any blockquote in this position, so this one
-# stays home the same way.
-_PROOF_PURPOSE_BLOCK = (
-    "> **This proof argument - yours to write.** Your reasoning, in your own "
-    "words, on one question the records do not answer by themselves. "
-    "`fha source new` started this file; everything below is yours to write "
-    "and correct."
-)
-
 _NEW_REFUSE_OTHER_TYPE = (
     'Other kinds of source start from a document or a photo. Put the file in '
     'the inbox and run `fha process <file>`.')
@@ -3757,7 +3732,7 @@ def _proof_record_text(sid: str, title: str, date: str, people: list[str],
         lines.append('people: []')
     lines += [
         f'created: {datetime.date.today().isoformat()}',
-        '---', '', _PROOF_PURPOSE_BLOCK, '', '## Claims', '```yaml', '```', '',
+        '---', '', PROOF_PURPOSE_BLOCK, '', '## Claims', '```yaml', '```', '',
     ]
     for heading in _PROOF_SECTIONS:
         lines += [f'## {heading}', '']

@@ -288,6 +288,7 @@ from _lib import (
     EXIT_FAILURE,
     EXIT_WARNINGS,
     FRONT_RE,
+    fm_key_pattern,
     FhaConfigError,
     Result,
     apply_private_fence,
@@ -338,6 +339,7 @@ from _lib import (
     strip_generational_suffix,
     strip_link_wrapper,
     strip_unaccepted_drafts,
+    strip_purpose_block,
     strip_unfilled_person_sections,
     strip_generated_region,  # cut the profile's generated summary region (SPEC §16)
     SUMMARY_REGION,
@@ -936,16 +938,18 @@ def _redact_frontmatter_files_field(fm_text: str) -> tuple[str, int] | None:
     return fm_text[:key_end] + new_block + fm_text[block_end:], redacted
 
 
-_ORIGINAL_KEY_RE = re.compile(r'original[ \t]*:')
-_NEEDS_INFO_KEY_RE = re.compile(r'needs_info(?:_reason)?[ \t]*:')
-_EXTERNAL_REVIEWED_KEY_RE = re.compile(r'external_reviewed[ \t]*:')
+_NEEDS_INFO_KEY_RE = re.compile(f'{fm_key_pattern("needs_info")}|{fm_key_pattern("needs_info_reason")}')
+_ORIGINAL_KEY_RE = re.compile(fm_key_pattern('original'))
+_EXTERNAL_NOTES_KEY_RE = re.compile(
+    f'{fm_key_pattern("external_reviewed")}|{fm_key_pattern("external_duplicates")}')
 
 
-def _strip_external_reviewed(text: str) -> str:
-    """Leave `external_reviewed:` (SPEC A.7) out of the profile copy: the days
-    he last looked at other sites are his research notes, and mean nothing
+def _strip_external_notes(text: str) -> str:
+    """Leave `external_reviewed:` and `external_duplicates:` (SPEC A.7) out of
+    the profile copy: the days he last looked at other sites, and the second
+    pages he means to clean up there, are his research notes and mean nothing
     to the relative who gets the packet."""
-    return _strip_top_level_key(text, _EXTERNAL_REVIEWED_KEY_RE)
+    return _strip_top_level_key(text, _EXTERNAL_NOTES_KEY_RE)
 
 
 def _strip_source_original(text: str) -> str:
@@ -1042,7 +1046,7 @@ def _strip_frontmatter_list_entries(
     present but its entries cannot be safely matched to their lines - the
     caller must fail closed."""
     lines = fm_text.splitlines(keepends=True)
-    key_re = re.compile(rf'^{re.escape(key)}\s*:\s*(.*)$')
+    key_re = re.compile(rf'^{fm_key_pattern(key)}\s*(.*)$')
     key_idx = None
     key_start = 0
     inline_rest = ''
@@ -1157,7 +1161,7 @@ def _strip_frontmatter_scalar_key(fm_text: str, key: str, should_strip) -> tuple
     absent or kept; None when the key's lines do not read as YAML (the
     caller fails closed)."""
     lines = fm_text.splitlines(keepends=True)
-    key_re = re.compile(rf'^{re.escape(key)}\s*:')
+    key_re = re.compile(rf'^{fm_key_pattern(key)}')
     offset = 0
     for i, line in enumerate(lines):
         if not line.startswith((' ', '\t')) and key_re.match(line):
@@ -1360,9 +1364,7 @@ def _strip_emptied_sections(text: str) -> str:
     private-fence and draft passes have run - a `## Research Notes` that held
     only fenced prose must ship like a section never written, not as a bare
     heading promising the relative something. Body-bounded, and ONLY the
-    unfilled-section rule: re-running the whole `_strip_scaffolding_blocks`
-    would re-anchor its purpose-block match and could eat a human's own
-    blockquote that now sits where the purpose block was."""
+    unfilled-section rule: the purpose block is already gone by then."""
     fm = FRONT_RE.match(text)
     body_start = fm.end() if fm else 0
     return text[:body_start] + strip_unfilled_person_sections(text[body_start:])
@@ -1418,44 +1420,6 @@ def _strip_profile_drafts(text: str) -> tuple[str, int, int, str | None]:
     drafts = sum(1 for m in _AI_DRAFT_MARK_RE.finditer(body)
                  if not any(fs <= m.start() and m.end() <= fe for fs, fe in fences))
     return text[:body_start] + stripped, drafts, private_count, None
-
-
-# A purpose block (SPEC §16a, #75) is a blockquote whose every line starts
-# `> ` - but a hand-authored `>` reply-quote is the SAME shape (a whole
-# paragraph of consecutive `>`-prefixed lines), so this can only be told
-# apart from one by POSITION, never by shape alone: the purpose block is
-# always the very first thing in the body - straight after the frontmatter
-# for a source record (no H1), or straight after the H1 for a person/
-# research record (SPEC §16a/§21b). `_purpose_block_prefix_end` finds that
-# position; the match below is anchored there via `pos`, never a bare
-# `re.search`/`sub(count=1)` over the whole body, so a human's own
-# blockquote written later - quoting an obituary in `## Biography`, say - is
-# never mistaken for this one. Matches the block plus the one blank line
-# that always follows it, so removing it never leaves a stray gap.
-_PURPOSE_BLOCK_RE = re.compile(r'^(?:>[^\n]*\n)+\n?', re.M)
-
-
-def _purpose_block_prefix_end(body: str) -> int:
-    """Return the index in `body` (already past the frontmatter) where a
-    purpose block would begin if this record has one.
-
-    Skips any leading blank lines (a source record's body opens directly
-    with a blank line then the block; a person/research record's opens with
-    a blank line, the H1, then another blank line before the block - and a
-    record that happens to be missing one of those blank lines must still
-    resolve to the same spot) then, if what follows is an H1 line (`# `,
-    never `## `), skips past it and any blank lines after it too. Whatever
-    position remains is where `_PURPOSE_BLOCK_RE` is anchored - not searched
-    for - next."""
-    i, n = 0, len(body)
-    while i < n and body[i] in '\r\n':
-        i += 1
-    if body[i:i + 2] == '# ':
-        nl = body.find('\n', i)
-        i = n if nl == -1 else nl + 1
-        while i < n and body[i] in '\r\n':
-            i += 1
-    return i
 
 
 # The ## Sources GENERATED-BEGIN/END region (#76), matched by its OWN heading
@@ -1576,14 +1540,9 @@ def _strip_scaffolding_blocks(text: str, *, is_person_profile: bool) -> str:
     block stripped and nothing else.
 
     Bounded to the BODY (never the frontmatter) the same way `_strip_profile_
-    drafts` bounds itself. The purpose-block match is POSITION-anchored, not
-    a bare first-match `sub(count=1)` over the whole body: it only ever
-    strips a blockquote run sitting immediately after the H1 (person/
-    research) or immediately after the frontmatter (source, which has no
-    H1) - never one found merely by searching forward, which would also
-    match - and silently eat - a human's own blockquote written later in
-    their Biography (a quoted obituary, letter, or inscription is common
-    genealogical prose, and looks identical in shape to this block).
+    drafts` bounds itself. The purpose block goes by its own words
+    (`_lib.strip_purpose_block`), so a quotation he typed under it, or where
+    it used to be, ships like the rest of his writing.
     """
     # A file-name link (SPEC §18 `links: obsidian`) carries the record's name
     # in the target; the copy reads every link in the ID form, as an `id`-mode
@@ -1599,11 +1558,7 @@ def _strip_scaffolding_blocks(text: str, *, is_person_profile: bool) -> str:
         # privacy filtering, so it stays home like `## Sources`.
         body = strip_generated_region(body, SUMMARY_REGION)
         body = strip_unfilled_person_sections(body)
-    prefix_end = _purpose_block_prefix_end(body)
-    block = _PURPOSE_BLOCK_RE.match(body, prefix_end)
-    if block:
-        body = body[:prefix_end] + body[block.end():]
-    return text[:body_start] + body
+    return text[:body_start] + strip_purpose_block(body)
 
 
 _REQUIRED_TABLES = (
@@ -3293,7 +3248,7 @@ def _rewrite_people_key(text: str, fm, kept: list, key: str = 'people') -> str |
     nl = '\r\n' if '\r\n' in fm_text else '\n'
     lines = fm_text.split('\n')
     start = next((k for k, line in enumerate(lines)
-                  if re.match(rf'{re.escape(key)}\s*:', line)), None)
+                  if re.match(fm_key_pattern(key), line)), None)
     if start is None:
         return None
     end = start + 1
@@ -4181,7 +4136,7 @@ def _packet_payload(
                     'will point at the problem), then rebuild the packet.'
                 )
             redacted_profile_text, hidden_name_count, guess_count = profile_redaction
-            redacted_profile_text = _strip_external_reviewed(redacted_profile_text)
+            redacted_profile_text = _strip_external_notes(redacted_profile_text)
             # #75/#76/#125: the purpose block, the `## Sources` region and
             # never-written sections are scaffolding for the working
             # archive, not content for the family. Cut FIRST, from the
@@ -4800,6 +4755,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
         'packet',
         help='Build a person export packet (profile, timeline, sources, files, photos) and zip it.',
         description=_CLI_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument('person_id', metavar='p-id', help='Curated person to export.')
     p.add_argument('-o', '--out', metavar='PATH', dest='out',

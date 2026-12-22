@@ -20,6 +20,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import zipfile
 import zlib
 from pathlib import Path
 from unittest import mock
@@ -28,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
 import capture
+import index
 import lint
 import packet
 import process
@@ -675,6 +677,31 @@ class MarkTests(LooseBase):
         self.assertNotIn('needs_info', out)
         self.assertNotIn('bare file', out)
         self.assertIn('created:', out)
+
+    def test_no_packet_holds_the_mark_however_the_field_name_is_typed(self) -> None:
+        archive = self.archive.parent / 'example'
+        shutil.copytree(ROOT / 'example-archive', archive, ignore=shutil.ignore_patterns('generated', '.cache'))
+        for number, name in enumerate(('census/1880-census-fairview-hartley-household_s-4f5f215e60.md',
+                                       'newspaper/1871-marriage-notice-fairview_s-ea61339378.md',
+                                       'other/hartley-family-notes_s-fa1234567b.md')):
+            record = archive / 'sources' / name
+            quote = ('"', "'", '')[number]
+            text = record.read_text(encoding='utf-8')
+            self.assertTrue(text.startswith('---\n'))
+            record.write_text(f'---\n{quote}needs_info{quote}: true\n{quote}needs_info_reason{quote}: '
+                              'filed from a bare file\n' + text[4:], encoding='utf-8')
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            index.build_index(archive, {})
+            made = packet.run_packet(archive, 'p-de957bcda1', archive.parent / 'out', no_photos=True)
+        self.assertEqual(made['status'], 'ok', made['messages'])
+        copies = {p.name: p.read_bytes() for p in made['packet_dir'].rglob('*') if p.is_file()}
+        with zipfile.ZipFile(made['zip_path']) as zf:
+            zipped = {name: zf.read(name) for name in zf.namelist()}
+        for held in (copies, zipped):
+            for sid in (b's-4f5f215e60', b's-ea61339378', b's-fa1234567b'):
+                self.assertTrue(any(b'id: ' + sid in data for data in held.values()), sid)
+            self.assertEqual([name for name, data in held.items()
+                              if b'needs_info' in data or b'bare file' in data], [])
 
 
 class BundleLeftoverTests(LooseBase):
