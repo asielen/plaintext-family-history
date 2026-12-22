@@ -137,8 +137,8 @@
   --shadow-photo: none;                 /* nothing floats */
 
   /* — Layout — */
-  --measure:       68ch;      /* facts and lists */
-  --measure-prose: 48.75rem;  /* narrative, 780px */
+  --measure-prose: 48.75rem;  /* anything read as sentences, 780px */
+  --measure:       var(--measure-prose);   /* the same line, under its older name */
   --content-max:   73.75rem;  /* the sheet, 1180px */
   --figure-max:    40rem;     /* a centred figure, 640px */
   --sheet-pad-top: var(--space-6);           /* the sheet's padding above its first line */
@@ -237,6 +237,11 @@ h1 { font-family: var(--font-display); font-weight: 900; font-size: var(--text-3
      line-height: 1.1; margin-bottom: var(--space-4); text-wrap: balance; }
 h2 { font-family: var(--font-serif); font-weight: 700; font-size: var(--text-2xl); margin-top: var(--space-7); }
 h3 { font-family: var(--font-serif); font-weight: 700; font-size: var(--text-xl); margin-top: var(--space-6); }
+/* A person's page has a dozen sections, so only the two a relative comes for,
+   Family and Life story, are set large; the rest step down a size. */
+:where(article.person) h2 { font-size: var(--text-xl); }
+:where(article.person) :where(.section-family, .section-life-story) > h2:not(.facts-head) { font-size: var(--text-2xl); }
+:where(article.person) h3 { font-size: var(--text-lg); margin-top: var(--space-5); }
 h4 { font-family: var(--font-sans);  font-weight: 700; font-size: var(--text-base); margin-top: var(--space-5); }
 
 p { margin: 0 0 var(--space-4); max-width: var(--measure); }
@@ -542,7 +547,7 @@ ul.pcards.home-story { margin: 0; grid-template-columns: minmax(0, 1fr); }
 .home-news h3 { font-family: var(--font-sans); font-size: var(--text-base); margin: 0 0 var(--space-2); }
 /* The wide picture card (T7, the mock-up's story card): the picture at the
    left, the words beside it; it stacks on a phone. */
-ul.pcards.is-wide { grid-template-columns: minmax(0, 1fr); max-width: 52rem; }
+ul.pcards.is-wide { grid-template-columns: minmax(0, 1fr); max-width: var(--measure-prose); }
 @media (min-width: 36rem) {
   ul.pcards.is-wide .pcard { flex-direction: row; }
   ul.pcards.is-wide .pcard-pic { flex: 0 0 40%; aspect-ratio: 4 / 3; }
@@ -575,7 +580,7 @@ ul.cal-news[hidden] { display: none; }
 .cal-news-unchecked { font-size: var(--text-xs); color: var(--muted); margin: var(--space-1) 0 0; }
 /* A discovery as a card (Z1): the proving record's picture, the day, the
    headline, what was found and the links behind it. */
-ul.disc-cards { list-style: none; padding: 0; margin: 0 0 var(--space-5); display: grid; gap: var(--space-4); max-width: 52rem; }
+ul.disc-cards { list-style: none; padding: 0; margin: 0 0 var(--space-5); display: grid; gap: var(--space-4); }
 .disc-card { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: var(--space-4); align-items: start;
              border-top: 1px solid var(--rule); padding-top: var(--space-3); }
 .disc-card:not(:has(.disc-pic)) { grid-template-columns: minmax(0, 1fr); }
@@ -648,7 +653,7 @@ figure.embed figcaption, figcaption { font-style: italic; font-size: var(--text-
 /* Key facts: a label and its value per row, rows on light rules, the whole
    block under a thick black rule. Record summaries and metadata lists. */
 dl.meta, .summary { display: grid; grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);
-                    margin: var(--space-5) 0; border-top: var(--rule-heavy); max-width: 52rem; }
+                    margin: var(--space-5) 0; border-top: var(--rule-heavy); max-width: none; }
 dl.meta dt, dl.meta dd, .summary dt, .summary dd {
   margin: 0; padding: 0.625rem 0; border-bottom: 1px solid var(--rule); }
 dl.meta dt, .summary dt { display: flex; gap: var(--space-2); align-items: baseline;
@@ -769,7 +774,7 @@ ul.search-list li { margin: 0; padding: 0.5em 0; border-bottom: 1px solid var(--
 .index-picker { display: inline-flex; align-items: baseline; gap: var(--space-2); }
 .index-picker input { width: 14rem; max-width: 60vw; font-size: max(1rem, 16px); }
 .index-count { color: var(--muted); font-size: var(--text-sm); margin: var(--space-4) 0 var(--space-2); }
-ul.index-rows { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: 60rem; }
+ul.index-rows { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: none; }
 ul.index-rows li { margin: 0; }
 .index-row { display: flex; gap: var(--space-4); align-items: baseline; padding: 0.55em 0;
              border-bottom: 1px solid var(--rule); }
@@ -871,7 +876,7 @@ button.ctl:hover { border-color: var(--ink); }
    page size. It stays at the top of the screen while the list scrolls. On a
    phone it folds to the search field and a "Filters" button. */
 .fbar { position: sticky; top: 0; z-index: 15; display: flex; flex-direction: column; gap: var(--space-2);
-        max-width: 60rem; margin: var(--space-4) 0 var(--space-3); padding: var(--space-3);
+        margin: var(--space-4) 0 var(--space-3); padding: var(--space-3);
         background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius-md); }
 /* A bar drawn before its script (filter_bar reserve=true) keeps its place
    but looks dimmed until the controls work. */
@@ -914,13 +919,13 @@ button.ctl:hover { border-color: var(--ink); }
 }
 /* The pages of a list, under it; "Show 60 more" under a list that grows. */
 .pager { display: flex; align-items: center; justify-content: center; gap: var(--space-3);
-         max-width: 60rem; margin: var(--space-4) 0; font-size: var(--text-sm); }
+         margin: var(--space-4) 0; font-size: var(--text-sm); }
 .pager-at { color: var(--muted); font-variant-numeric: tabular-nums; }
 .list-more { display: flex; margin: var(--space-4) auto; }
 .list-more[hidden] { display: none; }
 /* Nothing matches: the page's charm, one plain sentence, "Clear filters",
    where the list would be, its rule lined up with the filter bar's edges. */
-.list-empty { max-width: 60rem; margin-inline: 0; padding: var(--space-6) var(--space-3); text-align: center; color: var(--ink-soft);
+.list-empty { max-width: none; margin-inline: 0; padding: var(--space-6) var(--space-3); text-align: center; color: var(--ink-soft);
               border-top: var(--rule-heavy); }
 .list-empty[hidden] { display: none; }
 .list-empty-charm { display: block; width: auto; height: 3.25rem; margin: 0 auto var(--space-3); opacity: 0.85; }
@@ -934,7 +939,7 @@ button.ctl:hover { border-color: var(--ink); }
    title with kind, where held and people under it; the facts, a red mark
    when some differ from a person's page. The same row in every list of
    records. On a phone the date sits over the title. */
-ul.rrows, ul.prows { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: 60rem; }
+ul.rrows, ul.prows { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: none; }
 ul.rrows > li, ul.prows > li { margin: 0; }
 .rrow { display: grid; grid-template-columns: 3rem 8.5rem minmax(0, 1fr) auto; grid-template-areas: "pic date main n";
         column-gap: var(--space-3); align-items: center; padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
@@ -1001,7 +1006,7 @@ ul.rrows > li, ul.prows > li { margin: 0; }
 .index-actions .ctl { text-decoration: none; color: var(--ink); }
 .index-actions .ctl:hover { border-color: var(--ink); }
 .index-actions .ctl:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-ul.sgroups { list-style: none; padding: 0; margin: 0; max-width: 60rem; border-top: var(--rule-heavy); }
+ul.sgroups { list-style: none; padding: 0; margin: 0; max-width: none; border-top: var(--rule-heavy); }
 .sgroups > li { margin: 0; border-bottom: 1px solid var(--rule); }
 .sgroup-head { display: flex; align-items: center; gap: var(--space-3); margin: 0; min-height: 2.75rem; max-width: none; }
 .sgroup-name { font-weight: 700; }
@@ -1046,12 +1051,12 @@ ul.sgroup-paper { list-style: none; margin: 0 0 var(--space-3); padding: 0 0 0 v
 
 /* A soft box: a quiet block where a list would be when there is nothing to
    list. */
-.soft-box { max-width: 40rem; padding: var(--space-5) var(--space-5); background: var(--surface); border: 1px solid var(--rule);
+.soft-box { max-width: var(--measure-prose); padding: var(--space-5) var(--space-5); background: var(--surface); border: 1px solid var(--rule);
             border-radius: var(--radius-md); color: var(--ink-soft); }
 .soft-box p { margin: 0; }
 
 /* How to read the dates: what you see, what it means, an example. */
-.table-wrap { max-width: 50rem; overflow-x: auto; margin: var(--space-4) 0; }
+.table-wrap { overflow-x: auto; margin: var(--space-4) 0; }
 table.date-marks { width: 100%; border-collapse: collapse; }
 table.date-marks th, table.date-marks td { text-align: left; vertical-align: top; padding: var(--space-3) var(--space-3);
                                            border-bottom: 1px solid var(--rule); font-weight: 400; }
@@ -1067,7 +1072,7 @@ table.date-marks strong { font-variant-numeric: tabular-nums lining-nums; }
 
 /* Where the records differ: a block for each fact, its versions side by
    side with an "or" between. */
-.records-differ-person { margin: var(--space-5) 0; max-width: 60rem; }
+.records-differ-person { margin: var(--space-5) 0; }
 .records-differ-person ul.prows { margin-bottom: var(--space-3); }
 .differ-block { margin: 0 0 var(--space-4) var(--space-5); padding: var(--space-3) var(--space-4); background: var(--surface);
                 border: 1px solid var(--rule); border-radius: var(--radius-md); }
@@ -1158,7 +1163,7 @@ img[src$="symbols/page-photo.svg"]:not(.page-symbol):not(.pcard-charm) {
    or keyboard focus; the last tile may be words on the soft ground ("+5
    more", "Open gallery"), as tall as the row. */
 ul.pcards.pcards-strip { --strip-h: 9rem; display: flex; flex-wrap: wrap; gap: var(--space-2);
-                         max-width: 60rem; margin-top: var(--space-3); }
+                         margin-top: var(--space-3); }
 @media (max-width: 40rem) { ul.pcards.pcards-strip { --strip-h: 6.5rem; } }
 .pcard.is-strip { border: 0; background: var(--surface-sunken); height: calc(var(--strip-h) + var(--cap-h, 0px)); max-width: 100%; }
 .pcard.is-strip .pcard-pic { position: relative; aspect-ratio: auto; height: var(--strip-h); flex: none; }
@@ -1952,10 +1957,6 @@ article.source h2 { font-size: var(--text-lg); margin-top: var(--space-6); }
    "The argument" as small headings, so the section's title reads first. */
 article.source .proof-argument .prose h3 { font-family: var(--font-sans); font-size: var(--text-base); margin: var(--space-5) 0 var(--space-2); }
 .source-facts > .section:first-child > h2:first-child { margin-top: 0; }
-/* Every list on the page ends where the facts and the citation end. */
-article.source ul.prows, article.source ul.rrows { max-width: none; }
-/* A place's Sources end where its Photographs heading and its facts end. */
-article.place ul.rrows { max-width: none; }
 /* A mark stays with its words; the long "no mark" sentence wraps, so it never
    pushes a phone's page sideways. */
 .mark-legend .legend-item { white-space: nowrap; }
@@ -2135,7 +2136,6 @@ dl.summary dt:target, dl.summary dt:target + dd { background: color-mix(in srgb,
    closed. The control is a <details>, so it works with no script; it and the
    decade jump are the site's own .ctl. A browser without :has() shows the
    whole list. Nothing hides a row on paper: every row prints. */
-.stories-fold { max-width: 60rem; }
 @media screen { .stories-fold:has(.stories-more:not([open])) .np-rest { display: none; } }
 .stories-more { margin-top: var(--space-3); }
 .stories-more > summary { cursor: pointer; list-style: none; width: fit-content; font-weight: 600; }
@@ -2234,7 +2234,7 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 
 /* Place-page embedded map (OpenStreetMap iframe). A plain frame; degrades to an empty ruled frame when offline (the Map row in Key facts
    beside it always works). */
-.place-map { margin: var(--space-4) 0 var(--space-6); max-width: var(--measure); }
+.place-map { margin: var(--space-4) 0 var(--space-6); max-width: none; }
 .place-map iframe { display: block; width: 100%; height: 20rem; border: 1px solid var(--rule-strong); }
 /* An event page's rail: "Part of a series", the other events in date
    order on light rules, this one in bold with no fill. */
@@ -2246,7 +2246,7 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
                font-variant-numeric: tabular-nums; }
 /* "What the records say": one plain sentence a record, its date at the
    left as on a person's timeline, on light rules. */
-.event-claims { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: 52rem; }
+.event-claims { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: none; }
 .event-claims li { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); align-items: baseline;
                    padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
 .event-claims .ec-date { flex: 0 0 13rem; font-variant-numeric: tabular-nums; }
@@ -2370,9 +2370,9 @@ a.fha-name:hover { color: var(--accent); }
 .person-portrait { float: right; width: var(--portrait-width); height: auto; aspect-ratio: 9 / 11; object-fit: cover;
                    border-radius: var(--radius-md); background: var(--surface-sunken);
                    margin: 0 0 var(--space-4) var(--space-5); }
-/* On a phone a short head (a name and no summary) would leave Key facts
-   squeezed into the strip beside the portrait: they start under it. */
-@media (max-width: 32rem) { .person-portrait { width: min(var(--portrait-width), 7rem); } .person-facts { clear: right; } }
+/* Key facts always start under the portrait (`clear`, below), so they reach
+   the page's right edge however short the head beside it is. */
+@media (max-width: 32rem) { .person-portrait { width: min(var(--portrait-width), 7rem); } }
 /* On the narrowest phones the portrait sits above the name, so a long name
    has the whole line and only a word longer than the line ever breaks. */
 @media screen and (max-width: 22.5rem) {
@@ -2399,7 +2399,7 @@ a.fha-name:hover { color: var(--accent); }
 .facts-head + dl.summary { margin-top: 0; }
 /* Key facts and the family sentences side by side on a wide screen; the
    family sits on its own thick rule, one sentence a line. */
-.person-facts { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+.person-facts { display: grid; clear: right; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
                 gap: 0 var(--space-6); align-items: start; }
 .person-facts > :only-child { grid-column: 1 / -1; }
 @media (max-width: 48rem) { .person-facts { grid-template-columns: minmax(0, 1fr); } }
@@ -2495,7 +2495,7 @@ a.fha-name:hover { color: var(--accent); }
 .swarm { margin-top: var(--space-6); }
 .swarm-lede { max-width: var(--measure); margin-top: 0; color: var(--ink-soft); }
 .swarm-chart { position: relative; max-width: 56rem; margin: var(--space-4) auto 0; }
-/* The words, key and size note first, then the chart across the whole
+/* The sentence and the key first, then the chart across the whole
    column, so its names are drawn large enough to read (fha-swarm.js drops
    any name that would come out under 12px; the tip and the list carry
    them all). */
@@ -2778,7 +2778,6 @@ ul.tl .tl-label { font-size: var(--text-xs); font-style: normal; font-weight: 70
 .family-pair { display: flex; flex-wrap: wrap; gap: 0 var(--space-6); align-items: flex-start; }
 .family-pair > section:first-child { flex: 999 1 34rem; min-width: 0; }
 .family-pair > .friends { flex: 1 1 18rem; }
-.family-pair > .friends h2 { font-size: var(--text-xl); }
 dl.friends-list { margin: var(--space-3) 0 0; border-top: var(--rule-heavy); }
 dl.friends-list > div { padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
 dl.friends-list dt, dl.friends-list dd { margin: 0; }
@@ -2794,7 +2793,7 @@ dl.friends-list dd { color: var(--muted); font-size: var(--text-sm); }
    the questions in a soft box; one over the other on a phone. */
 .notes-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
               gap: var(--space-5) var(--space-6); align-items: start; margin-top: var(--space-7); }
-.notes-pair h2 { margin-top: 0; font-size: var(--text-xl); }
+.notes-pair h2 { margin-top: 0; }
 /* The same room above both headings, so they sit on one line. */
 .notes-research { padding-top: var(--space-4); }
 .notes-pair ul { margin: var(--space-2) 0 0; padding-left: var(--space-5); }
@@ -2822,7 +2821,7 @@ dl.friends-list dd { color: var(--muted); font-size: var(--text-sm); }
 .record-tie { margin: 0 0 var(--space-3); color: var(--ink-soft); }
 .place-kind { margin: 0 0 var(--space-2); color: var(--ink-soft); }
 .record-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--space-6); align-items: start; }
-.record-top-rail { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.record-top-rail { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 @media (max-width: 48rem) { .record-top-rail { grid-template-columns: minmax(0, 1fr); } }
 .record-rail { margin: var(--space-5) 0 0; max-width: none; }
 .record-rail iframe { height: 16rem; }
@@ -2877,7 +2876,7 @@ dl.friends-list dd { color: var(--muted); font-size: var(--text-sm); }
 @media print { .tl-toggle, .tl-toggle-label { display: none; } }
 
 /* Index with dotted leaders — surname & place indexes, finding-aid style */
-ul.leaders, .index-list.leaders { list-style: none; padding: 0; max-width: var(--measure); }
+ul.leaders, .index-list.leaders { list-style: none; padding: 0; max-width: none; }
 ul.leaders li { display: flex; align-items: baseline; gap: 0.4rem; margin: 0.2em 0; }
 /* A name keeps to one line while it fits; a longer one wraps (min-width: 0
    lets it narrow), so a long surname never pushes a phone sideways. */
@@ -3153,8 +3152,8 @@ a.ctl:hover { border-color: var(--ink); }
 
 /* The wide drawn map across the top of a list (drawn_map with wide): the
    short wide layout on a box 40rem and up, the ordinary ones below. */
-/* As wide as the list under it (ul.prows), so the page keeps one edge. */
-.drawn-map.dm-wide { max-width: 60rem; }
+/* As wide as the list under it, so the page keeps one edge. */
+.drawn-map.dm-wide { max-width: none; }
 .dm-wide .dm-svg.dm-xl { display: none; }
 @container (min-width: 40rem) { .dm-wide .dm-svg.dm-sm, .dm-wide .dm-svg.dm-lg { display: none; }
                                 .dm-wide .dm-svg.dm-xl { display: block; } }
@@ -3241,7 +3240,7 @@ a.ctl:hover { border-color: var(--ink); }
    "Print this list" prints its own block alone. */
 /* One right edge for the heading, its buttons and the rows, and one heavy
    rule: the list's own, under the place line. */
-.grave-place { margin-top: var(--space-6); max-width: 60rem; }
+.grave-place { margin-top: var(--space-6); }
 .grave-place-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
                     gap: var(--space-2) var(--space-3); }
 .grave-place-head h2 { margin: 0 0 var(--space-1); }
@@ -3309,7 +3308,7 @@ a.ctl:hover { border-color: var(--ink); }
    read a name in: each month is its dated lines instead. The grid stays for
    a wide screen and for paper. */
 .wall-list { display: none; list-style: none; padding: 0; margin: var(--space-2) 0;
-             border-top: var(--rule-heavy); max-width: var(--measure); }
+             border-top: var(--rule-heavy); max-width: none; }
 .wall-list li { margin: 0; padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
 .wall-list .wall-day { font-weight: 700; margin-right: var(--space-2); }
 @media screen and (max-width: 40rem) {
@@ -3598,7 +3597,6 @@ table.family-children th:nth-child(2) { width: 38%; }
 .period-bar.is-switch li.pb-all { flex: 0 0 6rem; min-width: 0; }
 .period-bar.is-switch .pb-label { white-space: nowrap; }
 .period-bar.is-switch a { text-align: center; }
-.index-time .period-bar { max-width: 60rem; }
 @media print { .period-bar.is-switch button { background: none; color: var(--ink); } }
 /* ===== end of figures ===== */
 

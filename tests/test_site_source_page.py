@@ -972,7 +972,7 @@ class ReadAlongsideTests(_SourcePage):
     def test_sections_are_a_step_under_the_title_and_lists_end_with_the_facts(self):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
         self.assertRegex(css, r'article\.source h2 \{ font-size: var\(--text-lg\)')
-        self.assertRegex(css, r'article\.source ul\.prows, article\.source ul\.rrows \{ max-width: none; \}')
+        self.assertRegex(css, r'\nul\.rrows, ul\.prows \{[^}]*max-width: none; \}')
         self.assertIn('.mark-legend .legend-item { white-space: nowrap; }', css)
 
     def test_a_heading_finds_its_page_by_the_label_the_record_gives_it(self):

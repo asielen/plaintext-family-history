@@ -866,6 +866,66 @@ class PaperTests(unittest.TestCase):
 
 
 @unittest.skipUnless(CHROME, 'Chrome is not installed')
+class HeadingAndWidthTests(unittest.TestCase):
+    """A person page with a dozen sections shouted twelve times, and its
+    blocks stopped at fourteen different right edges. Two headings are large,
+    and every list, bar and rule ends where the page does."""
+
+    PAGE = ('<!doctype html><html><head><meta charset="utf-8">'
+            '<link rel="stylesheet" href="{css}"></head><body><main><article class="person">'
+            '<h1>Thomas Hartley</h1><div class="person-portrait" id="portrait"></div>'
+            '<div class="person-facts" id="facts"><section class="section section-key-facts">'
+            '<h2 class="section-heading facts-head" id="h-facts">Key facts</h2><dl class="summary" id="left"><dt>Born</dt><dd>1840</dd></dl>'
+            '</section><section class="section"><p id="right">Son of Caleb Hartley.</p></section></div>'
+            '<section class="section section-family"><h2 class="section-heading" id="h-family">Family</h2></section>'
+            '<section class="section section-life-story"><h2 class="section-heading" id="h-life">Life story</h2></section>'
+            '<section class="section section-records"><h2 class="section-heading" id="h-records">Records</h2>'
+            '<h3 id="h-sub">Newspaper stories</h3>'
+            '<ul class="rrows" data-full><li>a</li></ul><ul class="prows" data-full><li>a</li></ul>'
+            '<ul class="sgroups" data-full><li>a</li></ul><ul class="index-rows" data-full><li>a</li></ul>'
+            '<div class="fbar" data-full>bar</div><nav class="pager" data-full>1</nav>'
+            '<p class="list-empty" data-full>None</p><dl class="meta" data-full><dt>a</dt><dd>b</dd></dl>'
+            '<ul class="event-claims" data-full><li>a</li></ul><ul class="leaders" data-full><li>a</li></ul>'
+            '<ul class="disc-cards" data-full><li class="disc-card">a</li></ul>'
+            '<div class="table-wrap" data-full><table><tr><td>a</td></tr></table></div>'
+            '<p id="prose">' + 'words ' * 90 + '</p></section></article></main></body></html>')
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from _cdp import Cdp
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / 'p.html'
+            page.write_text(cls.PAGE.format(css=(ROOT / 'design' / 'styles.css').as_uri()), encoding='utf-8')
+            cdp = Cdp(CHROME, 1440, 900, shared=True)
+            try:
+                cdp.open(page.as_uri())
+                cls.got = cdp.value("""(function () {
+                    function box(id) { var r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; }
+                    var sizes = {}, full = {}, page = document.querySelector('article').getBoundingClientRect();
+                    document.querySelectorAll('h2, h3').forEach(function (h) { sizes[h.id] = parseFloat(getComputedStyle(h).fontSize); });
+                    document.querySelectorAll('[data-full]').forEach(function (e) { full[e.className] = Math.round(e.getBoundingClientRect().right); });
+                    return {sizes: sizes, full: full, page: [page.left, page.right], left: box('left'), right: box('right'),
+                            facts: box('facts'), portrait: box('portrait'), prose: box('prose')}; })()""")
+            finally:
+                cdp.close()
+
+    def test_only_family_and_life_story_are_set_large(self):
+        self.assertEqual(self.got['sizes'], {'h-facts': 17, 'h-family': 34, 'h-life': 34, 'h-records': 26, 'h-sub': 19})
+
+    def test_every_list_bar_and_table_ends_at_the_page_edge(self):
+        edge = self.got['page'][1]
+        self.assertEqual({k: v for k, v in self.got['full'].items() if abs(v - edge) > 1}, {})
+        self.assertAlmostEqual(self.got['prose'][1] - self.got['prose'][0], 780, delta=1)
+
+    def test_key_facts_and_the_family_are_two_halves_under_the_portrait(self):
+        left, right = self.got['left'], self.got['right']
+        self.assertAlmostEqual(left[1] - left[0], right[1] - right[0], delta=1)
+        self.assertAlmostEqual(right[1], self.got['page'][1], delta=1)
+        self.assertGreaterEqual(self.got['facts'][2], self.got['portrait'][3])
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
 class RecordRowAgeTests(unittest.TestCase):
     """P1: in Records, a row's age sits under its date even when the date
     wraps onto a second line, never slid left under the record number."""
