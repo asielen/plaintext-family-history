@@ -267,6 +267,9 @@ fha source clear-keyword <s-id> --keyword … [--replace-with …]   clear or co
 fha source set-primary <s-id> --file NAME          make the named photo the source's main
                             image (the fix `fha doctor` names when a record calls a
                             photo's back its main image; record-only, nothing renamed)
+fha source set <s-id> --date … --type … --citation … --repository … --add-person <p-id>   correct a
+                            source's header without opening it; --type moves the record and
+                            its documents too; prints the undo command
 fha source set-title <s-id> "TITLE"                 change a source record's title
 fha source set-display-title|set-display-note <s-id> "TEXT" [--clear]   the title and the sentence a
                             relative reads on the site (title: stays the filing title)

@@ -2192,7 +2192,7 @@ entry stays a hand edit to the record file.
 
 ## `fha source`
 
-Change a source record: note (append), edit-note (rewrite one), extract (PDF text layer), clear-keyword (fix a stray keyword), set-primary (choose the main image), set-title (rename it), set-display-title and set-display-note (what a relative reads), restrict (keep it out of what you share), merge (two records into one)
+Change a source record: note (append), edit-note (rewrite one), extract (PDF text layer), clear-keyword (fix a stray keyword), set-primary (choose the main image), set (its date, type, citation, repository, people and web links), set-title (rename it), set-display-title and set-display-note (what a relative reads), restrict (keep it out of what you share), merge (two records into one)
 
 ```text
 Update a source record directly, one field or section at a time, or merge
@@ -2375,6 +2375,39 @@ first with --dry-run.
 | `--file` `NAME` | The photo to make the main image: its filename, or its full files: path when two photos share a name. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
+
+### `fha source set`
+
+Correct a source's date, type, citation, repository, people or web links.
+
+```text
+Correct a source's date, type, citation, repository, people or web links.
+
+  fha source set s-2b3c4d5e6f --date 1888-03-02
+  fha source set s-2b3c4d5e6f --type vital-record --repository "Breton County Clerk"
+  fha source set s-2b3c4d5e6f --add-person p-de957bcda1 --remove-person p-075114a0f8
+
+Give as many as you like at once; they are written together, and the command
+that puts them back is printed. --type also moves the record and its documents
+to the folders for that type (photos stay where they are). Something that looks
+odd is written as you gave it, with a warning. Preview with --dry-run. For the
+title use set-title.
+```
+
+| Argument | What it does |
+|---|---|
+| `s-id` | The source to correct (e.g. s-2b3c4d5e6f). |
+| `--date` `DATE` | When the record was made: 1888-03-02, 1888, or words like "about 1880". |
+| `--type` `TYPE` | What kind of source it is: artifact, book, census, creative-work, directory, dna, ephemera, interview, land-record, letter, military-record, newspaper, other, photo, probate, proof-argument, vital-record, website. The record and its documents move to that type's folders. |
+| `--citation` `TEXT` | The whole citation, replacing the old one. |
+| `--repository` `TEXT` | Who holds the original. |
+| `--add-person` `P-IDS` | Someone the source is about (repeatable, or comma-separated p-ids). |
+| `--remove-person` `P-IDS` | Take someone off its people list. Claims that name them are not changed. |
+| `--add-link` `URL` | A web page that shows the record, dated today as when you looked at it (repeatable). |
+| `--remove-link` `URL` | Take a web page off (repeatable). |
+| `--clear` `FIELD` | Leave a field with no value: date, citation or repository (repeatable). |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing or moving anything. |
 
 ### `fha source set-title`
 

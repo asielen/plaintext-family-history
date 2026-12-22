@@ -10272,6 +10272,69 @@ def frontmatter_value_end(lines: list[str], index: int, end: int) -> int:
     return last + 1
 
 
+def frontmatter_with_field(
+    path: Path, text: str, before_meta: dict, key: str, fresh: list[str] | None,
+    order: Iterable[str],
+) -> tuple[str, str | None]:
+    """`text` with one top-level header key set to `fresh` (or dropped, when
+    None), as `(new_text, refusal)`: the line surgery of
+    `edit_frontmatter_field`, on its own for a writer that changes several
+    keys in one write (`fha source set`). Such a writer calls it once per key,
+    each time on the text the last call gave, and checks the final text
+    itself (`frontmatter_edit_problem`).
+
+    A header the editor cannot own with certainty (the key twice, the key
+    inside another field's value, the key written some way other than its own
+    line) comes back as a plain refusal."""
+    lines = text.split('\n')
+    bounds = frontmatter_fence_span(lines)
+    if bounds is None:
+        return text, (f'could not locate the frontmatter fences in {path.name} to edit '
+                      f'safely. Open {path} and make the change by hand, then run '
+                      '`fha lint`. Nothing was written.')
+    start, end = bounds
+    key_lines = frontmatter_key_line_indexes(lines, start + 1, end, key)
+    if len(key_lines) > 1:
+        return text, (f'{path.name} has more than one top-level {key}: line in its header, '
+                      'so the right one to edit cannot be chosen safely. Open '
+                      f'{path} and fix the duplicate by hand, then run `fha lint`. '
+                      'Nothing was written.')
+    if key_lines and key not in before_meta:
+        return text, (f"{path.name} has a {key}: line that belongs to another field's "
+                      f'value, not a real {key} field, so it cannot be edited safely. '
+                      f'Open {path} and make the change by hand, then run `fha lint`. '
+                      'Nothing was written.')
+    if not key_lines and key in before_meta:
+        return text, (f'the {key} field in {path.name} is not written as its own line, so '
+                      f'it cannot be edited safely. Open {path} and make the change by '
+                      'hand, then run `fha lint`. Nothing was written.')
+    cr = '\r' if lines[start].endswith('\r') else ''
+    new_lines = list(lines)
+    if fresh is not None:
+        fresh = [ln + cr for ln in fresh]
+    if key_lines:
+        first = key_lines[0]
+        last = frontmatter_value_end(lines, first, end)
+        if fresh is not None:
+            if last == first + 1 and len(fresh) == 1:
+                comment = scalar_line_comment(lines[first].rstrip('\r'))
+                if comment:
+                    fresh = [fresh[0].rstrip('\r') + comment + cr]
+            new_lines[first:last] = fresh
+        else:
+            new_lines[first:last] = []
+    elif fresh is not None:
+        order = list(order)
+        anchors = []
+        if key in order:
+            for earlier in order[:order.index(key)]:
+                anchors += [frontmatter_value_end(lines, i, end)
+                            for i in frontmatter_key_line_indexes(lines, start + 1, end, earlier)]
+        at = max(anchors) if anchors else end
+        new_lines[at:at] = fresh
+    return '\n'.join(new_lines), None
+
+
 def edit_frontmatter_field(
     path: Path, text: str, before_meta: dict, key: str, edit: FieldEdit, *,
     order: Iterable[str], label: str, noun: str, dry_run: bool, result: Result,
@@ -10302,52 +10365,9 @@ def edit_frontmatter_field(
     def refuse(message: str) -> Result:
         return result_fail(result, 'refused', message)
 
-    lines = text.split('\n')
-    bounds = frontmatter_fence_span(lines)
-    if bounds is None:
-        return refuse(f'could not locate the frontmatter fences in {path.name} to edit '
-                      f'safely. Open {path} and make the change by hand, then run '
-                      '`fha lint`. Nothing was written.')
-    start, end = bounds
-    key_lines = frontmatter_key_line_indexes(lines, start + 1, end, key)
-    if len(key_lines) > 1:
-        return refuse(f'{path.name} has more than one top-level {key}: line in its header, '
-                      'so the right one to edit cannot be chosen safely. Open '
-                      f'{path} and fix the duplicate by hand, then run `fha lint`. '
-                      'Nothing was written.')
-    if key_lines and key not in before_meta:
-        return refuse(f"{path.name} has a {key}: line that belongs to another field's "
-                      f'value, not a real {key} field, so it cannot be edited safely. '
-                      f'Open {path} and make the change by hand, then run `fha lint`. '
-                      'Nothing was written.')
-    if not key_lines and key in before_meta:
-        return refuse(f'the {key} field in {path.name} is not written as its own line, so '
-                      f'it cannot be edited safely. Open {path} and make the change by '
-                      'hand, then run `fha lint`. Nothing was written.')
-    cr = '\r' if lines[start].endswith('\r') else ''
-    new_lines = list(lines)
-    fresh = None if edit.lines is None else [ln + cr for ln in edit.lines]
-    if key_lines:
-        first = key_lines[0]
-        last = frontmatter_value_end(lines, first, end)
-        if fresh is not None:
-            if last == first + 1 and len(fresh) == 1:
-                comment = scalar_line_comment(lines[first].rstrip('\r'))
-                if comment:
-                    fresh = [fresh[0].rstrip('\r') + comment + cr]
-            new_lines[first:last] = fresh
-        else:
-            new_lines[first:last] = []
-    elif fresh is not None:
-        order = list(order)
-        anchors = []
-        if key in order:
-            for earlier in order[:order.index(key)]:
-                anchors += [frontmatter_value_end(lines, i, end)
-                            for i in frontmatter_key_line_indexes(lines, start + 1, end, earlier)]
-        at = max(anchors) if anchors else end
-        new_lines[at:at] = fresh
-    new_text = '\n'.join(new_lines)
+    new_text, refusal = frontmatter_with_field(path, text, before_meta, key, edit.lines, order)
+    if refusal is not None:
+        return refuse(refusal)
     if after_text is not None:
         new_text = after_text(new_text)
     problem = frontmatter_edit_problem(new_text, before_meta=before_meta,

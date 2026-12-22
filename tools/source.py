@@ -192,6 +192,11 @@ CODE MAP
   _set_entry_key              - set one key line of one files: entry in place
   run_source_set_primary      - #200: move is_primary: true to the named
                                 photo; returns a _lib.Result
+  run_source_set              - date, type, citation, repository, people, links: one
+                                write, one undo command; a new type moves the files
+  _set_list_items / _plan_retype_moves / _write_source_set - its list surgery,
+                                its file plan, its all-or-nothing write
+  _odd_source_values          - what it warns about and never refuses
   _MergeRefused               - a merge refusal found before any write
   _merge_read_keywords / _merge_write_keywords - exiftool seams (the _lib
                                 keyword reader/writer; tests patch them)
@@ -216,6 +221,7 @@ import argparse
 import copy
 import datetime
 import difflib
+import json
 import logging
 import os
 import re
@@ -234,6 +240,16 @@ import yaml
 
 from _lib import (
     FieldEdit,
+    edtf_bounds,
+    extract_bare_ids,
+    format_edtf_error,
+    format_source_type_error,
+    frontmatter_with_field,
+    normalize_date,
+    source_documents_layout,
+    source_documents_type_folder,
+    SOURCE_TYPES,
+    yaml_edtf,
     edit_frontmatter_field,
     fha_launcher,
     restricted_field_plan,
@@ -3554,9 +3570,609 @@ def run_source_set_title(
     if result.data['status'] == 'ok':
         result.add('info', 'The file name keeps its old words; the S-id is what everything '
                    'links to, so nothing else needs to move.')
+    if result.data['status'] in ('ok', 'dry-run'):
+        citation = _old_title_in_citation(old, new_title, _one_line(before_meta.get('citation')))
+        if citation is not None:
+            result.add('info', 'Its citation still has the old title. If that should change too:\n  '
+                       f'{fha_launcher()} source set {shown} --citation {shell_quote(citation)}')
+    if result.data['status'] == 'ok':
         result.add('info', 'Run `fha index` so lists and search show the new title.',
                    next_step='fha index')
     return result
+
+
+# ── set (the header fields a person corrects later) ──────────────────────────
+
+class _SetRefused(Exception):
+    """A `fha source set` refusal found before anything was written."""
+
+
+# The one-value fields `set` writes: header key -> (flag, the word messages use).
+_SET_FIELDS = {
+    'source_date': ('--date', 'date'),
+    'citation': ('--citation', 'citation'),
+    'repository': ('--repository', 'repository'),
+}
+_SET_CLEAR = {'date': 'source_date', 'citation': 'citation', 'repository': 'repository'}
+
+
+def _one_line(value) -> str:
+    """A header value as one line of plain text; '' when it holds none."""
+    return '' if value is None or isinstance(value, (dict, list)) else ' '.join(str(value).split())
+
+
+def _source_type_subdir(source_type: str) -> str:
+    """The folder under `sources/` a record of this type is filed in (SPEC §14)."""
+    return {'photo': 'photos', 'proof-argument': 'proofs'}.get(source_type, source_type)
+
+
+def _set_list_items(path: Path, text: str, meta: dict, key: str, items: list,
+                    keep: list[bool], added: list[str]) -> str:
+    """The record text with some items of a header list dropped and new ones
+    added at its end. `keep` says which of `items` stay; `added` holds the new
+    items' own lines, written at column 2.
+
+    A block list is edited line by line, so the items that stay, and any
+    comment between them, keep their lines. A one-line list is written out as
+    a block. An emptied `people:` stays as `[]` (every source has the list);
+    any other emptied list goes."""
+    kept = [item for item, stays in zip(items, keep) if stays]
+    if key not in meta or not items or (not kept and not added):
+        fresh = [f'{key}:', *added] if added else ([f'{key}: []'] if key == 'people' else None)
+        new_text, refusal = frontmatter_with_field(path, text, meta, key, fresh,
+                                                   SOURCE_FRONTMATTER_KEY_ORDER)
+        if refusal is not None:
+            raise _SetRefused(refusal)
+        return new_text
+    lines = text.split('\n')
+    start, end = frontmatter_fence_span(lines)
+    found = frontmatter_key_line_indexes(lines, start + 1, end, key)
+    if len(found) != 1:
+        raise _SetRefused(f'{path.name} does not write {key}: on one line of its own, so it '
+                          f'cannot be edited safely. Open {path} and make the change by hand, '
+                          'then run `fha lint`. Nothing was written.')
+    at = found[0]
+    stop = frontmatter_value_end(lines, at, end)
+    cr = '\r' if lines[at].endswith('\r') else ''
+    item_at: list[int] = []
+    indent = None
+    for i in range(at + 1, stop):
+        m = re.match(r'^( *)-(?:\s|$)', lines[i])
+        if m and indent is None:
+            indent = len(m.group(1))
+        if m and len(m.group(1)) == indent:
+            item_at.append(i)
+    if len(item_at) != len(items):
+        # `people: ["[[p-…]]", …]` on one line: written out as a block.
+        block = [f'{key}:'] + [ln for item in kept for ln in (
+            [f'  - {json.dumps(item, ensure_ascii=False)}'] if isinstance(item, str)
+            else _yaml_item_lines(item, 2))] + added
+        lines[at:stop] = [ln + cr for ln in block]
+        return '\n'.join(lines)
+    out = lines[at:item_at[0]]
+    for n, first in enumerate(item_at):
+        last = item_at[n + 1] if n + 1 < len(item_at) else stop
+        span = lines[first:last]
+        if not keep[n]:
+            # A comment above the next item is about that one, so it stays.
+            tail = len(span)
+            while tail > 1 and (not span[tail - 1].strip() or span[tail - 1].lstrip().startswith('#')):
+                tail -= 1
+            span = span[tail:]
+        out += span
+    out += [' ' * (indent - 2) + ln + cr if indent > 2 else ln[2 - indent:] + cr for ln in added]
+    lines[at:stop] = out
+    return '\n'.join(lines)
+
+
+def _plan_retype_moves(
+    archive_root: Path, fha_config: dict, path: Path, meta: dict, old_type: str, new_type: str,
+) -> tuple[list[dict], Path | None, list[str]]:
+    """What moves when a source's type changes, as `(moves, new record path or
+    None, files that should move but are not there)`.
+
+    Which files are this source's to move is the rule `fha reorganize` uses
+    (`_lib.source_documents_layout`): documents a tool placed, named with this
+    source's id, that no other record lists. Each goes from the old type's
+    folder to the same place under the new one, so changing the type back
+    puts everything where it was. Photos never move, nor does a file or a
+    record someone filed in a folder of their own. A taken place refuses the
+    whole change: nothing is ever overwritten."""
+    new_path = None
+    old_dir = archive_root / 'sources' / _source_type_subdir(old_type)
+    new_dir = archive_root / 'sources' / _source_type_subdir(new_type)
+    if old_type and old_dir != new_dir and same_dir(path.parent, old_dir):
+        new_path = new_dir / path.name
+        if new_path.exists():
+            raise _SetRefused(
+                f'the record would move to {new_path.relative_to(archive_root).as_posix()} with '
+                'its new type, but a file of that name is already there. Move or rename that '
+                'file first, then run this again. Nothing was changed.')
+    moves: list[dict] = []
+    missing: list[str] = []
+    old_folder = source_documents_type_folder(old_type) if old_type else ''
+    new_folder = source_documents_type_folder(new_type)
+    layout = source_documents_layout([(path.stem, new_type, meta.get('files'))]).get(path.stem)
+    for alias, _target in (layout.moves if layout and old_folder != new_folder else ()):
+        parts = PurePosixPath(alias.replace('\\', '/')).parts
+        if len(parts) < 3 or parts[1] != old_folder:
+            continue   # loose at the documents root, or under some other type: not from here
+        if listed_by_another_record(archive_root, alias, path):
+            continue
+        src = resolve_path(alias, fha_config, archive_root)
+        new_alias = '/'.join(('documents', new_folder, *parts[2:]))
+        dest = resolve_path(new_alias, fha_config, archive_root)
+        if not src.is_file():
+            missing.append(alias)
+            continue
+        if dest.exists():
+            raise _SetRefused(
+                f'{src.name} would move to {new_alias} with the new type, but a file of that '
+                'name is already there. Move or rename that file first, then run this again. '
+                'Nothing was changed.')
+        moves.append({'src': src, 'dest': dest, 'old': alias, 'new': new_alias})
+    return moves, new_path, missing
+
+
+def _write_source_set(path: Path, new_path: Path | None, old_text: str, new_text: str,
+                      moves: list[dict]) -> str | None:
+    """Move the files, then write the record; put it all back on any failure.
+    Returns None, or what went wrong in plain words."""
+    undo: list = []
+    try:
+        for move in moves:
+            make_folder_for(move['dest'].parent, undo)
+            if move['dest'].exists():
+                raise RuntimeError(f'{move["dest"].name} appeared in its new folder meanwhile')
+            move['src'].rename(move['dest'])
+            undo.append((f'move {move["dest"].name} back to {move["src"].parent.name}',
+                         lambda m=move: m['dest'].rename(m['src'])))
+        if new_path is None:
+            write_text_exact_atomic(path, new_text)
+        else:
+            make_folder_for(new_path.parent, undo)
+            write_text_exact_atomic(new_path, new_text)
+            undo.append((f'remove the new copy of {new_path.name}', new_path.unlink))
+            path.unlink()
+            undo.append((f'put {path.name} back', lambda: write_text_exact_atomic(path, old_text)))
+        for folder in {m['src'].parent for m in moves}:
+            # The source's own folder, now empty: rmdir refuses any other.
+            if folder.name not in DOCUMENTS_TYPE_FOLDERS:
+                try:
+                    folder.rmdir()
+                except OSError:
+                    pass
+    except BaseException as e:
+        failed = run_undo_steps(undo)
+        if not isinstance(e, Exception):
+            if failed:
+                print('ERROR: stopped part way, and this could not be put back: '
+                      + '; '.join(failed), file=sys.stderr)
+            raise
+        if failed:
+            return (f'The change failed ({e}), and this could not be put back: '
+                    + '; '.join(failed) + '. Run `fha doctor`.')
+        return (f'The change failed ({e}), and everything was put back as it was. Nothing '
+                'changed. Check the files are not open in another program, then try again.')
+    return None
+
+
+def _old_title_in_citation(old: str, new: str, citation: str) -> str | None:
+    """The citation with the old title replaced by the new, when it still
+    quotes the old one; None when it does not. A one-word title ("Deed") turns
+    up in citations by chance, so it is never looked for."""
+    if len(old.split()) < 2 or old not in citation or (new and new in citation):
+        return None
+    return citation.replace(old, new)
+
+
+def run_source_set(
+    archive_root: Path, fha_config: dict, source_id: str, *,
+    date: str | None = None, source_type: str | None = None, citation: str | None = None,
+    repository: str | None = None, add_people: list[str] | None = None,
+    remove_people: list[str] | None = None, add_links: list[str] | None = None,
+    remove_links: list[str] | None = None, clear: list[str] | None = None,
+    dry_run: bool = False,
+) -> Result:
+    """Correct the facts in a source's header (SPEC §14): its date, type,
+    citation, repository, people and web links; return a Result.
+
+    These were written once, when the file was processed, and changing one
+    meant opening the record. Every change asked for lands in one write, the
+    rest of the file stays byte for byte as it was, and the result prints the
+    one command that puts it all back. A new type also moves the record and
+    its documents to that type's folders (`_plan_retype_moves`), all or
+    nothing. A value that looks odd is written as asked and named in a
+    warning: the human's word stands. Only what no reader could use is
+    refused (an unreadable date, a type outside SPEC's list, a person with no
+    record).
+
+    `data`: {'status': 'ok'|'already'|'dry-run'|'not-found'|'refused'|'failed',
+    'source_id', 'path', 'changed_fields', 'moved', 'undo'}."""
+    result = Result(data={'status': None, 'source_id': None, 'path': None,
+                          'changed_fields': [], 'moved': [], 'undo': None})
+
+    def refuse(message: str) -> Result:
+        return result_fail(result, 'refused', message)
+
+    values = {'source_date': date, 'citation': citation, 'repository': repository}
+    clear_keys: list[str] = []
+    for word in clear or []:
+        key = _SET_CLEAR.get(str(word).strip().lower().replace('source_date', 'date'))
+        if key is None:
+            return refuse(f'--clear {word}: only {", ".join(_SET_CLEAR)} can be taken off. '
+                          'Nothing was changed.')
+        if values[key] is not None:
+            return refuse(f'{_SET_FIELDS[key][0]} and --clear {word} were both given. Keep the '
+                          'one you mean. Nothing was changed.')
+        clear_keys.append(key)
+    if (all(v is None for v in values.values()) and source_type is None
+            and not any((add_people, remove_people, add_links, remove_links, clear_keys))):
+        return refuse('Nothing to change. Give at least one of --date, --type, --citation, '
+                      '--repository, --add-person, --remove-person, --add-link, --remove-link '
+                      'or --clear.')
+    for key, value in values.items():
+        if value is not None and not value.strip():
+            flag, noun = _SET_FIELDS[key]
+            return refuse(f'{flag} was empty. To take the {noun} off, use --clear {noun}. '
+                          'Nothing was changed.')
+    if date is not None:
+        values['source_date'] = normalize_date(date)
+        if values['source_date'] is None:
+            return refuse('--date ' + format_edtf_error(date))
+    for key in ('citation', 'repository'):
+        if values[key] is not None:
+            values[key] = ' '.join(values[key].split())
+    if source_type is not None:
+        source_type = source_type.strip().lower()
+        if source_type not in SOURCE_TYPES:
+            return refuse(format_source_type_error(source_type) + ' Nothing was changed.')
+
+    people: dict[str, list[str]] = {}
+    for flag, given in (('--add-person', add_people), ('--remove-person', remove_people)):
+        ids: list[str] = []
+        for tok in re.split(r'[,;\s]+', ' '.join(given or [])):
+            if not tok:
+                continue
+            if not (is_valid_id(tok) and id_type_of(tok) == 'P'):
+                return refuse(f'{flag} {tok!r} is not a valid p-id. p-ids look like '
+                              'p-de957bcda1. Run `fha find <name>` to look one up. '
+                              'Nothing was changed.')
+            if normalize_id(tok) not in ids:
+                ids.append(normalize_id(tok))
+        people[flag] = ids
+    adding, removing = people['--add-person'], people['--remove-person']
+    if set(adding) & set(removing):
+        return refuse('The same person is in both --add-person and --remove-person. '
+                      'Nothing was changed.')
+    known = scan_person_record_ids(archive_root) if adding else set()
+    for pid in adding:
+        if pid not in known:
+            return refuse(f'{fmt_id_display(pid)} is not a known person in this archive. Run '
+                          '`fha find <name>` to look up the right p-id, or `fha person new "Name"` '
+                          'to add them. Nothing was changed.')
+    links_in = [u.strip() for u in add_links or []]
+    links_out = [u.strip() for u in remove_links or []]
+    if any(not u or u.split() != [u] for u in links_in):
+        return refuse('--add-link needs one web address with no spaces in it, for example '
+                      '--add-link https://example.org/record/12. Nothing was changed.')
+
+    located = _locate_source_for_edit(archive_root, source_id, result)
+    if located is None:
+        return result
+    path, text, meta, sid = located
+    shown = fmt_id_display(sid)
+    label = _source_label(text, sid)
+
+    new_text = text
+    changed: set[str] = set()
+    said: list[str] = []
+    undo: list[str] = []
+    no_undo: list[str] = []
+    expected: dict[str, object] = {}
+
+    def put(key: str, lines: list[str] | None) -> None:
+        nonlocal new_text
+        new_text, refusal = frontmatter_with_field(path, new_text, meta, key, lines,
+                                                   SOURCE_FRONTMATTER_KEY_ORDER)
+        if refusal is not None:
+            raise _SetRefused(refusal)
+        changed.add(key)
+
+    moves: list[dict] = []
+    new_path: Path | None = None
+    missing: list[str] = []
+    try:
+        for key, value in values.items():
+            flag, noun = _SET_FIELDS[key]
+            old = _one_line(meta.get(key))
+            if value is None and key not in clear_keys:
+                continue
+            if (value or '') == old and (value is not None or key not in meta):
+                result.add('info', f'{label} already has this {noun}.' if value else
+                           f'{label} has no {noun}, so there was nothing to take off.')
+                continue
+            if value is None:
+                put(key, None)
+            elif key == 'source_date':
+                # A whole day is quoted, as `fha process` writes it: bare, YAML
+                # reads 1880-06-15 as a date object, not the text it is.
+                whole_day = re.fullmatch(r'\d{4}-\d{2}-\d{2}', value)
+                put(key, [f'{key}: {yaml_inline(value) if whole_day else yaml_edtf(value)}'])
+            elif key == 'citation':
+                put(key, ['citation: >', f'  {value}'])
+            else:
+                put(key, [f'{key}: {yaml_inline(value)}'])
+            expected[key] = value
+            said.append(f'{noun}: {old or "(none)"} -> {value or "(none)"}')
+            if not old:
+                undo.append(f'--clear {noun}')
+            elif key == 'source_date' and normalize_date(old) is None:
+                no_undo.append(f'its old date, {old!r}, is one the archive cannot read')
+            else:
+                undo.append(f'{flag} {shell_quote(old)}')
+
+        old_type = _one_line(meta.get('source_type')).lower()
+        if source_type is not None and source_type == old_type:
+            result.add('info', f'{label} is already filed as {old_type}.')
+        elif source_type is not None:
+            moves, new_path, missing = _plan_retype_moves(
+                archive_root, fha_config, path, meta, old_type, source_type)
+            put('source_type', [f'source_type: {source_type}'])
+            expected['source_type'] = source_type
+            said.append(f'type: {old_type or "(none)"} -> {source_type}')
+            for move in moves:
+                new_text, count = rewrite_file_line(new_text, move['old'], move['new'])
+                if count != 1:
+                    raise _SetRefused(
+                        f'{path.name} does not list {move["old"]} on one line of its own, so its '
+                        'new place could not be written. Run `fha lint`, fix the files: list, '
+                        'then run this again. Nothing was changed.')
+                changed.add('files')
+            if old_type in SOURCE_TYPES:
+                undo.append(f'--type {old_type}')
+            else:
+                no_undo.append(f'its old type, {old_type or "blank"!r}, is not one the archive uses')
+
+        listed = meta.get('people')
+        listed = listed if isinstance(listed, list) else ([listed] if listed else [])
+        listed_ids = [set(extract_bare_ids(str(entry))) for entry in listed]
+        on_it = set().union(*listed_ids) if listed_ids else set()
+        for pid in [p for p in adding if p in on_it]:
+            result.add('info', f'{fmt_id_display(pid)} is already on {label}.')
+        for pid in [p for p in removing if p not in on_it]:
+            result.add('info', f'{fmt_id_display(pid)} is not on the people list of {label}.')
+        adding = [p for p in adding if p not in on_it]
+        removing = [p for p in removing if p in on_it]
+        if adding or removing:
+            names = record_display_names(archive_root, adding + removing)
+            links = link_writer(archive_root, fha_config)
+            keep = [not (ids and ids <= set(removing)) for ids in listed_ids]
+            new_text = _set_list_items(
+                path, new_text, meta, 'people', listed, keep,
+                link_list_lines('people', adding, names, links=links)[1:] if adding else [])
+            changed.add('people')
+            for sign, flag, pids in (('+', '--remove-person', adding),
+                                     ('-', '--add-person', removing)):
+                if pids:
+                    word = 'added' if sign == '+' else 'taken off'
+                    said.append(f'people {word}: ' + ', '.join(
+                        f'{names[p]} ({fmt_id_display(p)})' if names.get(p) else fmt_id_display(p)
+                        for p in pids))
+                    undo.append(f'{flag} ' + ','.join(fmt_id_display(p) for p in pids))
+
+        online = meta.get('external_links')
+        online = online if isinstance(online, list) else ([online] if online else [])
+        urls = [_one_line(e.get('url') if isinstance(e, dict) else e) for e in online]
+        for url in [u for u in links_in if u in urls]:
+            result.add('info', f'{label} already lists {url}.')
+        for url in [u for u in links_out if u not in urls]:
+            result.add('info', f'{label} does not list {url}.')
+        links_in = [u for u in dict.fromkeys(links_in) if u not in urls]
+        links_out = [u for u in dict.fromkeys(links_out) if u in urls]
+        if links_in or links_out:
+            today = datetime.date.today().isoformat()
+            new_text = _set_list_items(
+                path, new_text, meta, 'external_links', online, [u not in links_out for u in urls],
+                [ln for u in links_in for ln in _yaml_item_lines({'url': u, 'accessed': today}, 2)])
+            changed.add('external_links')
+            for word, flag, some in (('added', '--remove-link', links_in),
+                                     ('taken off', '--add-link', links_out)):
+                if some:
+                    said.append(f'web links {word}: ' + ', '.join(some))
+                    undo += [f'{flag} {shell_quote(u)}' for u in some]
+    except _SetRefused as e:
+        return refuse(str(e))
+
+    if not changed:
+        result.data['status'] = 'already'
+        result.add('info', 'Nothing to change.')
+        return result
+
+    problem = frontmatter_edit_problem(new_text, before_meta=meta, changed_keys=changed)
+    after = parse_frontmatter_strict(new_text) or {}
+    if problem is None:
+        want_people = (on_it - set(removing)) | set(adding)
+        got_people = {i for i in extract_bare_ids(str(after.get('people') or '')) if i.startswith('p-')}
+        got_urls = [_one_line(e.get('url') if isinstance(e, dict) else e)
+                    for e in after.get('external_links') or []]
+        wrong = [k for k, v in expected.items() if _one_line(after.get(k)) != (v or '')]
+        if 'people' in changed and got_people != {p for p in want_people if p.startswith('p-')}:
+            wrong.append('people')
+        if 'external_links' in changed and got_urls != [u for u in urls if u not in links_out] + links_in:
+            wrong.append('external_links')
+        if len(after.get('files') or []) != len(meta.get('files') or []):
+            wrong.append('files')
+        if wrong:
+            problem = f'{", ".join(wrong)} would not read back as asked'
+    if problem is not None:
+        return refuse(f'Refusing to change {label}: {problem}. Nothing was written. Open {path} '
+                      'and make the change by hand, then run `fha lint` to check it.')
+
+    for line in _odd_source_values(text, after, meta, changed, removing, missing, shown):
+        result.add('warning', line)
+    base = f'{fha_launcher()} source set {shown} '
+    result.data['changed_fields'] = sorted(changed)
+    result.data['undo'] = base + ' '.join(undo) if undo else None
+    result.data['moved'] = [(m['old'], m['new']) for m in moves]
+
+    moving = [f'{m["old"]} -> {m["new"]}' for m in moves]
+    if new_path is not None:
+        moving.append(f'{path.relative_to(archive_root).as_posix()} -> '
+                      f'{new_path.relative_to(archive_root).as_posix()}')
+    if dry_run:
+        result.data['status'] = 'dry-run'
+        for line in said:
+            result.add('info', f'[dry-run] Would change {label}: {line}')
+        for line in moving:
+            result.add('info', f'[dry-run] Would move {line}')
+        for line in difflib.unified_diff(text.splitlines(), new_text.splitlines(),
+                                         fromfile=f'{path} (before)', tofile=f'{path} (after)',
+                                         lineterm=''):
+            result.add('info', line)
+        result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
+        return result
+
+    failure = _write_source_set(path, new_path, text, reapply_newline(new_text, text), moves)
+    if failure is not None:
+        return result_fail(result, 'failed', failure)
+    result.data['status'] = 'ok'
+    result.note_changed(path)
+    if new_path is not None:
+        result.note_changed(new_path)
+        result.data['path'] = str(new_path)
+    for line in said:
+        result.add('info', f'{label} {line}')
+    for line in moving:
+        result.add('info', f'Moved {line}')
+    if undo:
+        result.add('info', f'To undo: {result.data["undo"]}')
+    if no_undo:
+        result.add('info', 'No command puts back everything: ' + '; '.join(no_undo) + '.')
+    if '\n' in str(meta.get('citation') or '').strip() and 'citation' in changed:
+        result.add('info', 'The old citation ran over several lines; the undo command holds it '
+                           'as one.')
+    result.add('info', 'Run `fha index` so lists and search follow.', next_step='fha index')
+    return result
+
+
+def _odd_source_values(text: str, after: dict, before: dict, changed: set[str],
+                       removed: list[str], missing: list[str], shown: str) -> list[str]:
+    """Warnings for values that read oddly once written (SPEC §2: check and
+    warn, never override). Each names what to look at or the command for it."""
+    odd: list[str] = []
+    kind = _one_line(after.get('source_type')).lower()
+    if missing:
+        odd.append('Not found, so not moved: ' + ', '.join(missing) + '. If they are on a drive '
+                   'that is not plugged in, plug it in and run `fha reorganize`, which puts them '
+                   'in the folder for the new type.')
+    if 'source_date' in changed and after.get('source_date'):
+        earliest = edtf_bounds(_one_line(after['source_date']))[0]
+        if earliest > datetime.date.today().isoformat():
+            odd.append(f'The date {_one_line(after["source_date"])} is still to come. Check the year.')
+    if changed & {'source_type', 'people'} and kind == 'ephemera' and after.get('people'):
+        odd.append('Ephemera is for background material that is about nobody in the archive '
+                   '(SPEC §14), and this source lists people. Give it the type that fits, or '
+                   'take them off with --remove-person.')
+    if 'source_type' in changed and kind == 'dna' and str(
+            after.get('restricted') or 'false').strip().lower() == 'false':
+        odd.append('DNA records are always kept private (SPEC §14), and this one is not marked '
+                   f'yet. To mark it: {fha_launcher()} source restrict {shown}')
+    if 'source_type' in changed:
+        files = [str(f.get('file') or '') for f in after.get('files') or [] if isinstance(f, dict)]
+        if kind == 'photo' and files and not any(f.startswith('photos/') for f in files):
+            odd.append('It is filed as a photo now, but its files are in the documents folders '
+                       'and stay there. `fha process refile` moves a picture into the photo '
+                       'library.')
+        if kind == 'proof-argument' and _one_line(after.get('source_class')) != 'authored':
+            odd.append('A proof argument is something you wrote, so its source_class: should be '
+                       '`authored`.')
+    for url in _link_urls(after) if 'external_links' in changed else []:
+        if url not in _link_urls(before) and not re.match(r'^https?://\S+\.\S+', url, re.I):
+            odd.append(f'{url} does not look like a web address (they start with https://). '
+                       'It was kept as given.')
+    if removed:
+        claims = [c for c in claims_in_text(text) or []
+                  if isinstance(c, dict) and _claim_person_ids(c) & set(removed)]
+        if claims:
+            odd.append(f'{len(claims)} claim(s) on this source still name them, so it stays on '
+                       'their page: ' + ', '.join(
+                           fmt_id_display(normalize_id(str(c.get('id')))) for c in claims[:5])
+                       + ('…' if len(claims) > 5 else '')
+                       + '. If a claim is wrong, correct it with `fha claim`.')
+    return odd
+
+
+def _link_urls(meta: dict) -> list[str]:
+    links = meta.get('external_links')
+    return [_one_line(e.get('url') if isinstance(e, dict) else e)
+            for e in (links if isinstance(links, list) else [])]
+
+
+def _cmd_source_set(args: argparse.Namespace) -> int:
+    archive_root = resolve_root_arg(args, command='fha source set')
+    if archive_root is None:
+        return EXIT_FAILURE
+    # strict=True, as for merge: files are found through the configured roots.
+    try:
+        fha_config = load_fha_yaml(archive_root, strict=True)
+    except FhaConfigError as e:
+        print(f'ERROR: {e}', file=sys.stderr)
+        return EXIT_FAILURE
+    return _emit_write('fha source set', args, archive_root, run_source_set(
+        archive_root, fha_config, args.source_id, date=args.date, source_type=args.source_type,
+        citation=args.citation, repository=args.repository, add_people=args.add_people,
+        remove_people=args.remove_people, add_links=args.add_links,
+        remove_links=args.remove_links, clear=args.clear,
+        dry_run=bool(getattr(args, 'dry_run', False))))
+
+
+_SET_DESCRIPTION = """\
+Correct a source's date, type, citation, repository, people or web links.
+
+  fha source set s-2b3c4d5e6f --date 1888-03-02
+  fha source set s-2b3c4d5e6f --type vital-record --repository "Breton County Clerk"
+  fha source set s-2b3c4d5e6f --add-person p-de957bcda1 --remove-person p-075114a0f8
+
+Give as many as you like at once; they are written together, and the command
+that puts them back is printed. --type also moves the record and its documents
+to the folders for that type (photos stay where they are). Something that looks
+odd is written as you gave it, with a warning. Preview with --dry-run. For the
+title use set-title."""
+
+
+def _add_set_arguments(sub: argparse._SubParsersAction) -> None:
+    """Register the set verb on a group subparser (shared by both mains)."""
+    s = sub.add_parser(
+        'set',
+        help="Correct a source's date, type, citation, repository, people or web links.",
+        description=_SET_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    s.add_argument('source_id', metavar='s-id', help='The source to correct (e.g. s-2b3c4d5e6f).')
+    s.add_argument('--date', metavar='DATE',
+                   help='When the record was made: 1888-03-02, 1888, or words like "about 1880".')
+    s.add_argument('--type', metavar='TYPE', dest='source_type',
+                   help='What kind of source it is: ' + ', '.join(sorted(SOURCE_TYPES)) + '. '
+                        'The record and its documents move to that type\'s folders.')
+    s.add_argument('--citation', metavar='TEXT', help='The whole citation, replacing the old one.')
+    s.add_argument('--repository', metavar='TEXT', help='Who holds the original.')
+    s.add_argument('--add-person', metavar='P-IDS', dest='add_people', action='append',
+                   help='Someone the source is about (repeatable, or comma-separated p-ids).')
+    s.add_argument('--remove-person', metavar='P-IDS', dest='remove_people', action='append',
+                   help='Take someone off its people list. Claims that name them are not changed.')
+    s.add_argument('--add-link', metavar='URL', dest='add_links', action='append',
+                   help='A web page that shows the record, dated today as when you looked at it '
+                        '(repeatable).')
+    s.add_argument('--remove-link', metavar='URL', dest='remove_links', action='append',
+                   help='Take a web page off (repeatable).')
+    s.add_argument('--clear', metavar='FIELD', action='append',
+                   help='Leave a field with no value: date, citation or repository (repeatable).')
+    s.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
+                   help='Archive root (auto-detected if omitted).')
+    s.add_argument('--dry-run', action='store_true', dest='dry_run',
+                   help='Preview the change without writing or moving anything.')
+    s.set_defaults(func=_cmd_source_set)
 
 
 _DISPLAY_FIELDS = {
@@ -5310,7 +5926,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
         'source',
         help='Change a source record: note (append), edit-note (rewrite one), '
              'extract (PDF text layer), clear-keyword (fix a stray keyword), '
-             'set-primary (choose the main image), set-title (rename it), set-display-title and set-display-note (what a relative reads), restrict '
+             'set-primary (choose the main image), set (its date, type, citation, repository, people and web links), set-title (rename it), set-display-title and set-display-note (what a relative reads), restrict '
              '(keep it out of what you share), merge (two records into one)',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -5323,6 +5939,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     _add_extract_arguments(sub)
     _add_clear_keyword_arguments(sub)
     _add_set_primary_arguments(sub)
+    _add_set_arguments(sub)
     _add_set_title_arguments(sub)
     _add_set_display_arguments(sub)
     _add_restrict_arguments(sub)
@@ -5346,6 +5963,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     _add_extract_arguments(sub)
     _add_clear_keyword_arguments(sub)
     _add_set_primary_arguments(sub)
+    _add_set_arguments(sub)
     _add_set_title_arguments(sub)
     _add_set_display_arguments(sub)
     _add_restrict_arguments(sub)

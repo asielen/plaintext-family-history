@@ -126,11 +126,10 @@ Ask, in plain sentences, and accept "I don't know" or "skip that one" at any poi
    fha process inbox/setup-interview-<slug>.md --type interview --title "Setup interview - <His Name>" --date <today> --dry-run
    fha process inbox/setup-interview-<slug>.md --type interview --title "Setup interview - <His Name>" --date <today>
    ```
-   Then hand-edit the scaffolded record's frontmatter:
-   - `source_class: authored` (he is the informant *and* the record is written up from his own account, not a captured original; SPEC §8.5).
-   - `repository:` naming him as the informant (e.g. `"<His Name> (the researcher, self-reported at archive setup)"`).
-   - `citation:`: a real sentence, not the bare title (who, what, when, how it was gathered).
-   - `people:`: every person named this session, `[[p-id|Name]]` per SPEC §14's link-valued form.
+   ```
+   fha source set <s-id> --repository "<His Name> (the researcher, self-reported at archive setup)" --citation "<who, what, when and how it was gathered, as a real sentence>" --add-person p-…,p-…
+   ```
+   `--add-person` takes every person named this session. Then change one line by hand: `source_class: authored` (he is the informant *and* the record is written up from his own account, not a captured original; SPEC §8.5).
 5. **Record each claim with `fha claim new`.** It mints the id, writes the full shape and says who is who with `--role`; no record is opened. Pass `--status suggested` every time (the command's own default is `accepted`, which is his to say).
    - **Parentage → `type: relationship`, never `type: birth`.** A birth claim's second person is as often an informant or a doctor as a parent; only an explicit `roles:` map says who is what, and asking him directly is how this skill gets one. One claim per child (including himself, as the child of his own parents), naming every parent he gave together:
      ```

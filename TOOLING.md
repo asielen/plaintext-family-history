@@ -730,7 +730,7 @@ After a move the index is updated in place (rows moved, tier applied), so batche
 
 ## 3d. `fha source`: source-field write-backs
 
-Write-backs to a source's own text and files. Twelve verbs; all locate the record by scanning `sources/`.
+Write-backs to a source's own text and files. Thirteen verbs; all locate the record by scanning `sources/`.
 
 ```
 fha source new --type proof-argument --title TEXT [--people P-IDS] [--date EDTF] [--dry-run] [--root PATH]
@@ -739,6 +739,9 @@ fha source extract <s-id> [--pages RANGES] [--copy LABEL] [--dry-run] [--root PA
 fha source edit-note <s-id> --old-text TEXT --text TEXT [--dry-run] [--root PATH]
 fha source clear-keyword <s-id> --keyword TEXT [--replace-with TEXT] [--file NAME] [--dry-run] [--root PATH]
 fha source set-primary <s-id> --file NAME [--dry-run] [--root PATH]
+fha source set <s-id> [--date DATE] [--type TYPE] [--citation TEXT] [--repository TEXT]
+               [--add-person P-IDS …] [--remove-person P-IDS …] [--add-link URL …] [--remove-link URL …]
+               [--clear date|citation|repository …] [--dry-run] [--root PATH]
 fha source set-title <s-id> TITLE [--dry-run] [--root PATH]
 fha source set-display-title <s-id> [TEXT | --clear] [--dry-run] [--root PATH]
 fha source set-display-note <s-id> [TEXT | --clear] [--dry-run] [--root PATH]
@@ -779,7 +782,14 @@ fha source merge <keeper> <retiree> [--dry-run] [--root PATH]
 
 Refuses, nothing written: `--file` matches none, several, or a non-photos-root entry; one-line list or entry form; 2+ other files already marked main; current main file not a photo; result without exactly one `is_primary: true`. The new text must parse to the planned list with all else unchanged before the atomic write (CRLF kept); then it is re-read and restored if wrong. `--dry-run` previews in words plus a diff; rerun is `already`.
 
-**`set-title`.** Changes the record's `title:` (SPEC §14). Refuses an empty title. The line is quoted where YAML needs it (a colon or ` #` in a title is safe), every other field and the whole body stay as they were, and the file name keeps its old slug: identity is the S-id, so nothing that links to the record moves. Prints the old title and the command that puts it back.
+**`set`.** Corrects the facts in the header (SPEC §14) after the file was processed. Everything asked for is one atomic write, checked by reading the header back; every other byte stays, comments inside the people and link lists included. Rerun is `already`.
+- Fields: `--date` writes `source_date:` (EDTF or loose wording, §1), `--type` `source_type:`, `--citation` the folded `citation:` whole, `--repository` `repository:`. `--add-person`/`--remove-person` take p-ids and write `people:` in the archive's link form; `--add-link` writes `external_links:` with today as `accessed:`. `--clear` leaves date, citation or repository with no line.
+- **Undo.** Prints one `fha source set` command that puts all of it back. A person or link taken off goes back at the end of its list. An old date or type the tools cannot read has no command and is named instead.
+- **`--type` moves the files** that follow the type, as `fha process refile --type` does: the record from `sources/{old}/` to `sources/{new}/`, and its own documents (the ones `_lib.source_documents_layout`, the `fha reorganize` rule, calls its own and no other record lists) from `documents/{old}/` to the same place under `documents/{new}/`. Photos, shared files and anything in a folder made by hand stay. A taken place refuses the whole change before anything moves; a failure part way puts everything back. A listed file that is not there is named, with `fha reorganize` for when the drive is back.
+- **Warns, never overrides** (SPEC §2): a date still to come, a link that is not a web address, `ephemera` that lists people, `dna` not marked restricted, `photo` with only documents files, a proof argument not `source_class: authored`, a person taken off whom a claim on the source still names.
+- Refused: a date or type nothing can read, a person with no record, an empty value (use `--clear`).
+
+**`set-title`.** Changes the record's `title:` (SPEC §14). Refuses an empty title. The line is quoted where YAML needs it (a colon or ` #` in a title is safe), every other field and the whole body stay as they were, and the file name keeps its old slug: identity is the S-id, so nothing that links to the record moves. Prints the old title and the command that puts it back. When the citation still quotes the old title (two words or more), it says so and prints the `fha source set … --citation` command that changes it.
 
 **`set-display-title` and `set-display-note`.** Set or, with `--clear`, drop the record's `display_title:` or `display_note:` (SPEC §14), the title and the sentence the family site, packets and printed reports show a relative. The line lands right after `title:` (the note after `display_title:` when it is there), quoted where YAML needs it; text runs on one line, so spaces and line breaks collapse; `title:`, every other field, the body and the file name stay as they were. Empty text is refused and points at `--clear`; the same words, or clearing a line that is not there, change nothing (`already`). Both print the old value and the command that puts it back. Run `fha index` then `fha site` to see it.
 
@@ -2735,6 +2745,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 |---|---|
 | `fha source edit-note <s-id> --old-text … --text …` (T C) | Rewrite ONE existing `## Notes` paragraph, named by its exact current text (§3d): the source-page twin of `person edit-note`. `--dry-run`. |
 | `fha source set-primary <s-id> --file NAME` (T C) | Make the named photo a source record's main image (§3d) by moving `is_primary: true` to its `files:` entry (and `is_primary: false` onto the old one): the fix `fha doctor` names when a record calls a photo's back its main image. Edits only the record's `files:` list; no photo is renamed. `--dry-run`. |
+| `fha source set <s-id> [--date] [--type] [--citation] [--repository] [--add-person] [--remove-person] [--add-link] …` (T C) | Correct a source's header (§3d) in one write; `--type` also moves the record and its documents; prints the command that undoes it. `--dry-run`. |
 | `fha source set-title <s-id> TITLE` (T C) | Change a source record's `title:` (§3d), quoted safely; the file name keeps its slug. `--dry-run`. |
 | `fha source set-display-title <s-id> TEXT` / `set-display-note <s-id> TEXT` (T C) | The title and the sentence a relative reads for a record (§3d): `display_title:` and `display_note:`, quoted safely; `--clear` takes one off. `--dry-run`. |
 | `fha source restrict <s-id> [--off]` (T C) | Keep a source out of the shared site, packets and exports (`restricted: true`; §3d). A privacy change, worded as for a person. `--dry-run`. |
