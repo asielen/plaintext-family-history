@@ -2986,6 +2986,50 @@ class DerivativeCacheTests(_Base):
         self.assertFalse([p for p in self._cache_dir().iterdir() if b'SECRETWORDS' in p.read_bytes()])
         self.assertEqual(self._run_spied(linked=False)[1], [], 'once, not on every build')
 
+    def _two_photos_saved_as_recipe_2(self) -> list[Path]:
+        """Build with a photo whose original holds a comment and one whose
+        original holds none, then age the saved copies to recipe 2."""
+        for n, name in enumerate(('noted', 'plain'), 1):
+            self._image(f'photos/drive/{name}.png', colour=(n * 40, 90, 60))
+            self._photo_source(f's-{str(n) * 10}', f'photos/drive/{name}.png')
+        self._run(linked=False)
+        old = []
+        for note in self._cache_notes():
+            data = note.with_suffix('.jpg').read_bytes()
+            if 'noted' in json.loads(note.read_text(encoding='utf-8'))['fields']['path']:
+                data = data[:2] + b'\xff\xfe\x00\x0dSECRETWORDS' + data[2:]
+            old.append(self._save_as_recipe_2(note, data))
+        return old
+
+    def test_an_update_with_the_photo_drive_unplugged_keeps_the_saved_copies(self):
+        old = self._two_photos_saved_as_recipe_2()
+        drive = self.archive_root / 'photos' / 'drive'
+        away = self.archive_root / 'photos-away'
+        drive.rename(away)
+        self._run(linked=False)
+        self.assertEqual([p.name for p in old if not (p.exists() and p.with_suffix('.jpg').exists())],
+                         [], 'the first build after the update lost saved copies')
+        self.assertFalse([n for n, data in self._media().items() if b'SECRETWORDS' in data])
+
+        away.rename(drive)
+        _res, decoded = self._run_spied(linked=False)
+        self.assertEqual(decoded, ['noted.png'], 'only the copy with words in it')
+        self.assertEqual(len(self._media()), 2)
+        self.assertFalse([n for n, data in self._media().items() if b'SECRETWORDS' in data])
+        self.assertEqual([p.name for p in old if p.exists()], [], 'the old copies are cleared away')
+
+    def test_a_shared_build_keeps_the_old_copy_of_a_picture_it_does_not_show(self):
+        # Only the owner's preview shows this one, and it still reads the copy.
+        old = self._two_photos_saved_as_recipe_2()
+        self.conn.execute('DELETE FROM source_files')
+        self._run(linked=False)
+        self.assertEqual([p.name for p in old if not p.exists()], [])
+        self.assertEqual(self._media(), {})
+        # A changed original still lets its old copy go.
+        self._image('photos/drive/plain.png', colour=(1, 2, 3), size=(1500, 900))
+        self._run(linked=False)
+        self.assertEqual(len([p for p in old if p.exists()]), 1)
+
     def test_second_build_reuses_the_saved_picture_without_decoding_the_original(self):
         self._image('photos/1880/pic.png')
         self._photo_source('s-1111111111', 'photos/1880/pic.png')

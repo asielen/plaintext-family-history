@@ -5329,7 +5329,8 @@ class _DerivativeCache:
 
     `prune` runs once at the end of a standalone build and removes entries
     whose original is gone or has changed, that were made under another
-    recipe or Pillow version, or whose key a `roots:` change has replaced (an
+    recipe or Pillow version (a recipe 2 copy stays until a current one
+    replaces it), or whose key a `roots:` change has replaced (an
     alias renamed or removed, a nested or same-folder alias added) - entries
     no future build could reuse. An entry whose original's whole folder is
     missing is kept: that is an unplugged photo drive far more often than a
@@ -5447,6 +5448,13 @@ class _DerivativeCache:
         except OSError:
             return False
 
+    @staticmethod
+    def older_fields(fields: dict) -> dict:
+        """The note fields recipe 2 saved the same picture under. That copy
+        may hold a comment from inside the original: fit for the owner's own
+        preview, and for the shared site only through `fetch_legacy`."""
+        return {**fields, 'recipe': _DERIVATIVE_RECIPE_WITH_COMMENTS}
+
     def fetch_legacy(self, src: Path, st: os.stat_result, max_px: int, suffix: str,
                      crop: tuple[float, float, float, float] | None = None) -> bytes | None:
         """The picture an earlier version of the tools saved for `src`, or None.
@@ -5460,8 +5468,7 @@ class _DerivativeCache:
         every picture again. A legacy note that does not check out is just a
         miss, never reported: it is pruned as unreusable at the end of the
         build either way."""
-        older = {**self.entry_fields(src, st, max_px, suffix, crop),
-                 'recipe': _DERIVATIVE_RECIPE_WITH_COMMENTS}
+        older = self.older_fields(self.entry_fields(src, st, max_px, suffix, crop))
         data = self._fetch(self.entry_key(older), older, _NOTE_FIELD_TYPES, report=False)
         if data is None and crop is None:
             data = self._fetch_by_full_path(src, st, max_px, suffix)
@@ -5679,6 +5686,10 @@ class _DerivativeCache:
         cannot tell an unplugged drive from a moved one. Whenever the
         answer depends on a file this build cannot look at, the entry is kept:
         deleting what might be good is worse than keeping what might be stale.
+        A recipe 2 copy is kept on the same terms until a current copy has
+        taken its place, so the first build after an update loses nothing it
+        could not replace: a photo drive that is unplugged, or a picture only
+        the owner's preview shows.
         (`is_file`/`is_dir` raise on some errors on Python 3.10/3.11, so each
         probe is guarded.)"""
         try:
@@ -5690,7 +5701,13 @@ class _DerivativeCache:
         if note is None:
             return False
         fields = note['fields']
-        if fields['recipe'] != _DERIVATIVE_RECIPE_VERSION or fields['pillow'] != _PIL_VERSION:
+        if fields['pillow'] != _PIL_VERSION:
+            return False
+        if fields['recipe'] == _DERIVATIVE_RECIPE_WITH_COMMENTS:
+            current = {**fields, 'recipe': _DERIVATIVE_RECIPE_VERSION}
+            if self.has(self.entry_key(current), current):
+                return False                     # replaced (`fetch_legacy`, or made again)
+        elif fields['recipe'] != _DERIVATIVE_RECIPE_VERSION:
             return False
         try:
             if not note_path.with_suffix(fields['format']).is_file():
@@ -14236,9 +14253,11 @@ class _SiteBuilder:
         copied, made or written, so a preview build is as quick as before. A
         picture the cache does not have (never made, or the original has
         changed since: the note records its size and time) gets None, and the
-        caller links the original, as the preview always did. Only the owner's
-        preview asks: a shared build never reads this, so `media/` is
-        unchanged.
+        caller links the original, as the preview always did. A copy saved
+        before an update (`older_fields`) serves until `fha site pictures` or
+        a shared build replaces it, so an update does not empty the preview
+        of its pictures. Only the owner's preview asks: a shared build never
+        reads this, so `media/` is unchanged.
 
         Every page that asks records the saved copy's note and picture as
         files it read (`_note_external`), found or not, so a quick build
@@ -14258,13 +14277,20 @@ class _SiteBuilder:
         found: Path | None = None
         entry: tuple[Path, ...] = ()
         try:
-            fields = cache.entry_fields(src, os.stat(src), max_px, site_pictures.SUFFIX)
-            key = cache.entry_key(fields)
-            entry = (cache.dir / f'{key}.json', cache.dir / f'{key}{site_pictures.SUFFIX}')
-            for path in entry:
-                self._note_external(path)
-            if cache.has(key, fields):
-                found = cache.dir / f'{key}{site_pictures.SUFFIX}'
+            current = cache.entry_fields(src, os.stat(src), max_px, site_pictures.SUFFIX)
+            for fields in (current, cache.older_fields(current)):
+                key = cache.entry_key(fields)
+                pair = (cache.dir / f'{key}.json', cache.dir / f'{key}{site_pictures.SUFFIX}')
+                if cache.has(key, fields):
+                    found = pair[1]
+                # The older copy only counts when it is the one drawn.
+                if found or fields is current:
+                    entry += pair
+                    for path in pair:
+                        self._note_external(path)
+                if found:
+                    break
+            if found:
                 # So the home page still sees a small picture and the
                 # original as one photograph (`_picture_origin`).
                 self._derived_from[os.path.normcase(os.path.abspath(found))] = (
