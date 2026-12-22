@@ -131,49 +131,17 @@ Ask, in plain sentences, and accept "I don't know" or "skip that one" at any poi
    - `repository:` naming him as the informant (e.g. `"<His Name> (the researcher, self-reported at archive setup)"`).
    - `citation:`: a real sentence, not the bare title (who, what, when, how it was gathered).
    - `people:`: every person named this session, `[[p-id|Name]]` per SPEC §14's link-valued form.
-5. **Draft the claims directly into the source's `## Claims` block.** Mint one batch of ids, then write the full shape by hand, exactly as `process-source` drafts any claim. There is no `fha claim new --type relationship`: it refuses that type outright, since a `roles:` map is too structured for a single-claim CLI mint. This is ordinary Stage-B judgment, not a missing tool:
-   ```
-   fha id mint c -n <count>
-   ```
+5. **Record each claim with `fha claim new`.** It mints the id, writes the full shape and says who is who with `--role`; no record is opened. Pass `--status suggested` every time (the command's own default is `accepted`, which is his to say).
    - **Parentage → `type: relationship`, never `type: birth`.** A birth claim's second person is as often an informant or a doctor as a parent; only an explicit `roles:` map says who is what, and asking him directly is how this skill gets one. One claim per child (including himself, as the child of his own parents), naming every parent he gave together:
-     ```yaml
-     - value: <Child>'s parents are <Parent A> and <Parent B>
-       id: c-xxxxxxxxxx
-       type: relationship
-       subtype: biological   # or adoptive/step/foster/social, per what he actually described
-       persons:                # one per line, the name beside the code (SPEC §8.7)
-         - "[[p-child|Child Name]]"
-         - "[[p-parentA|Parent A Name]]"
-         - "[[p-parentB|Parent B Name]]"
-       roles:
-         child: p-child
-         parent: [p-parentA, p-parentB]
-       status: suggested
-       confidence: high       # medium/low if he hedged: translate the hedge, don't default it away
-       information: primary
-       evidence: direct
-       anchor: "'My parents' section"   # or whichever heading it came from
-       notes: >
-         Self-reported by <His Name> during the setup interview.
      ```
+     fha claim new --source <s-id> --type relationship --subtype biological --value "<Child>'s parents are <Parent A> and <Parent B>" --role child:p-child --role parent:p-parentA,p-parentB --status suggested --confidence high --information primary --evidence direct --anchor "'My parents' section" --notes "Self-reported by <His Name> during the setup interview."
+     ```
+     `--subtype` is what he actually described (`adoptive`, `step`, `foster`, `social`), and `--confidence` is `medium` or `low` if he hedged: translate the hedge, don't default it away.
    - **A spousal bond → `type: marriage`** (SPEC's vital-significance type for a couple, scoped by `roles: spouse:`, not `type: relationship`), one per spouse he named:
-     ```yaml
-     - value: <Him> and <Spouse> are married
-       id: c-xxxxxxxxxx
-       type: marriage
-       persons:
-         - "[[p-him|His Name]]"
-         - "[[p-spouse|Spouse Name]]"
-       roles:
-         spouse: [p-him, p-spouse]
-       status: suggested
-       confidence: high
-       information: primary
-       evidence: direct
-       anchor: "'My spouse' section"
-       notes: >
-         Self-reported by <His Name> during the setup interview.
      ```
+     fha claim new --source <s-id> --type marriage --value "<Him> and <Spouse> are married" --persons p-him,p-spouse --status suggested --confidence high --information primary --evidence direct --anchor "'My spouse' section" --notes "Self-reported by <His Name> during the setup interview."
+     ```
+     Two people on a marriage are both recorded as spouses; no `--role` is needed.
    - `information: primary` / `evidence: direct` are not the generic interview default (TOOLING.md defaults interview claims to *low* confidence, because most interview content is hearsay about other people). They are the deliberate call for *this* narrow case: a person's own firsthand statement about who his own parents, spouse and children are is about as strong as non-documentary evidence gets. Keep `confidence: high` unless he actually hedges ("I think", "as far as I know"); then translate the hedge to `medium`/`low`, the same rule review-claims applies to any other claim.
    - Anything he says that doesn't map to a claim (how he met his spouse, a story about a parent) goes to `## Stories` or `## Notes`, the same routing rule as `process-source` step 7.
 6. **Record the AI pass:**

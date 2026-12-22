@@ -1449,13 +1449,15 @@ Record your verdict on a suggested fact.
   fha claim c-a c-b c-c --status accepted   One verdict for several claims at once
   fha claim <c-id> --place l-baba9801fa   Correct a field without touching status
   fha claim <c-id> --clear place_text     Remove an optional field (repeatable)
+  fha claim <c-id> --role child:p-a --role parent:p-b,p-c --status accepted
+                                       Say who is who on it, and accept it
 
 Only you move a claim to accepted. Nothing becomes a fact until you decide here.
 Accepting a death or burial claim also marks the person who died as no longer
 living, so shared exports and the site can include them (--keep-living to
 leave the flag alone); someone marked as living is never changed.
 At least one of --status/--value/--date/--type/--place/--place-text/--persons/
---confidence/--information/--evidence/--anchor/--notes/--clear is required.
+--role/--confidence/--information/--evidence/--anchor/--notes/--clear is required.
 --clear FIELD removes an optional field (place, place_text, date, information,
 evidence, anchor, notes); an empty --place-text/--anchor/--notes is refused
 rather than written as an empty line, and --value can be corrected but never
@@ -1470,15 +1472,16 @@ To mint a brand-new claim onto a source, use `fha claim new` (`fha claim new --h
 | Argument | What it does |
 |---|---|
 | `c-id [c-id ...]` | The claim(s) to review (e.g. c-fd0000001a). Several c-ids apply one status move to each. Batches are status-only, and any bad id stops the whole batch before anything is written. |
-| `--status` `{accepted,disputed,rejected,superseded,suggested}` | The review status to set; `suggested` parks a claim you looked at but cannot settle yet (it stays suggested, dated today). At least one of --status/--value/--date/--type/--place/--place-text/--persons/--confidence/--information/--evidence/--anchor/--notes/--clear is required. |
+| `--status` `{accepted,disputed,rejected,superseded,suggested}` | The review status to set; `suggested` parks a claim you looked at but cannot settle yet (it stays suggested, dated today). At least one of --status/--value/--date/--type/--place/--place-text/--persons/--role/--confidence/--information/--evidence/--anchor/--notes/--clear is required. |
 | `--reviewed` `DATE` | Review date (YYYY-MM-DD); defaults to today. Only takes effect together with --status. |
 | `--reviewed-by` `NAME` | Who made this review decision, written as reviewed_by: on the claim (SPEC §8.4). Defaults to "human"; give a name when several researchers share the archive. Only takes effect together with --status. |
 | `--value` `TEXT` | Optionally correct the claim value (single-line scalar only). |
 | `--date` `EDTF` | Optionally correct the claim's date (EDTF, e.g. 1880 or 1880-06-15). |
-| `--type` `TYPE` | Optionally correct the claim type (SPEC §8.2). Changing TO relationship is refused (see `fha claim --help`). |
+| `--type` `TYPE` | Optionally correct the claim type (SPEC §8.2). A relationship claim must say who is who, with --role. |
 | `--place` `l-id` | Optionally set the normalized place link. An existing place_text: (the place as the source wrote it) is left untouched; the two coexist (SPEC §15). |
 | `--place-text` `TEXT` | Optionally set the place as written in the source. An existing place: link is left untouched. |
 | `--persons` `p-id[,p-id...]` | Optionally replace the whole persons: list, comma-separated p-ids (every id must already have a person record). |
+| `--role` `PART:p-id[,p-id...]` | Say who is who on the record, once for each part: --role child:p-… --role parent:p-…,p-…. The parts are child, parent, spouse, deceased, associate, employee, employer, enslaved, enslaver, friend, head, household_member, informant, member, midwife, neighbor, physician, witness; mother, father, son, daughter, husband and wife are read as parent, child and spouse (SPEC §8.3). The two people on a marriage are both spouses without it. On a claim that already says who is who this replaces every part, so give them all. |
 | `--confidence` `{high,medium,low}` | Optionally set the evidence-quality level (SPEC §8.5; separate from --status, the review state). |
 | `--information` `{primary,secondary,undetermined}` | Optionally set the Mills information value (SPEC §8.5): was the informant behind this assertion there at the time (primary), reporting secondhand (secondary), or unknown. |
 | `--evidence` `{direct,indirect,negative}` | Optionally set the Mills evidence value (SPEC §8.5): does the source answer the question directly (direct), only through correlation (indirect), or is it evidence of an absence (negative). |
@@ -1497,12 +1500,14 @@ Mint a brand-new claim onto an existing source record.
 
   fha claim new --source s-… --type occupation --value "Bookkeeper, 1874 directory" \
       --persons p-… --date 1874 --status accepted
+  fha claim new --source s-… --type birth --value "Born to Thomas and Margaret" \
+      --role child:p-… --role parent:p-…,p-… --date 1888-03-02
 
 Defaults to --status accepted (typing this command is the review). Pass
 --status suggested for an AI-drafted claim awaiting human review.
---type relationship is refused because it needs a roles: map this command does not
-build; use `fha person relate` (hypothesis) or `fha confirm cooccur` (sourced)
-instead. --information/--evidence/--anchor/--notes (SPEC §8.4/§8.5) mint the
+--role says who is who, so a birth or a relationship puts the parents in the family
+tree; the two people on a marriage are both spouses without it. For a tie you only
+suspect, use `fha person relate`. --information/--evidence/--anchor/--notes (SPEC §8.4/§8.5) mint the
 Mills analysis fields and context note in the same step, instead of needing a
 hand-edit right after minting. Preview any change first with --dry-run.
 ```
@@ -1510,12 +1515,13 @@ hand-edit right after minting. Preview any change first with --dry-run.
 | Argument | What it does |
 |---|---|
 | `--source` `s-id` | The source this claim is cited to (e.g. s-fa1234567b). |
-| `--type` `TYPE` | The claim type (SPEC §8.2). relationship is refused (see below). |
+| `--type` `TYPE` | The claim type (SPEC §8.2). A relationship claim must say who is who, with --role. |
 | `--value` `TEXT` | The human-readable summary of the assertion. |
 | `--date` `DATE` | When it happened: EDTF (1880-06-15) or plain words like "about 1880". |
 | `--place` `l-id` | The place, by its registry id (e.g. l-baba9801fa). |
 | `--place-text` `TEXT` | The place as written in the source: alone when it has no l-id yet, or beside --place to keep the wording too. |
-| `--persons` `p-id[,p-id...]` | Who the claim is about, comma-separated p-ids. Optional, but lint will flag the claim until at least one is linked. |
+| `--persons` `p-id[,p-id...]` | Who the claim is about, comma-separated p-ids. Optional, but lint will flag the claim until at least one is linked. Anyone given a --role is added for you. |
+| `--role` `PART:p-id[,p-id...]` | Say who is who on the record, once for each part: --role child:p-… --role parent:p-…,p-…. The parts are child, parent, spouse, deceased, associate, employee, employer, enslaved, enslaver, friend, head, household_member, informant, member, midwife, neighbor, physician, witness; mother, father, son, daughter, husband and wife are read as parent, child and spouse (SPEC §8.3). The two people on a marriage are both spouses without it. |
 | `--negated` | Mint a confirmed absence (SPEC §8.6): "we researched and it did not happen". For example --type marriage --negated --value "no marriage found" records confirmed-never-married. Writes negated: true and its pairing evidence: negative on the claim. |
 | `--subtype` `WORD` | Free-text refinement of the type (e.g. deacon for occupation). |
 | `--status` `{suggested,accepted}` | Review state to mint at (default: accepted, because a person typing this command is the review; AI callers must pass --status suggested). |

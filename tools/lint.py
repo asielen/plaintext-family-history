@@ -276,7 +276,7 @@ from _lib import (
     sourced_duplicate_entries,      # W160: a second sourced entry for one tie
     drop_claimless_duplicates,      # --fix-duplicates: drop the ones holding no owner text
     subtype_misuse,                 # W158: a role, record or kinship word as subtype
-    relationship_claim_records_tie,  # W159: does the index derive any edge from it
+    relationship_sides_missing,  # W159: does the index derive any edge from it
     optional_scalar,                # a subtype as the index stores it
     relationship_claims_value,      # the claims: ["[[c-…]]"] value tools write
     collapse_relationship_entries,  # one entry per person and role after a write
@@ -2490,48 +2490,22 @@ def _one_sided_roles(claim: dict, alias_map: dict[str, str]) -> list[str]:
     """W159: what is missing from a relationship claim's `roles:` map that
     names one side of a tie only, as the end of a sentence about the claim.
 
-    Only a claim the index derives no edge from is asked
-    (`_lib.relationship_claim_records_tie` over the same `(person, role)`
-    pairs `fha index` reads): two people named with one marked spouse are a
-    couple (SPEC §8.3 "Who married"), and a couple beside a lone parent or
-    sibling is a marriage, so none of those is one-sided. On a claim that
-    records nothing, a parent with no child (or a child with no parent) and
-    one person alone under `spouse:` or `sibling:` are named. Keys are read
-    by meaning, so `mother:` is a parent; a misspelt key (`parnet:`) counts as
-    the role it was meant to be, since W126 already reports the spelling and
-    this would only repeat it. Each person is counted once however they are
-    written."""
-    roles = claim.get('roles')
-    if not isinstance(roles, dict):
-        return []
-    if relationship_claim_records_tie(claim_persons_with_roles(claim, alias_map),
-                                      optional_scalar(claim.get('subtype'))):
-        return []
-    named: dict[str, set[str]] = {}
-    keys: dict[str, list[str]] = {}
-    for key, value in roles.items():
-        meaning = role_near_miss(key) or role_meaning(key)
-        if meaning not in ('parent', 'child', 'spouse', 'sibling'):
-            continue
-        refs = {strip_link_wrapper(r).strip().lower() for r in link_field_refs(value)}
-        refs.discard('')
-        if refs:
-            named.setdefault(meaning, set()).update(refs)
-            keys.setdefault(meaning, []).append(str(key).strip())
+    Which half is missing is `_lib.relationship_sides_missing`, which
+    `fha claim` asks before it writes one."""
     problems: list[str] = []
     no_tie = ('so it records no tie and nobody\'s family tree gains a link from it.')
-    for have, lack in (('parent', 'child'), ('child', 'parent')):
-        if have in named and lack not in named:
-            under = ', '.join(f'`{k}:`' for k in keys[have])
+    for have, lack, keys in relationship_sides_missing(claim, alias_map):
+        if have == lack:
+            tie = 'marriage' if have == 'spouse' else 'sibling'
             problems.append(
-                f'names a {have} (under {under}) and no {lack}, {no_tie} '
-                f'Add the {lack} to roles: (an indented `{lack}: [p-…]` line), or change '
-                f'the role if this was not a {have} here.')
-    for role, tie in (('spouse', 'marriage'), ('sibling', 'sibling')):
-        if len(named.get(role, ())) == 1:
-            problems.append(
-                f'names one person under `{role}:`, {no_tie} A {tie} tie needs both '
-                f'people on that line: `{role}: [p-…, p-…]`.')
+                f'names one person under `{have}:`, {no_tie} A {tie} tie needs both '
+                f'people on that line: `{have}: [p-…, p-…]`.')
+            continue
+        under = ', '.join(f'`{k}:`' for k in keys)
+        problems.append(
+            f'names a {have} (under {under}) and no {lack}, {no_tie} '
+            f'Add the {lack} to roles: (an indented `{lack}: [p-…]` line), or change '
+            f'the role if this was not a {have} here.')
     return problems
 
 
@@ -2889,7 +2863,8 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
                 f'Claim {cid} (type: relationship) {problem}, so the tools cannot tell '
                 'who is who. Write roles: on its own line, then one indented line per '
                 'part naming who plays it, e.g. `child: p-…` and `parent: [p-…]` '
-                '(or `spouse: [p-…, p-…]`).'))
+                '(or `spouse: [p-…, p-…]`). '
+                f'`fha claim {cid} --role child:p-… --role parent:p-…` writes it.'))
 
         # W109: accepted claim missing notes when it's substantive OR a low-confidence vital
         sig = SIGNIFICANCE.get(claim_type, 'incidental')
@@ -4742,7 +4717,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
                             f'were the couple, so {cost}{where_they_go}'
                             'Leave everyone in persons: (a certificate names the parents '
                             'too, and that is right) and add a roles: map naming the '
-                            'pair - `roles:` then an indented `spouse: [p-…, p-…]` line.'))
+                            'pair - `roles:` then an indented `spouse: [p-…, p-…]` line, '
+                            f'or `fha claim {claim.get("id","?")} --role spouse:p-…,p-…` with '
+                            'a --role for each of the others.'))
                     else:
                         # Exactly two people, and the claim placed one of them
                         # somewhere other than the couple. It HAS said which two
@@ -4902,7 +4879,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
                             'Leave everyone in persons: (a birth record names the '
                             'parents too, and that is right) and add a roles: map - '
                             '`roles:` then indented `child: [p-…]` and '
-                            '`parent: [p-…, p-…]` lines.'))
+                            '`parent: [p-…, p-…]` lines, or '
+                            f'`fha claim {claim.get("id","?")} --role child:p-… '
+                            '--role parent:p-…,p-…`.'))
 
             # W126, the self-parent variant (#266 review): a claim that lists one
             # person under both `child:` and `parent:` and still derives a
@@ -9866,7 +9845,9 @@ def _check_event_roles(registry: 'Registry', findings: list[Finding]) -> set[str
                 f'this is how a record ends up on the wrong person'
                 + ('' if accepted else ', and `fha claim` will not accept it until it says')
                 + '. Give everyone on it a part: `roles:` then one indented line per part, '
-                f'e.g. {_EVENT_ROLE_EXAMPLE[ctype]}.'))
+                f'e.g. {_EVENT_ROLE_EXAMPLE[ctype]}. '
+                f'`fha claim {cid} --role {VITAL_SUBJECT_ROLES[ctype]}:p-…`, with a --role for '
+                'each other part, writes it.'))
         # W148: titled after someone the record is not about.
         title = str((registry.source_meta.get(sid) or {}).get('title') or '')
         head = re.match(r'^\s*(.+?)\s+-\s+', title)

@@ -1676,6 +1676,47 @@ def relationship_claim_records_tie(
     return False
 
 
+def relationship_sides_missing(
+    claim: dict, alias_map: dict[str, str] | None = None,
+) -> list[tuple[str, str, list[str]]]:
+    """The half of a tie a `relationship` claim's `roles:` map leaves out.
+
+    A map naming a parent and no child reaches nobody's family tree, though
+    the claim looks complete. `fha claim` refuses to write one and `fha lint`
+    (W159) reports one, so both ask here. Returns `(has, lacks, keys)` per
+    gap: `('parent', 'child', ['mother'])`, or `('spouse', 'spouse', …)` and
+    `('sibling', 'sibling', …)` for a pair naming one person only. `keys` are
+    the words as written.
+
+    A claim that records any tie (`relationship_claim_records_tie`) has no
+    gap: two people named with one marked spouse are a couple (SPEC §8.3 "Who
+    married"), and a couple beside a lone parent is a marriage. Keys are read
+    by meaning, a misspelt one as the role it was meant to be (W126 reports
+    the spelling). Each person counts once however they are written."""
+    roles = claim.get('roles')
+    if not isinstance(roles, dict):
+        return []
+    if relationship_claim_records_tie(claim_persons_with_roles(claim, alias_map or {}),
+                                      optional_scalar(claim.get('subtype'))):
+        return []
+    named: dict[str, set[str]] = {}
+    keys: dict[str, list[str]] = {}
+    for key, value in roles.items():
+        meaning = role_near_miss(key) or role_meaning(key)
+        if meaning not in ('parent', 'child', 'spouse', 'sibling'):
+            continue
+        refs = {strip_link_wrapper(r).strip().lower() for r in link_field_refs(value)}
+        refs.discard('')
+        if refs:
+            named.setdefault(meaning, set()).update(refs)
+            keys.setdefault(meaning, []).append(str(key).strip())
+    gaps = [(have, lack, keys[have]) for have, lack in (('parent', 'child'), ('child', 'parent'))
+            if have in named and lack not in named]
+    gaps += [(role, role, keys[role]) for role in ('spouse', 'sibling')
+             if len(named.get(role, ())) == 1]
+    return gaps
+
+
 # The role a claim's OWN SUBJECT carries, per vital claim type. `birth` and
 # `baptism` name the person the record is about as the `child`; `marriage` and
 # `divorce` name them as `spouse` (and on those two, `spouse_parties` answers

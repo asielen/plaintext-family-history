@@ -520,14 +520,16 @@ Move an existing claim's `status:` (stamping the review), correct its fields, or
 fha claim <c-id> [<c-id> …]
                  [--status accepted|disputed|rejected|superseded|suggested]
                  [--value "…"] [--date EDTF] [--type TYPE] [--place l-id] [--place-text TEXT]
-                 [--persons p-id[,p-id…]] [--confidence high|medium|low]
+                 [--persons p-id[,p-id…]] [--role PART:p-id[,p-id…] …]
+                 [--confidence high|medium|low]
                  [--information primary|secondary|undetermined]
                  [--evidence direct|indirect|negative] [--anchor TEXT] [--notes TEXT]
                  [--clear FIELD ...] [--reviewed DATE] [--reviewed-by NAME] [--keep-living] [--confirm-deceased]
                  [--root PATH] [--dry-run]
 
 fha claim new --source s-id --type TYPE --value "…" [--date DATE]
-              [--place l-id] [--place-text TEXT] [--persons p-id[,p-id…]] [--subtype WORD]
+              [--place l-id] [--place-text TEXT] [--persons p-id[,p-id…]]
+              [--role PART:p-id[,p-id…] …] [--subtype WORD]
               [--status suggested|accepted] [--negated] [--confidence high|medium|low]
               [--information primary|secondary|undetermined]
               [--evidence direct|indirect|negative] [--anchor TEXT] [--notes TEXT]
@@ -544,7 +546,7 @@ fha claim new --source s-id --type TYPE --value "…" [--date DATE]
 **Field edits.** `--status` is optional; at least one status, field flag or `--clear` is required.
 - Field flags REPLACE (no append); `--persons` replaces the whole list. Validation is shared with `claim new`; `--information`/`--evidence` use §8.5's vocabularies.
 - `--value` is refused on a block-scalar `value:`. `--notes` may replace a block-scalar `notes:` (whole span replaced).
-- `--persons` that drops someone the existing `roles:` still names by bare p-id is refused (W133). `roles:` has no flag; edit by hand.
+- `--persons` that drops someone the existing `roles:` still names by bare p-id is refused (W133). `--role` in the same command lets it through.
 - A live write echoes each free-text value written (`--value`, `--place-text`, `--anchor`, `--notes`) on its own line, so a shell-mangled argument is visible; other fields echo in the summary line.
 
 **`--place` / `--place-text`** are independent keys (SPEC §15). Both given: both written; explicit `--place` wins. `--place-text` alone (and, on review, no existing `place:`) is looked up in `places/places.yaml`: an exact normalized match attaches `place:` in the same write ("attached" / under `--dry-run` "would attach place: automatically"); a near match is noted, never attached; a missing registry is a quiet no-op; an unparseable one warns with a `fha lint` pointer.
@@ -558,7 +560,7 @@ fha claim new --source s-id --type TYPE --value "…" [--date DATE]
 **Surgical write.** Only the named claim's entry in its source's `## Claims` block changes; siblings, key order and comments survive. Found by scanning `sources/`, so a stale index never blocks it; the index then catches up in the same run (write-through, §2). Before writing, the block is re-parsed and compared: it must parse, the change must have landed, a cleared key be gone, nothing else in this claim or any other claim changed. Otherwise refuse, nothing written, naming cause and file. `fha confirm`'s claim edits share this guard. `changed[]` names the file (empty under `--dry-run`).
 
 **Accepting says whose event it is, and refuses the wrong person** (SPEC §8.3). Moving a `birth`, `baptism`, `death`, `burial`, `marriage` or `divorce` claim to `accepted` (one claim, a batch, or `claim new --status accepted`):
-- refuses, nothing written, a claim naming two or more people that leaves someone without a role or names no one in the subject role (`_lib.event_role_gaps`, lint E021/W147): add `roles:`, then accept;
+- refuses, nothing written, a claim naming two or more people that leaves someone without a role or names no one in the subject role (`_lib.event_role_gaps`, lint E021/W147), printing the whole `--role` command that says it and accepts, with the likeliest parts filled in to correct (never written on their own);
 - refuses a `death`/`burial` whose deceased is marked `living: true`, unless `--confirm-deceased` says the human checked the record really is theirs: then it is accepted and only the deceased is marked `living: false` (a living spouse on the same record keeps her flag); otherwise the record is someone else's;
 - on success, says it in plain words: "c-… records the DEATH of Thomas Edward Hartley (p-…)."
 
@@ -605,7 +607,11 @@ Mints a claim onto a source's `## Claims`: the workbench "add a claim" button an
 - `--negated` mints a SPEC §8.6 confirmed absence: `negated: true` + `evidence: negative`; any other `--evidence` is refused.
 - Writes through the claim-append helper `fha confirm cooccur` uses, with the same corruption guard.
 
-**Relationship scope (both verbs).** Neither creates or changes a claim to type `relationship` (it needs `roles:`, SPEC §8.3). Use `fha person relate` (§3c), `fha confirm cooccur` (§14a3), or a hand edit.
+**Who is who: `--role PART:p-id[,p-id…]` (both verbs, repeatable).** Writes the `roles:` map (SPEC §8.3), so a birth, a marriage or a parentage is recorded without opening the file. What it writes reads exactly as a hand-written map in the index, `fha relate`, the exports and the site.
+- Everyone given a part is added to `persons:`. On the edit verb the flag replaces the whole map, as every field flag does; comments on the old map are kept. Someone still on the claim who had a part and would have none is refused, with the full command printed; to take them off the record, give `--persons` without them in the same command. One claim at a time.
+- Words are SPEC §8.3's, written as typed in lower case. A kin synonym (`mother`) is kept and makes the tie; a near miss (`parents`, `parnet`: `role_near_miss`) is refused with the right word; any other word is kept as a descriptive role with a line saying it makes no family tie. The same person as child and parent is refused.
+- A `marriage` or `divorce` naming exactly two people, neither given another part, gets `spouse: [both]` unasked: on every `claim new`, and on an edit that accepts it or changes its people or type (in a batch too). Three or more people must say.
+- `--type relationship` needs roles that name both sides of a tie (`_lib.relationship_sides_missing`, the rule lint W159 reads); otherwise it is refused, printing the command. A tie only suspected is `fha person relate` (§3c).
 
 The `review-claims` skill (§16) and `fha report` drive `fha claim`; the accept is always the human's. Detection write-backs (§14a/§14a2/§15a) live in `fha confirm`.
 
@@ -2687,7 +2693,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 
 | Surface | What it is / when |
 |---|---|
-| `fha claim new --source s-id --type … --value "…" […]` (T C) | Mint a brand-new claim directly onto a source, by hand (§3b): the by-hand alternative to an AI draft pass. Defaults to `--status accepted` (typing it IS the review); `--confidence` defaults from the source's `source_type` (SPEC §8.5) when omitted. `--information`/`--evidence`/`--anchor`/`--notes` mint the Mills fields and context note in the same step. `--negated` mints a SPEC §8.6 confirmed absence (writes `negated: true` + `evidence: negative`); a contradicting `--evidence` is refused. `--type relationship` refused; see `fha person relate`/`fha confirm cooccur`. `--dry-run`. |
+| `fha claim new --source s-id --type … --value "…" […]` (T C) | Mint a brand-new claim directly onto a source, by hand (§3b): the by-hand alternative to an AI draft pass. Defaults to `--status accepted` (typing it IS the review); `--confidence` defaults from the source's `source_type` (SPEC §8.5) when omitted. `--information`/`--evidence`/`--anchor`/`--notes` mint the Mills fields and context note in the same step. `--negated` mints a SPEC §8.6 confirmed absence (writes `negated: true` + `evidence: negative`); a contradicting `--evidence` is refused. `--role PART:p-id[,p-id…]` says who is who (two people on a marriage are both spouses without it); `--type relationship` needs it, and a tie only suspected is `fha person relate`. `--dry-run`. |
 | `fha confirm <verb> …` (T C) | Act on a detection candidate, report prompt, or confirmed decision: `xref`, `cooccur`, `dismiss`, `undismiss`, `place`, `discovery`, `search`, `draft`, `merge` (§14a3). The deterministic writer for the read-only detectors and the merge-identities skill. Every verb `--dry-run`. |
 | `fha person set-living <p-id> true\|false\|unknown` (T C) | Flip one person's living flag, the switch every export redaction hangs on (§3c). Surgical one-line edit, `--dry-run` previews. The only other writer is the human's own accept of a death/burial claim, which marks the person it names `deceased:` (or the claim's one person) as `false` when they read `unknown`, never a `living: true` (§3b). |
 | `fha person set-profile-photo <p-id> PHOTO` (T C) | Set the record's `profile_photo:` portrait (page hero + tree thumbnail, SPEC §9). Filename/path/s-id written as given, resolved leniently at build time; same surgical-edit guards and `--dry-run` as `set-living`. The workbench picker echoes exactly this command. |

@@ -1006,15 +1006,14 @@ class RunClaimNewTests(unittest.TestCase):
         self.assertEqual(result['status'], 'not-found')
         self.assertTrue(any(m.next_step and 'fha find' in m.next_step for m in result.messages))
 
-    def test_relationship_type_refused_names_sanctioned_paths(self) -> None:
+    def test_relationship_without_roles_refused_names_the_flag(self) -> None:
         result = claim.run_claim_new(
             self.root, source_id='S-1111111111', claim_type='relationship', value='Friends')
         self.assertEqual(result.exit_code, EXIT_FAILURE)
         self.assertEqual(result['status'], 'refused')
         text = ' '.join(m.text for m in result.messages)
         self.assertIn('fha person relate', text)
-        self.assertIn('fha confirm cooccur', text)
-        self.assertIn('roles:', text)
+        self.assertIn('--role child:', text)
         # nothing written
         self.assertEqual(len(read_record(self.source)['claims']), 2)
 
@@ -1749,12 +1748,12 @@ class RunClaimFieldEditTests(unittest.TestCase):
         self.assertEqual(result['status'], 'not-found')
         self.assertEqual(self.source.read_text(encoding='utf-8'), before)
 
-    def test_type_relationship_refused(self) -> None:
+    def test_type_relationship_without_roles_refused(self) -> None:
         before = self.source.read_text(encoding='utf-8')
         result = claim.run_claim(self.root, claim_id='C-aa11bb22cc', claim_type='relationship')
         self.assertEqual(result.exit_code, EXIT_FAILURE)
         self.assertEqual(result['status'], 'refused')
-        self.assertIn('fha confirm cooccur', ' '.join(m.text for m in result.messages))
+        self.assertIn('--role child:', ' '.join(m.text for m in result.messages))
         self.assertEqual(self.source.read_text(encoding='utf-8'), before)
 
     def test_type_change_round_trips(self) -> None:
@@ -1796,8 +1795,7 @@ class RunClaimFieldEditTests(unittest.TestCase):
 
 class PersonsReplaceRolesGuardTests(unittest.TestCase):
     """`--persons` REPLACES the whole `persons:` list (issue #50's own scope
-    note). A claim minted by hand can already carry a `roles:` map, and this
-    file never amends `roles:` alongside it - so before this guard, a
+    note) and leaves the `roles:` map alone - so before this guard, a
     `--persons` replace that dropped someone the map still named would
     silently orphan that role target: the exact #126/#173 hand-edit mistake
     W133 (`fha lint`) exists to catch (`persons: [P-widow]`, `roles: {deceased:
@@ -1848,7 +1846,7 @@ class PersonsReplaceRolesGuardTests(unittest.TestCase):
         text = ' '.join(m.text for m in result.messages)
         self.assertIn(self.DEAD.lower(), text)
         self.assertIn('W133', text)
-        self.assertIn('#126', text)
+        self.assertIn('--role', text)
         # Nothing written.
         self.assertEqual(self.source.read_text(encoding='utf-8'), before)
 
@@ -3643,7 +3641,7 @@ class DeathClaimMarksNotLivingTests(_DeathFixture, unittest.TestCase):
         text = self._text(self._accept('C-aa11bb22cc'))
         self.assertEqual(source.read_bytes(), before)
         self.assertIn('`subject:` rather than `deceased:`', text)
-        self.assertIn(f'deceased: [{_THOMAS.lower()}]', text.lower())
+        self.assertIn(f'--role deceased:{_THOMAS.lower()} --status accepted', text.lower())
         self.assertNotIn('everyone else', text)
 
     def test_a_subject_death_accepted_says_why_it_reads_as_theirs(self) -> None:
@@ -3679,7 +3677,7 @@ class DeathClaimMarksNotLivingTests(_DeathFixture, unittest.TestCase):
             self.assertEqual(self._living(path), 'unknown')
         text = self._text(result)
         self.assertIn('does not say whose burial it is', text)
-        self.assertIn('deceased: [p-', text)
+        self.assertIn('--role deceased:p-', text)
 
     def test_a_death_read_only_by_elimination_is_not_accepted(self) -> None:
         # The older shape SPEC §8.3 still reads: nobody marked deceased:, the
@@ -3800,8 +3798,8 @@ class DeathClaimMarksNotLivingTests(_DeathFixture, unittest.TestCase):
         self.assertEqual(self._living(self.ada), 'false')
 
     def test_claim_new_will_not_mint_an_accepted_death_without_saying_whose(self) -> None:
-        # `claim new` writes no roles:, so a death naming two people cannot
-        # say who died: it may be minted suggested, never straight to accepted.
+        # Two people and no --role: it does not say who died, so nothing is
+        # written and the refusal prints the whole command to paste.
         source = _death_source(self.root, '')
         before = source.read_bytes()
         result = claim.run_claim_new(self.root, source_id='S-1111111111',
@@ -3809,7 +3807,8 @@ class DeathClaimMarksNotLivingTests(_DeathFixture, unittest.TestCase):
                                      persons=[_ADA, _JOHN], status='accepted')
         self.assertNotEqual(result.exit_code, EXIT_CLEAN)
         self.assertEqual(source.read_bytes(), before)
-        self.assertIn('--status suggested', self._text(result))
+        self.assertIn(f'--role deceased:{_ADA.lower()} --role informant:{_JOHN.lower()}',
+                      self._text(result))
         self.assertEqual(self._living(self.ada), 'unknown')
 
     def test_an_accept_says_whose_event_it_records(self) -> None:

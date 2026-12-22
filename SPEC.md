@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.93, 2026-12-22**
+**Version 2.94, 2026-12-22**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -161,7 +161,7 @@ A claim may name several people. **`persons:` lists who the claim is about; the 
 
 Why: records of these events name the people around them as a matter of course, and a claim that names them all without saying who is who is how a son's death is read as his father's, a bride's father as her husband, or a mother's obituary filed under her son.
 
-The readers below keep their fallbacks so older records still read. The linter reports any gap (an error on an accepted claim, a warning on a suggested one). `fha claim` will not accept such a claim, nor a death or burial whose deceased is marked living until the human has checked that the record really is theirs and says so; then the one accept also marks them no longer living.
+The readers below keep their fallbacks so older records still read. The linter reports any gap (an error on an accepted claim, a warning on a suggested one). `fha claim` will not accept such a claim, nor a death or burial whose deceased is marked living until the human has checked that the record really is theirs and says so; then the one accept also marks them no longer living. Saying who is who never needs the file opened: `fha claim` writes the `roles:` map from the command line, on a new claim or an existing one, and when it refuses a claim for want of roles it prints the command that gives them. A marriage or divorce that names exactly two people, neither of them given another part, is written with both under `spouse:` without asking.
 
 **Every other claim naming two or more people gives everyone a role too**: the person whose fact it is as `subject:` (a residence, an occupation, a military record, or `head` / `household_member` on a census), the others by their part (`spouse`, `child`, `parent`, `employer`, `witness`, a descriptive word). When nobody is primary (a party they all attended, a household that moved together), `subject:` lists everyone, and that is the human's answer, not a default. A father's occupation that names his son, unroled, shows on the son's timeline as the son's job. The linter warns on the gap; it does not block an accept, since these claims make no one born, dead or married.
 
