@@ -1056,6 +1056,8 @@ Transactional: a failure undoes every step in reverse order. `--dry-run` prints 
 12. **Consume the stub:** hints become §14 fields, prose goes to `## Notes`, the stub is deleted, and the emptied inbox bundle folder is removed (SPEC §12.1).
 13. **Print** record path, filed paths, kept-original line, follow-ups.
 
+**`--people`** (known p-ids only, checked before anything moves) fills the record's `people:` list, with names, for a photo, a document, a bundle or a pointer-only stub. Each photo also gets them as keywords; a document does not. Refused with `--more`, on a folder to triage (its photos are separate), and on an `attach_to:` bundle, whose source has its own list.
+
 ### Scaffold
 
 SPEC §14 order: `id`; `aliases: [s-id, stem]` (stem keeps old `[[stem]]` links working); `title`; `source_type`; `source_date` (if hinted); `source_class` (`authored` for `proof-argument`, else a valid hint, else `original`); `repository` (or `unknown`); `citation` (or title); `people` (`--people`, else `[]`); `restricted: true` (hinted; always `dna`); `provenance`; `external_links`; `physical_location` (step 9); `files:`; `created`. Body: the §16a purpose block, an empty `## Claims` YAML fence, `## Notes`.

@@ -159,6 +159,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #  Top-level operations
 #    process_document          - rename + keyword (where the format allows) + scaffold
 #    process_photo             - keyword + scaffold (transactional)
+#    _read_photo_ids           : the s-id and p-ids one photo carries, from one read
 #    _photo_root_type_note     - the refile next step for a typed photos-root file
 #    process_photo_group       - one S-id over a variation set (transactional)
 #    process_folder            - triage a folder, process selected groups
@@ -2580,6 +2581,7 @@ def process_document(
     ask_physical_location: bool = False,
     original_name: str | None = None,
     back_original_name: str | None = None,
+    people: list[str] | None = None,
 ) -> int:
     """Rename a documents-root original and scaffold its source record.
 
@@ -2619,6 +2621,10 @@ def process_document(
     `physical_location` (`--physical-location`) names who keeps the paper
     original; with none given and `ask_physical_location` set (a person at
     the keyboard), a scan is asked about once - see `_ask_physical_location`.
+
+    `people` (`--people`) goes into the record's `people:` list. No person
+    keyword goes into a document: those are what a photo program shows, and
+    the record is where a document says who is in it.
 
     `original_name` and `back_original_name` are the names the two files had
     in the inbox when the copy filed from it is named otherwise (a `.jfif`
@@ -2782,6 +2788,9 @@ def process_document(
         provenance=_sidecar_str(sidecar_meta, 'provenance'),
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
         needs_info=_sidecar_needs_info(sidecar_meta),
+        people=people or None,
+        people_names=record_display_names(archive_root, people or []),
+        links=link_writer(archive_root, fha_config),
         stem=file_path.stem if _slugify(file_path.stem) != final_slug else None,
         physical_location=holder,
     )
@@ -2806,6 +2815,8 @@ def process_document(
         for target in keyword_targets:
             print(f'[dry-run] Would embed SOURCE: {sid} in {target.name}')
         print(f'[dry-run] Would scaffold {_rel(record_path, archive_root)}')
+        if people:
+            print(f'[dry-run] people: {", ".join(people)}')
         if holder:
             print(f'[dry-run] Would record that {holder} keeps the original')
         if sidecar is not None:
@@ -2886,6 +2897,8 @@ def process_document(
     for warning in keyword_warnings:
         print(warning, file=sys.stderr)
     print(f'Scaffolded {_rel(record_path, archive_root)}')
+    if people:
+        print(f'Listed people: {", ".join(people)}')
     if sidecar is not None:
         print(f'Consumed stub {sidecar.name} (notes -> ## Notes)')
     return EXIT_CLEAN
@@ -2926,6 +2939,7 @@ def process_pointer_only(
     dry_run: bool,
     source_id: str | None = None,
     report: dict | None = None,
+    people: list[str] | None = None,
 ) -> int:
     """TOOLING §13b case (c): mint a source record with no asset.
 
@@ -2989,11 +3003,16 @@ def process_pointer_only(
         external_links=external_links,
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
         needs_info=_sidecar_needs_info(sidecar_meta),
+        people=people or None,
+        people_names=record_display_names(archive_root, people or []),
+        links=link_writer(archive_root, fha_config),
     )
 
     if dry_run:
         print(f'[dry-run] Would mint {sid}')
         print(f'[dry-run] Would scaffold {_rel(record_path, archive_root)} (no asset - asset-elsewhere)')
+        if people:
+            print(f'[dry-run] people: {", ".join(people)}')
         print(f'[dry-run] Would delete stub {sidecar.name} (its notes -> ## Notes)')
         return EXIT_CLEAN
 
@@ -3008,6 +3027,8 @@ def process_pointer_only(
 
     print(f'Minted {sid}')
     print(f'Scaffolded {_rel(record_path, archive_root)} (asset-elsewhere; no companion file)')
+    if people:
+        print(f'Listed people: {", ".join(people)}')
     print(f'Consumed stub {sidecar.name} (notes -> ## Notes)')
     return EXIT_CLEAN
 
@@ -3223,22 +3244,26 @@ def _photo_root_type_note(sid: str, resolved_type: str) -> str | None:
             f'--type {resolved_type}`.')
 
 
-def _read_existing_source_keyword(file_path: Path, dry_run: bool) -> tuple[str | None, bool]:
-    """Read a photo's embedded SOURCE: keyword, degrading on dry-run.
+def _read_photo_ids(file_path: Path, dry_run: bool) -> tuple[str | None, set[str]]:
+    """A photo's embedded s-id (or None) and the p-ids it is already tagged
+    with, from one read.
 
-    Returns (s_id_or_None, readable). On a live run a read failure propagates
-    (RuntimeError); on dry-run it is downgraded to a warning and reported as
-    "not readable" so a machine without exiftool still gets a preview, matching
-    the single-photo dry-run contract.
+    The p-ids matter for the rollback: removing a keyword takes out every copy
+    of it, so only the tags this run adds may be taken back. On a live run a
+    read failure propagates (RuntimeError); on dry-run it becomes a warning,
+    so a machine without exiftool still gets a preview.
     """
-    if dry_run:
-        try:
-            return _read_source_keyword(file_path), True
-        except RuntimeError as e:
-            print(f'WARNING: could not read existing keywords from {file_path.name}: {e}',
-                  file=sys.stderr)
-            return None, False
-    return _read_source_keyword(file_path), True
+    try:
+        keywords = _run_exiftool_read_keywords(file_path)
+    except RuntimeError as e:
+        if not dry_run:
+            raise
+        print(f'WARNING: could not read existing keywords from {file_path.name}: {e}',
+              file=sys.stderr)
+        return None, set()
+    sid = next((m.group(1).lower() for kw in keywords
+                if (m := _SOURCE_KEYWORD_RE.match(kw.strip()))), None)
+    return sid, {normalize_id(kw) for kw in keywords if id_type_of(kw.strip()) == 'P'}
 
 
 def process_photo_group(
@@ -3930,6 +3955,7 @@ def process_bundle(
     backup: OriginalBackup | None = None,
     photo_dest_dir: Path | None = None,
     offer_dest: bool = True,
+    people: list[str] | None = None,
 ) -> int:
     """Dissolve a `notes.md` bundle folder into one source (SPEC §12.1).
 
@@ -3960,6 +3986,10 @@ def process_bundle(
     `title` and `slug` are `--title` and `--slug`: what he types for this
     folder outranks the title a web capture left in the notes. They name a
     new source only, so with `attach_to:` they are not used, and it says so.
+
+    `people` (`--people`) goes into the record's `people:` list, and into each
+    photo of the bundle as a keyword, as for a photo filed on its own. With
+    `attach_to:` it is refused: that source has its own list.
 
     Transactional: every move/rename/keyword-embed registers an undo and the
     record write is last; any failure unwinds everything so a failed dissolution
@@ -4009,6 +4039,12 @@ def process_bundle(
                                    source_type=source_type, source_date=source_date,
                                    fha_config=fha_config, assets=assets)
 
+    if attach is not None and people:
+        sid_shown = fmt_id_display(attach['sid'])
+        raise ProcessError(
+            f'the notes in {folder.name} say to add these files to {sid_shown} (attach_to), which '
+            f'has its own list of people. Drop --people, and add them to the `people:` line of '
+            f'{_rel(attach["record_path"], archive_root)} if they belong there. Nothing was changed.')
     if attach is not None and (title or slug):
         # That source keeps its own title; the files and the note added to it
         # go by the capture's, so he can tell which capture they came from.
@@ -4225,7 +4261,8 @@ def process_bundle(
                 f'{fmt_id_display(doc_sid)}` to see the record it belongs to), then '
                 'process the bundle again. Nothing was changed.')
         if item['kind'] == 'photo':
-            existing, _ = _read_existing_source_keyword(item['src'], dry_run)
+            existing, tagged = _read_photo_ids(item['src'], dry_run)
+            item['new_people'] = [p for p in people or [] if normalize_id(p) not in tagged]
             if existing:
                 raise ProcessError(
                     f'{item["src"].name} already carries SOURCE: {fmt_id_display(existing)}; '
@@ -4262,6 +4299,9 @@ def process_bundle(
         external_links=_sidecar_external_links(sidecar_meta),
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
         needs_info=_sidecar_needs_info(sidecar_meta),
+        people=people or None,
+        people_names=record_display_names(archive_root, people or []),
+        links=link_writer(archive_root, fha_config),
     )
     if first_move is not None:
         text, moved_lines = _rewrite_file_line(
@@ -4311,6 +4351,9 @@ def process_bundle(
                   'notes to its Notes')
         else:
             print(f'[dry-run] Would scaffold {_rel(record_path, archive_root)}')
+            if people:
+                print(f'[dry-run] people: {", ".join(people)}'
+                      + (' (keyword on every photo)' if photo_assets else ''))
         print(f'[dry-run] Would remove the emptied bundle folder {folder.name}')
         return EXIT_CLEAN
 
@@ -4320,7 +4363,7 @@ def process_bundle(
     if any(item['embed'] for item in plan):
         backup = _open_backup(archive_root, fha_config, backup, embed_targets)
     undo: list = []
-    embedded: list[tuple[Path, str]] = []
+    embedded: list[tuple[Path, list[str]]] = []
     keyword_warnings: list[str] = []
     undo_copies: list[Path] = []
     notes_text = notes_path.read_text(encoding='utf-8')
@@ -4358,10 +4401,12 @@ def process_bundle(
                     undo.append((f'remove the SOURCE: {sid} keyword from {dest.name}',
                                  _document_keyword_undo(dest, undo_copy)))
             elif item['embed']:
-                err = _run_exiftool_embed_source(dest, sid, backup=backup)
+                extra = item['new_people']
+                err = _run_exiftool_embed_source(
+                    dest, sid, backup=backup, **({'extra_keywords': extra} if extra else {}))
                 if err is not None:
                     raise RuntimeError(f'exiftool could not embed SOURCE keyword in {dest.name}: {err}')
-                embedded.append((dest, sid))
+                embedded.append((dest, extra))
         if attach is not None:
             # Atomic: this REPLACES a complete record, so a failed write must
             # never leave a fragment where it was.
@@ -4390,13 +4435,14 @@ def process_bundle(
         # that fail are reported: a file left in its destination or a keyword left
         # on a photo with no record is a real inconsistency, not a clean rollback.
         failed: list[str] = []
-        for dest, dsid in reversed(embedded):
+        for dest, extra in reversed(embedded):
             try:
-                kw_err = _run_exiftool_remove_source(dest, dsid, backup=backup)
+                kw_err = _run_exiftool_remove_source(
+                    dest, sid, backup=backup, **({'extra_keywords': extra} if extra else {}))
             except RuntimeError as kw_exc:
                 kw_err = str(kw_exc)
             if kw_err is not None:
-                failed.append(f'remove the SOURCE: {dsid} keyword from {dest.name} ({kw_err})')
+                failed.append(f'remove the SOURCE: {sid} keyword from {dest.name} ({kw_err})')
         failed.extend(_run_undo(undo))
         _remove_empty_dirs(created_dest_dirs)
         if failed:
@@ -4445,6 +4491,9 @@ def process_bundle(
         print(f'Listed them in {_rel(record_path, archive_root)} and added their notes to its Notes')
     else:
         print(f'Scaffolded {_rel(record_path, archive_root)} with {len(assets)} files')
+        if people:
+            print(f'Listed people: {", ".join(people)}'
+                  + (' (keyword on every photo)' if photo_assets else ''))
     print(f'Removed the emptied bundle folder {folder.name}')
     return EXIT_CLEAN
 
@@ -7553,11 +7602,10 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
                         'fha.yaml\'s photos_filing_folder: names). Also applies to the '
                         'photos of a notes.md bundle folder')
     p.add_argument('--people', metavar='p-ids',
-                   help='Comma-separated p-ids of people in this photo, e.g. '
-                        '"p-de957bcda1,p-ab3c8f0e12". Writes each as a bare keyword '
-                        'in the photo file and populates the source record\'s people: '
-                        'list. Photos only; use `fha photoindex tag-person` to tag '
-                        'photos already processed.')
+                   help='Comma-separated p-ids of the people in this photo, document or '
+                        'notes.md bundle folder, e.g. "p-de957bcda1,p-ab3c8f0e12". They go '
+                        'into the record\'s people: list, and into each photo as a keyword. '
+                        'Use `fha photoindex tag-person` to tag photos already processed.')
     p.add_argument('--physical-location', metavar='HOLDER', dest='physical_location',
                    help='Who keeps the paper original of a scanned document, e.g. '
                         '"Aunt Ruth". It is recorded on the source with the current month as the date. '
@@ -7771,19 +7819,19 @@ def _run_process(args: argparse.Namespace) -> int:
         if args.more:
             print('ERROR: --more attaches a single file, not a folder.', file=sys.stderr)
             return EXIT_ERRORS
-        if people:
-            print('ERROR: --people targets a specific photo. For a folder, process each '
-                  'photo individually with --people, or tag after processing with '
-                  '`fha photoindex tag-person`.', file=sys.stderr)
-            return EXIT_ERRORS
         try:
             if (file_path / 'notes.md').is_file():
                 return process_bundle(
                     archive_root, fha_config, file_path,
                     source_date=source_date, dry_run=dry_run,
                     source_type=source_type, title=args.title, slug=args.slug,
-                    photo_dest_dir=photo_dest_dir, offer_dest=offer_dest,
+                    photo_dest_dir=photo_dest_dir, offer_dest=offer_dest, people=people,
                 )
+            if people:
+                raise ProcessError(
+                    f'{file_path.name} is a folder of separate photos, and --people would name the '
+                    'same people in every one. File the photos they are in by name, with --people, '
+                    'or tag them afterwards with `fha photoindex tag-person`.')
             refusal = _triage_folder_refusal(
                 archive_root, fha_config, file_path, dest=dest, source_type=source_type)
             if refusal is not None:
@@ -7824,7 +7872,7 @@ def _run_process(args: argparse.Namespace) -> int:
                     archive_root, fha_config, file_path,
                     source_type=source_type, slug=args.slug, title=args.title,
                     source_date=source_date, dry_run=dry_run,
-                    source_id=source_id_override, report=mint_report,
+                    source_id=source_id_override, report=mint_report, people=people,
                 )
                 args.result_source_id = mint_report.get('source_id')
                 return rc
@@ -7947,13 +7995,7 @@ def _run_process(args: argparse.Namespace) -> int:
                     original_names={file_path: original_name} if original_name else None,
                 )
             else:
-                if people:
-                    print('ERROR: --people is for photo sources only. '
-                          'To record people in a document source, edit its `people:` '
-                          'field directly after processing.',
-                          file=sys.stderr)
-                    rc = EXIT_ERRORS
-                elif variants:
+                if variants:
                     print(f'ERROR: --variants is for photos with variations beside them. '
                           f'{file_path.name} is being filed as a document, whose back '
                           'scan (if any) is attached automatically - drop --variants.',
@@ -7988,6 +8030,7 @@ def _run_process(args: argparse.Namespace) -> int:
                         ask_physical_location=(physical_location is None
                                                and _stdin_is_interactive()),
                         original_name=original_name, back_original_name=back_original_name,
+                        people=people,
                     )
         if rc != EXIT_CLEAN and relocate_undo is not None:
             relocate_undo()

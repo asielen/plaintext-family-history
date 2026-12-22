@@ -1351,7 +1351,7 @@ reviewing them come after, through the process-source and review-claims skills.
 | `--date` `DATE` | Source date, e.g. 1880, 1880-06-15, or 'about 1880' |
 | `--more` `FILE ROLE` | Attach FILE to an existing source as ROLE[:copy], e.g. back or record:b. The source is named first, by its s-id or by one of its files |
 | `--dest` `SUBPATH` | The folder of your photo library to file a photo into, when filing it out of the inbox, e.g. --dest "Cemetery Visit 2021". Without it the photo is filed in the library's _from-archive folder (or the folder fha.yaml's photos_filing_folder: names). Also applies to the photos of a notes.md bundle folder |
-| `--people` `p-ids` | Comma-separated p-ids of people in this photo, e.g. "p-de957bcda1,p-ab3c8f0e12". Writes each as a bare keyword in the photo file and populates the source record's people: list. Photos only; use `fha photoindex tag-person` to tag photos already processed. |
+| `--people` `p-ids` | Comma-separated p-ids of the people in this photo, document or notes.md bundle folder, e.g. "p-de957bcda1,p-ab3c8f0e12". They go into the record's people: list, and into each photo as a keyword. Use `fha photoindex tag-person` to tag photos already processed. |
 | `--physical-location` `HOLDER` | Who keeps the paper original of a scanned document, e.g. "Aunt Ruth". It is recorded on the source with the current month as the date. Without it you are asked when filing a scan (press Enter to skip) |
 | `--variants` `{one,separate}` | When the photo has variations beside it (a back, a second print, a crop), process them as one source or as separate sources without being asked: the answer to the [one / separate / skip] question, for scripts and agents |
 | `--dry-run` | Preview without writing |

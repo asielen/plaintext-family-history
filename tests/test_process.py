@@ -3231,17 +3231,6 @@ class ProcessTestCase(unittest.TestCase):
         self.assertEqual(rc, EXIT_ERRORS)
         self.assertIn('--more', err.getvalue())
 
-    def test_photo_people_rejected_for_document(self) -> None:
-        self._write_person('P-de957bcda1')
-        doc = self.archive / 'documents' / 'census' / 'letter.txt'
-        doc.write_text('x', encoding='utf-8')
-
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            rc = self._run([str(doc), '--people', 'P-de957bcda1'])
-        self.assertEqual(rc, EXIT_ERRORS)
-        self.assertIn('photo', err.getvalue().lower())
-
     # ── variation detection (single photo) ────────────────────────────────
 
     def _make_pair(self) -> tuple[Path, Path]:

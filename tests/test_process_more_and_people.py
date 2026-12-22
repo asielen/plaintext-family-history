@@ -143,5 +143,59 @@ class MoreOutOfACaptureFolder(Base):
         self.assertEqual((entry['role'], entry['copy']), ('record', 'b'))
 
 
+class PeopleOnEverything(Base):
+    def setUp(self):
+        super().setUp()
+        self.person()
+
+    def people_of(self, folder):
+        meta = read_record(next((self.archive / 'sources' / folder).glob('*.md')))['meta']
+        return link_field_refs(meta['people'])
+
+    def test_a_document_lists_the_people(self):
+        self.file('inbox/letter.txt')
+        rc, _out, err = self.run_process('inbox/letter.txt', '--type', 'letter', '--people', THOMAS)
+        self.assertEqual((rc, err), (EXIT_CLEAN, ''))
+        self.assertEqual(self.people_of('letter'), [THOMAS])
+        self.assertIn('Thomas Hartley', next((self.archive / 'sources/letter').glob('*.md')).read_text())
+
+    def test_a_captured_folder_lists_them_and_tags_only_its_photos(self):
+        self.file('inbox/farm/notes.md', b'---\ntitle: The farm\nsource_type: photo\n---\n')
+        self.file('inbox/farm/farm.jpg', b'\xff\xd8\xff')
+        self.file('inbox/farm/page.txt')
+        rc, _out, err = self.run_process('inbox/farm', '--people', THOMAS)
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertEqual(self.people_of('photos'), [THOMAS])
+        photo = self.archive / 'photos/_from-archive/farm.jpg'
+        self.assertIn(THOMAS, self.store.read(photo))
+        self.assertEqual([p for p in self.store.keywords if p.endswith('.txt')], [])
+
+    def test_a_capture_that_fails_takes_back_only_the_tags_it_added(self):
+        self.file('inbox/farm/notes.md', b'---\ntitle: The farm\nsource_type: photo\n---\n')
+        photo = self.file('inbox/farm/farm.jpg', b'\xff\xd8\xff')
+        self.person('p-ab3c8f0e12', 'Ada Hartley')
+        self.store.keywords[str(photo)] = [THOMAS]
+        moved = self.archive / 'photos/_from-archive/farm.jpg'
+        self.store.keywords[str(moved)] = [THOMAS]
+        (self.archive / 'sources/photos').write_text('in the way')
+        rc, _out, _err = self.run_process('inbox/farm', '--people', f'{THOMAS},p-ab3c8f0e12')
+        self.assertNotEqual(rc, EXIT_CLEAN)
+        self.assertEqual(self.store.read(moved), [THOMAS])
+        self.assertTrue(photo.is_file())
+
+    def test_a_source_kept_elsewhere_lists_them(self):
+        self.file('inbox/deed.notes.md', b'---\ntitle: Deed\nasset_elsewhere: true\n'
+                                         b'external_links: [https://example.org/deed]\n---\n')
+        rc, _out, err = self.run_process('inbox/deed.notes.md', '--people', THOMAS)
+        self.assertEqual((rc, err), (EXIT_CLEAN, ''))
+        self.assertEqual(self.people_of('other'), [THOMAS])
+
+    def test_a_folder_of_separate_photos_is_still_refused(self):
+        self.file('photos/1880/farm.jpg', b'\xff\xd8\xff')
+        rc, _out, err = self.run_process('photos/1880', '--people', THOMAS)
+        self.assertEqual(rc, EXIT_ERRORS)
+        self.assertIn('separate photos', err)
+
+
 if __name__ == '__main__':
     unittest.main()
