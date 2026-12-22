@@ -10945,6 +10945,10 @@ def _needs_sourcing_backlog(registry: Registry) -> list[str]:
     lines: list[str] = []
     for pid in sorted(registry.person_meta):
         meta = registry.person_meta[pid]
+        if (str(meta.get('status') or '').strip().lower() == 'merged'
+                and meta.get('merged_into')):
+            continue   # merged away: the person kept has their own line, and no
+                       # record he files would ever clear this one
         name = str(meta.get('name') or fmt_id_display(pid))
         living = str(meta.get('living', '')).strip().lower()
         for field in sorted(PROVISIONAL_VITAL_FIELDS):

@@ -1161,6 +1161,41 @@ def _add_fm_lines(text: str, lines: list[str], after: str = 'name:') -> str:
     return '\n'.join(out)
 
 
+class MergeLeftBehindTests(unittest.TestCase):
+    """A biography typed on the record merged away stays in that file and no
+    page shows it again, so the merge names it and he can copy it across."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = build_archive(Path(self._tmp.name))
+        self.merged = next(self.root.rglob(f'*{MERGED}.md'))
+
+    def _messages(self, **kwargs) -> str:
+        return '\n'.join(m.text for m in run_merge(self.root, **kwargs).messages)
+
+    def _fill_in(self) -> None:
+        text = self.merged.read_text(encoding='utf-8')
+        self.merged.write_text(
+            text.replace('tier: stub', 'birth: 1873\ntags: [weaver]\ntier: stub')
+            + '\n## Biography\nHe kept bees all his life.\n\n## Stories\n*(none yet)*\n',
+            encoding='utf-8')
+
+    def test_the_merge_names_the_biography_and_estimate_it_did_not_copy(self) -> None:
+        self._fill_in()
+        words = '"Biography" section, birth estimate (1873), tags (weaver)'
+        dry = self._messages(dry_run=True)
+        self.assertIn('Would stay on the old record', dry)
+        self.assertIn(words, dry)
+        live = self._messages()
+        self.assertIn('Still on the old record, not copied', live)
+        self.assertIn(words, live)
+        self.assertNotIn('Stories', live)
+
+    def test_nothing_is_said_when_nothing_is_left_behind(self) -> None:
+        self.assertNotIn('on the old record', self._messages())
+
+
 class MergeNameFieldTests(unittest.TestCase):
     """After a merge the survivor still says which name was the birth name,
     which the married name and which the nicknames: the merged record's

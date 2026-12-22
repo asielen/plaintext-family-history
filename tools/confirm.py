@@ -240,6 +240,10 @@ from _lib import (
     alias_key_text,
     link_parts,
     strip_link_wrapper,
+    FRONT_RE,
+    SUMMARY_REGION,
+    strip_generated_region,
+    strip_unfilled_person_sections,
     person_restricted_names,
     PERSON_OTHER_NAME_FIELDS,
     person_other_name_entries,
@@ -4488,11 +4492,19 @@ def run_confirm_merge(
     links_line = rename_links_message(link_edits, dry_run=dry_run,
                                       target=f"the survivor's file ({ps_disp})")
 
+    left_behind = _merge_left_behind(
+        survivor_meta, merged_meta, FRONT_RE.sub('', merged_before, count=1))
+    result.data['left_behind'] = left_behind
+
     # ── Dry-run: the complete, honest preview ───────────────────────────────
     if dry_run:
         result.data['status'] = 'ok'
         result.add('info', f'[dry-run] Would merge {pm_disp} into {ps_disp}.')
         _add_name_lines(result, name_plan, ps_disp, dry_run=True)
+        if left_behind:
+            result.add('info',
+                       f'[dry-run] Would stay on the old record, not copied to {ps_disp}: '
+                       + ', '.join(left_behind) + '.')
         for path, (before, after) in planned.items():
             for dline in difflib.unified_diff(
                 before.splitlines(), after.splitlines(),
@@ -4621,6 +4633,11 @@ def run_confirm_merge(
                + (f'{folded["external_reviewed"]} newer day(s) last looked at, '
                   if folded['external_reviewed'] else '')
                + f'{folded["relationships"]} relationship entr(y/ies).')
+    if left_behind:
+        result.add('info',
+                   f'Still on the old record, not copied to {ps_disp}: '
+                   + ', '.join(left_behind)
+                   + f'. Nothing shows it any more; copy across what you want to keep.')
     result.add('info',
                f'Relinked {relinked_claims} claim(s) and {relinked_profiles} '
                f'other record(s) to {ps_disp}.')
@@ -4646,6 +4663,44 @@ def run_confirm_merge(
     if has_warnings:
         result.exit_code = EXIT_WARNINGS
     return result
+
+
+# What a merge never copies to the person kept, as the field and the words the
+# owner reads for it. Names, ids and family ties fold; these do not.
+_MERGE_LEFT_FIELDS = (
+    ('birth', 'birth estimate'), ('birth_place', 'birth place'),
+    ('death', 'death estimate'), ('death_place', 'death place'),
+    ('profile_photo', 'profile photo'), ('tags', 'tags'),
+)
+
+
+def _merge_left_behind(survivor_meta: dict, merged_meta: dict, merged_body: str) -> list[str]:
+    """What the owner wrote on the merged record that the person kept lacks.
+
+    A biography he typed on the record merged away stays in that file, and no
+    page shows it again, so the merge has to say so. Lists each written
+    section by its heading (template text, the generated regions and
+    `## Sources` are not his words) and each field of `_MERGE_LEFT_FIELDS`
+    the person kept does not carry with the same value.
+    """
+    def _list(value) -> list[str]:
+        items = value if isinstance(value, (list, tuple)) else [value]
+        return [str(v).strip() for v in items if v is not None and str(v).strip()]
+
+    left: list[str] = []
+    body = strip_unfilled_person_sections(
+        strip_generated_region(merged_body, SUMMARY_REGION).replace('\r\n', '\n'))
+    parts = re.split(r'^## +(.+?) *$', body, flags=re.M)
+    for heading, content in zip(parts[1::2], parts[2::2]):
+        if heading.strip().lower() != 'sources' and content.strip():
+            left.append(f'"{heading.strip()}" section')
+    for key, words in _MERGE_LEFT_FIELDS:
+        kept = {v.lower() for v in _list(survivor_meta.get(key))}
+        missing = [v for v in _list(merged_meta.get(key))
+                   if v.lower() not in kept and v.lower() != 'none']
+        if missing:
+            left.append(f'{words} ({", ".join(missing)})')
+    return left
 
 
 def _add_name_lines(result: Result, name_plan: dict, survivor_disp: str, *,
