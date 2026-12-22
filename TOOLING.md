@@ -2632,7 +2632,7 @@ serve           ← _lib, jinja2, capture, claim, confirm, cooccur, find, index,
 
 ## 16. The research workbench & skills (the AI interface)
 
-> **Full design: [`TOOLING_INTERFACE.md`](https://github.com/asielen/plaintext-family-history/blob/master/TOOLING_INTERFACE.md)** (harness configuration, the `fha serve` localhost workbench (its §1b), and every workflow skill under `.claude/skills/` (`process-source`, `review-claims`, `mine-transcript`, `write-biography`, `today`, `research-next`, `merge-identities`, `place-research`, `find-photos`, `share-and-export`, `photo-context`, `import-notes`, `import-recordings`, `transcribe-source`, `setup-interview`, `on-this-day`, `weigh-evidence`, `records-to-get`, `edit-site-page`, `normalize-places`) all twenty authored and shipped). Build order: §15.
+> **Full design: [`TOOLING_INTERFACE.md`](https://github.com/asielen/plaintext-family-history/blob/master/TOOLING_INTERFACE.md)** (harness configuration, the `fha serve` localhost workbench (its §1b), and every workflow skill under `.claude/skills/` (`process-source`, `review-claims`, `mine-transcript`, `write-biography`, `today`, `research-next`, `merge-identities`, `place-research`, `find-photos`, `share-and-export`, `photo-context`, `import-notes`, `import-recordings`, `transcribe-source`, `setup-interview`, `on-this-day`, `weigh-evidence`, `records-to-get`, `edit-site-page`, `normalize-places`, `capture-source`, `import-tree`) all twenty-two authored and shipped). Build order: §15.
 
 Skills follow the operating principles at the top of this document. They are portable `.claude/skills/{name}/SKILL.md` files: instructions plus `fha` calls, no harness APIs. `AGENTS.md` is the canonical operating instruction; `CLAUDE.md` defers to it.
 
@@ -2648,6 +2648,8 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 |---|---|
 | `today` skill, `/today` | Session start. Runs and narrates the report, discoveries first; offers the top item. |
 | `process-source` skill (A) | "Process the inbox / this file." `fha process` + AI draft + hand-off to review. |
+| `capture-source` skill (A) | "Save this page." The page he has open, with its picture and address, into the inbox: the add-on and `fha capture --ingest`, a saved page (`--asset`), or the address alone. One page each time he asks; never a list, never an online tree. |
+| `import-tree` skill (A) | "My cousin sent me her tree file." Reads him `fha gedcom import`'s plan, writes on his yes, and starts the review with one family. |
 | `import-notes` skill (A) | "Import my old research notes." Chunks a freeform pile, proposes a home per chunk, writes only on the human's ruling. Drafts no claims. |
 | `import-recordings` skill (A) | "Import these interviews." Dedupes by content hash, dates from the container, groups one sitting into one session source, adds a local whisper pass beside the app transcript. |
 | `review-claims` skill (A) | "Review the census claims." The gate; ends with xref + touched-person view refresh + lint (each write keeps the index current). |

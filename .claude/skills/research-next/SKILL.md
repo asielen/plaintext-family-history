@@ -10,7 +10,7 @@ The archive already knows what it doesn't know: open questions, working answers 
 
 ## When this runs
 
-"Where should I look for Thomas's death record?", "what's next on the Hartleys?", "what should I research now?", "any leads on Margaret's parents?"
+"Where should I look for Thomas's death record?", "what's next on the Hartleys?", "what should I research now?", "any leads on Margaret's parents?" When he asks you to do the looking yourself ("search FamilySearch for him"), read [`browsing.md`](browsing.md) before opening the first page.
 
 ## The contract for this skill (state it before you start)
 
@@ -90,6 +90,7 @@ The archive already knows what it doesn't know: open questions, working answers 
 
 ## Guardrails
 
+- On any website, go at a person's pace, read only, and stop at the first refusal ([`browsing.md`](browsing.md)). Never type his password or solve a puzzle meant for people.
 - Leads and working answers only. **Never** a claim (no source, no claim).
 - A computed gap is never written as a question; a question entry exists because the human asked it or because it carries a working answer.
 - `ask:`, `priority:` and `share:` are written only on his yes; a proposal goes in a dated `context:` line.

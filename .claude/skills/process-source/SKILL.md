@@ -10,7 +10,7 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
 
 ## When this runs
 
-"File this", "file what's in the inbox", "process this file/photo/folder", "make a source out of this", or after an ingest sweep. Works one item at a time; for a full inbox, list what is there first, in plain words, and confirm where each goes with the human. **When he is not there to answer** (a scheduled run, or "file the inbox while I'm out"), read [`unattended.md`](unattended.md) first: it says what may be done without him and what waits.
+"File this", "file what's in the inbox", "process this file/photo/folder", "make a source out of this", or after an ingest sweep. A web page he is looking at is `capture-source`; a family tree file (`.ged`) is `import-tree`. Works one item at a time; for a full inbox, list what is there first, in plain words, and confirm where each goes with the human. **When he is not there to answer** (a scheduled run, or "file the inbox while I'm out"), read [`unattended.md`](unattended.md) first: it says what may be done without him and what waits.
 
 ## The contract for this skill (state it before you start)
 

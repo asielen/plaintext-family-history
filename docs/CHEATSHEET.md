@@ -10,10 +10,12 @@ Print this and keep it by the keyboard. You talk to the **AI assistant** in plai
 
 | Step | What you say to the assistant | What it runs for you |
 |---|---|---|
-| **Capture** | "Pull this record into my inbox" (or drop a scan in `inbox/`) | `fha capture` |
-| **File and process** | "Process the new item in my inbox" | `fha process` |
+| **Capture** | "Save this page", "Pull this record into my inbox" (or drop a scan in `inbox/`) | `fha capture` |
+| **File and process** | "File this", "File what's in the inbox" | `fha process` |
 | **Review** | "The name and date are right; leave the place as a suggestion" | `fha claim` (you decide; it records the decision) |
 | **Report** | "What should I look at today?" | `fha report` |
+
+A family tree file from another program is one sentence too: "Import my Ancestry tree." It shows you the plan before it writes anything.
 
 You never have to type a command.
 

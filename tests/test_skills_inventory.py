@@ -113,6 +113,8 @@ class SkillDescriptionTests(unittest.TestCase):
         'make a page about their wedding': 'write-biography',
         'who is this in the photo?': 'find-photos',
         'write to the county': 'records-to-get',
+        'save this page': 'capture-source',
+        'sent me her tree file': 'import-tree',
         'is all of this really': 'merge-identities',
         "edited the site's pages by hand": 'edit-site-page',
         'suggest tags': 'write-biography',

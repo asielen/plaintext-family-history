@@ -218,3 +218,27 @@
   rule: records-to-get sends a letter request to the page that holds the letter's privacy rules
   phrase: "A letter drafted from a line follows [`letter.md`](letter.md), which keeps living people out"
   files: [.claude/skills/records-to-get/SKILL.md]
+- id: CS-01
+  rule: capture-source never works through a list of pages in his signed-in browser
+  phrase: "Never drive his signed-in browser through a list"
+  files: [.claude/skills/capture-source/SKILL.md]
+- id: CS-02
+  rule: capture-source writes nothing to an online tree or site
+  phrase: "Nothing is written to an online tree or site"
+  files: [.claude/skills/capture-source/SKILL.md]
+- id: IT-01
+  rule: import-tree shows the plan and writes only on his yes to it
+  phrase: "He sees the plan and says yes to it before anything is written"
+  files: [.claude/skills/import-tree/SKILL.md]
+- id: IT-02
+  rule: import-tree never answers who is who for him
+  phrase: "Never pass `--confirm-matches` or `--as-new-tree`, and never answer the command's question for him, without his answer to that very question"
+  files: [.claude/skills/import-tree/SKILL.md]
+- id: RB-01
+  rule: Looking at a website stops at the first refusal and never works around it
+  phrase: "Do not try again, solve the puzzle, wait a minute and go on, or come at the site from another browser, address or account"
+  files: [.claude/skills/research-next/browsing.md]
+- id: RB-02
+  rule: research-next points at the browsing rules before any page is opened
+  phrase: "read [`browsing.md`](browsing.md) before opening the first page"
+  files: [.claude/skills/research-next/SKILL.md]
