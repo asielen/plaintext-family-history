@@ -403,6 +403,8 @@ Other limits:
 - **Nickname tables.** The list never ends (Peggy, Polly, Molly for Margaret and Mary), and each entry is an edge case to defend. A recorded `name_variants` entry already matches.
 - **Soundex.** It is built for English spellings and folds Polish, German and Italian names into the wrong groups.
 
+**Two people side by side (`fha compare P1 P2`).** What cannot both be true of one person comes first, because one real impossibility settles the question and ten agreements do not. Only what one person cannot have is called a clash; everything else that differs is shown as a difference, so a second baptism or a drifting census age never reads as proof of two people. The page gives no verdict and no score, and says when there is too little to tell: joining two people who were not one is the mistake that is hardest to see afterwards, so the ruling is his. Agreement that rests on one record is marked, since an index and the record it was made from agree because one copied the other.
+
 ---
 
 ## 13. Linking place text: the hierarchy rule

@@ -354,6 +354,8 @@ fha metrics [<p-id>]         how well documented each person is: birth record, c
 fha compare <p-id> [--fact birth|death|…]   every record about one fact for one person, side by side: what it
                             says, when it was written, who told it, firsthand or not, and which records
                             are copies of one another
+fha compare <p-a> <p-b>      "is this the same Thomas?": two people in two columns, what cannot both be true
+                            of one person first, then what agrees, then what only one of them has
 fha calendar [WHEN]          family births, marriages, deaths and arrivals in a month, on a
                             day, or in the week ahead (--week); --birthdays (living relatives'
                             coming birthdays) and --format html (a wall calendar) name living

@@ -68,8 +68,8 @@ class _Archive:
                           (BOB, 'Bob Neighbour'), (TWIN, 'Thomas Hartley')):
             self.person(pid, name)
 
-    def person(self, pid, name):
-        meta = {'id': pid, 'name': name, 'living': 'unknown', 'tier': 'stub'}
+    def person(self, pid, name, **extra):
+        meta = {'id': pid, 'name': name, 'living': 'unknown', 'tier': 'stub', **extra}
         (self.root / 'people' / 'stubs' / f'p__{pid[2:]}_{pid}.md').write_text(
             '---\n' + yaml.safe_dump(meta, sort_keys=False) + f'---\n\n# {name}\n', encoding='utf-8')
 

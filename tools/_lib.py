@@ -587,10 +587,12 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 how many children died first; one line each, every source cited
 #    CONNECTED_FACT_KINDS      : the kinds, in the order the view lists them
 #
-#  Possible duplicate people (fha report §4b): one person entered twice, scored
+#  Possible duplicate people (fha report §4b, fha compare with two people): one
+#  person entered twice, scored
 #    DUPLICATE_*_POINTS, DUPLICATE_DATE_SLACK_YEARS, DUPLICATE_DAY_SLACK_DAYS,
 #    DUPLICATE_NAME_RATIO: thresholds
 #    person_vital_window       : a birth or death as a year window (baptism stands in)
+#    joined_life_problems      : what two records read as one person could not both have
 #    possible_duplicate_people : ranked pairs with plain reasons; hard stops drop a pair
 #
 #  Dates that cannot all be true (fha lint W163+, the GEDCOM import plan): one
@@ -34055,6 +34057,8 @@ def archive_metrics(conn: sqlite3.Connection, ctx: dict, *,
 #
 #   DUPLICATE_*                : the thresholds (points, date slack, spelling)
 #   person_vital_window        : one person's birth or death as a year window
+#   joined_life_problems       : what two records read as one person would give him that
+#                                cannot all be true (`fha compare` shows each one)
 #   possible_duplicate_people  : the scored, ranked pairs for the report
 
 DUPLICATE_LISTED_POINTS = 50      # a pair below this is not shown
@@ -34349,13 +34353,17 @@ def _widened_plausibility_input(data: PlausibilityInput, *,
     return out
 
 
-def _merge_makes_impossible(ctx: dict, claims: dict[str, dict], a: str, b: str,
-                            kin: set[str], statuses: tuple[str, ...],
-                            kin_vitals: dict[str, list[str]]) -> bool:
-    """Would reading records a and b as one person give that person dates
-    that cannot all be true? A widower's two wives of one name: the first
-    died in 1880, the second married him in 1885, so one woman would marry
-    after her own death.
+def joined_life_problems(ctx: dict, claims: dict[str, dict], a: str, b: str,
+                         kin: set[str], statuses: tuple[str, ...],
+                         kin_vitals: dict[str, list[str]]) -> list[PlausibilityProblem]:
+    """What reading records a and b as one person would give that person that
+    cannot all be true; empty when nothing would. A widower's two wives of
+    one name: the first died in 1880, the second married him in 1885, so one
+    woman would marry after her own death.
+
+    A pair with any of these is not offered as a possible duplicate, and
+    `fha compare` with two people shows each one with its records. In the
+    problems returned, b is read as a.
 
     The question goes to the same rules `fha lint` runs (W163 to W170), over
     every claim naming the two people plus the births, baptisms, deaths and
@@ -34412,7 +34420,7 @@ def _merge_makes_impossible(ctx: dict, claims: dict[str, dict], a: str, b: str,
             return (pr.kind, pr.pids) in loose
         return True
 
-    return any(counts(pr) for pr in problems(_widened_plausibility_input(joined_raw)))
+    return [pr for pr in problems(_widened_plausibility_input(joined_raw)) if counts(pr)]
 
 
 def possible_duplicate_people(conn: sqlite3.Connection, ctx: dict,
@@ -34427,7 +34435,7 @@ def possible_duplicate_people(conn: sqlite3.Connection, ctx: dict,
     Returns `{'pairs': [{'person_a', 'person_b', 'name_a', 'name_b', 'points',
     'strength', 'reasons'}], 'dismissed_hidden': int, 'impossible_hidden': int}`,
     `person_a` the lower id. A pair whose records, read as one person, would
-    give that person dates that cannot all be true (`_merge_makes_impossible`,
+    give that person dates that cannot all be true (`joined_life_problems`,
     the rules `fha lint` runs) is never offered for a merge: it is counted in
     `impossible_hidden` instead.
 
@@ -34659,8 +34667,8 @@ def possible_duplicate_people(conn: sqlite3.Connection, ctx: dict,
                 for pid in pair:
                     kin |= parents.get(pid, set()) | children.get(pid, set())
                     kin |= spouses.get(pid, set())
-                if _merge_makes_impossible(ctx, claim_dicts, a, b, kin - {a, b}, statuses,
-                                           kin_vitals):
+                if joined_life_problems(ctx, claim_dicts, a, b, kin - {a, b}, statuses,
+                                        kin_vitals):
                     impossible += 1
                     continue
                 kept.append({

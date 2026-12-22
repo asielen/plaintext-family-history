@@ -724,7 +724,7 @@ nothing is written.
 
 ## `fha compare`
 
-Every record about one fact of one person, side by side.
+Every record about one fact of one person, or two people, side by side.
 
 ```text
 Every record about one fact, side by side.
@@ -738,12 +738,20 @@ Every record about one fact, side by side.
   fha compare p-xxxxxxxxxx --include-rejected   Also show rejected and superseded records
   fha compare p-xxxxxxxxxx --json        The same answer as machine-readable JSON
 
+Two people side by side, for "is this the same Thomas?":
+
+  fha compare p-xxxxxxxxxx p-yyyyyyyyyy  Names, dates, places, relatives and shared records in two
+                                         columns: what cannot both be true of one person, what
+                                         agrees, what only one of them has. The ruling is yours
+  fha compare "Thomas Hartley" "Thos. Hartley"   Names work for both (--fact is for one person)
+
 Read-only: nothing is written.
 ```
 
 | Argument | What it does |
 |---|---|
 | `p-id` | The person, by ID or by full name |
+| `[p-id-2]` | A second person: shows the two side by side |
 | `--fact` `FACT` | birth, death, marriage, parents, name, residence or any claim type (default: list the facts whose records disagree) |
 | `--accepted-only` | Only accepted claims (default also shows suggested and disputed) |
 | `--include-rejected` | Also show rejected and superseded claims |

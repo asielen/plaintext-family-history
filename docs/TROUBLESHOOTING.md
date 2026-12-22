@@ -120,6 +120,8 @@ Moving files around within the documents or photos folder is a different thing: 
 
 **Fix.** Tell the assistant: *"These two people are the same, merge them,"* and name the two records. It walks you through the merge: one record is kept, the other's claims, sources and relationships move onto it, and the old ID is left pointing at the new one so nothing that linked to it breaks. Review the result before you accept it. Let the assistant do this rather than editing the two files by hand.
 
+**Not sure they are one man?** Run `fha compare P-… P-…` with both IDs, or ask the assistant *"are these the same person?"* It sets the two side by side: first what cannot both be true of one person, then what the records agree on, then what only one of them has. If they turn out to be two men, the last line gives the command that notes it, and the report stops offering them as one.
+
 ---
 
 ## The same document was filed twice

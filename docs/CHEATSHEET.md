@@ -63,6 +63,7 @@ fha set-aside --undo 2026-12-14_pryor   # preview putting one back; add --apply 
 fha metrics                   # who still lacks a birth, census or marriage record?
 fha metrics "Ann Smith"       # one person's checks in detail, by name or p-id
 fha compare p-aaaa --fact birth   # every record about his birth side by side, to see where they disagree
+fha compare p-aaaa p-bbbb     # is this the same Thomas? two people side by side, what cannot both be true first
 fha repositories --place Fairview --year 1860 --record birth   # which archives and record sites hold it, with cost
 fha source clear-needs-info s-aaaa   # its file name says enough: stop listing it as needing details
 fha source new --type proof-argument --title "When Thomas was born"   # start a written proof argument
