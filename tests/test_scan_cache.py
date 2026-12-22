@@ -310,6 +310,17 @@ class ClaimLookupTests(unittest.TestCase):
             self.assertEqual(found, {'c-0000000239': ('letter-039_s-0000000139.md', 'from 39')})
             self.assertEqual(opened, 1)
 
+    def test_a_claim_in_a_file_that_kept_its_size_and_time_is_not_called_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _archive(tmp)
+            paths = [self._source(root, n, f'c-00000002{n:02d}') for n in range(5)]
+            scan_ids_in_tree(root)
+            before = paths[3].stat()
+            paths[3].write_bytes(paths[3].read_bytes().replace(b'c-0000000203', b'c-0000000299'))
+            os.utime(paths[3], ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertEqual(self._lookup(root, 'c-0000000299')[0],
+                             {'c-0000000299': (paths[3].name, 'from 3')})
+
     def test_the_lookup_fills_the_cache_itself_and_keeps_the_other_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = _archive(tmp)

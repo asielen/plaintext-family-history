@@ -26858,7 +26858,11 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
     wanted id is passed over unopened; a changed or unknown file, and every
     file when an id is not a standard one, is read as before. What this scan
     learns is saved once it is more than a few files: reading a few again
-    costs less than writing the whole cache after every claim.
+    costs less than writing the whole cache after every claim. A file changed
+    by a program that put its old size and time back looks unchanged, so an id
+    he asks for is never called missing until the files passed over have been
+    read too. A long list from an archive's prose skips that second look: it
+    often holds an id no record has, and every file would be read each time.
     """
     remaining = {t for t in targets if t}
     many = len(remaining) > _CLAIM_SCAN_MANY and all(
@@ -26870,11 +26874,20 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
     known = (FileScanCache(archive_root, 'id_scan.json')
              if all(ID_RE.fullmatch(t) for t in remaining) else None)
     learned = 0
-    for path, rel, entry in _claim_scan_paths(sources_dir):
+    passed_over: list[tuple[Path, str, os.DirEntry]] = []
+
+    def files():
+        yield from ((*item, False) for item in _claim_scan_paths(sources_dir))
+        if not many:
+            yield from ((*item, True) for item in passed_over)
+
+    for path, rel, entry, again in files():
         st = _entry_stat(entry) if known is not None else None
-        if st is not None:
+        hit = False
+        if st is not None and not again:
             hit, ids = known.get(f'sources/{rel}', st)
             if hit and isinstance(ids, str) and remaining.isdisjoint(ids.split()):
+                passed_over.append((path, rel, entry))
                 continue
         try:
             raw = path.read_bytes()
