@@ -128,20 +128,26 @@ class WaitTests(_ArchiveCase):
     def test_a_run_finishing_and_tidying_its_new_cache_folder_leaves_the_next_one_locked(self) -> None:
         """On an archive with no .cache/ yet, the run that made the folder takes
         it away again when it ends. The next run, just about to write its lock
-        there, tries again instead of going on without one."""
-        real_open, tidied = os.open, []
+        there, tries again instead of going on without one. Windows may say
+        "access denied" of a folder on its way out, not "not found"."""
+        real_open = os.open
+        for denied in (False, True):
+            with self.subTest(denied=denied):
+                tidied = []
 
-        def open_after_tidying(path, flags, *args, **kwargs):
-            if str(path) == str(self.lock) and flags & os.O_CREAT and not tidied:
-                tidied.append(path)
-                self.lock.parent.rmdir()
-            return real_open(path, flags, *args, **kwargs)
+                def open_after_tidying(path, flags, *args, **kwargs):
+                    if str(path) == str(self.lock) and flags & os.O_CREAT and not tidied:
+                        tidied.append(path)
+                        self.lock.parent.rmdir()
+                        if denied:
+                            raise PermissionError(13, 'Access is denied', str(path))
+                    return real_open(path, flags, *args, **kwargs)
 
-        with mock.patch.object(_lib.os, 'open', open_after_tidying):
-            with _lib.heavy_run_lock(self.root, 'fha index', out=io.StringIO()):
-                self.assertTrue(tidied)
-                self.assertTrue(self.lock.is_file())
-        self.assertFalse(self.lock.exists())
+                with mock.patch.object(_lib.os, 'open', open_after_tidying):
+                    with _lib.heavy_run_lock(self.root, 'fha index', out=io.StringIO()):
+                        self.assertTrue(tidied)
+                        self.assertTrue(self.lock.is_file())
+                self.assertFalse(self.lock.exists())
 
     def test_no_wait_stops_at_once_naming_holder(self) -> None:
         holder = _start_holder(self.root, 'fha site')
