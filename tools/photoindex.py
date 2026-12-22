@@ -297,6 +297,7 @@ from _lib import (
     photo_date_pattern_to_edtf as _placeholder_to_edtf,
     photoindex_config_drift,
     photoindex_config_fingerprint,
+    photo_alias_is_ignored as _alias_is_ignored,
     photo_retie_candidates,
     photo_retie_same_named,
     photo_retie_target,
@@ -642,30 +643,6 @@ def _iter_photo_files(photos_root: Path, ignore: list[str] | None = None, on_err
             if not p.is_file():
                 continue
             yield p
-
-
-def _alias_is_ignored(alias: str, is_ignored) -> bool:
-    """True when a catalogued alias path falls under `photos_ignore:` - itself,
-    or any folder above it.
-
-    The walk above prunes a matching directory before descending, so a pattern
-    naming a folder ('Bulk Export') never has to match the files inside it. A
-    cached row is read the other way round: the stored path is all there is,
-    with no walk to prune, so every ancestor is tested here. Without that a
-    folder pattern would sweep nothing, since no stored key ever equals the
-    folder name on its own.
-
-    Takes the alias form the catalog stores ('photos/Bulk Export/a.jpg'), not a
-    root-relative path, because that is what the sweep holds. A key that is not
-    under the photos alias at all (path_to_alias's absolute-path fallback for a
-    file outside the configured root) has no root-relative path for the
-    patterns to match, so it is never ignored - the safe answer, since the
-    ignore list is written in terms of that root.
-    """
-    if not alias.startswith('photos/'):
-        return False
-    parts = alias[len('photos/'):].split('/')
-    return any(is_ignored('/'.join(parts[:i])) for i in range(1, len(parts) + 1))
 
 
 def _unreadable_dir_recorder(fha_config: dict, archive_root: Path, into: list):
