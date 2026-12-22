@@ -281,6 +281,20 @@ class WrongShelfTests(PhotoKindBase):
             self.assertIn(f'SOURCE: {SID}', self.store.read(path))
         self.assertEqual(self.found(), [])
 
+    def test_a_jfif_first_filed_as_a_document_enters_the_library_as_jpg(self) -> None:
+        self.put('inbox/farm.jfif', JPEG)
+        rc, _out, err = self.run_process(str(self.inbox / 'farm.jfif'), '--type', 'letter')
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        filed = Path(self.record()['files'][0]['file'])
+        self.assertEqual((filed.parts[0], filed.suffix), ('documents', '.jpg'))
+        sid = self.record()['id']
+        rc, _out, err = self.run_process('refile', sid, '--to', 'photos')
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        entry, = self.record()['files']
+        self.assertEqual((entry['file'], entry['original_filename']),
+                         ('photos/_from-archive/farm.jpg', 'farm.jfif'))
+        self.assertEqual((self.archive / entry['file']).read_bytes(), JPEG)
+
     def test_a_record_or_a_file_that_is_no_jpeg_is_not_listed(self) -> None:
         page, odd = f'documents/photos/farm_{SID}.webp', f'documents/photos/farm_{SID}.jfif'
         self.put(page, WEBP)

@@ -5921,7 +5921,8 @@ def _photo_library_name(src: Path, entry: dict) -> str:
                 f'original_filename {name!r} in the record is not a bare '
                 'filename - refile will not follow path separators or drive '
                 'prefixes. Fix the entry by hand to the plain name, then re-run.')
-        if suffix_now != src.suffix and Path(name).suffix.lower() in JPEG_ALIAS_SUFFIXES:
+        # Intake already filed it as .jpg, or it is a JPEG still under the old ending.
+        if suffix_now.lower() in ('.jpg', '.jpeg') and Path(name).suffix.lower() in JPEG_ALIAS_SUFFIXES:
             return Path(name).with_suffix(suffix_now).name
         return name
     stem = src.stem
