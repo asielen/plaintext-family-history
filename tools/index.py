@@ -2283,6 +2283,26 @@ def _clear_event_rows(conn: sqlite3.Connection) -> None:
         conn.execute(f'DELETE FROM {table}')
 
 
+# The most record text a full build keeps in memory, in characters. Reading
+# every record of a test archive of 7,500 sources came to under 70 MB.
+_KEPT_TEXT_LIMIT = 100_000_000
+
+
+class _KeptTexts(dict):
+    """{record file: its text}, up to `_KEPT_TEXT_LIMIT` characters in all. A
+    text that would go over is not kept, and the citation scan opens that
+    file again."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._room = _KEPT_TEXT_LIMIT
+
+    def __setitem__(self, path: Path, text: str) -> None:
+        if len(text) <= self._room:
+            self._room -= len(text)
+            super().__setitem__(path, text)
+
+
 def _index_citations(
     conn: sqlite3.Connection,
     archive_root: Path,
@@ -2800,7 +2820,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # Sources whose transcript would not decode (`_WARN_FILES_KEY`).
     warned_files: set[str] = set()
     # Each record's text as it was read, for the citation scan at the end.
-    record_texts: dict[Path, str] = {}
+    record_texts: dict[Path, str] = _KeptTexts()
     # The files outside the record folders, taken before the read for the
     # same reason (`refresh_index` compares against them).
     outside_before_read = None if preview else _outside_md_snapshot(archive_root)

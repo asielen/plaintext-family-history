@@ -25264,8 +25264,13 @@ def walk_files(root: Path, suffix: str | None = None, on_error=None,
 
 
 # How many files `read_ahead` reads at once, and how far ahead of the caller.
+# Four, because on an SSD a cold small file took 24 ms with one thread, 14 with
+# two, 8 with four and 6 with eight: most of the gain is there by four, and on
+# a hard disk every extra reader makes the disk seek more and takes time from
+# whatever else is using it.
 _READ_AHEAD_THREADS = 4
 _READ_AHEAD_FILES = 32
+_READ_AHEAD_CHUNK = 256 * 1024
 
 
 def read_ahead(paths: Iterable[Path]) -> Iterator[Path]:
@@ -25275,16 +25280,24 @@ def read_ahead(paths: Iterable[Path]) -> Iterator[Path]:
     For a command that must read every record in the archive (a full `fha
     index`): on a busy disk most of its time goes on waiting for one small
     file after another to open. The helpers only bring the next files into
-    the system's memory and throw the bytes away; the caller still reads each
-    file itself, one at a time and in order, so its result is the same with
-    or without them. A file they cannot read is left for the caller to
-    report."""
+    the system's memory, a piece at a time, and throw the bytes away, so the
+    most they hold is one piece each. The caller still takes each file's time
+    and reads it itself, one at a time and in order: its result is the same
+    with or without them, a file edited after a helper read it is read as it
+    now stands, and a file a helper could not read fails in the caller, with
+    the caller's own message.
+
+    On an error or Ctrl+C in the caller the reads not yet started are dropped
+    and the few under way are waited for, so no helper still has a file open
+    when the command goes on to write or put things back."""
     from concurrent.futures import ThreadPoolExecutor   # few commands need it
 
     def warm(path: Path) -> None:
         try:
-            path.read_bytes()
-        except OSError:
+            with open(path, 'rb') as fh:
+                while fh.read(_READ_AHEAD_CHUNK):
+                    pass
+        except Exception:   # whatever it is, the caller's own read meets it
             pass
 
     waiting: deque = deque()
