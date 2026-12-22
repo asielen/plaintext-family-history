@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.91, 2026-12-21**
+**Version 2.92, 2026-12-21**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -492,7 +492,7 @@ A stub is a plain Markdown notes file:
 - **Lone sidecar** for a single asset: `photo.jpg` + `photo.notes.md` beside it (paired by basename).
 - **Bundle folder** the moment there's **more than one file** (or none): `inbox/hartley-interview-2024/` holding `interview.mp3`, `interview-transcript.md`, and `notes.md`, or `inbox/2026-06-12-ancestry-census/`, or `inbox/grandmas-album-scan/`. A multi-version item (a recording plus its transcript, a document plus a translation, a photo plus its back) is **always a bundle folder in the inbox**, never a naming convention, because a stub has no s-id yet and the folder is the only thing grouping the files. The single `notes.md` is the stub for the whole bundle.
 
-The notes file is **freeform-first**: the body is whatever the human wants to say, and a *light, optional* YAML frontmatter holds any structured hints that happen to exist (a captured recipe's citation fields, a parsed person, a source-type guess, and (for a bundle) optional per-file role hints like `recording` / `transcript`). A notes file written by hand may skip the frontmatter entirely and hold only prose; capture fills more in. It carries **no s-id**: a stub is *pre-source*, exactly as an untagged photo is pre-source; processing is what mints the ID and promotes the stub into a real source record (§14). Either way, **processing reads the stub as its starting point** rather than working from a blank page: the human's notes and any person/vital hints become `suggested` claims and scaffolding for review, never accepted facts.
+The notes file is **freeform-first**: the body is whatever the human wants to say, and a *light, optional* YAML frontmatter holds any structured hints that happen to exist (a captured recipe's citation fields, a parsed person, a source-type guess, and (for a bundle) optional per-file role hints like `recording` / `transcript`). A notes file written by hand may skip the frontmatter entirely and hold only prose; capture fills more in. Notes made for a bare file say `needs_info: true` (§14), which passes to the source record. It carries **no s-id**: a stub is *pre-source*, exactly as an untagged photo is pre-source; processing is what mints the ID and promotes the stub into a real source record (§14). Either way, **processing reads the stub as its starting point** rather than working from a blank page: the human's notes and any person/vital hints become `suggested` claims and scaffolding for review, never accepted facts.
 
 **At processing the bundle folder dissolves:** one s-id is minted for the source; each file is filed into its asset tree carrying that shared s-id via the `[-role]` filename grammar (documents root, §13) or its `SOURCE:` keyword (photos root); the files' roles populate the source record's `files:` inventory; and the stub's notes flow into the record's `## Notes`. **Identity moves from the folder to the shared ID** (§14). An unworked stub is a legitimate resting state, like any inbox item: "captured or jotted, not yet processed."
 
@@ -808,6 +808,8 @@ merged_from:                  # present once another source was merged into this
       - from: photos/1880/Hartley-6084-1-large.jpg
         to: photos/1880/Hartley-6084-1-large.jpg   # photos keep their names
     claims: [c-…]             #   the claims that moved, ids unchanged
+needs_info: true              # only on a source filed from a bare file and not described yet
+needs_info_reason: "filed from a bare file; no title, date or people recorded"
 created: 2026-06-10
 # ---- optional extensions (Appendix A) ----
 # rights, physical_location, original, copy_of (A.6) ·
@@ -837,11 +839,13 @@ for profile Stories sections)
 (free prose: context, verification TODOs)
 ```
 
-Tools write the frontmatter keys in the order shown above (`id`, `aliases`, `title`, `display_title`, `display_note`, `source_type`, `source_date`, `source_class`, `repository`, `newspaper`, `citation`, `people`, …, `files`, `ai_passes`, `merged_from`, `created`); a reader must not depend on order.
+Tools write the frontmatter keys in the order shown above (`id`, `aliases`, `title`, `display_title`, `display_note`, `source_type`, `source_date`, `source_class`, `repository`, `newspaper`, `citation`, `people`, …, `files`, `ai_passes`, `merged_from`, `needs_info`, `needs_info_reason`, `created`); a reader must not depend on order.
 
 **AI passes.** `ai_passes:` records each time an AI read this source to extract from it (AI contract rule 3), so a later reader knows what was mined, by what, and when, and can re-run it with a better model. One entry per pass: `date`, `by` (the model, and the harness when it matters), `task` (`claims`, `transcript`, `stories`, or a short phrase), and an optional `note`. A tool or skill appends the entry when the pass ends; a human never has to. Who *accepted* a claim is recorded on the claim (`reviewed`, `reviewed_by`, §8.4), never on the pass.
 
 **Merged sources.** `merged_from:` records each source merged into this one (§9), one entry per merge: `source` (the merged id, which also stays in `aliases:`), its `title`, the `date` of the merge, `files` (each file that moved, as `from` and `to`, its alias-form path before and after; a photo's two are the same, since photos are never renamed) and `claims` (the ids that moved, unchanged). The tool that merges writes it; it is what an undo by hand reads.
+
+**Sources needing details.** A photo or PDF that came in with nothing but a file name is filed under that name, so it is kept and can be found, and its record is marked `needs_info: true` with one line of text in `needs_info_reason:` saying why. A tool sets the mark; nothing else about the file is guessed. `fha lint` lists the marked sources for information, never as an error, and `fha report` lists them while there are any. A source leaves both lists by itself once its title is no longer the file name and it has a date or at least one claim. `fha source clear-needs-info` removes the mark when the file name says enough. The mark is the owner's reminder to himself: it is not shown on the shared site and is left out of packets and every other export.
 
 The `files:` inventory documents roles and provenance for humans. Each entry's keys are written `file`, `role`, `copy`, `is_primary`, `original_filename`, then any others. **The main file.** Exactly one entry carries `is_primary: true`: the file a reader should open first (a photo's front, a letter's first page, a single-file source's one file). It is the only way a record says which file is main; `role:` says what a file *is* (`front`, `page-2`, `transcript`) and is omitted when there is nothing to say. `fha source set-primary` moves the mark. Each file may carry an optional `status:`, omitted means present; **`missing-fixture`** marks a deliberately absent placeholder, allowed **only** under `example-archive/` and `tests/fixtures/` (warning-level there); a `missing` file in a real archive is an error. For documents-root files the link has three carriers (filename, inventory, and the embedded `SOURCE:` keyword where the format holds metadata: TIFF, JPEG, PNG, PDF); for photos-root files, two (inventory + keyword, since photos-root filenames never change). Tooling verifies the carriers agree.
 

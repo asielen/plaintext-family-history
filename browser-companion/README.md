@@ -97,7 +97,7 @@ Nothing sweeps automatically (the archive has no daemons or watchers). When you'
 
 As soon as a capture completes, the handoff card shows the command with the staging folder the browser actually used (`./fha capture --ingest "<that folder>"`). The download directory is a browser setting, so the panel reads it from the completed download rather than assuming a home-relative `Downloads`.
 
-`fha doctor` reminds you when bundles are waiting: `staged captures: N bundle(s) … waiting  next: run \`fha capture --ingest\``.
+`fha doctor` reminds you when bundles are waiting: `staged captures: N item(s) … waiting  next: run \`fha capture --ingest\``.
 
 If your archive's `inbox/` lives under your Downloads tree, point the staging folder there (Settings, or `fha.yaml` `capture_staging:`). The bundles then land in `inbox/` directly and `--ingest` has nothing to move.
 

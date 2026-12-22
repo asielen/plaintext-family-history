@@ -52,6 +52,8 @@ Nothing moves on its own; your archive has no background programs watching folde
 
 That sweeps everything waiting in the capture folder into your archive's `inbox/` folder. Copy the command from the panel rather than typing it: if your browser saves downloads somewhere other than the usual place, the panel's version carries that folder, and the plain one would look in the wrong place. Nothing is thrown away: the swept-up copies are parked in a folder named `.ingested/` in case you ever want them back.
 
+You can also drop a photo or PDF straight into the capture folder yourself, with no add-on and no folder around it. The same command brings it into your inbox under its file name and marks it as needing details, so `fha lint` and `fha report` keep listing it until you give it a title and a date. A file your archive already has is set aside, not brought in twice, and a file it cannot take is named with the reason.
+
 If you forget, `fha doctor` reminds you. It counts the captures still waiting and tells you the command to run.
 
 Then ask your AI assistant to **process the inbox**. It reads each captured page, files it as a source with its own record, and drafts what it thinks the page says, all of it marked as suggestions for you to accept or reject. You have the final word on every fact. The [everyday commands sheet](../../docs/CHEATSHEET.md) lists the rest of the commands; [when something looks wrong](../../docs/TROUBLESHOOTING.md) is where to turn if a step does not behave.

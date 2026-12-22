@@ -270,6 +270,8 @@ fha source set-display-title|set-display-note <s-id> "TEXT" [--clear]   the titl
                             relative reads on the site (title: stays the filing title)
 fha source restrict <s-id> [--off]                 keep a source out of the shared site (a privacy
                             change, as for a person)
+fha source clear-needs-info <s-id>                 take the "needs details" mark off a source
+                            filed from a bare file, when its file name says enough
 fha source merge <keeper> <retiree> [--dry-run]    fold a second record of one piece of
                             evidence into the first: files re-keyed (documents renamed,
                             photos keyword only), claims moved with their ids, notes and

@@ -221,6 +221,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    intake_default_for        - the first rule matching an inbox-relative path, or None
 #    SESSION_MEDIA_SUFFIXES    - -audio/-video/-recording: a recording source's slug tails
 #    photos_ignore_matcher     - is_ignored(rel) closure shared by scan + freshness
+#    photo_alias_is_ignored    - does a catalogued photo sit under photos_ignore:, itself or its folder?
 #    photoindex_config_fingerprint - the fha.yaml settings a photo catalog is built from
 #    photoindex_config_drift   - plain words for how those settings changed since
 #    photoindex_status         - classify .cache/photos.sqlite freshness for find/doctor
@@ -5061,6 +5062,22 @@ def get_roots(fha_config: dict) -> dict[str, str]:
     return fha_config.get('roots', {})
 
 
+PHOTO_FILING_FOLDER_DEFAULT = '_from-archive'
+
+
+def photo_filing_folder_setting(fha_config: dict) -> tuple[object, bool]:
+    """The photo-library folder `fha process` files new photos into, as
+    written: fha.yaml's `photos_filing_folder:`, else the default. The second
+    value says whether fha.yaml names one. A whole number (`2024`) is that
+    folder name; anything else is the caller's to check. Shared by `fha
+    process`, which files there, and `fha capture`, which looks there for a
+    photo the catalog has not seen yet."""
+    raw = fha_config.get('photos_filing_folder') if isinstance(fha_config, dict) else None
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return PHOTO_FILING_FOLDER_DEFAULT, False
+    return (str(raw) if isinstance(raw, int) and not isinstance(raw, bool) else raw), True
+
+
 def resolve_path(
     record_path: str,
     fha_config: dict,
@@ -5803,7 +5820,7 @@ def intake_default_for(rel_posix: str, rules: list[tuple[str, str]]) -> tuple[st
     Patterns follow `photos_ignore:`: the same matcher (fnmatch-style,
     case-insensitive, `*` crosses folders), tried against every folder
     above the file as well as the whole path, the way a `photos_ignore:`
-    folder pattern prunes the walk (`photoindex._alias_is_ignored`). So
+    folder pattern prunes the walk (`photo_alias_is_ignored`). So
     `Postcards`, `Postcards/`, `Postcards/*` and `Postcards/**` all match
     `Postcards/1908/card.tif`. `**/Postcards/**` matches a `Postcards`
     folder below the top (`Box/Postcards/x.tif`), not a top-level one.
@@ -5838,6 +5855,30 @@ def photos_ignore_matcher(patterns: list[str]):
         return any(fnmatch.fnmatchcase(rel_cf, pat) for pat in folded)
 
     return is_ignored
+
+
+def photo_alias_is_ignored(alias: str, is_ignored) -> bool:
+    """True when a catalogued alias path falls under `photos_ignore:` - itself,
+    or any folder above it.
+
+    A walk prunes a matching directory before descending, so a pattern
+    naming a folder ('Bulk Export') never has to match the files inside it. A
+    cached row is read the other way round: the stored path is all there is,
+    with no walk to prune, so every ancestor is tested here. Without that a
+    folder pattern would sweep nothing, since no stored key ever equals the
+    folder name on its own.
+
+    Takes the alias form the catalog stores ('photos/Bulk Export/a.jpg'), not a
+    root-relative path, because that is what a caller holds. A key that is not
+    under the photos alias at all (path_to_alias's absolute-path fallback for a
+    file outside the configured root) has no root-relative path for the
+    patterns to match, so it is never ignored - the safe answer, since the
+    ignore list is written in terms of that root.
+    """
+    if not alias.startswith('photos/'):
+        return False
+    parts = alias[len('photos/'):].split('/')
+    return any(is_ignored('/'.join(parts[:i])) for i in range(1, len(parts) + 1))
 
 
 def photoindex_config_fingerprint(fha_config: dict) -> str:
@@ -15596,10 +15637,39 @@ SOURCE_FRONTMATTER_KEY_ORDER: tuple[str, ...] = (
     'id', 'aliases', 'title', 'display_title', 'display_note', 'source_type', 'source_date',
     'source_class', 'subtype', 'original_language', 'repository', 'newspaper', 'citation',
     'people', 'places', 'named_as', 'restricted', 'site', 'provenance', 'external_links',
-    'files', 'ai_passes', 'merged_from', 'created',
+    'files', 'ai_passes', 'merged_from', 'needs_info', 'needs_info_reason', 'created',
     'rights', 'physical_location', 'original', 'copy_of', 'tested_person', 'provider',
     'test_type',
 )
+
+
+def source_needs_details(meta: dict, claims: list | None = None) -> str | None:
+    """Why a source is still waiting for its details (SPEC §14 `needs_info:`),
+    or None when it is not.
+
+    A file dropped in with no title of its own is filed under its file name
+    and marked, so it can be found again. `fha lint` and `fha report` both ask
+    here. The mark stops counting, without anyone clearing it, once the title
+    is no longer the file name and the source has a date or a claim: he has
+    plainly described it.
+    """
+    if str(meta.get('needs_info')).strip().lower() != 'true':
+        return None
+    reason = optional_scalar(meta.get('needs_info_reason')) or 'marked as needing details'
+    if optional_scalar(meta.get('source_date')) is None and not claims:
+        return reason
+    names: set[str] = set()
+    files = meta.get('files') if isinstance(meta.get('files'), list) else []
+    aliases = meta.get('aliases') if isinstance(meta.get('aliases'), list) else []
+    found = [str(a) for a in aliases if a is not None]
+    for entry in files:
+        if isinstance(entry, dict):
+            found += [PurePosixPath(str(entry[key]).replace('\\', '/')).stem
+                      for key in ('file', 'original_filename') if entry.get(key)]
+    for name in found:
+        names.add(slugify(re.sub(r'(?i)_s-[0-9a-z]{10}$', '', name)))
+    title = slugify(optional_scalar(meta.get('title')) or '')
+    return reason if title in names else None
 
 
 def newspaper_name(value: object) -> str | None:
@@ -26495,6 +26565,7 @@ SOURCE_FREE_TEXT_FIELDS = {
     'aliases': TEXT, 'title': TEXT, 'display_title': TEXT, 'display_note': TEXT,
     'subtype': TEXT, 'repository': TEXT,
     'newspaper': TEXT, 'citation': TEXT, 'provenance': TEXT, 'provider': TEXT,
+    'needs_info_reason': TEXT,
     'files': {'note': TEXT},
     'named_as': {'as_written': TEXT},
     'rights': {'holder': TEXT},
@@ -38306,19 +38377,34 @@ def png_picture_hash(data: bytes) -> str | None:
     return None
 
 
-def picture_data_hash(path: Path) -> str | None:
-    """The picture-data hash of a JPEG or PNG file (`jpeg_picture_hash`,
-    `png_picture_hash`), or None for any other file, one that does not parse,
-    or one that cannot be read."""
+# The rule a stored fingerprint was made by: a value made under an older rule
+# is never compared with one made by this rule.
+JPEG_PICTURE_SCHEME = 'jpeg-picture-v3'
+PNG_PICTURE_SCHEME = 'png-picture-v3'
+
+
+def picture_fingerprint(path: Path) -> str | None:
+    """`picture_data_hash` in the form the photo catalog stores it
+    (`photos.fingerprint`), or None when the file has none."""
     try:
         data = Path(path).read_bytes()
     except (OSError, MemoryError):
         return None
     if data[:2] == b'\xff\xd8':
-        return jpeg_picture_hash(data)
-    if data[:8] == PNG_SIGNATURE:
-        return png_picture_hash(data)
-    return None
+        scheme, digest = JPEG_PICTURE_SCHEME, jpeg_picture_hash(data)
+    elif data[:8] == PNG_SIGNATURE:
+        scheme, digest = PNG_PICTURE_SCHEME, png_picture_hash(data)
+    else:
+        return None
+    return f'{scheme}:{digest}' if digest else None
+
+
+def picture_data_hash(path: Path) -> str | None:
+    """The picture-data hash of a JPEG or PNG file (`jpeg_picture_hash`,
+    `png_picture_hash`), or None for any other file, one that does not parse,
+    or one that cannot be read."""
+    fingerprint = picture_fingerprint(path)
+    return fingerprint.split(':', 1)[1] if fingerprint else None
 
 
 # ── Browser add-ons: install, update-tools, doctor (TOOLING §13c) ──────────────
