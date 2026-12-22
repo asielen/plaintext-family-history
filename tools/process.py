@@ -230,7 +230,13 @@ from _lib import (
     EXIT_FAILURE,
     EXIT_WARNINGS,
     Result,
+    JPEG_ALIAS_SUFFIXES,
     PHOTO_EXTENSIONS,
+    PHOTO_FILING_FOLDER_DEFAULT,
+    photo_filing_folder_setting,
+    free_filing_name,
+    jpeg_filing_name,
+    jpeg_filing_note,
     SOURCE_PURPOSE_BLOCK,
     SOURCE_TYPES,
     link_list_lines,
@@ -330,7 +336,7 @@ _PHOTO_SOURCE_TYPE = 'photo'
 # (`--dest`), unless fha.yaml's `photos_filing_folder:` names another. One
 # folder keeps the library's top clean; the owner sorts from there in his
 # photo tool, and `fha reconcile` re-ties what he moves (SPEC §12.1).
-_PHOTO_FILING_FOLDER_DEFAULT = '_from-archive'
+_PHOTO_FILING_FOLDER_DEFAULT = PHOTO_FILING_FOLDER_DEFAULT
 
 # #109: where `_relocate_from_inbox` parks the ORIGINAL inbox file after
 # filing a copy into its documents/photos root - never deleted, so a human
@@ -731,8 +737,9 @@ def classify_asset(file_path: Path, fha_config: dict, archive_root: Path,
     (`C:/Photos/_inbox`), and a file in that inbox is new material, not part
     of the library (`_filed_under`).
 
-    **Then the file itself:** a known photo extension is a photo, everything
-    else a document.
+    **Then the file itself:** a known photo extension is a photo, and so is
+    a `.jfif` or `.jpe` that is a JPEG inside (`_lib.jpeg_filing_name`);
+    everything else is a document.
 
     A symlink loop on either configured root is not treated as "genuinely
     not under this root" - `_is_under_strict` raises instead of falling
@@ -752,7 +759,8 @@ def classify_asset(file_path: Path, fha_config: dict, archive_root: Path,
     stated = str(source_type).strip().lower() if source_type else ''
     if stated and stated != _PHOTO_SOURCE_TYPE:
         return 'document'
-    if file_path.suffix.lower() in PHOTO_EXTENSIONS:
+    kind = Path(jpeg_filing_name(file_path)).suffix.lower()
+    if kind in PHOTO_EXTENSIONS and kind not in JPEG_ALIAS_SUFFIXES:
         return 'photo'
     return 'document'
 
@@ -1189,6 +1197,7 @@ def _scaffold_text(
     people_names: dict[str, str] | None = None,
     physical_location: str | None = None,
     links: LinkWriter | None = None,
+    needs_info: str | None = None,
 ) -> str:
     """Render a §14 source record as text, ready to write.
 
@@ -1213,6 +1222,10 @@ def _scaffold_text(
 
     `physical_location` is who keeps the paper original of a scan (SPEC
     A.6), written as `{holder, as_of}` with this month as `as_of`.
+
+    `needs_info` is why the item still needs its details (`_sidecar_needs_info`):
+    the record is marked with it, so `fha lint` and `fha report` keep listing
+    the source until he has described it.
 
     `people` is a validated list of P-ids from `--people`; they land in the
     record's `people:` field (each a file-name link when fha.yaml says
@@ -1291,6 +1304,8 @@ def _scaffold_text(
         lines.append('files:')
         for entry in file_entries:
             lines += _render_scaffold_file_entry(entry)
+    if needs_info:
+        lines += ['needs_info: true', f'needs_info_reason: {_yaml_inline(needs_info)}']
     lines += [
         f'created: {_today()}',
         '---',
@@ -1587,6 +1602,11 @@ def _relocate_from_inbox(
     enters the photo library with; nothing already there is renamed, and the
     original in the inbox keeps its name.
 
+    A JPEG saved as `.jfif` or `.jpe` is filed under the same name ending in
+    `.jpg` (`_lib.jpeg_filing_name`), so photo programs and the photo catalog
+    see it. Only the copy is named so; the parked original keeps its name,
+    and the caller records it (`_name_before_filing`).
+
     `fha capture --asset` (and a hand-dropped file) stage in `inbox/`, but
     `process_document`/`process_photo` require the asset already under the
     configured root - that's the whole point of an inbox: every fha process
@@ -1670,13 +1690,20 @@ def _relocate_from_inbox(
         dest_root = photo_dest_dir
     else:
         dest_root = resolve_path('documents', fha_config, archive_root)
-    new_path = dest_root / file_path.name
-    if new_path.exists() and kind == 'photo' and name_if_taken and sidecar is None:
+    filing_name = jpeg_filing_name(file_path)
+    new_path = dest_root / filing_name
+    print_name_used = (new_path.exists() and kind == 'photo' and bool(name_if_taken)
+                       and sidecar is None)
+    if print_name_used:
         new_path = dest_root / name_if_taken
+    rename_note = (jpeg_filing_note(file_path.name, new_path.name)
+                   if filing_name != file_path.name else '')
     new_sidecar = dest_root / sidecar.name if sidecar is not None else None
     for target in (new_path, new_sidecar):
         if target is not None and target.exists():
             message = f'destination already exists: {_rel(target, archive_root)}'
+            if rename_note and target == new_path:
+                message = f'{file_path.name} is a JPEG, so it is filed as {new_path.name}, and {message}'
             if kind == 'photo' and offer_dest:
                 # Two cameras both write IMG_0001.jpg: the second visit's
                 # photo is refused only because both aim at one folder.
@@ -1707,7 +1734,7 @@ def _relocate_from_inbox(
             sidecar.resolve().relative_to(inbox_root.resolve()), triage_dirs)
         if sidecar is not None else None
     )
-    if parked_path.exists() and new_path.name != file_path.name:
+    if parked_path.exists() and print_name_used:
         # A print filed under its print name (`name_if_taken`): an earlier
         # print of the same photo, captured into the same inbox folder name,
         # was parked under the shared name already - park this one under its
@@ -1739,6 +1766,8 @@ def _relocate_from_inbox(
         print(f'[dry-run] Would copy {file_path.name} out of inbox/ into '
               f'{where}{top_note}, parking the original at '
               f'{_rel(parked_path, archive_root)}')
+        if rename_note:
+            print(f'[dry-run] {rename_note}')
         return new_path, new_sidecar, None
 
     # parked_sidecar always shares parked_path's parent (a sidecar is always a
@@ -1850,6 +1879,8 @@ def _relocate_from_inbox(
                       f'{_rel(new_path, archive_root)}{top_note}.')
     else:
         filed_line = f'{kept}; the copy filed above is the one the archive keeps.'
+    if rename_note:
+        filed_line += f'\n{rename_note}'
 
     def undo() -> None:
         if new_path.exists():
@@ -1872,6 +1903,35 @@ def _relocate_from_inbox(
 
 
 _remove_empty_dirs = remove_empty_dirs
+
+
+def _name_before_filing(before: Path, filed: Path) -> str | None:
+    """The `.jfif` or `.jpe` name a file had before `_relocate_from_inbox` filed
+    its copy as `.jpg`, for the record's `original_filename:`; else None."""
+    if before.suffix.lower() in JPEG_ALIAS_SUFFIXES and filed.suffix.lower() not in JPEG_ALIAS_SUFFIXES:
+        return before.name
+    return None
+
+
+def _hinted_original_name(meta: dict) -> str | None:
+    """The name a stub says its photo was saved under before `fha capture` named
+    the copy `.jpg` (`original_filename:`), as a bare file name."""
+    return PureWindowsPath(str(meta.get('original_filename') or '').strip()).name or None
+
+
+def _attached_original_name(before: Path, filed: Path) -> str | None:
+    """The name a file filed beside another was saved under: the `.jfif` name
+    it had until now, or the one in its own notes file when `fha capture`
+    already named it `.jpg`. None when it was never renamed, or when the notes
+    file cannot be read (the notes stay in the inbox to be looked at)."""
+    renamed = _name_before_filing(before, filed)
+    notes = _find_sidecar(before)
+    if renamed or notes is None:
+        return renamed
+    try:
+        return _hinted_original_name(_read_sidecar(notes)[0])
+    except ProcessError:
+        return None
 
 
 def _inbox_shown(file_path: Path, fha_config: dict, archive_root: Path) -> str:
@@ -2007,6 +2067,14 @@ def _sidecar_flag(sidecar_meta: dict, key: str) -> bool:
     return sidecar_meta.get(key) in (True, 'true')
 
 
+def _sidecar_needs_info(sidecar_meta: dict) -> str | None:
+    """Why the inbox item still needs its details, when its notes say it does
+    (`needs_info: true`, written by `fha capture --ingest`), else None."""
+    if not _sidecar_flag(sidecar_meta, 'needs_info'):
+        return None
+    return _sidecar_str(sidecar_meta, 'needs_info_reason') or 'came in without its details'
+
+
 def _sidecar_external_links(sidecar_meta: dict) -> list[dict]:
     """A sidecar's `external_links:` hint as a list of `{url, accessed}` dicts.
 
@@ -2102,6 +2170,8 @@ def _bundle_file_hints(sidecar_meta: dict) -> dict[str, dict]:
             hint['copy'] = str(item['copy'])
         if item.get('is_primary') in (True, 'true', 'yes', '1'):
             hint['is_primary'] = True
+        if original := _hinted_original_name(item):
+            hint['original_filename'] = original
     return hints
 
 
@@ -2120,7 +2190,7 @@ def _is_photo_ext(file_path: Path) -> bool:
 
 # Formats that are certainly not pictures. A file of one of these sitting in
 # the photo library is a note or a scan saved in the wrong place, and cannot
-# take a photo keyword. An unlisted extension (a `.webp`, a camera's own raw
+# take a photo keyword. An unlisted extension (a camera's own raw
 # format) is NOT presumed to be a non-image: a photo the library holds in a
 # format this list does not know is still processed as a photo.
 _NOT_A_PICTURE_SUFFIXES: frozenset[str] = frozenset({
@@ -2409,6 +2479,8 @@ def process_document(
     backup: OriginalBackup | None = None,
     physical_location: str | None = None,
     ask_physical_location: bool = False,
+    original_name: str | None = None,
+    back_original_name: str | None = None,
 ) -> int:
     """Rename a documents-root original and scaffold its source record.
 
@@ -2448,6 +2520,10 @@ def process_document(
     `physical_location` (`--physical-location`) names who keeps the paper
     original; with none given and `ask_physical_location` set (a person at
     the keyboard), a scan is asked about once - see `_ask_physical_location`.
+
+    `original_name` and `back_original_name` are the names the two files had
+    in the inbox when the copy filed from it is named otherwise (a `.jfif`
+    filed as `.jpg`), for the record's `original_filename:`.
     """
     if existing := _filename_has_source_id(file_path):
         raise ProcessError(
@@ -2585,11 +2661,12 @@ def process_document(
         raise ProcessError(f'record already exists: {_rel(record_path, archive_root)}')
 
     file_entries = [{'file': file_alias, 'is_primary': True,
-                     'original_filename': file_path.name}]
+                     'original_filename': (_hinted_original_name(sidecar_meta) or original_name
+                                           or file_path.name)}]
     if back_sibling is not None:
         back_alias = path_to_alias(back_new_path, 'documents', fha_config, archive_root)
         file_entries.append({'file': back_alias, 'role': 'back',
-                             'original_filename': back_sibling.name})
+                             'original_filename': back_original_name or back_sibling.name})
 
     # The original inbox basename is the human tag the source was known by; keep
     # it as an alias so any `[[old-name]]` reference still resolves once the file
@@ -2605,6 +2682,7 @@ def process_document(
         source_date=source_date or _sidecar_source_date(sidecar_meta, sidecar.name if sidecar else file_path.name),
         provenance=_sidecar_str(sidecar_meta, 'provenance'),
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
         stem=file_path.stem if _slugify(file_path.stem) != final_slug else None,
         physical_location=holder,
     )
@@ -2811,6 +2889,7 @@ def process_pointer_only(
         provenance=_pointer_provenance(sidecar_meta),
         external_links=external_links,
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
     )
 
     if dry_run:
@@ -2849,6 +2928,7 @@ def process_photo(
     source_id: str | None = None,
     report: dict | None = None,
     backup: OriginalBackup | None = None,
+    original_name: str | None = None,
 ) -> int:
     """Embed a SOURCE keyword in a photo and scaffold its source record.
 
@@ -2871,6 +2951,9 @@ def process_photo(
     rollback path), and also lands in the source record's `people:` field so
     `fha index` + `fha find --related P-xxx` work without any face-region
     placement (the no-photo-manager path, TOOLING §FAQ).
+
+    `original_name` is the `.jfif` name a photo filed as `.jpg` came in under,
+    recorded as `original_filename:`. A photo that kept its name has none.
 
     `real_path` is set only on a dry-run inbox relocation, where `file_path`
     is the virtual post-move destination (nothing was moved). The photo's
@@ -2943,7 +3026,8 @@ def process_photo(
 
     text = _scaffold_text(
         sid, final_title, resolved_type,
-        [{'file': file_alias, 'is_primary': True}],
+        [{'file': file_alias, 'is_primary': True,
+          'original_filename': _hinted_original_name(sidecar_meta) or original_name}],
         notes_body=notes_body,
         restricted=_sidecar_flag(sidecar_meta, 'restricted'),
         citation=_sidecar_str(sidecar_meta, 'citation'),
@@ -2953,6 +3037,7 @@ def process_photo(
         provenance=_sidecar_str(sidecar_meta, 'provenance'),
         people=people or None,
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
         people_names=record_display_names(archive_root, people or []),
         links=link_writer(archive_root, fha_config),
     )
@@ -3070,6 +3155,7 @@ def process_photo_group(
     people: list[str] | None = None,
     real_paths: dict[Path, Path] | None = None,
     backup: OriginalBackup | None = None,
+    original_names: dict[Path, str] | None = None,
 ) -> int:
     """Process a variation set as ONE source sharing a single S-id.
 
@@ -3089,6 +3175,8 @@ def process_photo_group(
     and sidecar discovery run against reality - the process_photo `real_path`
     contract, extended to a set where at most one member (the relocated file)
     is virtual. Members not in the map are on disk where they claim to be.
+    `original_names` maps a member filed as `.jpg` to its `.jfif` name
+    (process_photo's `original_name`).
 
     `source_type` is process_photo's - a non-photo `--type` on a set that
     already lives in the photos root types the record and moves nothing. See
@@ -3166,6 +3254,9 @@ def process_photo_group(
         }
         if copy:
             entry['copy'] = copy
+        entry['original_filename'] = (
+            (_hinted_original_name(sidecar_meta) if is_primary else None)
+            or (original_names or {}).get(m))
         file_entries.append(entry)
 
     text = _scaffold_text(
@@ -3179,6 +3270,7 @@ def process_photo_group(
         provenance=_sidecar_str(sidecar_meta, 'provenance'),
         people=people or None,
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
         people_names=record_display_names(archive_root, people or []),
         links=link_writer(archive_root, fha_config),
     )
@@ -3271,6 +3363,7 @@ def _process_variation_set(
     report: dict | None = None,
     backup: OriginalBackup | None = None,
     variants: str | None = None,
+    original_names: dict[Path, str] | None = None,
 ) -> int:
     """Surface a variation set and process it per the human's one/separate/skip choice.
 
@@ -3306,7 +3399,8 @@ def _process_variation_set(
                              slug=slug, title=title, source_date=source_date,
                              dry_run=dry_run, source_type=source_type, people=people,
                              real_path=real_paths.get(members[0]),
-                             source_id=source_id, report=report, backup=backup)
+                             source_id=source_id, report=report, backup=backup,
+                             original_name=(original_names or {}).get(members[0]))
 
     primary = select_variation_primary(members, lambda p: parse_media_filename(p.stem))
     letter, desc = _batch_type(members)
@@ -3340,7 +3434,8 @@ def _process_variation_set(
                                    slug=slug, title=title, source_date=source_date,
                                    dry_run=dry_run, source_type=source_type,
                                    people=people,
-                                   real_paths=real_paths or None, backup=backup)
+                                   real_paths=real_paths or None, backup=backup,
+                                   original_names=original_names)
     if answer.startswith('sep'):
         rc = EXIT_CLEAN
         for m in members:
@@ -3348,7 +3443,8 @@ def _process_variation_set(
                                        slug=None, title=None, source_date=source_date,
                                        dry_run=dry_run, source_type=source_type,
                                        people=people,
-                                       real_path=real_paths.get(m), backup=backup))
+                                       real_path=real_paths.get(m), backup=backup,
+                                       original_name=(original_names or {}).get(m)))
         return rc
     print('Skipped - deferred to a later session.')
     if report is not None:
@@ -3729,6 +3825,8 @@ def process_bundle(
     source_date: str | None,
     dry_run: bool,
     source_type: str | None = None,
+    title: str | None = None,
+    slug: str | None = None,
     backup: OriginalBackup | None = None,
     photo_dest_dir: Path | None = None,
     offer_dest: bool = True,
@@ -3758,6 +3856,10 @@ def process_bundle(
     which outranks the all-photos inference, and it decides each asset's root
     as well as the record's type - so a bundle of census page scans is filed
     as records whatever their suffix (#59).
+
+    `title` and `slug` are `--title` and `--slug`: what he types for this
+    folder outranks the title a web capture left in the notes. They name a
+    new source only, so with `attach_to:` they are not used, and it says so.
 
     Transactional: every move/rename/keyword-embed registers an undo and the
     record write is last; any failure unwinds everything so a failed dissolution
@@ -3807,9 +3909,17 @@ def process_bundle(
                                    source_type=source_type, source_date=source_date,
                                    fha_config=fha_config, assets=assets)
 
-    final_title = str(sidecar_meta['title']) if sidecar_meta.get('title') \
-        else _slugify(folder.name).replace('-', ' ')
-    final_slug = _derive_slug(None, final_title, folder)
+    if attach is not None and (title or slug):
+        # That source keeps its own title; the files and the note added to it
+        # go by the capture's, so he can tell which capture they came from.
+        print(f'--title and --slug name a new source, so they were not used: these files join '
+              f'{fmt_id_display(attach["sid"])}, which keeps its title. To change that, run '
+              f'`fha source set-title {fmt_id_display(attach["sid"])} "New title"`.')
+        title = slug = None
+    final_title = title or (
+        str(sidecar_meta['title']) if sidecar_meta.get('title')
+        else _slugify(folder.name).replace('-', ' '))
+    final_slug = _derive_slug(slug, final_title, folder)
 
     photos_root = resolve_path(_PHOTO_DIR, fha_config, archive_root)
     documents_root = resolve_path('documents', fha_config, archive_root)
@@ -3915,6 +4025,22 @@ def process_bundle(
     else:
         doc_dir = documents_root / source_documents_type_folder(source_type)
 
+    # A JPEG saved as `.jfif` is filed as `.jpg`, or `-2.jpg` when another file
+    # of the folder has that name. A folder already in the photo library or the
+    # documents folder is the owner's own arrangement, so its names stay.
+    filed_already = any(
+        _filed_under(folder, resolve_path(alias, fha_config, archive_root), fha_config,
+                     archive_root, root_label=f'{alias} root')
+        for alias in ('documents', _PHOTO_DIR))
+    filing_names: dict[Path, str] = {}
+    names_taken = {a.name.lower() for a in assets}
+    for asset in assets:
+        name = asset.name if filed_already else jpeg_filing_name(asset)
+        if name != asset.name:
+            name = free_filing_name(name, names_taken)
+            names_taken.add(name.lower())
+        filing_names[asset] = name
+
     # Plan every asset's destination + inventory entry before touching disk, so a
     # collision is caught (and previewed) before any move happens.
     plan = []  # each: {src, kind, dest, embed(bool), entry}
@@ -3922,17 +4048,22 @@ def process_bundle(
         kind = asset_kinds[asset]
         is_primary = asset == primary
         hint = file_hints.get(asset.name, {})
+        filing_name = filing_names[asset]
+        original_name = hint.get('original_filename') or (
+            asset.name if kind == 'document' or filing_name != asset.name else None)
         if kind == 'photo':
             role, copy = _variation_role_copy(asset, is_primary, in_bundle=True)
             role = _hint_role(hint) or role
             copy = hint.get('copy') or copy
             # Photos are never renamed; they go where --dest says, else into
             # the filing folder (and the output says which).
-            dest = photo_dest_dir / asset.name
+            dest = photo_dest_dir / filing_name
             entry = {'file': path_to_alias(dest, _PHOTO_DIR, fha_config, archive_root),
                      'role': role, 'is_primary': is_primary}
             if copy:
                 entry['copy'] = copy
+            if original_name:
+                entry['original_filename'] = original_name
             plan.append({'src': asset, 'kind': 'photo', 'dest': dest, 'embed': True, 'entry': entry})
         else:
             # The main document keeps the bare name it always had; its role
@@ -3957,14 +4088,15 @@ def process_bundle(
                      if item['kind'] == 'document'}
             if first_move is not None:
                 taken.add(first_move['dest'].name.lower())
-            new_name = f'{base}{suffix}_{sid}{asset.suffix}'
+            file_suffix = Path(filing_name).suffix
+            new_name = f'{base}{suffix}_{sid}{file_suffix}'
             n = 2
             while new_name.lower() in taken or (attach is not None and (doc_dir / new_name).exists()):
-                new_name = f'{base}-{n}{suffix}_{sid}{asset.suffix}'
+                new_name = f'{base}-{n}{suffix}_{sid}{file_suffix}'
                 n += 1
             dest = doc_dir / new_name
             entry = {'file': path_to_alias(dest, 'documents', fha_config, archive_root),
-                     'role': role, 'original_filename': asset.name}
+                     'role': role, 'original_filename': original_name}
             if copy:
                 entry['copy'] = copy
             if is_primary:
@@ -3977,7 +4109,9 @@ def process_bundle(
             # A photo of that name is already filed: a second copy of it, or a
             # different photo that shares its name - said plainly, with the
             # source that holds it. The filed original is never renamed.
-            raise ProcessError(_photo_already_filed_message(
+            named = (f'{item["src"].name} is a JPEG, so it is filed as {item["dest"].name}: '
+                     if item['dest'].name != item['src'].name else '')
+            raise ProcessError(named + _photo_already_filed_message(
                 archive_root, fha_config, item['dest'], item['src'], folder,
                 named_in_notes=item['src'].name in file_hints))
         if item['dest'].exists():
@@ -4027,6 +4161,7 @@ def process_bundle(
         # page by the addresses in its record's frontmatter, could lose it.
         external_links=_sidecar_external_links(sidecar_meta),
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
     )
     if first_move is not None:
         text, moved_lines = _rewrite_file_line(
@@ -4043,6 +4178,8 @@ def process_bundle(
     embed_targets = [item['dest'] for item in plan if item['embed']]
     filing_shown = (_filing_folder_shown(photo_dest_dir, fha_config, archive_root)
                     if into_filing_folder else '')
+    rename_notes = [jpeg_filing_note(item['src'].name, item['dest'].name) for item in plan
+                    if filing_names[item['src']] != item['src'].name]
     if dry_run:
         if any(item['embed'] for item in plan):
             _open_backup(archive_root, fha_config, backup, embed_targets)
@@ -4067,6 +4204,8 @@ def process_bundle(
                 where += ('; add --dest FOLDER to file it elsewhere)' if offer_dest else ')')
             print(f'[dry-run] Would {verb} {item["src"].name} -> '
                   f'{_rel(item["dest"], archive_root)}{where}')
+        for note in rename_notes:
+            print(f'[dry-run] {note}')
         if attach is not None:
             print(f'[dry-run] Would list them in {_rel(record_path, archive_root)} and add their '
                   'notes to its Notes')
@@ -4186,12 +4325,14 @@ def process_bundle(
     for item in plan:
         if item['kind'] == 'photo':
             print(f'Filed {item["src"].name} -> {_rel(item["dest"], archive_root)} '
-                  f'(SOURCE: {sid}, not renamed)')
+                  f'(SOURCE: {sid}' + (', not renamed)' if item['dest'].name == item['src'].name else ')'))
         elif item['embed']:
             print(f'Filed {item["src"].name} -> {_rel(item["dest"], archive_root)} '
                   f'(SOURCE: {sid} embedded)')
         else:
             print(f'Filed {item["src"].name} -> {_rel(item["dest"], archive_root)}')
+    for note in rename_notes:
+        print(note)
     if into_filing_folder:
         # Said on the live run, not only the dry run: the owner sorts the
         # filing folder in his photo tool, so he needs to know what is there.
@@ -4694,7 +4835,7 @@ def attach_more(
     # Another print of a filed photo under that photo's own name (a larger
     # download of a shared Ancestry photo): it enters the photo library as
     # that print - "{name}-b.jpg" for `front:b` - beside the one it copies.
-    print_name = (f'{more_file.stem}-{copy}{more_file.suffix}'
+    print_name = (f'{more_file.stem}-{copy}{Path(jpeg_filing_name(more_file)).suffix}'
                   if copy and re.fullmatch(r'[a-z0-9]{1,12}', str(copy), re.I) else None)
     more_kind = _more_file_kind(archive_root, fha_config, primary_path, more_file,
                                 source_type=source_type)
@@ -4715,6 +4856,7 @@ def attach_more(
             dry_run=dry_run, real_path=real_path, more_real_path=more_real_path,
             backup=backup, source_type=source_type, more_kind=more_kind,
             more_shown=_typed_path(pre_move_more, fha_config, archive_root),
+            more_original_name=_attached_original_name(pre_move_more, more_file),
         )
     except Exception:
         if more_relocate_undo is not None:
@@ -4878,6 +5020,7 @@ def _attach_more_engine(
     source_type: str | None = None,
     more_kind: str | None = None,
     more_shown: str | None = None,
+    more_original_name: str | None = None,
 ) -> int:
     """The `--more` attach logic proper, run against `more_file`'s resolved
     location (`attach_more`'s inbox-relocation wrapper has already moved it,
@@ -4904,6 +5047,7 @@ def _attach_more_engine(
 
     `more_shown` is the file as the human can type it again after a refusal
     has put it back (`inbox/x/b.jpg`), for the suggested command.
+    `more_original_name` is the `.jfif` name of a file filed as `.jpg`.
     """
     more_on_disk = more_real_path if more_real_path is not None else more_file
     # SPEC §14: `is_primary: true` alone marks the main file. `--more FILE
@@ -4997,6 +5141,8 @@ def _attach_more_engine(
         entry = [f'  - file: {_yaml_inline(new_alias)}', *role_lines]
         if copy:
             entry.append(f'    copy: {_yaml_inline(copy)}')
+        if more_original_name:
+            entry.append(f'    original_filename: {_yaml_inline(more_original_name)}')
         if dry_run:
             _open_backup(archive_root, fha_config, backup)
             print(f'[dry-run] Would embed SOURCE: {sid} in {more_file.name} (no rename)')
@@ -5286,7 +5432,7 @@ def _attach_more_engine(
     entry = [f'  - file: {_yaml_inline(new_alias)}', *role_lines]
     if copy:
         entry.append(f'    copy: {_yaml_inline(copy)}')
-    entry.append(f'    original_filename: {_yaml_inline(more_file.name)}')
+    entry.append(f'    original_filename: {_yaml_inline(more_original_name or more_file.name)}')
 
     if needs_move and new_path.exists():
         # Attachments are named for the source, so two given the same role
@@ -5643,11 +5789,7 @@ def _photo_filing_folder(archive_root: Path, fha_config: dict,
     is False for a caller that cannot pass `--dest` (the workbench), so the
     refusal does not suggest it there.
     """
-    raw = fha_config.get('photos_filing_folder') if isinstance(fha_config, dict) else None
-    is_set = not (raw is None or (isinstance(raw, str) and not raw.strip()))
-    value = raw if is_set else _PHOTO_FILING_FOLDER_DEFAULT
-    if isinstance(value, int) and not isinstance(value, bool):
-        value = str(value)
+    value, is_set = photo_filing_folder_setting(fha_config)
     dest_hint = (', or add --dest FOLDER to choose a folder for this filing'
                  if offer_dest else '')
     if is_set:
@@ -5777,7 +5919,11 @@ def _photo_library_name(src: Path, entry: dict) -> str:
     (`{slug}[-{copy}][-{role}]_{S-id}`), so no S-id jargon lands in the photo
     library. Stripping is entry-driven, not guessed from the stem, so a slug
     that legitimately ends in a role-like word is never mangled.
+
+    A JPEG saved as `.jfif` or `.jpe` enters the photo library as `.jpg`, as
+    one coming in from the inbox does (`_lib.jpeg_filing_name`).
     """
+    suffix_now = Path(jpeg_filing_name(src)).suffix
     original = entry.get('original_filename')
     if original:
         name = str(original)
@@ -5790,6 +5936,9 @@ def _photo_library_name(src: Path, entry: dict) -> str:
                 f'original_filename {name!r} in the record is not a bare '
                 'filename - refile will not follow path separators or drive '
                 'prefixes. Fix the entry by hand to the plain name, then re-run.')
+        # Intake already filed it as .jpg, or it is a JPEG still under the old ending.
+        if suffix_now.lower() in ('.jpg', '.jpeg') and Path(name).suffix.lower() in JPEG_ALIAS_SUFFIXES:
+            return Path(name).with_suffix(suffix_now).name
         return name
     stem = src.stem
     m = _FILENAME_SOURCE_ID_RE.search(stem)
@@ -5805,7 +5954,7 @@ def _photo_library_name(src: Path, entry: dict) -> str:
         suffix = '-' + _slugify(str(copy))
         if stem.endswith(suffix):
             stem = stem[:-len(suffix)]
-    return f'{stem or "photo"}{src.suffix}'
+    return f'{stem or "photo"}{suffix_now}'
 
 
 def _rewrite_source_type_line(text: str, old_type: str, new_type: str) -> tuple[str, int]:
@@ -7344,6 +7493,9 @@ def _run_process(args: argparse.Namespace) -> int:
     # existing tests call it directly and expect a bare int back).
     source_id_override = getattr(args, 'source_id', None)
     mint_report: dict = {}
+    # A title or slug of spaces is no title.
+    args.title = (getattr(args, 'title', None) or '').strip() or None
+    args.slug = (getattr(args, 'slug', None) or '').strip() or None
     source_date = getattr(args, 'source_date', None)
     normalized_source_date = normalize_date(source_date) if source_date else None
     if source_date and normalized_source_date is None:
@@ -7444,8 +7596,8 @@ def _run_process(args: argparse.Namespace) -> int:
                 return process_bundle(
                     archive_root, fha_config, file_path,
                     source_date=source_date, dry_run=dry_run,
-                    source_type=source_type, photo_dest_dir=photo_dest_dir,
-                    offer_dest=offer_dest,
+                    source_type=source_type, title=args.title, slug=args.slug,
+                    photo_dest_dir=photo_dest_dir, offer_dest=offer_dest,
                 )
             refusal = _triage_folder_refusal(
                 archive_root, fha_config, file_path, dest=dest, source_type=source_type)
@@ -7535,6 +7687,7 @@ def _run_process(args: argparse.Namespace) -> int:
     # than the live run executes. real_path stays None on a live relocation
     # (the bytes really are at file_path now) and when no relocation happened.
     real_path = pre_move_path if dry_run and file_path != pre_move_path else None
+    original_name = _name_before_filing(pre_move_path, file_path)
 
     # An unambiguous `-back`/`_back` sibling (#113) may still be sitting
     # wherever the PRIMARY itself was found - its own inbox folder, if that is
@@ -7606,6 +7759,7 @@ def _run_process(args: argparse.Namespace) -> int:
                     real_paths={file_path: real_path} if real_path is not None else None,
                     source_id=source_id_override, report=mint_report,
                     variants=variants,
+                    original_names={file_path: original_name} if original_name else None,
                 )
             else:
                 if people:
@@ -7622,6 +7776,7 @@ def _run_process(args: argparse.Namespace) -> int:
                     rc = EXIT_ERRORS
                 else:
                     back_src = _find_back_sibling(pre_move_path)
+                    back_original_name = None
                     if back_src is not None:
                         _refuse_if_document_belongs_elsewhere(
                             back_src, None, role='the back scan beside it')
@@ -7635,6 +7790,7 @@ def _run_process(args: argparse.Namespace) -> int:
                             archive_root, fha_config, back_src, None,
                             source_type=relocate_type, dry_run=dry_run,
                         )
+                        back_original_name = _attached_original_name(back_src, back_sibling)
                     rc = process_document(
                         archive_root, fha_config, file_path,
                         source_type=source_type or _DEFAULT_DOCUMENT_TYPE,
@@ -7646,6 +7802,7 @@ def _run_process(args: argparse.Namespace) -> int:
                         physical_location=physical_location,
                         ask_physical_location=(physical_location is None
                                                and _stdin_is_interactive()),
+                        original_name=original_name, back_original_name=back_original_name,
                     )
         if rc != EXIT_CLEAN and relocate_undo is not None:
             relocate_undo()

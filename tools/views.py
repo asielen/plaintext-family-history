@@ -9601,6 +9601,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
         'views',
         help='Generate view files from the index (timeline, sources-index, draft-queue, …).',
         description=_CLI_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     views_p.add_argument('--root', dest='views_root', metavar='PATH',
                          help='Archive root (auto-detected if omitted).')

@@ -2315,6 +2315,8 @@ class PersonNewVerbsCliTests(unittest.TestCase):
             ['person', 'relate', CURATED_PID, '--parent', TARGET_PID, '--root', str(self.root)])
         self.assertEqual(rc, 0)
         self.assertIn('Recorded', out)
+        # `fha claim new` cannot write a family tie, so it must not send him there.
+        self.assertNotIn('`fha claim` records a sourced tie', out)
         self.assertIn('type: parent', self.curated.read_text(encoding='utf-8'))
 
     def test_relate_requires_exactly_one_relation_flag(self) -> None:
@@ -3536,10 +3538,11 @@ class SetExternalIdTests(unittest.TestCase):
 
     def test_a_quoted_external_ids_key_never_loses_the_other_ids(self) -> None:
         self._put_ext_block(self.curated, "'external_ids':\n  ancestry: '123456'\n")
-        before = self.curated.read_bytes()
         result = self._set()
-        self.assertEqual(result.exit_code, EXIT_FAILURE)
-        self.assertEqual(self.curated.read_bytes(), before)
+        self.assertEqual(result.exit_code, EXIT_CLEAN)
+        text = self.curated.read_text(encoding='utf-8')
+        self.assertEqual(text.count('external_ids'), 1)
+        self.assertIn("  ancestry: '123456'\n  wikitree: ", text)
 
     def test_an_unreadable_person_file_stops_the_write(self) -> None:
         self._set(pid=TARGET_PID)

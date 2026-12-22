@@ -45,6 +45,7 @@ fha find --text "Rose Hartley"   # search everything
 fha find --sounds-like "Hartley"   # names that sound alike, every spelling
 fha find --spelling-groups         # surnames that probably belong together
 fha find --not-looked-at-since 2026-06-01 --site wikitree   # whose WikiTree page to look at again
+fha find --duplicate-pages --site wikitree   # who has two WikiTree pages, to merge there
 fha doctor                    # health check: run this when stuck
 fha lint                      # "is my archive shaped right?"
 fha lint --changed            # quick check before a commit: only what changed since the last one
@@ -63,6 +64,7 @@ fha metrics                   # who still lacks a birth, census or marriage reco
 fha metrics "Ann Smith"       # one person's checks in detail, by name or p-id
 fha compare p-aaaa --fact birth   # every record about his birth side by side, to see where they disagree
 fha repositories --place Fairview --year 1860 --record birth   # which archives and record sites hold it, with cost
+fha source clear-needs-info s-aaaa   # its file name says enough: stop listing it as needing details
 fha source new --type proof-argument --title "When Thomas was born"   # start a written proof argument
 fha event new --title "Hartley-Cole wedding" --kind wedding --subjects p-aaaa,p-bbbb --claim c-aaaa --dry-run   # gather one wedding's records into one event (subjects: whose event it is)
 fha event add e-aaaa --source s-aaaa   # add another record of that day to the event
@@ -75,6 +77,7 @@ fha date convert "11 Feb 1731/32" --from julian   # an old-calendar date as toda
 fha person new "Ann Smith" --sex F   # add one new person (refuses a name already on file)
 fha person new --from-file people.tsv   # add a list at once: name, sex, surname per line, tab-separated
 fha person set-external-id p-aaaa wikitree Hartley-6084   # note which WikiTree (or ancestry, familysearch) profile is this person's
+fha person set-external-id p-aaaa wikitree Hartley-7001 --duplicate   # they have a second page there too (--remove once the site merges them)
 fha person set-external-reviewed p-aaaa wikitree   # I looked at their WikiTree page today (or --from-file looks.csv for a whole list)
 fha views timeline p-aaaa --format html   # a printable one-page timeline (lands in generated/views/)
 fha views family-sheet p-aaaa --format html   # a family group sheet to print for a relative (lands in generated/views/)

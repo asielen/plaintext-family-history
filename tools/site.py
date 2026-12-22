@@ -614,7 +614,9 @@ from _lib import (
     path_to_alias,
     person_section_is_unfilled,
     photoindex_status,
+    CAMERA_RAW_SUFFIXES,
     PHOTO_EXTENSIONS,
+    PICTURE_SUFFIXES,
     photos_ignore_matcher,
     photos_ignore_patterns,
     pip_command,
@@ -699,21 +701,25 @@ _REQUIRED_TABLES = (
     'place_names', 'place_history',
 )
 
-_IMAGE_SUFFIXES = {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.heic', '.bmp', '.gif'}
+# The kinds the site shows as pictures: the shared list, every one of which the
+# photo catalog holds, so the living-person check sees each photo shown.
+_IMAGE_SUFFIXES = PICTURE_SUFFIXES
 
 # Camera raw files. The photo catalog holds them (`PHOTO_EXTENSIONS`), but a
 # browser cannot draw one and Pillow can read only some (a DNG or NEF is a TIFF
 # inside). They are not in `_IMAGE_SUFFIXES`, so a source's file list still
 # links them as files; a catalog photo of this kind is a picture the browser
 # cannot draw, so the preview shows its saved copy or a stand-in.
-_CAMERA_RAW_SUFFIXES = frozenset({'.dng', '.nef', '.cr2', '.cr3', '.arw', '.orf', '.raf', '.rw2'})
+# `.cr3` and `.raf` are not catalogued; Pillow reads neither, so no page can
+# show one (`_NEVER_READ_SUFFIXES`).
+_CAMERA_RAW_SUFFIXES = CAMERA_RAW_SUFFIXES | {'.cr3', '.raf'}
 # The kinds of picture file a browser does not draw (Chrome, Firefox and Edge;
 # Safari alone draws TIFF and HEIC). JPEG, PNG, GIF, WebP and BMP are drawn
 # everywhere, so the preview links them as they are.
 _UNDRAWN_SUFFIXES = frozenset({'.tif', '.tiff', '.heic', '.heif'}) | _CAMERA_RAW_SUFFIXES
 # What `fha site pictures` tries to make a copy of for a catalog photo: every
 # picture kind, camera raw included (Pillow reads some and the rest are named).
-_PHOTO_SUFFIXES = frozenset(_IMAGE_SUFFIXES) | {'.heif'} | _CAMERA_RAW_SUFFIXES
+_PHOTO_SUFFIXES = _IMAGE_SUFFIXES | _CAMERA_RAW_SUFFIXES
 # Kinds Pillow never reads here (no HEIF reader is installed; these raw kinds
 # are not TIFF inside): the preview shows a stand-in and does not ask the owner
 # to run `fha site pictures` for them.
@@ -4800,7 +4806,7 @@ def _reader_words(text: str) -> str:
 
 # Every picture format the archive keeps (`_lib.DOCUMENT_SUFFIXES` names the
 # same extras), so "no picture held" is never said of a .webp or .jfif scan.
-_PICTURE_SUFFIXES = frozenset(_PHOTO_SUFFIXES) | {'.jfif', '.jp2', '.jpe', '.webp', '.pdf'}
+_PICTURE_SUFFIXES = frozenset(_PHOTO_SUFFIXES) | {'.jp2', '.pdf'}
 
 
 def _reading_basis(files) -> str:
@@ -28925,7 +28931,8 @@ class _SiteBuilder:
         for pid, entry in found.items():
             ordered = sorted(entry['ties'].items(), key=tie_key)
             ties = ', '.join(
-                f'{word} {_place_tie_when(word, spans)}'.rstrip() for word, (spans, _o) in ordered)
+                f"{word} {_place_tie_when(word, spans).replace('–', ' to ')}".rstrip()
+                for word, (spans, _o) in ordered)
             first = first_year([y for spans, _o in entry['ties'].values() for y in spans])
             name = self.person_meta[pid]['name'] or ''
             people.append(((first is None, first or 0, fold_accents(name).lower(), pid), {
@@ -29704,11 +29711,16 @@ class _SiteBuilder:
         # A name change sorts before the events of its year and undated lines
         # come last; the sort is stable, so the SQL's order holds within a date.
         items.sort(key=lambda it: it[0])
+        # A date the sort cannot read (lint names it) files with the
+        # undated lines, under that heading, never under a decade out of order.
+        by_decade = [(_decade_header(edtf) if key[0] == 0 else None, edtf, entry)
+                     for key, edtf, entry in items]
+        # "About 1980" sorts from the year before, ahead of June 1979, but it
+        # reads under the 1980s: whole decades go in order, so no heading
+        # comes before an earlier one or twice. As on a person's timeline.
+        by_decade.sort(key=lambda it: (it[0] is None, int(it[0][:-1]) if it[0] else 0))
         groups: list[dict] = []
-        for key, edtf, entry in items:
-            # A date the sort cannot read (lint names it) files with the
-            # undated lines, under that heading, never under a decade out of order.
-            decade = _decade_header(edtf) if key[0] == 0 else None
+        for decade, edtf, entry in by_decade:
             span = entry.pop('span', '')
             entry['date'] = (self._markup(_escape(span)) if span
                              else self._date_html(edtf) if edtf else '')

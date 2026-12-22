@@ -86,10 +86,10 @@ class FieldChoiceTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(_lib.keyword_tags_for(name), ALL_THREE)
 
-    def test_png_gif_heic_and_pdf_get_the_two_xmp_fields(self) -> None:
+    def test_png_gif_heic_webp_and_pdf_get_the_two_xmp_fields(self) -> None:
         # IPTC in a PNG is a non-standard block no photo manager reads, and
         # exiftool silently skips it in a PDF or GIF.
-        for name in ('a.png', 'a.gif', 'a.heic', 'letter.pdf'):
+        for name in ('a.png', 'a.gif', 'a.heic', 'a.webp', 'letter.pdf'):
             with self.subTest(name=name):
                 self.assertEqual(_lib.keyword_tags_for(name),
                                  ('XMP-dc:Subject', 'XMP-lr:HierarchicalSubject'))
@@ -407,7 +407,7 @@ class RealExiftoolTests(unittest.TestCase):
 
     def test_add_then_remove_round_trips_in_every_field_per_format(self) -> None:
         for suffix, tags in (('.jpg', ALL_THREE), ('.tif', ALL_THREE),
-                             ('.png', ALL_THREE[1:]), ('.pdf', ALL_THREE[1:])):
+                             ('.png', ALL_THREE[1:]), ('.webp', ALL_THREE[1:]), ('.pdf', ALL_THREE[1:])):
             with self.subTest(suffix=suffix):
                 path = write_fixture(self.tmp / f'evidence{suffix}')
                 self.assertIsNone(self._write(path, add=[f'SOURCE: {SID}', PID]))
@@ -486,7 +486,7 @@ class RealNonAsciiTests(unittest.TestCase):
 
     def test_accented_names_round_trip_in_every_field(self) -> None:
         names = ['Zoë Kowalczyk', 'Łódź']
-        for suffix in ('.jpg', '.tif', '.png', '.pdf'):
+        for suffix in ('.jpg', '.tif', '.png', '.webp', '.pdf'):
             with self.subTest(suffix=suffix):
                 path = write_fixture(self.tmp / f'na{suffix}')
                 self.assertIsNone(self._write(path, add=names))
@@ -604,7 +604,7 @@ class RealLegacyIptcTests(unittest.TestCase):
 
 class FixtureSanityTests(unittest.TestCase):
     def test_fixture_bytes_exist_for_every_document_format(self) -> None:
-        for suffix in ('.jpg', '.tif', '.png', '.pdf'):
+        for suffix in ('.jpg', '.tif', '.png', '.webp', '.pdf'):
             self.assertTrue(fixture_bytes(suffix))
 
 

@@ -80,6 +80,7 @@ except ImportError:
     sys.exit(2)
 
 from _lib import (
+    JPEG_ALIAS_SUFFIXES,
     PHOTO_EXTENSIONS,
     OriginalBackup,
     carries_person_record_fields,
@@ -105,6 +106,7 @@ from _lib import (
     is_fixture_path,
     is_valid_id,
     is_working_copy,
+    jpeg_filing_name,
     load_fha_yaml,
     record_freshness_snapshot,
     normalize_id,
@@ -173,6 +175,10 @@ configure_utf8_stdout()
 #    _what_the_scan_is         - "the back of the photo", for the finding's wording
 #    _check_wrong_main_image   - a record marking a back/copy is_primary while
 #                               its plain front scan is listed beside it
+#
+#  Photos filed with the documents
+#    _check_photos_filed_as_documents - a .webp/.jfif photo source whose file is
+#                               under documents/, with the refile preview
 #
 #  Unresolved companion-owner check (#193/#179 followup, round 4, finding 4)
 #    _check_unresolved_companion_owners - a mid-graduation research companion
@@ -1323,6 +1329,65 @@ def _check_wrong_main_image(archive_root: Path, lines: list[str],
     return EXIT_WARNINGS
 
 
+# ── Photos filed with the documents ───────────────────────────────────────────
+
+_ONCE_TAKEN_FOR_DOCUMENTS = JPEG_ALIAS_SUFFIXES | {'.webp'}
+
+
+def _check_photos_filed_as_documents(archive_root: Path, fha_config: dict, lines: list[str],
+                                     checks: list[dict]) -> int:
+    """A photo saved from a website that sits in the documents folder.
+
+    `fha process` once took a `.webp`, `.jfif` or `.jpe` for a document, so a
+    photo in one of those kinds is missing from the photo library and from
+    every photo search. Listed only where the record itself is typed `photo`:
+    a census page saved as `.webp` belongs with the documents. The step it
+    names is the `fha process refile` preview, one file at a time; doctor
+    moves nothing. A `.jfif` that is not a JPEG inside is left alone.
+    """
+    findings: list[str] = []
+    commands: list[str] = []
+    for record_path in sorted((archive_root / 'sources').rglob('*.md')):
+        rec = read_record(record_path, on_decode_error=lambda p: None)
+        meta = rec.get('meta') or {}
+        if (rec.get('undecodable') or rec.get('parse_errors') or not isinstance(meta.get('files'), list)
+                or str(meta.get('source_type') or '').strip().lower() != 'photo'):
+            continue
+        parsed_id = parse_filename(record_path)
+        sid = parsed_id.get('id_str') if parsed_id and parsed_id.get('id_type') == 'S' else None
+        if sid is None:
+            continue                # refile finds a record by the id in its name; lint reports this one
+        entries = [e for e in meta['files'] if isinstance(e, dict) and e.get('file')]
+        for entry in entries:
+            alias = str(entry['file']).replace('\\', '/')
+            suffix = PurePosixPath(alias).suffix.lower()
+            if alias.split('/', 1)[0].lower() != 'documents' or suffix not in _ONCE_TAKEN_FOR_DOCUMENTS:
+                continue
+            path = resolve_path(alias, fha_config, archive_root)
+            if not path.is_file() or (suffix != '.webp' and jpeg_filing_name(path) == path.name):
+                continue
+            which = f' --file {shell_quote(path.name)}' if len(entries) > 1 else ''
+            command = (f'{_LAUNCHER} process refile {fmt_id_display(sid)} --to photos{which} '
+                       f'--root "{archive_root}" --dry-run')
+            commands.append(command)
+            findings.append(
+                f'photo with the documents: {path.name}, of {record_path.name}, is a photo filed in '
+                f'your documents folder, so photo searches miss it  next: see the move with `{command}`, '
+                'then run it again without --dry-run. If you keep it there on purpose, leave it.')
+    if not findings:
+        return EXIT_CLEAN
+    lines.extend(findings)
+    checks.append({
+        'id': 'photos_filed_as_documents', 'status': 'warn',
+        'detail': f'{len(findings)} photo(s) saved as .webp or .jfif are filed with the documents '
+                  'instead of the photo library',
+        'next_step': (commands[0] if len(commands) == 1 else
+                      f'{_LAUNCHER} process refile <s-id> --to photos --root "{archive_root}" --dry-run '
+                      '- one per photo; see the report'),
+    })
+    return EXIT_WARNINGS
+
+
 # ── Unresolved companion-owner check (#193/#179 followup, round 4, finding 4) ──
 
 def _check_unresolved_companion_owners(archive_root: Path, lines: list[str],
@@ -2063,6 +2128,9 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
     # front is listed beside it - see _check_wrong_main_image.
     worst = max(worst, _check_wrong_main_image(archive_root, lines, checks))
 
+    # A .webp or .jfif photo an earlier fha filed with the documents.
+    worst = max(worst, _check_photos_filed_as_documents(archive_root, fha_config, lines, checks))
+
     # #193/#179 followup, round 4, finding 4: a mid-graduation research
     # companion whose frontmatter id: resolves to no profile anywhere - a
     # state lint's own profile/companion classification falls through (see
@@ -2499,7 +2567,7 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
     pending: list = []
     try:
         from capture import staged_bundles
-        staging_dir, pending = staged_bundles(fha_config)
+        staging_dir, pending = staged_bundles(fha_config, archive_root=archive_root)
     except Exception as exc:
         lines.append(
             f'staged captures: {_WARN} check skipped ({exc})  '
@@ -2516,11 +2584,11 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
         ingest_cmd = f'{_LAUNCHER} capture --ingest --root "{root_arg}"'
         if pending:
             lines.append(
-                f'staged captures: {len(pending)} bundle(s) in {staging_dir} '
+                f'staged captures: {len(pending)} item(s) in {staging_dir} '
                 f'waiting to be filed  next: run `{ingest_cmd}`'
             )
             checks.append({'id': 'staged-captures', 'status': 'warn',
-                           'detail': f'{len(pending)} bundle(s) waiting',
+                           'detail': f'{len(pending)} item(s) waiting',
                            'next_step': 'fha capture --ingest'})
             worst = max(worst, EXIT_WARNINGS)
         else:

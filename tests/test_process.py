@@ -3285,7 +3285,7 @@ class ProcessTestCase(unittest.TestCase):
         # The file being processed is a member of its own group even when the
         # directory listing cannot yield it: a dry-run inbox relocation hands
         # in a not-yet-existing destination, and an odd-extension photo (a
-        # .webp filed under the photos root) fails the extension filter. An
+        # .jfif filed under the photos root) fails the extension filter. An
         # empty result used to crash select_variation_primary downstream.
         d = self.archive / 'photos' / '1880'
         (d / 'portrait_1880-back.jpg').write_bytes(b'\xff\xd8\xff')
@@ -3294,19 +3294,19 @@ class ProcessTestCase(unittest.TestCase):
             [p.name for p in process._photo_variation_siblings(virtual)],
             ['portrait_1880-back.jpg', 'portrait_1880.jpg'],
         )
-        odd = d / 'ferrotype.webp'
-        odd.write_bytes(b'RIFF')
+        odd = d / 'ferrotype.jfif'
+        odd.write_bytes(b'\xff\xd8\xff')
         self.assertEqual(process._photo_variation_siblings(odd), [odd])
 
     def test_photo_odd_extension_under_photos_root_processes_cleanly(self) -> None:
-        # classify_asset calls a photos-root .webp a photo by location, but the
+        # classify_asset calls a photos-root .jfif a photo by location, but the
         # variation scan's extension filter used to drop the file from its own
         # group and the empty set crashed even on a live run. It must process
         # as a normal single photo: keyword embedded, record scaffolded, never
         # renamed.
         store = self._install_photo_store()
-        photo = self.archive / 'photos' / '1880' / 'ferrotype.webp'
-        photo.write_bytes(b'RIFF')
+        photo = self.archive / 'photos' / '1880' / 'ferrotype.jfif'
+        photo.write_bytes(b'\xff\xd8\xff')
 
         rc = self._run([str(photo)])
         self.assertEqual(rc, EXIT_CLEAN)
@@ -3470,6 +3470,16 @@ class ProcessTestCase(unittest.TestCase):
         # mapping the photo record uses).
         docs = list((self.archive / 'documents' / 'photos').glob('caption*_s-*.txt'))
         self.assertEqual(len(docs), 1)
+
+    def test_a_title_he_types_beats_the_one_the_capture_left_in_the_bundle(self) -> None:
+        self._install_photo_store()
+        bundle = self._make_bundle()
+
+        rc = self._run([str(bundle), '--title', 'Hartley picnic, 1912'])
+        self.assertEqual(rc, EXIT_CLEAN)
+        records = list((self.archive / 'sources' / 'photos').glob('hartley-picnic-1912_s-*.md'))
+        self.assertEqual(len(records), 1)
+        self.assertEqual(read_record(records[0])['meta']['title'], 'Hartley picnic, 1912')
 
     def test_bundle_refuses_already_processed_photo_before_moves(self) -> None:
         store = self._install_photo_store()
@@ -3642,6 +3652,25 @@ class ProcessTestCase(unittest.TestCase):
         self.assertIn('Image 11 of the deed', notes)
         self.assertIn('Image 12 of the deed', notes)
         self.assertIn('Deeds, 1785-1851, image 12', notes)
+
+    def test_a_title_typed_for_a_folder_that_joins_a_source_does_not_rename_the_capture(self) -> None:
+        record, sid = self._filed_film_source()
+        bundle = self._film_bundle(12, f'attach_to: {sid}\n')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self._run([str(bundle), '--title', 'My own words']), EXIT_CLEAN)
+        text = record.read_text(encoding='utf-8')
+        self.assertNotIn('My own words', text)
+        self.assertNotIn('my-own-words', text)
+        self.assertIn('image-12', text)
+        self.assertIn(f'fha source set-title {sid}', out.getvalue())
+
+    def test_a_blank_title_counts_as_no_title(self) -> None:
+        self._install_photo_store()
+        bundle = self._make_bundle()
+        self.assertEqual(self._run([str(bundle), '--title', '  ']), EXIT_CLEAN)
+        record, = (self.archive / 'sources' / 'photos').glob('*_s-*.md')
+        self.assertEqual(read_record(record)['meta']['title'], 'The Reunion')
 
     def test_attach_to_dry_run_says_where_the_files_go_and_writes_nothing(self) -> None:
         record, sid = self._filed_film_source()

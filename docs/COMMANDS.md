@@ -609,6 +609,8 @@ Locate anything in the archive, or search its full text.
   fha find --spelling-groups          Surnames in your records that sound alike (changes nothing)
   fha find --not-looked-at-since 2026-06-01 --site wikitree
                              People whose page there you have not looked at since then, or ever
+  fha find --duplicate-pages --site wikitree
+                             People with two pages on one site, to clean up there
 
 This is your search box. For plain word search, `fha search <words>` is the same
 as `fha find --text`.
@@ -622,11 +624,12 @@ as `fha find --text`.
 | `--spelling-groups` | List surnames in your records that sound alike (Hartley, Hartly, Hartlie) with how many people write each. Names are never changed. Works with --json and --limit. |
 | `--sounds-like` `NAME` | People whose names sound like NAME in any spelling (Kowalski, Kowalska, Kovalsky), grouped by spelling, with the Daitch-Mokotoff and census Soundex codes. Works with --json and --limit. |
 | `--not-looked-at-since` `DATE` | People whose pages on other sites (WikiTree, FamilySearch, ...) were last looked at before DATE (YYYY-MM-DD), or never. Works with --site, --json and --limit. |
-| `--site` `SITE` | With --not-looked-at-since: only this site, e.g. wikitree. |
+| `--duplicate-pages` | People with more than one page on the same other site, with the id and link of each, for cleaning up that site. Works with --site, --json and --limit. |
+| `--site` `SITE` | With --not-looked-at-since or --duplicate-pages: only this site, e.g. wikitree. |
 | `--date` `EDTF` | Time-slice filter. With --related <ID>, narrows that neighborhood to the given EDTF range; with --related and no ID, reports everything active in that range. |
 | `--json` | Machine-readable result list instead of a human report. Valid with a bare ID/text query, --text or --sounds-like; combine with --kind/--limit to narrow it. Not yet valid with --related. |
 | `--kind` `KIND[,KIND...]` | With --json: only these result kinds (person, source, place, hypothesis, claim, text (comma list; photo-source = only sources that have photo files)). Default: every kind. |
-| `--limit` `N` | Maximum number of results: with --json (default 20), or the people --sounds-like and --not-looked-at-since list (default 50). |
+| `--limit` `N` | Maximum number of results: with --json (default 20), or the people --sounds-like, --not-looked-at-since and --duplicate-pages list (default 50). |
 | `[ID_OR_TEXT]` | Archive ID (P-/S-/C-/L-/H-) or text to search |
 
 ## `fha search`
@@ -1699,7 +1702,7 @@ Update a person's record directly, one field or section at a time.
   fha person promote <p-id> [--into FOLDER]
   fha person rename <p-id> "New Name" [--keep-variant]
   fha person set-living <p-id> true|false|unknown
-  fha person set-external-id <p-id> SITE ID [--replace]
+  fha person set-external-id <p-id> SITE ID [--replace | --duplicate | --remove]
   fha person set-external-reviewed <p-id> SITE [--date DATE] [--id ID]
   fha person tag <p-id> --add TAG | --remove TAG | --list
   fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list [--field FIELD]
@@ -1915,8 +1918,13 @@ Record a person's profile id on another site (WikiTree, Ancestry, ...).
 Record which profile on another site is this person's, so the next capture and the WikiTree export match the right person.
 
   fha person set-external-id p-2b3c4d5e6f wikitree Hartley-6084
+  fha person set-external-id p-2b3c4d5e6f wikitree Hartley-7001 --duplicate
+  fha person set-external-id p-2b3c4d5e6f wikitree Hartley-7001 --replace
+  fha person set-external-id p-2b3c4d5e6f wikitree Hartley-7001 --remove
 
 Writes or replaces one key in external_ids: and nothing else. A key the person already has with a different id needs --replace. An id another person already holds is refused, naming them. Preview with --dry-run.
+
+When someone has two pages on one site, --duplicate notes the second under external_duplicates: and the main page stays. --replace with a page already noted there swaps the two. --remove takes a page off once the site has merged them; if that was the main page, the one left becomes the main page. Each page keeps its own last look. `fha find --duplicate-pages` lists the people to clean up.
 ```
 
 | Argument | What it does |
@@ -1924,7 +1932,9 @@ Writes or replaces one key in external_ids: and nothing else. A key the person a
 | `p-id` | The person to update (e.g. p-2b3c4d5e6f). |
 | `SITE` | The site: wikitree, ancestry, familysearch, ... |
 | `ID` | The id as the site shows it (e.g. Hartley-6084). |
-| `--replace` | Replace an id the person already has for this site. |
+| `--replace` | Replace an id the person already has for this site, or make an extra page the main one. |
+| `--duplicate` | Add it as an extra page beside the main one. |
+| `--remove` | Take this page off, once the site has merged the two. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
 
@@ -1944,14 +1954,17 @@ Writes the date (today unless --date says otherwise) under external_reviewed:
 in the person's record. A newer date replaces an older one; an older one is
 ignored, and the command says so. A date with no id for that site means you
 looked and found no page. --id adds the id too when the person has none,
-with the checks set-external-id makes; an id that differs from the one on
-record is refused. It is your research note: it never reaches the family site
-or an export.
+with the checks set-external-id makes. When the person has more than one page
+there, --id says which page you looked at; without it the main page is dated.
+An id that is on neither is refused. It is your research note: it never
+reaches the family site or an export.
 
 --from-file takes a CSV list whose first line is person,site,site_id,date
 (site_id may be empty, or the column left out). Every row is checked first,
-so one bad row means nothing is written. It shows what would change and asks
-once; --yes answers for you.
+so one bad row means nothing is written. In a list, a row with no site_id
+dates no page: if the person has a page on that site, the row is skipped and
+named by its line, so you can apply the same list again safely. It shows what
+would change and asks once; --yes answers for you.
 
 `fha find --not-looked-at-since 2026-06-01` lists whom to look at again.
 ```
@@ -1961,7 +1974,7 @@ once; --yes answers for you.
 | `[p-id]` | The person you looked at (e.g. p-2b3c4d5e6f). Omit with --from-file. |
 | `[SITE]` | The site: wikitree, ancestry, familysearch, ... |
 | `--date` `DATE` | The day you looked, as YYYY-MM-DD (default: today). |
-| `--id` `ID` | The person's id there, to add when the record has none (e.g. Hartley-6084). |
+| `--id` `ID` | The page you looked at (e.g. Hartley-6084): an extra page on record, or the person's id there, to add when the record has none. |
 | `--from-file` `PATH` | Take the rows from a CSV file: person,site,site_id,date. |
 | `--yes` | With --from-file: skip the Apply? question (the preview still prints). |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
@@ -2038,7 +2051,7 @@ mirrored entry on the second person (parent<->child flips; sibling/spouse
 mirror as themselves). --working-answer names the question entry that says
 why the guess is believed and what would settle it. This is always an
 unsourced belief; a sourced tie comes from an accepted relationship claim,
-filed with `fha claim`.
+written in that source's record and accepted with `fha claim`.
 ```
 
 | Argument | What it does |
@@ -2186,6 +2199,7 @@ two records of one piece of evidence into one.
   fha source set-display-title s-2b3c4d5e6f "Title for relatives" [--clear]
   fha source set-display-note s-2b3c4d5e6f "A sentence for relatives" [--clear]
   fha source restrict s-2b3c4d5e6f [--off]
+  fha source clear-needs-info s-2b3c4d5e6f
   fha source merge s-2b3c4d5e6f s-7q2x9c4m1k
 
 new starts a written proof argument as a source record with no file; note
@@ -2199,7 +2213,8 @@ a documents-root file, the tool-mediated fix for a stray tag `fha lint
 image (its front, not its back), the fix `fha doctor` names; set-title
 renames the record's title; set-display-title and set-display-note write
 the title and the sentence a relative reads on the site; restrict keeps a source out of what you share (a
-privacy change); merge folds the
+privacy change); clear-needs-info takes the "needs details" mark off a source
+that came in as a bare file; merge folds the
 second source into the first (files, claims, notes) and removes its record.
 ```
 
@@ -2449,6 +2464,29 @@ still shows it, so run `fha site --full` before you share it again (a quick
 | `--off` | Take the restriction off (the source may be shared again). |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the one-line change without writing. |
+
+### `fha source clear-needs-info`
+
+Take the "needs details" mark off a source.
+
+```text
+Take the "needs details" mark off a source.
+
+  fha source clear-needs-info s-2b3c4d5e6f --dry-run
+  fha source clear-needs-info s-2b3c4d5e6f
+
+A photo or PDF that came in with only its file name is marked needs_info: true,
+and `fha lint` and `fha report` list it until it is described. Give it a title
+(`fha source set-title`) and a date or a claim, and it leaves the list by
+itself. Use this when the file name already says enough. Only the needs_info:
+and needs_info_reason: lines are removed.
+```
+
+| Argument | What it does |
+|---|---|
+| `s-id` | The source to change (e.g. s-2b3c4d5e6f). |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
 
 ### `fha source merge`
 

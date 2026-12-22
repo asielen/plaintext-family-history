@@ -30,7 +30,7 @@ tier: stub
 <!-- GENERATED-END sources-index -->
 
 ## Biography
-Recorded only as "Caesar" in the 1849 probate inventory of the Hartley estate. A stub kept so the archive remembers him while the inventory is found and filed.
+Recorded only as "Caesar" in the 1849 probate inventory of the Hartley estate. He is remembered here while the inventory itself is looked for.
 
 ## Stories
 *(none yet)*

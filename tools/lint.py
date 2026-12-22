@@ -123,6 +123,7 @@ from _lib import (
     PLACE_FREE_TEXT_FIELDS,
     SOURCE_FREE_TEXT_FIELDS,
     INBOX_NOTES_FREE_TEXT_FIELDS,
+    source_needs_details,
     INBOX_PROCESSED_DIRNAME,
     text_fields_cut_by_hash,
     claim_is_parked,
@@ -165,6 +166,7 @@ from _lib import (
     PERSON_SEX_VALUES,
     SOURCE_CLASS_VALUES,
     mint_ids,
+    external_pages,                # W109: a person's `external_duplicates:` (SPEC A.7)
     external_reviewed_days,         # W109: a person's `external_reviewed:` (SPEC A.7)
     extract_link_tokens,
     extract_tokens,
@@ -287,6 +289,7 @@ from _lib import (
     id_type_of,
     humanize_edtf,
     is_catalogued_photo_name,
+    PHOTO_EXTENSIONS,
     is_fixture_path,
     is_person_file_kind,
     is_template_file,
@@ -2110,6 +2113,24 @@ def _process_person_file(path: Path, registry: Registry,
                    if site else
                    f'reads {written!r}, not a list of sites. Write one indented line per '
                    'site under it, such as `wikitree: 2026-06-11`.')))
+        # W109: one site under two spellings, where a tool would read only one.
+        spelt: dict[str, set[str]] = {}
+        for field in ('external_ids', 'external_reviewed', 'external_duplicates'):
+            block = meta.get(field)
+            for site in block if isinstance(block, dict) else ():
+                spelt.setdefault(str(site).strip().lower(), set()).add(str(site))
+        for site, names in spelt.items():
+            if len(names) > 1:
+                findings.append(Finding('W', 'W109', path,
+                    f'Person record: the site {site} is written {" and ".join(sorted(names))}, '
+                    f'so a page there can be missed. Write {site}: everywhere under '
+                    'external_ids:, external_reviewed: and external_duplicates:.'))
+        # W109: a second page (`external_duplicates:`) no list can read.
+        for site, wrong, _left_out in external_pages(meta)[1]:
+            findings.append(Finding('W', 'W109', path,
+                f'Person record: external_duplicates: {(site + ": ") if site else ""}{wrong}. '
+                'Under each site, write one line per page, such as '
+                '`- {id: Hartley-7001, reviewed: 2026-06-11}`; the date may be left out.'))
         # W154: a `relationships:` entry backed by a single `claim:` key, the
         # old one-entry-per-claim shape. No tool reads that key, so the tie
         # reads as unsourced until it is written `claims: [...]`.
@@ -8232,9 +8253,8 @@ def _check_newspaper_citations(registry: Registry, findings: list[Finding]) -> N
 # "12.05.1911", "$3.25" (#253 review) - and an extension outside this list is
 # never a photo or a scan this warning could help with.
 _W137_EXTENSIONS = (
-    'jpg', 'jpeg', 'jpe', 'tif', 'tiff', 'png', 'gif', 'bmp', 'webp', 'heic', 'heif', 'pdf',
-    'dng', 'cr2', 'cr3', 'crw', 'nef', 'nrw', 'arw', 'srf', 'sr2', 'orf', 'rw2', 'raf',
-    'pef', 'srw', 'x3f', 'raw',
+    *sorted(ext[1:] for ext in PHOTO_EXTENSIONS), 'pdf',
+    'cr3', 'crw', 'nrw', 'srf', 'sr2', 'raf', 'pef', 'srw', 'x3f', 'raw',
     'mp4', 'm4v', 'mov', 'avi', 'mkv', 'mpg', 'mpeg', 'wmv', '3gp', 'mts', 'm2ts',
     'mp3', 'm4a', 'wav', 'flac', 'aac', 'ogg', 'oga', 'opus', 'wma', 'aif', 'aiff',
 )
@@ -10584,6 +10604,7 @@ def run_lint(
     # never move the exit code, left out of `--changed`.
     leads = [] if scoped else _leads_to_check(registry)
     registry.lap('leads to check')
+    needs_details = [] if scoped else sources_needing_details(registry)
 
     # Hand-authored id-less records: reported as auto-mintable (not E002/E010), so
     # a human's pre-machine record is surfaced and completable, never silently lost.
@@ -10607,7 +10628,8 @@ def run_lint(
         ok=(n_errors == 0),
         exit_code=exit_code,
         data={'n_errors': n_errors, 'n_warnings': n_warnings, 'progress': progress,
-              'wc_note': wc_note, 'backlog': backlog, 'leads': leads, 'mintable': mintable,
+              'wc_note': wc_note, 'backlog': backlog, 'leads': leads,
+              'needs_details': needs_details, 'mintable': mintable,
               'site_notes': site_notes, 'index_notes': index_notes,
               'changed_note': changed_note, 'timings': list(registry.timings.items())},
         messages=[finding_to_message(f) for f in findings],
@@ -10703,6 +10725,12 @@ def _cmd_lint(result: Result, archive_root: Path, use_json: bool = False,
             print('\nLeads to check (informational, not errors):')
             for line in leads:
                 print(f'  - {line}')
+        needs_details = data.get('needs_details') or []
+        if needs_details:
+            print('\nSources needing details (informational, not errors):')
+            for line in needs_details:
+                print(f'  - {line}')
+            print(f'  {NEEDS_DETAILS_HINT}')
         site_notes = data.get('site_notes') or []
         if site_notes:
             print('\nThe family site (informational, not errors):')
@@ -10943,6 +10971,30 @@ def _leads_to_check(registry: Registry) -> list[str]:
     return [line for _name, line in sorted(_sex_from_name_leads(registry))]
 
 
+# What to do about a source in the list below; `fha report` prints it too.
+NEEDS_DETAILS_HINT = ('A source leaves this list once it has a title of its own (`fha source set-title`) and a date '
+                      'or a claim. If its file name says enough, run `fha source clear-needs-info <s-id>`.')
+
+
+def sources_needing_details(registry: Registry) -> list[str]:
+    """One line per source still waiting to be described (SPEC §14
+    `needs_info:`), by title. INFORMATIONAL, like the leads above: a photo
+    he dropped in and has not described yet is no mistake. Shared with
+    `fha report`."""
+    lines = []
+    for sid, meta in registry.source_meta.items():
+        why = source_needs_details(meta, registry.source_claims.get(sid))
+        if why is None:
+            continue
+        files = meta.get('files') if isinstance(meta.get('files'), list) else []
+        names = [str(f['file']).replace('\\', '/').rsplit('/', 1)[-1]
+                 for f in files if isinstance(f, dict) and f.get('file')]
+        title = optional_scalar(meta.get('title')) or 'no title'
+        shown = f' ({", ".join(names)})' if names else ''
+        lines.append(f'{title}, {fmt_id_display(sid)}{shown}: {why}')
+    return sorted(lines, key=str.casefold)
+
+
 def _needs_sourcing_backlog(registry: Registry) -> list[str]:
     """An INFORMATIONAL worklist (never an error or warning): per person, a
     provisional `birth:`/`death:` not yet backed by an accepted claim, and prose
@@ -10959,6 +11011,10 @@ def _needs_sourcing_backlog(registry: Registry) -> list[str]:
     lines: list[str] = []
     for pid in sorted(registry.person_meta):
         meta = registry.person_meta[pid]
+        if (str(meta.get('status') or '').strip().lower() == 'merged'
+                and meta.get('merged_into')):
+            continue   # merged away: the person kept has their own line, and no
+                       # record he files would ever clear this one
         name = str(meta.get('name') or fmt_id_display(pid))
         living = str(meta.get('living', '')).strip().lower()
         for field in sorted(PROVISIONAL_VITAL_FIELDS):

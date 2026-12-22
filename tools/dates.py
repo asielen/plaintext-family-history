@@ -705,7 +705,15 @@ def _iso_tuple(y: int, m: int, d: int) -> str:
 
 def _old_style_caution(y: int, mo: int | None, d: int | None, double_year: bool) -> list[str]:
     """The one caution for an old-calendar date in January to March before
-    1752 with a single year: it may belong to the next year."""
+    1752 with a single year: it may belong to the next year. And the one for a
+    date after Britain's switch: an American letter of 1758 is already in
+    today's calendar, and converting it moves the day 11 days.
+    """
+    if d is not None and (y, mo, d) >= (1752, 9, 14):
+        return ['Britain and its colonies used today\'s calendar from 14 September 1752, '
+                'so keep a date from an English or American record as it is written. '
+                'Convert it only if the record is from a country or church that still '
+                'used the old one, such as Russia or Greece.']
     if double_year or mo is None or y >= 1752:
         return []
     if mo < 3 or (mo == 3 and (d is None or d <= 24)):
