@@ -7399,15 +7399,22 @@ class _BatchItem:
     members: list[Path] = dataclasses.field(default_factory=list)   # the rest of a variation set
     files: list[Path] = dataclasses.field(default_factory=list)     # every file it takes, to compare
     others: list[Path] = dataclasses.field(default_factory=list)    # notes that leave with them
+    folder: bool = False                                            # a folder with a notes.md
     report: dict = dataclasses.field(default_factory=dict)          # filled by the engine that ran
     why: str = ''                                                   # why it was not filed
 
     @property
     def name(self) -> str:
         """What it is called in every list: the file, and what goes with it."""
-        if self.path.is_dir() or len(self.files) < 2:
+        if self.folder or len(self.files) < 2:
             return self.shown
         return f'{self.shown} with {", ".join(p.name for p in self.files if p != self.path)}'
+
+    @property
+    def moves_to(self) -> list[Path]:
+        """Where its files go, but for one that is keyworded where it lies."""
+        here = {os.path.normcase(p) for p in self.files}
+        return [dest for _name, dest in self.report.get('files', ()) if os.path.normcase(dest) not in here]
 
 
 def _filing_many(args: argparse.Namespace) -> bool:
@@ -7490,6 +7497,7 @@ def _batch_items(
     for key, path in paths.items():
         item = items[key] = _BatchItem(path, shown(path))
         if path.is_dir():
+            item.folder = True
             item.files = sorted(p for p in path.iterdir() if p.is_file() and p.name.lower() != 'notes.md')
             item.others = [path / 'notes.md']
             continue
@@ -7531,7 +7539,10 @@ def _batch_items(
                                 'the notes in the one beside the main photo'))
                 continue
             items[os.path.normcase(item.path)] = item
-    return list(items.values()), skipped
+    # What lies in his library goes first: of a photo there and a copy of it in
+    # the inbox, the copy is the one left out.
+    inbox = resolve_path('inbox', fha_config, archive_root)
+    return sorted(items.values(), key=lambda i: _is_under(i.path, inbox)), skipped
 
 
 def _variants_question(files: list[Path]) -> str:
@@ -7582,8 +7593,7 @@ def _left_half_done(item: _BatchItem) -> bool:
         return True
     if not all(p.is_file() for p in [*item.files, *item.others]):
         return True
-    here = {os.path.normcase(p) for p in item.files}
-    left = [dest for _name, dest in item.report.get('files', ()) if os.path.normcase(dest) not in here]
+    left = item.moves_to
     record = item.report.get('record')
     if record is not None and not item.report.get('joins'):
         left.append(record)
@@ -7621,17 +7631,17 @@ def _the_same_as(item: _BatchItem, held: HeldFiles, going: dict[Path, str],
 
 def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
     report = item.report
-    print(f'\n{number:>3}. {item.name}' + (f' ({len(item.files)} files)' if item.path.is_dir() else ''))
+    print(f'\n{number:>3}. {item.name}' + (f' ({len(item.files)} files)' if item.folder else ''))
     if report.get('joins'):
         print(f'       joins {report["source_id"]}, "{report["title"]}"')
     else:
         print(f'       a new source: {report["title"]} ({report["type"]})')
-    here = {os.path.normcase(p) for p in item.files}
-    for _name, dest in report['files']:
-        verb = 'stays at' if os.path.normcase(dest) in here else 'goes to'
-        print(f'       {verb} {_rel(dest, archive_root)}')
+    for dest in item.moves_to:
+        print(f'       goes to {_rel(dest, archive_root)}')
     if not report['files']:
         print('       no file to move: its notes become the record')
+    elif not item.moves_to:
+        print('       stays where it is')
 
 
 def _list_with_reasons(rows: list[tuple[str, str]]) -> None:
@@ -7734,10 +7744,12 @@ def _preview_and_ask(
                      inbox=False, every_kind=True)
     try:
         _read_ahead(items, held)
+        held.wait_for(p for item in items for p in item.files)
         going: dict[Path, str] = {}         # a file being filed -> the item it is in
         claimed: dict[str, _BatchItem] = {}     # a place a file goes to -> the item that takes it
         for item in items:
             double, said = _the_same_as(item, held, going, archive_root)
+            held.turn_over(item.files)
             if double is not None:
                 skipped.append((item.name, double))
                 continue
@@ -7773,7 +7785,7 @@ def _preview_and_ask(
         if _RUN.people:
             print('\nPeople named in every one: ' + ', '.join(
                 f'{_RUN.names.get(normalize_id(p), "")} ({p})'.strip() for p in _RUN.people))
-        if any(_is_under(i.path, resolve_path('inbox', fha_config, archive_root)) and not i.path.is_dir()
+        if any(_is_under(i.path, resolve_path('inbox', fha_config, archive_root)) and not i.folder
                and i.files for i in ready):
             print('\nThe files as they came are kept in inbox/processed/.')
     if skipped:
@@ -7831,7 +7843,7 @@ def _same_name_in_batch(item: _BatchItem, first: _BatchItem, place: Path,
     photos = resolve_path(_PHOTO_DIR, fha_config, archive_root)
     inbox = resolve_path('inbox', fha_config, archive_root)
     why = f'{first.shown} is in this batch too and would take the same place, {_rel(place, archive_root)}. '
-    if _is_under(place, photos) and not _is_under(place, inbox) and not item.path.is_dir():
+    if _is_under(place, photos) and not _is_under(place, inbox) and not item.folder:
         return why + ('File this one into another folder of your photo library: '
                       f'`fha process "{item.shown}" --type photo --dest '
                       f'{_dest_example(item.path, inbox, fha_config)}`')
@@ -7854,7 +7866,7 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
             rc = _run_batch_item(args, item, dry_run=False, told=told)
             if rc == EXIT_CLEAN:
                 filed.append(item)
-                where = ', '.join(_rel(dest, archive_root) for _name, dest in item.report['files'])
+                where = ', '.join(_rel(dest, archive_root) for dest in item.moves_to)
                 print(f'{number:>3} of {len(ready)}  {item.name} -> {where or item.report["source_id"]}')
                 continue
             worst = max(worst, rc)

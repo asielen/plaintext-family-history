@@ -7,7 +7,10 @@ the one read of the whole batch is counted here.
 import argparse
 import contextlib
 import io
+import os
+import re
 import signal
+import sqlite3
 import sys
 import unittest
 from pathlib import Path
@@ -18,7 +21,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT))
 
 import process
-from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS, link_field_refs
+from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS, link_field_refs, picture_fingerprint
 from tests.test_loose_files import _png
 from tests.test_process_more_and_people import THOMAS, Base
 
@@ -63,6 +66,31 @@ class BatchBase(Base):
 
     def records(self):
         return sorted((self.archive / 'sources').rglob('*.md'))
+
+    def catalog(self, *names):
+        """A photo catalog that knows these photos."""
+        db = self.archive / '.cache' / 'photos.sqlite'
+        db.parent.mkdir(exist_ok=True)
+        with contextlib.closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute('CREATE TABLE photos(path TEXT PRIMARY KEY, size INTEGER, fingerprint TEXT)')
+            conn.executemany('INSERT INTO photos VALUES (?, ?, ?)', [
+                (name, (self.archive / name).stat().st_size, picture_fingerprint(self.archive / name))
+                for name in names])
+
+    def link(self, name):
+        """Make this folder of the archive a link to a folder outside it, as
+        with a library on a mapped drive."""
+        real, link = self.archive.parent / f'his {name}', self.archive / name
+        link.rename(real)
+        try:
+            os.symlink(real, link, target_is_directory=True)
+        except OSError:
+            if sys.platform != 'win32':
+                raise
+            import _winapi
+            _winapi.CreateJunction(str(real), str(link))
+        self.addCleanup(lambda: os.unlink(link) if link.is_symlink() else os.rmdir(link))
+        return real
 
     def three_letters(self):
         for n, name in enumerate(('ash', 'birch', 'cedar')):
@@ -262,6 +290,91 @@ class Doubles(BatchBase):
         rc, _out, _err = self.run_cli('inbox/a/page.txt', 'inbox/b/page.txt')
         self.assertEqual((rc, len(self.records())), (EXIT_CLEAN, 2))
         self.assertEqual({p.read_bytes() for p in (self.archive / 'documents').rglob('*.txt')}, {b'one', b'two'})
+
+
+class FiledWhereTheyAre(BatchBase):
+    """Files named in his library or documents folder are not copies of
+    themselves, however the folder is reached, nor of one another's place in line."""
+
+    def test_photos_in_a_linked_library(self):
+        for n in (1, 2):
+            self.file(f'photos/Trip/farm{n}.png', _png(n))
+            self.file(f'photos/_from-archive/lake{n}.png', _png(n + 4))
+        real = self.link('photos')
+        self.catalog('photos/Trip/farm1.png', 'photos/Trip/farm2.png')
+        rc, out, err = self.run_cli('photos/Trip/*', 'photos/_from-archive/*')
+        self.assertEqual((rc, len(self.records())), (EXIT_CLEAN, 4), out + err)
+        self.assertEqual((out.count('stays where it is'), out.count('goes to')), (4, 0))
+        self.assertRegex(out, r'1 of 4  photos/Trip/farm1.png -> s-\w{10}\n')
+        self.assertEqual({f['file'] for path in self.records()
+                          for f in process.read_record(path)['meta']['files']},
+                         {f'photos/{name}{n}.png' for name in ('Trip/farm', '_from-archive/lake') for n in (1, 2)})
+        self.assertEqual(sum(p.is_file() for p in real.rglob('*')), 4)
+
+    def test_letters_in_a_linked_documents_folder(self):
+        for n in (1, 2):
+            self.file(f'documents/letter/lodge{n}.txt', b'letter' * n)
+        self.link('documents')
+        rc, out, err = self.run_cli('documents/letter/*', '--type', 'letter')
+        self.assertEqual((rc, len(self.records())), (EXIT_CLEAN, 2), out + err)
+
+    def test_a_mixed_batch_files_the_same_when_every_folder_is_a_link(self):
+        results = []
+        for linked in (False, True):
+            self.file('photos/Trip/lake.png', _png(3))
+            self.file('photos/Trip/farm.png', _png(1))
+            self.file('documents/letter/lodge.txt', b'lodge')
+            self.file('inbox/farm.png', _png(1, b'a caption'))
+            self.file('inbox/barn.png', _png(2))
+            self.file('inbox/will.pdf', b'%PDF-1 front')
+            self.file('inbox/will-back.pdf', b'%PDF-1 the back')
+            self.file('inbox/deed/notes.md', b'---\ntitle: Farm deed\n---\nMine.\n')
+            self.file('inbox/deed/one.txt', b'one')
+            self.file('inbox/deed/two.png', _png(4))
+            self.file('inbox/book.notes.md', b'---\ntitle: County book\nasset_elsewhere: true\n'
+                      b'external_links:\n  - url: https://example.org/book\n---\nMine.\n')
+            if linked:
+                for name in ('photos', 'documents', 'inbox'):
+                    self.link(name)
+            self.catalog('photos/Trip/lake.png', 'photos/Trip/farm.png')
+            rc, out, err = self.run_cli('inbox/*', 'photos/Trip/*', 'documents/letter/lodge.txt')
+            self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 7), out + err)
+            left = out.split('Left where it is')[1].split('Worth knowing')[0]
+            tree = [re.sub(r's-[0-9a-z]{10}', 's-', p.relative_to(self.archive).as_posix())
+                    for name in ('photos', 'documents', 'inbox', 'sources')
+                    for p in (self.archive / name).rglob('*') if p.is_file()]
+            results.append((sorted(tree), left, re.findall(r'(?m)^  \d of 7  (.*) ->', out)))
+            self.setUp()
+        self.assertEqual(results[0], results[1])
+        self.assertIn('inbox/deed', results[0][2])
+
+    def test_a_copy_in_a_linked_library_is_still_known(self):
+        self.file('photos/Trip/farm.png', _png(1, b'a caption'))
+        self.link('photos')
+        self.catalog('photos/Trip/farm.png')
+        self.file('inbox/farm.png', _png(1))
+        self.file('inbox/lake.png', _png(2))
+        rc, out, _err = self.run_cli('inbox/*')
+        self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 1))
+        self.assertIn('inbox/farm.png', out.split('Left where it is')[1])
+
+    def test_of_two_copies_in_his_library_one_is_filed(self):
+        for name, caption in (('a', b''), ('b', b''), ('c', b'a caption')):
+            self.file(f'photos/Trip/{name}.png', _png(1, caption))
+        self.catalog('photos/Trip/a.png', 'photos/Trip/b.png', 'photos/Trip/c.png')
+        rc, out, _err = self.run_cli('photos/Trip/*')
+        self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 1))
+        self.assertEqual(self.record()['meta']['files'][0]['file'], 'photos/Trip/a.png')
+        self.assertEqual(out.count('photos/Trip/a.png, which is in this batch too'), 2)
+
+    def test_the_photo_in_the_library_is_filed_and_not_its_copy_in_the_inbox(self):
+        self.file('photos/Trip/farm.png', _png(1))
+        self.file('inbox/farm.png', _png(1))
+        self.catalog('photos/Trip/farm.png')
+        rc, _out, _err = self.run_cli('inbox/farm.png', 'photos/Trip/farm.png')
+        self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 1))
+        self.assertEqual(self.record()['meta']['files'][0]['file'], 'photos/Trip/farm.png')
+        self.assertTrue((self.archive / 'inbox/farm.png').is_file())
 
 
 class PartWay(BatchBase):

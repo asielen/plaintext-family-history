@@ -39213,6 +39213,16 @@ def same_place(one: Path, two: Path) -> bool:
         return False
 
 
+def _file_key(path: Path) -> tuple[int, int] | None:
+    """What stays the same however a file is reached: through a folder link, on
+    a mapped drive, spelled another way (`same_place`, for many files at once)."""
+    try:
+        seen = os.stat(path)
+    except OSError:
+        return None
+    return (seen.st_dev, seen.st_ino) if seen.st_ino else None
+
+
 class HeldFiles:
     """Whether the archive already holds a file, without reading the archive.
 
@@ -39244,8 +39254,11 @@ class HeldFiles:
     `fha capture --ingest` asks about photos and PDFs, with what waits in the
     inbox counted. `fha process` asks about files that lie in the inbox
     themselves, so it leaves the inbox out (`inbox=False`), and it files
-    letters and recordings too (`every_kind=True`). A file is never said to be
-    a copy of itself.
+    letters and recordings too (`every_kind=True`). It also files photos and
+    letters where they lie in his library, so it names all of them first
+    (`wait_for`): none counts as a copy he has until its own turn is over, not
+    even when his library is a link to another folder, or on a mapped drive,
+    and the same file is found by another path.
     """
 
     def __init__(self, archive_root: Path, fha_config: dict, staging: Path,
@@ -39258,6 +39271,7 @@ class HeldFiles:
         self._inbox = resolve_path('inbox', fha_config, archive_root)
         self.notes: list[str] = []
         self.taken: list[tuple[int, Path]] = []
+        self._waiting: set[tuple[int, int] | None] = set()
         self._listed: list[tuple[int, Path]] | None = None
         self._earlier: list[tuple[int, Path]] | None = None
         self.fingerprints: dict[Path, str | None] = {}
@@ -39280,6 +39294,19 @@ class HeldFiles:
     def close(self) -> None:
         if self._catalog is not None:
             self._catalog.close()
+
+    def wait_for(self, paths: Iterable[Path]) -> None:
+        """These files are about to be filed, one after another."""
+        self._waiting = {_file_key(p) for p in paths} - {None}
+
+    def turn_over(self, paths: Iterable[Path]) -> None:
+        """These have had their turn: filed or not, they count as his from here on."""
+        self._waiting.difference_update([_file_key(p) for p in paths])
+
+    def _another(self, path: Path, other: Path) -> bool:
+        """Whether `other` can be a copy he has of `path`, not `path` itself."""
+        return os.path.normcase(other) != os.path.normcase(path) and not (
+            self._waiting and _file_key(other) in self._waiting)
 
     def find(self, path: Path, size: int) -> Path | None:
         """The copy already held, or None."""
@@ -39454,16 +39481,14 @@ class HeldFiles:
         """The one of `held` that is the same file, or None. Reading pictures
         stops after a time, except with `limited` off: the few files a record
         names are always compared."""
-        own = os.path.normcase(path)
-        held = [(held_size, other) for held_size, other in held if os.path.normcase(other) != own]
         for held_size, other in held:
-            if held_size == size and same_file_bytes(path, other):
+            if held_size == size and self._another(path, other) and same_file_bytes(path, other):
                 return other
         if path.suffix.lower() == '.pdf':
             near = [other for held_size, other in held
                     if size < held_size <= size + _HELD_KEYWORD_ROOM and other.suffix.lower() == '.pdf']
             for other in near:
-                if same_file_bytes(path, other, only=size):
+                if self._another(path, other) and same_file_bytes(path, other, only=size):
                     if _only_retagged(other, size):
                         return other
                     if note_edited and other not in self.edited.setdefault(path, []):
@@ -39481,7 +39506,7 @@ class HeldFiles:
                 self._documents_unsure = True
                 return None
             began = time.monotonic()
-            same = self._fingerprint(other) == mine
+            same = self._fingerprint(other) == mine and self._another(path, other)
             if limited:
                 self._spent += time.monotonic() - began
             if same:
@@ -39534,7 +39559,7 @@ class HeldFiles:
                 continue
             other = resolve_path(alias, self.fha_config, self.archive_root)
             # The photo may have been cropped or replaced since the catalog was made, so it is read now.
-            if os.path.normcase(other) != os.path.normcase(path) and other.is_file() and (same_file_bytes(path, other) or (
+            if self._another(path, other) and other.is_file() and (same_file_bytes(path, other) or (
                     mine is not None and fingerprint == mine and self._fingerprint(other) == mine)):
                 return other
         return None
