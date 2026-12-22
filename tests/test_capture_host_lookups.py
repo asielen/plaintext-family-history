@@ -197,6 +197,10 @@ class NormalizationCasesTestCase(_ArchiveCase):
                     if saved:
                         self.assertEqual(self.check(url)['source'], 'S-aaaaaaaaaa')
 
+    def test_the_template_is_not_a_saved_page(self) -> None:
+        self.source('_TEMPLATE.source.md', 'S-0000000000', 'https://www.example.org/record/1')
+        self.assertFalse(self.check('https://www.example.org/record/1')['known'])
+
     def test_saved_url_spelled_differently_on_disk(self) -> None:
         # The stored side normalizes too: an upper-case host, http, a trailing
         # slash and throwaway params on the RECORD still match a clean page URL.

@@ -2,6 +2,7 @@
 {% from "_icons.html" import icon, label_mark %}
 {% set f = family %}
 {% block title %}{{ f.title }} - {{ site_title }}{% endblock %}
+{% block print_note %}Printed from {{ site_title }}: {{ f.title }}, family group.{% if f.updated %} {{ f.updated }}{% endif %}{% endblock %}
 {% block content %}
 {#- A family group page (TOOLING 12, "Family group page"): one couple,
     their marriage, each one's parents and their children, drawn as a
@@ -101,6 +102,6 @@
   <p class="fgs-held">{{ f.private }} {% if f.children %}more {% endif %}{{ 'child is' if f.private == 1 else 'children are' }} not shown, because they may still be living.</p>
   {%- endif %}
 
-  <p class="note family-cite">Cite this page: {{ site_title }}, &ldquo;{{ f.title }}, family group.&rdquo;{% if f.updated %} {{ f.updated }}{% endif %}</p>
+  <p class="cite-page family-cite">Cite this page: "{{ f.title }}, family group." {{ site_title }}.{% if f.updated %} {{ f.updated }}{% endif %}</p>
 </article>
 {% endblock %}

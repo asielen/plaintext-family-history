@@ -894,7 +894,9 @@ class IngestTestCase(unittest.TestCase):
         self.assertEqual(res.data['ingested'], 1, err)
         text = self._stubs()[0].read_text(encoding='utf-8')
         meta = read_record(self._stubs()[0])['meta']
-        self.assertEqual(meta, {'title': 'thomas hartley farm', 'source_type': 'photo'})
+        self.assertEqual(meta, {
+            'title': 'thomas hartley farm', 'source_type': 'photo', 'needs_info': 'true',
+            'needs_info_reason': 'filed from a bare file; no title, date or people recorded'})
         self.assertNotIn('captured page', text)
 
     def test_a_pdf_with_no_type_and_no_page_is_a_document(self) -> None:
@@ -1240,7 +1242,7 @@ class IngestTestCase(unittest.TestCase):
         check = next(c for c in res.data['checks'] if c['id'] == 'staged-captures')
         self.assertEqual(check['status'], 'warn')
         self.assertEqual(check['next_step'], 'fha capture --ingest')
-        self.assertTrue(any('staged captures: 2 bundle' in ln for ln in res.data['lines']))
+        self.assertTrue(any('staged captures: 2 item' in ln for ln in res.data['lines']))
 
 
 if __name__ == '__main__':
