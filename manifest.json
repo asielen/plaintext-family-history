@@ -2501,7 +2501,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-map.js",
       "category": "operating",
-      "sha256": "e9ef03261c790a251286404d522f66cb9af869e379b166ef9d76a79a0cd6e5aa",
+      "sha256": "7199712b69c90a62d045d6fcea4f81588879367eb81445f5020c273d48599873",
       "spec_version": "2.90",
       "src": "tools/templates/vendor/fha-map.js"
     },

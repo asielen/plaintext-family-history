@@ -944,7 +944,9 @@
     // showing, belong to the page. The zoom buttons, the wheel with Ctrl (or
     // Cmd) held and two fingers zoom; dragging moves the map, and so does one
     // finger once it is zoomed in.
+    var byMouse = false;
     var zoom = d3.zoom().scaleExtent([1, 60]).filter(function (event) {
+      byMouse = event.type === 'mousedown';
       if (event.type === 'wheel') return event.ctrlKey || event.metaKey;
       if (event.type === 'touchstart' && event.touches.length < 2 && k <= 1) return false;
       return !event.ctrlKey && !event.button;
@@ -953,6 +955,13 @@
       // times larger, and one notch of a mouse wheel jumped four times in.
       var step = -event.deltaY * (event.deltaMode === 1 ? 0.05 : event.deltaMode ? 1 : 0.002) * (event.ctrlKey ? 10 : 1);
       return Math.max(-0.5, Math.min(0.5, step));
+    }).constrain(function (t) {
+      // Zoomed all the way out, the map is whole and in its place again,
+      // since one finger then scrolls the page and could not fetch it back.
+      // The scale is a hair over 1 after steps in and out, so near 1 is 1.
+      // Only a mouse, which can always drag it back, moves it at full size.
+      if (t.k >= 1.001 || (byMouse && k <= 1)) return t;
+      return d3.zoomIdentity;
     }).on('zoom', function (event) {
       k = event.transform.k;
       svg.classed('is-zoomed', k > 1);
