@@ -445,6 +445,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 never actually written (#125) - the site/export publish check
 #    strip_unfilled_person_sections - cut every such section (heading and all) out of a
 #                                 profile body about to be published (`fha wikitree`/`fha packet`)
+#    strip_person_purpose_block - cut the notice under a person record's title, however it
+#                                 is wrapped, and nothing he typed beside it
 #    render_person_body_scaffold - full body for a BRAND-NEW record (`fha person new`/`fha stubs`)
 #    ensure_person_body_sections - ADDITIVELY backfill a pre-#76 record's missing pieces
 #                                 (`fha person promote`); never touches what is already there
@@ -28703,6 +28705,39 @@ def strip_unfilled_person_sections(body: str) -> str:
 # (which would false-NEGATIVE on a block a human lightly reworded, and insert
 # a confusing duplicate).
 _PERSON_PURPOSE_SIGNATURE = "This person's record"
+
+
+# The purpose block as records carry it: today's words, the first form
+# (#76), and the short one SPEC §16's example shows. Older records also have
+# it wrapped by hand or by an editor, so it is matched on its words.
+_PERSON_PURPOSE_TEXTS = (
+    PERSON_PURPOSE_BLOCK.removeprefix('> '),
+    "**This person's record - yours to write.** The main page for this person: "
+    "summary, biography, relationships. The `## Sources` list below is generated - "
+    "regenerate it with `fha views sources-index`, never edit it by hand. Everything "
+    "else here is yours; working notes go in `## Research Notes` below, or in a "
+    "separate `_research` file if this person's research grows large enough to want "
+    "one of its own.",
+    "**This person's record - yours to write.** The main page for this person: "
+    "summary, biography, relationships. The summary lines under this note and the "
+    "`## Sources` list are generated; everything else here is yours.",
+)
+_PERSON_PURPOSE_RE = re.compile(
+    r'^>[ \t]*(?:' + '|'.join(
+        r'(?:[ \t]+|[ \t]*\n>[ \t]*)'.join(re.escape(w) for w in text.split())
+        for text in _PERSON_PURPOSE_TEXTS)
+    + r')[ \t]*(\n|\Z)?', re.M)
+_PERSON_PURPOSE_OPENING_RE = re.compile(
+    r"^>[ \t]*\*\*This person's record - yours to write\.\*\*[ \t]*(\n|\Z)?", re.M)
+
+
+def strip_person_purpose_block(body: str) -> str:
+    """`body` (with `\\n` line ends) without the notice tools write under a
+    person record's title. Only the notice's own words go: a quotation typed
+    on the next `>` line is his, and stays with its citation."""
+    body = _PERSON_PURPOSE_RE.sub(lambda m: '' if m.group(1) is not None else '> ', body)
+    # A notice someone reworded loses its opening words and keeps the rest.
+    return _PERSON_PURPOSE_OPENING_RE.sub(lambda m: '' if m.group(1) is not None else '> ', body)
 
 
 def render_person_body_scaffold(name: str) -> str:

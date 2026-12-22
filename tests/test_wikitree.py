@@ -2,6 +2,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 from pathlib import Path
@@ -224,6 +225,94 @@ class WikitreeRenderTests(unittest.TestCase):
             self.assertNotIn(word, text)
         self.assertIn('- Birth cert <ref name="s-0000000001"/>', text)
         self.assertIn('> "A kind man," the paper said.', text)   # his own quotation stays
+
+    def _export_with(self, biography: str, notice: str | None = None):
+        """The profile exported with `biography` under its heading and, when
+        given, `notice` under its title."""
+        profile = self.root / 'people' / 'subject.md'
+        head = profile.read_text(encoding='utf-8').split('# John Smith', 1)[0]
+        profile.write_text(
+            head + '# John Smith\n\n' + (notice or '') + '\n\n## Biography\n'
+            + biography + '\n', encoding='utf-8')
+        _freshen_index(self.root)
+        r = wikitree.run_wikitree(self.root, 'p-0000000001')
+        self.assertEqual(r['status'], 'ok', r['messages'])
+        return r['text'], '\n'.join(r['messages'])
+
+    def test_a_quotation_under_the_notice_stays_with_its_citation(self):
+        from _lib import PERSON_PURPOSE_BLOCK
+        import textwrap
+        wrapped = '\n'.join('> ' + ln for ln in textwrap.wrap(
+            PERSON_PURPOSE_BLOCK.removeprefix('> '), 80))
+        first_form = (
+            "> **This person's record - yours to write.** The main page for this person: summary,\n"
+            '> biography, relationships. The `## Sources` list below is generated - regenerate it\n'
+            '> with `fha views sources-index`, never edit it by hand. Everything else here is\n'
+            '> yours; working notes go in `## Research Notes` below, or in a separate `_research`\n'
+            "> file if this person's research grows large enough to want one of its own.")
+        for notice in (PERSON_PURPOSE_BLOCK, wrapped, first_form,
+                       '![[john-smith.jpg]]\n\n' + PERSON_PURPOSE_BLOCK):
+            with self.subTest(notice=notice[:90]):
+                text, _ = self._export_with(
+                    'John was born in 1875.',
+                    notice + '\n> "A kind man," the paper said [S-0000000002].')
+                self.assertNotIn('yours to write', text)
+                self.assertNotIn('one of its own', text)
+                self.assertIn('> "A kind man," the paper said <ref name="s-0000000002"/>.', text)
+
+    def test_the_notice_goes_in_every_form_and_his_words_beside_it_stay(self) -> None:
+        from _lib import _PERSON_PURPOSE_TEXTS, strip_person_purpose_block
+        for text in _PERSON_PURPOSE_TEXTS:
+            wrapped = '> ' + textwrap.fill(text, 78).replace('\n', '\n> ')
+            for notice in ('> ' + text, wrapped):
+                with self.subTest(notice=notice[:120]):
+                    self.assertEqual(
+                        '# T\n\n> He was kind.\n\nx',
+                        strip_person_purpose_block(f'# T\n\n{notice}\n> He was kind.\n\nx'))
+        self.assertEqual(
+            '> Ask Rose first.\n',
+            strip_person_purpose_block(
+                "> **This person's record - yours to write.** Ask Rose first.\n"))
+
+    def test_only_the_tools_own_placeholder_is_left_out(self):
+        text, _ = self._export_with(
+            '*(none yet found in the 1890 census, which burned)*\n\n*(none yet)*\n\n'
+            '*(none yet - regenerate with `fha views sources-index`.)*')
+        self.assertIn('*(none yet found in the 1890 census, which burned)*', text)
+        self.assertNotIn('*(none yet)*', text)
+        self.assertNotIn('regenerate with', text)
+
+    def test_a_picture_is_cut_and_the_words_beside_it_stay(self):
+        cases = {
+            '![[s-0000000001|the census page]]': '',
+            '![[porch.jpg|300]] caption beside it': 'caption beside it',
+            '- ![[x.jpg|on the porch]]': '',
+            '- ![[x.jpg|on the porch]] in 1901': '- in 1901',
+            '![[a.jpg]] and ![[b.png|b]]': 'and',
+            'The porch ![words](photos/porch_(1).jpg) in June.': 'The porch in June.',
+            'The house ![[porch.jpg]].': 'The house.',
+            '[![words](photos/porch.jpg)](photos/porch.jpg)': '',
+            '![[arms.svg]]': '',
+            '![[interview.mp3|her voice]]': '',
+            '![[Hartley-6084|Tom]]': '',
+        }
+        for written, kept in cases.items():
+            with self.subTest(written=written):
+                text, said = self._export_with(f'Before.\n\n{written}\n\nAfter.')
+                between = text.split('Before.', 1)[1].split('After.', 1)[0].strip()
+                self.assertEqual(between, kept)
+                self.assertIn('Left out', said)
+        self.assertIn('Tom', said)
+
+    def test_an_exclamation_before_a_citation_is_not_a_picture(self):
+        text, said = self._export_with('He won![[s-0000000002]] They cheered.')
+        self.assertIn('He won!<ref name="s-0000000002"/>', text)
+        self.assertNotIn('Left out', said)
+
+    def test_a_picture_in_a_private_note_is_not_reported(self):
+        _, said = self._export_with(
+            'John was here.\n\n<!-- private -->\n![[secret.jpg|a cousin]]\n<!-- /private -->')
+        self.assertNotIn('Left out', said)
 
     def test_spaced_event_links_leave_only_the_typed_words(self):
         # A link typed with stray spaces is still a link to a wedding the
