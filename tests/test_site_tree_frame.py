@@ -5,7 +5,8 @@ relationship page.
 
 What a relative gets:
 - A chart is held and moved like a map: drag it, zoom with Ctrl and the
-  wheel or two fingers at the pointer, three buttons in the corner.
+  wheel or two fingers at the pointer, three buttons in the corner, or under
+  the chart on a phone, never over a person.
 - The page always scrolls past a chart: a plain wheel and one finger never
   catch on it.
 - A drag never counts as a click. On the Charts page a click opens a small
@@ -518,6 +519,8 @@ class TreeFrameTests(unittest.TestCase):
                     cdp.send('Input.dispatchTouchEvent', type=kind, touchPoints=[{'x': 150, 'y': y, 'id': 0}])
                 cdp.send('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
                 cdp.wait_for(f'scrollY < {y0} - 100', 5, 'the page to scroll under one finger')
+                # A flick of the finger runs on for a moment.
+                cdp.wait_for('(function () { var was = window.wasAt; window.wasAt = scrollY; return was === scrollY; })()', 5, 'the page to stand still')
                 cdp.value(f'window.scrollTo(0, {y0})')
                 cdp.frames(3)
                 for spread, kind in ((40, 'touchStart'), (60, 'touchMove'), (80, 'touchMove')):
@@ -543,10 +546,66 @@ class TreeFrameTests(unittest.TestCase):
                     got = cdp.value(f"""(function () {{ var s = {SVG}.getBoundingClientRect(), b = {BOX}.getBoundingClientRect(),
                         t = document.querySelector('.tree-frame-buttons').getBoundingClientRect();
                         return {{inside: s.left >= b.left - 1 && s.right <= b.right + 1 && s.top >= b.top - 1 && s.bottom <= b.bottom + 1,
-                                 clear: s.right <= t.left + 1, high: s.height, window: innerHeight}}; }})()""")
+                                 clear: s.right <= t.left + 1 || s.bottom <= t.top + 1, high: s.height, window: innerHeight}}; }})()""")
                     self.assertTrue(got['inside'], got)
                     self.assertTrue(got['clear'], got)
                     self.assertLess(got['high'], got['window'])
+
+    # The people whose shapes lie under any of the three buttons, looked for
+    # at 81 points of each.
+    UNDER = """(function () { var found = {};
+        document.querySelectorAll('.tree-frame-buttons button').forEach(function (b) {
+          var r = b.getBoundingClientRect();
+          for (var i = 0; i < 9; i++) for (var j = 0; j < 9; j++) {
+            document.elementsFromPoint(r.left + 1 + (r.width - 2) * i / 8, r.top + 1 + (r.height - 2) * j / 8).forEach(function (e) {
+              var n = e.closest('.chart-node, .chart-fold');
+              if (n) found[n.textContent] = 1;
+            });
+          }
+        });
+        return Object.keys(found); })()"""
+
+    # Six generations with every place filled, by long names: a Pedigree or a
+    # Fan wider than any screen, with a box wherever a button could be.
+    FULL = """(function (name, start, type) { var p = FHA_CHART.people;
+        for (var n = 1; n < 64; n++) p['f' + n] = {n: name, y: '1876–1944', s: n % 2 ? 'f' : 'm', p: n < 32 ? [['f' + 2 * n, '', ''], ['f' + (2 * n + 1), '', '']] : []};
+        location.hash = '#start=' + start + '&type=' + type + '&gen=6'; })"""
+
+    def test_no_button_lies_over_a_person(self):
+        pages = [(page, '') for page in self.PAGES]
+        pages += [(f'charts.html#start={EDITH}&type=pedigree', way) for way in (('f1', 'fan'), ('f1', 'pedigree'), ('f63', 'descendants'))]
+        for page, full in pages:
+            for phone in (False, True):
+                with self.subTest(page=page, full=full, phone=phone):
+                    cdp = self.tab(page, phone)
+                    if full:
+                        cdp.value(self.FULL + json.dumps([LONG_NAMES[0], *full]).join(('.apply(null, ', ')')))
+                        cdp.frames(12)
+                        if phone or full[1] != 'descendants':
+                            self.assertGreater(cdp.value(f'{BOX}.scrollWidth - {BOX}.clientWidth'), 0, 'wider than the screen')
+                    if not page.startswith('charts'):
+                        cdp.value("document.querySelector('.tree-frame').scrollIntoView()")
+                        cdp.frames(3)
+                    self.assertEqual(cdp.value(self.UNDER), [], 'on the first view')
+                    for view in ('the first view', 'the end of the chart'):
+                        for along in range(0, 400, 50):
+                            cdp.value(f'{BOX}.scrollLeft = {along}')
+                            self.assertEqual(cdp.value(self.UNDER), [], f'{view}, moved {along} pixels along')
+                        cdp.value("document.querySelector('.tree-frame-buttons').scrollIntoView({block: 'end'})")
+                        cdp.frames(3)
+                    # On a phone the buttons are under the chart, in the frame.
+                    if phone:
+                        got = cdp.value(f"""(function () {{ var f = document.querySelector('.tree-frame').getBoundingClientRect(), b = {BOX}.getBoundingClientRect(),
+                            t = [...document.querySelectorAll('.tree-frame-buttons button')].map(x => x.getBoundingClientRect());
+                            return [t.map(r => Math.round(r.top)), t[0].top - b.bottom, f.bottom - t[0].bottom, f.right - t[2].right, t[1].left - t[0].right]; }})()""")
+                        self.assertEqual(len(set(got[0])), 1, 'side by side')
+                        for space in got[1:]:
+                            self.assertGreater(space, 0)
+                            self.assertLess(space, 12)
+
+    def test_a_drawing_with_room_for_the_buttons_stands_in_the_middle(self):
+        got = node(FRAME_JS, 'out([M.beside(896, 1000), M.beside(897, 1000), M.fitScale(2000, 100, 1000, 500, 1.4), M.fitScale(100, 100, 1000, 500, 1.4)]);')
+        self.assertEqual(got, [False, True, 0.5, 1.4])
 
     # Every person on the chart takes one of the long names in turn, and the
     # chart is drawn again.

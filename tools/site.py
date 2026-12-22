@@ -5895,7 +5895,8 @@ def _age_at_death_text(dates: dict | None) -> str:
 # whole band does at its narrowest: 2 on a phone, 3 from 44.25rem, 4 from
 # 57.5rem and 5 from 71rem. The tree is drawn at `_PTREE_SCALE`, so its names
 # are 14px, beside a strip for the frame's buttons (`GUTTER` and `SHORTEST`
-# in vendor/fha-frame.js, and the two pixels `personTree` keeps back).
+# in vendor/fha-frame.js, and the two pixels `personTree` keeps back). On a
+# phone the buttons stand under the tree, in a strip styles.css adds.
 _HG_BOX_W, _HG_BOX_H, _HG_GAP, _HG_UP, _HG_DOWN, _HG_DROP, _HG_ROW_GAP = 150, 50, 16, 34, 34, 12, 24
 # The stacked marriages (`HG.stem`, `HG.sw`, `HG.srow`, `HG.link`): the stem
 # from the person's side, each marriage's line, the step from one stacked

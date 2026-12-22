@@ -631,7 +631,7 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ## 27. Every tree sits in one frame that never catches the page's scroll
 
-**The rule.** Every family tree on the site sits in the frame of `vendor/fha-frame.js`: drag to move, two fingers or Ctrl and the wheel to zoom at the pointer, three buttons in the corner. A plain wheel, and one finger until the chart is zoomed in, always scroll the page. A chart on paper is the whole chart, never the part on the screen.
+**The rule.** Every family tree on the site sits in the frame of `vendor/fha-frame.js`: drag to move, two fingers or Ctrl and the wheel to zoom at the pointer, three buttons in the corner. The buttons never lie over a person: a wide drawing stops beside them, and on a phone they stand under it. A plain wheel, and one finger until the chart is zoomed in, always scroll the page. A chart on paper is the whole chart, never the part on the screen.
 
 **Why.** A relative who learns one tree has learned them all. A chart that takes the wheel traps a reader halfway down the page, and an older reader does not know why the page stopped. The frame moves the browser's own scroll position and the drawing's size, not the drawing's `viewBox`, so a box the keyboard reaches is brought into view by the browser, and saving or printing needs nothing put back.
 
@@ -640,6 +640,7 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **A chart library with its own pan and zoom** (family-chart, topola, or D3's zoom). Each brings its own data shape or a build step, and the charts already draw what our data says: two mothers, an adoptive father, a Private card, a tie on weak proof.
 - **A full-screen explorer with its own page of controls.** It is one more thing to learn and to get out of, and it shows nothing the framed charts do not.
 - **Zooming on the plain wheel.** The map learned the same lesson: the page must win.
+- **Buttons over the drawing, as on a map.** A map has sea to spare. A family tree has a name wherever a button would be, and on a phone the three of them hide one on the first screen.
 
 ---
 

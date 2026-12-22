@@ -141,16 +141,15 @@ class InTheBrowserTests(unittest.TestCase):
         self.assertGreater(cdp.value("document.querySelectorAll('[data-chart-body] .chart-sex-m').length"), 0)
 
     def test_the_buttons_stay_in_sight_on_a_long_chart(self):
-        for phone in (False, True):
-            with self.subTest(phone=phone):
-                cdp = self._open('charts.html#type=descendants', self.CHART, phone)
-                cdp.value("var b = document.querySelector('[data-chart-body]'); b.style.height = '4000px';"
-                          "window.scrollTo(0, b.getBoundingClientRect().top + 1500)")
-                cdp.frames()
-                box = cdp.value("(function () { var r = document.querySelector('.tree-frame-buttons')"
-                                ".getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; })()")
-                self.assertGreaterEqual(box[0], -1)
-                self.assertLessEqual(box[1], box[2] + 1)
+        # On a phone they stand after the chart's last row, over nobody.
+        cdp = self._open('charts.html#type=descendants', self.CHART)
+        cdp.value("var b = document.querySelector('[data-chart-body]'); b.style.height = '4000px';"
+                  "window.scrollTo(0, b.getBoundingClientRect().top + 1500)")
+        cdp.frames()
+        box = cdp.value("(function () { var r = document.querySelector('.tree-frame-buttons')"
+                        ".getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; })()")
+        self.assertGreaterEqual(box[0], -1)
+        self.assertLessEqual(box[1], box[2] + 1)
 
     def test_zooming_keeps_the_middle_of_the_chart_and_the_button_in_place(self):
         cdp = self._open('charts.html#type=pedigree&gen=5', self.CHART, True)

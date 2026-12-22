@@ -2,7 +2,10 @@
  *
  * A relative takes hold of a chart as they would a map: drag it to move it,
  * two fingers or Ctrl and the wheel to zoom where the pointer is, three
- * buttons in the corner of the frame to zoom in, zoom out and see it whole.
+ * buttons to zoom in, zoom out and see it whole. The buttons never lie over
+ * a person: they stand in the frame's bottom right corner, where a drawing
+ * too wide for the room beside them stops short, and on a narrow screen in a
+ * strip under the drawing.
  * The page always scrolls past it: a plain wheel, and one finger while the
  * chart is at its opening size, belong to the page (the picture viewer's
  * and the family map's rule). The Charts page, the family tree on a person
@@ -26,16 +29,19 @@
  *   frame.show(svgText, {hold: '[data-fold="a"]'});   the same chart, redrawn:
  *                      the zoom stays, and that box stays where it is
  *
- * `open` gives the size the drawing opens at (1: as drawn). `onchange` is
- * called whenever the drawing moves or changes size. The pure functions are
- * exported for node. Nothing is fetched or stored. */
+ * `open` gives the size the drawing opens at (1: as drawn); `room` is the
+ * width it has, `frame.room()`. `onchange` is called whenever the drawing
+ * moves or changes size. The pure functions are exported for node. Nothing
+ * is fetched or stored. */
 (function (global) {
   'use strict';
 
   var DRAG = 5;           // pixels of travel that make a press a drag, not a click
   var STEP = 1.25;        // one press of a zoom button
   var MIN = 0.25, MAX = 4;
-  var GUTTER = 52;        // room kept at the right for the buttons, so no box is ever under them for good
+  // Both are in design/styles.css too (.tree-frame).
+  var GUTTER = 52;        // the strip at the right the buttons stand in, one over another
+  var NARROW = '(max-width: 40rem)';    // the screens on which they stand under the drawing instead
   var SHORTEST = 136;     // the frame is never shorter than its three buttons
   var CAP = 0.75;         // of the window's height, for a frame with `cap`
 
@@ -47,19 +53,15 @@
     return Math.min(Math.max(MAX, scale), next);
   }
 
-  /* The scale that shows the whole drawing: as wide as the room beside the
-   * buttons and no taller than `tall`, and never larger than it opens. */
+  /* The scale that shows the whole drawing: no wider than `room`, no taller
+   * than `tall`, and never larger than it opens. */
   function fitScale(width, height, room, tall, open) {
-    return Math.min((room - GUTTER) / width, tall / height, open);
+    return Math.min(room / width, tall / height, open);
   }
 
-  /* How wide the drawing's own area is in a box `room` wide: the box, or
-   * more when the drawing runs past it or under the buttons. [width, the
-   * part of it kept clear at the right]. */
-  function area(width, room) {
-    var clear = width <= room - 2 * GUTTER ? 0 : GUTTER;
-    return [Math.max(room, Math.ceil(width) + clear), clear];
-  }
+  /* Whether a drawing `width` wide has to stop short of the buttons' strip
+   * in a frame `full` wide: not while it stands clear of them in the middle. */
+  function beside(width, full) { return width > full - 2 * GUTTER; }
 
   /* The box an arrow key goes to from `from`: the nearest whose middle lies
    * that way, boxes in the same row or column first. Boxes are [left, top,
@@ -80,7 +82,7 @@
     return best;
   }
 
-  var api = { step: step, fitScale: fitScale, area: area, nearest: nearest,
+  var api = { step: step, fitScale: fitScale, beside: beside, nearest: nearest,
               GUTTER: GUTTER, SHORTEST: SHORTEST, MIN: MIN, MAX: MAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (!global.document) return;
@@ -110,19 +112,25 @@
     wrap.appendChild(tools);
 
     var svg = null, inner = null, W = 1, H = 1;
-    var scale = 1, open = 1, mode = 'open', cap = false, start = null, room = 0;
+    var scale = 1, open = 1, mode = 'open', cap = false, start = null, full = 0;
 
     function changed() { if (opts.onchange) opts.onchange(); }
     function pageBy(dy) { if (Math.abs(dy) >= 0.5) global.scrollBy({ top: dy, left: 0, behavior: 'instant' }); }
+
+    /* Are the buttons under the drawing? */
+    function under() { return !!(global.matchMedia && global.matchMedia(NARROW).matches); }
+    /* The width a drawing has without running past the frame's side or under
+     * the buttons. */
+    function room() { return wrap.clientWidth - (under() ? 0 : GUTTER); }
 
     /* Draw at scale `s`: the drawing's size, its area, and the frame's
      * height (the drawing's, up to its opening size). */
     function size(s) {
       scale = s;
-      room = box.clientWidth;
-      var a = area(W * s, room);
-      inner.style.width = a[0] + 'px';
-      inner.style.paddingRight = a[1] + 'px';
+      full = wrap.clientWidth;
+      wrap.classList.toggle('is-beside', !under() && beside(W * s, full));
+      inner.style.padding = '';
+      inner.style.width = Math.max(box.clientWidth, Math.ceil(W * s)) + 'px';
       svg.style.width = (W * s).toFixed(2) + 'px';
       svg.style.height = (H * s).toFixed(2) + 'px';
       var tall = H * Math.min(s, open);
@@ -130,6 +138,18 @@
       box.style.height = Math.max(SHORTEST, Math.ceil(tall)) + 'px';
       // Past its opening size one finger moves the chart (styles.css).
       wrap.classList.toggle('is-zoomed', s > open * 1.001);
+    }
+
+    /* Move the drawing `dx` to the left, after `size`. One wider than the
+     * frame may leave blank frame at its side for it: a small chart zoomed
+     * past the frame's width must not slide away from the pointer. */
+    function shift(dx) {
+      var wide = inner.offsetWidth, to = box.scrollLeft + dx, most = wide - box.clientWidth;
+      if (most > 0 && (to < 0 || to > most)) {
+        inner.style.width = (to < 0 ? wide - to : box.clientWidth + to) + 'px';
+        inner.style[to < 0 ? 'paddingLeft' : 'paddingRight'] = (to < 0 ? -to : to - most) + 'px';
+      }
+      box.scrollLeft = to;
     }
 
     /* Put `el` in the middle of the frame, where there is chart to spare. */
@@ -140,11 +160,11 @@
       box.scrollTop += r.top + r.height / 2 - b.top - box.clientHeight / 2;
     }
 
-    function fitted() { return fitScale(W, H, box.clientWidth, Math.max(240, global.innerHeight - 120), open); }
+    function fitted() { return fitScale(W, H, room(), Math.max(240, global.innerHeight - 120), open); }
 
     function opening() {
       mode = 'open';
-      open = opts.open ? opts.open(W, box.clientWidth) : 1;
+      open = opts.open ? opts.open(W, room()) : 1;
       size(open);
       centre(start && svg.querySelector(start));
     }
@@ -157,7 +177,7 @@
       var px = (x - was.left) / was.width, py = (y - was.top) / was.height;
       size(next);
       var now = svg.getBoundingClientRect();
-      box.scrollLeft += now.left + px * now.width - x;
+      shift(now.left + px * now.width - x);
       box.scrollTop += now.top + py * now.height - y;
       now = svg.getBoundingClientRect();
       if (!still) pageBy(now.top + py * now.height - y);
@@ -331,7 +351,7 @@
       if (settle) global.clearTimeout(settle);
       settle = global.setTimeout(function () {
         settle = null;
-        if (!svg || Math.abs(box.clientWidth - room) < 2) return;
+        if (!svg || Math.abs(wrap.clientWidth - full) < 2) return;
         if (mode === 'open') opening();
         else if (mode === 'fit') size(fitted());
         else size(scale);
@@ -361,13 +381,13 @@
       start = how.start || null;
       if (!how.hold) opening();
       else {
-        open = opts.open ? opts.open(W, box.clientWidth) : 1;
+        open = opts.open ? opts.open(W, room()) : 1;
         size(mode === 'open' ? open : scale);
         box.scrollLeft = x; box.scrollTop = y;
         var after = svg.querySelector(how.hold);
         if (at && after) {
           var now = after.getBoundingClientRect();
-          box.scrollLeft += now.left - at.left;
+          shift(now.left - at.left);
           box.scrollTop += now.top - at.top;
           pageBy(after.getBoundingClientRect().top - at.top);
           if (focus) after.focus({ preventScroll: true });
@@ -386,11 +406,11 @@
       box.innerHTML = text;
       svg = null;
       box.style.height = '';
-      wrap.classList.remove('is-zoomed');
+      wrap.classList.remove('is-zoomed', 'is-beside');
       return box.querySelector('svg');
     }
 
-    return { wrap: wrap, show: show, forPaper: forPaper, svg: function () { return svg; },
+    return { wrap: wrap, show: show, forPaper: forPaper, room: room, svg: function () { return svg; },
              scale: function () { return scale; } };
   }
 

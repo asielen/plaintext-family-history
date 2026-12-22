@@ -1875,8 +1875,7 @@
         // A list of families reads down the page, so it is never blown up
         // to fill the width; a pedigree or a fan is.
         if (state.type === 'descendants') return BOX_SCALE;
-        var svg = holder.querySelector('svg');
-        return openScale(width, room - global.FhaFrame.GUTTER, parseFloat(svg.getAttribute('data-name-size')) || 12);
+        return openScale(width, room, parseFloat(holder.querySelector('svg').getAttribute('data-name-size')) || 12);
       },
       onchange: function () { placeCard(); }
     });
@@ -2210,8 +2209,9 @@
     var frame = global.FhaFrame.make(body, { open: function () { return BOX_SCALE; } });
 
     function render(hold) {
-      drawnWidth = body.clientWidth || 900;
-      // As many children across as fit at that size, the frame's buttons beside them.
+      drawnWidth = frame.wrap.clientWidth || 900;
+      // As many children across as fit at that size with the frame's buttons
+      // beside them, on every screen: fha site keeps the room for that many.
       var drawn = personView(cfg, view, Math.floor((drawnWidth - global.FhaFrame.GUTTER - 2) / BOX_SCALE), step, false, main);
       frame.show(drawn.svg, { start: '.chart-root', hold: hold });
       keyLine.textContent = drawn.key;
@@ -2282,7 +2282,7 @@
       if (printing) return;
       if (timer) global.clearTimeout(timer);
       timer = global.setTimeout(function () {
-        if (Math.abs((body.clientWidth || 0) - drawnWidth) > 40) { free(); render('.chart-root'); }
+        if (Math.abs(frame.wrap.clientWidth - drawnWidth) > 40) { free(); render('.chart-root'); }
       }, 150);
     });
     global.addEventListener('beforeprint', forPaper);
