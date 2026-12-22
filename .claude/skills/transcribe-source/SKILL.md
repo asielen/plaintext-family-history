@@ -1,7 +1,7 @@
 ---
 name: transcribe-source
 description: >
-  "Transcribe this scan", "type out what this letter says", "read this handwriting", "which scans have no searchable text?". Types out what a scan or photo of a document says and files it beside the picture, marked as an AI reading until he checks it. For sound, use import-recordings.
+  "Transcribe this scan", "type out what this letter says", "read this handwriting", "which scans have no searchable text?". Types out what a scan or photo of a document says and files the text with its record, marked as an AI reading nobody has checked. For sound, use import-recordings.
 ---
 
 # transcribe-source

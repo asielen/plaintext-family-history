@@ -1,7 +1,7 @@
 ---
 name: review-claims
 description: >
-  "Review the census claims", "let's go through what you drafted", "Margaret's birth date is wrong, it should be 1849", "correct a fact". Shows each drafted fact with its evidence, takes his decision, and corrects a fact when he says what it should be. Only he accepts.
+  "Review the census claims", "let's go through what you drafted", "Margaret's birth date is wrong, it should be 1849", "correct a fact". Shows each drafted fact with its evidence and writes his decision. When a fact is wrong, shows what each record says and puts it right with him. Only he accepts.
 ---
 
 # review-claims

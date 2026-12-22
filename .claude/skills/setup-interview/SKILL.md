@@ -1,7 +1,7 @@
 ---
 name: setup-interview
 description: >
-  "Let's do the setup", "get me started", "I just installed this, now what?", "change my settings". Asks a few plain questions, sets the archive up from the answers, and helps file the first source. Run once, or again to change an answer.
+  "Let's do the setup", "get me started", "I just installed this, now what?". Asks who he is, how to number the tree and who his close family are, and drafts the answers as facts for him to review. Done once, in a new archive.
 ---
 
 # setup-interview

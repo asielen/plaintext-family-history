@@ -1,7 +1,7 @@
 ---
 name: place-research
 description: >
-  "Fill in the town's history", "what was this town like then?", "which county was it in?", "add this place", "put it on the map". Researches one place and drafts its history and past names with where each was read. He confirms before it is saved.
+  "Fill in the town's history", "what was this town like then?", "which county was it in?", "add this place", "put it on the map". Researches one place and drafts its history and past names for him to approve.
 ---
 
 # place-research

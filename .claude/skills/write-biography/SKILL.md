@@ -10,7 +10,7 @@ description: >
 
 ## When this runs
 
-"Draft Margaret's bio", "write up Thomas", "extend this profile now that the census is in." One person at a time. This page is the ordinary biography. For the other jobs, read this page's contract and then the one that fits:
+"Draft Margaret's bio", "write up Thomas", "extend this profile now that the census is in." One person at a time. A quick question ("tell me about Caleb", "who was his father?") is not a writing job: answer it in a few spoken sentences from his accepted facts (`fha find <p-id>` lists the records they are in), name the record behind each, write nothing, and offer to write it up. This page is the ordinary biography. For the other jobs, read this page's contract and then the one that fits:
 
 | He asks for | Read |
 |---|---|

@@ -1,7 +1,7 @@
 ---
 name: on-this-day
 description: >
-  "What happened on this day?", "any family anniversaries this week?", "whose birthday is it?". Tells him the family dates that fall on or near a day. Writes nothing.
+  "What happened on this day?", "any family anniversaries this week?", "whose birthday is it?", "a calendar for the kitchen wall". Tells him the family dates on or near a day, or makes a wall calendar of them. Changes no record.
 ---
 
 # on-this-day

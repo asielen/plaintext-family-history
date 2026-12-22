@@ -1,7 +1,7 @@
 ---
 name: share-and-export
 description: >
-  "Update the website", "rebuild the site", "share the tree with my family", "make a packet for my aunt", "publish this to WikiTree", "move my tree to another program", "back everything up". Builds what leaves the archive, with the private parts held back. Never changes a record.
+  "Update the website", "rebuild the site", "share the tree with my family", "make a packet for my aunt", "publish this to WikiTree", "move my tree to another program", "back everything up". Builds copies to share, private parts held back, and full backups that stay home. Never changes a record.
 ---
 
 # share-and-export

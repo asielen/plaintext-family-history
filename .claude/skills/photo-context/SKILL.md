@@ -1,7 +1,7 @@
 ---
 name: photo-context
 description: >
-  "What do we know about this photo?", "tell the story of this picture", "write a caption for it", "when was it taken?". Drafts what the records say about one photo and saves a caption or date only on his yes. Naming the people is find-photos.
+  "What do we know about this photo?", "tell the story of this picture", "write a caption for it". Gathers what the records say about one photo and drafts a caption, saved only on his yes. Naming the people in it is find-photos.
 ---
 
 # photo-context

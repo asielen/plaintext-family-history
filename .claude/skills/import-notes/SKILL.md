@@ -1,7 +1,7 @@
 ---
 name: import-notes
 description: >
-  "Import my old notes", "sort out this folder of research notes", "here's a page I typed years ago". Sorts his own loose notes into the archive: facts, stories, questions and to-dos, each to its place. His wording is kept and the original is filed.
+  "Import my old notes", "sort out this folder of research notes", "here's a page I typed years ago". Sorts his own loose notes into the archive, each piece to its place: what people told him, questions, guesses and searches already run. His wording is kept, and his own file is never changed.
 ---
 
 # import-notes

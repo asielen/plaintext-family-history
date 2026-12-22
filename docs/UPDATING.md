@@ -28,6 +28,14 @@ Commands are written bare; on macOS or Linux type `./fha`, and in Windows PowerS
 
    Read the plan: which files are new, which are unchanged, which will be updated, and which of your files it considers *customized* (edited since install; those get backed up, then replaced with the standard version).
 
+   **If your archive has a `suggest-tags` folder in `.claude/skills/`, read this before you apply.** Six of the assistant's small skills are now part of larger ones: `reconcile-site-edits` is in `edit-site-page`, `same-name-check` in `merge-identities`, `suggest-tags` in `write-biography`, `summarize-recording` in `mine-transcript`, `transcribe-audio` in `import-recordings`, and `write-records-request` in `records-to-get`. The update sets the old files aside in `.plaintext-backup/{date}/`, under `.claude/skills/` and `.agents/skills/`. If you never changed one of the six, skip this note. A copy you changed is kept there too, but the assistant no longer reads it, and the older updater in your archive does not say which it was. The new version's updater does. For this one update, open the terminal in the workshop folder and run it from there:
+
+   ```
+   fha update-tools --dry-run --repo . --root "PATH-TO-ARCHIVE"
+   ```
+
+   A file you changed is listed with "It holds changes of your own". Run the same line without `--dry-run` to apply the update, then ask your assistant to carry your change into the larger skill, in the workshop copy.
+
 3. **Apply it:** the same command without `--dry-run`.
 
 4. **Review what it reports.** If anything went into `.plaintext-backup/{date}/`, look at it: that's your edited copy. Keep anything you meant to keep by making the same change in the workshop copy (see above), then delete the backup folder. A file the project has *retired* goes to the same place and is reported the same way: moved aside, never deleted. If you wrote your own style rules (`.fha/design/custom.css` or a file in `.fha/design/css/`), the update also ends by listing any that match nothing on the site now, with the new name where there is one.
