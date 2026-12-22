@@ -197,5 +197,6 @@ On a WikiTree profile or free-space page, click the toolbar button and then **Ca
 - **The panel says the record detail looks empty.** Open or expand the record on the site so its details are on screen, then capture again.
 - **The picture did not come through.** Some sites protect their images. Use the site's own download button, then drop the file into the panel's box and capture again.
 - **A capture never showed up in the archive.** Check that you ran `fha capture --ingest` from inside your archive folder, and look in the folder the panel named after the capture to confirm it is there waiting. If your browser saves downloads to an unusual place (OneDrive, another drive), copy the command from the panel (it carries that folder) or put the folder in your `fha.yaml` as `capture_staging:`.
+- **`fha capture --ingest` says there is nothing here to file.** That capture's folder holds no saved page, no photo and no PDF. Put the photo or PDF into the folder it names and run the command again. A photo or PDF is enough on its own, with no saved page beside it.
 
 More help: [when something looks wrong](../../docs/TROUBLESHOOTING.md), and the [plain-word glossary](../../docs/GLOSSARY.md) for any term here that is new.

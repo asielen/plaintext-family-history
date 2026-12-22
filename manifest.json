@@ -422,7 +422,7 @@
     {
       "path": ".fha/browser-companion/README.md",
       "category": "operating",
-      "sha256": "f20e5716c33e72e6ce18d9ce692c34656d0c8f03b88509485c49f6f12074de73",
+      "sha256": "517a283b69506748108099cb71cc9b3c0da1ef5117aba016fd774d742bb27d91",
       "spec_version": "2.90",
       "src": "browser-companion/README-ARCHIVE.md"
     },
@@ -1332,7 +1332,7 @@
     {
       "path": ".fha/tools/capture.py",
       "category": "operating",
-      "sha256": "867840fea60d3cc7df745e7965d80ae82682a25cd647eb9c330f8b971e268362",
+      "sha256": "66b58b241c920bfe7f0ab5b67c2e4c23b10fc16d8cb5ab8f046152a5a0bfc5d9",
       "spec_version": "2.90",
       "src": "tools/capture.py"
     },
@@ -2782,7 +2782,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "c1cfe401b00382c37dd3da0b0ec0ef4630730de44eda5ea8dfc4e2a199091658",
+      "sha256": "d1d623116e097c6767bf530e3c3267a348d53d4a86574227a4380f12f5ec630c",
       "spec_version": "2.90"
     },
     {
@@ -2831,7 +2831,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "2898c07a0475a61a027ca23fa091b7075018350958c427fab3b5cfdd7871a43d",
+      "sha256": "ceab330b3232a407e1eee7820eeae8a05128f325bc227a4a5603202ee4c5b9c7",
       "spec_version": "2.90",
       "src": "TOOLING.md"
     },

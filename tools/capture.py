@@ -73,6 +73,9 @@ library (the project adds no dependency before Jinja2 in M8).
 #    run_capture               - read HTML, choose recipe, write stub + asset + log
 #    run_ingest                - sweep staged bundles (§6) → run_capture per bundle
 #    _resolve_staging_dir / _iter_bundles / _read_bundle / _read_scrape_source
+#    _add_unlisted_files / _is_photo_data / _read_photo_data / _fill_without_page /
+#    _main_file_without_page / _files_not_taken / _is_unfinished
+#                                a bundle with no saved page: its files and photo-data.json
 #    _park_ingested
 #    _render_pointer_stub      - the --path mode's stub text (no recipe, no HTML)
 #    run_capture_path          - register a must-never-move asset by path
@@ -120,6 +123,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from _lib import (
     EXIT_CLEAN,
     downloads_dir,
+    PHOTO_EXTENSIONS,
     SEARCH_LOG_DDL,
     append_research_log_entry,
     SOURCE_CLASS_VALUES,
@@ -138,9 +142,11 @@ from _lib import (
     is_valid_edtf,
     load_fha_yaml,
     normalize_date,
+    parse_media_filename,
     read_record,
     resolve_path,
     resolve_root_arg,
+    select_variation_primary,
     write_text_exact_atomic,
     yaml_inline,
 )
@@ -684,7 +690,7 @@ class CaptureWriteError(Exception):
 class BundleError(Exception):
     """A staged bundle that `--ingest` cannot read (TOOLING_INGESTION §6).
 
-    A malformed bundle (missing `page.html`, unreadable/invalid `capture.json`)
+    A malformed bundle (nothing in it to file, unreadable/invalid `capture.json`)
     is reported and left in place - never half-ingested, never silently dropped
     - and must not abort the sweep of its sibling bundles.
     """
@@ -727,7 +733,7 @@ def _resolve_recipe_result(
     title: str | None,
     source_type: str | None,
     source_date: str | None,
-    html: str,
+    html: str | None,
     notes: str | None,
     people: list[str] | None,
     repository: str | None = None,
@@ -742,8 +748,16 @@ def _resolve_recipe_result(
     identically. `--title`/`--type`/`--date` (and the staged-bundle
     `notes`/`people` overrides) always win over the recipe's scrape (§13b).
     Returns `(recipe_name, result)`.
+
+    `html` is None for a bundle that holds no saved page. No recipe runs then:
+    given an empty page a recipe still fills in its stock words ("Ancestry
+    record", "captured page"), and those would reach the source's citation as
+    if someone had read them. Everything comes from the explicit fields.
     """
-    recipe_name, result = choose_recipe(html, url, _load_site_recipes())
+    if html is None:
+        recipe_name, result = _NO_PAGE, RecipeResult(repository=domain_of(url) or None)
+    else:
+        recipe_name, result = choose_recipe(html, url, _load_site_recipes())
 
     if title:
         result.title = title
@@ -810,7 +824,27 @@ def _resolve_recipe_result(
     if url and not any((isinstance(l, dict) and l.get('url') == url) for l in result.external_links):
         result.external_links.insert(0, {'url': url})
 
+    if html is None:
+        # With an address there is something to cite; with none, filing uses
+        # the title alone.
+        if url and result.title and not result.citation:
+            bits = [result.title.rstrip('.'), result.repository]
+            result.citation = '. '.join(b for b in bits if b) + f'. {url}'
+        if not result.body.strip():
+            result.body = '*(no notes came with this file)*'
+
     return recipe_name, result
+
+
+# The recipe name reported for a bundle with no saved page to read.
+_NO_PAGE = 'no-page'
+
+
+def _recipe_words(recipe_name: str) -> str:
+    """How the capture lines name where the details came from."""
+    if recipe_name == _NO_PAGE:
+        return "the capture's own files"
+    return 'generic recipe' if recipe_name == 'generic' else f'{recipe_name} recipe'
 
 
 def run_capture(
@@ -822,7 +856,7 @@ def run_capture(
     source_type: str | None,
     source_date: str | None,
     asset: Path | None,
-    html: str,
+    html: str | None,
     accessed: str | None = None,
     notes: str | None = None,
     people: list[str] | None = None,
@@ -850,6 +884,7 @@ def run_capture(
     names, deduplicated). `citation` is one the page itself supplied (a site's
     own "cite this"), which replaces the recipe's assembled guess, and
     `source_class` what the record said about itself (an index is derivative).
+    `html` is None when a staged bundle holds no saved page (`_read_bundle`).
     """
     recipe_name, result = _resolve_recipe_result(
         url=url, title=title, source_type=source_type, source_date=source_date,
@@ -872,7 +907,7 @@ def run_capture(
     if asset is not None:
         asset_dest = inbox / f'{stem}{asset_suffix}'
 
-    matched = 'generic recipe' if recipe_name == 'generic' else f'{recipe_name} recipe'
+    matched = _recipe_words(recipe_name)
     if dry_run:
         print(f'[dry-run] Would capture via {matched} ({result.source_type})')
         print(f'[dry-run] Would stage stub {_rel(stub_path, archive_root)}')
@@ -1185,7 +1220,7 @@ def _ingest_bundle_folder(
     title: str | None,
     source_type: str | None,
     source_date: str | None,
-    html: str,
+    html: str | None,
     accessed: str | None,
     notes: str | None,
     people: list[str] | None,
@@ -1242,14 +1277,14 @@ def _ingest_bundle_folder(
     notes_text = _render_bundle_notes(result, accessed=accessed, assets=asset_hints, primary=primary,
                                       attach_to=attach_to)
 
-    matched = 'generic recipe' if recipe_name == 'generic' else f'{recipe_name} recipe'
+    matched = _recipe_words(recipe_name)
     notes_rel = _rel(folder / 'notes.md', archive_root)
     if dry_run:
         print(f'[dry-run] Would capture via {matched} ({result.source_type})')
         print(f'[dry-run] Would stage bundle folder {_rel(folder, archive_root)}/ with:')
         print(f'[dry-run]   notes.md')
         for _, dest_name, role in planned:
-            print(f'[dry-run]   {dest_name}  (role: {role})')
+            print(f'[dry-run]   {dest_name}' + (f'  (role: {role})' if role else ''))
         print('[dry-run] Would log the search in notes/research-log.md (and the index, if built)')
         return Result(exit_code=EXIT_CLEAN, data={'status': 'dry-run', 'recipe': recipe_name})
 
@@ -1286,7 +1321,7 @@ def _ingest_bundle_folder(
         print(f'  (its files go into the source you already have, {attach_to}, when you process it)')
     print(f'  notes.md')
     for _, dest_name, role in planned:
-        print(f'  {dest_name}  (role: {role})')
+        print(f'  {dest_name}' + (f'  (role: {role})' if role else ''))
     if result.people:
         print(f'Person hints: {", ".join(result.people)}')
     if log_sink == 'index':
@@ -1356,8 +1391,10 @@ _PICTURE_ROLES = frozenset({'front', 'back', 'record', 'photo', 'primary'})
 
 def _looks_like_picture(path: Path) -> bool:
     """Whether a file's first bytes are a picture's: JPEG (whatever its
-    extension - Chrome on Windows saves one as .jfif), PNG, GIF, WebP,
-    TIFF, BMP, or HEIC/AVIF. Read from the bytes, never from the name."""
+    extension: Chrome on Windows saves one as .jfif), PNG, GIF, WebP,
+    TIFF, BMP, or HEIC/AVIF. A PDF counts too: a shared will or deed is
+    often one, and it is the item itself. Read from the bytes, never from
+    the name."""
     try:
         with open(path, 'rb') as fh:
             head = fh.read(16)
@@ -1365,7 +1402,8 @@ def _looks_like_picture(path: Path) -> bool:
         return False
     return (head[:3] == b'\xff\xd8\xff' or head[:8] == b'\x89PNG\r\n\x1a\n' or head[:6] in (b'GIF87a', b'GIF89a')
             or (head[:4] == b'RIFF' and head[8:12] == b'WEBP') or head[:4] in (b'II*\x00', b'MM\x00*')
-            or head[:2] == b'BM' or head[4:12] in (b'ftypheic', b'ftypheix', b'ftypmif1', b'ftypavif', b'ftypmsf1'))
+            or head[:2] == b'BM' or head[:5] == b'%PDF-'
+            or head[4:12] in (b'ftypheic', b'ftypheix', b'ftypmif1', b'ftypavif', b'ftypmsf1'))
 
 
 def _holds_a_picture(assets: list[tuple[Path, str]]) -> bool:
@@ -1466,10 +1504,11 @@ def staged_bundles(fha_config: dict, staging_dir: str | None = None) -> tuple[Pa
     return staging, [b for b in _iter_bundles(staging) if not (ingested / b.name).exists()]
 
 
-def _read_bundle(bundle: Path) -> tuple[dict, str, list[tuple[Path, str]]]:
+def _read_bundle(bundle: Path) -> tuple[dict, str | None, list[tuple[Path, str]]]:
     """Read a staged bundle (§3 contract): `capture.json` + `page.html` + assets.
 
-    Returns `(capture_json, page_html, assets)` where `assets` is a list of
+    Returns `(capture_json, page_html, assets)`, `page_html` None when the
+    bundle holds no saved page, where `assets` is a list of
     `(path, role)` pairs in capture.json order (empty for a pointer-only
     capture). Both capture.json schemas are read:
 
@@ -1489,8 +1528,13 @@ def _read_bundle(bundle: Path) -> tuple[dict, str, list[tuple[Path, str]]]:
     working for a snapshot-only bundle without dropping the §3 page.html contract
     for the bundles that ship it.
 
+    A saved photo or PDF needs no page beside it. With no HTML, the picture and
+    PDF files in the folder that capture.json does not list are taken too (a
+    person may have dropped one in by hand), and whatever capture.json leaves
+    out is read from `photo-data.json` (`_fill_without_page`).
+
     Raises BundleError (left-in-place, reported) when the bundle is malformed:
-    no parseable HTML scrape source at all, a missing/unreadable/invalid
+    no HTML and no file to keep, a missing/unreadable/invalid
     `capture.json`, or an unreadable page/snapshot file - a browser still
     holding `page.html` open (common on Windows) must skip THIS bundle with a
     close-the-program next step, never abort the sibling bundles' sweep.
@@ -1556,24 +1600,218 @@ def _read_bundle(bundle: Path) -> tuple[dict, str, list[tuple[Path, str]]]:
                   'a source id (one looks like s-0a1b2c3d4e), so it is filed as a new source.',
                   file=sys.stderr)
 
-    assets = _resolve_bundle_assets(bundle, cap)
+    assets, missing = _resolve_bundle_assets(bundle, cap)
 
     # Scrape source: the raw page.html when shipped, else the webpage-role HTML
     # snapshot (single-file snapshots preserve JSON-LD/meta, so they parse), else
-    # the first .html/.htm asset. A bundle with neither has no scrape source.
+    # the first .html/.htm asset. A bundle with none of these is read from its files.
     # These reads get the same OSError -> BundleError treatment as capture.json:
     # a permission-denied/locked file (the browser still writing or holding it,
     # the common Windows case) is this one bundle's problem, not the sweep's.
     page = bundle / 'page.html'
-    if page.is_file():
-        html = _read_scrape_source(page)
-    else:
-        scrape = _scrape_source_from_assets(assets)
-        if scrape is None:
-            raise BundleError(
-                "no scrape source: bundle has neither page.html nor an HTML asset")
-        html = _read_scrape_source(scrape)
-    return cap, html, assets
+    scrape = page if page.is_file() else _scrape_source_from_assets(assets)
+    if scrape is None:
+        assets = _add_unlisted_files(bundle, assets)
+        _fill_without_page(bundle, cap, assets, missing)
+        return cap, None, assets
+    if missing:
+        # A file listed in capture.json is part of the completed-capture
+        # contract; if it's missing (interrupted download, renamed payload) the
+        # bundle is malformed: report it and leave it in staging rather than
+        # silently filing an incomplete capture.
+        raise BundleError(f"declared asset {missing[0]!r} is missing from the bundle")
+    return cap, _read_scrape_source(scrape), assets
+
+
+# What the capture add-on wrote about a shared photo: its title, date and the
+# people it is linked to, beside the picture they describe.
+_PHOTO_DATA_NAME = 'photo-data.json'
+
+
+def _is_photo_data(path: Path) -> bool:
+    return path.name.lower() == _PHOTO_DATA_NAME
+
+
+def _is_picture(path: Path) -> bool:
+    """A picture or PDF, by its extension or, for one with an odd name, its bytes."""
+    return path.suffix.lower() in PHOTO_EXTENSIONS or path.suffix.lower() == '.pdf' or _looks_like_picture(path)
+
+
+# What a browser calls a file it is still downloading.
+_UNFINISHED_SUFFIXES = ('.crdownload', '.part', '.tmp')
+
+
+def _is_unfinished(name: str) -> bool:
+    return name.lower().endswith(_UNFINISHED_SUFFIXES)
+
+
+def _files_not_taken(bundle: Path, cap: dict, assets: list[tuple[Path, str]]) -> list[str]:
+    """Names in a page-less bundle that are not brought in, so he is told: a
+    Word file, a saved web page capture.json does not list, a folder, an
+    unfinished download. Hidden files are the system's own and not named, and
+    neither is a copy of a shared Ancestry photo's page: it lists other members,
+    so nothing should suggest adding it by hand."""
+    taken = {path.name for path, _role in assets} | {'capture.json'}
+    shared = _ANCESTRY_SHARED_PHOTO_RE.search(str(cap.get('url') or ''))
+    return sorted(p.name for p in bundle.iterdir() if p.name not in taken and not p.name.startswith('.')
+                  and not (shared and p.suffix.lower() in _PAGE_COPY_SUFFIXES))
+
+
+def _add_unlisted_files(bundle: Path, assets: list[tuple[Path, str]]) -> list[tuple[Path, str]]:
+    """`assets` plus the picture, PDF and photo-data.json files in the folder
+    that capture.json does not list.
+
+    Only for a bundle with no saved page, where the file is the whole of the
+    capture and leaving it behind would file a source with nothing in it. A
+    picture or PDF gets no role, so `fha process` reads one from its name
+    (`...-back`) as it does for any file with no hint. An unfinished download is
+    never taken, listed or not.
+    """
+    have = {path.name for path, _role in assets}
+    out = [(path, role) for path, role in assets if not _is_unfinished(path.name)]
+    try:
+        found = sorted(p for p in bundle.iterdir() if p.is_file())
+    except OSError as e:
+        raise BundleError(f'could not list the files in this folder ({e}). Check that the drive is '
+                          'connected, then re-run `fha capture --ingest`') from e
+    for path in found:
+        if path.name in have or path.name.startswith('.') or _is_unfinished(path.name):
+            continue
+        if _is_photo_data(path):
+            out.append((path, 'site-data'))
+        elif _is_picture(path):
+            out.append((path, ''))
+    return out
+
+
+def _read_photo_data(bundle: Path, assets: list[tuple[Path, str]]) -> dict:
+    """`{title, date, people}` from the bundle's photo-data.json, any subset.
+
+    The shape is the add-on's (browser-companion/src/panel.js): `details` is
+    what the photo's Details panel showed (`title`, `date`, `linkedTo`) and
+    `media.title` the title the page gave the photo. A field of the wrong kind
+    is passed over. A file that is not valid JSON is a warning: the photo
+    beside it is sound, and is still filed.
+    """
+    path = next((p for p, _role in assets if _is_photo_data(p)), None)
+    if path is None:
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding='utf-8-sig'))
+    except OSError as e:
+        raise BundleError(
+            f'could not read {path.name} ({e}). Close the program that is using it, then re-run '
+            '`fha capture --ingest`') from e
+    except (ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        print(f'WARNING: {path.name} in {bundle.name} is damaged, so no title, date or people were read '
+              'from it. The photo is still brought in; add what is missing to its notes file in the '
+              'inbox before you process it.', file=sys.stderr)
+        return {}
+    details = data.get('details') if isinstance(data.get('details'), dict) else {}
+    media = data.get('media') if isinstance(data.get('media'), dict) else {}
+
+    def text(value) -> str:
+        return collapse_whitespace(value) if isinstance(value, str) else ''
+
+    linked = details.get('linkedTo')
+    people = [text(name) for name in linked] if isinstance(linked, list) else []
+    return {'title': text(details.get('title')) or text(media.get('title')),
+            'date': text(details.get('date')),
+            'people': [name for name in people if name]}
+
+
+def _fill_without_page(bundle: Path, cap: dict, assets: list[tuple[Path, str]], missing: list[str]) -> None:
+    """Fill what capture.json leaves out, for a bundle with no saved page.
+
+    capture.json always wins, field by field. Then photo-data.json gives the
+    title, date and people, and the file's own name gives a title when neither
+    has one. The people stay what capture.json's are: names for a reviewer to
+    match, never accepted. A date photo-data.json words in a way that cannot be
+    read is left out with a warning, since a stranger's wording is no reason to
+    refuse the photo. Raises BundleError when there is no file to keep, or when
+    one is empty: a download that failed would otherwise be filed as the photo.
+
+    `missing` names the files capture.json lists that are not in the folder. A
+    photo or PDF that is there is still filed, with a warning and a line in the
+    notes, because he may have deleted an empty download or fetched it again
+    under another name, and he cannot be asked to edit capture.json.
+    """
+    evidence = [path for path, _role in assets if not _is_photo_data(path)]
+    others = _files_not_taken(bundle, cap, assets)
+    if missing and not any(_is_picture(path) for path in evidence):
+        raise BundleError(
+            f'capture.json lists {", ".join(missing)}, which is not in this folder, and there is no other photo '
+            'or PDF here' + (f' (only {", ".join(others)})' if others else '') + '. Put the photo or PDF in this '
+            'folder (any file name will do), then re-run `fha capture --ingest`')
+    if not evidence:
+        # An unfinished download may yet finish, so that bundle stays put.
+        if assets and not any(map(_is_unfinished, others)) and _ANCESTRY_SHARED_PHOTO_RE.search(str(cap.get('url') or '')):
+            return  # _without_shared_photo_page_copy sets this one aside
+        raise BundleError(
+            'there is nothing here to file: no page.html, no photo and no PDF'
+            + (f' (only {", ".join(others)})' if others else '') + '. Put the photo or PDF in this folder, '
+            'or rename a saved web page to page.html, then re-run `fha capture --ingest`')
+    for path in evidence:
+        try:
+            empty = path.stat().st_size == 0
+        except OSError as e:
+            raise BundleError(f'could not read {path.name} ({e}). Close the program that is using it, then '
+                              're-run `fha capture --ingest`') from e
+        if empty:
+            raise BundleError(f'{path.name} is empty (0 bytes), so its download probably failed. Delete it, '
+                              'download it again into this folder if you want it, then re-run '
+                              '`fha capture --ingest`')
+    if missing:
+        names = ', '.join(missing)
+        print(f'WARNING: {bundle.name}: capture.json lists {names}, which is not in the folder. The rest is '
+              'brought in without it. If you find it after this is filed, add it with `fha process '
+              '<a file of that source> --more <the file> ROLE`, where ROLE says what it is, like back.', file=sys.stderr)
+        line = f'Listed in this capture but missing when it was brought in: {names}'
+        cap['notes'] = '\n\n'.join(t for t in (str(cap.get('notes') or '').rstrip(), line) if t)
+    title = str(cap.get('title') or '').strip()
+    date = str(cap.get('source_date') or '').strip()
+    if not (title and date and cap.get('people')):
+        said = _read_photo_data(bundle, assets)
+        if not title:
+            cap['title'] = said.get('title')
+        if not date and said.get('date'):
+            cap['source_date'] = normalize_date(said['date'])
+            if cap['source_date'] is None:
+                print(f'WARNING: {bundle.name}: the date in {_PHOTO_DATA_NAME} ({said["date"]!r}) could not be '
+                      'read, so none was set. Add source_date: to its notes file in the inbox before you '
+                      'process it, like 1880 or "about 1880".', file=sys.stderr)
+        if not cap.get('people') and said.get('people'):
+            cap['people'] = said['people']
+    main = _main_file_without_page(cap, assets)
+    if not str(cap.get('title') or '').strip():
+        cap['title'] = collapse_whitespace(re.sub(r'[-_]+', ' ', main.stem)) or main.stem
+    if not str(cap.get('source_type') or '').strip():
+        # As `fha process` types a bare file: a picture is a photo, all else `other`.
+        cap['source_type'] = 'photo' if _is_picture(main) and main.suffix.lower() != '.pdf' else 'other'
+
+
+def _main_file_without_page(cap: dict, assets: list[tuple[Path, str]]) -> Path:
+    """The file a bundle with no saved page is about.
+
+    The one capture.json marks (`is_primary`, or an older capture's `primary`
+    role). Otherwise a picture before a PDF, and a PDF before anything else; of
+    those, a `front` before the rest and a `back` last; then the shared naming
+    rule, so `farm` comes before `farm-back`. Never photo-data.json, which
+    `fha process` would take as the main file of a bundle of documents when its
+    name sorts first.
+    """
+    evidence = [(path, role) for path, role in assets if not _is_photo_data(path)]
+    marked = _bundle_primary(cap, evidence)
+    for path, role in evidence:
+        if path.name == marked or (marked is None and role == 'primary'):
+            return path
+    shown = [(path, role) for path, role in evidence if _is_picture(path)]
+    pool = [(path, role) for path, role in shown if path.suffix.lower() != '.pdf'] or shown or evidence
+    pool = ([item for item in pool if item[1] == 'front'] or [item for item in pool if item[1] != 'back']
+            or pool)
+    return select_variation_primary([path for path, _role in pool], lambda p: parse_media_filename(p.stem))
 
 
 def _read_scrape_source(path: Path) -> str:
@@ -1627,8 +1865,10 @@ def _bundle_file(bundle: Path, named) -> Path | None:
     return cand if cand.is_file() else None
 
 
-def _resolve_bundle_assets(bundle: Path, cap: dict) -> list[tuple[Path, str]]:
-    """Resolve a bundle's assets to an ordered list of `(path, role)` pairs.
+def _resolve_bundle_assets(bundle: Path, cap: dict) -> tuple[list[tuple[Path, str]], list[str]]:
+    """Resolve a bundle's assets to an ordered list of `(path, role)` pairs, and
+    the names a schema-2 list gives that are not in the folder (`_read_bundle`
+    decides what a missing one means).
 
     Schema 2 (`assets:` list) and schema 1 (`asset_mode`/`asset_file`) both flow
     through here. Order is preserved (record-then-webpage as the panel emits, so
@@ -1636,6 +1876,7 @@ def _resolve_bundle_assets(bundle: Path, cap: dict) -> list[tuple[Path, str]]:
     an asset with no role becomes the default `record`.
     """
     out: list[tuple[Path, str]] = []
+    missing: list[str] = []
     seen: set[str] = set()
 
     assets = cap.get('assets')
@@ -1650,24 +1891,19 @@ def _resolve_bundle_assets(bundle: Path, cap: dict) -> list[tuple[Path, str]]:
                 continue
             path = _bundle_file(bundle, declared)
             if path is None:
-                # A file listed in capture.json is part of the completed-capture
-                # contract; if it's missing (interrupted download, renamed
-                # payload) the bundle is malformed - report it and leave it in
-                # staging rather than silently filing an incomplete capture.
-                if declared:
-                    raise BundleError(
-                        f"declared asset {str(declared)!r} is missing from the bundle")
+                if declared and str(declared) not in missing:
+                    missing.append(str(declared))
                 continue
             if path.name in seen:
                 continue
             role = str(item.get('role') or '').strip().lower() or _DEFAULT_ASSET_ROLE
             out.append((path, role))
             seen.add(path.name)
-        return out
+        return out, missing
 
     # ── schema 1 fallback: the flat asset_mode / asset_file pair ───────────────
     if cap.get('asset_mode') == 'none':
-        return []
+        return [], []
     asset = _bundle_file(bundle, cap.get('asset_file'))
     if asset is None:
         # Fall back to any file named `asset.<ext>` (asset.jpg/.pdf/.html, and
@@ -1678,7 +1914,7 @@ def _resolve_bundle_assets(bundle: Path, cap: dict) -> list[tuple[Path, str]]:
             if p.is_file() and p.name.startswith('asset.'):
                 asset = p
                 break
-    return [(asset, _DEFAULT_ASSET_ROLE)] if asset is not None else []
+    return ([(asset, _DEFAULT_ASSET_ROLE)] if asset is not None else []), []
 
 
 def _bundle_primary(cap: dict, assets: list[tuple[Path, str]]) -> str | None:
@@ -1714,7 +1950,8 @@ def run_ingest(
     """Sweep staged capture bundles into the inbox (TOOLING_INGESTION §6).
 
     Each `<slug>-<timestamp>-<token>/` bundle is fed through `run_capture` wholesale -
-    `page.html` as the HTML, the asset as `--asset`, the `capture.json` fields as
+    `page.html` as the HTML (none for a photo or PDF saved without its page), the
+    asset as `--asset`, the `capture.json` fields as
     explicit overrides - so the stub is byte-identical to the paste-fallback's.
     On success the bundle is parked in `.ingested/`. The sweep is idempotent
     (a name already parked is skipped) and resilient (a malformed bundle is
@@ -1808,7 +2045,8 @@ def run_ingest(
                     source_class=cap.get('source_class'),
                     assets=assets,
                     dry_run=dry_run,
-                    primary=_bundle_primary(cap, assets),
+                    primary=(_main_file_without_page(cap, assets).name if html is None
+                             else _bundle_primary(cap, assets)),
                     attach_to=cap.get('attach_to'),
                 )
             else:
@@ -1855,6 +2093,11 @@ def run_ingest(
             continue
 
         changed.extend(result.changed)
+        left = _files_not_taken(bundle, cap, assets) if html is None else []
+        if left:
+            print(f'{prefix}Not brought in: {", ".join(left)}. '
+                  + ('Would be kept in ' if dry_run else 'Kept in ')
+                  + f'{(ingested_dir / name).as_posix()}, in case you want to add any by hand.')
         if dry_run:
             print(f'[dry-run] Would park {name} in {_INGESTED_DIRNAME}/')
             outcomes.append({'bundle': name, 'status': 'dry-run',

@@ -58,7 +58,7 @@ A capture can carry **both** a page snapshot and a separate evidence file (the "
 - **Zero or one asset** lands as a **lone-sidecar stub** (`{stem}.notes.md` plus its same-stem asset, or pointer-only for "No file").
 - **Two or more assets** (the "both" case) land as a **bundle folder** `inbox/<slug>/` holding one `notes.md` (your notes plus light frontmatter hints, including per-file `files:` role hints) and every asset. That is the shape `fha process` later files as one source whose `files:` inventory lists each asset with its role.
 
-Ingest also reads the **schema 1** shape (a flat `asset_mode`/`asset_file` pair). The raw `page.html` is the scrape source when present; if a bundle omits it, the `webpage`-role HTML snapshot is parsed instead.
+Ingest also reads the **schema 1** shape (a flat `asset_mode`/`asset_file` pair). The raw `page.html` is the scrape source when present; if a bundle omits it, the `webpage`-role HTML snapshot is parsed instead. A bundle that holds a photo or PDF and no HTML at all is filed from `capture.json`, then `photo-data.json`, then the file's name (TOOLING_INGESTION §3).
 
 ---
 
