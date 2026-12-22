@@ -5,8 +5,9 @@ description: >
   drafted", or right after `process-source` or `mine-transcript` hands off. Walks one source's `suggested`
   claims (guided one-by-one, in numbered batches, or self-serve), shows each in plain language with its
   evidence context and its source file link, captures the human's accept/dispute/edit decision, and writes
-  it with `fha claim` (grouped same-status decisions as one batch write). Closes with a reindex, an
-  `fha xref` pass, a timeline/sources-index/draft-queue refresh for the people touched, and `fha lint`.
+  it with `fha claim` (grouped same-status decisions as one batch write). Closes with an
+  `fha xref` pass, a refresh of the views of the people touched and their close family, and `fha lint`;
+  each write keeps the search index up to date itself.
   This is the human gate: it never accepts a claim on the human's behalf.
 ---
 
@@ -93,7 +94,7 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
    - a claim that names several people without giving each a part: ask who the event is about and what the others were, write the `roles:` map (`deceased:` / `child:` / `spouse:` plus `parent:`, `informant:`, `witness:` …) by hand, then accept again. If he wants a death accepted but the person kept out of exports anyway, accept with `--keep-living` (re-accepting that claim later never changes the flag). If he moves a death he accepted earlier to rejected/disputed, or parks it, `fha claim` warns that the person is still marked as no longer living; the flag is never put back on its own. Ask him ("Should Ada go back to unknown, so she's kept out of exports again?") and only on his yes run `fha person set-living <p-id> unknown`.
 
    If a **relationship, marriage or birth claim was accepted**, the accept itself wrote the matching `relationships:` entry on each person it connects whose record already keeps that list, and `fha claim` prints one line per record ("Thomas Hartley's record now lists Margaret Cole as a parent"). Rejecting, disputing or superseding one, or parking an accepted one at suggested, takes the claim back out of those entries, and never deletes an entry. When `fha claim` says a record "still lists" someone "with no evidence now", tell him, and remove that entry only on his say-so. **Report those lines plainly and never hand-edit `relationships:` for them.** A record with no `relationships:` list is left alone on purpose. If `fha claim` warns that a record could not be edited safely, show him the entry it names and add it only on his yes; `fha lint --fix-applied --dry-run` then `fha lint --fix-applied` writes any entry still missing.
-   Each `fha claim` write brings the index up to date itself and says so ("The search index is up to date with this change."). Reindex only when a write said otherwise: after "the index catches up when you run `fha index --changed`" (another fha command was busy), run `fha index --changed`; after a "run `fha index`" reminder (no index yet, or a place was registered), run `fha index`. Do the same if you or he edited a record by hand this session.
+   Each `fha claim` write brings the index up to date itself and says so ("The search index is up to date with this change."). Reindex only when a write said otherwise: after "the index catches up when you run `fha index --changed`" (another fha command was busy), run `fha index --changed`; after a "run `fha index`" reminder (no index yet, or `fha places candidates --register`), run `fha index`. If you or he edited a record by hand this session (claims drafted straight into it count), run `fha index --changed`.
    ```
    fha xref                       # surface new corroboration / contradiction across sources
    ```
@@ -140,7 +141,7 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
 
    **Never guess `subjects:`.** Whose event it is decides whether a shared site may show it at all (SPEC §21a), so it comes from his answer and nothing else. This write lands after the done-gate, so a yes reopens the close-out: `fha lint` again (the event write brings the index up to date itself) (it checks the event's date and place against its claims). An event holds no fact of its own, so a "no" loses nothing: the claims stay as they are.
 
-   **Places.** A review pass that just accepted a batch of claims is when a place-text cluster crosses its threshold, so check for it here instead of leaving it for a session that may never come back to it. It reads the index step 5 just rebuilt, and it counts exactly the statuses this pass just moved: the detector groups `accepted` claims only, so what he accepted a moment ago is in the list and anything still `suggested` is not.
+   **Places.** A review pass that just accepted a batch of claims is when a place-text cluster crosses its threshold, so check for it here instead of leaving it for a session that may never come back to it. It reads the index the writes in step 5 kept up to date, and it counts exactly the statuses this pass just moved: the detector groups `accepted` claims only, so what he accepted a moment ago is in the list and anything still `suggested` is not.
    ```
    fha places candidates   # ranked unlinked place-text clusters (default threshold 3), sorted largest first
    ```
@@ -163,15 +164,14 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
    fha confirm place <c-id> <c-id> … --name "…" --hierarchy "…" --dry-run   # new place
    fha confirm place <c-id> <c-id> … --name "…" --hierarchy "…"
    ```
-   (The cluster's own `claim_ids` list, printed by `fha places candidates`, is the id list to pass. Show him the `--dry-run` before applying, because those claims reach past this session's source into every record holding one. A **minted** place gets a fresh random `l-…` on each run, so the real id is the one the **apply** run printed, never the dry-run's; a `--into` merge mints nothing and keeps the id you passed.) This write lands *after* the `fha lint` above and `fha confirm place` does not reindex, so a yes here means the close-out isn't finished. Reopen it, exactly as `place-research` step 4 does:
+   (The cluster's own `claim_ids` list, printed by `fha places candidates`, is the id list to pass. Show him the `--dry-run` before applying, because those claims reach past this session's source into every record holding one. A **minted** place gets a fresh random `l-…` on each run, so the real id is the one the **apply** run printed, never the dry-run's; a `--into` merge mints nothing and keeps the id you passed.) This write lands *after* the `fha lint` above, so a yes here means the close-out isn't finished. Reopen it. `fha confirm place` brings the index up to date itself, so run `fha index` only if the write says to:
    ```
-   fha index                # fold the new l-id and the relinked place: claims into the query surface
    fha places lint          # registry hygiene: orphan l-ids, duplicate names, dangling within: links
    fha lint                 # the done-gate again, now covering the last write
    ```
    (Left alone on purpose: a relinked claim's place shows as a clickable `[[l-…]]` in an affected person's timeline only after that person's next `fha views timeline <p-id>`.) Ask once per place per session, then let it rest, the same as promotion.
 
-   **If he asks to settle all of them**, not just this one, two commands do it in one reviewed step each, and the close-out reopens the same way afterwards. `fha places link` lists every claim whose place text already fits a registered place (its first part names the place and the rest is in its hierarchy); on his yes, `fha places link --apply` writes them. `fha places candidates --register --dry-run` lists a new place for every cluster with none; on his yes to that list, `echo y | fha places candidates --register` writes it (it asks one `[y/N]`).
+   **If he asks to settle all of them**, not just this one, two commands do it in one reviewed step each, and the close-out reopens the same way afterwards (`--register` asks for `fha index` when it finishes; run that first). `fha places link` lists every claim whose place text already fits a registered place (its first part names the place and the rest is in its hierarchy); on his yes, `fha places link --apply` writes them. `fha places candidates --register --dry-run` lists a new place for every cluster with none; on his yes to that list, `echo y | fha places candidates --register` writes it (it asks one `[y/N]`).
 
 ## Guardrails
 
@@ -185,7 +185,7 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
 - An event's `subjects:` comes only from his answer to "whose event is it?"; never fill it in from the claims' roles or your own reading.
 - The place nudge only considers a cluster **this pass moved** (its `claim_ids` hold a claim decided on this session), names at most **one** of them (the largest), and fires at most once per session, the same cap as promotion. It never lists every returned cluster, never picks the archive's biggest untouched one, and is never repeated once declined.
 - The offer states the registry situation only after checking it: the town name goes through `fha find --json … --kind place` **before** the nudge is spoken, so "isn't on the list yet" is a checked fact and an already-registered town is offered as a link, not minted a second time.
-- A place nudge answered yes **reopens the close-out** (`fha index`, `fha places lint`, `fha lint`), since it writes after the done-gate and `fha confirm place` doesn't reindex. A session never ends on that write. Read `fha places lint` there for what the write *added*; a pre-existing PL finding elsewhere in the registry is the archive's standing state and not this session's to chase.
+- A place nudge answered yes **reopens the close-out** (`fha places lint`, `fha lint`), since it writes after the done-gate. A session never ends on that write. Read `fha places lint` there for what the write *added*; a pre-existing PL finding elsewhere in the registry is the archive's standing state and not this session's to chase.
 - Record no separate `ai_passes:` entry here *unless* you drafted a new claim in this session (a manual addition you formatted). Plain acceptance of existing drafts is the human's pass, not the AI's.
 - Any record ID you write into prose (a note, a spawned question, a story) is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs belong only inside claims-block YAML fields and tool arguments (_STANDARD.md §11).
 - Prose written into a note, a spawned question or a story keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
@@ -199,5 +199,5 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
 - A parked claim stays `suggested` with a `reviewed:` date; no claim is written at any other "pending" status.
 - The park offer (a SPEC §17b `## Q:` entry, with `id`/`guess`/`basis`/`verify` when he voiced a guess), the promotion nudge (`fha person promote` + `write-biography` hand-off), and the place nudge (`fha confirm place`, when the largest `fha places candidates` cluster holding a claim decided on this session is at or over 10 claims, and its town has been looked up first) fired **only on explicit yeses**; without one, nothing was written or run.
 - An event nudge fired only when accepted claims of this session fit one happening, asked him whose event it is before any write, and wrote through `fha event` or `fha confirm event` on his yes alone (each brings the index up to date itself), followed by `fha lint`.
-- A place nudge that *did* fire ends on a reopened close-out: `fha index`, `fha places lint` adding no new finding, and `fha lint` re-run over the registry and the relinked claims.
+- A place nudge that *did* fire ends on a reopened close-out: `fha places lint` adding no new finding, and `fha lint` re-run over the registry and the relinked claims.
 - `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).
