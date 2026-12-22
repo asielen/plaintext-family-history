@@ -202,18 +202,26 @@
     under both, so on a phone they come before the words: the reader meets
     what the record says and who it names without scrolling through every
     page of its text first. The owner's preview keeps the facts under the
-    frame: `side` is the family site's, drawn there alone (`shared_only`),
-    and the preview's place for them under the frame is its own
-    (`owner_only`), so one render holds both. -#}
-{% set short_facts = (source.claims | length) <= 5 and (source.people_named | length) <= 5 %}
-{% set side = has_record and not words_here and has_facts and not (workbench or source.has_play or source.summary) and short_facts %}
+    record, one list under the other: its table has more columns than half a
+    page holds. So `facts-short` (the two lists side by side under a wide
+    scan) and `has-facts` (beside an upright one) are the family site's.
+    With no words the facts are drawn twice, in the frame for the family
+    site (`shared_only`) and under it for the preview (`owner_only`), so one
+    render holds both. -#}
+{% set short_facts = has_facts and (source.claims | length) <= 5 and (source.people_named | length) <= 5 and not (workbench or source.has_play or source.summary) %}
+{#- Set-apart lines never wrap, so words with one too long for the column
+    beside an upright scan go under it, across the page, as they do under a
+    wide scan, and leave the place beside the scan to the facts. -#}
+{% set words_under = reads_here and source.scans and source.words_wide and not source.scan_wide %}
+{% set beside = short_facts and has_record and (words_under or not words_here) %}
 {% set facts_below = words_here and has_facts %}
+{% set side = beside and not facts_below %}
 <article class="source">
   {#- The title across the page, then the record: a scan wider than tall
       takes the whole width (`scan-wide`), and an upright one, or a player,
       has the facts beside it on a wide screen. In the page the record comes
       right after the title, so a phone shows it first. -#}
-  <div class="source-frame{% if has_record or reads_left %} has-record{% endif %}{% if side %}{% call shared_only() %} has-facts{% endcall %}{% endif %}{% if words_here %} has-reads{% endif %}{% if listen_here %} has-listen{% endif %}{% if reads_left %} reads-left{% endif %}{% if facts_below %} facts-below{% endif %}{% if source.scan_wide %} scan-wide{% endif %}{% if short_facts %} facts-short{% endif %}">
+  <div class="source-frame{% if has_record or reads_left %} has-record{% endif %}{% if beside %}{% call shared_only() %} has-facts{% endcall %}{% endif %}{% if words_under %} words-under{% elif words_here %} has-reads{% endif %}{% if listen_here %} has-listen{% endif %}{% if reads_left %} reads-left{% endif %}{% if facts_below and not words_under %} facts-below{% endif %}{% if source.scan_wide %} scan-wide{% endif %}{% if short_facts %}{% call shared_only() %} facts-short{% endcall %}{% endif %}">
   <div class="source-head">
   <p class="page-kind">{{ source.kind_line }}</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ source.title }}</h1>
@@ -316,7 +324,9 @@
   {% endcall %}{% endif %}
   {#- What it reads: at the right of the record, under the title and the
       citation, scrolling inside itself on a wide screen and turning to the
-      page in view; with no record, at the left. On a phone, after the facts. -#}
+      page in view; across the page under a wide scan or when its lines are
+      too long for that column; with no record, at the left. On a phone,
+      after the facts. -#}
   {% if reads_here %}
   {{ reads_section() }}
   {% elif listen_here %}

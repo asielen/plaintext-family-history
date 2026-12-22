@@ -9800,6 +9800,23 @@ def _scans_lie_wide(pictures: list[dict]) -> bool:
     return wide[0] if wide.count(True) * 2 == len(wide) else wide.count(True) * 2 > len(wide)
 
 
+# The longest set-apart line that shows whole beside an upright scan. The
+# column holds 43 letters on a screen 1280px wide or more in Windows'
+# typewriter face and 39 in the wider one on a Mac (36 and 33 at 1024px).
+_BESIDE_SCAN_LETTERS = 38
+
+
+def _set_apart_letters(body: str) -> int:
+    """How many letters the longest line has among those a transcription keeps
+    exactly as typed (`_transcript_to_html`'s `pre.tr-columns`), a tab reaching
+    the next eighth place as the page draws it; 0 with none. Such a line never
+    wraps, so in a column too narrow for it a certificate reads "occupation
+    farme"; the page puts those words under the scan, across the page."""
+    return max((len(html.unescape(re.sub(r'<[^>]*>', '', line)).expandtabs(8))
+                for block in re.findall(r'<pre class="tr-columns"[^>]*>(.*?)</pre>', body, re.S)
+                for line in block.split('\n')), default=0)
+
+
 def _record_kind_words(source_class: str | None, information: set[str],
                        source_type: str | None = None, years_later: int | None = None) -> str:
     """The same two facts as `_reliability_words`, for a relative on the
@@ -15220,6 +15237,10 @@ class _SiteBuilder:
             # The same pictures as the viewer part draws them (`_viewer.html`).
             'pictures': pictures,
             'scan_wide': _scans_lie_wide(pictures),
+            # Whether the words hold a set-apart line too long for the
+            # column beside an upright scan, so they go under it.
+            'words_wide': any(t['set_apart'] > _BESIDE_SCAN_LETTERS
+                              for t in (transcript, translation) if t),
             # A census household keeps its own rule even here: every row and
             # answer of a withheld person is left out (`_source_household`).
             'household': self._source_household(sid, row, record_body, shown_rows, page_dir),
@@ -16395,6 +16416,7 @@ class _SiteBuilder:
         notes_html = (self._markup(_transcript_to_html(text['notes'], id_prefix=f'{id_prefix}-notes')[0])
                       if text.get('notes') else '')
         return {**text, 'html': self._markup(body), 'pages': pages, 'notes_html': notes_html,
+                'set_apart': _set_apart_letters(body),
                 # The player "Follow along" listens to: only when the words
                 # carry times that play it.
                 'follow': play['audio_id'] if play and 'class="play-from tr-time"' in body else None}

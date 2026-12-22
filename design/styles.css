@@ -1710,9 +1710,9 @@ article.source .source-reads h2 { margin-top: 0; }
 .source-reads .reads-scroll:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .source-reads .transcript { max-width: none; }
 .source-reads .reads-scroll > .transcript > :first-child { margin-top: 0; }
-/* Words under a wide scan keep the reading width; a table of columns may use
+/* Words under the scan keep the reading width; a table of columns may use
    the page's. */
-.scan-wide .source-reads .transcript > :not(pre) { max-width: var(--measure-prose); }
+.scan-wide .source-reads .transcript > :not(pre), .words-under .source-reads .transcript > :not(pre) { max-width: var(--measure-prose); }
 /* With the scan beside it the words scroll inside their own box, as tall as
    the table (about 70% of the screen), so a long text never pushes the page
    far past the scan; the script turns the scan as they are read. A soft
@@ -1895,7 +1895,9 @@ article.source .source-reads h2 { margin-top: 0; }
    names, then its words. An upright scan has the facts beside it from 48rem,
    about 60 to 40 in its favour once there is room (64rem), and with a typed
    text its words follow them there while the facts go under both, full
-   width. With no scan the words take the scan's place. In the page the order
+   width; words with a set-apart line too long for that column (`words-under`)
+   go under the scan, full width, and the facts keep their place beside it.
+   With no scan the words take the scan's place. In the page the order
    is always title, record, facts, words, so a phone shows the scan first and
    reaches the facts before a long text. */
 .source-frame { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); margin: 0 0 var(--space-6); }
@@ -1903,6 +1905,9 @@ article.source .source-reads h2 { margin-top: 0; }
 .source-about > :first-child { margin-top: 0; }
 .source-about > :last-child { margin-bottom: 0; }
 .source-about dl.meta { margin: 0 0 var(--space-4); max-width: none; }
+/* With the frame's own gap, the space every heading on the page has above it. */
+.source-facts, .source-reads { margin-top: calc(var(--space-6) - var(--space-5)); }
+.source-facts > .section > :last-child { margin-bottom: 0; }
 @media (min-width: 48rem) {
   .source-frame.has-record:not(.scan-wide) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start;
                                              column-gap: var(--space-6); }
@@ -1915,9 +1920,10 @@ article.source .source-reads h2 { margin-top: 0; }
   .source-frame.has-reads:not(.scan-wide) .source-record { grid-row: 2 / span 2; }
   .source-frame.has-facts:not(.scan-wide) .source-facts,
   .source-frame.has-reads:not(.scan-wide) .source-reads { grid-column: 2; grid-row: 3; }
-  .source-frame.has-reads.reads-left:not(.scan-wide) .source-reads { grid-column: 1; grid-row: 2 / span 2; }
+  .source-frame.has-reads.reads-left:not(.scan-wide) .source-reads { grid-column: 1; grid-row: 2 / span 2; margin-top: 0; }
   .source-frame.facts-below:not(.scan-wide) { grid-template-rows: auto auto 1fr auto; }
   .source-frame.facts-below:not(.scan-wide) .source-facts { grid-column: 1 / -1; grid-row: 4; }
+  .source-frame.words-under .source-facts, .source-frame.words-under .source-reads { grid-column: 1 / -1; }
   /* An upright scan stays beside the words while they scroll: it holds its
      place in its column, down to the end of the words. */
   .source-frame.has-reads:not(.scan-wide) .source-record { align-self: stretch; }
@@ -1965,7 +1971,7 @@ article.source .proof-argument .prose h3 { font-family: var(--font-sans); font-s
 /* What this record says: a mark, what it says, what it supports and for
    whom, on light rules under the heavy one, as Key facts are. With the
    three parts only, the header row is for a screen reader alone. */
-table.claims.says { border-top: var(--rule-heavy); font-size: var(--text-base); }
+table.claims.says { border-top: var(--rule-heavy); margin-top: 0; font-size: var(--text-base); }
 table.claims.says th, table.claims.says td { padding: var(--space-3) var(--space-3) var(--space-3) 0; vertical-align: top; }
 table.claims.says.says-bare thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 table.claims.says td.claim-mark { width: 1.75rem; }

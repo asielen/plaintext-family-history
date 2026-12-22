@@ -792,24 +792,47 @@ class ScanShapeTests(unittest.TestCase):
         self.assertFalse(self.wide())
         self.assertTrue(self.wide(None, (900, 500)))
 
+    def test_only_lines_kept_as_typed_are_measured_as_the_page_draws_them(self):
+        def letters(text):
+            return site._set_apart_letters(site._transcript_to_html(text)[0])
+        self.assertEqual(letters('A sentence far too long for one line of a narrow column, and it wraps.\n'), 0)
+        self.assertEqual(letters('Groom:   Thomas & Sons\nBride:   Margaret\n'), len('Groom:   Thomas & Sons'))
+        self.assertEqual(letters('Groom:\tThomas\nBride:\tMargaret\n'), 8 + len('Margaret'))
+
+
+def _set_apart(letters):
+    """A certificate typed in columns, its longest line `letters` long,
+    after a sentence longer than any column."""
+    return ('The clerk copied this out of the register for the family in the spring of 1880, by hand.\n\n'
+            'Groom:    Thomas\n' + 'Bride:    '.ljust(letters, 'M') + '\n')
+
 
 @unittest.skipUnless(site._PIL_AVAILABLE and CHROME, 'Pillow or Chrome is not installed')
 class RecordLayoutTests(_Record):
     """Where the parts of a record's page sit, measured in a real browser:
     the title across the page, the scan first, the tools above the picture."""
 
-    def boxes(self, size, width=1440, phone=False):
-        page = self.seed(size=size)
+    def boxes(self, size, width=1440, phone=False, text=THREE_PAGES, linked=False):
+        page = self.seed(size=size, text=text)
+        out = self.out
+        if linked:
+            out = self.root / 'linked'
+            self.build(linked=True, out=out)
+            page = (out / 'sources' / f'{SID}.html').read_text(encoding='utf-8')
         cdp = Cdp(CHROME, width=width, height=900, shared=True)
         self.addCleanup(cdp.close)
         if phone:
             cdp.phone(width, 844)
-        cdp.open((self.out / 'sources' / f'{SID}.html').as_uri())
+        cdp.open((out / 'sources' / f'{SID}.html').as_uri())
         return page, json.loads(cdp.value("""JSON.stringify((function () { var out = {};
             [['frame', '.source-frame'], ['head', '.source-head'], ['scan', '.source-record .ws'], ['about', '.source-about'],
-             ['facts', '.source-facts'], ['words', '.source-reads'], ['tools', '.ws-bar'], ['stage', '.ws-stage']].forEach(function (p) {
+             ['facts', '.source-facts'], ['words', '.source-reads'], ['tools', '.ws-bar'], ['stage', '.ws-stage'],
+             ['says', '#says table'], ['named', '#people-named ul']].forEach(function (p) {
               var r = document.querySelector(p[1]).getBoundingClientRect();
               out[p[0]] = {l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top + scrollY), b: Math.round(r.bottom + scrollY)}; });
+            // The set-apart lines whose end is out of sight.
+            out.cut = Array.prototype.filter.call(document.querySelectorAll('pre.tr-columns'), function (p) {
+              return p.scrollWidth > p.clientWidth; }).length;
             return out; }()))"""))
 
     def test_a_wide_scan_takes_the_page_with_everything_else_under_it(self):
@@ -830,6 +853,35 @@ class RecordLayoutTests(_Record):
         share = (b['scan']['r'] - b['scan']['l']) / (b['frame']['r'] - b['frame']['l'])
         self.assertAlmostEqual(share, 0.6, delta=0.03)
         self.assertLessEqual(b['tools']['b'], b['stage']['t'])
+
+    def test_a_line_kept_as_typed_that_is_too_long_for_that_column_sends_the_words_under_the_scan(self):
+        # Beside the scan it was cut at the edge ("occupation farme"). The
+        # facts take the place the words leave.
+        _, b = self.boxes((600, 900), text=_set_apart(39))
+        self.assertEqual(b['cut'], 0)
+        self.assertEqual((b['words']['l'], b['words']['r']), (b['frame']['l'], b['frame']['r']))
+        self.assertGreaterEqual(b['words']['t'], max(b['scan']['b'], b['facts']['b']))
+        for name in ('about', 'facts'):
+            self.assertGreaterEqual(b[name]['l'], b['scan']['r'], name)
+
+    def test_lines_that_fit_and_plain_sentences_stay_beside_the_scan(self):
+        _, b = self.boxes((600, 900), text=_set_apart(38))
+        self.assertEqual(b['cut'], 0)
+        self.assertGreaterEqual(b['words']['l'], b['scan']['r'])
+
+    def test_the_owners_preview_keeps_the_same_rule_with_its_wider_table_under_the_scan(self):
+        _, b = self.boxes((600, 900), text=_set_apart(60), linked=True)
+        self.assertEqual(b['cut'], 0)
+        self.assertGreaterEqual(b['about']['l'], b['scan']['r'])
+        for name in ('says', 'named', 'words'):
+            self.assertEqual((b[name]['l'], b[name]['r']), (b['frame']['l'], b['frame']['r']), name)
+        for above, below in (('scan', 'says'), ('says', 'named'), ('named', 'words')):
+            self.assertGreaterEqual(b[below]['t'], b[above]['b'], below)
+
+    def test_the_headings_have_one_space_above_them_and_side_by_side_lists_start_level(self):
+        _, b = self.boxes((900, 600))
+        self.assertEqual(b['says']['t'], b['named']['t'])
+        self.assertEqual((b['facts']['t'] - b['about']['b'], b['words']['t'] - b['facts']['b']), (32, 32))
 
     def test_a_phone_reads_title_scan_facts_then_words(self):
         _, b = self.boxes((600, 900), 390, True)
