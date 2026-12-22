@@ -1023,7 +1023,7 @@ class PrintAndStripRulesTests(unittest.TestCase):
         self.assertRegex(self.css, r'ul\.pcards\.pcards-strip > li:has\(> \.pcard\.is-words\) \{ display: none; \}')
 
     def test_a_printed_chart_says_where_it_came_from_once(self):
-        self.assertIn('.charts-page .print-only { display: none !important; }', self.css)
+        self.assertIn('.charts-page .print-only, .charts-page .print-foot { display: none !important; }', self.css)
 
 
 if __name__ == '__main__':

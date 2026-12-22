@@ -59,7 +59,7 @@ class AwkwardFamilyTests(unittest.TestCase):
 
     def test_cousins_who_married_are_marked_the_second_time(self):
         svg = self._descendants(COUSINS)
-        labels = re.findall(r'aria-label="([^"]*)"', svg)[1:]
+        labels = re.findall(r'data-id="[^"]*"[^>]* aria-label="([^"]*)"', svg)    # the people's boxes, not the folds
         self.assertEqual(sum('Ethel Webb' in x for x in labels), 1)   # their child once
         for name in ('Calvin Webb', 'Ellen Hartley'):
             boxes = [x for x in labels if name in x]
