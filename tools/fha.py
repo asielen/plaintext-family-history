@@ -33,7 +33,7 @@ COMMANDS = (
     'gedcom', 'wikitree', 'process', 'capture', 'convert-mining', 'claim', 'confirm',
     'person', 'source', 'event', 'story', 'site', 'serve', 'install', 'update-tools',
     'working-copy',
-    'normalize-links', 'backup', 'reconcile', 'media', 'reorganize', 'set-aside',
+    'normalize-links', 'backup', 'reconcile', 'media', 'reorganize', 'set-aside', 'undo',
 )
 
 # Each tool module and the command name(s) its register() adds, in the order
@@ -81,6 +81,7 @@ TOOL_MODULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ('media', ('media',)),
     ('reorganize', ('reorganize',)),
     ('set_aside', ('set-aside',)),
+    ('undo', ('undo',)),
 )
 
 COMMAND_MODULES: dict[str, str] = {
@@ -648,6 +649,24 @@ def main(argv: list[str] | None = None) -> int:
     """
     Entry point for `fha` (or `python tools/fha.py`).
 
+    Whatever the command changes in the archive is remembered while it runs,
+    so `fha undo` can take it back (undo.py, TOOLING §3h). Without that module
+    (an update that stopped half way) the command still runs, and says so.
+    """
+    argv_list = list(argv) if argv is not None else sys.argv[1:]
+    try:
+        import undo
+        remembered = undo.recording(argv_list)
+    except Exception as e:  # noqa: BLE001 - never let the undo history stop a command
+        print(f'WARNING: `fha undo` will not be able to take this back ({e}).', file=sys.stderr)
+        return _dispatch(argv_list)
+    with remembered:
+        return _dispatch(argv_list)
+
+
+def _dispatch(argv_list: list[str]) -> int:
+    """Run one command.
+
     Tool modules are imported inside this function rather than at the top of
     the file so that a syntax error or missing dependency in one tool doesn't
     prevent the other tools from loading.  Each register() call adds that
@@ -657,7 +676,6 @@ def main(argv: list[str] | None = None) -> int:
     commands produce the same structured output.  id.py stays unchanged - the
     re-routing is purely in this dispatcher (TOOLING §4a).
     """
-    argv_list = list(argv) if argv is not None else sys.argv[1:]
     debug = '--debug' in argv_list
 
     try:

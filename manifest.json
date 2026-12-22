@@ -1324,7 +1324,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "2baf41a9b6dbf26af719d5ab38b73bdb65ffc47029a4ad58747208d79268aed1",
+      "sha256": "9c4f6a9306d888e8ad767a995972bb69baaeb080dffad411a0c7c5f7adc8f131",
       "spec_version": "2.93",
       "src": "tools/_lib.py"
     },
@@ -1541,7 +1541,7 @@
     {
       "path": ".fha/tools/fha.py",
       "category": "operating",
-      "sha256": "f4ff68eb9c61bc1bd8cf0bae5e7ace8a8b87bb9982cc1243862903cbb5b51e5e",
+      "sha256": "14206d80b9378766d5c7c5329a6716d8ee88f2982d304e9e8296c6c2262889c3",
       "spec_version": "2.93",
       "src": "tools/fha.py"
     },
@@ -1625,7 +1625,7 @@
     {
       "path": ".fha/tools/photoindex.py",
       "category": "operating",
-      "sha256": "81369df0084db8a04707d57de5aec3926bf84223bd5e9fbc043d4c71d019f947",
+      "sha256": "3635eca9046052ecc567a3fb85c082a3998d5bdd7bf012267c79bbbbab68596c",
       "spec_version": "2.93",
       "src": "tools/photoindex.py"
     },
@@ -2701,6 +2701,13 @@
       "src": "tools/templates/workbench/workbench.js"
     },
     {
+      "path": ".fha/tools/undo.py",
+      "category": "operating",
+      "sha256": "56d0ef784241a3deb01a7763cc65064a946ecd2ecffd6f3e7dd39c6e37df1104",
+      "spec_version": "2.93",
+      "src": "tools/undo.py"
+    },
+    {
       "path": ".fha/tools/views.py",
       "category": "operating",
       "sha256": "ccd69ca19177456b7e482c6273f4dd0fa3d5f2bbe107cb1d3735639e1e1bb810",
@@ -2777,7 +2784,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "750066663790a3bf1dbbb62a567cfefa9f7daeb6f1e6c28a4cfef42f3efdb36b",
+      "sha256": "c22c68a487d9dd1747981fea2845cf1e268358213620fc5f87e7c43df849f51f",
       "spec_version": "2.93"
     },
     {

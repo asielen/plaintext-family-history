@@ -8390,6 +8390,19 @@ def read_embedded_keywords(path: str | Path, *, command: str) -> list[str]:
     return keyword_values_from_row(read_keyword_row(path, command=command))
 
 
+# Set by undo.py while a command runs. `fha undo` sees every other write because
+# Python announces it; a program outside Python has to be announced.
+outside_write_watcher: Callable[[str | Path], Any] | None = None
+
+
+def outside_write(path: str | Path):
+    """Goes around starting a program that writes into `path` (`with
+    outside_write(photo): subprocess.run(...)`), so that `fha undo` can put
+    the file back. Anything new that has another program write into the
+    archive uses it too."""
+    return contextlib.nullcontext() if outside_write_watcher is None else outside_write_watcher(path)
+
+
 # exiftool's `-overwrite_original_in_place` writes through `<file>_exiftool_tmp`
 # and renames it over the original only on success (#110).
 _EXIFTOOL_TMP_SUFFIX = '_exiftool_tmp'
@@ -8695,8 +8708,9 @@ def write_embedded_keywords(
             fh.write(''.join(_argfile_line(a) + '\n' for a in args))
         cmd = ['exiftool', '-@', argfile, str(path)]
         try:
-            proc = subprocess.run(cmd, check=False, capture_output=True, text=True,
-                                  encoding='utf-8')
+            with outside_write(path):
+                proc = subprocess.run(cmd, check=False, capture_output=True, text=True,
+                                      encoding='utf-8')
         except FileNotFoundError as e:
             raise ExiftoolUnavailableError(format_exiftool_error(command)) from e
     finally:
@@ -25045,6 +25059,14 @@ class GeneratedRegionStamps:
                 self._stamps.setdefault(key, {})[name] = fp
                 self._updates.setdefault(key, {})[name] = fp
 
+    def forget(self, paths: Iterable[str | Path]) -> None:
+        """Drop what is remembered of these files: `fha undo` has put their
+        earlier lines back, and those are not a hand edit."""
+        known = self._load()
+        gone = {key for path in paths if (key := self._key(Path(path))) in known}
+        if gone:
+            self._write({key: v for key, v in known.items() if key not in gone})
+
     def save(self) -> None:
         """Write this run's stamps into the cache file, on top of whatever
         another run wrote there meanwhile."""
@@ -25053,6 +25075,9 @@ class GeneratedRegionStamps:
         merged = self._load()
         for key, regions in self._updates.items():
             merged.setdefault(key, {}).update(regions)
+        self._write(merged)
+
+    def _write(self, merged: dict[str, dict[str, str]]) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             write_text_exact_atomic(self.path, json.dumps(

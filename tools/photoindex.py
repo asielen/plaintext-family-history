@@ -288,6 +288,7 @@ from _lib import (
     newest_person_record_mtime,
     normalize_date,
     normalize_id,
+    outside_write,
     read_set_aside,
     is_attached_role,
     parse_media_filename,
@@ -4456,7 +4457,9 @@ def _run_exiftool_write_comment(
             continue
         cmd = ['exiftool', f'-UserComment={comment}', '-overwrite_original_in_place', str(p)]
         try:
-            proc = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding='utf-8')
+            with outside_write(p):
+                proc = subprocess.run(cmd, check=False, capture_output=True, text=True,
+                                      encoding='utf-8')
         except FileNotFoundError as e:
             raise RuntimeError(format_exiftool_error('fha photoindex set-summary')) from e
         results[p] = (None if proc.returncode == 0

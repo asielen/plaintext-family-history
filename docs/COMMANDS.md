@@ -61,6 +61,7 @@ current folder.
 - [`fha media`](#fha-media)
 - [`fha reorganize`](#fha-reorganize)
 - [`fha set-aside`](#fha-set-aside)
+- [`fha undo`](#fha-undo)
 
 ## `fha id`
 
@@ -3114,3 +3115,37 @@ the next run says so, and --resume-undo puts everything back as it was.
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 | `--undo` `FOLDER` | Put a set-aside back (its dated folder, as --list shows it); the plan first, --apply to do it |
 | `--list` | Show every set-aside folder: when, why, who, and its undo command |
+
+## `fha undo`
+
+Take back the last change an fha command made.
+
+```text
+Take back the last change an fha command made. Shows when it was made, the
+command, and what happens to each file, then asks.
+
+  fha undo           Take back the last change
+  fha undo --list    The last 20 changes, with their numbers
+  fha undo 412       Take back change 412
+  fha undo --redo    Put back the change you last took back
+
+Run it twice and it goes back two steps. Every file goes back, or none does.
+A file you have changed by hand since is never touched: the undo is refused,
+and it says where the earlier text is, so you can copy from it.
+
+The last 50 changes are kept, and any from the last 30 days, up to 300 MB in
+all. They are in .cache/undo, so they go when you delete the .cache folder.
+Actions in the workbench (fha serve) are kept too. Files that are made again
+from your records (the index, the site, reports, exports) are not, nor are
+fha install, fha update-tools and fha capture --ingest.
+```
+
+| Argument | What it does |
+|---|---|
+| `[NUMBER]` | Which change (its number in --list); the last one if left out |
+| `--list` | Show the last 20 changes, with their numbers |
+| `--redo` | Put back the change you last took back |
+| `--yes` | Do it without asking |
+| `--dry-run` | Only show what it would do |
+| `--root` `PATH` | Archive root (overrides auto-detection) |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
