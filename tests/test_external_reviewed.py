@@ -290,6 +290,92 @@ class ExtraPageTests(ArchiveCase):
         self.assertEqual(result.data['status'], 'ok')
         self.assertIn('goes too: note: a cousin, Joan, made it', said(result))
 
+    def promoted(self, block: str, swap: bool):
+        """Make Hartley-7001 the main page, by swapping or by removing the main
+        one, with `block` typed under his ids. The record's text before is kept."""
+        self.setUp()
+        self.put(THOMAS, block)
+        self.typed = self.path(THOMAS).read_bytes()
+        return (self.set_id('Hartley-7001', replace=True) if swap else
+                self.set_id('Hartley-6084', remove=True))
+
+    def test_a_comment_beside_a_page_never_ends_up_beside_another_or_lost(self) -> None:
+        head = 'external_duplicates:\n  wikitree:\n'
+        row = '    - {id: Hartley-7001}'
+        for where, block in {
+                'after the row': f'{head}{row}   # Joan made this page\n',
+                'above the row': f'{head}    # Joan made this page\n{row}\n',
+                'below the row': f'{head}{row}\n      # Joan made this page\n',
+                'inside the row': f'{head}    - id: Hartley-7001\n'
+                                  f'      # Joan made this page\n      reviewed: {day(9)}\n',
+                'on the id': f'{head}    - id: Hartley-7001 # Joan made this page\n',
+                'on the last look': f'external_reviewed:\n  wikitree: {day(3)} # Joan made this page\n'
+                                    f'{head}{row}\n'}.items():
+            for swap in (True, False):
+                with self.subTest(where, swap=swap):
+                    result = self.promoted(block, swap)
+                    self.assertEqual((result.exit_code, result.data['status']), (3, 'refused'))
+                    self.assertIn('# Joan made this page', said(result))
+                    self.assertIn('research notes', said(result))
+                    self.assertEqual(self.path(THOMAS).read_bytes(), self.typed)
+
+    def test_a_comment_on_the_main_pages_own_line_stops_it_too(self) -> None:
+        for swap in (True, False):
+            with self.subTest(swap=swap):
+                self.setUp()
+                self.set_id('Hartley-7001', duplicate=True)
+                path = self.path(THOMAS)
+                path.write_bytes(path.read_bytes().replace(
+                    b'wikitree: Hartley-6084', b'wikitree: Hartley-6084  # Joan made this page'))
+                before = path.read_bytes()
+                result = (self.set_id('Hartley-7001', replace=True) if swap else
+                          self.set_id('Hartley-6084', remove=True))
+                self.assertEqual(result.data['status'], 'refused')
+                self.assertIn('beside wikitree page Hartley-6084: # Joan made', said(result))
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_a_hash_that_is_no_comment_stops_nothing(self) -> None:
+        # Nor does a comment beside another page.
+        self.put(SUSAN, 'external_ids:\n  zzsite: "a#1"\n  geni: 6000  # another site\n'
+                        'external_duplicates:\n  zzsite:\n'
+                        "    - {id: 'https://example.org/p#b#2'}\n"
+                        '  geni:\n    - {id: 7000}  # another page\n')
+        result = self.set_id('https://example.org/p#b#2', SUSAN, 'zzsite', replace=True)
+        self.assertEqual(result.data['status'], 'ok', said(result))
+        self.assertEqual(self.meta(SUSAN)['external_ids']['zzsite'], 'https://example.org/p#b#2')
+        self.assertEqual(extras_of(self.meta(SUSAN))['zzsite'], [('a#1', None)])
+        result = self.set_id('https://example.org/p#b#2', SUSAN, 'zzsite', remove=True)
+        self.assertEqual(result.data['status'], 'ok', said(result))
+        self.assertEqual(self.meta(SUSAN)['external_ids']['zzsite'], 'a#1')
+
+    def test_a_comment_that_goes_with_a_page_taken_off_is_shown(self) -> None:
+        self.put(THOMAS, 'external_duplicates:  # merge these\n  wikitree:\n'
+                         '    - {id: Hartley-7001}  # Joan made this page\n'
+                         '      # she has the password\n'
+                         '    # the nearly empty one\n'
+                         '    - {id: Hartley-7002}\n')
+        for page, gone, left in (('Hartley-7001', ('# Joan made', '# she has'), b'# the nearly'),
+                                 ('Hartley-7002', ('# merge these',), b'')):
+            result = self.set_id(page, remove=True)
+            self.assertEqual(result.data['status'], 'ok', said(result))
+            for words in gone:
+                self.assertIn(words, said(result))
+                self.assertNotIn(words.encode(), self.path(THOMAS).read_bytes())
+            self.assertIn(left, self.path(THOMAS).read_bytes())
+
+    def test_a_field_name_typed_in_quotes_is_edited_in_place(self) -> None:
+        for q in ('"', "'"):
+            with self.subTest(q):
+                self.setUp()
+                self.put(SUSAN, f'{q}external_ids{q} :\n  wikitree: Cole-1\n'
+                                f'{q}external_reviewed{q}:\n  wikitree: {day(9)}\n')
+                self.assertEqual(self.set(SUSAN, 'wikitree', day=day(1)).data['status'], 'ok')
+                result = self.set_id('Cole-2', SUSAN, replace=True)
+                self.assertEqual(result.data['status'], 'ok', said(result))
+                self.assertEqual(self.pages(SUSAN), ('Cole-2', None, None))
+                text = self.path(SUSAN).read_text(encoding='utf-8')
+                self.assertEqual((text.count('external_ids'), text.count('external_reviewed')), (1, 0))
+
     def test_capitals_never_make_a_second_page(self) -> None:
         self.set_id('Hartley-7001', duplicate=True)
         self.assertEqual(self.set(THOMAS, 'wikitree', value='hartley-7001', day=day(2))
@@ -551,6 +637,32 @@ class CleanupListTests(ArchiveCase):
                           encoding='utf-8')
         found = self.listed('--site', 'ancestry')
         self.assertEqual([[p['ext_id'] for p in x['pages']] for x in found], [['55', '10/66']])
+
+    def test_a_page_typed_without_its_hyphen_is_named(self) -> None:
+        self.put(SUSAN, 'external_ids:\n  wikitree: Cole-1\nexternal_duplicates:\n'
+                        '  wikitree:\n    {id: Cole-2}\n')
+        name = self.path(SUSAN).name
+        for argv in (('--duplicate-pages',), ('--not-looked-at-since', day(0))):
+            for extra in ((), ('--json',), ('--site', 'wikitree')):
+                with self.subTest(argv=argv, extra=extra):
+                    code, out, err = run_cli('find', *argv, *extra, '--root', str(self.root))
+                    self.assertEqual(code, 1)
+                    self.assertIn('WARNING', err)
+                    self.assertIn(name, err)
+                    self.assertIn('Cole-2', err)
+                    self.assertIn('fha lint', err)
+                    if '--json' in extra:
+                        self.assertIn(THOMAS, {row['id'] for row in json.loads(out)})
+            # Another site's list is complete without it.
+            code, _out, err = run_cli('find', *argv, '--site', 'ancestry', '--root', str(self.root))
+            self.assertEqual((code, err), (0, ''))
+
+    def test_a_page_with_a_day_nothing_can_read_is_still_listed(self) -> None:
+        self.put(SUSAN, 'external_ids:\n  wikitree: Cole-1\nexternal_duplicates:\n'
+                        '  wikitree:\n    - {id: Cole-2, reviewed: last spring}\n')
+        code, out, err = run_cli('find', '--duplicate-pages', '--root', str(self.root))
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('last spring', out)
 
     def test_the_list_to_look_at_again_has_a_line_per_page(self) -> None:
         def due(since: str) -> list:
@@ -909,6 +1021,20 @@ class MergeTests(unittest.TestCase):
                 warned = [m.text for m in result.messages if m.level == 'warning']
                 self.assertTrue([w for w in warned if 'note: ask Joan' in w], warned)
 
+    def test_a_field_name_typed_in_quotes_is_the_same_field(self) -> None:
+        for q in ('"', "'"):
+            with self.subTest(q):
+                _result, kept, tomb = self.merge(
+                    f'{q}external_reviewed{q} :\n  wikitree: {day(9)}\n',
+                    f'{q}external_reviewed{q}:\n  wikitree: {day(2)}\n')
+                self.assertEqual(self.days(kept), {'wikitree': day(2)})
+                self.assertNotIn('external_reviewed', tomb)
+
+    def test_a_comment_a_merge_cannot_carry_is_shown(self) -> None:
+        result, _kept, _tomb = self.merge(
+            '', 'external_duplicates:\n  wikitree:\n    - {id: Hartley-3}  # Joan made this page\n')
+        self.assertIn('# Joan made this page', said(result))
+
     def test_a_page_never_opened_stays_never_opened(self) -> None:
         _result, survivor, _tomb = self.merge(
             '', f'external_reviewed:\n  wikitree: {day(1)}\n', page='Hartley-2')
@@ -999,6 +1125,34 @@ class LintTests(ArchiveCase):
 
 class NothingLeavesTheArchiveTests(unittest.TestCase):
     """The days he looked at other sites are his research notes (SPEC A.7)."""
+
+    def test_no_packet_carries_them_however_the_field_name_is_typed(self) -> None:
+        for typed in ('"{}":', "'{}':", '{} :', '"{}" :'):
+            with self.subTest(typed), tempfile.TemporaryDirectory() as tmp:
+                root, out = Path(tmp) / 'archive', Path(tmp) / 'out'
+                out.mkdir()
+                shutil.copytree(REPO / 'example-archive', root,
+                                ignore=shutil.ignore_patterns('generated', '.cache'))
+                path = next((root / 'people').rglob(f'hartley__thomas_edward_{THOMAS}.md'))
+                text = path.read_bytes().decode('utf-8').replace('\r\n', '\n')
+                path.write_bytes(text.replace(
+                    '\ntier:', f"\n{typed.format('external_reviewed')}\n  zzsite: 2019-04-17\n"
+                    f"{typed.format('external_duplicates')}\n  wikitree:\n"
+                    '    - {id: Hartley-70017, note: ask Joan}\ntier:', 1).encode('utf-8'))
+                self.assertEqual(run_cli('index', '--root', str(root))[0], 0)
+                code, words, err = run_cli('packet', THOMAS, '--no-photos', '-o', str(out / 'packet'),
+                                           '--root', str(root))
+                self.assertIn(code, (0, 1), (words, err))
+                zips = list(out.rglob('*.zip'))
+                self.assertTrue(zips)
+                data = [p.read_bytes() for p in out.rglob('*') if p.is_file() and p not in zips]
+                for archive in zips:
+                    with zipfile.ZipFile(archive) as z:
+                        data += [z.read(n) for n in z.namelist()]
+                self.assertEqual(sum(f'id: {THOMAS}'.encode() in d.lower() for d in data), 2)
+                for word in (b'external_reviewed', b'external_duplicates', b'zzsite', b'2019-04-17',
+                             b'Hartley-70017', b'ask Joan'):
+                    self.assertFalse([d for d in data if word in d], word)
 
     def test_no_site_packet_gedcom_or_wikitree_carries_them(self) -> None:
         tmp = tempfile.TemporaryDirectory()

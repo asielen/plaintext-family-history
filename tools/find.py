@@ -105,6 +105,7 @@ from _lib import (
     Result,
     configure_utf8_stdout,
     edtf_bounds, edtf_bounds_strict,
+    EXTERNAL_DUPLICATES,
     external_pages,
     external_profile_links,
     pages_to_clean_up,
@@ -3836,15 +3837,20 @@ def _cmd_find_spelling_groups(result: Result, as_json: bool, limit: int) -> int:
 
 # ── --not-looked-at-since, --duplicate-pages: people's pages on other sites ──
 
-def _read_outside_pages(archive_root: Path) -> tuple[list[tuple[str, str, dict]], list[str]]:
+def _read_outside_pages(
+    archive_root: Path,
+) -> tuple[list[tuple[str, str, dict]], list[str], list[dict]]:
     """Every person's pages on other sites, as (p-id, name, {site: pages})
-    (`_lib.external_pages`), and what could not be read.
+    (`_lib.external_pages`), the files and folders that could not be read, and
+    each entry in a readable file that names no page a list can show, as
+    {path, site ('' for the whole field), problem}.
 
     Read from the person files, so it needs no index and is never behind.
     Merged-away records are left out; people set aside are not in `people/`."""
     folders: list[Path] = []
     unreadable: list[str] = []
     people: list[tuple[str, str, dict]] = []
+    skipped: list[dict] = []
     people_dir = archive_root / 'people'
     walk = (walk_files(people_dir, suffix='.md', on_error=unreadable_dir_recorder(folders))
             if people_dir.is_dir() else ())
@@ -3863,8 +3869,27 @@ def _read_outside_pages(archive_root: Path) -> tuple[list[tuple[str, str, dict]]
         if not isinstance(meta, dict) or is_merged_meta(meta):
             continue
         pid = fmt_id_display(normalize_id(parsed['id_str']))
-        people.append((pid, str(meta.get('name') or '').strip() or pid, external_pages(meta)[0]))
-    return people, sorted([*unreadable, *(f'{p} (the whole folder)' for p in folders)])
+        pages, problems = external_pages(meta)
+        people.append((pid, str(meta.get('name') or '').strip() or pid, pages))
+        skipped += [{'path': path.relative_to(archive_root).as_posix(),
+                     'site': site.strip().lower(), 'problem': wrong}
+                    for site, wrong, left_out in problems if left_out]
+    return people, sorted([*unreadable, *(f'{p} (the whole folder)' for p in folders)]), skipped
+
+
+def _outside_pages_result(data: dict, unreadable: list[str], skipped: list[dict],
+                          site: str | None) -> Result:
+    """A list of pages as a Result: exit 1, with a warning for each entry it
+    had to leave out, when something could not be read, since a page missing
+    from the list would otherwise look like a page that is fine."""
+    skipped = [s for s in skipped if site is None or s['site'] in ('', site)]
+    result = Result(ok=True, exit_code=EXIT_WARNINGS if unreadable or skipped else EXIT_CLEAN,
+                    data={**data, 'unreadable': unreadable, 'skipped': skipped})
+    for s in skipped:
+        result.add('warning', f'{s["path"]}: {EXTERNAL_DUPLICATES}: '
+                   f'{s["site"] + ": " if s["site"] else ""}{s["problem"]}, so it is not in this '
+                   'list. Run `fha lint` to see how to write it.', next_step='fha lint')
+    return result
 
 
 def _site_filter(site: str | None) -> tuple[str | None, Result | None]:
@@ -3881,10 +3906,11 @@ def run_find_not_looked_at(archive_root: Path, since: str, site: str | None = No
     person with two pages there has a line for each one that is due.
 
     A day that cannot be read counts as no look, with what is written beside
-    it. Exit codes: 0 with or without anyone to list; 1 when a file or folder
-    could not be read, since the list may be short; 2 a date or site it cannot
-    use. `data`: `{looks: [{id, type, label, site, ext_id, main, last_looked,
-    written}], sites: [every site on record], unreadable: [path]}`,
+    it. Exit codes: 0 with or without anyone to list; 1 when a file, a folder
+    or an entry in a file could not be read, since the list may be short; 2 a
+    date or site it cannot use. `data`: `{looks: [{id, type, label, site, ext_id, main, last_looked,
+    written}], sites: [every site on record], unreadable: [path],
+    skipped: [{path, site, problem}]}`,
     never-looked-at first, then oldest first."""
     day = iso_day(since)
     if day is None:
@@ -3894,17 +3920,15 @@ def run_find_not_looked_at(archive_root: Path, since: str, site: str | None = No
     site, refused = _site_filter(site)
     if refused is not None:
         return refused
-    people, unreadable = _read_outside_pages(archive_root)
+    people, unreadable, skipped = _read_outside_pages(archive_root)
     looks = [{'id': pid, 'type': 'person', 'label': label, 'site': name, 'ext_id': page['id'],
               'main': page['main'], 'last_looked': page['day'], 'written': page['written']}
              for pid, label, sites in people for name, pages in sites.items()
              if site in (None, name) for page in pages if (page['day'] or '') < day]
     looks.sort(key=lambda x: (x['last_looked'] or '', x['label'].casefold(), x['id'], x['site'],
                               not x['main']))
-    return Result(ok=True, exit_code=EXIT_WARNINGS if unreadable else EXIT_CLEAN,
-                  data={'looks': looks, 'unreadable': unreadable,
-                        'sites': sorted({name for _pid, _label, sites in people
-                                         for name in sites})})
+    on_record = sorted({name for _pid, _label, sites in people for name in sites})
+    return _outside_pages_result({'looks': looks, 'sites': on_record}, unreadable, skipped, site)
 
 
 def run_find_duplicate_pages(archive_root: Path, site: str | None = None,
@@ -3917,11 +3941,11 @@ def run_find_duplicate_pages(archive_root: Path, site: str | None = None,
     `ancestry_tree` (fha.yaml) is the tree of an Ancestry number with none. Exit
     codes as `run_find_not_looked_at`. `data`: `{people: [{id, type, label,
     site, pages: [{ext_id, main, url, last_looked, written}]}], other_trees:
-    how many people have pages only in different trees, unreadable: [path]}`."""
+    how many people have pages only in different trees, unreadable, skipped}`."""
     site, refused = _site_filter(site)
     if refused is not None:
         return refused
-    read, unreadable = _read_outside_pages(archive_root)
+    read, unreadable, skipped = _read_outside_pages(archive_root)
     people: list[dict] = []
     other_trees = 0
     for pid, label, sites in read:
@@ -3941,8 +3965,8 @@ def run_find_duplicate_pages(archive_root: Path, site: str | None = None,
             people.append({'id': pid, 'type': 'person', 'label': label, 'site': name,
                            'pages': rows})
     people.sort(key=lambda x: (x['site'], x['label'].casefold(), x['id']))
-    return Result(ok=True, exit_code=EXIT_WARNINGS if unreadable else EXIT_CLEAN,
-                  data={'people': people, 'other_trees': other_trees, 'unreadable': unreadable})
+    return _outside_pages_result({'people': people, 'other_trees': other_trees}, unreadable,
+                                 skipped, site)
 
 
 def _note_unreadable(unreadable: list[str]) -> None:
@@ -3963,7 +3987,7 @@ def _cmd_find_duplicate_pages(result: Result, site: str | None, as_json: bool, l
     """The only layer that prints a --duplicate-pages result. `--json`: the
     array on stdout, notes on stderr."""
     for m in result.messages:
-        print(f'ERROR: {m.text}', file=sys.stderr)
+        print(f'{m.level.upper()}: {m.text}', file=sys.stderr)
     if 'people' not in result.data:
         return result.exit_code
     people = result.data['people']
@@ -4010,7 +4034,7 @@ def _cmd_find_not_looked_at(result: Result, since: str, site: str | None, as_jso
     """The only layer that prints a --not-looked-at-since result. `--json`: the
     array on stdout, notes on stderr."""
     for m in result.messages:
-        print(f'ERROR: {m.text}', file=sys.stderr)
+        print(f'{m.level.upper()}: {m.text}', file=sys.stderr)
     if 'looks' not in result.data:
         return result.exit_code
     looks, unreadable = result.data['looks'], result.data['unreadable']

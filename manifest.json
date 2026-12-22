@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.91",
-  "generated": "2026-12-21",
+  "generated": "2026-12-22",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1311,7 +1311,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "d733eac658647c7ee7cb33c392028fa9e3960ce435fac1a038c165b4c4b7b023",
+      "sha256": "62dfdd2b65547c539bd18782c7486ce261ff7a82ea1cbf21169d2ce4128560af",
       "spec_version": "2.91",
       "src": "tools/_lib.py"
     },
@@ -1486,7 +1486,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "442c6c3ef237fe0fc4251da4b5af9d1f03ad564ee425a837d71c1056a0267e2f",
+      "sha256": "597751bdd9d23d448b877ee2b4385445e0d08146679251749f12e78165b2d461",
       "spec_version": "2.91",
       "src": "tools/confirm.py"
     },
@@ -1535,7 +1535,7 @@
     {
       "path": ".fha/tools/find.py",
       "category": "operating",
-      "sha256": "84f684ca014ac1ec2957ee38edc5fca9b5051e2572566f2922edbfb59ce7ccc0",
+      "sha256": "a89a46e4bf758a4f0a8b0e7a8ec815ab6ff415970c9231ed02f8d095ee799bf8",
       "spec_version": "2.91",
       "src": "tools/find.py"
     },
@@ -1570,7 +1570,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "03ecb4bfd9adc09dc4177b67e45bc4630a6bb385948ede1c749d2af4a8885ea3",
+      "sha256": "d5ad70faf276cc13523dd84a31a817edaa206212dcc5169c7d3acd719067644d",
       "spec_version": "2.91",
       "src": "tools/lint.py"
     },
@@ -1598,14 +1598,14 @@
     {
       "path": ".fha/tools/packet.py",
       "category": "operating",
-      "sha256": "40759deabc929e5084488fcf3a4984aa774cc8e1757718b5923ba1e8f72a4b3a",
+      "sha256": "bd83d72e1f6ad8c4425109e1fa23a703987c05bb23b929295e72478d5b6820b4",
       "spec_version": "2.91",
       "src": "tools/packet.py"
     },
     {
       "path": ".fha/tools/person.py",
       "category": "operating",
-      "sha256": "7ea649a104c1ccb0985f9caf612f7f532f8e6bb207df9be29c7e7bb0eeb59fe4",
+      "sha256": "02dd0192385d6ca0b946d42c2a7f853bfc05b85bbbded2f36849d697e6ed8d15",
       "spec_version": "2.91",
       "src": "tools/person.py"
     },
@@ -2824,14 +2824,14 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "168bf8e24f9fd49405f7453bde3eb0092f60af47115cd8e6bf82c6ca874b7299",
+      "sha256": "ddcb6c7963b7e4d5a1ddde4a8178cb85ae2505e58c76074df145541ce2ffbe52",
       "spec_version": "2.91",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "adf5fc5f42238d8efc522a05ea8b39e6a4f43c17dfcea9e520dae731d2e14fba",
+      "sha256": "3e6d8540466c3916afe79481907e53142920f6dea8241135416824877db9deac",
       "spec_version": "2.91",
       "src": "TOOLING.md"
     },

@@ -298,6 +298,9 @@ from _lib import (
     index_after_write,
     relationship_nature_word,
     page_notes,
+    comments_dropped,
+    external_page_comments,
+    fm_key_pattern,
     EXTERNAL_DUPLICATES,  # a person's other pages on a site (SPEC A.7)
     external_id_adds_tree,
     external_pages,
@@ -1707,7 +1710,7 @@ def _set_external_entry(path: Path, text: str, field: str, key: str, value: str 
         new_lines[at:at] = [f'{field}:{cr}', f'  {rendered}{cr}']
     else:
         key_line, span_end = span
-        m = re.match(rf'^{field}\s*:\s*(.*?)\r?$', lines[key_line])
+        m = re.match(rf'^{fm_key_pattern(field)}\s*(.*?)\r?$', lines[key_line])
         inline = m.group(1) if m else 'x'
         if inline and not inline.startswith('#'):
             return None, (
@@ -1768,7 +1771,11 @@ def _write_external_edit(result: Result, path: Path, text: str, new_text: str, s
                          would: str, dry_run: bool, next_line: str,
                          mentions: list[str] | tuple = ()) -> Result:
     """Finish a one-person edit of the pages on other sites: show it (a dry
-    run, `would` first) or write it (`said`), then each line of `mentions`."""
+    run, `would` first) or write it (`said`), then each line of `mentions` and
+    any comment of his that goes with the line it was on."""
+    gone = comments_dropped(text, new_text)
+    if gone:
+        mentions = [*mentions, f'A comment beside it goes too: {"; ".join(gone)}']
     if dry_run:
         result.data['status'] = 'dry-run'
         result.add('info', f'[dry-run] {would}')
@@ -1841,14 +1848,20 @@ def _make_main_page(path: Path, text: str, key: str, main: dict | None, extra: d
     when `keep_old` is off. `value` is a fuller form of `extra`'s id (an
     Ancestry one with its tree). (None, why not) when it cannot be done.
 
-    What he wrote beside `extra` has no place on a main page and must not end
-    up beside another page, so with any there he is asked to move it first."""
+    What he wrote beside either page, as a `note:` or a `# comment`, is about
+    that page alone. It must not end up beside the other one or be lost, so
+    with any there he is asked to move it first."""
     problem = _unreadable_look(path, key, main, label) or _unreadable_look(path, key, extra, label)
-    if problem is None and page_notes(extra):
-        problem = (f'{label}: you wrote this beside {key} page {extra["id"]}: '
-                   f'{page_notes(extra)}. A main page has no place for it, so it would be lost. '
-                   f'Open {path}, move it somewhere else (the research notes, for example), then '
-                   'run this again. Nothing was written.')
+    for page, held in ((extra, extra['id']), (main, None)):
+        if problem is not None or page is None:
+            continue
+        wrote = [w for w in (page_notes(page), *external_page_comments(text, key, held)) if w]
+        if wrote:
+            problem = (f'{label}: you wrote this beside {key} page {page["id"] or "(none found)"}: '
+                       f'{"; ".join(wrote)}. It is about that page alone, and this change would '
+                       f'lose it or leave it beside another page. Open {path}, move it somewhere '
+                       'else (the research notes, for example), then run this again. '
+                       'Nothing was written.')
     if problem is not None:
         return None, problem
     new_text, problem = _set_external_entry(
@@ -3604,7 +3617,7 @@ def _fm_top_level_key_span(
     `set_living`'s own separate prelude) rather than growing a shared helper
     for a single caller on each side.
     """
-    pattern = re.compile(r'^' + re.escape(key) + r'\s*:')
+    pattern = re.compile(fm_key_pattern(key))
     for i in range(start + 1, end):
         if pattern.match(lines[i]):
             j = i + 1
@@ -3653,7 +3666,7 @@ def _append_name_variant(
         return new_lines, True, None
 
     key_line, span_end = span
-    m = re.match(r'^(name_variants\s*:\s*)(.*)$', lines[key_line])
+    m = re.match(rf'^({fm_key_pattern("name_variants")}\s*)(.*)$', lines[key_line])
     raw_value = m.group(2) if m else ''
     stripped = raw_value.strip()
 

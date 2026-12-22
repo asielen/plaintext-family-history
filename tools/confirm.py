@@ -186,6 +186,8 @@ from _lib import (
     external_id_adds_tree,
     external_pages,
     page_notes,
+    comments_dropped,
+    fm_key_pattern,
     pages_to_clean_up,
     load_fha_yaml,
     same_external_id,
@@ -2602,7 +2604,7 @@ def _fm_key_span(lines: list[str], fm_open: int, fm_close: int, key: str) -> tup
     block rather than joining it, so a human's comment ahead of the NEXT key
     is never swept up when a span is removed or replaced.
     """
-    key_re = re.compile(r'^' + re.escape(key) + r'\s*:')
+    key_re = re.compile(fm_key_pattern(key))
     for i in range(fm_open + 1, fm_close):
         if key_re.match(lines[i]):
             end = i + 1
@@ -3065,7 +3067,7 @@ def _relink_people_frontmatter(
     if span is None:
         return text, False
     key_line, end = span
-    m = re.match(rf'^({re.escape(key)}\s*:\s*)(.*)$', lines[key_line])
+    m = re.match(rf'^({fm_key_pattern(key)}\s*)(.*)$', lines[key_line])
     raw = m.group(2)
     value, comment = _split_inline_comment(raw)
     stripped = value.strip()
@@ -3249,7 +3251,7 @@ def _fold_fm_list(text: str, key: str, rendered_items: list[str],
         lines.insert(pos, f'{key}: [{", ".join(rendered_items)}]')
     else:
         key_line, end = span
-        m = re.match(r'^(' + re.escape(key) + r'\s*:\s*)(.*)$', lines[key_line])
+        m = re.match(rf'^({fm_key_pattern(key)}\s*)(.*)$', lines[key_line])
         value, comment = _split_inline_comment(m.group(2))
         stripped = value.strip()
         if stripped.startswith('[') and stripped.endswith(']'):
@@ -3305,7 +3307,7 @@ def _fold_external_ids(text: str, pairs: list[tuple[str, object]],
         lines[fm[1]:fm[1]] = [f'{field}:'] + [f'  {r}' for r in rendered]
     else:
         key_line, end = span
-        m = re.match(rf'^({field}\s*:\s*)(.*)$', lines[key_line])
+        m = re.match(rf'^({fm_key_pattern(field)}\s*)(.*)$', lines[key_line])
         value, comment = _split_inline_comment(m.group(2))
         stripped = value.strip()
         if stripped.startswith('{') and stripped.endswith('}'):
@@ -3348,7 +3350,7 @@ def _replace_external_ids(text: str, pairs: list[tuple[str, object]],
     if span is None:
         raise _EditRefused(f'the {field}: key to update is missing')
     key_line, end = span
-    m = re.match(rf'^({field}\s*:\s*)(.*)$', lines[key_line])
+    m = re.match(rf'^({fm_key_pattern(field)}\s*)(.*)$', lines[key_line])
     value, comment = _split_inline_comment(m.group(2))
     stripped = value.strip()
     wanted = {str(k): v for k, v in pairs}
@@ -3588,7 +3590,7 @@ def _fold_relationship_entries(text: str, entries: list[dict]) -> str:
         lines[fm[1]:fm[1]] = new_lines
     else:
         key_line, end = span
-        m = re.match(r'^(relationships\s*:\s*)(.*)$', lines[key_line])
+        m = re.match(rf'^({fm_key_pattern("relationships")}\s*)(.*)$', lines[key_line])
         value, _comment = _split_inline_comment(m.group(2))
         stripped = value.strip()
         if stripped and stripped != '[]':
@@ -3692,7 +3694,7 @@ def _strip_external_id_keys(text: str, keys: set[str], field: str = 'external_id
     if span is None:
         return text
     key_line, end = span
-    m = re.match(rf'^({field}\s*:\s*)(.*)$', lines[key_line])
+    m = re.match(rf'^({fm_key_pattern(field)}\s*)(.*)$', lines[key_line])
     value, comment = _split_inline_comment(m.group(2))
     stripped = value.strip()
     if stripped.startswith('{') and stripped.endswith('}'):
@@ -4342,7 +4344,9 @@ def run_confirm_merge(
         # in its aliases: too (SPEC §9), even on a record written before the
         # mirror was kept, so the merged names show up in Obsidian's [[ list.
         survivor_text, _, _ = sync_person_aliases(survivor_text)
+        before_pages = survivor_text
         survivor_text = _apply_page_folds(survivor_text, page_plan)
+        page_comments = comments_dropped(before_pages, survivor_text)
         survivor_text = _fold_relationship_entries(survivor_text, fold_rel_entries)
         survivor_text, _merged = collapse_relationship_entries(
             survivor_text,
@@ -4381,11 +4385,19 @@ def run_confirm_merge(
         # refresh` regenerating companion views for a person who no longer
         # exists as an identity. Absent tier reads as stub everywhere.
         tombstone_text = _remove_fm_key(tombstone_text, 'tier')
+        before_pages = tombstone_text
         tombstone_text = _strip_external_id_keys(tombstone_text, page_plan['strip_ids'])
         tombstone_text = _strip_external_id_keys(
             tombstone_text, page_plan['strip_days'], 'external_reviewed')
         if page_plan['strip_extras']:
             tombstone_text = _remove_fm_key(tombstone_text, EXTERNAL_DUPLICATES)
+        page_comments += comments_dropped(before_pages, tombstone_text)
+        if page_comments:
+            result.add('warning',
+                       'Comments typed beside a page or a day on another site do not come along '
+                       'in a merge, and go with the line they were on: '
+                       f'{"; ".join(page_comments)}. '
+                       'Copy them into the survivor\'s research notes if they matter.')
         tombstone_text = _replace_fm_inline_list(tombstone_text, 'aliases', [pm_disp])
         tombstone_text = _set_fm_scalar(tombstone_text, 'status', 'merged')
         tombstone_text = _set_fm_scalar(tombstone_text, 'merged_into', ps_disp)

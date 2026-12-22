@@ -16031,9 +16031,111 @@ def external_reviewed_days(
 EXTERNAL_DUPLICATES = 'external_duplicates'
 
 
+def fm_key_pattern(key: str) -> str:
+    """The regex text for one frontmatter key as YAML reads it at the start of
+    a line: bare or in either kind of quotes, with or without a space before
+    the colon. For every tool that finds a field in a record's text, so a
+    quoted field is never missed (or left in a copy it must stay out of)."""
+    key = re.escape(key)
+    return rf"""(?:{key}|"{key}"|'{key}')[ \t]*:"""
+
+
+def frontmatter_comments(text: str) -> list[tuple[int, int, str]]:
+    """Every `# comment` in a record's frontmatter, as (line, column, comment),
+    lines counted from the one under the opening `---`. YAML's own scanner says
+    where the values are, so a `#` in quotes or inside an address is none."""
+    fm = FRONT_RE.match(text)
+    if fm is None:
+        return []
+    src, found, at = fm.group(1), [], 0
+    for token in yaml.scan(src, Loader=yaml.SafeLoader):
+        for m in re.finditer(r'#[^\r\n]*', src[at:max(at, token.start_mark.index)]):
+            start = at + m.start()
+            found.append((src.count('\n', 0, start), start - src.rfind('\n', 0, start) - 1,
+                          m.group(0).rstrip()))
+        at = max(at, token.end_mark.index)
+    return found
+
+
+def comments_dropped(before: str, after: str) -> list[str]:
+    """The frontmatter comments `before` has and `after` does not."""
+    left = [c for _line, _col, c in frontmatter_comments(after)]
+    gone = []
+    for _line, _col, comment in frontmatter_comments(before):
+        if comment in left:
+            left.remove(comment)
+        else:
+            gone.append(comment)
+    return gone
+
+
+def external_page_comments(text: str, site: str, held: str | None = None) -> list[str]:
+    """The comments the human typed beside one page on another site (SPEC
+    A.7): on its lines, on a line of their own just above it, or indented under
+    it. `held` is an extra page's id; None is the main page, whose lines are the
+    `site` ones under `external_ids:` and `external_reviewed:`. Like
+    `page_notes`, they are about that page alone."""
+    comments = frontmatter_comments(text)
+    if not comments:
+        return []
+    src = FRONT_RE.match(text).group(1)
+    lines = src.split('\n')
+    top = yaml.compose(src, Loader=yaml.SafeLoader)
+
+    def last_line(node) -> int:
+        if isinstance(node, yaml.CollectionNode) and not node.flow_style and node.value:
+            child = node.value[-1]
+            return last_line(child[1] if isinstance(child, tuple) else child)
+        return node.end_mark.line
+
+    def entry(node, key: str, before: int = -1) -> tuple[int, int, object] | None:
+        """(line the entry before `key` ends on, or `before`; line of `key`; value)."""
+        if not isinstance(node, yaml.MappingNode):
+            return None
+        for name, value in node.value:
+            if name.value == key:
+                return before, name.start_mark.line, value
+            before = last_line(value)
+        return None
+
+    def beside(before: int, first: int, last: int, deep: int | None) -> list[str]:
+        """`deep` is the column of a list's dashes; a comment indented past
+        it is about the page above it."""
+        stop = last + 1
+        while stop < len(lines) and (not lines[stop].strip()
+                                     or lines[stop].lstrip().startswith('#')):
+            stop += 1
+        return [c for line, col, c in comments
+                if first <= line <= last
+                or before < line < first and (deep is None or col <= deep)
+                or deep is not None and last < line < stop and col > deep]
+
+    if held is None:
+        found: list[str] = []
+        for field in ('external_ids', 'external_reviewed'):
+            block = entry(top, field)
+            mine = block and entry(block[2], site, block[1])
+            if mine:
+                found += beside(mine[0], mine[1], last_line(mine[2]), None)
+        return found
+    block = entry(top, EXTERNAL_DUPLICATES)
+    pages = block and entry(block[2], site)
+    if not pages or not isinstance(pages[2], yaml.SequenceNode):
+        return []
+    rows = safe_load_yaml(src)[EXTERNAL_DUPLICATES][site]
+    at = next((i for i, row in enumerate(rows) if isinstance(row, dict)
+               and str(row.get('id')).strip() == held), None)
+    if at is None:
+        return []
+    nodes = pages[2].value
+    before = last_line(nodes[at - 1]) if at else pages[1]
+    return beside(before, nodes[at].start_mark.line, last_line(nodes[at]),
+                  pages[2].start_mark.column)
+
+
 def external_pages(
     meta: dict, today: str | None = None, *, fold_case: bool = True,
-) -> tuple[dict[str, list[dict]], list[tuple[str, str]]]:
+) -> tuple[dict[str, list[dict]], list[tuple[str, str, bool]]]:
     """Every page a person has on every other site (SPEC A.7), as ({site:
     pages}, problems). The one reader of the three fields together, so the
     list to look at again, the cleanup list, the merge and the check that a
@@ -16044,11 +16146,11 @@ def external_pages(
     main page comes first, from `external_ids:` and `external_reviewed:`; its
     'id' is None when someone looked and found no page. The others come from
     `external_duplicates:`, 'entry' being the mapping there. `problems` are
-    (site, what is wrong) for that field only; an entry named there is left
-    out of the pages. Site names are lower-cased unless `fold_case` is off."""
+    (site, what is wrong, whether that leaves an entry out of the pages) for
+    that field only. Site names are lower-cased unless `fold_case` is off."""
     today = today or datetime.date.today().isoformat()
     pages: dict[str, list[dict]] = {}
-    problems: list[tuple[str, str]] = []
+    problems: list[tuple[str, str, bool]] = []
 
     def name_of(site: object) -> str:
         return str(site).strip().lower() if fold_case else str(site)
@@ -16074,28 +16176,28 @@ def external_pages(
     if block in (None, ''):
         return pages, problems
     if not isinstance(block, dict):
-        return pages, [('', f'reads {str(block)!r}, not a list of sites')]
+        return pages, [('', f'reads {str(block)!r}, not a list of sites', True)]
     for site, rows in block.items():
         if rows in (None, ''):
             continue
         if not isinstance(rows, list):
-            problems.append((str(site), f'reads {str(rows)!r}, not a list of pages'))
+            problems.append((str(site), f'reads {str(rows)!r}, not a list of pages', True))
             continue
         here = pages.setdefault(name_of(site), [])
         for row in rows:
             ext_id = row.get('id') if isinstance(row, dict) else None
             if ext_id is None or isinstance(ext_id, (dict, list)) or not str(ext_id).strip():
-                problems.append((str(site), f'{str(row)!r} does not give the id of a page'))
+                problems.append((str(site), f'{str(row)!r} does not give the id of a page', True))
                 continue
             if any(p['id'] and same_external_id(str(site), p['id'], ext_id) for p in here):
-                problems.append((str(site), f'{ext_id} is on this record twice'))
+                problems.append((str(site), f'{ext_id} is on this record twice', True))
                 continue
             day = iso_day(row['reviewed']) if row.get('reviewed') is not None else None
             written = None
             if 'reviewed' in row and (day is None or day > today):
                 day, written = None, str(row['reviewed'] or '')
                 problems.append((str(site), f'{ext_id} was last looked at '
-                                 f'{written or "(nothing)"}, which is not a past day'))
+                                 f'{written or "(nothing)"}, which is not a past day', False))
             here.append({'id': str(ext_id).strip(), 'raw': ext_id, 'day': day,
                          'written': written, 'main': False, 'entry': row})
     return {site: found for site, found in pages.items() if found}, problems
@@ -16215,11 +16317,19 @@ def set_duplicate_page(text: str, site: str, held: str | None, entry: dict | Non
                 while hi > lo + 1 and (not lines[hi - 1].strip()
                                        or lines[hi - 1].lstrip().startswith('#')):
                     hi -= 1
+                if entry is None:
+                    # His comments about the page go with it, never to the next one:
+                    # those indented under it, and those just above it (above the
+                    # first page they may be about the whole list, and stay).
+                    while hi < end and re.match(rf'\s{{{deep + 1},}}#', lines[hi]):
+                        hi += 1
+                    while at and re.match(rf'\s{{0,{deep}}}#', lines[lo - 1]):
+                        lo -= 1
                 if entry is None and len(rows) > 1:
                     del lines[lo:hi]
                 elif entry is None:
                     gone = here if len(block) > 1 else whole
-                    del lines[gone[0]:gone[1]]
+                    del lines[gone[0]:max(gone[1], hi)]
                 else:
                     lines[lo:hi] = _edited_page_lines(lines[lo:hi], rows[at], entry, shown)
     closing = text.split('\n')[end]

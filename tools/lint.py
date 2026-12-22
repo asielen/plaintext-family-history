@@ -2123,7 +2123,7 @@ def _process_person_file(path: Path, registry: Registry,
                     f'so a page there can be missed. Write {site}: everywhere under '
                     'external_ids:, external_reviewed: and external_duplicates:.'))
         # W109: a second page (`external_duplicates:`) no list can read.
-        for site, wrong in external_pages(meta)[1]:
+        for site, wrong, _left_out in external_pages(meta)[1]:
             findings.append(Finding('W', 'W109', path,
                 f'Person record: external_duplicates: {(site + ": ") if site else ""}{wrong}. '
                 'Under each site, write one line per page, such as '
