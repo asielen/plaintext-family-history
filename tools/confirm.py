@@ -247,6 +247,13 @@ from _lib import (
     alias_key_text,
     link_parts,
     strip_link_wrapper,
+    FRONT_RE,
+    PERSON_SOURCES_PLACEHOLDER,
+    SUMMARY_REGION,
+    strip_generated_region,
+    research_template_text,
+    strip_purpose_block,
+    strip_unfilled_person_sections,
     person_restricted_names,
     PERSON_OTHER_NAME_FIELDS,
     person_other_name_entries,
@@ -3802,6 +3809,30 @@ def _merged_companion_views(
     return generated, lookalike
 
 
+def _merged_written_files(archive_root: Path, person_id: str, record: Path) -> list[Path]:
+    """The merged person's other files that hold the owner's words: the
+    separate research file, and any file named for the person that no tool
+    generated. A research file with nothing but the template's words in it is
+    left out; one that cannot be read is listed."""
+    template = {line.strip() for line in
+                strip_purpose_block(research_template_text(archive_root)).splitlines()}
+    written: list[Path] = []
+    for path in sorted(walk_files(archive_root / 'people', suffix='.md')):
+        parsed = parse_filename(path)
+        if (path == record or not parsed or parsed.get('id_type') != 'P'
+                or normalize_id(parsed['id_str']) != person_id or is_generated_file(path)):
+            continue
+        try:
+            text = path.read_text(encoding='utf-8-sig')
+        except (OSError, UnicodeDecodeError):
+            written.append(path)
+            continue
+        body = strip_purpose_block(FRONT_RE.sub('', text, count=1))
+        if any(line.strip() and line.strip() not in template for line in body.splitlines()):
+            written.append(path)
+    return written
+
+
 def _final_survivor(profiles: dict[str, tuple[Path, dict]], person_id: str) -> str:
     """Follow a `merged_into` chain to its living end (cycle-safe).
 
@@ -4616,6 +4647,13 @@ def run_confirm_merge(
     links_line = rename_links_message(link_edits, dry_run=dry_run,
                                       target=f"the survivor's file ({ps_disp})")
 
+    left_behind = _merge_left_behind(
+        survivor_meta, merged_meta, FRONT_RE.sub('', survivor_before, count=1),
+        FRONT_RE.sub('', merged_before, count=1))
+    left_behind += [f'the file {p.name}'
+                    for p in _merged_written_files(archive_root, pm, merged_path)]
+    result.data['left_behind'] = left_behind
+
     # ── Dry-run: the complete, honest preview ───────────────────────────────
     if dry_run:
         result.data['status'] = 'ok'
@@ -4623,6 +4661,10 @@ def run_confirm_merge(
         _add_name_lines(result, name_plan, ps_disp, dry_run=True)
         for line in page_plan['lines']:
             result.add('info', f'[dry-run] {line}')
+        if left_behind:
+            result.add('info',
+                       f'[dry-run] Would stay on the old record, not copied to {ps_disp}: '
+                       + ', '.join(left_behind) + '.')
         for path, (before, after) in planned.items():
             for dline in difflib.unified_diff(
                 before.splitlines(), after.splitlines(),
@@ -4755,6 +4797,11 @@ def run_confirm_merge(
                + (f'{folded["external_duplicates"]} extra page(s) on other sites, '
                   if folded['external_duplicates'] else '')
                + f'{folded["relationships"]} relationship entr(y/ies).')
+    if left_behind:
+        result.add('info',
+                   f'Still on the old record, not copied to {ps_disp}: '
+                   + ', '.join(left_behind)
+                   + f'. Nothing shows it any more; copy across what you want to keep.')
     result.add('info',
                f'Relinked {relinked_claims} claim(s) and {relinked_profiles} '
                f'other record(s) to {ps_disp}.')
@@ -4780,6 +4827,98 @@ def run_confirm_merge(
     if has_warnings:
         result.exit_code = EXIT_WARNINGS
     return result
+
+
+# The fields a merge handles itself or that tools keep: folded into the person
+# kept, compared by name, or written by the merge. Every other field on the old
+# record is his, so a field added later is listed without a change here.
+_MERGE_HANDLED_FIELDS = _MERGE_SURVIVOR_KEYS | {
+    'id', 'name', 'status', 'merged_into', 'merge_reason', 'merged_date', 'created', 'tier'}
+_MERGE_FIELD_WORDS = {
+    'birth': 'birth estimate', 'birth_place': 'birth place',
+    'death': 'death estimate', 'death_place': 'death place',
+    'profile_photo': 'profile photo',
+}
+_SOURCES_REGION = 'sources-index'
+
+
+def _merge_field_items(value) -> list[str]:
+    """A field's value as the words to compare and show: a list's items, a
+    `a, b` line's parts, a mapping's `key: value` pairs."""
+    if isinstance(value, dict):
+        return [f'{k}: {", ".join(_merge_field_items(v))}' for k, v in value.items()]
+    if isinstance(value, (list, tuple)):
+        return [item for v in value for item in _merge_field_items(v)]
+    if isinstance(value, bool):
+        return [str(value).lower()]
+    return [] if value is None or not str(value).strip() else [str(value).strip()]
+
+
+def _merge_body_parts(body: str) -> tuple[str, str, list[tuple[str, str]]]:
+    """(words under the title, lines typed under `## Sources`, [(heading,
+    text)]) of a person record's body, with everything the tools wrote taken
+    off: the title, the notice, the generated regions, comments and
+    placeholders."""
+    body = strip_generated_region(body.replace('\r\n', '\n'), SUMMARY_REGION)
+    body = strip_unfilled_person_sections(
+        strip_purpose_block(strip_generated_region(body, _SOURCES_REGION)))
+    parts = re.split(r'^## +(.+?) *$', body, flags=re.M)
+    placeholders = {'*(none yet)*', '(none yet)', PERSON_SOURCES_PLACEHOLDER}
+
+    def _words(text: str) -> str:
+        text = re.sub(r'<!--.*?-->', '', text, flags=re.S)
+        return '\n'.join(ln.rstrip() for ln in text.split('\n')
+                         if ln.strip() not in placeholders).strip()
+
+    opening = _words(re.sub(r'^# [^\n]*$', '', parts[0], count=1, flags=re.M))
+    sources, sections = '', []
+    for heading, content in zip(parts[1::2], parts[2::2]):
+        if heading.strip().lower() == 'sources':
+            sources = f'{sources}\n{_words(content)}'.strip()
+        elif _words(content):
+            sections.append((heading.strip(), _words(content)))
+    return opening, sources, sections
+
+
+def _merge_left_behind(survivor_meta: dict, merged_meta: dict,
+                       survivor_body: str, merged_body: str) -> list[str]:
+    """What the owner wrote on the merged record that the person kept lacks.
+
+    A biography he typed on the record merged away stays in that file, and no
+    page shows it again, so the merge has to say so. Lists the words he typed
+    that the kept record does not have word for word, and every field but
+    `_MERGE_HANDLED_FIELDS` whose value is missing or different there.
+    `unknown`, and a yes-or-no flag still at `false` that the kept record
+    does not carry, say nothing worth copying.
+    """
+    left: list[str] = []
+    opening, sources, sections = _merge_body_parts(merged_body)
+    kept_opening, kept_sources, kept_sections = _merge_body_parts(survivor_body)
+    if opening and opening != kept_opening:
+        left.append('the words under the title')
+    if sources and sources != kept_sources:
+        left.append('the lines typed under "Sources"')
+    for heading, text in sections:
+        if (heading.lower(), text) not in [(h.lower(), t) for h, t in kept_sections]:
+            left.append(f'"{heading}" section')
+
+    for key, value in merged_meta.items():
+        if key in _MERGE_HANDLED_FIELDS:
+            continue
+        items, kept_items = _merge_field_items(value), _merge_field_items(survivor_meta.get(key))
+        if [v.lower() for v in items] == ['false'] and not kept_items and key != 'living':
+            continue
+        if key == 'page_sections':   # one comma-separated line, or a list (SPEC §9)
+            items, kept_items = ([p.strip() for v in side for p in v.split(',') if p.strip()]
+                                 for side in (items, kept_items))
+        kept = {v.lower() for v in kept_items}
+        missing = [v for v in items if v.lower() not in kept
+                   and v.lower() not in ('unknown', 'none')]
+        if missing:
+            shown = ', '.join(missing)
+            shown = shown if len(shown) <= 100 else shown[:97].rstrip() + '...'
+            left.append(f'{_MERGE_FIELD_WORDS.get(key, key)} ({shown})')
+    return left
 
 
 def _add_name_lines(result: Result, name_plan: dict, survivor_disp: str, *,

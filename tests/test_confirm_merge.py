@@ -971,7 +971,11 @@ class MergeArchiveTests(unittest.TestCase):
         self.assertIn('Would delete the generated companion view', text)
         self.assertIn(t.name, text)
         self.assertIn(s.name, text)
-        self.assertNotIn(h.name, text)
+        # His own file is named only as staying, never for deletion.
+        deletions = [ln for ln in text.splitlines() if 'Would delete' in ln]
+        self.assertEqual(2, len(deletions))
+        self.assertNotIn(h.name, '\n'.join(deletions))
+        self.assertIn(f'the file {h.name}', text)
 
     def test_rollback_restores_deleted_views_on_rename_failure(self) -> None:
         t, s, h, keep = self._write_companions()
@@ -1158,6 +1162,98 @@ def _add_fm_lines(text: str, lines: list[str], after: str = 'name:') -> str:
             done = True
     assert done, after
     return '\n'.join(out)
+
+
+class MergeLeftBehindTests(unittest.TestCase):
+    """A biography typed on the record merged away stays in that file and no
+    page shows it again, so the merge names it and he can copy it across."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = build_archive(Path(self._tmp.name))
+        self.merged = next(self.root.rglob(f'*{MERGED}.md'))
+
+    def _messages(self, **kwargs) -> str:
+        return '\n'.join(m.text for m in run_merge(self.root, **kwargs).messages)
+
+    def _fill_in(self) -> None:
+        text = self.merged.read_text(encoding='utf-8')
+        self.merged.write_text(
+            text.replace('tier: stub', 'birth: 1873\ntags: [weaver]\ntier: stub')
+            + '\n## Biography\nHe kept bees all his life.\n\n## Stories\n*(none yet)*\n',
+            encoding='utf-8')
+
+    def test_the_merge_names_the_biography_and_estimate_it_did_not_copy(self) -> None:
+        self._fill_in()
+        words = '"Biography" section, birth estimate (1873), tags (weaver)'
+        dry = self._messages(dry_run=True)
+        self.assertIn('Would stay on the old record', dry)
+        self.assertIn(words, dry)
+        live = self._messages()
+        self.assertIn('Still on the old record, not copied', live)
+        self.assertIn(words, live)
+        self.assertNotIn('Stories', live)
+
+    def _set(self, fields: str = '', body: str | None = None) -> None:
+        text = self.merged.read_text(encoding='utf-8').replace('tier: stub', fields + 'tier: stub')
+        if body is not None:
+            text = text.split('# Thos. Hartley', 1)[0] + '# Thos. Hartley\n\n' + body
+        self.merged.write_text(text, encoding='utf-8')
+
+    def test_nothing_is_said_when_nothing_is_left_behind(self) -> None:
+        self._set('sex: unknown\nno_known_children: false\n', body='')
+        self.assertNotIn('on the old record', self._messages())
+
+    def test_every_field_he_filled_in_is_listed_even_one_no_tool_knows(self) -> None:
+        self._set('summary: He kept bees.\nsex: F\nno_known_children: true\n'
+                  'page_sections: map, roles\nface_tags: ["Tom H."]\nguild: Weavers\n', body='')
+        said = self._messages(dry_run=True)
+        for words in ('summary (He kept bees.)', 'sex (F)', 'no_known_children (true)',
+                      'page_sections (map, roles)', 'face_tags (Tom H.)', 'guild (Weavers)'):
+            self.assertIn(words, said)
+        for machine in ('created (', 'tier (', 'aliases (', 'external_ids (', 'relationships ('):
+            self.assertNotIn(machine, said)
+
+    def test_words_outside_the_sections_are_listed(self) -> None:
+        self._set(body='He came by the northern road.\n\n## Sources\n'
+                  '<!-- GENERATED-BEGIN sources-index by sources-index on 2026-12-17 -->\n'
+                  '- A list the tool wrote\n<!-- GENERATED-END sources-index -->\n\n'
+                  '- His pension file, not yet scanned\n')
+        self.assertIn('the words under the title, the lines typed under "Sources"', self._messages())
+
+    def test_his_separate_research_file_is_listed(self) -> None:
+        self._set(body='')
+        research = self.merged.with_name('hartley__thos_research_P-bbbbbbbbbb.md')
+        research.write_text('---\nid: P-bbbbbbbbbb\n---\n\n## Research Notes\n\n'
+                            'Try the Breton Co. deeds.\n', encoding='utf-8')
+        mine = self.merged.with_name('hartley__thos_view_timeline_P-bbbbbbbbbb.md')
+        mine.write_text('# My own timeline\n\n1890 moved west.\n', encoding='utf-8')
+        words = f'the file {research.name}, the file {mine.name}'
+        self.assertIn(words, self._messages(dry_run=True))
+        self.assertIn(words, self._messages())
+        self.assertTrue(research.is_file() and mine.is_file())
+
+    def test_a_research_file_nobody_wrote_in_is_not_listed(self) -> None:
+        from _lib import render_research_content
+        self._set(body='')
+        self.merged.with_name('hartley__thos_research_P-bbbbbbbbbb.md').write_text(
+            render_research_content('p-bbbbbbbbbb', self.root), encoding='utf-8')
+        self.assertNotIn('on the old record', self._messages())
+
+    def test_the_tools_own_words_are_not_listed(self) -> None:
+        from _lib import render_person_body_scaffold
+        self._set(body=render_person_body_scaffold('Thos. Hartley').split('\n', 2)[2])
+        self.assertNotIn('on the old record', self._messages())
+
+    def test_a_section_the_kept_record_already_has_word_for_word_is_not_listed(self) -> None:
+        kept = next(self.root.rglob(f'*{SURVIVOR}.md'))
+        kept.write_text(kept.read_text(encoding='utf-8')
+                        + '\n## Biography\nHe kept bees.\n', encoding='utf-8')
+        self._set(body='## Biography\nHe kept bees.\n\n## Stories\nThe flood.\n')
+        said = self._messages()
+        self.assertNotIn('Biography', said)
+        self.assertIn('"Stories" section', said)
 
 
 class MergeNameFieldTests(unittest.TestCase):

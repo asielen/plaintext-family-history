@@ -2315,6 +2315,8 @@ class PersonNewVerbsCliTests(unittest.TestCase):
             ['person', 'relate', CURATED_PID, '--parent', TARGET_PID, '--root', str(self.root)])
         self.assertEqual(rc, 0)
         self.assertIn('Recorded', out)
+        # `fha claim new` cannot write a family tie, so it must not send him there.
+        self.assertNotIn('`fha claim` records a sourced tie', out)
         self.assertIn('type: parent', self.curated.read_text(encoding='utf-8'))
 
     def test_relate_requires_exactly_one_relation_flag(self) -> None:

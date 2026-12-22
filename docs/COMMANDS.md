@@ -2051,7 +2051,7 @@ mirrored entry on the second person (parent<->child flips; sibling/spouse
 mirror as themselves). --working-answer names the question entry that says
 why the guess is believed and what would settle it. This is always an
 unsourced belief; a sourced tie comes from an accepted relationship claim,
-filed with `fha claim`.
+written in that source's record and accepted with `fha claim`.
 ```
 
 | Argument | What it does |

@@ -429,7 +429,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    render_stub_content       - the stub frontmatter text `fha stubs`/`fha person new` write
 #
 #  Purpose blocks (SPEC §16a, #75) - the visible "what is this file" blockquote
-#    PERSON_PURPOSE_BLOCK, SOURCE_PURPOSE_BLOCK, RESEARCH_PURPOSE_BLOCK,
+#    PERSON_PURPOSE_BLOCK, SOURCE_PURPOSE_BLOCK, PROOF_PURPOSE_BLOCK, RESEARCH_PURPOSE_BLOCK,
 #    VIEW_PURPOSE_BLOCKS - the wording, one per record/view kind (RESEARCH_
 #                                 PURPOSE_BLOCK is folded into the research
 #                                 template/fallback below, not stamped by a
@@ -445,6 +445,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 never actually written (#125) - the site/export publish check
 #    strip_unfilled_person_sections - cut every such section (heading and all) out of a
 #                                 profile body about to be published (`fha wikitree`/`fha packet`)
+#    strip_purpose_block        - cut the notice at the top of a person, source, proof or
+#                                 research record, however it is wrapped, and nothing he
+#                                 typed beside it
 #    render_person_body_scaffold - full body for a BRAND-NEW record (`fha person new`/`fha stubs`)
 #    ensure_person_body_sections - ADDITIVELY backfill a pre-#76 record's missing pieces
 #                                 (`fha person promote`); never touches what is already there
@@ -28791,6 +28794,16 @@ SOURCE_PURPOSE_BLOCK = (
     "below is yours to correct and add to."
 )
 
+# The first thing he reads in a new proof. The ordinary source block says
+# `fha process` made the file for one piece of evidence, which is not true
+# here.
+PROOF_PURPOSE_BLOCK = (
+    "> **This proof argument - yours to write.** Your reasoning, in your own "
+    "words, on one question the records do not answer by themselves. "
+    "`fha source new` started this file; everything below is yours to write "
+    "and correct."
+)
+
 # #75's stated scope names the `_research` companion explicitly alongside
 # person/source records - it is optional (#76: no longer auto-created), but
 # when one does exist it is scaffolding for the working archive exactly like
@@ -29135,6 +29148,55 @@ def strip_unfilled_person_sections(body: str) -> str:
 # (which would false-NEGATIVE on a block a human lightly reworded, and insert
 # a confusing duplicate).
 _PERSON_PURPOSE_SIGNATURE = "This person's record"
+
+
+# The notices as records carry them: today's words, and for a person the
+# first form (#76) and the short one SPEC §16's example shows; a source also
+# has the one its template opens with. Records also have them wrapped by hand
+# or by an editor, so they are matched on their words.
+_PURPOSE_TEXTS = (
+    PERSON_PURPOSE_BLOCK.removeprefix('> '),
+    "**This person's record - yours to write.** The main page for this person: "
+    "summary, biography, relationships. The `## Sources` list below is generated - "
+    "regenerate it with `fha views sources-index`, never edit it by hand. Everything "
+    "else here is yours; working notes go in `## Research Notes` below, or in a "
+    "separate `_research` file if this person's research grows large enough to want "
+    "one of its own.",
+    "**This person's record - yours to write.** The main page for this person: "
+    "summary, biography, relationships. The summary lines under this note and the "
+    "`## Sources` list are generated; everything else here is yours.",
+    SOURCE_PURPOSE_BLOCK.removeprefix('> '),
+    "**This source's record - yours to write.** The citation and claims for one piece "
+    "of evidence. Everything below is yours to correct and add to.",
+    PROOF_PURPOSE_BLOCK.removeprefix('> '),
+    RESEARCH_PURPOSE_BLOCK.removeprefix('> '),
+)
+_PURPOSE_END = r'[ \t]*(?:(?P<end>\r?\n|\Z)(?P<gap>[ \t]*\r?\n)?)?'
+_PURPOSE_RE = re.compile(
+    r'^>[ \t]*(?:' + '|'.join(
+        r'(?:[ \t]+|[ \t]*\r?\n>[ \t]*)'.join(re.escape(w) for w in text.split())
+        for text in _PURPOSE_TEXTS)
+    + ')' + _PURPOSE_END, re.M)
+_PURPOSE_OPENING_RE = re.compile(
+    r"^>[ \t]*\*\*This (?:person's record|source's record|person's research workspace|"
+    r"proof argument) - yours to write\.\*\*" + _PURPOSE_END, re.M)
+
+
+def strip_purpose_block(body: str) -> str:
+    """`body` without the notice tools write at the top of a person, source,
+    proof or research record, for a copy that leaves the archive.
+
+    Only the notice's own words go: a quotation typed on the next `>` line is
+    his, and stays with its citation. A notice someone reworded loses its
+    opening words and keeps the rest."""
+    def _cut(m: re.Match) -> str:
+        if m['end'] is None:
+            return '> '     # his words follow on the same line
+        # One blank line is left where there was one on each side.
+        above = m.string[:m.start()].split('\n')[-2:-1]
+        return '' if not above or not above[0].strip() else m['gap'] or ''
+
+    return _PURPOSE_OPENING_RE.sub(_cut, _PURPOSE_RE.sub(_cut, body))
 
 
 def render_person_body_scaffold(name: str) -> str:

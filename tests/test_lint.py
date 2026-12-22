@@ -1256,6 +1256,13 @@ class NeedsSourcingBacklogTests(unittest.TestCase):
         listed = [l for l in backlog if "provisional death: '1941~'" in l]
         self.assertEqual(len(listed), 1, backlog)
 
+    def test_a_merged_away_record_is_not_listed(self) -> None:
+        # The estimate left on a merged record can never be cleared: every
+        # record he files counts for the person kept.
+        backlog = self._backlog(
+            'living: false\nbirth: 1873\nstatus: merged\nmerged_into: P-2222222222\n')
+        self.assertFalse([l for l in backlog if 'provisional' in l], backlog)
+
     def test_living_person_provisional_birth_is_still_listed(self) -> None:
         backlog = self._backlog('living: true\nbirth: 1985~\n')
         self.assertTrue([l for l in backlog if "provisional birth: '1985~'" in l])
