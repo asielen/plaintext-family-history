@@ -3033,6 +3033,10 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
 @media (max-width: 40rem) { .map-layout { grid-template-columns: minmax(0, 1fr); } }
 .map-svg { display: block; width: 100%; height: auto; background: var(--surface);
            border: var(--border); border-radius: var(--radius-md); cursor: grab; }
+/* The page scrolls past the map; two fingers zoom it, and once it is zoomed
+   in one finger moves it (fha-map.js). */
+.map-canvas .map-svg { touch-action: pan-x pan-y; }
+.map-canvas .map-svg.is-zoomed { touch-action: none; }
 .map-land { fill: var(--surface-sunken); stroke: var(--rule-strong); stroke-width: 0.6;
             vector-effect: non-scaling-stroke; }
 .map-borders { fill: none; stroke: var(--rule-strong); stroke-width: 0.6;
