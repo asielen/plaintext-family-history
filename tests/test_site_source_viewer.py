@@ -371,7 +371,12 @@ class RecordViewerBrowserTests(_Record):
   window.addEventListener('error', function (ev) { fail(ev.error || ev.message); });
   function chip() { var c = q('[data-viewer-chip]'); return c ? c.textContent : null; }
   function reading() { return qa('.tr-page').map(function (h) { return h.classList.contains('is-reading'); }); }
-  var early = {stage: q('[data-viewer-stage]').offsetHeight, img: q('[data-viewer-stage] img').offsetHeight};
+  // How tall the picture's stage is and where the words after it start.
+  function room() {
+    var stage = q('[data-viewer-stage]'), after = q('.ws-table').getBoundingClientRect();
+    return {stage: stage.offsetHeight, bottom: Math.round(after.bottom + scrollY)};
+  }
+  var early = room();
   var steps0 = history.length;
   window.early = early;
   var i = 0;
@@ -537,10 +542,20 @@ class RecordViewerBrowserTests(_Record):
 
     def test_nothing_moves_while_the_picture_loads(self):
         self.seed()
-        out = self.chrome('function () { done({early: window.early, now: {stage: q("[data-viewer-stage]").offsetHeight, '
-                          'img: q("[data-viewer-stage] img").offsetHeight}}); }')
-        self.assertEqual(out['early'], out['now'])
-        self.assertGreater(out['now']['img'], 100)
+        # The stage keeps its height and what follows it stays put, whether
+        # or not the picture has arrived by the first look. Taking the
+        # picture away gives the not yet arrived case every time: it then
+        # has no height of its own, as on a slow connection.
+        out = self.chrome('''
+          function () { var img = q('[data-viewer-stage] img');
+                        var o = {early: window.early, now: room(), img: img.offsetHeight};
+                        img.removeAttribute('src'); img.removeAttribute('alt');
+                        o.bare = img.offsetHeight; o.waiting = room(); done(o); }''')
+        self.assertGreater(out['img'], 100)
+        self.assertLess(out['bare'], 10)
+        self.assertGreater(out['now']['stage'], out['img'])
+        self.assertEqual(out['early']['stage'], out['now']['stage'])
+        self.assertEqual(out['waiting'], out['now'])
 
     def test_the_keys_work_on_the_scan(self):
         self.seed()

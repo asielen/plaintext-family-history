@@ -31,6 +31,11 @@
     <span class="ctl ctl-picker">{{ icon('person') }}<label class="visually-hidden" for="fha-map-journey">Follow one person's moves</label><input id="fha-map-journey" type="search" autocomplete="off" spellcheck="false" placeholder="Type a name"></span>
   </div>
   {%- endif %}
+  {#- The same zoom buttons, in the same corner, as the Charts page. #}
+  <p class="chart-zoom" id="fha-map-zoom" hidden>
+    {{ parts.icon_button('zoom', 'Zoom in', data={'map-zoom': 'in'}) }}
+    {{ parts.icon_button('zoom-out', 'Zoom out', data={'map-zoom': 'out'}) }}
+  </p>
   <div class="map-layout">
     <div id="fha-map" class="map-canvas" role="region" aria-label="Map of the family's places" hidden></div>
     <div id="fha-map-panel" class="map-panel" aria-live="polite" hidden>
