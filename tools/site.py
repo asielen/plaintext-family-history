@@ -971,7 +971,12 @@ _DERIVATIVE_CACHE_DIR = Path('.cache') / 'site-derivatives'
 # Bump this whenever `_make_derivative`, or anything else that decides a
 # derivative's bytes, changes: every picture saved under the old number is then
 # made again from its original (and pruned), never reused.
-_DERIVATIVE_RECIPE_VERSION = 2
+# 3: no comment written inside the original reaches the copy.
+_DERIVATIVE_RECIPE_VERSION = 3
+# Recipe 2 made the same bytes, except that an original's own comment came
+# along. A copy it saved is kept when it holds none (`_holds_only_the_picture`),
+# so an update does not decode a whole library again.
+_DERIVATIVE_RECIPE_WITH_COMMENTS = 2
 # An original modified this recently is not saved for reuse. Size and
 # modified-time are the whole freshness test, and a second edit inside one
 # timestamp tick (2 s on a FAT-formatted USB drive) can leave both unchanged.
@@ -4161,10 +4166,30 @@ def _picture_made(src: Path, max_px: int, suffix: str,
         turn = _EXIF_UPRIGHT.get(to_apply)
         if turn is not None:
             im = im.transpose(turn)
+        # Nothing written inside the original goes along: no place, no camera
+        # data, no caption. Pillow leaves Exif, XMP and IPTC out of a JPEG by
+        # itself but copies a comment from `info`, where a JPEG's, GIF's, PNG's
+        # or JPEG 2000's own comment is read into.
+        im.info = {}
         buf = io.BytesIO()
-        # Re-save without the original info dict, so no EXIF/GPS survives.
         im.save(buf, format=Image.registered_extensions()[suffix.lower()])
     return buf.getvalue()
+
+
+def _holds_only_the_picture(data: bytes) -> bool:
+    """Whether a saved web copy is a JPEG with nothing beside its picture: no
+    comment and no metadata block other than the plain JFIF header."""
+    if data[:2] != b'\xff\xd8':
+        return False
+    pos = 2
+    while data[pos:pos + 1] == b'\xff' and pos + 4 <= len(data):
+        marker = data[pos + 1]
+        if marker == 0xDA:
+            return True                         # the picture itself starts here
+        if marker == 0xFE or 0xE1 <= marker <= 0xEF:
+            return False
+        pos += 2 + int.from_bytes(data[pos + 2:pos + 4], 'big')
+    return False
 
 
 def _make_derivative(src: Path, dest: Path, max_px: int = _DERIVATIVE_MAX_PX,
@@ -5422,16 +5447,30 @@ class _DerivativeCache:
         except OSError:
             return False
 
-    def fetch_legacy(self, src: Path, st: os.stat_result, max_px: int, suffix: str) -> bytes | None:
-        """The picture a build from before #240 saved for `src`, or None.
-        Those notes named the original by its full path; when that path, size
-        and time still match, the picture is as good as ever, and the caller
-        saves it again under its new name. Without this the first build after
-        an update would make every picture again. A legacy note that does not
-        check out is just a miss, never reported: it is pruned as unreusable
-        at the end of the build either way."""
+    def fetch_legacy(self, src: Path, st: os.stat_result, max_px: int, suffix: str,
+                     crop: tuple[float, float, float, float] | None = None) -> bytes | None:
+        """The picture an earlier version of the tools saved for `src`, or None.
+
+        A recipe 2 copy is the picture this build would make, unless the
+        original's comment came along in it: then it is a miss, and the
+        picture is made again from the original. Builds from before #240 named
+        the original by its full path, and their copies count when that path,
+        size and time still match. The caller saves what is found again under
+        its new name. Without this the first build after an update would make
+        every picture again. A legacy note that does not check out is just a
+        miss, never reported: it is pruned as unreusable at the end of the
+        build either way."""
+        older = {**self.entry_fields(src, st, max_px, suffix, crop),
+                 'recipe': _DERIVATIVE_RECIPE_WITH_COMMENTS}
+        data = self._fetch(self.entry_key(older), older, _NOTE_FIELD_TYPES, report=False)
+        if data is None and crop is None:
+            data = self._fetch_by_full_path(src, st, max_px, suffix)
+        return data if data is not None and _holds_only_the_picture(data) else None
+
+    def _fetch_by_full_path(self, src: Path, st: os.stat_result, max_px: int, suffix: str) -> bytes | None:
+        """The picture a build from before #240 saved for `src`, or None."""
         fields = {
-            'recipe': _DERIVATIVE_RECIPE_VERSION,
+            'recipe': _DERIVATIVE_RECIPE_WITH_COMMENTS,
             'pillow': _PIL_VERSION,
             'source': os.path.abspath(src),
             'size': st.st_size,
@@ -5439,12 +5478,11 @@ class _DerivativeCache:
             'max_px': max_px,
             'format': suffix.lower(),
         }
-        return self._fetch(self.entry_key(fields), fields, _LEGACY_NOTE_FIELD_TYPES)
+        return self._fetch(self.entry_key(fields), fields, _LEGACY_NOTE_FIELD_TYPES, report=False)
 
-    def _fetch(self, key: str, fields: dict, shape: dict) -> bytes | None:
-        """`fetch`, for a note of either shape; only a current-shape entry
-        that fails its checks counts as damaged."""
-        report = shape is _NOTE_FIELD_TYPES
+    def _fetch(self, key: str, fields: dict, shape: dict, *, report: bool = True) -> bytes | None:
+        """`fetch`, for a note of either shape; only a current entry that
+        fails its checks counts as damaged (`report`)."""
         note_path = self.dir / f'{key}.json'
         try:
             note = self._read_note(note_path, shape)
@@ -14396,7 +14434,7 @@ class _SiteBuilder:
             return False   # already known not to work this build: leave it off
         data = cache.fetch(key, fields)
         if data is None:
-            data = (cache.fetch_legacy(src, st, max_px, dest.suffix) if crop is None else None)
+            data = cache.fetch_legacy(src, st, max_px, dest.suffix, crop)
             if data is not None:
                 cache.save(key, fields, data)   # under its new name, for next time
         if data is not None:
