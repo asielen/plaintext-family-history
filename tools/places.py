@@ -114,7 +114,9 @@ CODE MAP
     _filled_hierarchy, _proposed_alt_names : what a hit adds besides coordinates
     _locate_place_block                    : one `- id:` block's line span (shared grammar)
     _value_is_empty, _apply_geocode_to_yaml : surgical places.yaml block edit
-    _geocode_registry                      : every proposal written in, and checked
+    _place_spans, _place_block_end         : every block's span in one pass, for a batch
+    _geocode_registry, _geocode_edits      : every proposal written in, and checked
+    _geocode_split                         : the proposals that can be written, and why not the rest
     _place_block_text                      : block snapshot, rechecked after the yes
     _hierarchy_is_one_plain_line           : is a hierarchy safe to rewrite (no comment)
     _prepare_gazetteer, _load_countries    : download/import what the places need
@@ -138,6 +140,7 @@ CODE MAP
   Registry write-backs (set / note)
     _key_span, _set_block_key              - one key's span within a block; replace/insert
     _bracket_list                          - a list written in brackets, and its comments
+    _note_text_problem                     - a pasted note the file cannot hold, said plainly
     _same_note, _entry_field               - what an edit must leave, for the check every
                                              write passes (_lib.places_registry_edit_problem)
     _list_lines, _history_value            - a list's new lines, kept entries word for word
@@ -1624,6 +1627,12 @@ def _block_indent(lines: list[str], start: int, end: int) -> str:
     return '  '
 
 
+# A file saved with a byte-order mark carries it before the first entry.
+_PLACE_ID_LINE_RE = re.compile(
+    r'^(?:\N{ZERO WIDTH NO-BREAK SPACE})?\s*-\s+id:\s*'
+    r'([PSCLHpsclh]-[0-9a-hjkmnp-tv-z]{10})\s*(?:#.*)?$')
+
+
 def _locate_place_block(lines: list[str], place_id: str) -> tuple[int, int] | None:
     """[start, end) line span of the `- id:` block for `place_id`, or None.
 
@@ -1634,26 +1643,34 @@ def _locate_place_block(lines: list[str], place_id: str) -> tuple[int, int] | No
     (both valid YAML). A deeper-indented dash is a nested alt_names/history
     item inside the block, never a sibling, so it never ends the block."""
     pid = normalize_id(place_id)
-    # A file saved with a byte-order mark carries it before the first entry.
-    id_re = re.compile(r'^(?:\N{ZERO WIDTH NO-BREAK SPACE})?\s*-\s+id:\s*([PSCLHpsclh]-[0-9a-hjkmnp-tv-z]{10})\s*(?:#.*)?$')
-    start = None
     for i, line in enumerate(lines):
-        m = id_re.match(line)
+        m = _PLACE_ID_LINE_RE.match(line)
         if m and normalize_id(m.group(1)) == pid:
-            start = i
-            break
-    if start is None:
-        return None
+            return i, _place_block_end(lines, i)
+    return None
+
+
+def _place_spans(lines: list[str]) -> dict[str, tuple[int, int]]:
+    """Every place's `_locate_place_block` span by id, in one pass, for a
+    batch: looking each place up on its own reads the file once per place."""
+    out: dict[str, tuple[int, int]] = {}
+    for i, line in enumerate(lines):
+        m = _PLACE_ID_LINE_RE.match(line)
+        if m and (pid := normalize_id(m.group(1))) not in out:
+            out[pid] = (i, _place_block_end(lines, i))
+    return out
+
+
+def _place_block_end(lines: list[str], start: int) -> int:
+    """Where the block whose `- id:` line is `start` ends (`_locate_place_block`)."""
     # Measured after the byte-order mark: before it, an indented list reads
     # as indent 0 and the next entries would fall inside this one's block.
     start_indent = len(re.match(r'^(\s*)', lines[start].lstrip(chr(0xFEFF))).group(1))
-    end = len(lines)
     for j in range(start + 1, len(lines)):
         m = re.match(r'^(\s*)-\s', lines[j])
         if m and len(m.group(1)) <= start_indent:
-            end = j
-            break
-    return start, end
+            return j
+    return len(lines)
 
 
 _EMPTY_VALUE_COMMENT_RE = re.compile(
@@ -1747,17 +1764,46 @@ def _apply_geocode_to_yaml(
 def _geocode_registry(text: str, proposals: list[dict]) -> tuple[str, str | None]:
     """The registry with every proposal written into it, and why that must not
     be written (`_lib.places_registry_edit_problem`) or None."""
-    new_text = text
+    lines = text.splitlines()
     changes: dict[str, dict] = {}
+    # From the last block up, so the spans above stay true.
+    for (start, end), _old, new_block, pid, change in sorted(
+            _geocode_edits(lines, proposals), key=lambda e: e[0], reverse=True):
+        lines[start:end] = new_block.splitlines()
+        changes[pid] = change
+    new_text = '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
+    return new_text, places_registry_edit_problem(text, new_text, changes)
+
+
+def _geocode_edits(lines: list[str], proposals: list[dict]) -> list[tuple]:
+    """(span, block, new block, place id, {field: wanted}) for each proposal,
+    each worked out on its own block and never on the whole file."""
+    spans = _place_spans(lines)
+    out = []
     for p in proposals:
-        new_text, _ = _apply_geocode_to_yaml(
-            new_text, p['place_id'], p['lat'], p['lon'], p['alt_names'], p['hierarchy'])
-        change = changes[p['place_id']] = {'coords': [p['lat'], p['lon']]}
+        span = spans.get(normalize_id(p['place_id']))
+        if span is None:
+            continue
+        block = '\n'.join(lines[span[0]:span[1]]) + '\n'
+        new_block, _ = _apply_geocode_to_yaml(
+            block, p['place_id'], p['lat'], p['lon'], p['alt_names'], p['hierarchy'])
+        change = {'coords': [p['lat'], p['lon']]}
         if p['hierarchy']:
             change['hierarchy'] = p['hierarchy']
-        if p['alt_names'] and not _entry_field(text, p['place_id'], 'alt_names'):
+        if p['alt_names'] and not _entry_field(block, p['place_id'], 'alt_names'):
             change['alt_names'] = list(p['alt_names'])
-    return new_text, places_registry_edit_problem(text, new_text, changes)
+        out.append((span, block, new_block, p['place_id'], change))
+    return out
+
+
+def _geocode_split(text: str, proposals: list[dict]) -> tuple[list[dict], list[tuple[dict, str]]]:
+    """(the proposals this can write, [(proposal, why not)]), asked when the
+    whole batch may not be written. Each entry is checked as a registry of
+    its own, so finding the odd one out never reads the whole file again."""
+    why = {pid: places_registry_edit_problem(old, new, {pid: change})
+           for _span, old, new, pid, change in _geocode_edits(text.splitlines(), proposals)}
+    return ([p for p in proposals if not why.get(p['place_id'])],
+            [(p, why[p['place_id']]) for p in proposals if why.get(p['place_id'])])
 
 
 def _place_block_text(text: str, place_id: str) -> str | None:
@@ -2118,27 +2164,31 @@ def run_geocode(
         # run began (the index the proposals came from matched it then).
         text = start_text
         kept = []
+        lines = text.splitlines()
+        spans = _place_spans(lines)
         for p in proposals:
-            if p['hierarchy'] and not _hierarchy_is_one_plain_line(text, p['place_id']):
+            span = spans.get(normalize_id(p['place_id']))
+            p['block'] = None if span is None else '\n'.join(lines[span[0]:span[1]])
+            if p['hierarchy'] and not _hierarchy_is_one_plain_line(p['block'] or '', p['place_id']):
                 # A hierarchy carrying a hand comment, or written over several
                 # lines, is not rewritten: the comment would be lost.
                 p['hierarchy'] = None
-            p['block'] = _place_block_text(text, p['place_id'])
             if p['block'] is not None:
                 kept.append(p)
             else:
                 messages.append(f'{p["place_id"]} ({p["name"]}) is in the index but not in '
                                 'places.yaml; run `fha index` and try again.')
         if kept and _geocode_registry(text, kept)[1]:
-            # One entry written in a way this cannot edit must not stop the rest.
-            safe = []
-            for p in kept:
-                problem = _geocode_registry(text, [p])[1]
-                if problem is None:
-                    safe.append(p)
-                else:
-                    messages.append(f'{p["place_id"]} ({p["name"]}): {problem}')
-            kept = safe
+            # One entry written in a way this cannot edit must not stop the
+            # rest; a file unreadable as it stands stops them all.
+            problem = places_registry_edit_problem(text, text)
+            if problem is None:
+                kept, refused = _geocode_split(text, kept)
+                messages.extend(f'{p["place_id"]} ({p["name"]}): {why}' for p, why in refused)
+                problem = _geocode_registry(text, kept)[1] if kept else None
+            if problem:
+                messages.append(f'ERROR: {problem}')
+                return _geo_result('failed', 0, messages)
         report['proposals'] = proposals = kept
 
     if proposals:
@@ -2164,8 +2214,11 @@ def run_geocode(
                                 'changed; check the file is not open elsewhere and retry.')
                 return _geo_result('failed', 0, messages)
             still = []
+            lines = text.splitlines()
+            spans = _place_spans(lines)
             for p in proposals:
-                if _place_block_text(text, p['place_id']) != p['block']:
+                start, end = spans.get(normalize_id(p['place_id']), (0, 0))
+                if '\n'.join(lines[start:end]) != p['block']:
                     messages.append(f'{p["place_id"]} ({p["name"]}) changed in places.yaml '
                                     'while the question was open, so it was left as it is. '
                                     f'Run `fha index`, then `fha places geocode --place '
@@ -3466,6 +3519,21 @@ def _place_write_result(archive_root: Path, place_id: str) -> tuple[Result, str 
     return result, text, None
 
 
+def _note_text_problem(notes: str) -> str | None:
+    """Why `notes:` cannot hold this text, or None. A pasted note may carry a
+    character the file reads as a line break or cannot hold at all, and a first
+    line that starts with spaces sets the indent of the whole block."""
+    if odd := re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029]|\r(?!\n)', notes):
+        near = ' '.join(notes[max(0, odd.start() - 20):odd.start()].split())
+        return ("the note's text holds a hidden character (U+%04X%s) that places.yaml cannot "
+                'keep. Nothing was written. Type that spot again as an ordinary space or a new '
+                'line.' % (ord(odd.group()[0]), f', after "{near}"' if near else ''))
+    if notes[:1].isspace():
+        return ("the note's text starts with spaces. Nothing was written. Take the spaces at "
+                'its start away, then run this again.')
+    return None
+
+
 def _same_note(wanted: str):
     """A test for `notes:`: the wanted text, line ends aside (a block scalar
     is written without trailing spaces and reads back with a last newline)."""
@@ -3669,7 +3737,9 @@ def run_place_set(
         if cleaned or any(re.match(rf'^{re.escape(indent)}alt_names:', ln)
                           for ln in block):
             shared = _names_of_other_places(text, place_id, cleaned)
-            changes['alt_names'] = cleaned
+            # Compared as trimmed text: a hand-written `- 1905` reads as a number.
+            changes['alt_names'] = lambda now: (
+                isinstance(now, list) and [str(n).strip() for n in now] == cleaned)
             span = _key_span(block, 'alt_names', indent)
             if cleaned and span is not None and span[1] - span[0] > 1 and re.match(
                     r'\s*alt_names:\s*(#.*)?$', block[span[0]]):
@@ -3706,7 +3776,8 @@ def run_place_set(
             value_lines = _list_lines(block, 'history', indent, history_entries,
                                       _history_value, dumped)
         if not history_entries:
-            value_lines = [f'{indent}history: []']
+            note = in_brackets['history'][1] if 'history' in in_brackets else ''
+            value_lines = [f'{indent}history: []' + (f'  {note}' if note else '')]
         # Same no-op guard as alt_names above: clearing a history that was
         # never recorded writes nothing.
         if history_entries or any(re.match(rf'^{re.escape(indent)}history:', ln)
@@ -3814,6 +3885,8 @@ def run_place_edit_note(
     notes_entries[found] = '\n'.join(
         ln.rstrip('\r') for ln in text.strip('\n').split('\n'))
     new_value = '\n\n'.join(notes_entries)
+    if problem := _note_text_problem(new_value):
+        return result_fail(result, 'refused', problem)
 
     lines = registry_text.splitlines()
     start, end = _locate_place_block(lines, pid)
@@ -3869,6 +3942,8 @@ def run_place_note(
 
     stamp = datetime.date.today().isoformat()
     new_value = (old_notes + '\n\n' if old_notes else '') + f'{stamp}: {note_body}'
+    if problem := _note_text_problem(new_value):
+        return result_fail(result, 'refused', problem)
 
     lines = registry_text.splitlines()
     start, end = _locate_place_block(lines, pid)

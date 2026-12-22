@@ -14139,6 +14139,10 @@ def places_registry_edit_problem(old: str, new: str, changes: dict[str, dict] | 
     with only `changes` made ({place id: {field: wanted}}, `wanted` a value, a
     test taking the new value, or None for a field taken off) and the entries
     of `added` at the end."""
+    # YAML reads a last "notes: |" block as "a" when the file has no final
+    # newline and as "a\n" when it has: both texts are read with one, so an
+    # entry written after that block is not taken for a change to it.
+    old, new = (t if not t or t.endswith('\n') else t + '\n' for t in (old, new))
     try:
         before = safe_load_yaml(old)
     except yaml.YAMLError as e:

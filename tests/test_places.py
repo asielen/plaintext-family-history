@@ -1955,6 +1955,92 @@ class PlaceSetNoteTests(unittest.TestCase):
         bad = {**good, 'place_id': 'L-7c1a9f4e22', 'hierarchy': None}
         self.assertIn('Nothing was written', places._geocode_registry(text, [bad])[1])
 
+    def test_a_registry_with_no_final_newline_takes_every_edit(self) -> None:
+        # YAML reads the last "notes: |" as "a" without a newline after it and
+        # as "a\n" with one. That is the same note, never a change to refuse.
+        text = ('- id: l-7c1a9f4e22\n  name: Fairview\n'
+                '- id: l-9999999999\n  name: Elsewhere\n  notes: |\n    a fictional town')
+        self.assertIsNone(places._appended_registry(
+            text, ['- id: l-5w7p2y4s9f', '  name: Easton'])[1])
+        self.assertIsNone(places._geocode_registry(text, [
+            {'place_id': pid, 'lat': 1.5, 'lon': 2.5, 'alt_names': ['Else'], 'hierarchy': None}
+            for pid in ('l-7c1a9f4e22', 'l-9999999999')])[1])
+        for pid in ('l-7c1a9f4e22', 'l-9999999999'):
+            for change in ({'coords': '40.1, -95.0'}, {'aka': ['Else']}, {'kind': 'town'}):
+                with self.subTest(pid=pid, change=change):
+                    self.registry.write_text(text, encoding='utf-8', newline='')
+                    result = places.run_place_set(self.root, pid, **change)
+                    self.assertTrue(result.ok, result.messages)
+                    self.assertEqual(self._parsed()['l-9999999999']['notes'].strip(),
+                                     'a fictional town')
+
+    def _counting_whole_reads(self, text: str):
+        """Counts the times the registry `text`, or an edit of it, is parsed."""
+        import _lib
+        real, reads = _lib.safe_load_yaml, []
+
+        def counted(stream):
+            if isinstance(stream, str) and len(stream) > len(text) // 4:
+                reads.append(1)
+            return real(stream)
+        return reads, (mock.patch.object(_lib, 'safe_load_yaml', counted),
+                       mock.patch.object(places, 'safe_load_yaml', counted))
+
+    def test_geocoding_many_places_reads_the_registry_a_few_times(self) -> None:
+        # Read once per place, 2,000 places took over four minutes.
+        ids = [f'l-{n:010d}' for n in range(200)]
+        text = ''.join(f'- id: {pid}\n  name: Lakeside {n}\n' for n, pid in enumerate(ids))
+        for n in range(0, 200, 10):       # a layout the writer cannot edit
+            text = text.replace(f'  name: Lakeside {n}\n',
+                                f'  name: Lakeside {n}\n  coords:\n    - 1\n    - 2\n')
+        proposals = [{'place_id': pid, 'lat': 1.5, 'lon': 2.5, 'alt_names': [f'Else {n}'],
+                      'hierarchy': None} for n, pid in enumerate(ids)]
+        reads, patches = self._counting_whole_reads(text)
+        with patches[0], patches[1]:
+            self.assertIsNotNone(places._geocode_registry(text, proposals)[1])
+            safe, refused = places._geocode_split(text, proposals)
+            new_text, problem = places._geocode_registry(text, safe)
+        self.assertIsNone(problem)
+        self.assertEqual([p['place_id'] for p, _why in refused], ids[::10])
+        self.assertIn('Nothing was written', refused[0][1])
+        self.assertEqual(new_text.count('coords: [1.5, 2.5]'), 180)
+        self.assertLessEqual(len(reads), 8)
+
+    def test_a_name_of_digits_or_with_outer_spaces_can_be_given_back(self) -> None:
+        for lines in ('  alt_names:\n    - 1905\n    - " Fairview City "\n',
+                      '  alt_names: [1905, " Fairview City "]\n'):
+            with self.subTest(lines=lines):
+                self._written_as('alt_names', lines)
+                result = places.run_place_set(self.root, 'L-7c1a9f4e22',
+                                              aka=['1905', 'Fairview City', 'Fair View'])
+                self.assertTrue(result.ok, result.messages)
+                self.assertEqual(
+                    [str(n).strip() for n in self._parsed()['L-7c1a9f4e22']['alt_names']],
+                    ['1905', 'Fairview City', 'Fair View'])
+
+    def test_a_note_yaml_cannot_hold_is_named_as_the_problem(self) -> None:
+        before = self.registry.read_bytes()
+        for odd in ('\x0b', '\x0c', '\r', '\x85', '\u2028'):
+            for call in (lambda t: places.run_place_note(self.root, 'L-7c1a9f4e22', t),
+                         lambda t: places.run_place_edit_note(
+                             self.root, 'L-7c1a9f4e22', 'fictional town', t)):
+                with self.subTest(odd=odd):
+                    result = call(f'Platted{odd}1858.')
+                    self.assertFalse(result.ok)
+                    self.assertIn("the note's text", result.messages[-1].text)
+        result = places.run_place_edit_note(self.root, 'L-7c1a9f4e22', 'fictional town',
+                                            '   Platted 1858.\nOn the river.')
+        self.assertFalse(result.ok)
+        self.assertIn('starts with spaces', result.messages[-1].text)
+        self.assertEqual(self.registry.read_bytes(), before)
+        self.assertTrue(places.run_place_note(self.root, 'L-7c1a9f4e22', 'one\r\ntwo').ok)
+
+    def test_clearing_an_empty_history_keeps_its_comment(self) -> None:
+        self._written_as('history', '  history: []  # none yet\n')
+        before = self.registry.read_bytes()
+        self.assertTrue(places.run_place_set(self.root, 'L-7c1a9f4e22', history=[]).ok)
+        self.assertEqual(self.registry.read_bytes(), before)
+
     def test_a_new_place_is_never_added_to_a_registry_that_cannot_take_it(self) -> None:
         for text in ('[]\n', '- id: l-9999999999\n  name: [Elsewhere\n'):
             with self.subTest(text=text):
