@@ -785,7 +785,7 @@ ul.pcards[data-size="l"], [data-view-tile="l"] ul.pcards { --card-min: 15rem; }
 ul.pcards > li { margin: 0; }
 ul.pcards.home-lines { grid-template-columns: repeat(auto-fit, minmax(min(var(--card-min), 100%), 1fr));
                        max-width: calc(var(--lines, 4) * 18rem + (var(--lines, 4) - 1) * var(--space-3)); }
-.home-lines-all { margin: var(--space-3) 0 0; }
+.home-lines-all, .after-list { margin: var(--space-3) 0 0; }
 .pcard { display: flex; flex-direction: column; height: 100%; overflow: hidden; text-decoration: none; color: var(--ink);
          background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-md); }
 .pcard:hover { border-color: var(--ink); }
@@ -1278,7 +1278,7 @@ article.source .source-reads h2 { margin-top: 0; }
                  right: calc(100% + var(--space-2)); top: calc((1lh - var(--charm-h)) / 2);
                  width: 2.6rem; height: var(--charm-h);
                  object-fit: contain; object-position: right center; }
-  .page-symbol.record-tag { --charm-h: 3.9rem; width: 3rem; top: 0; object-position: right top; }
+  .page-symbol.record-tag { --charm-h: 3.9rem; width: 3rem; height: var(--charm-h); top: 0; object-position: right top; }
 }
 .timeline li.tl-marked { list-style: none; position: relative; }
 .tl-mark { position: absolute; left: -1.08em; top: calc((1lh - 0.9em) / 2); width: 0.9em; height: 0.9em; }
@@ -1419,7 +1419,7 @@ td.claim-mark { font-weight: 700; width: 1.5em; padding-right: var(--space-2); }
 .mark-agrees { color: var(--status-accepted-fg); }
 .mark-less { color: var(--muted); }
 .mark-conflicts { color: var(--accent); }
-.mark-legend span { font-weight: 700; }
+.mark-legend .legend-item > span { font-weight: 700; }
 dl.people-named dt { font-weight: 400; }
 .note     { display: block; color: var(--muted); font-size: var(--text-sm); }
 caption.note { display: table-caption; text-align: left; padding-bottom: var(--space-1); }
@@ -1747,7 +1747,6 @@ a.fha-name:hover { color: var(--accent); }
                .swarm-chart svg, .swarm-dot { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 .family-children td:first-child { width: 3rem; }
 table.claims.family-children td { vertical-align: middle; padding-top: var(--space-2); padding-bottom: var(--space-2); }
-.family-cite { margin-top: var(--space-6); }
 .chart-tools { display: grid; gap: var(--space-2); margin: var(--space-3) 0; }
 .chart-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0; font-size: var(--text-sm); }
 .chart-bar .ctl-picker { width: 17rem; }

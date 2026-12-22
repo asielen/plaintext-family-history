@@ -1605,8 +1605,12 @@ class TestChangedBuildLinked(_ArchiveCase):
     def test_a_record_in_another_town_changes_the_stay_split_here(self) -> None:
         """James lived in Fairview in 1990 and 1995: one stay, "1990 to 1995".
         Two residences in Easton between them make it two stays, so the
-        Fairview page changes though no Fairview record did, and a quick
-        build writes it as a full build does."""
+        Fairview timeline changes though no Fairview record did, and a quick
+        build writes it as a full build does. The list of who lived there
+        joins his years without looking at other towns, so only the timeline
+        is read."""
+        def timeline(page: str) -> str:
+            return page.split('id="timeline"', 1)[1].split('</section>', 1)[0]
         def residence(cid: str, year: str, place: str) -> str:
             return (f'- value: James Robert Bradford lived there ({year})\n'
                     f'  id: {cid}\n  type: residence\n  persons:\n'
@@ -1619,13 +1623,13 @@ class TestChangedBuildLinked(_ArchiveCase):
                   + '- value: Carol Anne Simmons and Alex')
         self.changed_build()
         page = (self.out / 'places' / f'{fairview}.html').read_text(encoding='utf-8')
-        self.assertIn('1990 to 1995', page)
+        self.assertIn('1990 to 1995', timeline(page))
         self.edit(notes, '- value: Carol Anne Simmons and Alex',
                   residence('c-fczz00005g', '1991', easton) + residence('c-fczz00005h', '1993', easton)
                   + '- value: Carol Anne Simmons and Alex')
         self.changed_build()
         page = (self.out / 'places' / f'{fairview}.html').read_text(encoding='utf-8')
-        self.assertNotIn('1990 to 1995', page)
+        self.assertNotIn('1990 to 1995', timeline(page))
         self.assert_matches_full()
 
     def test_mode_switch_builds_everything(self) -> None:
