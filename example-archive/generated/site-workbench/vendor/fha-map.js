@@ -939,8 +939,23 @@
 
     // Pins and lines keep their size on screen as the map zooms.
     var began = '';
-    var zoom = d3.zoom().scaleExtent([1, 60]).on('zoom', function (event) {
+    // The page always scrolls past the map, as past a picture in the viewer
+    // (fha-viewer.js): a plain wheel, and one finger while the whole map is
+    // showing, belong to the page. The zoom buttons, the wheel with Ctrl (or
+    // Cmd) held and two fingers zoom; dragging moves the map, and so does one
+    // finger once it is zoomed in.
+    var zoom = d3.zoom().scaleExtent([1, 60]).filter(function (event) {
+      if (event.type === 'wheel') return event.ctrlKey || event.metaKey;
+      if (event.type === 'touchstart' && event.touches.length < 2 && k <= 1) return false;
+      return !event.ctrlKey && !event.button;
+    }).wheelDelta(function (event) {
+      // d3's own step, held to half a doubling: with Ctrl held it is ten
+      // times larger, and one notch of a mouse wheel jumped four times in.
+      var step = -event.deltaY * (event.deltaMode === 1 ? 0.05 : event.deltaMode ? 1 : 0.002) * (event.ctrlKey ? 10 : 1);
+      return Math.max(-0.5, Math.min(0.5, step));
+    }).on('zoom', function (event) {
       k = event.transform.k;
+      svg.classed('is-zoomed', k > 1);
       layer.attr('transform', event.transform);
       pins.attr('transform', function (d) { return at([d.lon, d.lat], 1 / k); });
       numbers.selectAll('g').attr('transform', function (d) { return at([d.lon, d.lat], 1 / k); });
@@ -1116,6 +1131,14 @@
     view.onFit(relabel);
     svg.call(zoom);
     if (years) years.start(showYear);
+    var zoomButtons = document.getElementById('fha-map-zoom');
+    if (zoomButtons) {
+      zoomButtons.hidden = false;
+      zoomButtons.addEventListener('click', function (event) {
+        var b = event.target.closest && event.target.closest('[data-map-zoom]');
+        if (b) svg.call(zoom.scaleBy, b.getAttribute('data-map-zoom') === 'in' ? 1.6 : 1 / 1.6);
+      });
+    }
     if (reset) {
       reset.hidden = false;
       reset.addEventListener('click', function () {

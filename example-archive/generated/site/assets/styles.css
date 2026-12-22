@@ -1765,7 +1765,8 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 .chart-link:hover { text-decoration-color: var(--link); }
 .chart-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: baseline; }
 .chart-selection { border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-4) 0 var(--space-2);
-                   display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: baseline; }
+                   display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: baseline;
+                   position: sticky; top: 0; z-index: 2; background: var(--paper); max-width: none; }
 .chart-sheet { margin: var(--space-3) 0; }
 .chart-body { overflow-x: auto;
   background:
@@ -1781,6 +1782,7 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
   .chart-page > * { min-width: 0; }
   .chart-page > .chart-selection, .chart-page > .chart-zoom { order: 1; }
   .chart-page > .chart-sheet ~ * { order: 2; }
+  .chart-selection { top: auto; bottom: 0; padding-bottom: var(--space-2); }
 }
 .chart-body svg { display: block; max-width: none; height: auto; margin: 0 auto; }
 .chart-body .chart-fallback svg { max-width: 100%; }
@@ -2097,6 +2099,8 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
 @media (max-width: 40rem) { .map-layout { grid-template-columns: minmax(0, 1fr); } }
 .map-svg { display: block; width: 100%; height: auto; background: var(--surface);
            border: var(--border); border-radius: var(--radius-md); cursor: grab; }
+.map-canvas .map-svg { touch-action: pan-x pan-y; }
+.map-canvas .map-svg.is-zoomed { touch-action: none; }
 .map-land { fill: var(--surface-sunken); stroke: var(--rule-strong); stroke-width: 0.6;
             vector-effect: non-scaling-stroke; }
 .map-borders { fill: none; stroke: var(--rule-strong); stroke-width: 0.6;
