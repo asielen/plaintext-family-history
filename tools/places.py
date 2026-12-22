@@ -6,6 +6,7 @@ human-directed registry edits (TOOLING §10, SPEC §15).
   fha places lint [--root PATH]
   fha places candidates [--root PATH] [--threshold N] [--include-suggested]
                         [--register [--dry-run]]
+  fha places candidates --unsettled [--threshold N] [--include-suggested]
   fha places link [--apply] [--root PATH]
   fha places geocode [--place L-id] [--all] [--offline] [--root PATH]
   fha places set l-id [--coords "LAT, LON"] [--kind WORD] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
@@ -37,6 +38,16 @@ right after a fresh `fha gedcom import` (which mints everything as
 `suggested`), not everyday use. A second, independent detector clusters
 geotagged photos (`.cache/photos.sqlite`) that have no known place within
 ~150m of them.
+
+`fha places candidates --unsettled` is the same place names put in the order a
+reader is hurt by them, for settling which names mean one place: first the
+names that make two accepted records of one birth, baptism, death, burial or
+marriage disagree, then the names those records could not be compared on, then
+the rest by count. One-offs are listed too (the threshold is 1 unless given),
+each with every wording it covers, its claims, the person and the other
+record. The records are held together by the rule `fha compare` and the site
+use (`_lib.fact_rules_out`), on the place alone, so a difference in dates
+never puts a name on the list. It reads only.
 
 `fha places link` applies the write-time rule (SPEC §15) to claims written
 before their place was registered: a claim whose `place_text` fits exactly
@@ -84,6 +95,9 @@ CODE MAP
     _place_text_candidates                 - unlinked place_text clusters
     _haversine_meters, _gps_clusters        - photo-GPS clusters
     run_candidates
+    _place_pairs                           - records of one fact whose places disagree or
+                                             could not be compared
+    run_unsettled, _print_unsettled        - --unsettled: names in the order readers meet them
 
   Geocode
     _fold, _geo_key, _hierarchy_parts      : name comparison forms; hierarchy split
@@ -159,6 +173,15 @@ from _lib import (
     write_through_index,  # `places link` writes source records the index can re-read (#658)
     index_after_write,    # set/note/edit-note: the index reads places.yaml itself (#699)
     PARKED_CLAIM_SQL,
+    PLACES_AGREE,
+    PLACES_DISAGREE,
+    PLACES_NOT_COMPARED,
+    PlaceReader,
+    claim_role_pairs,
+    compare_claim_places,
+    fact_rules_out,
+    spouse_parties,
+    vital_subjects,
     PLACE_DIVISION_WORDS,
     _names_a_county,
     add_places_to_claims,
@@ -227,6 +250,8 @@ configure_utf8_stdout()
 
 _LINT_REQUIRED_TABLES = ('places', 'place_names', 'place_history', 'claims')
 _CANDIDATES_REQUIRED_TABLES = ('claims', 'places')
+_UNSETTLED_REQUIRED_TABLES = ('claims', 'places', 'place_names', 'place_history',
+                              'claim_persons', 'persons')
 _GEOCODE_REQUIRED_TABLES = ('places', 'place_names')
 _PAGE_REQUIRED_TABLES = ('places', 'place_names', 'place_history', 'claims',
                          'claim_persons', 'persons', 'sources')
@@ -477,6 +502,7 @@ def _place_text_candidates(
         out.append({
             'label': label,
             'key': key,
+            'wordings': sorted(group['labels'].items(), key=lambda kv: (-kv[1], kv[0])),
             'claim_ids': sorted(group['claim_ids']),
             'claim_count': len(group['claim_ids']),
             'date_min': date_min,
@@ -677,6 +703,148 @@ def run_candidates(
         'place_text_groups': place_text_groups,
         'gps_clusters': gps_clusters,
     })
+
+
+# ── Candidates: names in the order readers meet them (--unsettled, #942) ─────
+
+# The facts whose records are held against each other. A person lives in many
+# places, so two residences that differ are no question about a name.
+_ONE_PLACE_TYPES = ('birth', 'baptism', 'death', 'burial', 'marriage')
+
+_REST = 'rest'
+_STANDING_ORDER = (PLACES_DISAGREE, PLACES_NOT_COMPARED, _REST)
+
+
+def _place_pairs(conn: sqlite3.Connection) -> dict[str, list[dict]]:
+    """{claim id: its pairs} for each unlinked accepted record whose place
+    disagrees with, or could not be compared with, another record of the same
+    fact of the same person.
+
+    Dates are left out of every record compared: two birth years that cannot
+    both be right would otherwise put a place name on the list that nobody
+    needs to settle."""
+    people: dict[str, list] = {}
+    marks = ','.join('?' * len(_ONE_PLACE_TYPES))
+    of_a_fact = (f"c.type IN ({marks}) AND c.status = 'accepted' "
+                 "AND COALESCE(c.negated, 0) = 0")
+    for row in conn.execute(
+            f'SELECT cp.claim_id, cp.person_id, cp.role FROM claim_persons cp '
+            f'JOIN claims c ON c.id = cp.claim_id WHERE {of_a_fact} '
+            f'ORDER BY cp.claim_id, cp.position', _ONE_PLACE_TYPES):
+        people.setdefault(row['claim_id'], []).append((row['person_id'], row['role']))
+
+    facts: dict[tuple, list[dict]] = {}
+    for row in conn.execute(
+            f'SELECT c.id, c.type, c.place_id, c.place_text FROM claims c '
+            f'WHERE {of_a_fact} ORDER BY c.id', _ONE_PLACE_TYPES):
+        pairs = claim_role_pairs(people.get(row['id'], []))
+        if not pairs or not (row['place_id'] or row['place_text']):
+            continue
+        rec = {'id': row['id'], 'type': row['type'], 'place_id': row['place_id'],
+               'place_text': row['place_text'], 'date_min': None, 'date_max': None}
+        if row['type'] == 'marriage':
+            rec['couple'] = frozenset(spouse_parties(pairs))
+            if len(rec['couple']) < 2:
+                continue
+            # One entry per couple, so a wedding is not listed once per spouse.
+            facts.setdefault(('marriage', rec['couple']), []).append(rec)
+            continue
+        subjects = vital_subjects(row['type'], pairs)
+        if subjects is None:
+            subjects = [pairs[0][0]] if len({pid for pid, _ in pairs}) == 1 else []
+        for pid in subjects:
+            facts.setdefault((row['type'], pid), []).append(rec)
+
+    names = {r['id']: r['name'] for r in conn.execute('SELECT id, name FROM persons')}
+    place_names = {r['id']: r['name'] for r in conn.execute('SELECT id, name FROM places')}
+
+    def place_label(rec: dict) -> str:
+        if rec['place_id']:
+            name = place_names.get(rec['place_id']) or rec['place_text'] or 'a place'
+            return f"{name} [{fmt_id_display(rec['place_id'])}]"
+        return f"\"{rec['place_text']}\""
+
+    places = PlaceReader(conn)
+    out: dict[str, list[dict]] = {}
+    for (ctype, whose), recs in facts.items():
+        if len(recs) < 2 or all(r['place_id'] for r in recs):
+            continue
+        pids = sorted(whose) if ctype == 'marriage' else [whose]
+        rules_out = fact_rules_out(conn, recs, places)
+        for i, a in enumerate(recs):
+            for b in recs[i + 1:]:
+                if a['place_id'] and b['place_id']:
+                    continue
+                standing = compare_claim_places(conn, a, b, places)
+                if standing == PLACES_AGREE:
+                    continue
+                if standing == PLACES_DISAGREE and not rules_out(a, b):
+                    standing = PLACES_NOT_COMPARED   # another record shows they may be one
+                for mine, other in ((a, b), (b, a)):
+                    if mine['place_id']:
+                        continue
+                    out.setdefault(mine['id'], []).append({
+                        'standing': standing, 'type': ctype, 'person_id': pids[0],
+                        'people': [(pid, names.get(pid) or pid) for pid in pids],
+                        'claim_id': mine['id'], 'other_id': other['id'],
+                        'other_place': place_label(other)})
+    return out
+
+
+def run_unsettled(archive_root: Path, threshold: int = 1, *,
+                  include_suggested: bool = False) -> Result:
+    """Every unlinked place name, the ones that cost a reader most first.
+
+    `data` is {'status', 'groups': [dict, ...]}: the groups of
+    `_place_text_candidates`, each with `standing` ('disagree',
+    'not-compared' or 'rest') and `pairs`, the records that put it there."""
+    conn = open_index_db(archive_root, _UNSETTLED_REQUIRED_TABLES)
+    if conn is None:
+        return Result(ok=False, exit_code=EXIT_FAILURE, data={'status': 'failed', 'groups': []})
+    try:
+        groups = _place_text_candidates(conn, threshold, include_suggested=include_suggested)
+        pairs = _place_pairs(conn)
+    except sqlite3.OperationalError:
+        print('ERROR: .cache/index.sqlite is unreadable or has an incompatible schema. '
+              'Run `fha index` to rebuild.', file=sys.stderr)
+        return Result(ok=False, exit_code=EXIT_FAILURE, data={'status': 'failed', 'groups': []})
+    finally:
+        conn.close()
+
+    for g in groups:
+        mine = [p for cid in g['claim_ids'] for p in pairs.get(cid, [])]
+        g['standing'] = next((s for s in _STANDING_ORDER
+                              if any(p['standing'] == s for p in mine)), _REST)
+        g['pairs'] = [p for p in mine if p['standing'] == g['standing']]
+    groups.sort(key=lambda g: _STANDING_ORDER.index(g['standing']))   # stable: count order kept
+    return Result(exit_code=EXIT_CLEAN, data={'status': 'ok', 'groups': groups})
+
+
+def _print_unsettled(groups: list[dict]) -> None:
+    headings = {
+        PLACES_DISAGREE: 'Names the records disagree over',
+        PLACES_NOT_COMPARED: 'Names that could not be compared with another record of the same fact',
+        _REST: 'Every other unlinked name, most used first',
+    }
+    if not groups:
+        print('No unlinked place names to settle.')
+        return
+    for standing in _STANDING_ORDER:
+        section = [g for g in groups if g['standing'] == standing]
+        if not section:
+            continue
+        print(f'{headings[standing]} ({len(section)}):')
+        for g in section:
+            words = '; '.join(f'"{text}"' + (f' x{n}' if n > 1 else '') for text, n in g['wordings'])
+            spread = format_date_spread(g['date_min'], g['date_max'])
+            print(f"  {words} - {g['claim_count']} claim(s), {spread}")
+            print(f"    claims: {', '.join(fmt_id_display(c) for c in g['claim_ids'])}")
+            for p in g['pairs']:
+                who = ' and '.join(f'{name} [{fmt_id_display(pid)}]' for pid, name in p['people'])
+                print(f"    {p['type']} of {who}: {fmt_id_display(p['claim_id'])} beside "
+                      f"{fmt_id_display(p['other_id'])}, {p['other_place']}")
+        print()
+    print('Listed only; nothing was written.')
 
 
 # ── Geocode ─────────────────────────────────────────────────────────────────────
@@ -3618,14 +3786,25 @@ def _cmd_places_candidates(args: argparse.Namespace) -> int:
         print(f'ERROR: {exc}', file=sys.stderr)
         return EXIT_FAILURE
 
+    unsettled = bool(getattr(args, 'unsettled', False))
     threshold = getattr(args, 'threshold', None)
     if threshold is None:
-        threshold = 3
+        threshold = 1 if unsettled else 3
     if threshold < 1:
         print('ERROR: --threshold must be a positive integer.', file=sys.stderr)
         return EXIT_FAILURE
 
     include_suggested = bool(getattr(args, 'include_suggested', False))
+    if unsettled:
+        if getattr(args, 'register', False) or getattr(args, 'dry_run', False):
+            print('ERROR: --unsettled only lists names, so it does not go with --register or '
+                  '--dry-run. Run `fha places candidates --unsettled` on its own.',
+                  file=sys.stderr)
+            return EXIT_FAILURE
+        result = run_unsettled(archive_root, threshold, include_suggested=include_suggested)
+        if result['status'] == 'ok':
+            _print_unsettled(result['groups'])
+        return result.exit_code
     if getattr(args, 'register', False):
         result = run_register_candidates(
             archive_root, fha_config, threshold=threshold, include_suggested=include_suggested,
@@ -3795,6 +3974,7 @@ Keep your places tidy, fill in their coordinates, and record what you learn.
   fha places lint                    Check the place registry for problems
   fha places candidates              Place text that recurs often enough for a registry entry
   fha places candidates --register   Register all of them at once (one list, one yes)
+  fha places candidates --unsettled  Every unlinked name, the ones records disagree over first
   fha places link [--apply]          Link claims to the registered places their text names
   fha places geocode (--place l-id | --all)  Fill in coordinates from GeoNames (one table, one yes)
   fha places set l-id [--coords "LAT, LON"] [--kind WORD] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
@@ -3826,8 +4006,14 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
 
     candidates_p = deferred.add_parser('candidates', help='Detect recurring unlinked place_text and GPS clusters')
     candidates_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS, help='Archive root (auto-detected if omitted).')
-    candidates_p.add_argument('--threshold', type=int, default=3, metavar='N',
-                               help='Minimum occurrences for a candidate cluster (default: 3).')
+    candidates_p.add_argument('--threshold', type=int, default=None, metavar='N',
+                               help='Minimum occurrences for a candidate cluster '
+                                    '(default: 3, or 1 with --unsettled).')
+    candidates_p.add_argument('--unsettled', action='store_true',
+                               help='List every unlinked place name, one-offs too: first the names '
+                                    'that make two records of one birth, death or marriage '
+                                    'disagree, then those that could not be compared, then the '
+                                    'rest. Lists only.')
     candidates_p.add_argument('--include-suggested', action='store_true', dest='include_suggested',
                                help='Also cluster place_text on status: suggested claims (normally '
                                     'excluded): a one-time scan of a backlog not yet reviewed, e.g. right after '
@@ -3961,7 +4147,8 @@ def _standalone_main(argv: list[str] | None = None) -> int:
 
     candidates_p = subs.add_parser('candidates')
     candidates_p.add_argument('--root', metavar='PATH')
-    candidates_p.add_argument('--threshold', type=int, default=3)
+    candidates_p.add_argument('--threshold', type=int, default=None)
+    candidates_p.add_argument('--unsettled', action='store_true')
     candidates_p.add_argument('--include-suggested', action='store_true', dest='include_suggested')
     candidates_p.add_argument('--register', action='store_true')
     candidates_p.add_argument('--dry-run', action='store_true', dest='dry_run')

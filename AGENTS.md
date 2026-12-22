@@ -286,6 +286,9 @@ fha places link [--apply]    link claims written before their place was register
                             whose other parts are in its hierarchy (dry run; --apply writes)
 fha places candidates --register [--dry-run]   register every recurring place text at
                             once, GeoNames coordinates where saved; one list, one [y/N]
+fha places candidates --unsettled    every unlinked place name, one-offs too: first the
+                            names two records of one fact disagree over, then those that
+                            could not be compared, then the rest (lists only)
 fha places set <l-id> --coords|--kind|--aka|--history …   human-directed place registry edit
                             (each field a full replace; dry-run diff first)
 fha places note <l-id> --text …                    append a dated research note to a place

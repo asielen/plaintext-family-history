@@ -60,6 +60,144 @@ def _add_claim(conn, cid, place_id=None, place_text=None, date_edtf=None, status
     )
 
 
+def _add_vital(conn, cid, ctype, people, place_text=None, place_id=None, status='accepted',
+               negated=0, date_edtf='1930-06-05'):
+    """A birth, burial or marriage record and the people it names ((id, role) pairs)."""
+    conn.execute(
+        'INSERT INTO claims(id, source_id, type, value, status, place_id, place_text, date_edtf, '
+        'negated) VALUES (?,?,?,?,?,?,?,?,?)',
+        (cid, 's-0000000001', ctype, ctype, status, place_id, place_text, date_edtf, negated))
+    for position, (pid, role) in enumerate(people):
+        conn.execute('INSERT OR IGNORE INTO persons(id, name, path) VALUES (?,?,?)',
+                     (pid, f'Name of {pid}', f'people/{pid}.md'))
+        conn.execute('INSERT INTO claim_persons(claim_id, person_id, position, role) '
+                     'VALUES (?,?,?,?)', (cid, pid, position, role))
+
+
+class PlacesUnsettledTests(unittest.TestCase):
+    """`fha places candidates --unsettled` (#942): the names that make two
+    records of one fact disagree come first, then the names that could not be
+    compared, then the rest, so he is asked first about what his readers see."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        (self.root / 'fha.yaml').write_text('roots: {}\n', encoding='utf-8')
+        self.conn = _make_index(self.root)
+        self.addCleanup(self.conn.close)
+
+    def _groups(self, **kwargs):
+        self.conn.commit()
+        result = places.run_unsettled(self.root, **kwargs)
+        self.assertEqual(result['status'], 'ok')
+        return result['groups']
+
+    def _cli(self, *argv):
+        self.conn.commit()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = places._standalone_main(['candidates', '--root', str(self.root), *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_names_the_records_disagree_over_come_first(self) -> None:
+        for n in range(5):
+            _add_claim(self.conn, f'c-000000010{n}', place_text='Topeka, Kansas')
+        _add_vital(self.conn, 'c-0000000001', 'burial', [('p-0000000001', None)],
+                   'Elm Hill Cemetery, Fairview, Kansas')
+        _add_vital(self.conn, 'c-0000000002', 'burial', [('p-0000000001', None)],
+                   'Elm Hill Cemetery, Breton, Kansas')
+        groups = self._groups()
+        self.assertEqual([g['standing'] for g in groups], ['disagree', 'disagree', 'rest'])
+        self.assertEqual(groups[-1]['claim_count'], 5)
+        pair = groups[0]['pairs'][0]
+        self.assertEqual(pair['person_id'], 'p-0000000001')
+        self.assertEqual(pair['type'], 'burial')
+        self.assertEqual({pair['claim_id'], pair['other_id']}, {'c-0000000001', 'c-0000000002'})
+
+    def test_every_wording_of_a_group_is_kept(self) -> None:
+        _add_claim(self.conn, 'c-0000000001', place_text='Fairview, Breton County')
+        _add_claim(self.conn, 'c-0000000002', place_text='Fairview, Breton Co.')
+        (group,) = self._groups()
+        self.assertEqual(sorted(group['wordings']),
+                         [('Fairview, Breton Co.', 1), ('Fairview, Breton County', 1)])
+
+    def test_a_different_date_alone_is_not_a_question_about_the_name(self) -> None:
+        _add_vital(self.conn, 'c-0000000001', 'birth', [('p-0000000001', None)],
+                   'Topeka, Kansas', date_edtf='1861')
+        _add_vital(self.conn, 'c-0000000002', 'birth', [('p-0000000001', None)],
+                   'Topeka, Kansas', date_edtf='1875')
+        self.assertEqual([g['standing'] for g in self._groups()], ['rest'])
+
+    def test_only_records_of_the_same_persons_fact_are_held_together(self) -> None:
+        # The informant on one burial is the subject of the other.
+        _add_vital(self.conn, 'c-0000000001', 'burial',
+                   [('p-0000000001', 'subject'), ('p-0000000002', 'informant')], 'Topeka, Kansas')
+        _add_vital(self.conn, 'c-0000000002', 'burial', [('p-0000000002', None)],
+                   'Granton, Kansas')
+        # Two marriages of one man, and a record that says it did not happen.
+        _add_vital(self.conn, 'c-0000000003', 'marriage',
+                   [('p-0000000003', None), ('p-0000000004', None)], 'Easton, New York')
+        _add_vital(self.conn, 'c-0000000004', 'marriage',
+                   [('p-0000000003', None), ('p-0000000005', None)], 'Manhattan, Kansas')
+        _add_vital(self.conn, 'c-0000000005', 'burial', [('p-0000000002', None)],
+                   'Lakeside, Kansas', negated=1)
+        self.assertEqual({g['standing'] for g in self._groups()}, {'rest'})
+
+    def test_a_record_not_accepted_is_never_held_against_another(self) -> None:
+        _add_vital(self.conn, 'c-0000000001', 'birth', [('p-0000000001', None)], 'Topeka, Kansas')
+        _add_vital(self.conn, 'c-0000000002', 'birth', [('p-0000000001', None)],
+                   'Granton, Kansas', status='suggested')
+        self.assertEqual([g['standing'] for g in self._groups()], ['rest'])
+
+    def test_names_that_could_not_be_compared_come_second(self) -> None:
+        # One gives only the town, the other only the county: neither says
+        # whether the town is in the county.
+        _add_vital(self.conn, 'c-0000000001', 'birth', [('p-0000000001', None)],
+                   'Fairview, Kansas')
+        _add_vital(self.conn, 'c-0000000002', 'birth', [('p-0000000001', None)],
+                   'Breton County, Kansas')
+        self.assertEqual([g['standing'] for g in self._groups()],
+                         ['not-compared', 'not-compared'])
+
+    def test_a_linked_record_is_shown_beside_the_unlinked_one_by_its_place(self) -> None:
+        self.conn.execute(
+            "INSERT INTO places(id, name, hierarchy) VALUES "
+            "('l-0000000001', 'Fairview', 'Fairview, Breton County, Kansas, USA')")
+        _add_vital(self.conn, 'c-0000000001', 'birth', [('p-0000000001', None)],
+                   'Fairview', place_id='l-0000000001')
+        _add_vital(self.conn, 'c-0000000002', 'birth', [('p-0000000001', None)],
+                   'Millbrook, Marsh County, Kansas')
+        (group,) = self._groups()
+        self.assertEqual(group['pairs'][0]['other_place'], 'Fairview [l-0000000001]')
+
+    def test_command_lists_one_offs_with_the_person_and_both_records(self) -> None:
+        _add_claim(self.conn, 'c-0000000009', place_text='Springfield')
+        _add_vital(self.conn, 'c-0000000001', 'burial', [('p-0000000001', None)],
+                   'Elm Hill Cemetery, Fairview, Kansas')
+        _add_vital(self.conn, 'c-0000000002', 'burial', [('p-0000000001', None)],
+                   'Elm Hill Cemetery, Breton, Kansas')
+        code, out, _err = self._cli('--unsettled')
+        self.assertEqual(code, 0)
+        self.assertLess(out.index('Names the records disagree over'), out.index('Elm Hill'))
+        self.assertLess(out.index('Elm Hill'), out.index('Springfield'))
+        self.assertIn('Name of p-0000000001 [p-0000000001]', out)
+        self.assertIn('c-0000000009', out)
+        self.assertNotIn('GPS', out)
+
+    def test_threshold_and_empty_archive(self) -> None:
+        _add_claim(self.conn, 'c-0000000009', place_text='Springfield')
+        self.assertEqual(self._groups(threshold=2), [])
+        code, out, _err = self._cli('--unsettled', '--threshold', '2')
+        self.assertEqual(code, 0)
+        self.assertIn('No unlinked place names', out)
+
+    def test_does_not_go_with_register(self) -> None:
+        code, _out, err = self._cli('--unsettled', '--register')
+        self.assertEqual(code, 3)
+        self.assertIn('--unsettled only lists', err)
+
+
 class PlacesLintTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
