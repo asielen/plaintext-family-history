@@ -1486,7 +1486,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "73fb05d6238e6d4c602e6f9fc44397c0edd6ce51e91ebc8950e38b25c69f4de9",
+      "sha256": "142f963b94a1cf3895b1f6ae30bfa16765e0e060b9eb93aec324ac5134580a7b",
       "spec_version": "2.90",
       "src": "tools/confirm.py"
     },

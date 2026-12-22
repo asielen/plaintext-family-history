@@ -1192,8 +1192,46 @@ class MergeLeftBehindTests(unittest.TestCase):
         self.assertIn(words, live)
         self.assertNotIn('Stories', live)
 
+    def _set(self, fields: str = '', body: str | None = None) -> None:
+        text = self.merged.read_text(encoding='utf-8').replace('tier: stub', fields + 'tier: stub')
+        if body is not None:
+            text = text.split('# Thos. Hartley', 1)[0] + '# Thos. Hartley\n\n' + body
+        self.merged.write_text(text, encoding='utf-8')
+
     def test_nothing_is_said_when_nothing_is_left_behind(self) -> None:
+        self._set('sex: unknown\nno_known_children: false\n', body='')
         self.assertNotIn('on the old record', self._messages())
+
+    def test_every_field_he_filled_in_is_listed_even_one_no_tool_knows(self) -> None:
+        self._set('summary: He kept bees.\nsex: F\nno_known_children: true\n'
+                  'page_sections: map, roles\nface_tags: ["Tom H."]\nguild: Weavers\n', body='')
+        said = self._messages(dry_run=True)
+        for words in ('summary (He kept bees.)', 'sex (F)', 'no_known_children (true)',
+                      'page_sections (map, roles)', 'face_tags (Tom H.)', 'guild (Weavers)'):
+            self.assertIn(words, said)
+        for machine in ('created (', 'tier (', 'aliases (', 'external_ids (', 'relationships ('):
+            self.assertNotIn(machine, said)
+
+    def test_words_outside_the_sections_are_listed(self) -> None:
+        self._set(body='He came by the northern road.\n\n## Sources\n'
+                  '<!-- GENERATED-BEGIN sources-index by sources-index on 2026-12-17 -->\n'
+                  '- A list the tool wrote\n<!-- GENERATED-END sources-index -->\n\n'
+                  '- His pension file, not yet scanned\n')
+        self.assertIn('the words under the title, the lines typed under "Sources"', self._messages())
+
+    def test_the_tools_own_words_are_not_listed(self) -> None:
+        from _lib import render_person_body_scaffold
+        self._set(body=render_person_body_scaffold('Thos. Hartley').split('\n', 2)[2])
+        self.assertNotIn('on the old record', self._messages())
+
+    def test_a_section_the_kept_record_already_has_word_for_word_is_not_listed(self) -> None:
+        kept = next(self.root.rglob(f'*{SURVIVOR}.md'))
+        kept.write_text(kept.read_text(encoding='utf-8')
+                        + '\n## Biography\nHe kept bees.\n', encoding='utf-8')
+        self._set(body='## Biography\nHe kept bees.\n\n## Stories\nThe flood.\n')
+        said = self._messages()
+        self.assertNotIn('Biography', said)
+        self.assertIn('"Stories" section', said)
 
 
 class MergeNameFieldTests(unittest.TestCase):

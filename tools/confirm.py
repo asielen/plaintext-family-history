@@ -241,8 +241,10 @@ from _lib import (
     link_parts,
     strip_link_wrapper,
     FRONT_RE,
+    PERSON_SOURCES_PLACEHOLDER,
     SUMMARY_REGION,
     strip_generated_region,
+    strip_person_purpose_block,
     strip_unfilled_person_sections,
     person_restricted_names,
     PERSON_OTHER_NAME_FIELDS,
@@ -4493,7 +4495,8 @@ def run_confirm_merge(
                                       target=f"the survivor's file ({ps_disp})")
 
     left_behind = _merge_left_behind(
-        survivor_meta, merged_meta, FRONT_RE.sub('', merged_before, count=1))
+        survivor_meta, merged_meta, FRONT_RE.sub('', survivor_before, count=1),
+        FRONT_RE.sub('', merged_before, count=1))
     result.data['left_behind'] = left_behind
 
     # ── Dry-run: the complete, honest preview ───────────────────────────────
@@ -4665,41 +4668,95 @@ def run_confirm_merge(
     return result
 
 
-# What a merge never copies to the person kept, as the field and the words the
-# owner reads for it. Names, ids and family ties fold; these do not.
-_MERGE_LEFT_FIELDS = (
-    ('birth', 'birth estimate'), ('birth_place', 'birth place'),
-    ('death', 'death estimate'), ('death_place', 'death place'),
-    ('profile_photo', 'profile photo'), ('tags', 'tags'),
-)
+# The fields a merge handles itself or that tools keep: folded into the person
+# kept, compared by name, or written by the merge. Every other field on the old
+# record is his, so a field added later is listed without a change here.
+_MERGE_HANDLED_FIELDS = _MERGE_SURVIVOR_KEYS | {
+    'id', 'name', 'status', 'merged_into', 'merge_reason', 'merged_date', 'created', 'tier'}
+_MERGE_FIELD_WORDS = {
+    'birth': 'birth estimate', 'birth_place': 'birth place',
+    'death': 'death estimate', 'death_place': 'death place',
+    'profile_photo': 'profile photo',
+}
+_SOURCES_REGION = 'sources-index'
 
 
-def _merge_left_behind(survivor_meta: dict, merged_meta: dict, merged_body: str) -> list[str]:
+def _merge_field_items(value) -> list[str]:
+    """A field's value as the words to compare and show: a list's items, a
+    `a, b` line's parts, a mapping's `key: value` pairs."""
+    if isinstance(value, dict):
+        return [f'{k}: {", ".join(_merge_field_items(v))}' for k, v in value.items()]
+    if isinstance(value, (list, tuple)):
+        return [item for v in value for item in _merge_field_items(v)]
+    if isinstance(value, bool):
+        return [str(value).lower()]
+    return [] if value is None or not str(value).strip() else [str(value).strip()]
+
+
+def _merge_body_parts(body: str) -> tuple[str, str, list[tuple[str, str]]]:
+    """(words under the title, lines typed under `## Sources`, [(heading,
+    text)]) of a person record's body, with everything the tools wrote taken
+    off: the title, the notice, the generated regions, comments and
+    placeholders."""
+    body = strip_generated_region(body.replace('\r\n', '\n'), SUMMARY_REGION)
+    body = strip_unfilled_person_sections(
+        strip_person_purpose_block(strip_generated_region(body, _SOURCES_REGION)))
+    parts = re.split(r'^## +(.+?) *$', body, flags=re.M)
+    placeholders = {'*(none yet)*', '(none yet)', PERSON_SOURCES_PLACEHOLDER}
+
+    def _words(text: str) -> str:
+        text = re.sub(r'<!--.*?-->', '', text, flags=re.S)
+        return '\n'.join(ln.rstrip() for ln in text.split('\n')
+                         if ln.strip() not in placeholders).strip()
+
+    opening = _words(re.sub(r'^# [^\n]*$', '', parts[0], count=1, flags=re.M))
+    sources, sections = '', []
+    for heading, content in zip(parts[1::2], parts[2::2]):
+        if heading.strip().lower() == 'sources':
+            sources = f'{sources}\n{_words(content)}'.strip()
+        elif _words(content):
+            sections.append((heading.strip(), _words(content)))
+    return opening, sources, sections
+
+
+def _merge_left_behind(survivor_meta: dict, merged_meta: dict,
+                       survivor_body: str, merged_body: str) -> list[str]:
     """What the owner wrote on the merged record that the person kept lacks.
 
     A biography he typed on the record merged away stays in that file, and no
-    page shows it again, so the merge has to say so. Lists each written
-    section by its heading (template text, the generated regions and
-    `## Sources` are not his words) and each field of `_MERGE_LEFT_FIELDS`
-    the person kept does not carry with the same value.
+    page shows it again, so the merge has to say so. Lists the words he typed
+    that the kept record does not have word for word, and every field but
+    `_MERGE_HANDLED_FIELDS` whose value is missing or different there.
+    `unknown`, and a yes-or-no flag still at `false` that the kept record
+    does not carry, say nothing worth copying.
     """
-    def _list(value) -> list[str]:
-        items = value if isinstance(value, (list, tuple)) else [value]
-        return [str(v).strip() for v in items if v is not None and str(v).strip()]
-
     left: list[str] = []
-    body = strip_unfilled_person_sections(
-        strip_generated_region(merged_body, SUMMARY_REGION).replace('\r\n', '\n'))
-    parts = re.split(r'^## +(.+?) *$', body, flags=re.M)
-    for heading, content in zip(parts[1::2], parts[2::2]):
-        if heading.strip().lower() != 'sources' and content.strip():
-            left.append(f'"{heading.strip()}" section')
-    for key, words in _MERGE_LEFT_FIELDS:
-        kept = {v.lower() for v in _list(survivor_meta.get(key))}
-        missing = [v for v in _list(merged_meta.get(key))
-                   if v.lower() not in kept and v.lower() != 'none']
+    opening, sources, sections = _merge_body_parts(merged_body)
+    kept_opening, kept_sources, kept_sections = _merge_body_parts(survivor_body)
+    if opening and opening != kept_opening:
+        left.append('the words under the title')
+    if sources and sources != kept_sources:
+        left.append('the lines typed under "Sources"')
+    for heading, text in sections:
+        if (heading.lower(), text) not in [(h.lower(), t) for h, t in kept_sections]:
+            left.append(f'"{heading}" section')
+
+    for key, value in merged_meta.items():
+        if key in _MERGE_HANDLED_FIELDS:
+            continue
+        items, kept_items = _merge_field_items(value), _merge_field_items(survivor_meta.get(key))
+        if [v.lower() for v in items] == ['false'] and not kept_items and key != 'living':
+            continue
+        if key == 'page_sections':   # one comma-separated line, or a list (SPEC §9)
+            items, kept_items = ([p.strip() for v in side for p in v.split(',') if p.strip()]
+                                 for side in (items, kept_items))
+        kept = {v.lower() for v in kept_items}
+        missing = [v for v in items if v.lower() not in kept
+                   and v.lower() not in ('unknown', 'none')]
         if missing:
-            left.append(f'{words} ({", ".join(missing)})')
+            shown = ', '.join(missing)
+            shown = shown if len(shown) <= 100 else shown[:97].rstrip() + '...'
+            left.append(f'{_MERGE_FIELD_WORDS.get(key, key)} ({shown})')
     return left
 
 
