@@ -60,9 +60,8 @@ fha places candidates --include-suggested
     fha confirm place <c-id> <c-id> … --name "<label>" --dry-run
     fha confirm place <c-id> <c-id> … --name "<label>"
     ```
-    The cluster's own `claim_ids`, printed by `fha places candidates`, are the ids to pass, and only those claims get linked; its majority `label` is the proposed `--name`. Work biggest-cluster-first (the list's own sort). After the chosen clusters are registered, either way:
+    The cluster's own `claim_ids`, printed by `fha places candidates`, are the ids to pass, and only those claims get linked; its majority `label` is the proposed `--name`. Work biggest-cluster-first (the list's own sort). After the chosen clusters are registered, run `fha index` only if the command said to: `--register` does, while `fha confirm place` brings the index up to date itself. Then, either way:
     ```
-    fha index                 # the write reaches past this session's own claims: reindex before continuing
     fha places lint            # registry hygiene: orphan l-ids, duplicate names
     ```
   - **On no, or silence:** say nothing more about it this session and move straight to step 1. `fha places candidates`, `review-claims`'s own place nudge, and `fha report`'s §6b/lead-in escalation all still cover it later.
@@ -200,7 +199,7 @@ The page is his file from then on: `fha update-tools` never overwrites it, and h
 
 ### 5. Hand off to the gate
 
-Say plainly what happens next: *"That's everything. I've drafted N facts from what you told me, but they're only proposals until you say yes to each. Let's go through them."* Then hand off to [`review-claims`](../review-claims/SKILL.md) for this source, exactly as `process-source` does at its own Stage C. Don't duplicate its close-out here: the reindex, `fha xref`, the view refresh, and `fha lint` all belong to that hand-off.
+Say plainly what happens next: *"That's everything. I've drafted N facts from what you told me, but they're only proposals until you say yes to each. Let's go through them."* Then hand off to [`review-claims`](../review-claims/SKILL.md) for this source, exactly as `process-source` does at its own Stage C. Don't duplicate its close-out here: `fha index --changed` for the claims written by hand, `fha xref`, the view refresh, and `fha lint` all belong to that hand-off.
 
 ## Guardrails
 

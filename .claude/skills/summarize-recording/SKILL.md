@@ -34,7 +34,7 @@ When the human asks for it, about one recording or transcript source at a time: 
 1. **Find the source and read what it holds.**
    ```
    fha find "Calvin"                 # or the s-id he names
-   fha find s-rsec60bzjm             # its record file, every file attached, its claims count
+   fha find <s-id>                   # its record file, every file attached, its claims count
    ```
    Open the source record and read its frontmatter: `title:`, `source_date:`, `speakers:`, `people:`, `quotes:` and the `files:` list. The **order of the recordings is the order of the audio and video files in `files:`**, which is what the site numbers its parts by; `fha find` lists files by name, so do not take the order from it. Read the transcript the record's words come from (the file with `role: transcript`; if there is also a whisper pass, read it beside the first as `mine-transcript` does, and take times from whichever transcript carries them). Read the whole thing before drafting.
 
@@ -68,7 +68,7 @@ When the human asks for it, about one recording or transcript source at a time: 
    ```
    The one marker at the end covers the whole section back to its `## Summary` heading (SPEC §16c), so the chapters need no marker of their own. The introduction is one paragraph to a line. If the record already has a `## Summary`, the words outside any AI-DRAFT span are his: leave them exactly as they are and offer your draft beside them, or as a replacement only of an earlier AI-DRAFT span, never of his text. Then preview the acceptance so he sees what it will change:
    ```
-   fha confirm draft s-rsec60bzjm --dry-run
+   fha confirm draft <s-id> --dry-run
    ```
    and run it without `--dry-run` only when he says the summary can go on the site.
 

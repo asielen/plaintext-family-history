@@ -166,6 +166,7 @@ from _lib import (
     PERSON_SEX_VALUES,
     SOURCE_CLASS_VALUES,
     mint_ids,
+    external_pages,                # W109: a person's `external_duplicates:` (SPEC A.7)
     external_reviewed_days,         # W109: a person's `external_reviewed:` (SPEC A.7)
     extract_link_tokens,
     extract_tokens,
@@ -2119,6 +2120,24 @@ def _process_person_file(path: Path, registry: Registry,
                    if site else
                    f'reads {written!r}, not a list of sites. Write one indented line per '
                    'site under it, such as `wikitree: 2026-06-11`.')))
+        # W109: one site under two spellings, where a tool would read only one.
+        spelt: dict[str, set[str]] = {}
+        for field in ('external_ids', 'external_reviewed', 'external_duplicates'):
+            block = meta.get(field)
+            for site in block if isinstance(block, dict) else ():
+                spelt.setdefault(str(site).strip().lower(), set()).add(str(site))
+        for site, names in spelt.items():
+            if len(names) > 1:
+                findings.append(Finding('W', 'W109', path,
+                    f'Person record: the site {site} is written {" and ".join(sorted(names))}, '
+                    f'so a page there can be missed. Write {site}: everywhere under '
+                    'external_ids:, external_reviewed: and external_duplicates:.'))
+        # W109: a second page (`external_duplicates:`) no list can read.
+        for site, wrong, _left_out in external_pages(meta)[1]:
+            findings.append(Finding('W', 'W109', path,
+                f'Person record: external_duplicates: {(site + ": ") if site else ""}{wrong}. '
+                'Under each site, write one line per page, such as '
+                '`- {id: Hartley-7001, reviewed: 2026-06-11}`; the date may be left out.'))
         # W154: a `relationships:` entry backed by a single `claim:` key, the
         # old one-entry-per-claim shape. No tool reads that key, so the tie
         # reads as unsourced until it is written `claims: [...]`.
@@ -10955,6 +10974,10 @@ def _needs_sourcing_backlog(registry: Registry) -> list[str]:
     lines: list[str] = []
     for pid in sorted(registry.person_meta):
         meta = registry.person_meta[pid]
+        if (str(meta.get('status') or '').strip().lower() == 'merged'
+                and meta.get('merged_into')):
+            continue   # merged away: the person kept has their own line, and no
+                       # record he files would ever clear this one
         name = str(meta.get('name') or fmt_id_display(pid))
         living = str(meta.get('living', '')).strip().lower()
         for field in sorted(PROVISIONAL_VITAL_FIELDS):
