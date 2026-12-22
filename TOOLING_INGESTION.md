@@ -184,12 +184,23 @@ A browser cannot write into `inbox/` (§5.1), so the companion writes a **staged
 
 ```
 <slug>-<timestamp>-<token>/
-  page.html        ← the raw captured DOM, the scrape source the recipe runs on
+  page.html        ← the raw captured DOM, the scrape source the recipe runs on (none for a photo or PDF saved without its page)
   <asset files>    ← the evidence: the record image, the page snapshot, site data … (none for case (c))
   capture.json     ← the human's inputs + the browser's pre-fill + the list of assets
 ```
 
-`page.html` and a case-(b) page snapshot are **two files even when both are HTML**: the snapshot inlines its resources so it survives link rot but is bulky to re-parse, while `page.html` stays the clean DOM. A bundle without `page.html` is still read: the `webpage`-role snapshot (else the first HTML asset) is parsed instead, and a bundle with no HTML at all is reported malformed. The trailing `<token>` makes the folder name unique even when two captures share a slug and a timestamp.
+`page.html` and a case-(b) page snapshot are **two files even when both are HTML**: the snapshot inlines its resources so it survives link rot but is bulky to re-parse, while `page.html` stays the clean DOM. A bundle without `page.html` is still read: the `webpage`-role snapshot (else the first HTML asset) is parsed instead. The trailing `<token>` makes the folder name unique even when two captures share a slug and a timestamp.
+
+**A bundle with no saved page.** A photo or a PDF is a whole capture without HTML beside it. No recipe runs, so nothing in the stub is a recipe's stock wording. Each detail comes from the first place that has it:
+
+| Detail | Taken from, in order |
+|---|---|
+| title | `capture.json`, `photo-data.json`, the file's own name with dashes and underscores as spaces |
+| date, people | `capture.json`, `photo-data.json`, otherwise left out |
+| type | `capture.json`, otherwise `photo` for a picture and `other` for a PDF or any other file |
+| citation | `capture.json`, otherwise title, site and address when there is an address |
+
+`photo-data.json` is the add-on's file for a photo shared on Ancestry: `details.title` (else `media.title`), `details.date` and `details.linkedTo` are read. Whoever shared the photo wrote them, so the people are name hints like any others, and a date that cannot be read is left out with a warning. A damaged `photo-data.json` is a warning too, and the photo is still filed. Picture and PDF files in the folder that `capture.json` does not list are filed as well, with no role, so a photo dropped in by hand is enough; so is `photo-data.json`, as `site-data`. A bundle with no HTML and no file besides `photo-data.json` is malformed, unless it is a photo shared on Ancestry, which is set aside (§6).
 
 `capture.json`:
 
@@ -319,13 +330,13 @@ fha capture --ingest [DIR] [--dry-run]
 
 `DIR` is resolved in order: the argument, then `fha.yaml`'s `capture_staging:` (read as a plain path and `~`-expanded; it is not an archive root), then `fha-inbox/` in the user's Downloads folder (on Windows the Known Folder, so a Downloads folder moved to another drive is found; `~/Downloads` elsewhere). For each bundle folder it finds:
 
-1. **Read** `capture.json`, the scrape source, and the listed assets (§3).
-2. **Run the engine** (§2.1) with the scrape source as the HTML and the `capture.json` fields as explicit overrides, exactly as if a human had typed them. The recipe re-detects on the page (overruling a wrong `recipe_hint`), the human's `notes` become the stub body, and `people` carry through as name hints.
+1. **Read** `capture.json`, the scrape source if there is one, and the assets (§3).
+2. **Run the engine** (§2.1) with the scrape source as the HTML and the `capture.json` fields as explicit overrides, exactly as if a human had typed them. A bundle with no saved page skips the recipe (§3). The recipe re-detects on the page (overruling a wrong `recipe_hint`), the human's `notes` become the stub body, and `people` carry through as name hints.
 3. **File** the result into the archive `inbox/`: zero or one asset as a lone sidecar (or a pointer-only stub), two or more as a bundle folder whose `notes.md` carries the `files:` role hints and the `is_primary` mark (§1.3).
 4. **Log** the capture in `notes/research-log.md` (§2.1).
 5. **Park** the staged bundle in `fha-inbox/.ingested/`, never hard-deleted.
 
-`--dry-run` reports which bundles, which recipe each matched and which stub each would become, and writes nothing. A bundle already in `.ingested/` is skipped, so re-running after an interruption is safe. A malformed bundle (no scrape source, unreadable `capture.json`, a listed asset missing, a file still locked by the browser) is reported with its fix and left in place; one bundle's failure never stops the others. A capture of a photo shared to someone's Ancestry tree that holds no picture is never filed; it is set aside once in `fha-inbox/.not-filed/` and said so.
+`--dry-run` reports which bundles, which recipe each matched and which stub each would become, and writes nothing. A bundle already in `.ingested/` is skipped, so re-running after an interruption is safe. A malformed bundle (nothing in it to file, unreadable `capture.json`, a listed asset missing, a file still locked by the browser) is reported with its fix and left in place; one bundle's failure never stops the others. A capture of a photo shared to someone's Ancestry tree that holds no picture is never filed; it is set aside once in `fha-inbox/.not-filed/` and said so.
 
 Because nothing sweeps automatically, **`fha doctor` reminds the human**: when the staging folder holds un-ingested bundles it reports `staged captures: N bundle(s) … waiting  next: run \`fha capture --ingest\``. It speaks only when the staging folder exists.
 

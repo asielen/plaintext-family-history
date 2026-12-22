@@ -777,24 +777,220 @@ class IngestTestCase(unittest.TestCase):
         rec = read_record(stubs[0])
         self.assertEqual(rec['parse_errors'], [])
 
-    def test_bundle_with_no_html_scrape_source_is_malformed(self) -> None:
-        # Neither page.html nor any HTML asset → no scrape source → reported,
-        # left in place (never silently dropped).
-        bundle = self.staging / 'no-html'
-        bundle.mkdir(parents=True)
-        (bundle / 'capture.json').write_text(json.dumps({
-            'schema': 2, 'url': 'https://x/1',
-            'assets': [{'file': 'record.jpg', 'role': 'record', 'mode': 'manual'}],
-        }), encoding='utf-8')
-        (bundle / 'record.jpg').write_bytes(b'\xff\xd8\xff\xe0 fake jpeg')
-        import io
-        from unittest import mock
-        err = io.StringIO()
-        with mock.patch('sys.stderr', err):
-            res = self._ingest()
-        self.assertEqual(res.data['failed'], 1)
-        self.assertEqual(res.data['ingested'], 0)
-        self.assertTrue(bundle.exists())
+    # ── a photo or PDF with no saved page ───────────────────────────────────────
+
+    PHOTO_BUNDLE = (ROOT / 'browser-companion' / 'test-bundle'
+                    / 'thomas-and-margaret-hartley-at-the-fairview-farm-about-1925-20261110-101500-k3m9px')
+    PHOTO_URL = ('https://www.ancestry.com/mediaui-viewer/tree/90000001/person/90000002/media/'
+                 '7c0ffee0-1234-4abc-8def-0123456789ab')
+    PHOTO_NAME = 'ancestry-7c0ffee0-1234-4abc-8def-0123456789ab-photo.jpg'
+    PHOTO_TITLE = 'Thomas and Margaret Hartley at the Fairview farm, about 1925'
+    JPEG = b'\xff\xd8\xff\xe0 fictional photo'
+    PDF = b'%PDF-1.4\n% fictional will\n%%EOF\n'
+
+    def _pageless(self, name: str, capture_json: dict, **files) -> Path:
+        """A staged bundle with no page.html; `files` maps a name (`.` as `__`)
+        to its bytes."""
+        bundle = self.staging / name
+        bundle.mkdir()
+        (bundle / 'capture.json').write_text(json.dumps(capture_json), encoding='utf-8')
+        for key, data in files.items():
+            (bundle / key.replace('__', '.').replace('_', '-')).write_bytes(data)
+        return bundle
+
+    def _photo_data(self) -> bytes:
+        """photo-data.json as the capture add-on writes it."""
+        return (self.PHOTO_BUNDLE / 'photo-data.json').read_bytes()
+
+    def _stuck_photo(self, name: str = 'stuck-photo', **capture_json) -> Path:
+        """A crawled Ancestry photo: capture.json that says only what it is and
+        where it was, the photo, and photo-data.json. Nothing lists the files."""
+        bundle = self._pageless(name, {'schema': 2, 'source_type': 'photo', 'url': self.PHOTO_URL + '?hid=1001',
+                                       **capture_json}, photo_data__json=self._photo_data())
+        (bundle / self.PHOTO_NAME).write_bytes(self.JPEG)
+        return bundle
+
+    def _ingest_quiet(self, dry_run: bool = False) -> tuple[capture.Result, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch('sys.stdout', out), mock.patch('sys.stderr', err):
+            res = self._ingest(dry_run=dry_run)
+        return res, out.getvalue(), err.getvalue()
+
+    def _process(self, item: Path) -> tuple[dict, str]:
+        """`fha process` on an inbox item; the one record's (frontmatter, text)."""
+        import argparse
+        import process
+        args = argparse.Namespace(root=str(self.archive), file=str(item), source_type=None, title=None,
+                                  slug=None, source_date=None, more=None, people=None, dry_run=False)
+        with mock.patch.object(process, '_run_exiftool_embed_source', return_value=None), \
+                mock.patch.object(process, '_run_exiftool_read_keywords', return_value=[]), \
+                mock.patch.object(process, '_run_exiftool_remove_source', return_value=None), \
+                mock.patch('sys.stdout', new_callable=io.StringIO):
+            self.assertEqual(process.run_process(args).exit_code, EXIT_CLEAN)
+        records = list((self.archive / 'sources').rglob('*_s-*.md'))
+        self.assertEqual(len(records), 1, records)
+        return read_record(records[0])['meta'], records[0].read_text(encoding='utf-8')
+
+    def test_a_photo_with_no_saved_page_ingests_with_its_own_details(self) -> None:
+        bundle = self._stuck_photo()
+        res, _out, err = self._ingest_quiet()
+        self.assertEqual(res.exit_code, EXIT_CLEAN, err)
+        self.assertEqual(res.data['ingested'], 1)
+        self.assertTrue((self.staging / '.ingested' / bundle.name).is_dir())
+        folder, = self._bundle_dirs()
+        self.assertEqual(sorted(p.name for p in folder.iterdir()),
+                         [self.PHOTO_NAME, 'notes.md', 'photo-data.json'])
+        rec = read_record(folder / 'notes.md')
+        self.assertEqual(rec['parse_errors'], [])
+        meta = rec['meta']
+        self.assertEqual(meta['title'], self.PHOTO_TITLE)
+        self.assertEqual(meta['source_date'], '1925~')
+        self.assertEqual(meta['source_type'], 'photo')
+        self.assertEqual(meta['people'], ['Thomas Hartley', 'Margaret Hartley'])
+        # The owner's tree numbers in the address's query go nowhere.
+        self.assertNotIn('hid=', (folder / 'notes.md').read_text(encoding='utf-8'))
+        self.assertIn(self.PHOTO_URL, ' '.join(meta['citation'].split()))
+
+    def test_a_photo_with_no_saved_page_becomes_a_photo_source(self) -> None:
+        self._stuck_photo()
+        self._ingest_quiet()
+        folder, = self._bundle_dirs()
+        meta, text = self._process(folder)
+        self.assertEqual(meta['source_type'], 'photo')
+        self.assertEqual(meta['title'], self.PHOTO_TITLE)
+        self.assertEqual(meta['source_date'], '1925~')
+        main, = [f for f in meta['files'] if f.get('is_primary')]
+        self.assertTrue(main['file'].endswith(self.PHOTO_NAME), main)
+        filed, = (self.archive / 'photos').rglob('*.jpg')
+        self.assertEqual(filed.read_bytes(), self.JPEG)
+        # The people are names to match, never accepted.
+        self.assertFalse(meta.get('people'))
+        self.assertIn('unreconciled): Thomas Hartley, Margaret Hartley', text)
+        self.assertNotIn('status: accepted', text)
+
+    def test_capture_json_wins_over_photo_data(self) -> None:
+        self._stuck_photo(title='The porch at Fairview', source_date='1926', people=['Ethel Hartley'])
+        self._ingest_quiet()
+        folder, = self._bundle_dirs()
+        meta = read_record(folder / 'notes.md')['meta']
+        self.assertEqual(meta['title'], 'The porch at Fairview')
+        self.assertEqual(str(meta['source_date']), '1926')
+        self.assertEqual(meta['people'], ['Ethel Hartley'])
+
+    def test_a_page_beside_the_photo_is_still_read(self) -> None:
+        # With HTML the recipe runs and photo-data.json is not consulted.
+        _make_bundle(self.staging, 'with-page', page_html='<html><title>Fairview farm</title></html>',
+                     capture_json={'schema': 2, 'url': 'https://example.org/farm',
+                                   'assets': [{'file': 'farm.jpg', 'role': 'front'}]},
+                     asset=('farm.jpg', self.JPEG))
+        (self.staging / 'with-page' / 'photo-data.json').write_bytes(self._photo_data())
+        self._ingest_quiet()
+        meta = read_record(self._stubs()[0])['meta']
+        self.assertEqual(meta['title'], 'Fairview farm')
+
+    def test_a_bare_photo_takes_its_title_from_its_file_name_and_nothing_else(self) -> None:
+        self._pageless('bare', {}, thomas_hartley_farm__jpg=self.JPEG)
+        res, _out, err = self._ingest_quiet()
+        self.assertEqual(res.data['ingested'], 1, err)
+        text = self._stubs()[0].read_text(encoding='utf-8')
+        meta = read_record(self._stubs()[0])['meta']
+        self.assertEqual(meta, {'title': 'thomas hartley farm', 'source_type': 'photo'})
+        self.assertNotIn('captured page', text)
+
+    def test_a_pdf_with_no_type_and_no_page_is_a_document(self) -> None:
+        # Its name sorts after photo-data.json, which must not become the main file.
+        self._pageless('will', {'title': 'Will of Thomas Hartley'},
+                       will__pdf=self.PDF, photo_data__json=self._photo_data())
+        self._ingest_quiet()
+        folder, = self._bundle_dirs()
+        meta, _text = self._process(folder)
+        self.assertEqual(meta['source_type'], 'other')
+        main, = [f for f in meta['files'] if f.get('is_primary')]
+        self.assertTrue(main['file'].endswith('.pdf'), main)
+
+    def test_a_shared_pdf_with_no_page_is_not_taken_for_a_missing_picture(self) -> None:
+        bundle = self._stuck_photo()
+        (bundle / self.PHOTO_NAME).unlink()
+        (bundle / self.PHOTO_NAME.replace('.jpg', '.pdf')).write_bytes(self.PDF)
+        res, _out, err = self._ingest_quiet()
+        self.assertEqual((res.data['ingested'], res.data['not_filed']), (1, 0), err)
+
+    def test_a_shared_photo_with_no_page_and_no_picture_is_set_aside(self) -> None:
+        bundle = self._stuck_photo()
+        (bundle / self.PHOTO_NAME).unlink()
+        res, _out, _err = self._ingest_quiet()
+        self.assertEqual((res.data['ingested'], res.data['not_filed']), (0, 1))
+        self.assertTrue((self.staging / '.not-filed' / bundle.name / 'photo-data.json').is_file())
+
+    def test_a_front_and_back_dropped_in_by_hand_keep_the_front_as_the_main_file(self) -> None:
+        self._pageless('two-sides', {'title': 'Fairview farm', 'assets': []},
+                       farm_back__jpg=self.JPEG + b'2', farm__jpg=self.JPEG)
+        self._ingest_quiet()
+        folder, = self._bundle_dirs()
+        meta, _text = self._process(folder)
+        self.assertEqual({Path(f['file']).name: (f.get('role'), bool(f.get('is_primary'))) for f in meta['files']},
+                         {'farm.jpg': (None, True), 'farm-back.jpg': ('back', False)})
+
+    def test_a_web_address_and_a_photo_make_a_citation_without_stock_words(self) -> None:
+        # Every site recipe has stock words for an empty page; none may appear.
+        for i, host in enumerate(('www.ancestry.com/rec/1', 'www.familysearch.org/ark:/1',
+                                  'www.newspapers.com/clip/1', 'www.findagrave.com/memorial/900000001', 'x.org/1')):
+            self._pageless(f'b{i}', {'url': f'https://{host}', 'title': f'Fairview farm {i}'}, farm__jpg=self.JPEG)
+        res, _out, err = self._ingest_quiet()
+        self.assertEqual(res.data['ingested'], 5, err)
+        for stub in self._stubs():
+            meta = read_record(stub)['meta']
+            url = meta['external_links'][0]['url']
+            self.assertEqual(' '.join(meta['citation'].split()),
+                             f"{meta['title']}. {capture.domain_of(url)}. {url}")
+            self.assertEqual(meta['source_type'], 'photo')
+            self.assertNotIn('source_date', meta)
+            self.assertNotIn('people', meta)
+
+    def test_nothing_to_file_is_still_reported_and_left_in_place(self) -> None:
+        empty = self._pageless('a-empty', {'source_type': 'photo', 'title': 'Fairview farm'})
+        data_only = self._pageless('b-data-only', {'source_type': 'photo'}, photo_data__json=self._photo_data())
+        self._stuck_photo('z-good')
+        for bundle in (empty, data_only):
+            with self.assertRaises(capture.BundleError):
+                capture._read_bundle(bundle)
+        res, _out, err = self._ingest_quiet()
+        self.assertEqual(res.exit_code, EXIT_ERRORS)
+        self.assertEqual((res.data['ingested'], res.data['failed']), (1, 2))
+        self.assertTrue(empty.is_dir() and data_only.is_dir())
+        self.assertIn('no saved page (page.html), no photo and no PDF', err)
+        self.assertIn('fha capture --ingest', err)
+
+    def test_damaged_photo_data_never_stops_the_photo_or_the_other_bundles(self) -> None:
+        bad = {'truncated': b'{"details": {"title": "Far', 'not-text': b'\xff\xfe\x00', 'a-list': b'[1]',
+               'deep': b'[' * 200000, 'wrong-kinds': b'{"media": 3, "details": {"title": 5, "date": [], "linkedTo": 7}}',
+               'odd-people': b'{"details": {"linkedTo": [null, 4, " ", "Thomas Hartley"]}}'}
+        for name, data in bad.items():
+            self._pageless(name, {'source_type': 'photo'}, farm__jpg=self.JPEG, photo_data__json=data)
+        self._stuck_photo('z-good')
+        res, _out, err = self._ingest_quiet()
+        self.assertEqual((res.data['ingested'], res.data['failed']), (len(bad) + 1, 0), err)
+        self.assertEqual(err.count('is damaged'), 4)
+        people = [read_record(d / 'notes.md')['meta'].get('people') for d in self._bundle_dirs()]
+        self.assertEqual(sorted(p for p in people if p), [['Thomas Hartley'], ['Thomas Hartley', 'Margaret Hartley']])
+
+    def test_a_date_no_one_can_read_in_photo_data_is_left_out_with_a_warning(self) -> None:
+        self._pageless('b', {'title': 'Fairview farm'}, farm__jpg=self.JPEG,
+                       photo_data__json=b'{"details": {"date": "the summer the barn burned"}}')
+        res, _out, err = self._ingest_quiet()
+        self.assertEqual(res.data['ingested'], 1)
+        self.assertNotIn('source_date', read_record(self._bundle_dirs()[0] / 'notes.md')['meta'])
+        self.assertIn('the summer the barn burned', err)
+
+    def test_dry_run_of_a_photo_with_no_page_writes_nothing(self) -> None:
+        self._stuck_photo()
+        before = {p: p.read_bytes() for p in self.tmp.rglob('*') if p.is_file()}
+        folders = {p for p in self.tmp.rglob('*') if p.is_dir()}
+        res, out, err = self._ingest_quiet(dry_run=True)
+        self.assertEqual(res.exit_code, EXIT_CLEAN, err)
+        self.assertIn(f'[dry-run]   {self.PHOTO_NAME}', out)
+        self.assertEqual({p: p.read_bytes() for p in self.tmp.rglob('*') if p.is_file()}, before)
+        self.assertEqual({p for p in self.tmp.rglob('*') if p.is_dir()}, folders)
 
     def test_schema1_bundle_still_ingests_back_compat(self) -> None:
         # A legacy schema-1 bundle (flat asset_mode/asset_file) still files as the
