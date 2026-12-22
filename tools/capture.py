@@ -128,6 +128,10 @@ from _lib import (
     downloads_dir,
     DOCUMENTS_SET_ASIDE_DIR,
     PHOTO_EXTENSIONS,
+    PICTURE_SUFFIXES,
+    free_filing_name,
+    jpeg_filing_name,
+    jpeg_filing_note,
     SEARCH_LOG_DDL,
     append_research_log_entry,
     SOURCE_CLASS_VALUES,
@@ -594,7 +598,8 @@ def _needs_info_lines(result: 'RecipeResult') -> list[str]:
     return ['needs_info: true', f'needs_info_reason: {_yaml_inline(result.needs_info)}']
 
 
-def _render_stub(result: RecipeResult, *, accessed: str, has_asset: bool) -> str:
+def _render_stub(result: RecipeResult, *, accessed: str, has_asset: bool,
+                 original_filename: str | None = None) -> str:
     """Render the inbox `*.notes.md` source stub (SPEC §12.1) as text.
 
     Light, optional frontmatter (the recipe's citation fields) over a freeform
@@ -608,11 +613,16 @@ def _render_stub(result: RecipeResult, *, accessed: str, has_asset: bool) -> str
     knows the missing companion is deliberate, not an oversight (the explicit
     flag `process.py`'s `_companion_for_sidecar` requires before it will mint
     a no-asset source record).
+
+    `original_filename` is the name of a `.jfif` photo whose copy is named
+    `.jpg` (`_lib.jpeg_filing_name`); `fha process` carries it into the record.
     """
     lines = ['---']
     if result.title:
         lines.append(f'title: {_yaml_inline(result.title)}')
     lines.append(f'source_type: {result.source_type}')
+    if original_filename:
+        lines.append(f'original_filename: {_yaml_inline(original_filename)}')
     if not has_asset and result.external_links:
         lines.append('asset_elsewhere: true')
     if result.citation:
@@ -928,14 +938,17 @@ def run_capture(
 
     slug = _slugify(result.title)
     inbox = resolve_path('inbox', fha_config, archive_root)
-    asset_suffix = asset.suffix.lower() if asset is not None else None
+    filing_name = jpeg_filing_name(asset) if asset is not None else ''
+    asset_suffix = Path(filing_name).suffix.lower() if asset is not None else None
+    renamed = asset is not None and filing_name != asset.name
     stem = _unique_stub_stem(inbox, slug, asset_suffix)
     if needs_info and stem != slug:
         # A second farm.jpg is `farm 2` in title as in file name, so the two can be told
         # apart, and `source_needs_details` can tell a file-name title from one he wrote.
         result.title += ' ' + stem[len(slug) + 1:]
     stub_path = inbox / f'{stem}.notes.md'
-    stub_text = _render_stub(result, accessed=accessed, has_asset=asset is not None)
+    stub_text = _render_stub(result, accessed=accessed, has_asset=asset is not None,
+                             original_filename=asset.name if renamed else None)
 
     asset_dest: Path | None = None
     if asset is not None:
@@ -947,6 +960,8 @@ def run_capture(
         print(f'[dry-run] Would stage stub {_rel(stub_path, archive_root)}')
         if asset_dest is not None:
             print(f'[dry-run] Would copy asset {_rel(asset_dest, archive_root)}')
+        if renamed:
+            print(f'[dry-run] {jpeg_filing_note(asset.name, asset_dest.name)}')
         if log_search:
             print('[dry-run] Would log the search in notes/research-log.md (and the index, if built)')
         return Result(exit_code=EXIT_CLEAN, data={'status': 'dry-run', 'recipe': recipe_name})
@@ -987,6 +1002,8 @@ def run_capture(
     print(f'Staged stub {stub_rel}')
     if asset_dest is not None:
         print(f'Copied asset {_rel(asset_dest, archive_root)}')
+    if renamed:
+        print(jpeg_filing_note(asset.name, asset_dest.name))
     if result.people:
         print(f'Person hints: {", ".join(result.people)}')
     if log_sink == 'index':
@@ -1176,6 +1193,7 @@ def _render_bundle_notes(
     assets: list[tuple[str, str]],
     primary: str | None = None,
     attach_to: str | None = None,
+    original_names: dict[str, str] | None = None,
 ) -> str:
     """Render a §12.1 bundle `notes.md`: light hint frontmatter + per-file roles + prose.
 
@@ -1188,6 +1206,9 @@ def _render_bundle_notes(
     `primary` names the one file the capture marked as the source's main file
     (capture.json `is_primary`, e.g. a Find a Grave memorial's gravestone): it
     is written `is_primary: true`, which `fha process` honours.
+
+    `original_names` maps a file the bundle copy names `.jpg` to the `.jfif`
+    name it was saved under, written as its `original_filename:`.
 
     `assets` is a list of `(filename, role)` pairs filed in the bundle folder. The
     frontmatter mirrors the lone-sidecar stub's hints (title/source_type/citation/
@@ -1240,6 +1261,8 @@ def _render_bundle_notes(
                 lines.append(f'    role: {_yaml_inline(role)}')
             if primary and filename == primary:
                 lines.append('    is_primary: true')
+            if original_names and filename in original_names:
+                lines.append(f'    original_filename: {_yaml_inline(original_names[filename])}')
     lines.append('---')
     lines.append('')
     body = result.body.strip()
@@ -1297,23 +1320,33 @@ def _ingest_bundle_folder(
     inbox = resolve_path('inbox', fha_config, archive_root)
     folder = _unique_bundle_dir(inbox, slug)
 
-    # Plan the destination filenames (keep each asset's own name; the page copy and
+    # Plan the destination filenames (each asset's own name; the page copy and
     # evidence already arrive uniquely named). A name clash between two assets is a
     # malformed bundle the engine should refuse before writing anything.
+    # A photo saved as .jfif is copied as .jpg; one whose .jpg name another file
+    # of the bundle has takes `-2`, so both come in.
     planned: list[tuple[Path, str, str]] = []  # (src, dest_name, role)
     used: set[str] = set()
+    own_names = {src.name.lower() for src, _role in assets}
+    original_names: dict[str, str] = {}
     for src, role in assets:
         dest_name = src.name
         if dest_name in used:
             raise CaptureError(
                 f'bundle has two assets named {dest_name!r}; cannot file them together'
             )
+        filing_name = jpeg_filing_name(src)
+        if filing_name != src.name:
+            dest_name = free_filing_name(filing_name, own_names | {name.lower() for name in used})
+            original_names[dest_name] = src.name
+            if primary == src.name:
+                primary = dest_name
         used.add(dest_name)
         planned.append((src, dest_name, role))
 
     asset_hints = [(dest_name, role) for _, dest_name, role in planned]
     notes_text = _render_bundle_notes(result, accessed=accessed, assets=asset_hints, primary=primary,
-                                      attach_to=attach_to)
+                                      attach_to=attach_to, original_names=original_names)
 
     matched = _recipe_words(recipe_name)
     notes_rel = _rel(folder / 'notes.md', archive_root)
@@ -1323,6 +1356,8 @@ def _ingest_bundle_folder(
         print(f'[dry-run]   notes.md')
         for _, dest_name, role in planned:
             print(f'[dry-run]   {dest_name}' + (f'  (role: {role})' if role else ''))
+        for dest_name, old_name in original_names.items():
+            print(f'[dry-run] {jpeg_filing_note(old_name, dest_name)}')
         print('[dry-run] Would log the search in notes/research-log.md (and the index, if built)')
         return Result(exit_code=EXIT_CLEAN, data={'status': 'dry-run', 'recipe': recipe_name})
 
@@ -1360,6 +1395,8 @@ def _ingest_bundle_folder(
     print(f'  notes.md')
     for _, dest_name, role in planned:
         print(f'  {dest_name}' + (f'  (role: {role})' if role else ''))
+    for dest_name, old_name in original_names.items():
+        print(jpeg_filing_note(old_name, dest_name))
     if result.people:
         print(f'Person hints: {", ".join(result.people)}')
     if log_sink == 'index':
@@ -1447,9 +1484,8 @@ def _looks_like_picture(path: Path) -> bool:
 def _holds_a_picture(assets: list[tuple[Path, str]]) -> bool:
     """Whether a capture's kept assets include its picture: an asset in a
     picture role, or any whose bytes are a picture's. Never decided by the
-    file's extension - a dropped .jfif or .webp photo is the photo (PR #258
-    round 8) - and `_lib.PHOTO_EXTENSIONS`, which other tools rely on, is
-    left as it is."""
+    file's extension: a photo with an odd name is still the photo (PR #258
+    round 8)."""
     for path, role in assets:
         if path.suffix.lower() in _PAGE_COPY_SUFFIXES or path.suffix.lower() in ('.json', '.txt', '.md'):
             continue
@@ -2009,7 +2045,8 @@ def _park_ingested(bundle: Path, ingested_dir: Path) -> None:
 
 # ── Loose files: a photo or PDF dropped straight into the staging folder ───────
 
-_LOOSE_SUFFIXES = ('.jpg', '.jpeg', '.png', '.tif', '.tiff', '.heic', '.pdf')
+# Every kind of picture the archive shows, and PDF.
+_LOOSE_SUFFIXES = (*sorted(PICTURE_SUFFIXES), '.pdf')
 # Files Windows and macOS leave in a folder by themselves (a Mac's start with a dot).
 _SYSTEM_FILES = frozenset({'thumbs.db', 'ehthumbs.db', 'desktop.ini'})
 # The add-on's own record of a batch download, `_{site}-batch-ledger.json`.
@@ -2326,7 +2363,7 @@ class _HeldFiles:
                         if entry.is_dir(follow_symlinks=False):
                             if deep and Path(entry.path) != skip:
                                 pending.append(Path(entry.path))
-                        elif os.path.splitext(entry.name)[1].lower() in (*_LOOSE_SUFFIXES, '.jpe', '.jfif'):
+                        elif os.path.splitext(entry.name)[1].lower() in _LOOSE_SUFFIXES:
                             out.append((entry.stat().st_size, Path(entry.path)))
             except OSError as e:
                 self._note(f'{here.as_posix()} could not be read ({e}), so nothing in it was compared.')

@@ -430,7 +430,7 @@ import types
 import unicodedata
 import warnings
 import zlib
-from collections import deque
+from collections import Counter, deque
 from fractions import Fraction
 from pathlib import Path
 from typing import NamedTuple
@@ -516,10 +516,13 @@ from _lib import (
     claim_subjects,
     claim_role_pairs,
     claim_place_parts,
-    place_is_coarser,
     claim_has_dates,
     roles_by_person,
-    same_fact_records_disagree,
+    compare_same_fact,
+    PLACES_AGREE,
+    PLACES_DISAGREE,
+    PlaceReader,
+    fact_rules_out,
     fact_certainty,
     evidence_copy_group,
     fact_evidence_key,
@@ -611,7 +614,9 @@ from _lib import (
     path_to_alias,
     person_section_is_unfilled,
     photoindex_status,
+    CAMERA_RAW_SUFFIXES,
     PHOTO_EXTENSIONS,
+    PICTURE_SUFFIXES,
     photos_ignore_matcher,
     photos_ignore_patterns,
     pip_command,
@@ -696,21 +701,25 @@ _REQUIRED_TABLES = (
     'place_names', 'place_history',
 )
 
-_IMAGE_SUFFIXES = {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.heic', '.bmp', '.gif'}
+# The kinds the site shows as pictures: the shared list, every one of which the
+# photo catalog holds, so the living-person check sees each photo shown.
+_IMAGE_SUFFIXES = PICTURE_SUFFIXES
 
 # Camera raw files. The photo catalog holds them (`PHOTO_EXTENSIONS`), but a
 # browser cannot draw one and Pillow can read only some (a DNG or NEF is a TIFF
 # inside). They are not in `_IMAGE_SUFFIXES`, so a source's file list still
 # links them as files; a catalog photo of this kind is a picture the browser
 # cannot draw, so the preview shows its saved copy or a stand-in.
-_CAMERA_RAW_SUFFIXES = frozenset({'.dng', '.nef', '.cr2', '.cr3', '.arw', '.orf', '.raf', '.rw2'})
+# `.cr3` and `.raf` are not catalogued; Pillow reads neither, so no page can
+# show one (`_NEVER_READ_SUFFIXES`).
+_CAMERA_RAW_SUFFIXES = CAMERA_RAW_SUFFIXES | {'.cr3', '.raf'}
 # The kinds of picture file a browser does not draw (Chrome, Firefox and Edge;
 # Safari alone draws TIFF and HEIC). JPEG, PNG, GIF, WebP and BMP are drawn
 # everywhere, so the preview links them as they are.
 _UNDRAWN_SUFFIXES = frozenset({'.tif', '.tiff', '.heic', '.heif'}) | _CAMERA_RAW_SUFFIXES
 # What `fha site pictures` tries to make a copy of for a catalog photo: every
 # picture kind, camera raw included (Pillow reads some and the rest are named).
-_PHOTO_SUFFIXES = frozenset(_IMAGE_SUFFIXES) | {'.heif'} | _CAMERA_RAW_SUFFIXES
+_PHOTO_SUFFIXES = _IMAGE_SUFFIXES | _CAMERA_RAW_SUFFIXES
 # Kinds Pillow never reads here (no HEIF reader is installed; these raw kinds
 # are not TIFF inside): the preview shows a stand-in and does not ask the owner
 # to run `fha site pictures` for them.
@@ -1604,6 +1613,9 @@ _WITHHELD_KEYS = (_RESTRICTED_FN, _WITHHELD_FN)
 # reviewer looked at and could not settle yet - still `suggested`, but carrying
 # a `reviewed:` date (SPEC §8.1). Never-reviewed `suggested` never renders.
 _ACCEPTED_OR_PARKED_SQL = f"(c.status = 'accepted' OR {PARKED_CLAIM_SQL})"
+
+# The claims a page holds against each other (`_mark_against_page`).
+_VITAL_TYPES_SQL = "'birth','death','marriage','baptism','burial'"
 
 # The standalone filter that keeps a claim off every shared page when it is
 # about a living or unknown person, or names a restricted one. A claim about
@@ -4819,7 +4831,7 @@ def _reader_words(text: str) -> str:
 
 # Every picture format the archive keeps (`_lib.DOCUMENT_SUFFIXES` names the
 # same extras), so "no picture held" is never said of a .webp or .jfif scan.
-_PICTURE_SUFFIXES = frozenset(_PHOTO_SUFFIXES) | {'.jfif', '.jp2', '.jpe', '.webp', '.pdf'}
+_PICTURE_SUFFIXES = frozenset(_PHOTO_SUFFIXES) | {'.jp2', '.pdf'}
 
 
 def _reading_basis(files) -> str:
@@ -6035,7 +6047,7 @@ def _hourglass_key(model: dict) -> str:
     plain = [b for b in boxes if b['kind'] not in ('private', 'empty')]
     out = []
     if any(b.get('sex') in ('m', 'f') for b in plain):
-        out.append('Pale blue boxes are men and lilac boxes women.')
+        out.append('Blue boxes are men and purple boxes women.')
     if any(b.get('step') for b in boxes):
         out.append('A dashed box is a stepchild or a husband’s or wife’s other family.')
     if any(b['kind'] == 'private' for b in boxes):
@@ -9974,6 +9986,13 @@ _CLAIM_MARKS = {
     'agrees': ('✓', 'agrees with the person\'s page'),
 }
 _CLAIM_MARK_RANK = {'': 0, 'agrees': 1, 'less': 2, 'conflicts': 3}
+
+
+def _full_stop(text: str) -> str:
+    """The full stop that ends a sentence whose last words are `text` (plain
+    or HTML): none when they bring their own, as "Fairview, Kans." does."""
+    return '' if re.sub(r'<[^>]+>', '', str(text)).rstrip().endswith('.') else '.'
+
 
 # A role on a record, as the "People named" list says it (SPEC §8.3). Any
 # other word is shown as written, underscores read as spaces.
@@ -15403,10 +15422,12 @@ class _SiteBuilder:
         The conclusion is what the person's page shows: for a birth, death,
         baptism, burial or marriage the one accepted claim its Key facts pick
         (`_person_picked_vitals`), compared by `fha compare`'s own rule
-        (`_lib.same_fact_records_disagree`), so the page and the tool never
-        disagree about a conflict. Any other claim (a residence, an
-        occupation, a note) is compared with nothing, so it has no mark. Only accepted claims about
-        a person with a page are marked; a confirmed absence never is."""
+        (`_lib.compare_same_fact`), so the page and the tool never disagree
+        about a conflict. Two places the words cannot tell apart ("Breton
+        County, Kansas" beside "Fairview, Kansas") get no mark. Any other
+        claim (a residence, an occupation, a note) is compared with nothing,
+        so it has no mark. Only accepted claims about a person with a page
+        are marked; a confirmed absence never is."""
         if c['status'] != 'accepted' or c['negated']:
             return {}
         marks = {}
@@ -15443,9 +15464,24 @@ class _SiteBuilder:
                 'couple': frozenset(spouse_parties(picked_pairs))}
         if c['type'] == 'marriage' and mine['couple'] != page['couple']:
             return 'agrees'   # another of his marriages, not the one in Key facts
-        if same_fact_records_disagree(self.conn, mine, page):
-            return 'conflicts'
+        held = compare_same_fact(self.conn, mine, page, self._place_reader())
+        if held == PLACES_DISAGREE:
+            # Another record of the fact may show the two places are one, as
+            # the notes on the person's page read them.
+            facts = [self._certainty_record(r) for r in self._person_vital_rows(pid)
+                     if r['type'] == c['type']]
+            rules_out = fact_rules_out(self.conn, facts, self._place_reader())
+            return 'conflicts' if rules_out(mine, page) else ''
+        if held != PLACES_AGREE:
+            return ''   # the words cannot say: neither a warning nor a tick
         return 'less' if self._says_less(mine, page) else 'agrees'
+
+    def _place_reader(self) -> PlaceReader:
+        """The one `PlaceReader` this build compares places with, so the
+        registry is read once however many records are compared."""
+        if '_place_reader_cache' not in self.__dict__:
+            self._place_reader_cache = PlaceReader(self.conn)
+        return self._place_reader_cache
 
     def _claim_instead(self, c, pairs, about: list[str], page_dir: Path) -> dict | None:
         """For a claim that differs from a person's page, what that page has
@@ -15463,7 +15499,7 @@ class _SiteBuilder:
             date = self._date_html(picked['date_edtf'])
             place = self._place_html(picked['place_text'], picked['place_id'], page_dir)
             return {'who': self._markup(self._person_link(pid, page_dir)),
-                    'date': date, 'place': place}
+                    'date': date, 'place': place, 'stop': _full_stop(place or date)}
         return None
 
     def _says_less(self, mine: dict, page: dict) -> bool:
@@ -15475,15 +15511,7 @@ class _SiteBuilder:
         plo, phi = page['date_min'] or '0001-01-01', page['date_max'] or '9999-12-31'
         if str(lo) < str(plo) or str(hi) > str(phi):
             return True
-        has = bool(mine['place_id'] or (mine['place_text'] or '').strip())
-        page_has = bool(page['place_id'] or (page['place_text'] or '').strip())
-        if page_has and not has:
-            return True
-        if mine['place_id'] and page['place_id'] and mine['place_id'] != page['place_id']:
-            return place_is_coarser(self.conn, normalize_id(str(mine['place_id'])), page['place_id'])
-        if not mine['place_id'] and not page['place_id']:
-            return len(claim_place_parts(mine['place_text'])) < len(claim_place_parts(page['place_text']))
-        return False
+        return self._place_reader().says_less(mine, page)
 
     def _source_listed_names(self, sid: str) -> list[tuple[str, str, str]]:
         """What the record's own `people:` list says about each entry, in
@@ -18414,7 +18442,8 @@ class _SiteBuilder:
         reading a derivative's original the way the facts' notes do, so the
         record a page leads with is the one its note calls shown."""
         return vital_pick_order(self.conn, rows, obtained=self._source_obtained,
-                                copy_groups=self._source_copy_map())
+                                copy_groups=self._source_copy_map(),
+                                places=self._place_reader())
 
     def _person_vital_rows(self, pid: str, statuses: tuple[str, ...] = ('accepted',)) -> list:
         """A person's own vital records (birth, death, marriage, baptism,
@@ -18816,17 +18845,18 @@ class _SiteBuilder:
             # By marriage when the children have more than one other
             # parent the page names: "4 · with Arthur Penrose: Paul, Mary
             # Ann and James; with Harold Lindqvist: Joan".
+            spouses = {normalize_id(str(o)) for o, t in family.items() if t['kind'] == 'spouse'}
             groups: dict[str, list[str]] = {}
             for k in self._by_life(kids):
-                # The child's other parent by birth: a stepmother who
-                # raised him is not whom he was born to.
-                others = [normalize_id(str(x['other_id'])) for x in self.conn.execute(
-                    "SELECT DISTINCT r.other_id FROM relationships r "
-                    "LEFT JOIN claims c ON c.id = r.claim_id "
-                    "WHERE r.person_id = ? AND r.rel = 'parent' "
-                    "AND LOWER(COALESCE(c.subtype, '')) NOT IN ('step', 'foster', 'adoptive') "
-                    "ORDER BY r.other_id", (k,))
-                    if normalize_id(str(x['other_id'])) != pid]
+                # The child's other parent, as the family tree seats him: a
+                # husband or wife who is his parent by birth, else whoever is
+                # tied to him the way the person is. So a stepmother is not
+                # whom he was born to, and the woman who bore an adopted
+                # child is not named as if she had him with his adopter.
+                natures = {normalize_id(str(p)): n for p, n in self._shown_parent_natures(k).items()}
+                mine = natures.pop(pid, None)
+                others = ([o for o, n in natures.items() if n is None and o in spouses]
+                          or [o for o, n in natures.items() if n == mine])
                 others = [o for o in others if o in self.person_meta and (
                     not self._withholds(lambda: self._person_is_redacted(self.person_meta[o])))]
                 groups.setdefault(others[0] if len(others) == 1 else '', []).append(k)
@@ -19410,7 +19440,7 @@ class _SiteBuilder:
                 gone = {rec['id'] for rec in quiet}
                 these = [dict(rec, couple=picked.get('couple')) if rec['id'] in folded else rec
                          for rec in these if rec['id'] not in gone]
-            found = fact_certainty(self.conn, picked, these, aside)
+            found = fact_certainty(self.conn, picked, these, aside, self._place_reader())
             found['folded'] = quiet   # one that conflicts is in the note, not the row's numbers
             out.append((row, fkey, picked, found))
         return out
@@ -19452,7 +19482,7 @@ class _SiteBuilder:
             # What the Key facts row itself shows: the picked record's date
             # and place, not the fullest reading of its version.
             shown = self._version_label([picked], start=False)
-            tail = (f'The page shows {_escape(shown)}. ' if shown else '') + 'Not settled yet.'
+            tail = (f'The page shows {_escape(shown)}{_full_stop(shown)} ' if shown else '') + 'Not settled yet.'
         else:
             when = _long_date(found['settled_on'])
             proof = shows['proof']
@@ -21009,7 +21039,8 @@ class _SiteBuilder:
         mine = next((rec for rec in recs if rec['id'] == pick['id']), None)
         if mine is None:
             return [pick]
-        ids = {rec['id'] for rec in fact_certainty(self.conn, mine, recs, ())['agreeing']}
+        ids = {rec['id'] for rec in fact_certainty(self.conn, mine, recs, (),
+                                                  self._place_reader())['agreeing']}
         ids.add(pick['id'])
         return [x for x in group if x['id'] in ids]
 
@@ -22841,7 +22872,7 @@ class _SiteBuilder:
             self.conn, pid, include_parked=include_parked, person_ok=person_ok,
             claim_ok=claim_ok, edge_ok=edge_ok, cache=self._vital_subjects,
             kin=self._family_kin, obtained=self._source_obtained,
-            family=self._close_family(pid))
+            family=self._close_family(pid), places=self._place_reader())
         self._life_window_memo[pid] = out['window']
         return out
 
@@ -23459,7 +23490,7 @@ class _SiteBuilder:
 
     def _page_has_html(self, pid: str, ctype: str | None, page_dir: Path):
         """What the person's page shows for a vital a record differs on
-        ("3 March 1840, Easton"), for the Records panel: the date and place
+        ("3 March 1840, Easton."), for the Records panel: the date and place
         of the record its Key facts pick, or '' when it picks none."""
         cache = self.__dict__.setdefault('_picked_vitals_cache', {})
         if pid not in cache:
@@ -23470,7 +23501,7 @@ class _SiteBuilder:
         bits = [str(b) for b in (self._date_html(picked['date_edtf']),
                                  self._place_html(picked['place_text'], picked['place_id'], page_dir))
                 if str(b)]
-        return self._markup(', '.join(bits)) if bits else ''
+        return self._markup(', '.join(bits) + _full_stop(bits[-1])) if bits else ''
 
     def _footnote_list(self, page_dir: Path) -> list[dict]:
         """The numbered sources list under a page's footnoted prose, in
@@ -25074,10 +25105,11 @@ class _SiteBuilder:
                 if g['children']:
                     kids = [dict(c['box'], step=True, stepfam=True) for c in g['children']]
                     given = self._tree_given(u['spouse'])
+                    whose = 'child' if len(kids) == 1 else 'children'
                     out.append({'type': 'union', 'kind': 'step', 'label': '',
                                 'children': kids,
                                 'caption': step_caption(len(kids))
-                                + (f', children of {given}' if given else ''),
+                                + (f', {whose} of {given}' if given else ''),
                                 'stepfam': True})
             return out
 
@@ -25245,10 +25277,19 @@ class _SiteBuilder:
             if e is None:
                 continue
             # The child hangs under the marriage of a parent tied to them by
-            # birth, as the person is: never under a stepmother's marriage.
+            # birth, else of the one tied to them as the person is (the two
+            # who adopted the child together): never under a stepmother's
+            # marriage.
             natures = self._shown_parent_natures(ch['id'])
-            home = next((s for s in spouse_ids if s in ch.get('co_parents', [])
-                         and s in natures and natures[s] is None), None)
+            mine_is = natures.get(pid)
+            married = [s for s in spouse_ids if s in ch.get('co_parents', []) and s in natures]
+            home = next((s for s in married if natures[s] is None), None)
+            if home is None and mine_is:
+                home = next((s for s in married if natures[s] == mine_is), None)
+            # A child adopted or fostered says so on the box, as in
+            # Descendants; a Private box says nothing.
+            if mine_is and e['box']['kind'] in ('shown', 'stub'):
+                e['box']['tie'] = 'adopted' if mine_is == 'adoptive' else mine_is
             if not home:
                 # The other parent, never recorded married to the person,
                 # when the two have a family group sheet: the plain list
@@ -30411,7 +30452,7 @@ class _SiteBuilder:
                 pick = next((rec for rec in records if rec['id'] == picked[ftype]['id']), None)
                 if pick is None:
                     continue
-                found = fact_certainty(self.conn, pick, records)
+                found = fact_certainty(self.conn, pick, records, places=self._place_reader())
                 if found['level'] != CERTAINTY_DISAGREE:
                     continue
                 versions = sorted(found['versions'], key=lambda v: (
@@ -38987,6 +39028,11 @@ class _SiteBuilder:
             # New York" a different town, so the page of everyone whose
             # records say them is rebuilt (`site_changes.plan`).
             'row:town': self._town_decisions(),
+            # How each place on a record of a birth, marriage or death reads,
+            # and which record of each leads: a registry change can turn
+            # "differs" into "agrees", or move the date a page shows.
+            'row:place_read': self._place_read_decisions(),
+            'row:vital_lead': self._vital_lead_decisions(),
             'row:event': {k: h(v) for k, v in self.event_views.items()},
             'row:newspapers': {'list': h(list(self._public_newspapers()))},
             'alias': {k: v for k, v in aliases.items()},
@@ -38997,6 +39043,50 @@ class _SiteBuilder:
                                         and self._shown_row(self.person_meta[
                                             self._kinship_anchor()])['name']))},
         }
+
+    def _place_read_decisions(self) -> dict[str, str]:
+        """`site_decisions`' 'row:place_read': for each place a vital claim
+        gives, as "l-id|words", a short hash of all a comparison reads of it
+        (`PlaceReader.reading`)."""
+        reader = self._place_reader()
+        return {f'{lid}|{text}': hashlib.sha256(repr(reader.reading(lid, '' if lid else text))
+                                                .encode('utf-8')).hexdigest()[:12]
+                for lid, text in self.conn.execute(
+                    "SELECT DISTINCT COALESCE(place_id, ''), COALESCE(place_text, '') FROM claims "
+                    f"WHERE type IN ({_VITAL_TYPES_SQL}) "
+                    "AND (COALESCE(place_id, '') != '' OR TRIM(COALESCE(place_text, '')) != '')")}
+
+    def _vital_lead_decisions(self) -> dict[str, str]:
+        """`site_decisions`' 'row:vital_lead': for each person with two or
+        more accepted records of one vital, a short hash of the order the
+        records are picked in (`vital_pick_order`), over the records this
+        site may show. One record leads whatever its place reads as."""
+        rows: dict[str, list] = {}
+        for r in self.conn.execute(
+                "SELECT cp.person_id, c.id, c.type, c.date_edtf, c.date_min, c.date_max, c.place_id, "
+                "c.place_text, c.source_id, c.confidence FROM claims c "
+                "JOIN claim_persons cp ON cp.claim_id = c.id "
+                f"WHERE c.type IN ({_VITAL_TYPES_SQL}) AND c.status = 'accepted' "
+                "AND COALESCE(c.negated, 0) = 0 GROUP BY cp.person_id, c.id ORDER BY c.id"):
+            rows.setdefault(r['person_id'], []).append(r)
+        kept: list = []
+        for pid, own in rows.items():
+            if len({r['type'] for r in own}) == len(own):
+                continue
+            own = [r for r in own if self._claim_is_own_vital(pid, r['id'], r['type'])
+                   and (self._for_preview() or not (
+                       normalize_id(str(r['id'])) in self.restricted_claims
+                       or self._source_hard_restricted(r['source_id'])))]
+            count = Counter(r['type'] for r in own)
+            kept += [r for r in own if count[r['type']] > 1]
+        # One call for everybody; it weighs each person's facts apart.
+        order = vital_pick_order(self.conn, kept, copy_groups=self._source_copy_map(),
+                                 places=self._place_reader())
+        lead: dict[str, list] = {}
+        for r in sorted(kept, key=lambda r: (r['person_id'], r['type'], order(r))):
+            lead.setdefault(r['person_id'], []).append((r['type'], r['id']))
+        return {pid: hashlib.sha256(repr(ids).encode('utf-8')).hexdigest()[:12]
+                for pid, ids in lead.items()}
 
     def _town_decisions(self) -> dict[str, str]:
         """`site_decisions`' 'row:town': for each place a claim names, as

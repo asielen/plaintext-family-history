@@ -121,6 +121,7 @@ from _lib import (
     EXIT_CLEAN,
     EXIT_FAILURE,
     EXIT_WARNINGS,
+    PlaceReader,
     Result,
     CLAIM_WITHHELD,
     claim_is_own_vital,
@@ -629,8 +630,9 @@ def _load_marriages(
         persons = _spouse_persons_for_claim(conn, r['id'])
         if len(persons) >= 2:
             by_couple.setdefault(frozenset(persons), []).append(r)
-    copies = source_copy_groups(conn)     # read once, not per couple
-    return {key: min(group, key=vital_pick_order(conn, group, copy_groups=copies))
+    # Both read once, not per couple.
+    copies, places = source_copy_groups(conn), PlaceReader(conn)
+    return {key: min(group, key=vital_pick_order(conn, group, copy_groups=copies, places=places))
             for key, group in by_couple.items()}
 
 

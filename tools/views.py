@@ -172,10 +172,11 @@ from _lib import (
     repeats_family_event, # an own line that only repeats a family line,
     claim_about_fact,     # is a residence/occupation claim about this person? (compare's rule),
     claim_has_dates,
-    claim_place_parts,    # a written-out place, part by part,
     claim_places_match,   # two residence records at exactly one place (timeline spans),
     claim_role_pairs,
-    same_fact_records_disagree,  # the fha compare rule: two records of one fact that cannot both be true,
+    compare_same_fact,    # the fha compare rule: do two records of one fact agree,
+    PLACES_AGREE,
+    PlaceReader,
     spouse_parties,       # which couple a marriage record is of,
     couple_folder_dirs,   # digit-prefixed dirs under people/ (not stubs/connections),
     couple_folder_for_prefix,   # canonical on-disk couple folder for a number, or None,
@@ -1376,6 +1377,7 @@ _SPAN_TYPES = ('residence', 'occupation')
 
 def _collapse_timeline_rows(
     conn: sqlite3.Connection, person_id: str, rows: list[dict], vital_cache: dict,
+    places: PlaceReader,
 ) -> list[dict]:
     """Fold a person's own timeline rows so a fact reads as one line.
 
@@ -1384,14 +1386,14 @@ def _collapse_timeline_rows(
 
       - Birth, baptism, death, burial and marriage (per couple): the records
         of his own event (`claim_is_own_vital`) that agree become one line.
-        "Agree" is `fha compare`'s rule (`_lib.same_fact_records_disagree`:
+        "Agree" is `fha compare`'s rule (`_lib.compare_same_fact`:
         dates that can overlap, places that do not rule each other out), not
         `corroborates:` links, which in real archives often join records that
         cannot be one event. A record joins the first line it agrees with in
         full; one that disagrees starts its own line, so a conflict stays in
-        sight; so does a registered place against a written-out one
-        (`_places_not_comparable`), and a negated record never folds. The
-        line shows its most exact record (`vital_pick_key`), the one the
+        sight; so does one whose place could not be compared ("Breton County,
+        Kansas" beside "Fairview, Kansas"), and a negated record never folds.
+        The line shows its most exact record (`vital_pick_key`), the one the
         site would headline for that version.
       - Residence and occupation: records about him (`claim_about_fact`) in a
         row, in date order, become a span ("1870 to 1880", to the latest date
@@ -1434,8 +1436,8 @@ def _collapse_timeline_rows(
                   if r['type'] == 'marriage' else None)
         facts[i] = dict(r, couple=couple)
         for cluster in clusters.setdefault((r['type'], couple, standing(r)), []):
-            if not any(same_fact_records_disagree(conn, facts[i], facts[j])
-                       or _places_not_comparable(facts[i], facts[j]) for j in cluster):
+            if all(compare_same_fact(conn, facts[i], facts[j], places) == PLACES_AGREE
+                   for j in cluster):
                 cluster.append(i)
                 break
         else:
@@ -1507,17 +1509,6 @@ def _same_span(a: dict, b: dict) -> bool:
     va = ' '.join(str(a['value'] or '').casefold().split())
     vb = ' '.join(str(b['value'] or '').casefold().split())
     return bool(va) and va == vb
-
-
-def _places_not_comparable(a: dict, b: dict) -> bool:
-    """One record names a registered place and the other only writes one
-    out: `fha compare`'s rule cannot weigh them (a registered Fairview
-    against "Ohio"), so the timeline keeps them on their own lines rather
-    than hide a birthplace conflict behind a record count."""
-    if bool(a['place_id']) == bool(b['place_id']):
-        return False
-    written = b if a['place_id'] else a
-    return bool(claim_place_parts(written['place_text']))
 
 
 def _person_events(conn: sqlite3.Connection, person_id: str) -> list[dict]:
@@ -1734,7 +1725,8 @@ def _timeline_body_html(
 
 
 def _generate_timeline(
-    conn: sqlite3.Connection, person_id: str, archive_root: Path, fmt: str = 'md'
+    conn: sqlite3.Connection, person_id: str, archive_root: Path, fmt: str = 'md',
+    places: PlaceReader | None = None,
 ) -> Path | None:
     """
     Generate the timeline view for one person and write it to disk.
@@ -1785,7 +1777,9 @@ def _generate_timeline(
     # children and siblings inside this person's life. A private research
     # view, so no privacy callbacks: living relatives show, as in the
     # workbench. A claim shown as a family row is not repeated as an own line.
-    family = family_life_events(conn, person_id, include_parked=True)
+    # A batch passes one `places` for everybody, so the registry is read once.
+    places = places or PlaceReader(conn)
+    family = family_life_events(conn, person_id, include_parked=True, places=places)
     # Place-history rows: when a place the person was recorded at changed
     # government between their first and last record there, say so.
     context = place_history_context(conn, place_visits_from_rows(main_rows))
@@ -1809,7 +1803,7 @@ def _generate_timeline(
         ev['age_text'] = _event_age_text(ev, family['birth'], family['death'])
     # One line per fact: agreeing records of one birth, death or marriage,
     # and residence or occupation records in a row, fold together.
-    main_rows = _collapse_timeline_rows(conn, person_id, main_rows, vital_cache) + events
+    main_rows = _collapse_timeline_rows(conn, person_id, main_rows, vital_cache, places) + events
     # Own lines keep the SQL order; a family row goes after own lines on the
     # same day, by source and claim id, so two runs write the same file.
     keyed: list[tuple] = []
@@ -2091,6 +2085,7 @@ def _summary_when_where(row: sqlite3.Row, conn: sqlite3.Connection, sep: str = '
 
 def _summary_own_vital(
     conn: sqlite3.Connection, pid: str, types: tuple[str, ...], cache: dict,
+    places: PlaceReader | None = None,
 ) -> sqlite3.Row | None:
     """The person's own best-supported accepted, non-negated vital of the
     first type in `types` that has one (`vital_pick_order`,
@@ -2106,7 +2101,7 @@ def _summary_own_vital(
             (pid, ctype)).fetchall()
         rows = [r for r in rows if claim_is_own_vital(conn, pid, r['id'], ctype, cache)]
         if rows:
-            return sorted(rows, key=vital_pick_order(conn, rows))[0]
+            return sorted(rows, key=vital_pick_order(conn, rows, places=places))[0]
     return None
 
 
@@ -2170,7 +2165,7 @@ def _summary_couple_claims(
 
 
 def _summary_events(conn: sqlite3.Connection, claims, ctype: str,
-                    breaks: list[str] = ()) -> list:
+                    places: PlaceReader, breaks: list[str] = ()) -> list:
     """One claim per distinct event of `ctype`, in date order, the
     best-supported claim (`vital_pick_order`, the page's pick) standing for
     each.
@@ -2183,7 +2178,7 @@ def _summary_events(conn: sqlite3.Connection, claims, ctype: str,
     of_type = [c for c in claims if c['type'] == ctype]
     # Weighed over every record of the couple, dated or not, as the site's
     # family page weighs them, so both lead with the same record.
-    order = vital_pick_order(conn, of_type)
+    order = vital_pick_order(conn, of_type, places=places)
     dated = [c for c in of_type if c['date_min']]
     if not dated:
         return sorted(of_type, key=order)[:1]
@@ -2198,15 +2193,17 @@ def _summary_cite(source_ids: list[str]) -> str:
     return _format_sid(source_ids[0]) if source_ids else ''
 
 
-def _summary_region_body(conn: sqlite3.Connection, pid: str) -> str:
+def _summary_region_body(conn: sqlite3.Connection, pid: str,
+                         places: PlaceReader | None = None) -> str:
     """The Born / Died / Married / Parents / Children lines for one person,
     from accepted claims only (SPEC §16). A line with nothing to say is left
     out; every fact carries the source it came from."""
+    places = places or PlaceReader(conn)
     cache: dict = {}
     out: list[str] = []
     for label, types, verb in (('Born', ('birth', 'baptism'), 'baptized'),
                                ('Died', ('death', 'burial'), 'buried')):
-        row = _summary_own_vital(conn, pid, types, cache)
+        row = _summary_own_vital(conn, pid, types, cache, places)
         if row is None:
             continue
         text = _summary_when_where(row, conn)
@@ -2227,7 +2224,8 @@ def _summary_region_body(conn: sqlite3.Connection, pid: str) -> str:
             (d for d in _summary_couple_claims(conn, pid, other, 'divorce', cache)
              if d['date_min']),
             key=lambda d: d['date_min'])
-        weddings = _summary_events(conn, claims, 'marriage', [d['date_min'] for d in divorces])
+        weddings = _summary_events(conn, claims, 'marriage', places,
+                                   [d['date_min'] for d in divorces])
         if not weddings:
             # Known as a couple only from a relationship record: still say
             # so, and say they divorced if a record says that.
@@ -2256,7 +2254,7 @@ def _summary_region_body(conn: sqlite3.Connection, pid: str) -> str:
     married = [text for _key, text in sorted(entries, key=lambda e: e[0])]
     if not married:
         # A marriage record naming only this person still says they married.
-        row = _summary_own_vital(conn, pid, ('marriage',), cache)
+        row = _summary_own_vital(conn, pid, ('marriage',), cache, places)
         if row is not None:
             married.append(' '.join(x for x in (_summary_when_where(row, conn, ', '),
                                                 _summary_cite([row['source_id']])) if x))
@@ -2305,6 +2303,7 @@ def _summary_records_line(ctx: dict | None, pid: str) -> str:
 def _generate_summary_person(
     conn: sqlite3.Connection, person_id: str, archive_root: Path, fmt: str = 'md',
     completeness: dict | None = None, written: set[Path] | None = None,
+    places: PlaceReader | None = None,
 ) -> Path | None:
     """Write the person's summary region (`_lib.write_summary_region`);
     return the profile path when it is current afterwards, else None.
@@ -2329,7 +2328,7 @@ def _generate_summary_person(
               ' - skipped.', file=sys.stderr)
         return None
     new_text, status = write_summary_region(
-        text, _view_links(archive_root).convert(_summary_region_body(conn, person_id)),
+        text, _view_links(archive_root).convert(_summary_region_body(conn, person_id, places)),
         extra=_summary_records_line(completeness, person_id))
     if status == 'damaged':
         print(f'WARNING: {profile_p.name} has a "GENERATED-BEGIN summary" marker with no '
@@ -2406,7 +2405,8 @@ def _draft_queue_event_line(ev: dict, conn: sqlite3.Connection) -> str:
 
 
 def _generate_draft_queue(
-    conn: sqlite3.Connection, person_id: str, archive_root: Path, fmt: str = 'md'
+    conn: sqlite3.Connection, person_id: str, archive_root: Path, fmt: str = 'md',
+    places: PlaceReader | None = None,
 ) -> Path | None:
     """
     Generate the draft-queue view for one person and write it to disk.
@@ -2485,7 +2485,8 @@ def _generate_draft_queue(
     # Connected facts: how this life ties to the family around it. Kept while
     # any source behind a fact is still unwritten, and shown even when every
     # claim is cited, so a fully cited profile still hands the biographer them.
-    facts = [f for f in connected_facts(conn, person_id)
+    places = places or PlaceReader(conn)
+    facts = [f for f in connected_facts(conn, person_id, places)
              if any(normalize_id(sid) not in cited_sids for sid in f['sources'])]
     facts_md = ''
     facts_html = ''
@@ -2503,7 +2504,7 @@ def _generate_draft_queue(
     # every event of its sources, which is not the biography mentioning it).
     own_text = _body_excluding_sources_region(body).casefold()
     person_events = _person_events(conn, person_id)
-    death = family_life_events(conn, person_id)['death'] if person_events else None
+    death = family_life_events(conn, person_id, places=places)['death'] if person_events else None
     events = [ev for ev in person_events
               if ev['id'].casefold() not in own_text and not _died_before_event(ev, death)]
     if events:
@@ -5037,6 +5038,7 @@ def run_timeline(
                     return _empty_curated_views_result(conn)
             else:
                 person_ids = many
+            places = PlaceReader(conn)
             count = 0
             skipped = 0
             for pid in person_ids:
@@ -5045,6 +5047,7 @@ def run_timeline(
                     continue
                 out = _generate_or_warn(
                     f'timeline for {pid}', _generate_timeline, conn, pid, archive_root, fmt=fmt,
+                    places=places,
                 )
                 if out:
                     print(f'  timeline ->{out.relative_to(archive_root)}')
@@ -5269,12 +5272,13 @@ def run_summary(
         records = _summary_completeness_context(conn, archive_root)
         if all_curated or many:
             count = skipped = 0
+            places = PlaceReader(conn)
             written: set[Path] = set()
             for pid in (_view_eligible_curated_ids(conn, archive_root) if all_curated
                         else many):
                 out = _generate_or_warn(f'summary for {pid}', _generate_summary_person,
                                         conn, pid, archive_root, completeness=records,
-                                        written=written)
+                                        written=written, places=places)
                 if out:
                     print(f'  summary       ->{out.relative_to(archive_root)}')
                     changed.append(str(out))
@@ -5358,6 +5362,7 @@ def run_draft_queue(
                     return _empty_curated_views_result(conn)
             else:
                 person_ids = many
+            places = PlaceReader(conn)
             count = 0
             skipped = 0
             for pid in person_ids:
@@ -5366,6 +5371,7 @@ def run_draft_queue(
                     continue
                 out = _generate_or_warn(
                     f'draft-queue for {pid}', _generate_draft_queue, conn, pid, archive_root, fmt=fmt,
+                    places=places,
                 )
                 if out:
                     print(f'  draft-queue ->{out.relative_to(archive_root)}')
@@ -6734,6 +6740,7 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
         (_generate_timeline,             'timeline      '),
         (_generate_draft_queue,          'draft-queue   '),
     ]
+    places = PlaceReader(conn)      # one reading of the registry for everybody
     count = 0
     skipped = 0
     changed: list[str] = []
@@ -6749,14 +6756,14 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
         with _previewing():
             for pid in people:
                 kinds = plan.setdefault(pid, [])
-                steps = [(fn, label.strip(), f, {'fmt': f})
+                steps = [(fn, label.strip(), f, {'fmt': f, 'places': places})
                          for fn, label in (_per_person if pid in companion_ids else ())
                          for f in fmt_passes]
                 if 'md' in fmt_passes:
                     steps += [(_generate_sources_index_person, 'sources-index', 'md',
                                {'fmt': 'md'}),
                               (_generate_summary_person, 'summary', 'md',
-                               {'completeness': records})]
+                               {'completeness': records, 'places': places})]
                 for fn, label, f, kw in steps:
                     out = _generate_or_warn(f'{label} for {pid}', fn, conn, pid,
                                             archive_root, **kw)
@@ -6774,6 +6781,7 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
             for fmt_pass in fmt_passes:
                 out = _generate_or_warn(
                     f'{label.strip()} for {pid}', fn, conn, pid, archive_root, fmt=fmt_pass,
+                    places=places,
                 )
                 if out:
                     print(f'  {label}->{out.relative_to(archive_root)}')
@@ -6804,7 +6812,7 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
             out = _generate_or_warn(
                 f'summary for {pid}', _generate_summary_person,
                 conn, pid, archive_root, completeness=records,
-                written=profiles_written,
+                written=profiles_written, places=places,
             )
             if out:
                 print(f'  summary       ->{out.relative_to(archive_root)}')
@@ -7280,6 +7288,7 @@ class _ReportPrivacy:
     def __init__(self, conn: sqlite3.Connection, archive_root: Path):
         self.conn = conn
         self.archive_root = Path(archive_root)
+        self.places = PlaceReader(conn)
         self.privacy = export_privacy(conn, archive_root)
         self._rows = {
             normalize_id(str(r['id'])): r for r in conn.execute(
@@ -7546,7 +7555,7 @@ def _report_pick_vital(rp: _ReportPrivacy, pid: str, ctype: str):
         'AND COALESCE(c.negated, 0) = 0', (pid, ctype)).fetchall()
     good = [r for r in rows
             if claim_is_own_vital(rp.conn, pid, r['id'], ctype) and rp.claim_shown(r['id'])]
-    return min(good, key=vital_pick_order(rp.conn, good)) if good else None
+    return min(good, key=vital_pick_order(rp.conn, good, places=rp.places)) if good else None
 
 
 def _report_place(rp: _ReportPrivacy, claim) -> str:
@@ -7691,7 +7700,7 @@ def _report_marriage(rp: _ReportPrivacy, subject: str, spouse: str):
         "AND c.type = 'marriage' AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0",
         (subject, spouse)).fetchall()
     good = [r for r in rows if rp.claim_shown(r['id'])]
-    return min(good, key=vital_pick_order(rp.conn, good)) if good else None
+    return min(good, key=vital_pick_order(rp.conn, good, places=rp.places)) if good else None
 
 
 def _report_children(rp: _ReportPrivacy, subject: str, spouse: str | None,

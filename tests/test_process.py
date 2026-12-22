@@ -3285,7 +3285,7 @@ class ProcessTestCase(unittest.TestCase):
         # The file being processed is a member of its own group even when the
         # directory listing cannot yield it: a dry-run inbox relocation hands
         # in a not-yet-existing destination, and an odd-extension photo (a
-        # .webp filed under the photos root) fails the extension filter. An
+        # .jfif filed under the photos root) fails the extension filter. An
         # empty result used to crash select_variation_primary downstream.
         d = self.archive / 'photos' / '1880'
         (d / 'portrait_1880-back.jpg').write_bytes(b'\xff\xd8\xff')
@@ -3294,19 +3294,19 @@ class ProcessTestCase(unittest.TestCase):
             [p.name for p in process._photo_variation_siblings(virtual)],
             ['portrait_1880-back.jpg', 'portrait_1880.jpg'],
         )
-        odd = d / 'ferrotype.webp'
-        odd.write_bytes(b'RIFF')
+        odd = d / 'ferrotype.jfif'
+        odd.write_bytes(b'\xff\xd8\xff')
         self.assertEqual(process._photo_variation_siblings(odd), [odd])
 
     def test_photo_odd_extension_under_photos_root_processes_cleanly(self) -> None:
-        # classify_asset calls a photos-root .webp a photo by location, but the
+        # classify_asset calls a photos-root .jfif a photo by location, but the
         # variation scan's extension filter used to drop the file from its own
         # group and the empty set crashed even on a live run. It must process
         # as a normal single photo: keyword embedded, record scaffolded, never
         # renamed.
         store = self._install_photo_store()
-        photo = self.archive / 'photos' / '1880' / 'ferrotype.webp'
-        photo.write_bytes(b'RIFF')
+        photo = self.archive / 'photos' / '1880' / 'ferrotype.jfif'
+        photo.write_bytes(b'\xff\xd8\xff')
 
         rc = self._run([str(photo)])
         self.assertEqual(rc, EXIT_CLEAN)
@@ -4546,6 +4546,51 @@ class TriageDateSignalTests(unittest.TestCase):
         finally:
             process.subprocess.run = real_run
         self.assertIn('-DateTimeOriginal', captured['cmd'])
+
+    def _triage_reads(self, answer) -> tuple[list[list[str]], str]:
+        """List a folder of four photos with a stand-in exiftool (`answer`
+        gives one file's row, or None for a file it cannot read): the
+        commands it was started with, and what the person saw."""
+        commands: list[list[str]] = []
+
+        def fake_run(cmd, input=None, **_kwargs):
+            commands.append(cmd)
+            batch = input is not None
+            names = input.decode('utf-8').splitlines() if batch else [cmd[-1]]
+            rows = [{'SourceFile': n.replace('\\', '/'), **(answer(Path(n).name) or
+                                                            {'Error': 'File is empty'})}
+                    for n in names]
+            failed = any('Error' in r for r in rows)
+            out = json.dumps([] if failed and not batch else rows)
+            return subprocess.CompletedProcess(
+                cmd, int(failed), out.encode('utf-8') if batch else out, b'' if batch else 'bad')
+
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d) / 'photos' / 'reunion'
+            folder.mkdir(parents=True)
+            for name in ('a.jpg', 'b.jpg', 'Zoë.jpg', 'empty.jpg'):
+                (folder / name).write_bytes(b'')
+            seen = io.StringIO()
+            with unittest.mock.patch.object(process.subprocess, 'run', fake_run), \
+                    unittest.mock.patch.object(process, '_prompt', lambda _m: ''), \
+                    contextlib.redirect_stdout(seen):
+                process.process_folder(Path(d), {}, folder, source_date=None, dry_run=True)
+        return commands, seen.getvalue()
+
+    def test_a_folder_is_listed_with_one_exiftool_run_not_one_a_photo(self) -> None:
+        rows = {'a.jpg': {'Caption-Abstract': 'Reunion, 1962'},
+                'b.jpg': {'Keywords': ['P-de957bcda1']},
+                'Zoë.jpg': {'Keywords': ['DATE: Y!'], 'DateTimeOriginal': '1962:07:04 10:00:00'}}
+        commands, seen = self._triage_reads(rows.get)
+        # One for the folder, and one more look at the photo it could not read.
+        self.assertEqual(len(commands), 2)
+        self.assertTrue(commands[1][-1].endswith('empty.jpg'))
+        with unittest.mock.patch.object(process, '_read_folder_metas', lambda _p: {}):
+            one_by_one, seen_one_by_one = self._triage_reads(rows.get)
+        self.assertEqual(len(one_by_one), 4)
+        self.assertEqual(seen, seen_one_by_one)
+        self.assertIn('a.jpg  score=+3', seen)
+        self.assertIn('Zoë.jpg  score=+1', seen)
 
     def test_process_and_photoindex_rank_the_same_folder_the_same_way(self) -> None:
         # `fha process <folder>` and `fha photoindex triage` are documented as

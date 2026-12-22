@@ -433,7 +433,7 @@ class ChartDrawingTests(_ChartsBase):
         self.assertIn('Chastina Reed', drawn['pedigree']['svg'])
         # Blue and lilac mean a man and a woman on every chart, never a side.
         for t in ('fan', 'pedigree', 'descendants'):
-            self.assertIn('Blue: a man. Lilac: a woman.', drawn[t + '_legend'])
+            self.assertIn('Blue: a man. Purple: a woman.', drawn[t + '_legend'])
             self.assertNotIn('side', drawn[t + '_legend'])
             self.assertNotIn('chart-side-', drawn[t]['svg'])
         # Thomas is a man, so his box is blue on the pedigree as everywhere.
@@ -519,7 +519,7 @@ class ChartDrawingTests(_ChartsBase):
             const d = C.draw(data, s);
             out(C.tileLines(data, s, d.marks, 'The Archive', new Date(2026, 11, 4), 1, 4));""", data)
         self.assertEqual(lines[0], 'Pedigree of Thomas Hartley, 4 generations')
-        self.assertIn('Blue: a man. Lilac: a woman.', lines[1])
+        self.assertIn('Blue: a man. Purple: a woman.', lines[1])
         self.assertEqual(lines[2], 'The Archive. Printed 4 December 2026. Page 2 of 4.')
 
     def test_print_tiles_cover_the_chart(self):

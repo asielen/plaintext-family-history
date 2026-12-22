@@ -76,6 +76,12 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
   - place pages: the places of those claims, before and after, a changed
     place, every place inside it (and their claims' people and sources) and
     every place above (`within:`); every place page when a story changed;
+  - the person and record pages a changed reading of a place reaches
+    (`_place_reading_pages`): when a place's name, alternate names,
+    hierarchy, `within:` or history changes, everyone on a birth, marriage,
+    death, baptism or burial record whose place reads differently now, by
+    its id or only in words, and every record of the same event of theirs.
+    A person for whom another record leads the fact now is a seed;
   - pages that link a seed in prose (the index's `citations`), and pages
     that used an outside file that changed, came or went (each page records
     the files it used, `_memo` passing them on to the pages that reuse a
@@ -640,6 +646,15 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                     (lid, text)):
                 if pid in builder.person_pages:
                     extra.add(f'p:{pid}')
+    # A place whose name, alternate names, hierarchy, `within:` or history
+    # changed can read differently beside the other records of a fact, even
+    # a record that only writes the place in words: the pages of everyone
+    # on a vital claim whose place reads differently now, and of every
+    # record of the same vital of theirs, are rebuilt as they are. Where
+    # another record leads the fact now, the family's charts and lists show
+    # its date too, so the person counts as changed.
+    people |= changed_in('row:vital_lead')
+    extra |= _place_reading_pages(builder, changed_in('row:place_read'))
     renamed = changed_in('alias')
     for rid in renamed:
         {'p': people, 's': sources, 'l': places, 'e': events}.get(rid[:1].lower(), set()).add(rid)
@@ -834,6 +849,28 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                                      or any(rel.startswith(_NARRATIVES) for rel in changed)),
                 photos_back=None if back is None else back & expected,
                 catalog_free=catalog_free, privacy_changed=privacy_changed)
+
+
+def _place_reading_pages(builder, keys: set[str]) -> set[str]:
+    """The person and record pages on which a birth, marriage, death,
+    baptism or burial at one of these places ("l-id|words", as
+    `site_decisions` keys 'row:place_read') is held against another record
+    of the same person's."""
+    out: set[str] = set()
+    facts: set[tuple[str, str]] = set()
+    for key in keys:
+        lid, text = key.split('|', 1)
+        facts.update((pid, ctype) for pid, ctype in builder.conn.execute(
+            "SELECT DISTINCT cp.person_id, c.type FROM claims c "
+            "JOIN claim_persons cp ON cp.claim_id = c.id "
+            "WHERE COALESCE(c.place_id, '') = ? AND COALESCE(c.place_text, '') = ? "
+            "AND c.type IN ('birth', 'death', 'marriage', 'baptism', 'burial')", (lid, text)))
+    for pid, ctype in facts:
+        out.add(f'p:{builder._merge_survivor(pid)}')
+        out.update(f's:{normalize_id(str(sid))}' for (sid,) in builder.conn.execute(
+            'SELECT DISTINCT c.source_id FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id '
+            'WHERE cp.person_id = ? AND c.type = ?', (pid, ctype)))
+    return out
 
 
 def _preview_privacy_seeds(builder, private: set[str], people: set[str], sources: set[str],

@@ -38,6 +38,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -117,6 +118,26 @@ class ChangedScopeTests(_ArchiveBase):
         self._commit_all()
         _code, out, _err = self._lint()
         self.assertEqual(self._w102_paths(out), {SRC_A, SRC_B})
+
+    def test_a_full_lint_reads_records_ahead_and_a_changed_run_does_not(self) -> None:
+        # Reading ahead halves the wait when every record is read from disk; a
+        # narrowed run answers unchanged records from its cache, so reading
+        # them all ahead would be the very wait it exists to avoid.
+        self._commit_all()
+        ahead: list[str] = []
+
+        def spy(paths):
+            ahead.extend(p.name for p in paths)
+            return iter(paths)
+
+        with mock.patch.object(lint, 'read_ahead', spy):
+            _code, plain, _err = self._lint()
+        self.assertEqual(sorted(ahead), sorted(Path(r).name for r in (ADA, RUTH, SRC_A, SRC_B)))
+        self.assertEqual(self._lint()[1], plain)
+        ahead.clear()
+        with mock.patch.object(lint, 'read_ahead', spy):
+            self._lint('--changed')
+        self.assertEqual(ahead, [])
 
     def test_nothing_changed_reports_nothing_and_says_so(self) -> None:
         self._commit_all()

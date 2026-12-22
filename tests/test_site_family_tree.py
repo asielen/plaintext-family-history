@@ -582,7 +582,7 @@ class TwoMarriagesTests(_TreeBase):
         self.assertIn('“Not recorded”', anc)   # her mother
         hour = draw(page, 'hourglass')['key']
         self.assertIn('A dashed box is a stepchild', hour)
-        self.assertIn('Pale blue boxes', hour)
+        self.assertIn('Blue boxes are men and purple boxes women.', hour)
         # With the step-family hidden, the key no longer explains it.
         self.assertNotIn('A dashed box', draw(page, 'hourglass', step=False)['key'])
 
@@ -624,6 +624,57 @@ class TwoMarriagesTests(_TreeBase):
             self._seed_claim(cid, sid, 'relationship', 'Tie', subtype=subtype,
                              persons=(kid, parent), roles={kid: 'child', parent: 'parent'})
             self._parent(kid, parent, claim_id=cid)
+
+    def test_a_child_the_couple_adopted_hangs_under_their_marriage_and_says_so(self):
+        # Ida and Harold adopted Joan together: she was drawn as Ida's own
+        # child by nobody, with no word that she was adopted.
+        self._family()
+        self._retie(self.JOAN, self.IDA, ('c-j1aaaaaaaa', 'adoptive', 0))
+        self._retie(self.JOAN, self.HAROLD, ('c-j2aaaaaaaa', 'adoptive', 0))
+        self._run(linked=False)
+        page = self._page(self.IDA)
+        hour = self._hour(self.IDA)
+        harold = hour[hour.index('married 1917'):hour.index('Harold Lindqvist')]
+        self.assertIn('Joan Lindqvist', harold)
+        joan = next(b for c in tree_data(page)['hourglass']['line'] if c['type'] == 'union'
+                    for b in c['children'] if b['name'] == 'Joan Lindqvist')
+        self.assertEqual(joan['tie'], 'adopted')
+
+    def _children_fact(self, pid):
+        page = self._page(pid)
+        row = page[page.index('>Children<'):]
+        return ' '.join(re.sub(r'<[^>]+>', '', row[:row.index('</dd>')]).split())
+
+    def test_key_facts_groups_an_adopted_child_as_the_tree_does(self):
+        # Ann Vale bore Joan; Ida and Harold adopted her. Ida's Key facts
+        # read "with Ann Vale: Joan", as if the two women had a child.
+        self._family()
+        self._seed_person('p-6200000000', 'Ann Vale', surname='Vale', sex='F')
+        self._parent(self.JOAN, 'p-6200000000')
+        self._retie(self.JOAN, self.IDA, ('c-j1aaaaaaaa', 'adoptive', 0))
+        self._retie(self.JOAN, self.HAROLD, ('c-j2aaaaaaaa', 'adoptive', 0))
+        self._run(linked=False)
+        fact = self._children_fact(self.IDA)
+        self.assertNotIn('Ann Vale', fact)
+        self.assertRegex(fact, r'with Harold Lindqvist: [^;]*Joan')
+
+    def test_key_facts_puts_a_husbands_child_she_adopted_with_him(self):
+        self._family()
+        self._retie(self.JOAN, self.IDA, ('c-j1aaaaaaaa', 'adoptive', 0))
+        self._run(linked=False)
+        self.assertRegex(self._children_fact(self.IDA), r'with Harold Lindqvist: [^;]*Joan')
+
+    def test_one_stepchild_is_a_child_not_children(self):
+        # Ida's first husband Arthur had one son before her: three marriages
+        # put the caption that names the parent under the line.
+        self._family()
+        self._seed_person('p-6000000000', 'Neil Ford', surname='Ford')
+        self._spouses(self.IDA, 'p-6000000000', '1925-01-01')
+        self._seed_person('p-6100000000', 'Abe Ford', surname='Ford')
+        self._parent('p-6100000000', 'p-6000000000')
+        self._run(linked=False)
+        hour = self._hour(self.IDA)
+        self.assertIn('caption="Her stepchild, child of Neil"', hour)
 
     def _ida_widowed_harold(self):
         # Ida died in 1962, ending her marriage to Harold; Late Son was born
