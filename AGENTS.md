@@ -157,7 +157,7 @@ The capture **browser extension** (`browser-companion/` in the project repo) run
   - "June 1923" → `1923-06`; "the 14th of June 1923" → `1923-06-14`; a bare year → `1923`
 
   When the hedge is ambiguous (a vague "back then", a date you can't pin to a shape above), ask one short plain question. Never quiz him on EDTF and never refuse. The tools are forgiving too: if a hand-edited date like `circa 1870` or `1870s` slips through, `fha lint` understands it and suggests the stored form (a gentle warning, not an error).
-- **Which calendar a date is in:** `date:` is always today's (Gregorian) calendar (SPEC §11). When a record gives its date another way (Old Style, an Orthodox register, a feast day, a Hebrew date), `value:` keeps the record's words, `date:` holds the converted day, and `notes:` says which calendar the record used. Run `fha date convert` or `fha date feast`; never do the arithmetic yourself. When it prints a caution or two readings (an English January to March date before 1752, a feast kept on two days, plain Adar), or gives a January to March feast in an English record before 1752 (it prints no caution for that), SPEC §11 says which to take; when the record does not settle it, ask.
+- **Which calendar a date is in:** `date:` is always today's (Gregorian) calendar (SPEC §11). When a record gives its date another way (Old Style, an Orthodox register, a feast day, a Hebrew date), `value:` keeps the record's words, `date:` holds the converted day, and `notes:` says which calendar the record used. Run `fha date convert` or `fha date feast`; never do the arithmetic yourself. When it prints a caution or two readings (an English January to March date before 1752, a feast kept on two days, plain Adar), or gives a January to March feast in an English record before 1752 (it prints no caution for that), SPEC §11 says which to take; when the record does not settle it, ask. When the caution is the one for a date after 14 September 1752 and the record is Russian, Greek or from an Orthodox church, convert the date and carry on without asking.
 - **Citations:** factual prose cites sources with `[[s-xxxx]]` links; `[[p-xxxx]]` cross-links people, `[[l-xxxx]]` a place, `[[e-xxxx]]` an event, and `[[c-xxxx]]` is the rare claim-level citation. An event link is a cross-link and never a citation: a sentence that links only an event is uncited, so a fact about the day still cites its `[[s-…]]` (SPEC §18). The link carries the immutable ID and may add a readable display after a pipe (`[[p-xxxx|Margaret Cole]]`). You can also link by name (`[[Margaret Cole]]`) and the alias layer resolves it. Acceptance is lenient (a single-bracket `[s-xxxx]`, a bare ID or a name all still resolve), but **write the `[[ ]]` form**. The anti-pattern is a bare `s-ea61339378` dropped into a sentence: the tools can still resolve it if asked, but it is not clickable in Obsidian and is not counted as a citation. In prose, always write `[[s-ea61339378]]` (better: `[[s-ea61339378|the 1871 marriage notice]]`). Bare IDs belong only in structured YAML fields and tool arguments. `fha normalize-links` tidies bracketed slips (`[s-…]`, unpinned name-links); a fully bare ID has no automated net, so write the form right the first time. When `fha.yaml` says `links: obsidian` (SPEC §18), links name the record's file instead (`[[hartley__thomas_edward_p-…|Thomas Edward Hartley]]`) so Obsidian can follow them: the `fha` verbs write that form, and after writing prose by hand you run `fha normalize-links --write` to convert your `[[id|Name]]` links (lint W161 names any left). **Uncited prose is story or context, never fact**; write accordingly.
 - **Prose in records:** a biography, a story, a `## Notes` or `## Research Notes` paragraph, a place note, a place page's sections, a question's context: write each paragraph on one line of the file with a blank line between paragraphs, and let the editor wrap it. Never hard-wrap at a fixed column and never put one sentence per line. Lists, headings, quotes, tables and code keep their own line breaks, and a YAML folded scalar (`notes: >`) inside a claims block stays as it is.
 - **Claims:** YAML list under `## Claims` in the source file; schema in SPEC §8.4. Required: `id, type, persons, value, status`; `roles:` required for relationship claims. Quote free text that holds a space and `#` (`value: 'Lot #4 of block 2'`): unquoted, YAML drops everything from the `#` on, and the timeline and site show "Lot" (lint W156). The same goes for frontmatter, such as a record's `title:` or `name:` or the `title:` of a notes file waiting in the inbox (lint W157).
@@ -191,8 +191,7 @@ fha index                    rebuild the SQLite query surface (.cache/index.sqli
                             The write commands (claim, person, confirm, source,
                             event, process, stubs) keep it fresh themselves; run
                             `fha index --changed` after editing a record by hand,
-                            and plain `fha index` when a write says to (a place
-                            or fha.yaml change)
+                            and plain `fha index` when a write says to
 fha id mint p|s|c|l|h|e      mint verified IDs
 fha stubs                    create stubs for unresolved person references
 fha claim <c-id> [<c-id> …]  the review write-back: move claim status (one c-id, or a
@@ -235,7 +234,11 @@ fha person set-sex <p-id> M|F|intersex|unknown    correct the one fact Ahnentafe
                             (brackets reads the placement out of the index)
 fha person set-external-reviewed <p-id> SITE [--date DATE] [--id ID] | --from-file ROWS.csv --yes
                             the day a person was last looked at on WikiTree, FamilySearch, ...
-                            (external_reviewed:); stamp each look, a page found or not
+                            (external_reviewed:); stamp each look, a page found or not; --id says
+                            which page when the person has two
+fha person set-external-id <p-id> SITE ID [--replace | --duplicate | --remove]   which page on a site is
+                            theirs; --duplicate notes a second page (external_duplicates:),
+                            --replace swaps the main one, --remove once the site merged them
 fha person tag <p-id> --add|--remove TAG | --list   a person's own labels (tags:); reuses the
                             archive's spelling, flags a near miss; never edit `tags:` by hand
 fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list   other names (nickname,
@@ -267,6 +270,8 @@ fha source set-display-title|set-display-note <s-id> "TEXT" [--clear]   the titl
                             relative reads on the site (title: stays the filing title)
 fha source restrict <s-id> [--off]                 keep a source out of the shared site (a privacy
                             change, as for a person)
+fha source clear-needs-info <s-id>                 take the "needs details" mark off a source
+                            filed from a bare file, when its file name says enough
 fha source merge <keeper> <retiree> [--dry-run]    fold a second record of one piece of
                             evidence into the first: files re-keyed (documents renamed,
                             photos keyword only), claims moved with their ids, notes and
@@ -334,6 +339,7 @@ fha find --spelling-groups   surnames that sound alike (Hartley, Hartly), adviso
                             (Daitch-Mokotoff; Jan also finds John); a hint, never a merge
 fha find --not-looked-at-since DATE [--site SITE]   people whose pages on other sites were last
                             looked at before DATE, or never; read it before a pass over a site
+fha find --duplicate-pages [--site SITE]   people with two pages on one site, to merge there
 fha relate <p-A> <p-B>       how two people are related: blood, tie by marriage (in-law, step), path,
                             and how much DNA such relatives usually share
 fha relate --cm <N>          which relationships N shared cM fits (several; never a percentage)

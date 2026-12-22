@@ -2499,7 +2499,7 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
     pending: list = []
     try:
         from capture import staged_bundles
-        staging_dir, pending = staged_bundles(fha_config)
+        staging_dir, pending = staged_bundles(fha_config, archive_root=archive_root)
     except Exception as exc:
         lines.append(
             f'staged captures: {_WARN} check skipped ({exc})  '
@@ -2516,11 +2516,11 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
         ingest_cmd = f'{_LAUNCHER} capture --ingest --root "{root_arg}"'
         if pending:
             lines.append(
-                f'staged captures: {len(pending)} bundle(s) in {staging_dir} '
+                f'staged captures: {len(pending)} item(s) in {staging_dir} '
                 f'waiting to be filed  next: run `{ingest_cmd}`'
             )
             checks.append({'id': 'staged-captures', 'status': 'warn',
-                           'detail': f'{len(pending)} bundle(s) waiting',
+                           'detail': f'{len(pending)} item(s) waiting',
                            'next_step': 'fha capture --ingest'})
             worst = max(worst, EXIT_WARNINGS)
         else:

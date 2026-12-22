@@ -824,6 +824,14 @@
         if (target.scrollIntoView) target.scrollIntoView({ block: 'center' });
         target.classList.add('is-found');
       }
+      // The address now names the page, not the row, so say which row it
+      // was: a script that shows more about the row (a person page's "What
+      // this record says") listens for this, or reads the mark if it came
+      // late.
+      root.setAttribute('data-revealed', id);
+      if (root.dispatchEvent && typeof Event === 'function') {
+        root.dispatchEvent(new Event('fha-list-revealed', { bubbles: true }));
+      }
       return true;
     }
 

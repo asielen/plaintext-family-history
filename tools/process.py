@@ -231,6 +231,8 @@ from _lib import (
     EXIT_WARNINGS,
     Result,
     PHOTO_EXTENSIONS,
+    PHOTO_FILING_FOLDER_DEFAULT,
+    photo_filing_folder_setting,
     SOURCE_PURPOSE_BLOCK,
     SOURCE_TYPES,
     link_list_lines,
@@ -330,7 +332,7 @@ _PHOTO_SOURCE_TYPE = 'photo'
 # (`--dest`), unless fha.yaml's `photos_filing_folder:` names another. One
 # folder keeps the library's top clean; the owner sorts from there in his
 # photo tool, and `fha reconcile` re-ties what he moves (SPEC §12.1).
-_PHOTO_FILING_FOLDER_DEFAULT = '_from-archive'
+_PHOTO_FILING_FOLDER_DEFAULT = PHOTO_FILING_FOLDER_DEFAULT
 
 # #109: where `_relocate_from_inbox` parks the ORIGINAL inbox file after
 # filing a copy into its documents/photos root - never deleted, so a human
@@ -1189,6 +1191,7 @@ def _scaffold_text(
     people_names: dict[str, str] | None = None,
     physical_location: str | None = None,
     links: LinkWriter | None = None,
+    needs_info: str | None = None,
 ) -> str:
     """Render a §14 source record as text, ready to write.
 
@@ -1213,6 +1216,10 @@ def _scaffold_text(
 
     `physical_location` is who keeps the paper original of a scan (SPEC
     A.6), written as `{holder, as_of}` with this month as `as_of`.
+
+    `needs_info` is why the item still needs its details (`_sidecar_needs_info`):
+    the record is marked with it, so `fha lint` and `fha report` keep listing
+    the source until he has described it.
 
     `people` is a validated list of P-ids from `--people`; they land in the
     record's `people:` field (each a file-name link when fha.yaml says
@@ -1291,6 +1298,8 @@ def _scaffold_text(
         lines.append('files:')
         for entry in file_entries:
             lines += _render_scaffold_file_entry(entry)
+    if needs_info:
+        lines += ['needs_info: true', f'needs_info_reason: {_yaml_inline(needs_info)}']
     lines += [
         f'created: {_today()}',
         '---',
@@ -2007,6 +2016,14 @@ def _sidecar_flag(sidecar_meta: dict, key: str) -> bool:
     return sidecar_meta.get(key) in (True, 'true')
 
 
+def _sidecar_needs_info(sidecar_meta: dict) -> str | None:
+    """Why the inbox item still needs its details, when its notes say it does
+    (`needs_info: true`, written by `fha capture --ingest`), else None."""
+    if not _sidecar_flag(sidecar_meta, 'needs_info'):
+        return None
+    return _sidecar_str(sidecar_meta, 'needs_info_reason') or 'came in without its details'
+
+
 def _sidecar_external_links(sidecar_meta: dict) -> list[dict]:
     """A sidecar's `external_links:` hint as a list of `{url, accessed}` dicts.
 
@@ -2605,6 +2622,7 @@ def process_document(
         source_date=source_date or _sidecar_source_date(sidecar_meta, sidecar.name if sidecar else file_path.name),
         provenance=_sidecar_str(sidecar_meta, 'provenance'),
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
         stem=file_path.stem if _slugify(file_path.stem) != final_slug else None,
         physical_location=holder,
     )
@@ -2811,6 +2829,7 @@ def process_pointer_only(
         provenance=_pointer_provenance(sidecar_meta),
         external_links=external_links,
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
     )
 
     if dry_run:
@@ -2953,6 +2972,7 @@ def process_photo(
         provenance=_sidecar_str(sidecar_meta, 'provenance'),
         people=people or None,
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
         people_names=record_display_names(archive_root, people or []),
         links=link_writer(archive_root, fha_config),
     )
@@ -3179,6 +3199,7 @@ def process_photo_group(
         provenance=_sidecar_str(sidecar_meta, 'provenance'),
         people=people or None,
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
         people_names=record_display_names(archive_root, people or []),
         links=link_writer(archive_root, fha_config),
     )
@@ -3729,6 +3750,8 @@ def process_bundle(
     source_date: str | None,
     dry_run: bool,
     source_type: str | None = None,
+    title: str | None = None,
+    slug: str | None = None,
     backup: OriginalBackup | None = None,
     photo_dest_dir: Path | None = None,
     offer_dest: bool = True,
@@ -3758,6 +3781,10 @@ def process_bundle(
     which outranks the all-photos inference, and it decides each asset's root
     as well as the record's type - so a bundle of census page scans is filed
     as records whatever their suffix (#59).
+
+    `title` and `slug` are `--title` and `--slug`: what he types for this
+    folder outranks the title a web capture left in the notes. They name a
+    new source only, so with `attach_to:` they are not used, and it says so.
 
     Transactional: every move/rename/keyword-embed registers an undo and the
     record write is last; any failure unwinds everything so a failed dissolution
@@ -3807,9 +3834,17 @@ def process_bundle(
                                    source_type=source_type, source_date=source_date,
                                    fha_config=fha_config, assets=assets)
 
-    final_title = str(sidecar_meta['title']) if sidecar_meta.get('title') \
-        else _slugify(folder.name).replace('-', ' ')
-    final_slug = _derive_slug(None, final_title, folder)
+    if attach is not None and (title or slug):
+        # That source keeps its own title; the files and the note added to it
+        # go by the capture's, so he can tell which capture they came from.
+        print(f'--title and --slug name a new source, so they were not used: these files join '
+              f'{fmt_id_display(attach["sid"])}, which keeps its title. To change that, run '
+              f'`fha source set-title {fmt_id_display(attach["sid"])} "New title"`.')
+        title = slug = None
+    final_title = title or (
+        str(sidecar_meta['title']) if sidecar_meta.get('title')
+        else _slugify(folder.name).replace('-', ' '))
+    final_slug = _derive_slug(slug, final_title, folder)
 
     photos_root = resolve_path(_PHOTO_DIR, fha_config, archive_root)
     documents_root = resolve_path('documents', fha_config, archive_root)
@@ -4027,6 +4062,7 @@ def process_bundle(
         # page by the addresses in its record's frontmatter, could lose it.
         external_links=_sidecar_external_links(sidecar_meta),
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
     )
     if first_move is not None:
         text, moved_lines = _rewrite_file_line(
@@ -5643,11 +5679,7 @@ def _photo_filing_folder(archive_root: Path, fha_config: dict,
     is False for a caller that cannot pass `--dest` (the workbench), so the
     refusal does not suggest it there.
     """
-    raw = fha_config.get('photos_filing_folder') if isinstance(fha_config, dict) else None
-    is_set = not (raw is None or (isinstance(raw, str) and not raw.strip()))
-    value = raw if is_set else _PHOTO_FILING_FOLDER_DEFAULT
-    if isinstance(value, int) and not isinstance(value, bool):
-        value = str(value)
+    value, is_set = photo_filing_folder_setting(fha_config)
     dest_hint = (', or add --dest FOLDER to choose a folder for this filing'
                  if offer_dest else '')
     if is_set:
@@ -7344,6 +7376,9 @@ def _run_process(args: argparse.Namespace) -> int:
     # existing tests call it directly and expect a bare int back).
     source_id_override = getattr(args, 'source_id', None)
     mint_report: dict = {}
+    # A title or slug of spaces is no title.
+    args.title = (getattr(args, 'title', None) or '').strip() or None
+    args.slug = (getattr(args, 'slug', None) or '').strip() or None
     source_date = getattr(args, 'source_date', None)
     normalized_source_date = normalize_date(source_date) if source_date else None
     if source_date and normalized_source_date is None:
@@ -7444,8 +7479,8 @@ def _run_process(args: argparse.Namespace) -> int:
                 return process_bundle(
                     archive_root, fha_config, file_path,
                     source_date=source_date, dry_run=dry_run,
-                    source_type=source_type, photo_dest_dir=photo_dest_dir,
-                    offer_dest=offer_dest,
+                    source_type=source_type, title=args.title, slug=args.slug,
+                    photo_dest_dir=photo_dest_dir, offer_dest=offer_dest,
                 )
             refusal = _triage_folder_refusal(
                 archive_root, fha_config, file_path, dest=dest, source_type=source_type)

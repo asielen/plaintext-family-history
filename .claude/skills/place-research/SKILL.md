@@ -79,14 +79,14 @@ Places carry history (a town is renamed, a county forms, a parish splits), and t
    ```
    This mints (or merges) the `l-id` in `places.yaml` **and** relinks the named claims' `place:`, so the cluster stops showing up as unlinked. Preview first, then apply. You never hand-write the registry entry or hand-relink the claims.
 
-4. **Reindex, then lint both surfaces.** `fha confirm place` and the hand-edited `history:` change the files but not the index, so reindex first. Otherwise `fha places lint` (and `fha places candidates` / `fha report` §6b) read a stale index: the new `l-id`, the relinked `place:` claims and the new `history:` entries are missing from it, so the cluster still shows as unlinked and the lint checks nothing about the write.
+4. **Lint both surfaces, with the index current.** `fha confirm place` brings the index up to date itself and says so ("The search index is up to date with this change."); run a full `fha index`, which is slow on a big archive, only when a command tells you to. A `history:` or page text edited by hand is not in the index yet, so pick it up first with `fha index --changed`, or `fha places lint` checks the old entry.
    ```
-   fha index                          # fold the new l-id, relinked claims, and history: into the query surface
+   fha index --changed                # only after a hand edit (history:, a page's text)
    fha lint
    fha places lint                    # registry hygiene: orphan l-ids, duplicates, dangling within: links
    ```
-   Then run `fha views places` after the reindex. In an archive whose `fha.yaml` says `links: obsidian` it rebuilds the place's Obsidian note from the new `history:` and `notes:` and gives a new place its note; in either link mode it brings each place page's facts and lists up to date. If you wrote links by hand on a page in an Obsidian-mode archive, run `fha normalize-links --write` first (_STANDARD.md §11).
-5. **If a specific place (a town, village, church or cemetery) has no coordinates, offer to look them up.** A country, state or historic region ("Prussia") needs none; leave it as it is. After the reindex:
+   Then run `fha views places`. In an archive whose `fha.yaml` says `links: obsidian` it rebuilds the place's Obsidian note from the new `history:` and `notes:` and gives a new place its note; in either link mode it brings each place page's facts and lists up to date. If you wrote links by hand on a page in an Obsidian-mode archive, run `fha normalize-links --write` first (_STANDARD.md §11).
+5. **If a specific place (a town, village, church or cemetery) has no coordinates, offer to look them up.** A country, state or historic region ("Prussia") needs none; leave it as it is.
    ```
    fha places geocode --place <l-id> --dry-run   # what GeoNames found: coordinates, missing county/state/country
    ```
