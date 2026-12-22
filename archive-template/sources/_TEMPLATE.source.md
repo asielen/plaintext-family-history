@@ -22,7 +22,9 @@ source_type: photo                    # one of: photo, census, vital-record, new
 source_date: 1880          # OPTIONAL: when the source was made. 1880, or 1880~ for "about 1880".
 # source_class: original   # OPTIONAL (advanced): original / derivative (a copy or transcript made
                            # later) / authored (your own write-up). Tools assume original.
-# subtype: campaign card   # OPTIONAL: a few words of detail, mainly when source_type is "other"
+# subtype: passport        # OPTIONAL: what kind it is, mainly when source_type is "other": passport,
+                           # obituary, gravestone ... (SPEC §14 lists the words the site has a
+                           # picture for), or your own words, like campaign card
 # original_language: de    # OPTIONAL: the language of the source itself, if not English (de, fr, la, ...)
 repository: unknown        # OPTIONAL: where the original is kept (an attic, a courthouse, a website)
 citation: >                # OPTIONAL: a sentence saying exactly what this is, in your own words

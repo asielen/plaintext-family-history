@@ -1203,7 +1203,7 @@
   function sourceRowData(row, names, tags) {
     return {
       href: row.href, title: row.title, date: row.dt || row.year || '',
-      kind: row.type || '', held: row.r || '', people: peopleWords(row, names),
+      kind: row.k || row.type || '', held: row.r || '', people: peopleWords(row, names),
       facts: row.n || 0, differ: row.x || 0, thumb: row.th || '', note: row.nt || '',
       tag: tags && row.g !== undefined ? tags[row.g] || '' : ''
     };

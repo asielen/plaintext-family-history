@@ -13,6 +13,8 @@ TOOLING §12).
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -229,6 +231,30 @@ class RecordTagTests(unittest.TestCase):
             words = re.findall(r'`([^`]+)`', text.split(start)[1].split('.')[0])
             self.assertEqual(words, list(site._SUBTYPE_TAGS), name)
 
+    def test_a_kind_shows_on_every_type_it_is_filed_under(self):
+        # A gravestone page saved from the web is filed as a website, and a
+        # home movie someone made as a creative work: each is still that kind.
+        for source_type, subtype, tag in (
+                ('website', 'gravestone', 'gravestone'), ('website', 'obituary', 'obituary'),
+                ('ephemera', 'postcard', 'postcard'), ('ephemera', 'map', 'map'),
+                ('creative-work', 'audio recording', 'recording'), ('creative-work', 'home movie', 'film'),
+                ('artifact', 'gravestone', 'gravestone'), ('artifact', 'postcard', 'postcard'),
+                ('artifact', 'family bible', 'family-bible'),
+                # A type that cannot hold the kind keeps its own tag.
+                ('website', 'draft card', 'website'), ('ephemera', 'obituary', 'ephemera'),
+                ('creative-work', 'map', 'creative-work'), ('artifact', 'map', 'keepsake')):
+            self.assertEqual(site.record_tag(source_type, subtype), f'record-{tag}', (source_type, subtype))
+
+    def test_the_words_name_the_kind_the_tag_shows(self):
+        for source_type, subtype, words in (
+                ('other', 'passport', 'Passport'), ('other', 'Draft-Card', 'Draft card'),
+                ('book', 'family bible', 'Family Bible'), ('website', 'gravestone', 'Gravestone'),
+                ('other', 'letter', 'Letter'), ('other', 'vital record', 'Vital record'),
+                # No fixed word, or a kind the type cannot hold: the type.
+                ('other', 'membership roster', 'Other'), ('census', 'yearbook', 'Census'),
+                ('vital-record', '', 'Vital record'), (None, None, 'Other')):
+            self.assertEqual(site.record_kind_words(source_type, subtype), words, (source_type, subtype))
+
     def test_any_other_subtype_keeps_the_general_tag(self):
         for word in ('diploma', 'headstone', 'membership roster', 'campaign card'):
             self.assertEqual(site.record_tag('other', word), 'record-other', word)
@@ -324,6 +350,52 @@ class SitePageTests(_Base):
         # Half as tall again as a page's charm.
         self.assertEqual(_symbol_size(html, 'page-symbol record-tag'), [(48, 62)])
         self.assertIn('<p class="page-kind">Source, Census</p>', html)
+
+    def test_the_kind_the_tag_shows_is_also_said_in_words(self):
+        # A passport tag over "Source, Other" told a screen reader user, or
+        # anyone reading the printed page, less than the picture did.
+        self._seed_person(self.PID, 'Thomas Edward Hartley', surname='Hartley')
+        self._seed_source(
+            's-ge9ac9h64p', 'Passport, 1866', source_type='other', people=(self.PID,),
+            frontmatter=('---\nid: s-ge9ac9h64p\ntitle: Passport, 1866\n'
+                         'source_type: other\nsubtype: passport\ncitation: "A passport."\n'
+                         '---\n\n## Claims\n'))
+        self._seed_claim('c-aaaaaaaaa3', 's-ge9ac9h64p', 'residence', 'Fairview, Kansas',
+                         date_edtf='1866', persons=(self.PID,))
+        self._run()
+        page = self._read('sources/s-ge9ac9h64p.html')
+        self.assertIn('<p class="page-kind">Source, Passport</p>', page)
+        # The row on the Sources page and on his page, and the list the
+        # browser redraws the first from.
+        self.assertIn('<small class="rrow-line">Passport', self._read('sources.html'))
+        person = self._read(f'persons/{self.PID}.html')
+        self.assertIn('<small class="rrow-line">Passport', person)
+        data = self._read('data/sources-data.js')
+        self.assertIn('"k":"Passport"', data)
+        # The filter still goes by the type.
+        self.assertIn('"type":"Other"', data)
+        self.assertIn('data-f-type="Other"', person)
+        self.assertNotIn('data-f-type="Passport"', person)
+        # The "What this record says" panel reads its kind from the row.
+        self.assertIn('data-kind="Passport"', person)
+        self.assertIn("getAttribute('data-kind')",
+                      (TEMPLATES / 'vendor' / 'fha-records.js').read_text(encoding='utf-8'))
+        surname = self._read('surnames/hartley.html')
+        self.assertIn('<small class="rrow-line">Passport', surname)
+        self.assertIn('data-f-type="Other"', surname)
+
+    def test_the_browser_draws_the_same_words(self):
+        if shutil.which('node') is None:
+            self.skipTest('node is not installed')
+        script = (TEMPLATES / 'vendor' / 'fha-index.js').read_text(encoding='utf-8')
+        start = script.index('function sourceRowData(')
+        body = script[start:script.index('api.sourceRowData', start)]
+        out = subprocess.run(
+            ['node', '-e', 'function peopleWords(){return "";}' + body
+             + 'console.log([{type:"Other",k:"Passport"},{type:"Other"}]'
+               '.map(function(r){return sourceRowData(r,null,[]).kind;}).join());'],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout.strip(), 'Passport,Other', out.stderr)
 
     def test_a_type_the_tools_do_not_know_shows_the_source_symbol(self):
         self._seed_person(self.PID, 'Thomas Edward Hartley', surname='Hartley')
