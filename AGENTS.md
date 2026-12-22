@@ -234,7 +234,11 @@ fha person set-sex <p-id> M|F|intersex|unknown    correct the one fact Ahnentafe
                             (brackets reads the placement out of the index)
 fha person set-external-reviewed <p-id> SITE [--date DATE] [--id ID] | --from-file ROWS.csv --yes
                             the day a person was last looked at on WikiTree, FamilySearch, ...
-                            (external_reviewed:); stamp each look, a page found or not
+                            (external_reviewed:); stamp each look, a page found or not; --id says
+                            which page when the person has two
+fha person set-external-id <p-id> SITE ID [--replace | --duplicate | --remove]   which page on a site is
+                            theirs; --duplicate notes a second page (external_duplicates:),
+                            --replace swaps the main one, --remove once the site merged them
 fha person tag <p-id> --add|--remove TAG | --list   a person's own labels (tags:); reuses the
                             archive's spelling, flags a near miss; never edit `tags:` by hand
 fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list   other names (nickname,
@@ -333,6 +337,7 @@ fha find --spelling-groups   surnames that sound alike (Hartley, Hartly), adviso
                             (Daitch-Mokotoff; Jan also finds John); a hint, never a merge
 fha find --not-looked-at-since DATE [--site SITE]   people whose pages on other sites were last
                             looked at before DATE, or never; read it before a pass over a site
+fha find --duplicate-pages [--site SITE]   people with two pages on one site, to merge there
 fha relate <p-A> <p-B>       how two people are related: blood, tie by marriage (in-law, step), path,
                             and how much DNA such relatives usually share
 fha relate --cm <N>          which relationships N shared cM fits (several; never a percentage)

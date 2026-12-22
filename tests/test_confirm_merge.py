@@ -12,7 +12,7 @@ mutation plus a rename), so the coverage here is deliberately thorough:
   plain aliases: list), the birth, married and other names folded by kind
   (an empty survivor field filled, a taken one sending the name to
   name_variants with a preview line, also_known_as appended in order),
-  external-id folding with the same-key conflict kept on
+  external-id folding with a second page on one site kept as an extra page on
   the survivor + warned + exit 1, relationship entries deduped by
   to+type+subtype with survivor-self edges skipped;
 - claim relink across EVERY status and every taught person form (bare id,
@@ -672,7 +672,7 @@ class MergeArchiveTests(unittest.TestCase):
     def test_merge_round_trip(self) -> None:
         result = run_merge(self.root)
         self.assertEqual(result['status'], 'ok')
-        # external-id conflict (and evidence warnings) => exit 1, merge landed
+        # evidence warnings => exit 1, merge landed
         self.assertEqual(result.exit_code, EXIT_WARNINGS)
 
         # Tombstone: renamed and kept, never deleted.
@@ -688,8 +688,8 @@ class MergeArchiveTests(unittest.TestCase):
         self.assertEqual([normalize_id(str(a)) for a in meta['aliases']], [MERGED.lower()])
         self.assertNotIn('name_variants', meta)
         self.assertNotIn('relationships', meta)
-        # the conflicting external id stays on the tombstone; the folded one goes
-        self.assertEqual(meta.get('external_ids'), {'wikitree': 'Hartley-2'})
+        # every page on another site moved to the survivor
+        self.assertNotIn('external_ids', meta)
         self.assertEqual(meta['name'], 'Thos. Hartley')   # identity stays readable
 
         # Survivor folds.
@@ -708,9 +708,11 @@ class MergeArchiveTests(unittest.TestCase):
         self.assertIn('Thos. Hartley', aliases)
         self.assertIn('Tommy', aliases)
         self.assertNotIn('Tommy Hartley', aliases)
-        # external ids: survivor's value kept on conflict; missing key folded
+        # external ids: the survivor's main page stays, the other one is kept as
+        # an extra page (SPEC A.7); missing key folded
         self.assertEqual(smeta['external_ids'],
                          {'wikitree': 'Hartley-1', 'ancestry': '1234'})
+        self.assertEqual(smeta['external_duplicates'], {'wikitree': [{'id': 'Hartley-2'}]})
         # relationships: friend edge folded; duplicate spouse edge not doubled;
         # survivor-self (sibling) edge skipped
         rels = smeta['relationships']
@@ -757,10 +759,11 @@ class MergeArchiveTests(unittest.TestCase):
             self.source_path.name, self.other_path.name,
         })
 
-        # Warnings name both conflicting external-id values and the evidence claim.
+        # The two pages are told, not asked about; warnings name the evidence claim.
+        told = ' | '.join(m.text for m in result.messages if m.level == 'info')
+        self.assertIn('Hartley-1 (its main page), Hartley-2', told)
         warnings = ' | '.join(m.text for m in result.messages if m.level == 'warning')
-        self.assertIn('Hartley-1', warnings)
-        self.assertIn('Hartley-2', warnings)
+        self.assertNotIn('Hartley-2', warnings)
         self.assertIn('c-ff00000008', warnings)
         self.assertIn('sibling', warnings)     # the skipped survivor-self edge
 
@@ -811,9 +814,9 @@ class MergeArchiveTests(unittest.TestCase):
         third = self.root / 'people' / 'stubs' / 'reed__john_P-dddddddddd.md'
         self.assertEqual(third.read_text(encoding='utf-8'), THIRD_FILE)
 
-    def test_ids_that_differ_only_in_capitals_are_a_conflict(self) -> None:
-        # A site may tell AbC123 from abc123, so neither is dropped: the
-        # survivor keeps its own and the tombstone keeps the other (SPEC A.7).
+    def test_ids_that_differ_only_in_capitals_are_one_page(self) -> None:
+        # One page typed twice (SPEC A.7), so the survivor keeps its own
+        # spelling and gains no second page to clean up.
         text = SURVIVOR_FILE.replace('  wikitree: Hartley-1\n',
                                      '  wikitree: Hartley-1\n  custom: AbC123\n')
         self.survivor_path.write_text(text, encoding='utf-8')
@@ -822,11 +825,9 @@ class MergeArchiveTests(unittest.TestCase):
         self.merged_path.write_text(merged, encoding='utf-8')
         result = run_merge(self.root)
         self.assertEqual(result['status'], 'ok')
-        warnings = [m.text for m in result.messages if m.level == 'warning']
-        self.assertTrue([w for w in warnings if "'custom'" in w], warnings)
-        self.assertEqual(read_record(self.survivor_path)['meta']['external_ids']['custom'], 'AbC123')
-        self.assertEqual(read_record(self.tombstone_path)['meta']['external_ids'].get('custom'),
-                         'abc123')
+        meta = read_record(self.survivor_path)['meta']
+        self.assertEqual(meta['external_ids']['custom'], 'AbC123')
+        self.assertNotIn('custom', meta['external_duplicates'])
 
     def test_one_ancestry_person_written_two_ways_is_no_conflict(self) -> None:
         # The survivor holds the bare Ancestry person number, the merged
@@ -841,13 +842,11 @@ class MergeArchiveTests(unittest.TestCase):
         self.merged_path.write_text(merged, encoding='utf-8')
         result = run_merge(self.root)
         self.assertEqual(result['status'], 'ok')
-        warnings = [m.text for m in result.messages if m.level == 'warning']
-        self.assertFalse([w for w in warnings if "'ancestry'" in w], warnings)
         smeta = read_record(self.survivor_path)['meta']
         self.assertEqual(smeta['external_ids'],
                          {'wikitree': 'Hartley-1', 'ancestry': '777/1234'})
-        tomb = read_record(self.tombstone_path)['meta']
-        self.assertEqual(tomb.get('external_ids'), {'wikitree': 'Hartley-2'})
+        self.assertNotIn('ancestry', smeta['external_duplicates'])
+        self.assertNotIn('external_ids', read_record(self.tombstone_path)['meta'])
 
     def test_fold_onto_no_aliases_survivor_writes_its_own_id_first(self) -> None:
         # A survivor with no aliases: key gets one created by the fold. A
@@ -999,7 +998,7 @@ class MergeArchiveTests(unittest.TestCase):
         self.assertIn('Would rename', text)
         self.assertIn(self.tombstone_path.name, text)
         self.assertIn('No file written', text)
-        # the warning tier carries through the preview (conflict => exit 1)
+        # the warning tier carries through the preview (evidence => exit 1)
         self.assertEqual(result.exit_code, EXIT_WARNINGS)
 
     def test_dry_run_previews_exactly_the_live_write_set(self) -> None:
@@ -1140,7 +1139,7 @@ class MergeArchiveTests(unittest.TestCase):
         code = confirm._standalone_main([
             'merge', MERGED, '--into', SURVIVOR,
             '--reason', 'duplicate stub', '--dry-run', '--root', str(self.root)])
-        self.assertEqual(code, EXIT_WARNINGS)   # the external-id conflict warns
+        self.assertEqual(code, EXIT_WARNINGS)   # the evidence of two people warns
         with self.assertRaises(SystemExit):     # --reason is argparse-required
             confirm._standalone_main([
                 'merge', MERGED, '--into', SURVIVOR, '--root', str(self.root)])

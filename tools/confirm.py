@@ -182,9 +182,16 @@ from _lib import (
     NARRATIVES_REL,
     narrative_paths,
     claim_status as read_claim_status,
-    external_reviewed_days,
+    EXTERNAL_DUPLICATES,
     external_id_adds_tree,
+    external_pages,
+    page_notes,
+    comments_dropped,
+    fm_key_pattern,
+    pages_to_clean_up,
+    load_fha_yaml,
     same_external_id,
+    set_duplicate_page,
     event_files,
     LIVING_VALUES,
     link_list_lines,
@@ -2597,7 +2604,7 @@ def _fm_key_span(lines: list[str], fm_open: int, fm_close: int, key: str) -> tup
     block rather than joining it, so a human's comment ahead of the NEXT key
     is never swept up when a span is removed or replaced.
     """
-    key_re = re.compile(r'^' + re.escape(key) + r'\s*:')
+    key_re = re.compile(fm_key_pattern(key))
     for i in range(fm_open + 1, fm_close):
         if key_re.match(lines[i]):
             end = i + 1
@@ -3060,7 +3067,7 @@ def _relink_people_frontmatter(
     if span is None:
         return text, False
     key_line, end = span
-    m = re.match(rf'^({re.escape(key)}\s*:\s*)(.*)$', lines[key_line])
+    m = re.match(rf'^({fm_key_pattern(key)}\s*)(.*)$', lines[key_line])
     raw = m.group(2)
     value, comment = _split_inline_comment(raw)
     stripped = value.strip()
@@ -3187,11 +3194,13 @@ def _fm_parse_problem(text: str) -> str | None:
 # strictness `fha person set-living` applies to its one-key edit.
 _MERGE_SURVIVOR_KEYS = frozenset(
     {'name_variants', 'name_at_birth', 'married_name', 'also_known_as',
-     'aliases', 'external_ids', 'external_reviewed', 'relationships'})
+     'aliases', 'external_ids', 'external_reviewed', 'external_duplicates',
+     'relationships'})
 # The tombstone keeps its own name_at_birth, married_name and also_known_as
 # as written, so those three are not in its set.
 _MERGE_TOMBSTONE_KEYS = frozenset(
-    {'name_variants', 'aliases', 'external_ids', 'external_reviewed', 'relationships',
+    {'name_variants', 'aliases', 'external_ids', 'external_reviewed',
+     'external_duplicates', 'relationships',
      'status', 'merged_into', 'merge_reason', 'merged_date', 'tier', 'living'})
 
 
@@ -3242,7 +3251,7 @@ def _fold_fm_list(text: str, key: str, rendered_items: list[str],
         lines.insert(pos, f'{key}: [{", ".join(rendered_items)}]')
     else:
         key_line, end = span
-        m = re.match(r'^(' + re.escape(key) + r'\s*:\s*)(.*)$', lines[key_line])
+        m = re.match(rf'^({fm_key_pattern(key)}\s*)(.*)$', lines[key_line])
         value, comment = _split_inline_comment(m.group(2))
         stripped = value.strip()
         if stripped.startswith('[') and stripped.endswith(']'):
@@ -3298,7 +3307,7 @@ def _fold_external_ids(text: str, pairs: list[tuple[str, object]],
         lines[fm[1]:fm[1]] = [f'{field}:'] + [f'  {r}' for r in rendered]
     else:
         key_line, end = span
-        m = re.match(rf'^({field}\s*:\s*)(.*)$', lines[key_line])
+        m = re.match(rf'^({fm_key_pattern(field)}\s*)(.*)$', lines[key_line])
         value, comment = _split_inline_comment(m.group(2))
         stripped = value.strip()
         if stripped.startswith('{') and stripped.endswith('}'):
@@ -3341,7 +3350,7 @@ def _replace_external_ids(text: str, pairs: list[tuple[str, object]],
     if span is None:
         raise _EditRefused(f'the {field}: key to update is missing')
     key_line, end = span
-    m = re.match(rf'^({field}\s*:\s*)(.*)$', lines[key_line])
+    m = re.match(rf'^({fm_key_pattern(field)}\s*)(.*)$', lines[key_line])
     value, comment = _split_inline_comment(m.group(2))
     stripped = value.strip()
     wanted = {str(k): v for k, v in pairs}
@@ -3369,6 +3378,173 @@ def _replace_external_ids(text: str, pairs: list[tuple[str, object]],
             'add the folded entries by hand'
         )
     return '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
+
+
+def _plan_page_folds(survivor_meta: dict, merged_meta: dict,
+                     ancestry_tree: str | None = None) -> dict:
+    """Where each of the merged record's pages on other sites goes (SPEC A.7).
+
+    Every page keeps its own last look, so a look at one page never hides that
+    the other was not opened. A page the survivor has too keeps the newer day
+    of the two (and the Ancestry form that names its tree). A page it lacks
+    becomes its main page there when it has none, else an extra page. A look
+    that found no page says nothing about a page, so it is dropped, and said
+    so, once either record has one. What he wrote beside an extra page goes
+    with that page, or stays on the tombstone with a warning.
+
+    What cannot be moved safely, a day that is not a day or a field that is
+    not laid out as a list, stays on the tombstone and is named. Returns the
+    edits for `_apply_page_folds`, the keys to take off the tombstone,
+    `counts`, `lines` (what to tell him) and `warnings`."""
+    mine = external_pages(survivor_meta, fold_case=False)[0]
+    theirs, their_problems = external_pages(merged_meta, fold_case=False)
+    days_block = survivor_meta.get('external_reviewed')
+    days_blocked = days_block not in (None, '') and not isinstance(days_block, dict)
+    extras_block = survivor_meta.get(EXTERNAL_DUPLICATES) or {}
+    counts = {'external_ids': 0, 'external_reviewed': 0, 'external_duplicates': 0}
+    strip_ids, strip_days = set(), set()
+    keep_extras = bool(their_problems)
+    lines: list[str] = []
+    warnings: list[str] = []
+    edits: list[tuple[str, dict | None, dict]] = []   # (site, the page before, the page after)
+    uncompared: set[str] = set()
+
+    for site, pages in theirs.items():
+        here = mine.setdefault(site, [])
+        before = [dict(p) for p in here]
+
+        def drop_empty_look(look: dict) -> None:
+            if look['day']:
+                lines.append(f'{site}: the look on {look["day"]} found no page there, so that '
+                             'day is dropped now that a page is on record.')
+                look['day'] = None
+
+        for page in pages:
+            if page['id'] is None and page['written'] is None and any(p['id'] for p in here):
+                strip_days.add(site)
+                drop_empty_look(page)
+                continue
+            main = here[0] if here and here[0]['main'] else None
+            same = main if page['id'] is None else next(
+                (p for p in here if p['id'] and same_external_id(site, p['id'], page['id'])), None)
+            if same is None and page['main'] and (main is None or main['id'] is None):
+                if main is None:
+                    main = dict(page, id=None, raw=None, day=None, written=None)
+                    here.insert(0, main)
+                    before.insert(0, None)
+                same = main
+                if page['id'] is not None:
+                    drop_empty_look(same)
+                    same.update(id=page['id'], raw=page['raw'])
+                    counts['external_ids'] += 1
+            if same is None:
+                room = isinstance(extras_block, dict) and isinstance(
+                    extras_block.get(site) or [], list)
+                if not room or isinstance(page['raw'], (dict, list)):
+                    warnings.append(
+                        f'external_ids: {site}: the merged record has another page there, '
+                        f'{page["id"]}, and it could not be added to the survivor\'s '
+                        f'{EXTERNAL_DUPLICATES}: because that is not a list of pages. It stays '
+                        'on the merged record; add it to the survivor by hand.')
+                    keep_extras = keep_extras or not page['main']
+                    continue
+                entry = page['entry'] or {'id': page['id']}
+                if page['main'] and (page['day'] or page['written']):
+                    entry = {**entry, 'reviewed': page['day'] or page['written']}
+                here.append(dict(page, main=False, entry=entry))
+                before.append(None)
+                counts['external_duplicates'] += 1
+                if page['main']:
+                    strip_ids.add(site)
+                    strip_days.add(site)
+                continue
+            if page['id'] and external_id_adds_tree(site, same['id'], page['id']):
+                same.update(id=page['id'], raw=page['raw'])
+                counts['external_ids'] += 1
+            if page['main']:
+                strip_ids.add(site)
+            if page_notes(page):
+                # On the survivor's main page there is nowhere to write them.
+                held = same['entry']
+                same['entry'] = held and {**page['entry'], **held}
+                lost = {k: v for k, v in page['entry'].items() if k not in ('id', 'reviewed')
+                        and (held is None or str(same['entry'][k]) != str(v))}
+                if lost:
+                    keep_extras = True
+                    warnings.append(
+                        f'{EXTERNAL_DUPLICATES}: {site} page {page["id"]}: what the merged record '
+                        f'says about it ({page_notes({"entry": lost})}) could not go on the '
+                        'survivor'
+                        + (', which says something else there' if held else
+                           ', where that is the main page')
+                        + '. It stays on the merged record; copy it by hand if it matters.')
+            if page['written'] is not None or (page['day'] and (
+                    same['written'] is not None or (same['main'] and days_blocked))):
+                uncompared.add(site)
+                keep_extras = keep_extras or not page['main']
+                continue
+            if page['main']:
+                strip_days.add(site)
+            if page['day'] and page['day'] > (same['day'] or ''):
+                same['day'] = page['day']
+                counts['external_reviewed'] += 1
+        if here and here[0]['id'] is None and any(p['id'] for p in here):
+            drop_empty_look(here[0])
+        for was, now in zip(before, here):
+            if was != now:
+                edits.append((site, was, now))
+        if any(was is None and not now['main'] for was, now in zip(before, here)):
+            mistakes = pages_to_clean_up(site, here, ancestry_tree)
+            lines.append(
+                f'{site}: the survivor now has {sum(bool(p["id"]) for p in here)} pages there, '
+                + ', '.join(p['id'] + (' (its main page)' if p['main'] else '')
+                            for p in here if p['id'])
+                + '. Each keeps its own last look.'
+                + (' `fha find --duplicate-pages` lists such people, for tidying the site.'
+                   if mistakes else ''))
+    for site in sorted(uncompared):
+        warnings.append(
+            f'external_reviewed: {site}: the day last looked '
+            'at could not be compared, because it is not a past day written like '
+            '2026-06-11 on both records. Each record keeps what it has; correct '
+            'the survivor by hand if the merged record\'s day is the newer one.')
+    if their_problems:
+        warnings.append(
+            f'{EXTERNAL_DUPLICATES}: part of the merged record\'s list could not be read, so the '
+            'list stays on the merged record too. Run `fha lint` to see what is wrong.')
+    return {'edits': edits, 'strip_ids': strip_ids, 'strip_days': strip_days,
+            'strip_extras': not keep_extras, 'counts': counts, 'lines': lines,
+            'warnings': warnings,
+            'had_ids': set(map(str, survivor_meta.get('external_ids') or ()))
+            if isinstance(survivor_meta.get('external_ids'), dict) else set(),
+            'had_days': set(map(str, days_block)) if isinstance(days_block, dict) else set()}
+
+
+def _apply_page_folds(text: str, plan: dict) -> str:
+    """The survivor's text with `_plan_page_folds`'s edits made."""
+    changed = [e for e in plan['edits'] if e[2]['main']]
+    ids = [(site, now['raw']) for site, was, now in changed
+           if now['id'] and (was is None or was['id'] != now['id'])]
+    days = [(site, datetime.date.fromisoformat(now['day'])) for site, was, now in changed
+            if now['day'] and (was is None or was['day'] != now['day'])]
+    text = _strip_external_id_keys(
+        text, {site for site, was, now in changed if was and was['day'] and not now['day']},
+        'external_reviewed')
+    for field, pairs, had in (('external_ids', ids, plan['had_ids']),
+                              ('external_reviewed', days, plan['had_days'])):
+        text = _fold_external_ids(text, [p for p in pairs if p[0] not in had], field)
+        text = _replace_external_ids(text, [p for p in pairs if p[0] in had], field)
+    for site, was, now in plan['edits']:
+        if now['main']:
+            continue
+        entry = now['entry']
+        if was is not None:
+            entry = {**entry, 'id': now['id'], **({'reviewed': now['day']} if now['day'] else {})}
+        try:
+            text = set_duplicate_page(text, site, was['id'] if was else None, entry)
+        except ValueError as e:
+            raise _EditRefused(f'{e}; put its pages one per line, or merge them by hand') from None
+    return text
 
 
 def _render_relationship_entry(entry: dict, item_indent: str) -> list[str]:
@@ -3414,7 +3590,7 @@ def _fold_relationship_entries(text: str, entries: list[dict]) -> str:
         lines[fm[1]:fm[1]] = new_lines
     else:
         key_line, end = span
-        m = re.match(r'^(relationships\s*:\s*)(.*)$', lines[key_line])
+        m = re.match(rf'^({fm_key_pattern("relationships")}\s*)(.*)$', lines[key_line])
         value, _comment = _split_inline_comment(m.group(2))
         stripped = value.strip()
         if stripped and stripped != '[]':
@@ -3502,12 +3678,11 @@ def _replace_fm_inline_list(text: str, key: str, rendered_items: list[str]) -> s
 
 
 def _strip_external_id_keys(text: str, keys: set[str], field: str = 'external_ids') -> str:
-    """Remove folded keys from the tombstone's `external_ids:` (or `field`), keeping conflicts.
+    """Remove folded keys from the tombstone's `external_ids:` (or `field`).
 
-    A key whose value folded to (or already matched) the survivor is stripped;
-    a CONFLICTING key stays on the tombstone so the losing value is never
-    silently destroyed - the warning names both values and the tombstone
-    keeps the evidence. When nothing remains, the whole key goes.
+    A key whose value moved to (or already matched) the survivor is stripped;
+    one that could not be moved stays on the tombstone, so it is never lost,
+    and a warning names it. When nothing remains, the whole key goes.
     """
     if not keys:
         return text
@@ -3519,7 +3694,7 @@ def _strip_external_id_keys(text: str, keys: set[str], field: str = 'external_id
     if span is None:
         return text
     key_line, end = span
-    m = re.match(rf'^({field}\s*:\s*)(.*)$', lines[key_line])
+    m = re.match(rf'^({fm_key_pattern(field)}\s*)(.*)$', lines[key_line])
     value, comment = _split_inline_comment(m.group(2))
     stripped = value.strip()
     if stripped.startswith('{') and stripped.endswith('}'):
@@ -3869,7 +4044,7 @@ def run_confirm_merge(
     plan as per-file unified diffs plus the pending rename/deletions and
     writes nothing. Live mode applies with an undo journal and rolls
     everything back on any failure. Exit: 0 clean or idempotent `already`;
-    1 when the merge landed but carries warnings (an external-id conflict,
+    1 when the merge landed but carries warnings (a last look that could not be compared,
     evidence of a relationship between the two); 3 for a refusal or a
     rolled-back failure.
 
@@ -3990,7 +4165,7 @@ def run_confirm_merge(
     # ── Plan: survivor folds ────────────────────────────────────────────────
     folded = {'name_variants': 0, 'name_at_birth': 0, 'married_name': 0,
               'also_known_as': 0, 'aliases': 0, 'external_ids': 0,
-              'external_id_conflicts': 0, 'external_reviewed': 0, 'relationships': 0}
+              'external_reviewed': 0, 'external_duplicates': 0, 'relationships': 0}
     try:
         survivor_before = read_text_exact(survivor_path)
         merged_before = read_text_exact(merged_path)
@@ -4080,73 +4255,15 @@ def run_confirm_merge(
         # folded from the merged record.
         fold_alias_items.insert(0, ps_disp)
 
-    # Fold external ids; a same-key different-value conflict keeps the
-    # survivor's value and is NEVER silently resolved (owner decision) - the
-    # warning names both values and the tombstone keeps the losing one.
-    merged_ext = merged_meta.get('external_ids')
-    survivor_ext = survivor_meta.get('external_ids')
-    merged_ext = merged_ext if isinstance(merged_ext, dict) else {}
-    survivor_ext = survivor_ext if isinstance(survivor_ext, dict) else {}
-    fold_ext_pairs: list[tuple[str, object]] = []
-    upgrade_ext_pairs: list[tuple[str, object]] = []
-    conflict_keys: set[str] = set()
-    strip_ext_keys: set[str] = set()
-    for key, value in merged_ext.items():
-        key_s = str(key)
-        if key_s not in {str(k) for k in survivor_ext}:
-            fold_ext_pairs.append((key_s, value))
-            strip_ext_keys.add(key_s)
-            folded['external_ids'] += 1
-        elif str(survivor_ext.get(key_s)).strip() == str(value).strip():
-            strip_ext_keys.add(key_s)
-        elif same_external_id(key_s, survivor_ext.get(key_s), value):
-            # One Ancestry person written two ways (SPEC A.7): a bare number
-            # and `tree/number`. The survivor keeps the form that names the
-            # tree, since only that one opens the person's page there.
-            strip_ext_keys.add(key_s)
-            if external_id_adds_tree(key_s, survivor_ext.get(key_s), value):
-                upgrade_ext_pairs.append((key_s, value))
-                folded['external_ids'] += 1
-        else:
-            conflict_keys.add(key_s)
-            folded['external_id_conflicts'] += 1
-            result.add('warning',
-                       f'external_ids conflict on {key_s!r}: the survivor has '
-                       f'{str(survivor_ext.get(key_s))!r}, the merged record had '
-                       f'{str(value)!r}. Kept the survivor\'s; the merged '
-                       'record\'s value stays on its tombstone - reconcile by '
-                       'hand if the survivor\'s is the wrong one.')
-
-    # The day each site was last looked at (SPEC A.7): the newer of the two
-    # records' days, whichever record's id for that site was kept. An entry
-    # either record holds that is not a readable day is left where it is, on
-    # the survivor and on the tombstone, and named. A survivor whose whole
-    # field is not a list of sites (site '') can take no day at all.
-    merged_days, merged_bad = external_reviewed_days(merged_meta)
-    survivor_days, survivor_bad = external_reviewed_days(survivor_meta)
-    fold_day_pairs: list[tuple[str, object]] = []
-    newer_day_pairs: list[tuple[str, object]] = []
-    strip_day_keys: set[str] = set()
-    for site, day in merged_days.items():
-        if site in survivor_bad or '' in survivor_bad:
-            continue
-        strip_day_keys.add(site)
-        if site not in survivor_days:
-            fold_day_pairs.append((site, datetime.date.fromisoformat(day)))
-        elif day > survivor_days[site]:
-            newer_day_pairs.append((site, datetime.date.fromisoformat(day)))
-        else:
-            continue
-        folded['external_reviewed'] += 1
-    unmatched = set(merged_bad) | (set(survivor_bad) & set(merged_days))
-    if '' in survivor_bad and merged_days:
-        unmatched.add('')
-    for site in sorted(unmatched):
-        result.add('warning',
-                   f'external_reviewed: {(site + ": ") if site else ""}the day last looked '
-                   'at could not be compared, because it is not a past day written like '
-                   '2026-06-11 on both records. Each record keeps what it has; correct '
-                   'the survivor by hand if the merged record\'s day is the newer one.')
+    # Fold the pages on other sites (SPEC A.7): each page keeps its own last
+    # look, and a second page on one site becomes an extra page of the survivor.
+    site_config = load_fha_yaml(archive_root).get('site')
+    own_tree = site_config.get('ancestry_tree') if isinstance(site_config, dict) else None
+    page_plan = _plan_page_folds(survivor_meta, merged_meta,
+                                 str(own_tree).strip() if own_tree else None)
+    folded.update(page_plan['counts'])
+    for line in page_plan['warnings']:
+        result.add('warning', line)
 
     # Fold relationships entries not already present (same to+type+subtype);
     # an edge pointing AT the survivor is evidence the two may be different
@@ -4227,10 +4344,9 @@ def run_confirm_merge(
         # in its aliases: too (SPEC §9), even on a record written before the
         # mirror was kept, so the merged names show up in Obsidian's [[ list.
         survivor_text, _, _ = sync_person_aliases(survivor_text)
-        survivor_text = _fold_external_ids(survivor_text, fold_ext_pairs)
-        survivor_text = _replace_external_ids(survivor_text, upgrade_ext_pairs)
-        survivor_text = _fold_external_ids(survivor_text, fold_day_pairs, 'external_reviewed')
-        survivor_text = _replace_external_ids(survivor_text, newer_day_pairs, 'external_reviewed')
+        before_pages = survivor_text
+        survivor_text = _apply_page_folds(survivor_text, page_plan)
+        page_comments = comments_dropped(before_pages, survivor_text)
         survivor_text = _fold_relationship_entries(survivor_text, fold_rel_entries)
         survivor_text, _merged = collapse_relationship_entries(
             survivor_text,
@@ -4269,8 +4385,19 @@ def run_confirm_merge(
         # refresh` regenerating companion views for a person who no longer
         # exists as an identity. Absent tier reads as stub everywhere.
         tombstone_text = _remove_fm_key(tombstone_text, 'tier')
-        tombstone_text = _strip_external_id_keys(tombstone_text, strip_ext_keys)
-        tombstone_text = _strip_external_id_keys(tombstone_text, strip_day_keys, 'external_reviewed')
+        before_pages = tombstone_text
+        tombstone_text = _strip_external_id_keys(tombstone_text, page_plan['strip_ids'])
+        tombstone_text = _strip_external_id_keys(
+            tombstone_text, page_plan['strip_days'], 'external_reviewed')
+        if page_plan['strip_extras']:
+            tombstone_text = _remove_fm_key(tombstone_text, EXTERNAL_DUPLICATES)
+        page_comments += comments_dropped(before_pages, tombstone_text)
+        if page_comments:
+            result.add('warning',
+                       'Comments typed beside a page or a day on another site do not come along '
+                       'in a merge, and go with the line they were on: '
+                       f'{"; ".join(page_comments)}. '
+                       'Copy them into the survivor\'s research notes if they matter.')
         tombstone_text = _replace_fm_inline_list(tombstone_text, 'aliases', [pm_disp])
         tombstone_text = _set_fm_scalar(tombstone_text, 'status', 'merged')
         tombstone_text = _set_fm_scalar(tombstone_text, 'merged_into', ps_disp)
@@ -4494,6 +4621,8 @@ def run_confirm_merge(
         result.data['status'] = 'ok'
         result.add('info', f'[dry-run] Would merge {pm_disp} into {ps_disp}.')
         _add_name_lines(result, name_plan, ps_disp, dry_run=True)
+        for line in page_plan['lines']:
+            result.add('info', f'[dry-run] {line}')
         for path, (before, after) in planned.items():
             for dline in difflib.unified_diff(
                 before.splitlines(), after.splitlines(),
@@ -4613,6 +4742,8 @@ def run_confirm_merge(
                    f'the merged person ({", ".join(p.name for p in view_files)}) '
                    '- that life now shows on the survivor\'s views instead.')
     _add_name_lines(result, name_plan, ps_disp, dry_run=False)
+    for line in page_plan['lines']:
+        result.add('info', line)
     result.add('info',
                f'Folded into the survivor: {folded["name_variants"]} name '
                f'variant(s), {folded["name_at_birth"]} birth name, '
@@ -4621,6 +4752,8 @@ def run_confirm_merge(
                f'{folded["external_ids"]} external id(s), '
                + (f'{folded["external_reviewed"]} newer day(s) last looked at, '
                   if folded['external_reviewed'] else '')
+               + (f'{folded["external_duplicates"]} extra page(s) on other sites, '
+                  if folded['external_duplicates'] else '')
                + f'{folded["relationships"]} relationship entr(y/ies).')
     result.add('info',
                f'Relinked {relinked_claims} claim(s) and {relinked_profiles} '
