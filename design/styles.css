@@ -131,7 +131,7 @@
 
   /* — Shape — */
   --radius-sm: 2px;    /* inputs, code */
-  --radius-md: 6px;    /* image cards and tree boxes only */
+  --radius-md: 6px;    /* controls, boxes and small thumbnails, never a picture card */
   --border:    1px solid var(--rule);
   --rule-heavy: 3px solid var(--ink);   /* the rule under a small heading */
   --shadow-photo: none;                 /* nothing floats */
@@ -449,7 +449,7 @@ a.pill { text-decoration: none; }
 a.home-ancestor-name { color: var(--ink); text-decoration: none; }
 .home-ancestor:hover a.home-ancestor-name, a.home-ancestor-name:focus-visible { color: var(--link); }
 .home-ancestor-photo { display: block; width: 100%; height: auto; object-fit: cover;
-                       object-position: center 25%; border-radius: var(--radius-md); background: var(--surface-sunken); }
+                       object-position: center 25%; background: var(--surface-sunken); }
 /* On a phone the welcome takes the width, and the ancestor sits under
    it with the picture, narrower, beside the words. */
 @media (max-width: 40rem) {
@@ -483,8 +483,7 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
    the narrative serif, under the thick rule. */
 .featured-article { margin-top: var(--space-7); border-top: var(--rule-heavy); padding-top: var(--space-4);
                     display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); gap: var(--space-5); align-items: start; }
-.featured-pic { display: block; border-radius: var(--radius-md); overflow: hidden; background: var(--surface-sunken);
-                border: 1px solid var(--rule); }
+.featured-pic { display: block; background: var(--surface-sunken); }
 .featured-pic img { display: block; width: 100%; max-height: 20rem; object-fit: cover; object-position: top; }
 .featured-article h2 { margin: var(--space-1) 0 var(--space-2); }
 .featured-article h2 a { color: var(--ink); text-decoration: none; }
@@ -1114,9 +1113,9 @@ ul.pcards.home-lines { grid-template-columns: repeat(auto-fit, minmax(min(var(--
 /* The one link after a list ("All 20 family names", "Everyone on this site")
    stands clear of its last row, on every page. */
 .home-lines-all, .after-list { margin: var(--space-3) 0 0; }
-.pcard { display: flex; flex-direction: column; height: 100%; overflow: hidden; text-decoration: none; color: var(--ink);
-         background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-md); }
-.pcard:hover { border-color: var(--ink); }
+/* No box round it: the picture, and its caption under it on the page's own
+   paper, the title in the serif, as a picture stands in a book. */
+.pcard { display: flex; flex-direction: column; height: 100%; text-decoration: none; color: var(--ink); }
 .pcard:hover .pcard-title { text-decoration: underline; }
 .pcard-pic { position: relative; display: block; aspect-ratio: 4 / 3; overflow: hidden; background: var(--surface-sunken); }
 .pcard-pic > img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -1142,16 +1141,16 @@ img[src$="symbols/page-photo.svg"]:not(.page-symbol):not(.pcard-charm) {
                font-size: var(--text-xs); line-height: 1.6; }
 /* A photo tile: the caption and year over the picture's bottom edge, on a
    dark fade, and no box under it. */
-.pcard.is-overlay { position: relative; }
+.pcard.is-overlay { position: relative; overflow: hidden; }
 .pcard.is-overlay .pcard-pic { aspect-ratio: 1 / 1; }
 .pcard.is-overlay .pcard-body { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--space-5) var(--space-2) var(--space-2);
                                 background: linear-gradient(to top, rgb(0 0 0 / 0.78), rgb(0 0 0 / 0)); }
-.pcard.is-overlay .pcard-title { color: #fff; font-weight: 600; font-size: var(--text-sm);
+.pcard.is-overlay .pcard-title { color: #fff; font-family: var(--font-sans); font-weight: 600; font-size: var(--text-sm);
                                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pcard.is-overlay .pcard-sub { color: rgb(255 255 255 / 0.82); font-size: var(--text-xs); }
 .pcard-badge .icon { width: 0.95rem; height: 0.95rem; }
 .pcard-body { display: block; padding: var(--space-2) var(--space-3) var(--space-3); line-height: 1.35; }
-.pcard-title { display: block; color: var(--link); font-weight: 700; }
+.pcard-title { display: block; color: var(--ink); font-family: var(--font-serif); font-weight: 700; font-size: var(--text-lg); line-height: 1.25; }
 .pcard-sub { display: block; margin-top: 2px; color: var(--muted); font-size: var(--text-sm); }
 /* A person page's photo strip (ul.pcards-strip): one row height (9rem,
    6.5rem on a phone), each picture as wide as its own shape, which the
@@ -1163,7 +1162,7 @@ img[src$="symbols/page-photo.svg"]:not(.page-symbol):not(.pcard-charm) {
 ul.pcards.pcards-strip { --strip-h: 9rem; display: flex; flex-wrap: wrap; gap: var(--space-2);
                          margin-top: var(--space-3); }
 @media (max-width: 40rem) { ul.pcards.pcards-strip { --strip-h: 6.5rem; } }
-.pcard.is-strip { border: 0; background: var(--surface-sunken); height: calc(var(--strip-h) + var(--cap-h, 0px)); max-width: 100%; }
+.pcard.is-strip { overflow: hidden; background: var(--surface-sunken); height: calc(var(--strip-h) + var(--cap-h, 0px)); max-width: 100%; }
 .pcard.is-strip .pcard-pic { position: relative; aspect-ratio: auto; height: var(--strip-h); flex: none; }
 /* A place or an event page's strip (.has-caps): one line of caption under
    each picture, no wider than it and cut with an ellipsis, its room kept
@@ -1184,7 +1183,7 @@ ul.pcards.pcards-strip.has-caps { --cap-h: 1.5rem; }
 .pcard.is-strip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .pcard.is-words { width: 7rem; justify-content: center; align-items: center; text-align: center; background: var(--surface); }
 .pcard.is-words .pcard-body { padding: var(--space-2); }
-.pcard.is-words .pcard-title { color: var(--ink); }
+.pcard.is-words .pcard-title { font-family: var(--font-sans); font-size: var(--text-base); }
 .pcard.is-words:hover { outline: 1px solid var(--ink); }
 .pcard.is-words:hover .pcard-sub { text-decoration: underline; }
 @media print { .pcard.is-strip .pcard-pic::after { display: none; } }
@@ -1519,7 +1518,7 @@ ul.pcards.is-wall { --cols: 2; --hs: 10; --u: calc(var(--card-min) / 41);
                       --u: calc(100cqi / (41 * var(--cols) - 1)); }
 }
 ul.pcards.is-wall > .ptile { grid-row: span var(--span, 31); min-width: 0; padding-bottom: var(--u); }
-.pcard.is-tile { height: 100%; border: 0; border-radius: var(--radius-md); background: var(--surface-sunken); }
+.pcard.is-tile { height: 100%; background: var(--surface-sunken); }
 .pcard.is-tile .pcard-pic { aspect-ratio: auto; height: 100%; background: transparent; }
 .pcard.is-tile .pcard-pic > img { height: 100%; transition: filter 0.15s; }
 .pcard.is-tile:hover .pcard-pic > img, .pcard.is-tile:focus-visible .pcard-pic > img { filter: brightness(1.08); }
@@ -1610,7 +1609,7 @@ ul.prows.gallery-owner .prow { border-bottom: 0; padding: 0; }
 ul.photo-row { list-style: none; margin: 0; padding: 0; max-width: none; display: flex; gap: var(--space-1); }
 ul.photo-row > li { flex: var(--r) 1 0; min-width: 0; margin: 0; position: relative;
                     max-width: calc(var(--r) * 16rem); }   /* a few photos stay a row, not a wall */
-ul.photo-row a { display: block; position: relative; border-radius: var(--radius-md); overflow: hidden;
+ul.photo-row a { display: block; position: relative; overflow: hidden;
                  background: var(--surface-sunken); }
 ul.photo-row img { display: block; width: 100%; height: auto; aspect-ratio: var(--r); object-fit: cover; }
 ul.photo-row a:hover img, ul.photo-row a:focus-visible img { filter: brightness(1.08); }
@@ -1879,7 +1878,7 @@ article.source .source-reads h2 { margin-top: 0; }
   ul.pcards.gallery-cards { display: block; columns: 3; column-gap: 14pt; }
   ul.pcards.gallery-cards > li { break-inside: avoid; margin: 0 0 4pt; }
   ul.pcards.gallery-cards > .index-group { column-span: all; margin-top: 10pt; }
-  ul.pcards.gallery-cards .pcard { display: block; height: auto; border: 0; border-radius: 0; background: none; }
+  ul.pcards.gallery-cards .pcard { display: block; height: auto; }
   ul.pcards.gallery-cards .pcard-pic { display: none; }
   ul.pcards.gallery-cards .pcard-body { padding: 0; }
   /* No picture column on paper: the date, title and facts take the line. */
@@ -3376,7 +3375,7 @@ a.ctl:hover { border-color: var(--ink); }
 /* Who was there: person rows as cards, two across when there is room. */
 ul.prows-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr)); gap: var(--space-3);
                  border-top: 0; max-width: none; }
-ul.prows-cards > .prow { padding: var(--space-3); border: 1px solid var(--rule); border-radius: var(--radius-md); background: var(--paper);
+ul.prows-cards > .prow { padding: var(--space-2) 0; border: 0;
                          grid-template-columns: 2.5rem minmax(0, 1fr); column-gap: var(--space-3); }
 ul.prows-cards > .prow .prow-years { grid-column: 2; text-align: left; }
 ul.prows-cards > .prow .prow-years:empty { display: none; }

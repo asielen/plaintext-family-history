@@ -745,5 +745,73 @@ class InPageListTests(unittest.TestCase):
         self.assertEqual(out, {'text': 'Show 15 records', 'open': True, 'closed': True, 'escaped': True})
 
 
+@unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+class PictureCardLookTests(unittest.TestCase):
+    """A picture stands on the page the way it does in a book: no box round
+    it, and its caption under it. Read from the drawn page, so a later rule
+    that brings a border back to one kind of card is caught."""
+
+    PAGE = '''<ul class="pcards">
+      <li>{{ parts.card('g.html', 'Hartley', '46 photos', picture=grey, badge='46') }}</li>
+      <li>{{ parts.card('o.html', 'Old Fairview', '1901', picture=grey, overlay=true) }}</li></ul>
+      <ul class="pcards is-wide"><li>{{ parts.card('s.html', 'How the Hartleys came to Fairview', picture=grey) }}</li></ul>
+      <ul class="pcards pcards-strip"><li>{{ parts.card('p.html', 'The farm', picture=grey, shape={'in': 'strip'}) }}</li>
+      <li>{{ parts.card('q.html', '+5 more', 'Open gallery', shape={'in': 'strip'}) }}</li></ul>
+      <ul class="pcards is-wall">{{ parts.tile('t.html', grey, {'span': 31, 'caption': 'The farm', 'date': '1901',
+        'name': 'The farm, 1901', 'size': (4, 3), 'badges': []}) }}</ul>
+      <ul class="prows prows-cards">{{ parts.person_row({'name': 'Thomas Edward Hartley', 'href': 't.html', 'line': 'Groom',
+        'years': '', 'face': grey}) }}</ul>'''
+
+    READ = '''(function () {
+      function s(sel, what) { return getComputedStyle(document.querySelector(sel))[what]; }
+      var out = {boxed: [], ink: getComputedStyle(document.body).color};
+      document.querySelectorAll('.pcard, .pcard-pic, .prows-cards > .prow').forEach(function (e) {
+        var c = getComputedStyle(e);
+        var line = ['Top', 'Right', 'Bottom', 'Left'].some(function (side) { return parseFloat(c['border' + side + 'Width']) > 0; });
+        if (line || parseFloat(c.borderTopLeftRadius) > 0) out.boxed.push(e.className);
+      });
+      var pic = document.querySelector('.pcard-pic').getBoundingClientRect();
+      var words = document.querySelector('.pcard-title').getBoundingClientRect();
+      out.under = words.top >= pic.bottom;
+      out.title = [s('.pcard-title', 'fontFamily'), s('.pcard-title', 'color')];
+      out.wide = [s('.is-wide .pcard-title', 'fontFamily'), s('.is-wide .pcard-title', 'color')];
+      out.over = [s('.is-overlay .pcard-title', 'fontFamily'), s('.is-overlay .pcard-title', 'color')];
+      out.more = s('.is-words .pcard-title', 'fontFamily');
+      return JSON.stringify(out); })()'''
+
+    def look(self, scheme):
+        import json
+        import shutil
+        import tempfile
+        from _cdp import Cdp
+        folder = Path(tempfile.mkdtemp(prefix='fha-cards-'))
+        self.addCleanup(shutil.rmtree, folder, True)
+        shutil.copy(ROOT / 'design' / 'styles.css', folder / 'styles.css')
+        (folder / 'cards.html').write_text(
+            '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="styles.css"></head>'
+            f'<body><main>{_parts(self.PAGE, grey=GREY)}</main></body></html>', encoding='utf-8')
+        cdp = Cdp(idx.CHROME, 1050, 900, shared=True)
+        self.addCleanup(cdp.close)
+        cdp.color_scheme(scheme)
+        cdp.open((folder / 'cards.html').as_uri())
+        return json.loads(cdp.value(self.READ))
+
+    def test_a_card_is_its_picture_and_a_caption_with_no_box(self):
+        for scheme in ('light', 'dark'):
+            with self.subTest(scheme=scheme):
+                got = self.look(scheme)
+                self.assertEqual(got['boxed'], [])
+                self.assertTrue(got['under'])
+                for title in (got['title'], got['wide']):   # the serif, in the text's own colour
+                    self.assertIn('Playfair Display', title[0])
+                    self.assertEqual(title[1], got['ink'])
+
+    def test_words_on_a_picture_stay_in_the_plain_face_so_they_read_small(self):
+        got = self.look('light')
+        self.assertNotIn('Playfair', got['over'][0])
+        self.assertEqual(got['over'][1], 'rgb(255, 255, 255)')
+        self.assertNotIn('Playfair', got['more'])
+
+
 if __name__ == '__main__':
     unittest.main()
