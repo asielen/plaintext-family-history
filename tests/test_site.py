@@ -2909,6 +2909,127 @@ class DerivativeCacheTests(_Base):
             res = self._run(**kw)
         return res, [Path(c.args[0]).name for c in spy.call_args_list]
 
+    @staticmethod
+    def _header_markers(data: bytes) -> list[int]:
+        """The marker of every segment before a JPEG's picture data."""
+        found, pos = [], 2
+        while data[pos + 1] != 0xDA:
+            found.append(data[pos + 1])
+            pos += 2 + int.from_bytes(data[pos + 2:pos + 4], 'big')
+        return found
+
+    def test_no_words_inside_a_photo_reach_its_web_copy(self):
+        # A scanning program or an old photo editor writes a caption, a name or
+        # a file path into the photo itself. JPEG alone has a Comment field
+        # beside its Exif, XMP and IPTC; the other kinds have blocks of their own.
+        from PIL import Image, PngImagePlugin
+        words = 'SECRETWORDS'
+        exif = Image.Exif()
+        exif[0x010E] = exif[0x013B] = words
+        xmp = f'<x:xmpmeta xmlns:x="adobe:ns:meta/">{words}</x:xmpmeta>'.encode()
+        text = PngImagePlugin.PngInfo()
+        for key in ('comment', 'Comment', 'Description', 'exif', 'dpi'):
+            text.add_text(key, words)
+        text.add_itxt('XML:com.adobe.xmp', xmp.decode())
+        self.archive_root.joinpath('photos').mkdir(exist_ok=True)
+        picture = Image.effect_noise((900, 700), 40).convert('RGB')
+        for name, options in (
+                ('a.jpg', {'comment': words, 'exif': exif, 'xmp': xmp}),
+                ('a.png', {'pnginfo': text, 'exif': exif}),
+                ('a.gif', {'comment': words.encode()}),
+                ('a.webp', {'exif': exif, 'xmp': xmp}),
+                ('a.tif', {'exif': exif, 'description': words, 'software': words}),
+                ('a.jp2', {'comment': words}),
+                ('a.bmp', {})):
+            src = self.archive_root / 'photos' / name
+            picture.save(src, **options)
+            if name != 'a.bmp':
+                self.assertIn(words.encode(), src.read_bytes(), f'{name} holds the words to begin with')
+            for px, crop in ((site._DERIVATIVE_MAX_PX, None), (site._THUMB_MAX_PX, None),
+                             (site._FACE_MAX_PX, (0.5, 0.5, 0.3, 0.3))):
+                with self.subTest(name=name, px=px):
+                    data = site._picture_bytes(src, px, '.jpg', crop)
+                    self.assertNotIn(words.encode(), data)
+                    self.assertEqual([m for m in self._header_markers(data)
+                                      if m == 0xFE or 0xE1 <= m <= 0xEF], [])
+
+    def _save_as_recipe_2(self, note: Path, data: bytes) -> Path:
+        """Rewrite a saved picture as a build before the Comment fix left it."""
+        meta = json.loads(note.read_text(encoding='utf-8'))
+        meta['fields']['recipe'] = 2
+        meta['bytes'], meta['sha256'] = len(data), hashlib.sha256(data).hexdigest()
+        old = note.with_name(site._DerivativeCache.entry_key(meta['fields']) + '.json')
+        note.unlink()
+        note.with_suffix('.jpg').unlink()
+        old.write_text(json.dumps(meta), encoding='utf-8')
+        old.with_suffix('.jpg').write_bytes(data)
+        return old
+
+    def test_a_saved_copy_with_a_comment_is_made_again_once_and_the_rest_are_kept(self):
+        for n, name in enumerate(('noted', 'plain'), 1):
+            self._image(f'photos/1880/{name}.png', colour=(n * 40, 90, 60))
+            self._photo_source(f's-{str(n) * 10}', f'photos/1880/{name}.png')
+        self._run(linked=False)
+        good = self._media()
+        old = []
+        for note in self._cache_notes():
+            data = note.with_suffix('.jpg').read_bytes()
+            if 'noted' in json.loads(note.read_text(encoding='utf-8'))['fields']['path']:
+                data = data[:2] + b'\xff\xfe\x00\x0dSECRETWORDS' + data[2:]
+            old.append(self._save_as_recipe_2(note, data))
+
+        res, decoded = self._run_spied(linked=False)
+        self.assertEqual(decoded, ['noted.png'], 'only the copy with words in it')
+        self.assertEqual(self._media(), good)
+        self.assertEqual(res['notes'], [])
+        self.assertEqual([p.name for p in old if p.exists()], [], 'the old copies are cleared away')
+        self.assertFalse([p for p in self._cache_dir().iterdir() if b'SECRETWORDS' in p.read_bytes()])
+        self.assertEqual(self._run_spied(linked=False)[1], [], 'once, not on every build')
+
+    def _two_photos_saved_as_recipe_2(self) -> list[Path]:
+        """Build with a photo whose original holds a comment and one whose
+        original holds none, then age the saved copies to recipe 2."""
+        for n, name in enumerate(('noted', 'plain'), 1):
+            self._image(f'photos/drive/{name}.png', colour=(n * 40, 90, 60))
+            self._photo_source(f's-{str(n) * 10}', f'photos/drive/{name}.png')
+        self._run(linked=False)
+        old = []
+        for note in self._cache_notes():
+            data = note.with_suffix('.jpg').read_bytes()
+            if 'noted' in json.loads(note.read_text(encoding='utf-8'))['fields']['path']:
+                data = data[:2] + b'\xff\xfe\x00\x0dSECRETWORDS' + data[2:]
+            old.append(self._save_as_recipe_2(note, data))
+        return old
+
+    def test_an_update_with_the_photo_drive_unplugged_keeps_the_saved_copies(self):
+        old = self._two_photos_saved_as_recipe_2()
+        drive = self.archive_root / 'photos' / 'drive'
+        away = self.archive_root / 'photos-away'
+        drive.rename(away)
+        self._run(linked=False)
+        self.assertEqual([p.name for p in old if not (p.exists() and p.with_suffix('.jpg').exists())],
+                         [], 'the first build after the update lost saved copies')
+        self.assertFalse([n for n, data in self._media().items() if b'SECRETWORDS' in data])
+
+        away.rename(drive)
+        _res, decoded = self._run_spied(linked=False)
+        self.assertEqual(decoded, ['noted.png'], 'only the copy with words in it')
+        self.assertEqual(len(self._media()), 2)
+        self.assertFalse([n for n, data in self._media().items() if b'SECRETWORDS' in data])
+        self.assertEqual([p.name for p in old if p.exists()], [], 'the old copies are cleared away')
+
+    def test_a_shared_build_keeps_the_old_copy_of_a_picture_it_does_not_show(self):
+        # Only the owner's preview shows this one, and it still reads the copy.
+        old = self._two_photos_saved_as_recipe_2()
+        self.conn.execute('DELETE FROM source_files')
+        self._run(linked=False)
+        self.assertEqual([p.name for p in old if not p.exists()], [])
+        self.assertEqual(self._media(), {})
+        # A changed original still lets its old copy go.
+        self._image('photos/drive/plain.png', colour=(1, 2, 3), size=(1500, 900))
+        self._run(linked=False)
+        self.assertEqual(len([p for p in old if p.exists()]), 1)
+
     def test_second_build_reuses_the_saved_picture_without_decoding_the_original(self):
         self._image('photos/1880/pic.png')
         self._photo_source('s-1111111111', 'photos/1880/pic.png')
@@ -3652,6 +3773,7 @@ class DerivativeCacheTests(_Base):
         entry = json.loads(note.read_text(encoding='utf-8'))
         fields = {k: v for k, v in entry['fields'].items() if k not in ('root', 'path', 'source')}
         fields['source'] = os.path.abspath(original)
+        fields['recipe'] = 2
         key = hashlib.sha256(json.dumps(fields, sort_keys=True).encode('utf-8')).hexdigest()[:32]
         entry['fields'] = fields
         legacy = self._cache_dir() / f'{key}.json'
