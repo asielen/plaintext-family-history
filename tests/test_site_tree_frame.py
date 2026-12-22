@@ -11,7 +11,8 @@ What a relative gets:
 - A drag never counts as a click. On the Charts page a click opens a small
   card beside the box ("Her page", "Start here"); elsewhere a box is a link.
 - Names open at 14px and years at 12, and the Charts page's controls are
-  short enough that the chart is on the first screen.
+  short enough that the chart is on the first screen: one row on a desktop,
+  boxes that line up on a phone.
 - On Descendants a family folds away beside its couple, and "+ 14 below"
   says how many people a fold or the generations setting hides.
 - Descendants prints on as many sheets as its names need to stay readable,
@@ -232,6 +233,10 @@ class FoldRulesTests(unittest.TestCase):
             s.folds = {'r|w': false, 'r|w2': false}; out([first, more, M.chartTitle(d, s)]);""" % json.dumps(self.PEOPLE))
         self.assertEqual(got, ['Descendants of Ira Hartley, 3 generations', 'Descendants of Ira Hartley, 4 generations',
                                'Descendants of Ira Hartley, 1 generation'])
+
+
+LONG_NAMES = ('Bartholomew Maximilian Hartley-Wickstead', 'Wilhelmina Alexandrina Featherstonehaugh',
+              'Zoë Ångström-Łukasiewicz', 'Søren Þorvaldur Gębicki', 'Constance Willoughby (Mrs Marmaduke Webb)')
 
 
 def _big_family() -> dict:
@@ -543,18 +548,47 @@ class TreeFrameTests(unittest.TestCase):
                     self.assertTrue(got['clear'], got)
                     self.assertLess(got['high'], got['window'])
 
+    # Every person on the chart takes one of the long names in turn, and the
+    # chart is drawn again.
+    LONG = """(function () { var p = FHA_CHART.people, names = %s;
+        Object.keys(p).filter(k => !p[k].pv).forEach(function (k, i) { p[k].n = names[i %% names.length]; });
+        location.hash = location.hash.replace(/&gen=.|$/, '&gen=4'); })()""" % json.dumps(LONG_NAMES)
+
     def test_the_controls_are_one_row_and_the_chart_is_on_the_first_screen(self):
-        cdp = self.tab(self.PAGES[0])
-        got = cdp.value("""(function () { var tops = Array.prototype.map.call(document.querySelector('.chart-bar').children, function (c) {
-            var r = c.getBoundingClientRect(); return Math.round(r.top + r.height / 2); });
-            return {tops: tops, chart: document.querySelector('.tree-frame').getBoundingClientRect().top}; })()""")
-        self.assertEqual(len(got['tops']), 5)
-        self.assertLessEqual(max(got['tops']) - min(got['tops']), 2, got)
-        self.assertLess(got['chart'], 480)
+        rows = """(function () { var bar = [...document.querySelector('.chart-bar').children].map(function (c) {
+            var r = c.getBoundingClientRect(); return [Math.round(r.top + r.height / 2), Math.round(r.left), Math.round(r.right)]; });
+            return {bar: bar, chart: document.querySelector('.tree-frame').getBoundingClientRect().top}; })()"""
+        for width in (1440, 1280, 1024):
+            cdp = self.tab(self.PAGES[0], width=width)
+            cdp.value(self.LONG)
+            for kind in ('fan', 'pedigree', 'descendants'):
+                for gen in (3, 5, 6):
+                    with self.subTest(width=width, kind=kind, gen=gen):
+                        cdp.value(f"""(function () {{ document.querySelector('[data-chart-type={kind}]').click();
+                            var g = document.querySelector('[data-chart-gen]'); g.value = '{gen}'; g.dispatchEvent(new Event('change')); }})()""")
+                        cdp.frames(3)
+                        got = cdp.value(rows)
+                        self.assertEqual(len(got['bar']), 5)
+                        mids = [b[0] for b in got['bar']]
+                        self.assertLessEqual(max(mids) - min(mids), 2, got)
+                        for a, b in zip(got['bar'], got['bar'][1:]):
+                            self.assertLess(a[2], b[1])
+                        self.assertLess(got['chart'], 480)
         for page in self.PAGES[:3]:
             phone = self.tab(page.replace('&gen=5', ''), phone=True)
             top = phone.value("document.querySelector('.chart-root, .chart-hub').getBoundingClientRect().top")
             self.assertLess(top, 780, 'the person the chart starts from is below the first screen')
+
+    def test_on_a_phone_the_controls_line_up(self):
+        for page in self.PAGES[:3]:
+            cdp = self.tab(page, phone=True)
+            seg, person, gens, options, save = cdp.value("""[...document.querySelector('.chart-bar').children].map(function (c) {
+                var r = (c.querySelector('summary') || c).getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom].map(Math.round); })""")
+            self.assertEqual(person[:2], options[:2])
+            self.assertEqual(gens[:2], save[:2])
+            self.assertEqual((person[2], options[2]), (gens[2], save[2]))
+            self.assertEqual((seg[0], seg[1]), (person[0], gens[1]))
+            self.assertAlmostEqual(person[1] - person[0], gens[1] - gens[0], delta=1)
 
     def test_the_menus_open_inside_the_window_and_shut_on_escape(self):
         for phone in (False, True):

@@ -2456,6 +2456,7 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 .chart-tools { display: grid; gap: var(--space-2); margin: var(--space-3) 0; }
 .chart-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0; font-size: var(--text-sm); }
 .chart-bar .ctl-picker { width: 15rem; }
+.chart-bar .ctl-picker input { text-overflow: ellipsis; }
 .chart-ctl-word { color: var(--muted); }
 /* The zoom buttons over the family map. */
 .chart-zoom { max-width: none; display: flex; gap: var(--space-2); justify-content: flex-end; margin: var(--space-2) 0 0; }
@@ -2479,19 +2480,31 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 .chart-save-msg:empty { display: none; }
 .chart-lede { max-width: none; margin-bottom: var(--space-2); }
 .chart-lede .relate-link { margin: 0; }
-/* On a phone the chart types take the first line, the person and the
-   generations the second, the two menus the third. */
+/* One line on a desktop whatever the chart, the name and the number: the
+   person's box gives way first, then the generations. */
+@media (min-width: 60rem) {
+  .chart-bar { flex-wrap: nowrap; }
+  .chart-bar > .seg, .chart-bar > .chart-menu { flex: none; }
+  .chart-bar .ctl-picker { flex: 0 100 15rem; min-width: 8rem; }
+  .chart-bar > .ctl-select { flex: 0 1 auto; min-width: 0; }
+}
+/* On a phone the chart types take the first line, and the person, the
+   generations and the two menus a half each of the two under it. */
 @media (max-width: 40rem) {
-  .chart-bar { gap: var(--space-2); position: relative; }
-  .chart-bar > .seg { width: 100%; }
+  .chart-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); position: relative; }
+  .chart-bar > .seg { grid-column: 1 / -1; }
   .chart-bar > .seg > button { flex: 1 1 0; justify-content: center; padding: 0 var(--space-2); }
-  .chart-bar .ctl-picker { flex: 1 1 12rem; width: auto; min-width: 0; }
-  .chart-bar > .ctl-select .chart-ctl-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .chart-bar > .ctl-select { flex: none; }
-  .chart-bar > .ctl-select::before { content: "Gen."; color: var(--muted); }
-  .chart-menu { flex: 1 1 0; position: static; }
-  .chart-menu > summary { justify-content: center; width: 100%; }
+  .chart-bar .ctl-picker { width: auto; }
+  .chart-bar > .ctl-picker[hidden] + .ctl-select { grid-column: 1 / -1; }
+  .chart-bar > .ctl-select select { flex: 1 1 auto; }
+  .chart-menu { position: static; }
+  .chart-menu > summary { justify-content: space-between; width: 100%; }
   .chart-panel { left: 0; right: 0; width: auto; max-width: none; }
+}
+/* A half of the smallest phones has no room for the whole word. */
+@media (max-width: 22rem) {
+  .chart-bar > .ctl-select .chart-ctl-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .chart-bar > .ctl-select::before { content: "Gen."; color: var(--muted); }
 }
 /* The card beside a chosen box: who it is, their page, and "Start here". */
 .chart-card { position: absolute; z-index: 6; width: max-content; min-width: 13rem; max-width: min(20rem, calc(100% - 16px));
