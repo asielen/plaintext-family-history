@@ -363,7 +363,15 @@ class ConvertTests(unittest.TestCase):
         self.assertEqual(len(result.data['cautions']), 1)
         self.assertIn('25 March', result.data['cautions'][0])
         self.assertEqual(dates.run_convert('25 Mar 1732', 'julian').data['cautions'], [])
-        self.assertEqual(dates.run_convert('11 Feb 1760', 'julian').data['cautions'], [])
+
+    def test_a_date_after_britain_switched_says_an_american_record_needs_no_change(self):
+        for written in ('1758-08-24', '14 Sep 1752', '1758-02-03'):
+            cautions = dates.run_convert(written, 'julian').data['cautions']
+            self.assertEqual(len(cautions), 1, written)
+            self.assertIn('14 September 1752', cautions[0])
+        self.assertEqual(dates.run_convert('2 Sep 1752', 'julian').data['cautions'], [])
+        self.assertNotIn('25 March', ' '.join(
+            dates.run_convert('11 Feb 1760', 'julian').data['cautions']))
 
     def test_month_alone_keeps_the_month(self):
         result = dates.run_convert('Feb 1731', 'julian')
