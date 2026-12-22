@@ -517,6 +517,9 @@ class StylesheetTests(unittest.TestCase):
         self.assertIn('object-fit: contain', rule)
         tag = re.search(r'\.page-symbol\.record-tag \{([^}]*)\}', wide).group(1)
         self.assertIn('--charm-h: 3.9rem', tag)
+        # Said again here: the narrow screen's tag height is the more exact
+        # selector, and would keep the tag at the size of a letter.
+        self.assertIn('height: var(--charm-h)', tag.split('--charm-h: 3.9rem;')[1])
         self.assertIn('width: 3rem', tag)
         self.assertIn('top: 0', tag)
         # No second rule nudges it on pages with a kind line.

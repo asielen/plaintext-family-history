@@ -1803,7 +1803,7 @@ article.source .source-reads h2 { margin-top: 0; }
                  width: 2.6rem; height: var(--charm-h);
                  object-fit: contain; object-position: right center; }
   /* The taller tag hangs from the top of the title's first line. */
-  .page-symbol.record-tag { --charm-h: 3.9rem; width: 3rem; top: 0; object-position: right top; }
+  .page-symbol.record-tag { --charm-h: 3.9rem; width: 3rem; height: var(--charm-h); top: 0; object-position: right top; }
 }
 /* A timeline line with a mark (born, married) shows it in the bullet's place:
    its left edge where a bullet's is, so a long timeline keeps one clean edge. */

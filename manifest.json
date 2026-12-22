@@ -926,7 +926,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "75e89031212e5fa317dfbec55ef793d7944c95314d4780f5dc4b635015dc808b",
+      "sha256": "a4d7b4b9b2e1b0faff027ad56e73a62f3c4a31036d67cfd38afcf80fb228144a",
       "spec_version": "2.90",
       "src": "design/styles.css"
     },
