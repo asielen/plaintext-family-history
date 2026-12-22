@@ -253,23 +253,20 @@ def _place_cooccurrence(conn: sqlite3.Connection, dismissed: set[frozenset[str]]
     # so two people sharing more than one place get a separate candidate per
     # place instead of one candidate whose claim_ids/source_ids blend places.
     pair_data: dict[tuple[frozenset[str], str], dict] = {}
-    compared: set[frozenset[str]] = set()
     copies = source_copy_groups(conn)      # copies of one record are one source
 
+    # A family's home town can hold thousands of claims, and every two of them
+    # are compared. Each date is read once here, not once a comparison: with
+    # 15,000 claims in one town the report was a fifth done after 16 minutes
+    # of work and held 5 GB of memory.
+    facts = {}
+    for cid, claim in claims.items():
+        lo, hi = edtf_bounds(claim['date_edtf'])
+        facts[cid] = (cid, lo, hi, copies.get(claim['source_id'], claim['source_id']))
+
     def _consider(cid_a: str, cid_b: str) -> None:
-        claim_pair = frozenset((cid_a, cid_b))
-        if claim_pair in compared:
-            return
-        compared.add(claim_pair)
         claim_a, claim_b = claims[cid_a], claims[cid_b]
-        if copies.get(claim_a['source_id'], claim_a['source_id']) == \
-                copies.get(claim_b['source_id'], claim_b['source_id']):
-            return          # one record (or its copy) placing both
         if not _same_place(claim_a, claim_b):
-            return
-        a_min, a_max = edtf_bounds(claim_a['date_edtf'])
-        b_min, b_max = edtf_bounds(claim_b['date_edtf'])
-        if not (a_min <= b_max and b_min <= a_max):
             return
         place_label = claim_a['place_text'] or claim_b['place_text'] or claim_a['place_id'] or claim_b['place_id']
         # When both claims share a place_id, canonicalize the bucket key on
@@ -295,10 +292,17 @@ def _place_cooccurrence(conn: sqlite3.Connection, dismissed: set[frozenset[str]]
                 entry['claim_ids'].update((cid_a, cid_b))
                 entry['source_ids'].update((claim_a['source_id'], claim_b['source_id']))
 
+    # Two claims that share both an id and a wording meet in two buckets. The
+    # second meeting is in the same order (both lists follow `claims`) and
+    # only adds to sets, so it changes nothing and no list of the pairs
+    # already seen is kept.
     for bucket in (*by_place_id.values(), *by_place_text.values()):
-        for i in range(len(bucket)):
-            for j in range(i + 1, len(bucket)):
-                _consider(bucket[i], bucket[j])
+        placed = [facts[cid] for cid in bucket if cid in persons_by_claim]
+        for i, (cid_a, a_min, a_max, record_a) in enumerate(placed, 1):
+            for cid_b, b_min, b_max, record_b in placed[i:]:
+                # Dates that overlap, from two records (a copy is the same one).
+                if a_min <= b_max and b_min <= a_max and record_a != record_b:
+                    _consider(cid_a, cid_b)
 
     candidates = []
     for (pair, _place_norm), data in pair_data.items():

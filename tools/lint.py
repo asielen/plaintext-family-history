@@ -68,6 +68,7 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -318,6 +319,7 @@ from _lib import (
     place_page_prose_lines,
     is_owned_place_note,
     parse_frontmatter_strict,
+    read_ahead,
     read_record,
     read_text_exact,
     read_text_or_report,
@@ -1771,7 +1773,8 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
     # People
     people_root = archive_root / 'people'
     if people_root.exists():
-        for path in sorted(walk_files(people_root, suffix='.md', on_error=on_error)):
+        for path in _walk_ahead(
+                registry, sorted(walk_files(people_root, suffix='.md', on_error=on_error))):
             rec = _process_person_file(path, registry, findings)
             # Collect research file content for E009. The record it just read
             # comes back so the kind is decided by CONTENT here too: a file
@@ -1788,7 +1791,8 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
     # Sources
     sources_root = archive_root / 'sources'
     if sources_root.exists():
-        for path in sorted(walk_files(sources_root, suffix='.md', on_error=on_error)):
+        for path in _walk_ahead(
+                registry, sorted(walk_files(sources_root, suffix='.md', on_error=on_error))):
             _process_source_file(path, registry, findings)
 
     # Events (SPEC §15a): read through the one shared reader, which never
@@ -1854,6 +1858,12 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
             f'({where}). Each guess needs its own h-id, or the tools show only one '
             'of them. Keep it on one entry and give the other a new id '
             '(`fha id mint H`).'))
+
+
+def _walk_ahead(registry: Registry, paths: list[Path]) -> Iterable[Path]:
+    """The walk's files, read ahead (`_lib.read_ahead`) when this run reads
+    them all from disk; a narrowed `--changed` run opens only a few."""
+    return read_ahead(paths) if registry.unchanged_records is None else paths
 
 
 def _read_walk_record(registry: Registry, path: Path) -> dict:

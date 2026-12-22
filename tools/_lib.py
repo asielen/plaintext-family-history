@@ -670,6 +670,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #  Walking a tree that might not open
 #    unreadable_dir_recorder   - os.walk onerror collector: the folders it failed on
 #    walk_files                - rglob replacement WITH that error seam
+#    read_ahead                - the same files in the same order, read ahead by helper threads
 #    walk_documents            - walk_files over a documents root, its _set-aside/ folder left out
 #    unreadable_dir_hold_mtimes - times to hold a cache behind so it reads 'stale'
 #
@@ -8799,7 +8800,8 @@ def _coerce_yaml(obj: Any) -> Any:
     return obj
 
 
-def read_record(path: str | Path, on_decode_error=None) -> dict:
+def read_record(path: str | Path, on_decode_error=None,
+                keep_text: dict[Path, str] | None = None) -> dict:
     """
     Parse a markdown archive record file.
 
@@ -8856,6 +8858,9 @@ def read_record(path: str | Path, on_decode_error=None) -> dict:
     `fha index` (the build's undecodable-files warning). The rest of #68's
     sites are fixed by giving them a channel, one at a time - not by making
     this function quietly hand every existing guard an empty record.
+
+    `keep_text`, when supplied, is given the file's whole text under its path,
+    for a caller that needs the raw lines too and must not open it twice.
     """
     path = Path(path)
     errors: list[tuple[str, str]] = []
@@ -8883,6 +8888,8 @@ def read_record(path: str | Path, on_decode_error=None) -> dict:
             'unfenced_claims': False, 'undecodable': True,
             'parse_errors': [],
         }
+    if keep_text is not None:
+        keep_text[path] = text
 
     # Frontmatter
     meta: dict = {}
@@ -14019,6 +14026,11 @@ class FileScanCache:
             self._new[rel] = [st.st_mtime_ns, st.st_size, answer]
             self._stored = True
 
+    def keep_unseen(self) -> None:
+        """Before `save`: also keep the entries of files this scan did not
+        look at, for a scan of only part of the tree the cache covers."""
+        self._new = {**self._old, **self._new}
+
     def save(self) -> None:
         """Write the cache when this scan changed it: only the files this
         scan saw, so a deleted file's entry goes with it."""
@@ -14155,11 +14167,17 @@ def scan_ids_in_tree(archive_root: str | Path) -> set[str]:
                 text = fh.read()
         except OSError:
             continue
-        here = {m.group(0).lower() for m in ID_RE.finditer(text)}
-        found |= here
-        cache.put(rel, st, ' '.join(sorted(here)))
+        here = _ids_in_text(text)
+        found.update(here.split())
+        cache.put(rel, st, here)
     cache.save()
     return found
+
+
+def _ids_in_text(text: str) -> str:
+    """Every ID token in one file's text, as `.cache/id_scan.json` keeps it:
+    lowercase, sorted, separated by spaces."""
+    return ' '.join(sorted({m.group(0).lower() for m in ID_RE.finditer(text)}))
 
 
 # ── Set-aside records (SPEC §9 "Setting aside", TOOLING §3g) ─────────────────
@@ -25376,6 +25394,60 @@ def walk_files(root: Path, suffix: str | None = None, on_error=None,
             yield here / name
 
 
+# How many files `read_ahead` reads at once, and how far ahead of the caller.
+# Four, because on an SSD a cold small file took 24 ms with one thread, 14 with
+# two, 8 with four and 6 with eight: most of the gain is there by four, and on
+# a hard disk every extra reader makes the disk seek more and takes time from
+# whatever else is using it.
+_READ_AHEAD_THREADS = 4
+_READ_AHEAD_FILES = 32
+_READ_AHEAD_CHUNK = 256 * 1024
+
+
+def read_ahead(paths: Iterable[Path]) -> Iterator[Path]:
+    """`paths`, in the same order, each read once by a helper thread shortly
+    before it is handed out.
+
+    For a command that must read every record in the archive (a full `fha
+    index`): on a busy disk most of its time goes on waiting for one small
+    file after another to open. The helpers only bring the next files into
+    the system's memory, a piece at a time, and throw the bytes away, so the
+    most they hold is one piece each. The caller still takes each file's time
+    and reads it itself, one at a time and in order: its result is the same
+    with or without them, a file edited after a helper read it is read as it
+    now stands, and a file a helper could not read fails in the caller, with
+    the caller's own message.
+
+    On an error or Ctrl+C in the caller the reads not yet started are dropped
+    and the few under way are waited for, so no helper still has a file open
+    when the command goes on to write or put things back."""
+    from concurrent.futures import ThreadPoolExecutor   # few commands need it
+
+    def warm(path: Path) -> None:
+        try:
+            with open(path, 'rb') as fh:
+                while fh.read(_READ_AHEAD_CHUNK):
+                    pass
+        except Exception:   # whatever it is, the caller's own read meets it
+            pass
+
+    waiting: deque = deque()
+    helpers = ThreadPoolExecutor(_READ_AHEAD_THREADS, thread_name_prefix='fha-read-ahead')
+    try:
+        for path in paths:
+            waiting.append((path, helpers.submit(warm, path)))
+            if len(waiting) >= _READ_AHEAD_FILES:
+                ready, job = waiting.popleft()
+                job.result()
+                yield ready
+        while waiting:
+            ready, job = waiting.popleft()
+            job.result()
+            yield ready
+    finally:
+        helpers.shutdown(wait=True, cancel_futures=True)
+
+
 def walk_documents(documents_root: Path, suffix: str | None = None, on_error=None):
     """`walk_files` over a documents root, leaving out its `_set-aside/`
     folder: the files of a source the owner set aside (SPEC §12.1) are not
@@ -26910,6 +26982,19 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
     once and compared with the list, because looking for thousands of ids one
     by one in thousands of files would itself take minutes. Both ways pick
     the same files.
+
+    Opening every file still kept a reviewer waiting over a minute for each
+    accepted claim when the disk was busy (7,500 sources). The IDs each file
+    holds are already kept for minting (`scan_ids_in_tree`,
+    `.cache/id_scan.json`), so a file unchanged since then that does not name a
+    wanted id is passed over unopened; a changed or unknown file, and every
+    file when an id is not a standard one, is read as before. What this scan
+    learns is saved once it is more than a few files: reading a few again
+    costs less than writing the whole cache after every claim. A file changed
+    by a program that put its old size and time back looks unchanged, so an id
+    he asks for is never called missing until the files passed over have been
+    read too. A long list from an archive's prose skips that second look: it
+    often holds an id no record has, and every file would be read each time.
     """
     remaining = {t for t in targets if t}
     many = len(remaining) > _CLAIM_SCAN_MANY and all(
@@ -26918,11 +27003,32 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
     sources_dir = archive_root / 'sources'
     if not remaining or not sources_dir.is_dir():
         return found
-    for path in _claim_scan_paths(sources_dir):
+    known = (FileScanCache(archive_root, 'id_scan.json')
+             if all(ID_RE.fullmatch(t) for t in remaining) else None)
+    learned = 0
+    passed_over: list[tuple[Path, str, os.DirEntry]] = []
+
+    def files():
+        yield from ((*item, False) for item in _claim_scan_paths(sources_dir))
+        if not many:
+            yield from ((*item, True) for item in passed_over)
+
+    for path, rel, entry, again in files():
+        st = _entry_stat(entry) if known is not None else None
+        hit = False
+        if st is not None and not again:
+            hit, ids = known.get(f'sources/{rel}', st)
+            if hit and isinstance(ids, str) and remaining.isdisjoint(ids.split()):
+                passed_over.append((path, rel, entry))
+                continue
         try:
-            blob = path.read_bytes().lower()
+            raw = path.read_bytes()
         except OSError:
             continue
+        if st is not None and not hit:
+            known.put(f'sources/{rel}', st, _ids_in_text(raw.decode('utf-8', 'ignore')))
+            learned += 1
+        blob = raw.lower()
         if many:
             named = {t.decode('ascii') for t in _CLAIM_ID_IN_BYTES_RE.findall(blob)}
             wanted = list(remaining & named)
@@ -26937,12 +27043,25 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
                 remaining.discard(target)
         if not remaining:
             break
+    if learned > _CLAIM_SCAN_SAVE_AFTER:
+        known.keep_unseen()
+        known.save()
     return found
 
 
-def _claim_scan_paths(sources_dir: Path) -> list[Path]:
-    """The source files a claim lookup reads, in the order it reads them."""
-    return sorted(sources_dir.rglob('*.md'))
+# How many files `locate_claim_records` reads anew before it saves what it
+# learned to `.cache/id_scan.json`.
+_CLAIM_SCAN_SAVE_AFTER = 20
+
+
+def _claim_scan_paths(sources_dir: Path) -> list[tuple[Path, str, os.DirEntry]]:
+    """The source files a claim lookup reads, in the order it reads them:
+    (path, path under sources/, the entry its folder listing gave, which
+    holds the size and time without opening the file)."""
+    return sorted(
+        ((Path(entry.path), rel, entry) for rel, entry in _scan_entries(
+            os.fspath(sources_dir), lambda name: os.path.normcase(name).endswith('.md'))),
+        key=lambda item: item[0])
 
 
 class ClaimTable:
@@ -26991,7 +27110,7 @@ class ClaimTable:
         self._holders = {}
         if not self.sources_dir.is_dir():
             return
-        for path in _claim_scan_paths(self.sources_dir):
+        for path, _rel, _entry in _claim_scan_paths(self.sources_dir):
             claims = self._read(path)
             if claims:
                 self._add(path, claims)

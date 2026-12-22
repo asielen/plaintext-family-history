@@ -152,6 +152,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _batch_type               - A–D label for a multi-image set (informational)
 #    _photo_meta_from_row      - one exiftool row -> triage signals (date resolved via _lib)
 #    _run_exiftool_read_meta   - caption/date/keyword signals for triage scoring
+#    _read_folder_metas        - the same signals for a whole folder in one exiftool run
 #    _score_photo_group        - TOOLING §15b evidence score (mirrors photoindex)
 #
 #  Top-level operations
@@ -2344,6 +2345,46 @@ def _photo_meta_from_row(row: dict) -> dict:
     }
 
 
+_TRIAGE_META_ARGS: tuple[str, ...] = (
+    '-j', '-Caption-Abstract', '-XMP-dc:Description', '-UserComment',
+    '-DateTimeOriginal', '-Keywords', '-Subject', '-HierarchicalSubject')
+# How many photos one exiftool run reads for a folder triage: enough that its
+# start-up no longer matters, few enough that a run's answer stays small.
+_TRIAGE_META_BATCH = 500
+
+
+def _read_folder_metas(paths: list[Path]) -> dict[Path, dict]:
+    """The triage signals of a folder's photos, read by one exiftool run for
+    up to `_TRIAGE_META_BATCH` of them.
+
+    Listing a folder of 300 scans used to start exiftool 300 times, minutes of
+    waiting on a busy disk before the first line appeared. The fields are the
+    ones `_run_exiftool_read_meta` asks for, and the answer for each photo is
+    the same. A photo this read could not settle (exiftool named an error in
+    it, or gave no row) is left out, and `_score_photo_group` reads that one by
+    itself as before; so are all of them when exiftool is missing or fails.
+    The paths go in on stdin, so no command-line length limit applies
+    (`photoindex._run_exiftool` has the reasons).
+    """
+    metas: dict[Path, dict] = {}
+    for start in range(0, len(paths), _TRIAGE_META_BATCH):
+        batch = paths[start:start + _TRIAGE_META_BATCH]
+        cmd = ['exiftool', '-charset', 'filename=utf8', '-@', '-', '-Error', *_TRIAGE_META_ARGS]
+        try:
+            proc = subprocess.run(
+                cmd, check=False, capture_output=True,
+                input=b''.join(str(p).encode('utf-8', 'surrogateescape') + b'\n' for p in batch))
+            rows = json.loads(proc.stdout.decode('utf-8', 'replace') or '[]')
+        except (OSError, ValueError):
+            return metas
+        wanted = set(batch)
+        for row in rows:
+            path = Path(str(row.get('SourceFile') or ''))
+            if path in wanted and not row.get('Error'):
+                metas[path] = _photo_meta_from_row(row)
+    return metas
+
+
 def _run_exiftool_read_meta(file_path: Path) -> dict:
     """Read the caption/date/keyword signals one photo contributes to triage.
 
@@ -2355,11 +2396,10 @@ def _run_exiftool_read_meta(file_path: Path) -> dict:
     raises RuntimeError when exiftool is absent so the caller can degrade rather
     than fail.
     """
-    cmd = ['exiftool', '-j', '-Caption-Abstract', '-XMP-dc:Description',
-           '-UserComment', '-DateTimeOriginal', '-Keywords', '-Subject',
-           '-HierarchicalSubject', str(file_path)]
+    cmd = ['exiftool', *_TRIAGE_META_ARGS, str(file_path)]
     try:
-        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding='utf-8')
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding='utf-8',
+                              errors='replace')
     except FileNotFoundError as e:
         raise RuntimeError(format_exiftool_error('fha process folder triage')) from e
     if proc.returncode != 0:
@@ -2371,7 +2411,8 @@ def _run_exiftool_read_meta(file_path: Path) -> dict:
     return _photo_meta_from_row(rows[0] if rows else {})
 
 
-def _score_photo_group(members: list[Path]) -> tuple[int, list[str]]:
+def _score_photo_group(members: list[Path],
+                       known: dict[Path, dict] | None = None) -> tuple[int, list[str]]:
     """Score one candidate group by TOOLING §15b signals; return (score, signals).
 
     Point values mirror `photoindex._score_group` so the two tools agree on
@@ -2388,9 +2429,15 @@ def _score_photo_group(members: list[Path]) -> tuple[int, list[str]]:
     `_lib.edtf_confidence` scores it, exactly as photoindex does from its
     cached rows. This used to be a local re-expression carrying a comment that
     claimed parity, and it was wrong for every spec-conformant keyword.
+
+    `known` holds signals already read for the whole folder
+    (`_read_folder_metas`); a member missing from it is read here.
     """
     metas = []
     for p in members:
+        if known and p in known:
+            metas.append(known[p])
+            continue
         try:
             metas.append(_run_exiftool_read_meta(p))
         except RuntimeError:
@@ -3522,10 +3569,11 @@ def process_folder(
     for p in photo_files:
         groups.setdefault(grouping_stem(parse_media_filename(p.stem)), []).append(p)
 
+    metas = _read_folder_metas(photo_files)
     scored = []
     for members in groups.values():
         primary = select_variation_primary(members, lambda p: parse_media_filename(p.stem))
-        score, signals = _score_photo_group(members)
+        score, signals = _score_photo_group(members, metas)
         scored.append({'members': sorted(members), 'primary': primary,
                        'score': score, 'signals': signals})
     scored.sort(key=lambda c: (-c['score'], c['primary'].name))
