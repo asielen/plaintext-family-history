@@ -31,7 +31,10 @@ PAGE_KINDS = ('home', 'person', 'family', 'source', 'place', 'event', 'story', '
               'what-s-new', 'search', 'numbers', 'surnames')
 RECORD_KINDS = ('census', 'birth-marriage-death', 'letter', 'newspaper', 'photograph',
                 'interview', 'gravestone', 'book', 'will-or-deed', 'church-record',
-                'passenger-list', 'military', 'proof-argument', 'keepsake', 'other')
+                'passenger-list', 'military', 'proof-argument', 'keepsake', 'other',
+                'land', 'directory', 'dna', 'website', 'ephemera', 'creative-work',
+                'naturalization', 'passport', 'draft-card', 'school', 'obituary', 'postcard',
+                'family-bible', 'recording', 'film', 'map')
 MARKS = ('born', 'baptised', 'married', 'moved', 'sailed', 'worked', 'counted', 'served',
          'died', 'buried', 'studied', 'joined')
 RULES = ('beads', 'contour', 'lights', 'moons', 'stitch')
@@ -89,11 +92,11 @@ def _outside_media(css: str) -> str:
 
 class ShippedFilesTests(unittest.TestCase):
 
-    def test_all_fifty_one_drawings_ship_with_the_tools(self):
+    def test_all_sixty_seven_drawings_ship_with_the_tools(self):
         want = ({f'page-{k}.svg' for k in PAGE_KINDS} | {f'record-{k}.svg' for k in RECORD_KINDS}
                 | {f'mark-{k}.svg' for k in MARKS} | {f'rule-{k}.svg' for k in RULES}
                 )
-        self.assertEqual(len(want), 51)
+        self.assertEqual(len(want), 67)
         self.assertEqual({f.name for f in SYMBOLS.iterdir()}, want)
         # Every one ships into an archive with the tools.
         import json

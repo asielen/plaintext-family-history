@@ -1252,6 +1252,55 @@
       "src": "design/symbols/record-church-record.svg"
     },
     {
+      "path": ".fha/design/symbols/record-creative-work.svg",
+      "category": "operating",
+      "sha256": "46dae09098cc2c92cbf3bdfdffd6b9adb9c0fee72036d7c54904a5a8055aac27",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-creative-work.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-directory.svg",
+      "category": "operating",
+      "sha256": "6f5153f38d9742e94d0559d57a9a1fce8d6d88ce50cb45978b46b5ab4df349d9",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-directory.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-dna.svg",
+      "category": "operating",
+      "sha256": "95e3c802605bb7932489aaf8f61b2d3a6ec2b2f7555470d134b8bd0407585204",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-dna.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-draft-card.svg",
+      "category": "operating",
+      "sha256": "32c472a8c63ad3fd2a14bdae4d5bdabc460488da42f10382d1be42e6772a25e3",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-draft-card.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-ephemera.svg",
+      "category": "operating",
+      "sha256": "6f578cfa42c2f79231e3cbedd4e5f89932b3ff2c029f53af6b25fcce6a61ad0f",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-ephemera.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-family-bible.svg",
+      "category": "operating",
+      "sha256": "658f8114cf480408327b5fae011591b5496251078274cc875f13a3fb3f6ccc8a",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-family-bible.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-film.svg",
+      "category": "operating",
+      "sha256": "a3d3943f6b6f177076fbe6af00b822755b613128994366567ce2907cc56774dc",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-film.svg"
+    },
+    {
       "path": ".fha/design/symbols/record-gravestone.svg",
       "category": "operating",
       "sha256": "d684fd4975662f0072fa66f3e6326b0e97e748c9a966454ed1dd9840d18a420d",
@@ -1273,11 +1322,25 @@
       "src": "design/symbols/record-keepsake.svg"
     },
     {
+      "path": ".fha/design/symbols/record-land.svg",
+      "category": "operating",
+      "sha256": "7eb355808e43adce675006ab78eb077c3aa49e50a6fbca6e3d48067af7281f5a",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-land.svg"
+    },
+    {
       "path": ".fha/design/symbols/record-letter.svg",
       "category": "operating",
       "sha256": "36d4422481f9ee9b692e26bcf5b90a22d67b00d4b09a52f919c454de69601204",
       "spec_version": "2.93",
       "src": "design/symbols/record-letter.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-map.svg",
+      "category": "operating",
+      "sha256": "2d1fb400b921999015348f2b76232536d752281368e1c4e04ff7aa5fa08c2c53",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-map.svg"
     },
     {
       "path": ".fha/design/symbols/record-military.svg",
@@ -1287,11 +1350,25 @@
       "src": "design/symbols/record-military.svg"
     },
     {
+      "path": ".fha/design/symbols/record-naturalization.svg",
+      "category": "operating",
+      "sha256": "92518f17d22be2dc286698f6f41a12d950b60ab7775261b782c6a5492f1efdaa",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-naturalization.svg"
+    },
+    {
       "path": ".fha/design/symbols/record-newspaper.svg",
       "category": "operating",
       "sha256": "e7cf704ea07ad6616125081b2a8117451d0af0f78e79f9a486d2ffa491346af9",
       "spec_version": "2.93",
       "src": "design/symbols/record-newspaper.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-obituary.svg",
+      "category": "operating",
+      "sha256": "3ea3a0037659dc3cc99233f3f6e78cdaac8e564bec855e40a7eed3c852452193",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-obituary.svg"
     },
     {
       "path": ".fha/design/symbols/record-other.svg",
@@ -1308,6 +1385,13 @@
       "src": "design/symbols/record-passenger-list.svg"
     },
     {
+      "path": ".fha/design/symbols/record-passport.svg",
+      "category": "operating",
+      "sha256": "78b06d973132ec794f1dbb4b6c0ffd3114869431e2c5a387f794bc31b336d538",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-passport.svg"
+    },
+    {
       "path": ".fha/design/symbols/record-photograph.svg",
       "category": "operating",
       "sha256": "9108b0077db7bed6b4ccbab012982a3ac8401472da616eabe17c79ee24f5a461",
@@ -1315,11 +1399,39 @@
       "src": "design/symbols/record-photograph.svg"
     },
     {
+      "path": ".fha/design/symbols/record-postcard.svg",
+      "category": "operating",
+      "sha256": "122f333b1afbfdef7c5940040c25df5bd5165e56e68f19cc289a6051404b1328",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-postcard.svg"
+    },
+    {
       "path": ".fha/design/symbols/record-proof-argument.svg",
       "category": "operating",
       "sha256": "07b2794b53f10ec6fdd078d5df438ceb77d6015ce0ef30ec3c472250ddb1af65",
       "spec_version": "2.93",
       "src": "design/symbols/record-proof-argument.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-recording.svg",
+      "category": "operating",
+      "sha256": "1de557f74eaa7ab8ef2cd0d92b637aa076dde61f6b8a3161812360bea3f2b477",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-recording.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-school.svg",
+      "category": "operating",
+      "sha256": "0bc7a2000da8410e98814f83ec5d8c25e55d59233ff9ed9f7b006a35810c359e",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-school.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-website.svg",
+      "category": "operating",
+      "sha256": "f49a303c743fb1ef1a3e0cbdc6c70c5447d2130209cfc5f76d5ac95b84b74015",
+      "spec_version": "2.93",
+      "src": "design/symbols/record-website.svg"
     },
     {
       "path": ".fha/design/symbols/record-will-or-deed.svg",
