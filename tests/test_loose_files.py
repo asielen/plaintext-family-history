@@ -401,6 +401,65 @@ class DuplicateTests(LooseBase):
                 self.assertIn(f'{kept}/farm.png', out)
                 self.assertEqual(len(self.stubs()), 1)
 
+    def _filed_then_dropped_again(self, data: bytes, move_to: str | None = None, name: str = 'farm.png'):
+        """File a photo, let no photo scan run, and drop the same one again."""
+        self.filed(name, data)
+        filed = self.archive / 'photos' / '_from-archive' / name
+        filed.write_bytes(data + b'keyword' if name.endswith('.tif') else _png(1, b'SOURCE: s-2b3c4d5e6f'))
+        if move_to:
+            to = self.archive / move_to / name
+            to.parent.mkdir(parents=True)
+            filed.rename(to)
+            record, = (self.archive / 'sources').rglob('*.md')
+            record.write_text(record.read_text(encoding='utf-8').replace('photos/_from-archive', move_to),
+                              encoding='utf-8')
+        self.drop(f'farm (1){Path(name).suffix}', data)
+
+    def test_a_photo_filed_since_the_last_scan_is_found(self) -> None:
+        for move_to, held in ((None, 'photos/_from-archive/farm.png'), ('photos/1880s', 'photos/1880s/farm.png')):
+            for cataloged in (False, True):
+                with self.subTest(held=held, cataloged=cataloged):
+                    self.setUp()
+                    if cataloged:
+                        other = self.archive / 'photos' / 'hartley.png'
+                        other.write_bytes(_png(9))
+                        self.catalog(other)
+                    self._filed_then_dropped_again(_png(1), move_to)
+                    self.assert_duplicate_of('farm (1).png', held)
+
+    def test_the_filing_folder_named_in_fha_yaml_is_the_one_looked_in(self) -> None:
+        self.config['photos_filing_folder'] = 'new scans'
+        held = self.archive / 'photos' / 'new scans' / 'hartley.png'
+        held.parent.mkdir()
+        held.write_bytes(_png(1, b'SOURCE: s-2b3c4d5e6f'))
+        self.drop('farm.png', _png(1))
+        self.assert_duplicate_of('farm.png', 'photos/new scans/hartley.png')
+
+    def test_a_filed_tiff_that_cannot_be_compared_is_named(self) -> None:
+        self._filed_then_dropped_again(b'II*\0' + b'picture' * 9, name='farm.tif')
+        _res, out, _err = self.ingest()
+        self.assertIn('photos/_from-archive/farm.tif may be its filed copy', out)
+        self.assertNotIn('no copy was found', out)
+
+    def test_no_copy_was_found_is_said_only_when_everything_was_looked_at(self) -> None:
+        for library, said in ((None, 'no copy was found'), ('photo', 'a filed copy may be in your photo library'),
+                              ('gone', 'a filed copy may be in your photo library')):
+            with self.subTest(library=library):
+                self.setUp()
+                self.drop('farm.png', _png(1))
+                self.ingest()
+                for item in self.inbox.iterdir():
+                    item.unlink()
+                if library == 'photo':
+                    (self.archive / 'photos' / 'hartley.png').write_bytes(_png(9))
+                elif library == 'gone':
+                    (self.archive / 'photos').rmdir()
+                self.drop('farm.png', _png(1))
+                _res, out, _err = self.ingest()
+                self.assertIn(said, out)
+                self.assertEqual('no copy was found' in out, library is None)
+                self.assertEqual('Run `fha photoindex`, then look for it' in out, library is not None)
+
     def test_a_folder_that_is_not_there_is_never_said_to_be_checked(self) -> None:
         held = self.archive / 'photos' / 'hartley.png'
         held.write_bytes(_png(2))

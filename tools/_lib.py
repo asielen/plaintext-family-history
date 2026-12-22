@@ -5058,6 +5058,22 @@ def get_roots(fha_config: dict) -> dict[str, str]:
     return fha_config.get('roots', {})
 
 
+PHOTO_FILING_FOLDER_DEFAULT = '_from-archive'
+
+
+def photo_filing_folder_setting(fha_config: dict) -> tuple[object, bool]:
+    """The photo-library folder `fha process` files new photos into, as
+    written: fha.yaml's `photos_filing_folder:`, else the default. The second
+    value says whether fha.yaml names one. A whole number (`2024`) is that
+    folder name; anything else is the caller's to check. Shared by `fha
+    process`, which files there, and `fha capture`, which looks there for a
+    photo the catalog has not seen yet."""
+    raw = fha_config.get('photos_filing_folder') if isinstance(fha_config, dict) else None
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return PHOTO_FILING_FOLDER_DEFAULT, False
+    return (str(raw) if isinstance(raw, int) and not isinstance(raw, bool) else raw), True
+
+
 def resolve_path(
     record_path: str,
     fha_config: dict,

@@ -231,6 +231,8 @@ from _lib import (
     EXIT_WARNINGS,
     Result,
     PHOTO_EXTENSIONS,
+    PHOTO_FILING_FOLDER_DEFAULT,
+    photo_filing_folder_setting,
     SOURCE_PURPOSE_BLOCK,
     SOURCE_TYPES,
     link_list_lines,
@@ -330,7 +332,7 @@ _PHOTO_SOURCE_TYPE = 'photo'
 # (`--dest`), unless fha.yaml's `photos_filing_folder:` names another. One
 # folder keeps the library's top clean; the owner sorts from there in his
 # photo tool, and `fha reconcile` re-ties what he moves (SPEC §12.1).
-_PHOTO_FILING_FOLDER_DEFAULT = '_from-archive'
+_PHOTO_FILING_FOLDER_DEFAULT = PHOTO_FILING_FOLDER_DEFAULT
 
 # #109: where `_relocate_from_inbox` parks the ORIGINAL inbox file after
 # filing a copy into its documents/photos root - never deleted, so a human
@@ -5663,11 +5665,7 @@ def _photo_filing_folder(archive_root: Path, fha_config: dict,
     is False for a caller that cannot pass `--dest` (the workbench), so the
     refusal does not suggest it there.
     """
-    raw = fha_config.get('photos_filing_folder') if isinstance(fha_config, dict) else None
-    is_set = not (raw is None or (isinstance(raw, str) and not raw.strip()))
-    value = raw if is_set else _PHOTO_FILING_FOLDER_DEFAULT
-    if isinstance(value, int) and not isinstance(value, bool):
-        value = str(value)
+    value, is_set = photo_filing_folder_setting(fha_config)
     dest_hint = (', or add --dest FOLDER to choose a folder for this filing'
                  if offer_dest else '')
     if is_set:

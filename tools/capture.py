@@ -148,6 +148,7 @@ from _lib import (
     load_fha_yaml,
     normalize_date,
     parse_media_filename,
+    photo_filing_folder_setting,
     picture_fingerprint,
     read_record,
     resolve_path,
@@ -2110,15 +2111,18 @@ class _HeldFiles:
     """Whether the archive already holds a file, without reading the archive.
 
     `find` looks at, in order: files already taken in this sweep; the
-    documents folder and what waits in the inbox; and the photo library,
-    through the photo catalog. Sizes come from the folder listings, and only a
-    file whose size fits is read. The photo library may be large and slow, so
-    only a photo the catalog says is the same is read there, to see that it
-    still is. `notes` says what could not be checked.
+    documents folder, what waits in the inbox, and the photo folder `fha
+    process` files into, where a photo sits before the catalog has seen it;
+    the photo library, through the photo catalog; and, for a file that came in
+    before, the filed files its source record may list. Sizes come from the
+    folder listings, and only a file whose size fits is read. The photo
+    library may be large and slow, so outside the filing folder only a photo
+    the catalog or a record points to is read there. `notes` says what could
+    not be checked.
 
     `came_before` looks at the originals kept from earlier runs, in
     `inbox/processed/` and `.ingested/`. They show that a file came in once,
-    never that the archive still holds it.
+    never that the archive still holds it. `before_words` says what is known.
 
     Three ways a file is the same: the same bytes; the same picture data (JPEG
     and PNG), which a keyword or caption does not change; or a PDF that starts
@@ -2135,6 +2139,10 @@ class _HeldFiles:
         self._listed: list[tuple[int, Path]] | None = None
         self._earlier: list[tuple[int, Path]] | None = None
         self._fingerprints: dict[Path, str | None] = {}
+        self._entries: list[tuple[str, set[str]]] | None = None
+        self._filed_as: dict[Path, str] = {}
+        self._library_unsure = True         # until the library is known to hold no photo
+        self._documents_unsure = False
         self._spent = 0.0
         self._catalog = self._open_catalog()
 
@@ -2150,10 +2158,85 @@ class _HeldFiles:
                 documents = resolve_path('documents', self.fha_config, self.archive_root)
                 if not documents.is_dir():
                     self._note(_not_checked('Your documents folder was', documents))
+                    self._documents_unsure = True
                 self._listed = (self._list(documents)
-                                + self._list(self._inbox, skip=self._inbox / INBOX_PROCESSED_DIRNAME))
+                                + self._list(self._inbox, skip=self._inbox / INBOX_PROCESSED_DIRNAME)
+                                + self._in_filing_folder())
             match = self._match(path, size, self._listed)
-        return match or self._in_catalog(path, size)
+        match = match or self._in_catalog(path, size)
+        if match is None and (earlier := self.came_before(path, size)) is not None:
+            match = self._filed_from(earlier, path, size)
+        return match
+
+    def _in_filing_folder(self) -> list[tuple[int, Path]]:
+        """(size, path) of the photos in the folder `fha process` files into."""
+        value, _is_set = photo_filing_folder_setting(self.fha_config)
+        photos = resolve_path('photos', self.fha_config, self.archive_root)
+        if not isinstance(value, str):
+            return []                       # process refuses it and says so
+        folder = photos / value
+        if _same_place(folder, photos):
+            return self._list(folder, deep=False)
+        if not folder.resolve().is_relative_to(photos.resolve()):
+            return []
+        return self._list(folder)
+
+    def _filed_from(self, earlier: Path, path: Path, size: int) -> Path | None:
+        """The filed copy of a file that came in before as `earlier`, or None.
+
+        A photo filed with `--dest`, or moved since, may be in a folder the
+        catalog has not read. Its source record names it, by the name the
+        inbox gave it, so the records' own `files:` lines are looked at for
+        that name. When the filed copy is of a kind whose picture cannot be
+        compared (a TIFF with a keyword added), `before_words` names it.
+        """
+        name = _plain_stem(earlier.name)
+        near: list[tuple[int, Path]] = []
+        for alias, stems in self._filed_entries():
+            if name not in stems:
+                continue
+            other = resolve_path(alias, self.fha_config, self.archive_root)
+            try:
+                near.append((other.stat().st_size, other))
+            except OSError:
+                continue
+        match = self._match(path, size, near)
+        if match is None and self._fingerprint(path) is None:
+            maybe = [other for held_size, other in near if abs(held_size - size) <= _KEYWORD_ROOM
+                     and other.suffix.lower() == path.suffix.lower()]
+            if maybe:
+                self._filed_as[path] = _shown(maybe[0], self.archive_root, self.fha_config)
+        return match
+
+    def _filed_entries(self) -> list[tuple[str, set[str]]]:
+        """Every file the source records list, with the plain names it goes by."""
+        if self._entries is None:
+            self._entries = []
+            for record in sorted((self.archive_root / 'sources').rglob('*.md')):
+                meta = read_record(record, on_decode_error=lambda _p: None).get('meta') or {}
+                files = meta.get('files') if isinstance(meta.get('files'), list) else []
+                for entry in files:
+                    if isinstance(entry, dict) and entry.get('file'):
+                        self._entries.append((str(entry['file']), {
+                            _plain_stem(str(entry[key])) for key in ('file', 'original_filename') if entry.get(key)}))
+        return self._entries
+
+    def before_words(self, path: Path, earlier: Path) -> str:
+        """What to say of a file that came in before and is coming in again."""
+        said = f'It came in once before (the original is kept at {_rel(earlier, self.archive_root)})'
+        if path in self._filed_as:
+            return (f'{said}, and {self._filed_as[path]} may be its filed copy: the two could not be compared, because '
+                    'filing changes this kind of file. Look at both before you process this one, and if they are the '
+                    'same, delete the new item from the inbox.')
+        if path.suffix.lower() != '.pdf' and self._library_unsure:
+            return (f'{said}, and a filed copy may be in your photo library, where not every photo could be checked. '
+                    'Run `fha photoindex`, then look for it with `fha find` before you process this one. If it is '
+                    'there, delete the new item from the inbox.')
+        if self._documents_unsure:
+            return (f'{said}, and a filed copy may be where this run could not look (see below), so look there before '
+                    'you process this one. If it is there, delete the new item from the inbox.')
+        return (f'{said}, but no copy was found in your archive now, so it comes in again. If you did not mean that, '
+                'delete the new item from the inbox.')
 
     def came_before(self, path: Path, size: int) -> Path | None:
         """The original of the same file kept by an earlier run, or None."""
@@ -2184,6 +2267,7 @@ class _HeldFiles:
                             out.append((entry.stat().st_size, Path(entry.path)))
             except OSError as e:
                 self._note(f'{here.as_posix()} could not be read ({e}), so nothing in it was compared.')
+                self._documents_unsure = True
         return out
 
     def _fingerprint(self, path: Path) -> str | None:
@@ -2235,6 +2319,7 @@ class _HeldFiles:
                            'or changed since then may have been missed.')
                 return conn
             if not any(photos.iterdir()):
+                self._library_unsure = False
                 return None
             why = 'there is no photo catalog yet'
         except (OSError, sqlite3.Error) as e:
@@ -2261,6 +2346,23 @@ class _HeldFiles:
                     mine is not None and fingerprint == mine and self._fingerprint(other) == mine)):
                 return other
         return None
+
+
+def _plain_stem(name: str) -> str:
+    """A file name as filing words it, without its ending, a source code or a
+    number added to a name already taken: `Thomas_Hartley-farm.png` and
+    `thomas-hartley-farm-2.png` are one. Only picks what to compare."""
+    stem = re.sub(r'(?i)_s-[0-9a-z]{10}$', '', Path(name.replace('\\', '/')).stem)
+    return re.sub(r'-\d+$', '', _slugify(_title_from_file_name(Path(stem + '.x'))))
+
+
+def _shown(path: Path, archive_root: Path, fha_config: dict) -> str:
+    """A photo as the records write it (`photos/1880s/farm.tif`), else its path."""
+    photos = resolve_path('photos', fha_config, archive_root)
+    try:
+        return 'photos/' + path.resolve().relative_to(photos.resolve()).as_posix()
+    except (ValueError, OSError):
+        return _rel(path, archive_root)
 
 
 def _not_checked(what: str, folder: Path) -> str:
@@ -2382,9 +2484,7 @@ def _ingest_loose_files(archive_root: Path, fha_config: dict, staging: Path, loo
                 print(f'{prefix}Bringing in loose file {path.name}:')
                 earlier = held.came_before(path, size)
                 if earlier is not None:
-                    print(f'{prefix}It came in once before (the original is kept at {_rel(earlier, archive_root)}), '
-                          'but no copy was found in your archive now, so it comes in again. If you did not mean '
-                          'that, delete the new item from the inbox.')
+                    print(f'{prefix}{held.before_words(path, earlier)}')
                 result = run_capture(
                     archive_root, fha_config, url=None, title=_title_from_file_name(path),
                     source_type='other' if path.suffix.lower() == '.pdf' else 'photo',
