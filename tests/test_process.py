@@ -3471,6 +3471,16 @@ class ProcessTestCase(unittest.TestCase):
         docs = list((self.archive / 'documents' / 'photos').glob('caption*_s-*.txt'))
         self.assertEqual(len(docs), 1)
 
+    def test_a_title_he_types_beats_the_one_the_capture_left_in_the_bundle(self) -> None:
+        self._install_photo_store()
+        bundle = self._make_bundle()
+
+        rc = self._run([str(bundle), '--title', 'Hartley picnic, 1912'])
+        self.assertEqual(rc, EXIT_CLEAN)
+        records = list((self.archive / 'sources' / 'photos').glob('hartley-picnic-1912_s-*.md'))
+        self.assertEqual(len(records), 1)
+        self.assertEqual(read_record(records[0])['meta']['title'], 'Hartley picnic, 1912')
+
     def test_bundle_refuses_already_processed_photo_before_moves(self) -> None:
         store = self._install_photo_store()
         bundle = self._make_bundle()
