@@ -1906,7 +1906,7 @@
     {
       "path": ".fha/tools/site_both.py",
       "category": "operating",
-      "sha256": "ee0cbee6dc2511cb99fb2b46bca283be4c1c3fee076c7198ad938d26befe5fe4",
+      "sha256": "74cfbed64e8bf972d844eb212f47f370589de5c25aa4eb75926210b38c7283af",
       "spec_version": "2.90",
       "src": "tools/site_both.py"
     },

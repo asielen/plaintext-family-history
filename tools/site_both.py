@@ -128,6 +128,10 @@ NOT_WATCHED = frozenset({
     # what it is asked. What the family site may not name is checked where
     # it is asked, and counted there.
     '_town_reader',
+    # Whether two places are one (`_place_reader`): made on first use from
+    # index rows that are the same for both sites, and its answers depend
+    # only on what it is asked. It compares places and names none on a page.
+    '_place_reader_cache',
 })
 
 
