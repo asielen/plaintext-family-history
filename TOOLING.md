@@ -2,7 +2,7 @@
 
 **Who this is for:** developers building or extending the `fha` tools. To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.93, 2026-12-22 · companion to SPEC.md v2.93 (versions track the SPEC)**
+**Version 2.94, 2026-12-22 · companion to SPEC.md v2.94 (versions track the SPEC)**
 
 SPEC.md states *what* each tool must do; this doc states *how* (schemas, algorithms, commands, edge cases), enough to rebuild any tool in any language. The archive works by hand without the tools, and everything they generate is a disposable cache. A tooling change that affects the spec is made in SPEC.md too.
 
@@ -1031,8 +1031,8 @@ Non-UTF-8 files are skipped with one warning naming them and how to re-save. Nev
 
 ```
 fha process <file|folder> [--type TYPE --title "…" --slug …] [--variants one|separate]
-            [--dest SUBPATH] [--more FILE ROLE[:copy]] [--people P-ID,…]
-            [--physical-location HOLDER] [--dry-run]
+            [--dest SUBPATH] [--people P-ID,…] [--physical-location HOLDER] [--dry-run]
+fha process <s-id | one of its files> --more FILE ROLE[:copy] [--type TYPE] [--dry-run]
 fha process refile <S-id> [--file NAME] --to photos|documents [--type TYPE] [--dest SUBPATH] [--yes] [--dry-run]
 ```
 
@@ -1175,6 +1175,9 @@ Runs the triage scorer (§15b), lists ranked candidates with signals, processes 
 
 ### `--more FILE ROLE[:copy]`
 
+- **Naming the source:** by one of its files, or by its s-id. An s-id stands for the source's main file, and the output names the source and that file. No such source, no file listed, or a main file that is not there now is refused with the next command.
+- **The label after the colon** (`record:b`) is written as `copy: b`, and the output names it. A bundle's notes may spell a role hint the same way.
+- **Out of a bundle folder in the inbox:** the notes' `original_filename:` for that file is kept, and its `copy:` when the role typed is the role hinted and no label was typed. When it was the last file there, `notes.md` is moved to `inbox/processed/` beside it and the empty folder removed; the output says the notes were not added to the record. While other files wait, they and the notes stay and the output names them.
 - **Primary in documents:** a file not yet in a root files with its source in documents, any extension: into the source's own folder when it has one; when the source's only documents-root file sits flat in its type folder, the folder is made and that file moves into it, its `files:` line rewritten in the same step; otherwise (a folder the human made, or several files an older run left flat) beside the source's documents, moving nothing. A file another record also lists, whose name lacks the s-id, or whose new name is taken stays put. A file in the photo library stays. `--type photo` files a real photograph into the library.
 - **The primary's old path:** typed again after the first `--more` moved it, it is found through its record (the name still carries the s-id) and the output names where it is now.
 - **Primary a library photo, file a document:** into the source's documents (as above), else `documents/{type}/`. An `attach_to:` bundle follows the same rule.

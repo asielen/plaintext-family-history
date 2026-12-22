@@ -103,6 +103,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _listed_by_another_record : a shared file stays flat
 #    _documents_home_for_existing_source : where --more / attach_to files go, and the
 #                                 flat first file that moves into a new folder
+#    _main_file_of_source      : --more given an s-id finds that source's main file
 #    _retype_document_moves    : the documents that follow a retyped record
 #    _moved_into_source_folder : --more's primary found again after it moved
 #
@@ -418,6 +419,46 @@ def _moved_into_source_folder(raw: str, archive_root: Path, fha_config: dict) ->
             print(f'{name} is now in its source\'s folder: using {alias}')
             return path.resolve()
     return None
+
+
+def _main_file_of_source(raw: str, archive_root: Path, fha_config: dict) -> Path | None:
+    """The main file of the source whose id was typed where `--more` wants a file.
+
+    He has the s-id from a page or a search, not the path of the scan, so
+    `fha process s-4f5f215e60 --more back.jpg back` finds the file itself and
+    says which source it is. None when `raw` is not a source id, so the
+    ordinary "file not found" answer stands. A source that cannot be found or
+    read, lists no file, or whose main file is not there now is refused with
+    the reason: attaching beside a file that is gone would hide that.
+    """
+    if id_type_of(raw.strip()) != 'S':
+        return None
+    sid = fmt_id_display(raw.strip())
+    record_path = _find_record_for_sid(archive_root, sid)
+    if record_path is None:
+        raise ProcessError(
+            f'there is no source {sid} in sources/. Run `fha find {sid}` to see where it went '
+            '(a source merged into another is found under the one it joined). Nothing was changed.')
+    label = _rel(record_path, archive_root)
+    try:
+        meta = parse_frontmatter_strict(read_text_exact(record_path))
+    except (OSError, UnicodeDecodeError):
+        meta = None
+    if not isinstance(meta, dict):
+        raise ProcessError(f'the details at the top of {label} cannot be read, so its main file '
+                           'is not known. Run `fha lint` to see what is wrong. Nothing was changed.')
+    files = meta.get('files') if isinstance(meta.get('files'), list) else []
+    entries = [e for e in files if isinstance(e, dict) and e.get('file')]
+    if not entries:
+        raise ProcessError(f'{sid} lists no file of its own ({label}), so there is nothing to '
+                           'attach this one to. Nothing was changed.')
+    alias = str(next((e for e in entries if files_entry_is_main(e)), entries[0])['file'])
+    path = resolve_path(alias, fha_config, archive_root)
+    if not path.is_file():
+        raise ProcessError(f'the main file of {sid}, {alias}, is not there now. If it was moved, '
+                           'run `fha reconcile` first, then run this again. Nothing was changed.')
+    print(f'{sid} is "{meta.get("title") or record_path.stem}": attaching to {alias}')
+    return path.resolve()
 
 
 def _retype_document_moves(
@@ -2109,6 +2150,17 @@ def _hint_role(hint: dict) -> str:
     return '' if role.lower() == 'primary' else role
 
 
+def _role_hint(role) -> dict:
+    """A role as notes spell it, `record` or `record:b`, as {role, copy}: the
+    label after the colon says which copy the file is, as it does for `--more`,
+    and is kept as `copy:` rather than running into the role."""
+    word, _, label = str(role).partition(':')
+    hint = {'role': word.strip()} if word.strip() else {}
+    if label.strip():
+        hint['copy'] = label.strip()
+    return hint
+
+
 def _bundle_file_hints(sidecar_meta: dict) -> dict[str, dict]:
     """Return per-file hints from a bundle `notes.md`, keyed by filename.
 
@@ -2137,7 +2189,7 @@ def _bundle_file_hints(sidecar_meta: dict) -> dict[str, dict]:
         for filename, role in roles.items():
             if role in (None, ''):
                 continue
-            hints[Path(str(filename)).name] = {'role': str(role)}
+            hints[Path(str(filename)).name] = _role_hint(role)
 
     files = sidecar_meta.get('files')
     if files is None:
@@ -2166,7 +2218,7 @@ def _bundle_file_hints(sidecar_meta: dict) -> dict[str, dict]:
         key = Path(str(filename)).name
         hint = hints.setdefault(key, {})
         if item.get('role') not in (None, ''):
-            hint['role'] = str(item['role'])
+            hint.update(_role_hint(item['role']))
         if item.get('copy') not in (None, ''):
             hint['copy'] = str(item['copy'])
         if item.get('is_primary') in (True, 'true', 'yes', '1'):
@@ -4880,6 +4932,12 @@ def attach_more(
         archive_root, fha_config, primary_path, real_path,
         dry_run=dry_run, source_type=source_type)
     pre_move_more = more_file
+    capture_folder = _capture_folder_of(more_file, fha_config, archive_root)
+    capture_hint = _capture_hint(capture_folder, more_file)
+    if copy is None and capture_hint.get('role', '').lower() == role.lower():
+        # The capture's notes say which copy this is; typing the role alone
+        # must not lose that.
+        copy = capture_hint.get('copy')
     # Another print of a filed photo under that photo's own name (a larger
     # download of a shared Ancestry photo): it enters the photo library as
     # that print - "{name}-b.jpg" for `front:b` - beside the one it copies.
@@ -4904,7 +4962,8 @@ def attach_more(
             dry_run=dry_run, real_path=real_path, more_real_path=more_real_path,
             backup=backup, source_type=source_type, more_kind=more_kind,
             more_shown=_typed_path(pre_move_more, fha_config, archive_root),
-            more_original_name=_attached_original_name(pre_move_more, more_file),
+            more_original_name=(_attached_original_name(pre_move_more, more_file)
+                                or capture_hint.get('original_filename')),
         )
     except Exception:
         if more_relocate_undo is not None:
@@ -4916,7 +4975,74 @@ def attach_more(
         # Said only now, once the attach has succeeded: a refusal above put
         # the file back, and its last word must not say it was kept (#277).
         more_relocate_undo.report()
+    if rc == EXIT_CLEAN and capture_folder is not None:
+        _keep_capture_together(capture_folder, pre_move_more, fha_config, archive_root,
+                               dry_run=dry_run)
     return rc
+
+
+def _capture_folder_of(file_path: Path, fha_config: dict, archive_root: Path) -> Path | None:
+    """The inbox bundle folder (one holding a `notes.md`) a file sits in, or None."""
+    inbox_root = resolve_path('inbox', fha_config, archive_root)
+    folder = file_path.parent
+    if (_same_dir(folder, inbox_root) or not _is_under(folder, inbox_root)
+            or _is_under(folder, inbox_root / _INBOX_PROCESSED_DIRNAME)
+            or not (folder / 'notes.md').is_file()):
+        return None
+    return folder
+
+
+def _capture_hint(folder: Path | None, file_path: Path) -> dict:
+    """What a bundle's notes say about one of its files ({} when nothing, or
+    when they cannot be read: they stay in the inbox to be looked at)."""
+    if folder is None:
+        return {}
+    try:
+        return _bundle_file_hints(_read_sidecar(folder / 'notes.md', bundle=True)[0]).get(
+            file_path.name, {})
+    except ProcessError:
+        return {}
+
+
+def _keep_capture_together(folder: Path, attached: Path, fha_config: dict, archive_root: Path,
+                           *, dry_run: bool) -> None:
+    """After `--more` took a file out of a bundle folder: keep the bundle whole.
+
+    The attached file's original is kept under `inbox/processed/`, so a
+    capture whose files were all attached used to end up in two folders, its
+    notes alone in the inbox and everything else parked. When the last file
+    has gone the notes follow it, and the emptied inbox folder is removed.
+    While other files wait they and the notes stay, and the output says so: a
+    file nobody has filed must never leave the inbox. The attach has already
+    succeeded, so a move that fails is reported, never a failure.
+    """
+    shown = _inbox_shown(folder, fha_config, archive_root)
+    waiting = sorted(p.name for p in folder.iterdir()
+                     if p.name.lower() != 'notes.md' and p.name != attached.name)
+    if waiting:
+        print(f'{"[dry-run] " if dry_run else ""}Still waiting in {shown}: {", ".join(waiting)}')
+        return
+    notes = folder / 'notes.md'
+    inbox_root = resolve_path('inbox', fha_config, archive_root)
+    parked = inbox_root / _INBOX_PROCESSED_DIRNAME / inbox_park_relpath(
+        notes.resolve().relative_to(inbox_root.resolve()), inbox_triage_dirs(fha_config)[0])
+    if dry_run:
+        print(f'[dry-run] Would move its notes.md to {_rel(parked, archive_root)} too, as no other '
+              'file of that folder is left')
+        return
+    if parked.exists():
+        print(f'The notes in {shown} were left there: {_rel(parked, archive_root)} already exists.')
+        return
+    try:
+        parked.parent.mkdir(parents=True, exist_ok=True)
+        _move_file(notes, parked)
+        folder.rmdir()
+    except OSError as e:
+        print(f'WARNING: the file was attached, but the emptied folder {shown} could not be '
+              f'cleared: {e}', file=sys.stderr)
+        return
+    print(f'That was the last file in {shown}, so its notes are kept with it at '
+          f'{_rel(parked, archive_root)}. They were not added to the record.')
 
 
 def _photo_primary_folder(
@@ -5105,6 +5231,8 @@ def _attach_more_engine(
     file_role = _hint_role({'role': role})
     role_lines = [f'    role: {_yaml_inline(file_role)}'] if file_role else []
     role_said = f'role: {file_role}' if file_role else 'another copy of the main file'
+    if copy:
+        role_said += f', copy: {copy}'
     # _source_id_of reads the primary's embedded SOURCE keyword via exiftool when
     # it's a photo. The documented dry-run contract is "no exiftool call" - a
     # machine without exiftool on PATH must still get a preview here, so only
@@ -7157,6 +7285,8 @@ File a new document or photo into the archive with a permanent ID.
 
   fha process <file>                        File one document or photo
   fha process <photo> --more <file> ROLE    Attach another file to its source
+  fha process s-4f5f215e60 --more <file> back
+                                            The same, naming the source by its id
   fha process refile <s-id> --to photos|documents [--dest SUB]
                                             Move a filed file to the other root
   fha process <photo> --variants one        A photo with its back beside it: file
@@ -7412,7 +7542,9 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument('--date', metavar='DATE', dest='source_date',
                    help="Source date, e.g. 1880, 1880-06-15, or 'about 1880'")
     p.add_argument('--more', nargs=2, metavar=('FILE', 'ROLE'),
-                   help='Attach FILE to the existing source as ROLE[:copy]')
+                   help='Attach FILE to an existing source as ROLE[:copy], e.g. back or '
+                        'record:b. The source is named first, by its s-id or by one of '
+                        'its files')
     p.add_argument('--dest', metavar='SUBPATH',
                    help='The folder of your photo library to file a photo into, '
                         'when filing it out of the inbox, e.g. '
@@ -7524,7 +7656,12 @@ def _run_process(args: argparse.Namespace) -> int:
         print(f'ERROR: {e}', file=sys.stderr)
         return EXIT_ERRORS
     if file_path is None and getattr(args, 'more', None):
-        file_path = _moved_into_source_folder(args.file, archive_root, fha_config)
+        try:
+            file_path = (_moved_into_source_folder(args.file, archive_root, fha_config)
+                         or _main_file_of_source(args.file, archive_root, fha_config))
+        except ProcessError as e:
+            print(f'ERROR: {e}', file=sys.stderr)
+            return EXIT_ERRORS
     if file_path is None:
         print(f'ERROR: {path_error}', file=sys.stderr)
         return EXIT_ERRORS

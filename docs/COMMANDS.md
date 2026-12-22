@@ -1324,6 +1324,8 @@ File a new document or photo into the archive with a permanent ID.
 
   fha process <file>                        File one document or photo
   fha process <photo> --more <file> ROLE    Attach another file to its source
+  fha process s-4f5f215e60 --more <file> back
+                                            The same, naming the source by its id
   fha process refile <s-id> --to photos|documents [--dest SUB]
                                             Move a filed file to the other root
   fha process <photo> --variants one        A photo with its back beside it: file
@@ -1347,7 +1349,7 @@ reviewing them come after, through the process-source and review-claims skills.
 | `--title` `TITLE` | Source title (also seeds the slug) |
 | `--slug` `SLUG` | Explicit filename slug |
 | `--date` `DATE` | Source date, e.g. 1880, 1880-06-15, or 'about 1880' |
-| `--more` `FILE ROLE` | Attach FILE to the existing source as ROLE[:copy] |
+| `--more` `FILE ROLE` | Attach FILE to an existing source as ROLE[:copy], e.g. back or record:b. The source is named first, by its s-id or by one of its files |
 | `--dest` `SUBPATH` | The folder of your photo library to file a photo into, when filing it out of the inbox, e.g. --dest "Cemetery Visit 2021". Without it the photo is filed in the library's _from-archive folder (or the folder fha.yaml's photos_filing_folder: names). Also applies to the photos of a notes.md bundle folder |
 | `--people` `p-ids` | Comma-separated p-ids of people in this photo, e.g. "p-de957bcda1,p-ab3c8f0e12". Writes each as a bare keyword in the photo file and populates the source record's people: list. Photos only; use `fha photoindex tag-person` to tag photos already processed. |
 | `--physical-location` `HOLDER` | Who keeps the paper original of a scanned document, e.g. "Aunt Ruth". It is recorded on the source with the current month as the date. Without it you are asked when filing a scan (press Enter to skip) |
