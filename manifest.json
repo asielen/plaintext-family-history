@@ -811,6 +811,27 @@
       "src": "design/placeholders/astrolabe-unknown.svg"
     },
     {
+      "path": ".fha/design/placeholders/card-female.svg",
+      "category": "operating",
+      "sha256": "2939eec51657eb8be3e217bc689539b9c594c6c4d780e834eeefe5cc466d8511",
+      "spec_version": "2.93",
+      "src": "design/placeholders/card-female.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/card-male.svg",
+      "category": "operating",
+      "sha256": "3902a019bec80ba3b7a21796fb7124a7743176344734fa06e803292307ed2d0b",
+      "spec_version": "2.93",
+      "src": "design/placeholders/card-male.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/card-unknown.svg",
+      "category": "operating",
+      "sha256": "153dfa05223aad517d8daddefc6a59de0ca6fdaf50bfcbf43e56ace91da1755f",
+      "spec_version": "2.93",
+      "src": "design/placeholders/card-unknown.svg"
+    },
+    {
       "path": ".fha/design/placeholders/hoop-female.svg",
       "category": "operating",
       "sha256": "fe4dd48093e005cdfc913840a55d59e5ef62b816e78e1a650d17bb33a772f61b",
@@ -851,6 +872,27 @@
       "sha256": "1e52089d4dd5b1a22233485bfe5d55c96a6043e7484f6688175b1d0e07057b95",
       "spec_version": "2.93",
       "src": "design/placeholders/map-unknown.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/screen-female.svg",
+      "category": "operating",
+      "sha256": "b39bb9b301e36872fb98eaa3438e1281fe64fd4f3239361f6e03af1912746ae5",
+      "spec_version": "2.93",
+      "src": "design/placeholders/screen-female.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/screen-male.svg",
+      "category": "operating",
+      "sha256": "0cd2b6826b1cc19d6b030da3f3662bf84633745233f56a0e05b9094b500f80ae",
+      "spec_version": "2.93",
+      "src": "design/placeholders/screen-male.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/screen-unknown.svg",
+      "category": "operating",
+      "sha256": "a6d66deb08ac5ec861d8a92224512c73f6abc15fa8f88731cbb4b929190c232b",
+      "spec_version": "2.93",
+      "src": "design/placeholders/screen-unknown.svg"
     },
     {
       "path": ".fha/design/placeholders/silhouette-female.svg",
@@ -935,6 +977,27 @@
       "sha256": "8eba0662de6fb203b3f1bfad7d658baeff4be92d4d2269b57bda3c2b444c0cae",
       "spec_version": "2.93",
       "src": "design/placeholders/theatre-unknown.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/window-female.svg",
+      "category": "operating",
+      "sha256": "74ceed208caf7e64bba662d4a79f5cfb097b312312a5c6a73a4f05399f2ad8ec",
+      "spec_version": "2.93",
+      "src": "design/placeholders/window-female.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/window-male.svg",
+      "category": "operating",
+      "sha256": "2c69dd14bae4ce23803ea206a3d412099059710ce34269138fb4f841cf8729ca",
+      "spec_version": "2.93",
+      "src": "design/placeholders/window-male.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/window-unknown.svg",
+      "category": "operating",
+      "sha256": "0cdeea97ac92d749c8c1ae70ab97127a5c3a22e92b3f30e5b5724f0fe38a8aad",
+      "spec_version": "2.93",
+      "src": "design/placeholders/window-unknown.svg"
     },
     {
       "path": ".fha/design/styles.css",
