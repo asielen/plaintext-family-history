@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -282,6 +283,23 @@ class CooccurPlaceTests(unittest.TestCase):
         self.assertEqual({pair['person_a'], pair['person_b']}, {'p-aaaaaaaaaa', 'p-bbbbbbbbbb'})
         self.assertEqual(pair['place_label'], 'Topeka, Kansas')
         self.assertEqual(pair['source_count'], 2)
+
+    def test_a_town_full_of_claims_reads_each_date_once(self) -> None:
+        """A family's home town holds thousands of claims. Reading both dates
+        again for every two of them kept the report from ever finishing."""
+        people = ('p-aaaaaaaaaa', 'p-bbbbbbbbbb')
+        sources = ('s-1111111111', 's-2222222222')
+        for n in range(30):
+            self._insert_claim(f'c-{n:010d}', sources[n % 2], [people[n % 2]],
+                               place_text='Topeka, Kansas', place_id='l-1111111111',
+                               date_edtf='1880')
+        self.conn.commit()
+
+        with mock.patch.object(cooccur, 'edtf_bounds', wraps=cooccur.edtf_bounds) as reads:
+            result = cooccur.run_cooccur(self.archive_root, threshold=2)
+        self.assertLessEqual(reads.call_count, 30)
+        self.assertEqual(len(result['place_pairs']), 1)
+        self.assertEqual(len(result['place_pairs'][0]['claim_ids']), 30)
 
     def test_shared_place_non_overlapping_dates_not_a_candidate(self) -> None:
         self._insert_claim('c-aaaaaaaaaa', 's-1111111111', ['p-aaaaaaaaaa'],
