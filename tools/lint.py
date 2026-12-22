@@ -129,6 +129,9 @@ from _lib import (
     text_fields_cut_by_hash,
     claim_is_parked,
     file_name_surname_mismatch,
+    MERGE_NOTE_FIELD,
+    merge_note_problem,
+    without_merge_note,
     merge_pointer,
     merge_survivor_map,
     SurvivorAliasMap,
@@ -2992,7 +2995,10 @@ def _check_merge_pointers(registry: Registry, findings: list[Finding],
     not marked `status: merged`, or `status: merged` with no `merged_into:`.
     The tools move claims only on a finished tombstone (`_lib.merge_pointer`),
     so the record's claims stay where they are; the warning says which line
-    is missing so the merge can be finished or undone deliberately.
+    is missing so the merge can be finished or undone deliberately. Also a
+    `merge_moved:` note a hand edit has damaged: the merge itself stands, but
+    the note is what would take it apart. A merge with no note, made before
+    the tools wrote one, is not a finding.
     """
     for pid, meta in sorted(registry.person_meta.items()):
         path = (registry.person_profile_paths.get(pid) or [registry.all_record_ids.get(pid, Path(pid))])[0]
@@ -3014,6 +3020,13 @@ def _check_merge_pointers(registry: Registry, findings: list[Finding],
                     '`merged_into: <survivor P-id>` (find the survivor with `fha find`), or '
                     'remove the status: merged line if it was not merged.'))
             continue
+        damage = merge_note_problem(meta[MERGE_NOTE_FIELD]) if MERGE_NOTE_FIELD in meta else None
+        if status_merged and damage:
+            findings.append(Finding('W', 'W140', path,
+                f'{shown} keeps a note of what its merge moved ({MERGE_NOTE_FIELD}:), but '
+                f'{damage}. The merge itself stands, and nothing else reads the note, but '
+                'taking the merge apart would need it. Put its lines back from git or a '
+                f'backup, or delete the whole {MERGE_NOTE_FIELD}: field to do without it.'))
         if not status_merged or pid in survivors:
             continue
         # A finished tombstone that does not resolve: find out why, for the message.
@@ -6964,9 +6977,10 @@ def _check_set_aside_references(registry: Registry, findings: list[Finding]) -> 
     folders; `all_known_ids` and `has_person` count the ids, so none of those
     checks reports one as unknown (E004/E005) and `--mint-stubs` mints
     nothing for them. In running text only a link counts (a bare id in a
-    research-log line is his history, not a reference). A generated view,
-    and a generated region inside the owner's file, is left out: the next
-    `fha views refresh` rewrites it."""
+    research-log line is his history, not a reference). A merged record's
+    `merge_moved:` is left out: it quotes what the merge changed, so it stays
+    as written. A generated view, and a generated region inside the owner's
+    file, is left out too: the next `fha views refresh` rewrites it."""
     if not registry.set_aside:
         return
     # A set-aside cut off part way is E022's: its references are put back by
@@ -6990,7 +7004,7 @@ def _check_set_aside_references(registry: Registry, findings: list[Finding]) -> 
         text = read_text_or_report(path)
         if text is None or not pattern.search(text) or is_generated_text(text):
             continue
-        lines = text.splitlines()
+        lines = without_merge_note(text.splitlines())
         in_region = generated_region_line_mask(lines)
         structured = _structured_line_mask(lines)
         found: dict[str, list[int]] = {}

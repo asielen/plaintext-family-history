@@ -64,7 +64,7 @@ Two *source* records that are one piece of evidence (an index entry and the docu
    fha confirm merge <p-old> --into <p-survivor> --reason "<the human's stated reason>"
    ```
    The verb performs the full SPEC §9 write in one pass:
-   - the four tombstone fields (`status: merged`, `merged_into:`, `merge_reason:`, `merged_date:`);
+   - the tombstone fields (`status: merged`, `merged_into:`, `merge_reason:`, `merged_date:`), and `merge_moved:`, the note of every claim, list and line the merge changed. If he later finds the merge was wrong, that note says what to put back where (SPEC §9);
    - the `MERGED-INTO-p-survivor__` rename (the file **persists forever** and is never deleted);
    - the folds: names by kind (a birth or married name fills the survivor's empty field, and goes into `name_variants` when the survivor already has a different one; the preview says which, so walk those lines with him), other names, name variants (restricted mapping forms preserved), external IDs, and `relationships:` entries, deduped, with the tombstone's frontmatter stripped of what folded and its `aliases:` reduced to the bare p-id;
    - the relinks: every claim naming `p-old` *whatever its status* (W107 lists claims of every status), other profiles' `relationships:` edges (stale ones trip W115), source `people:` lists, and event records' `subjects:` and `people:` lists (a wedding the duplicate was on now names the survivor).

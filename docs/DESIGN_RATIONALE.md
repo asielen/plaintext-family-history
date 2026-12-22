@@ -405,6 +405,12 @@ Other limits:
 
 **Two people side by side (`fha compare P1 P2`).** What cannot both be true of one person comes first, because one real impossibility settles the question and ten agreements do not. Only what one person cannot have is called a clash; everything else that differs is shown as a difference, so a second baptism or a drifting census age never reads as proof of two people. The page gives no verdict and no score, and says when there is too little to tell: joining two people who were not one is the mistake that is hardest to see afterwards, so the ruling is his. Agreement that rests on one record is marked, since an index and the record it was made from agree because one copied the other.
 
+**What a merge of two people leaves behind (`merge_moved:`).** After a merge the claims name only the survivor, so the one thing a wrong merge needs, which claims were whose, is in none of the records. The merged person's record keeps it. The tool compares each file before and after, so the note cannot forget a kind of change that a later version of the merge starts to make. Most lines come back by writing the old id where the survivor's is, so for those the note names only the claim. A claim that named both keeps its words, since an id alone cannot say which entry was whose.
+
+- **Only the claim ids.** They say whose a claim was, and cannot put back a claim that named both, a name filed into another field, or two relationship entries folded into one.
+- **A copy of each file as it was.** The old record would carry whole census pages, and putting a copy back would lose whatever was added to the file since the merge.
+- **A note kept outside the record.** `.cache/` is deleted freely, and the person who opens the old record is the one asking what happened to it.
+
 ---
 
 ## 13. Linking place text: the hierarchy rule

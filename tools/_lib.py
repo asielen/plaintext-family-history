@@ -629,6 +629,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    resolve_typed_ref         - structured-field ref → typed canonical ID (K4 shared home)
 #    merge_survivor_map        - merged P-id -> the survivor its claims count for (SPEC §9)
 #    merge_pointer             - status: merged + merged_into -> the id claims move to
+#    MERGE_NOTE_FIELD, merge_note_span, without_merge_note - the merged record's note of
+#                                 what the merge changed (merge_moved:), which quotes
+#                                 other records, so scans for links and IDs pass over it
+#    merge_note_problem        - what is wrong with that note's shape (lint W140)
 #    SurvivorAliasMap          - alias map whose person refs resolve to survivors (lint)
 #    index_merge_survivors     - merge_survivor_map read from the index persons table
 #    merged_into_survivor      - the tombstones whose claims now count for one person
@@ -20410,7 +20414,8 @@ def _link_line_kinds(lines: list[str]) -> list[str]:
     """How each line of a record file takes links, for the stem rewrite:
     'yaml' (a frontmatter value), 'prose' (body text), 'table' (a row of a
     Markdown table), or 'skip' (the `---` fences, `id:` and `aliases:`,
-    which are handles rather than links, code (`code_line_mask`), such as
+    which are handles rather than links, a merged record's `merge_moved:`,
+    which quotes links as they were, code (`code_line_mask`), such as
     the claims YAML, and a GENERATED-BEGIN/END region, which `fha views`
     rebuilds)."""
     kinds = ['prose'] * len(lines)
@@ -20424,7 +20429,7 @@ def _link_line_kinds(lines: list[str]) -> list[str]:
             for k in range(1, close):
                 key = _LINK_FM_KEY_RE.match(lines[k])
                 if key:
-                    skip_key = key.group(1) in ('aliases', 'id')
+                    skip_key = key.group(1) in ('aliases', 'id', MERGE_NOTE_FIELD)
                 kinds[k] = 'skip' if skip_key else 'yaml'
             i = close + 1
     body = lines[i:]
@@ -21596,6 +21601,60 @@ def merge_pointer(status: object, merged_into: object) -> str | None:
         return None
     target = normalize_id(str(merged_into or '').strip())
     return target or None
+
+
+# The field `fha confirm merge` writes on the record it merges away: what the
+# merge changed in each file, so a merge that proves wrong can be taken apart
+# from the record itself (SPEC §9). It quotes lines of other records word for
+# word, so a tool that scans a whole file for links or IDs must pass over it,
+# or the old record would read as citing all of them.
+MERGE_NOTE_FIELD = 'merge_moved'
+
+
+def merge_note_span(lines: list[str]) -> tuple[int, int] | None:
+    """The header lines (start, end) the merge note takes up, or None."""
+    fm = frontmatter_fence_span(lines)
+    at = frontmatter_key_line_indexes(lines, 1, fm[1], MERGE_NOTE_FIELD) if fm else []
+    return (at[0], frontmatter_value_end(lines, at[0], fm[1])) if at else None
+
+
+def without_merge_note(lines: list[str]) -> list[str]:
+    """`lines` with the merge note's lines left empty, so a scan for links or
+    IDs passes over them and every other line keeps its number."""
+    span = merge_note_span(lines)
+    if span is None:
+        return lines
+    return lines[:span[0]] + [''] * (span[1] - span[0]) + lines[span[1]:]
+
+
+def merge_note_problem(note: object) -> str | None:
+    """What is wrong with a merge note's shape, in a few plain words, or None.
+
+    The shape is SPEC §9's: one entry per file, each naming its `file:`, with
+    the `claims:`, `fields:` and `named_both:` lists, the `links:` line
+    numbers, and under `changed:` each line that changed with its number and
+    the words it `was` or is `now`. Lint asks, so a note damaged by a hand
+    edit is found while git still has the lines, not on the day the merge has
+    to be taken apart."""
+    def is_list_of(value: object, kind: type) -> bool:
+        return isinstance(value, list) and all(isinstance(v, kind) for v in value)
+
+    if not isinstance(note, list) or not note:
+        return 'it lists no files'
+    for number, entry in enumerate(note, start=1):
+        if not isinstance(entry, dict) or not isinstance(entry.get('file'), str):
+            return f'entry {number} does not say which file it is about'
+        about = f'the entry for {entry["file"]}'
+        for key, kind in (('claims', str), ('fields', str), ('named_both', str),
+                          ('links', int), ('changed', dict)):
+            if not is_list_of(entry.get(key, []), kind):
+                return f'{about} has a {key}: that does not read as a list'
+        for change in entry.get('changed', []):
+            words = [change[k] for k in ('was', 'now') if k in change]
+            if not isinstance(change.get('line'), int) or not words \
+                    or not is_list_of(words, str):
+                return f'{about} has a changed line without its number or its words'
+    return None
 
 
 def index_merge_survivors(conn: sqlite3.Connection) -> dict[str, str]:
@@ -37862,9 +37921,10 @@ def citation_rows(lines: list[str], alias_map: dict[str, str] | None,
     upsert and a place page re-read after `fha views places`, so all three
     record the same rows. ID-shaped wikilink targets are left to the token
     pass, so `[[S-…]]` is never counted twice; an unresolved name link is an
-    ordinary note link, not a citation."""
+    ordinary note link, not a citation. A merged record's `merge_moved:` cites
+    nothing: it quotes what the merge changed elsewhere."""
     rows: list[tuple[str, str, int]] = []
-    for lineno, line in enumerate(lines, start=1):
+    for lineno, line in enumerate(without_merge_note(lines), start=1):
         for token, _disp, _frag, _span in extract_tokens(line):
             rows.append((token, token[0].upper(), lineno))
         if alias_map:

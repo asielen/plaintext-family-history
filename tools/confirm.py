@@ -92,8 +92,10 @@ THE WRITE-BACKS
                claims of every status) plus other records' `relationships:`/`people:`
                references from the merged P-id to the survivor. Prose `[[P-…]]`
                mentions are deliberately left for lint W107's gradual-cleanup
-               list (counted and reported). The judgment half - is this really
-               one person? - stays with the merge-identities skill and the
+               list (counted and reported). The old record keeps a note of
+               every change (`merge_moved:`), so a merge that proves wrong can
+               be taken apart. The judgment half (is this really one
+               person?) stays with the merge-identities skill and the
                human; this verb only enacts a decision already made, and it may
                WARN on evidence (an existing relationship edge between the two)
                but never refuses on evidence grounds.
@@ -150,6 +152,9 @@ CODE MAP
     _name_key, _name_items,
     _plan_merge_name_folds        - where each merged name lands on the survivor
     _add_name_lines               - the preview/report lines for those names
+    _merge_line_places, _merge_named_people,
+    _merge_note_entry, _merge_note,
+    _add_merge_note               - the old record's note of what the merge moved
 
   Verbs (each returns a Result)
     run_confirm_xref, run_confirm_cooccur, run_dismiss,
@@ -213,6 +218,7 @@ from _lib import (
     build_alias_map,
     claim_item_key_indent,
     claims_edit_problem,
+    claims_in_text,
     configure_utf8_stdout,
     contradiction_question_heading,
     cooccur_dismissed_paths,
@@ -231,6 +237,7 @@ from _lib import (
     link_field_refs,
     load_cooccur_dismissed,
     load_not_same_person,
+    MERGE_NOTE_FIELD,               # merge_moved:, what a merge changed (SPEC §9)
     mint_ids,
     normalize_id,
     optional_scalar,
@@ -255,6 +262,7 @@ from _lib import (
     research_template_text,
     strip_purpose_block,
     strip_unfilled_person_sections,
+    without_merge_note,
     person_restricted_names,
     PERSON_OTHER_NAME_FIELDS,
     person_other_name_entries,
@@ -3205,11 +3213,14 @@ def _fm_parse_problem(text: str) -> str | None:
     return None
 
 
+# The fields a merge writes on the tombstone and nowhere else, in order.
+_MERGE_OWN_FIELDS = ('status', 'merged_into', 'merge_reason', 'merged_date', MERGE_NOTE_FIELD)
+
 # The merge's declared frontmatter intent, per record (the changed_keys
 # contract of `_lib.frontmatter_edit_problem`): the survivor gains folds in
 # exactly these keys (its names, aliases, external ids, the days other sites
 # were last looked at, and relationships);
-# the tombstone additionally gains the four SPEC §9
+# the tombstone additionally gains the five SPEC §9
 # tombstone fields and loses `tier:` (a redirect is not a curated profile, so
 # keeping the tier would keep regenerating companion views for it). Any other
 # field appearing, disappearing, or changing value is a refusal - the same
@@ -3222,8 +3233,7 @@ _MERGE_SURVIVOR_KEYS = frozenset(
 # as written, so those three are not in its set.
 _MERGE_TOMBSTONE_KEYS = frozenset(
     {'name_variants', 'aliases', 'external_ids', 'external_reviewed',
-     'external_duplicates', 'relationships',
-     'status', 'merged_into', 'merge_reason', 'merged_date', 'tier', 'living'})
+     'external_duplicates', 'relationships', 'tier', 'living', *_MERGE_OWN_FIELDS})
 
 
 def _merge_fm_problem(
@@ -3646,7 +3656,7 @@ def _set_fm_scalar(text: str, key: str, rendered_value: str,
     the single scalar line. A missing key goes after the first `insert_after`
     key the record has (so a folded `married_name:` sits with the other
     names, where the person key order puts it), else at the bottom of the
-    frontmatter, so the four tombstone fields land together in call order.
+    frontmatter, so the tombstone fields land together in call order.
     """
     lines = text.splitlines()
     fm = frontmatter_fence_span(lines)
@@ -4076,6 +4086,192 @@ def _plan_merge_name_folds(survivor_meta: dict, merged_meta: dict,
     return plan
 
 
+# ── The note of what a merge moved (SPEC §9 `merge_moved:`) ──────────────────
+#
+# Once the claims name only the survivor, nothing on disk says which of them
+# came from the old record, so a merge that proved wrong could be taken apart
+# only from git. The old record keeps that now, one entry per file the merge
+# changed. An entry is worked out by comparing the file before and after, so
+# no change can be missing from it. Where putting the old person's ID back
+# makes the line what it was, naming the claim or the field is enough; any
+# other line is kept word for word, as it was and as the merge left it.
+
+# The header fields a merge repoints from one person to the other.
+_MERGE_PERSON_FIELDS = ('people', 'subjects', 'relationships')
+_HEADER_KEY_RE = re.compile(r'''["']?([A-Za-z_][\w-]*)["']?[ \t]*:''')
+
+
+class _MergeNoteDumper(yaml.SafeDumper):
+    """Writes the note the way a person would: entries indented under their
+    key, a list of IDs or line numbers on one line, and words that run over
+    several lines as a `|` block, line for line."""
+
+    def increase_indent(self, flow=False, indentless=False):
+        return super().increase_indent(flow, False)
+
+
+def _merge_note_words(dumper: yaml.SafeDumper, text: str):
+    # YAML reads three rare characters as line ends too; only in double quotes,
+    # where they are written out, do they come back as what they were.
+    style = '"' if re.search('[\x85\u2028\u2029]', text) else '|' if '\n' in text else None
+    return dumper.represent_scalar('tag:yaml.org,2002:str', text, style=style)
+
+
+_MergeNoteDumper.add_representer(str, _merge_note_words)
+_MergeNoteDumper.add_representer(list, lambda dumper, value: dumper.represent_sequence(
+    'tag:yaml.org,2002:seq', value, flow_style=not any(isinstance(v, dict) for v in value)))
+
+
+def _merge_line_places(lines: list[str]) -> tuple[list[str], set[int]]:
+    """Where each line of a record sits, and which lines name its people.
+
+    A line's place is the claim it belongs to, by ID, or its header field; ''
+    for prose. The second value holds the indexes of the claims' `persons:`
+    and `roles:` lines and of the header's `_MERGE_PERSON_FIELDS`.
+    """
+    places = [''] * len(lines)
+    naming: set[int] = set()
+    fm = frontmatter_fence_span(lines)
+    field = ''
+    for i in range(1, fm[1] if fm else 0):
+        m = _HEADER_KEY_RE.match(lines[i])
+        field = places[i] = m.group(1) if m else field
+        if field in _MERGE_PERSON_FIELDS:
+            naming.add(i)
+    block = _find_claims_block(lines)
+    base_indent, spans = _claim_spans(lines, *block) if block else ('', [])
+    for start, end in spans:
+        own = _own_id_key_line(lines, start, end, base_indent)
+        if own is None:
+            continue
+        indent = claim_item_key_indent(lines[start:end], base_indent)
+        key_re = re.compile(rf'(?:{re.escape(base_indent)}-\s+|{re.escape(indent)})([\w-]+)\s*:')
+        key = ''
+        for i in range(start, end):
+            m = key_re.match(lines[i])
+            key = m.group(1) if m else key
+            places[i] = normalize_id(own[1])
+            if key in ('persons', 'roles'):
+                naming.add(i)
+    return places, naming
+
+
+def _merge_named_people(text: str, alias_map: dict[str, str] | None) -> dict[str, set[str]]:
+    """{claim ID or header field: the people it names} for one record, each
+    person named by ID or by a name that resolves to them."""
+    named: dict[str, set[str]] = {}
+    for claim in claims_in_text(text) or []:
+        if isinstance(claim, dict):
+            named.setdefault(normalize_id(str(claim.get('id') or '')), set()).update(
+                _claim_resolved_persons(claim, alias_map))
+    meta = parse_frontmatter_strict(text) or {}
+    for field in _MERGE_PERSON_FIELDS:
+        refs = meta.get(field)
+        if field == 'relationships' and isinstance(refs, list):
+            refs = [e.get('to') for e in refs if isinstance(e, dict)]
+        named[field] = {resolve_typed_ref(r, alias_map, want='P') for r in link_field_refs(refs)}
+    return named
+
+
+def _merge_note_entry(
+    file: str, before: str, after: str, merged_id: str, survivor_id: str,
+    alias_map: dict[str, str] | None, stems: tuple[str, str],
+) -> dict:
+    """What the merge changed in one file, as the note keeps it (SPEC §9).
+
+    `stems` is the survivor's file name and the old record's, which the links
+    carry with `links: obsidian`. To get the text before back: on the people
+    lines of each claim and field listed, and on the `links` lines, put the
+    old name and ID where the survivor's are, then put each `changed` line
+    back as it was. The comparison here is made after that swap, so what it
+    leaves over is exactly what has to be kept word for word. A claim or
+    field that named both of them is never swapped: only its own words say
+    which entry was whose.
+    """
+    old, new = (text.replace('\r\n', '\n').split('\n') for text in (before, after))
+    survivor_re = _person_token_re(survivor_id)
+    old_places, old_naming = _merge_line_places(old)
+    places, naming = _merge_line_places(new)
+
+    def people_lines(lines: list[str], at: list[str], on: set[int], place: str) -> list[str]:
+        return [lines[i] for i in sorted(on) if at[i] == place]
+
+    named = _merge_named_people(before, alias_map)
+    moved = {p for p, people in named.items() if merged_id in people
+             and people_lines(old, old_places, old_naming, p)
+             != people_lines(new, places, naming, p)}
+    both = {p for p in moved if survivor_id in named[p]
+            or any(survivor_re.search(ln) for ln in people_lines(old, old_places, old_naming, p))}
+
+    def put_back(line: str) -> str:
+        return survivor_re.sub(fmt_id_display(merged_id), line.replace(*stems))
+
+    swapped = [put_back(line) if i in naming and places[i] in moved - both else line
+               for i, line in enumerate(new)]
+    links: list[int] = []
+    changed: list[dict] = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, swapped).get_opcodes():
+        if tag == 'equal':
+            continue
+        spans = [(i1, i2, j1, j2)]
+        if i2 - i1 == j2 - j1:      # changed one for one: each line on its own
+            spans = [(i1 + k, i1 + k + 1, j1 + k, j1 + k + 1) for k in range(i2 - i1)]
+        for a1, a2, b1, b2 in spans:
+            was, now = old[a1:a2], new[b1:b2]
+            if was == swapped[b1:b2]:
+                continue
+            place = next((p for p in old_places[a1:a2] + places[b1:b2] if p), '')
+            if place not in moved and was == [put_back(line) for line in now]:
+                links.append(b1 + 1)
+                continue
+            changed.append({**({'in': place} if place else {}), 'line': b1 + 1,
+                            **({'was': '\n'.join(was)} if was else {}),
+                            **({'now': '\n'.join(now)} if now else {})})
+    found = [p for p in dict.fromkeys(places) if p in moved]
+    entry = {'file': file,
+             'claims': [p for p in found if id_type_of(p) == 'C'],
+             'fields': [p for p in found if id_type_of(p) != 'C'],
+             'named_both': [p for p in found if p in both],
+             'links': links, 'changed': changed}
+    return {key: value for key, value in entry.items() if value}
+
+
+def _merge_note(
+    archive_root: Path, planned: dict[Path, tuple[str, str]], merged_path: Path,
+    survivor_path: Path, merged_id: str, survivor_id: str, alias_map: dict[str, str] | None,
+) -> list[dict]:
+    """The note's entries for a planned merge, one per file it changes.
+
+    The records that named the old person come first, since which claims were
+    his is what a reader wants to know; the survivor and the old record itself
+    come last. The old record is compared without the merge's own fields, so
+    its line numbers do not depend on how long the note is.
+    """
+    entries: list[dict] = []
+    last = [p for p in (survivor_path, merged_path) if p in planned]
+    for path in [p for p in planned if p not in last] + last:
+        before, after = planned[path]
+        if path == merged_path:
+            for key in _MERGE_OWN_FIELDS:
+                after = _remove_fm_key(after, key)
+        entries.append(_merge_note_entry(
+            path.relative_to(archive_root).as_posix(), before, after, merged_id, survivor_id,
+            alias_map, (survivor_path.stem, merged_path.stem)))
+    return entries
+
+
+def _add_merge_note(text: str, entries: list[dict]) -> str:
+    """The tombstone's text with the note under its other merge fields."""
+    lines = text.splitlines()
+    fm = frontmatter_fence_span(lines)
+    _start, at = _fm_key_span(lines, fm[0], fm[1], 'merged_date')
+    note = yaml.dump({MERGE_NOTE_FIELD: entries}, Dumper=_MergeNoteDumper, sort_keys=False,
+                     allow_unicode=True, width=10 ** 9).split('\n')[:-1]
+    note[0] += '  # what this merge changed, file by file, so it can be taken apart'
+    lines[at:at] = note
+    return '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
+
+
 def run_confirm_merge(
     archive_root: Path, *, person_merged: str, into: str, reason: str,
     dry_run: bool = False,
@@ -4089,7 +4285,9 @@ def run_confirm_merge(
     views to delete) before anything is written; `--dry-run` prints that
     plan as per-file unified diffs plus the pending rename/deletions and
     writes nothing. Live mode applies with an undo journal and rolls
-    everything back on any failure. Exit: 0 clean or idempotent `already`;
+    everything back on any failure. The merged record keeps `merge_moved:`,
+    its note of every change the run made (`_merge_note`), so a merge that
+    proves wrong can be taken apart. Exit: 0 clean or idempotent `already`;
     1 when the merge landed but carries warnings (a last look that could not be compared,
     evidence of a relationship between the two); 3 for a refusal or a
     rolled-back failure.
@@ -4431,6 +4629,8 @@ def run_confirm_merge(
         # refresh` regenerating companion views for a person who no longer
         # exists as an identity. Absent tier reads as stub everywhere.
         tombstone_text = _remove_fm_key(tombstone_text, 'tier')
+        # A note left by an earlier merge that was undone by hand.
+        tombstone_text = _remove_fm_key(tombstone_text, MERGE_NOTE_FIELD)
         before_pages = tombstone_text
         tombstone_text = _strip_external_id_keys(tombstone_text, page_plan['strip_ids'])
         tombstone_text = _strip_external_id_keys(
@@ -4625,6 +4825,8 @@ def run_confirm_merge(
                     continue
             if '<!-- GENERATED' in text[:400]:
                 continue
+            if MERGE_NOTE_FIELD in text:    # an earlier merge's note only quotes IDs
+                text = '\n'.join(without_merge_note(text.splitlines()))
             prose_refs += len(token_re.findall(text))
     result.data['prose_refs_remaining'] = prose_refs
 
@@ -4663,6 +4865,18 @@ def run_confirm_merge(
     links_line = rename_links_message(link_edits, dry_run=dry_run,
                                       target=f"the survivor's file ({ps_disp})")
 
+    # Every edit of the run is in the plan now, so the note can list them all.
+    # The preview shows the tombstone without it: it repeats the diffs beside it.
+    shown = dict(planned)
+    tombstone_text = _add_merge_note(planned[merged_path][1], _merge_note(
+        archive_root, planned, merged_path, survivor_path, pm, ps, alias_map))
+    problem = _merge_fm_problem(merged_before, tombstone_text, _MERGE_TOMBSTONE_KEYS)
+    if problem is not None:
+        return _fail(result, 'refused',
+                     f'{merged_path.name}: {problem}, so the merge was abandoned. '
+                     'Nothing was written.')
+    planned[merged_path] = (merged_before, tombstone_text)
+
     left_behind = _merge_left_behind(
         survivor_meta, merged_meta, FRONT_RE.sub('', survivor_before, count=1),
         FRONT_RE.sub('', merged_before, count=1))
@@ -4681,12 +4895,15 @@ def run_confirm_merge(
             result.add('info',
                        f'[dry-run] Would stay on the old record, not copied to {ps_disp}: '
                        + ', '.join(left_behind) + '.')
-        for path, (before, after) in planned.items():
+        for path, (before, after) in shown.items():
             for dline in difflib.unified_diff(
                 before.splitlines(), after.splitlines(),
                 fromfile=f'{path} (before)', tofile=f'{path} (after)', lineterm='',
             ):
                 result.add('info', dline)
+        result.add('info',
+                   '[dry-run] Would note every change above on the old record (merge_moved:), '
+                   'so the merge can be taken apart if it proves wrong.')
         result.add('info', f'[dry-run] Would rename {merged_path.name} -> {dest.name}')
         for p in view_files:
             result.add('info',
@@ -4793,7 +5010,9 @@ def run_confirm_merge(
     result.data['status'] = 'ok'
     result.add('info',
                f'Merged {pm_disp} into {ps_disp}. The old record is kept forever '
-               f'as a tombstone, renamed to {dest.name}.', path=dest)
+               f'as a tombstone, renamed to {dest.name}. It keeps a note of everything '
+               'that moved (merge_moved:), so the merge can be taken apart if it proves '
+               'wrong.', path=dest)
     if view_files:
         result.add('info',
                    f'Deleted {len(view_files)} generated companion view(s) of '
@@ -4849,7 +5068,7 @@ def run_confirm_merge(
 # kept, compared by name, or written by the merge. Every other field on the old
 # record is his, so a field added later is listed without a change here.
 _MERGE_HANDLED_FIELDS = _MERGE_SURVIVOR_KEYS | {
-    'id', 'name', 'status', 'merged_into', 'merge_reason', 'merged_date', 'created', 'tier'}
+    'id', 'name', 'created', 'tier', *_MERGE_OWN_FIELDS}
 _MERGE_FIELD_WORDS = {
     'birth': 'birth estimate', 'birth_place': 'birth place',
     'death': 'death estimate', 'death_place': 'death place',
