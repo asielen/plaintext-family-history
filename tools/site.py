@@ -9704,6 +9704,20 @@ def _years_told_later(source_date, claim_dates) -> int | None:
     return 5 * round(gap / 5) if gap > _TOLD_LATER_YEARS else None
 
 
+def _scans_lie_wide(pictures: list[dict]) -> bool:
+    """Whether a record's pages are wider than tall, so its page shows the
+    scan across the whole page with the facts under it. An upright page keeps
+    the facts beside it instead: across the page it would stand between two
+    empty stretches of table. Most of the pages decide (an envelope before a
+    letter of upright pages does not), the first page on a tie; a page whose
+    size cannot be read has no say."""
+    wide = [size[0] >= 1.1 * size[1] for size in (p.get('size') for p in pictures)
+            if size and size[0] and size[1]]
+    if not wide:
+        return False
+    return wide[0] if wide.count(True) * 2 == len(wide) else wide.count(True) * 2 > len(wide)
+
+
 def _record_kind_words(source_class: str | None, information: set[str],
                        source_type: str | None = None, years_later: int | None = None) -> str:
     """The same two facts as `_reliability_words`, for a relative on the
@@ -15118,6 +15132,7 @@ class _SiteBuilder:
             'scans': scans,
             # The same pictures as the viewer part draws them (`_viewer.html`).
             'pictures': pictures,
+            'scan_wide': _scans_lie_wide(pictures),
             # A census household keeps its own rule even here: every row and
             # answer of a withheld person is left out (`_source_household`).
             'household': self._source_household(sid, row, record_body, shown_rows, page_dir),

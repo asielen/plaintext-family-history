@@ -209,12 +209,12 @@ class RecordInTheBrowserTests(_Words):
         self.assertLess(got['bottom'], 900)
 
     def test_on_a_laptop_the_scan_stays_beside_the_words(self):
-        self.seed(pages=3, size=(900, 600))
+        self.seed(pages=3, size=(700, 700))
         cdp = self.chrome(width=1050, height=900)
-        cdp.value('window.scrollTo(0, 500)')
+        cdp.value('window.scrollTo(0, 380)')
         got = json.loads(cdp.wait_for("""(function () {
             var r = document.querySelector('.source-record .ws').getBoundingClientRect();
-            return scrollY > 400 ? JSON.stringify({top: r.top, bottom: r.bottom}) : null; }())"""))
+            return scrollY > 350 ? JSON.stringify({top: r.top, bottom: r.bottom}) : null; }())"""))
         self.assertGreaterEqual(got['top'], 0)
         self.assertLess(got['top'], 40)
         # ...and it never slides over the facts under the words.

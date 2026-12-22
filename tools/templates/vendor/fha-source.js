@@ -2,13 +2,13 @@
  * follow-along bar under a recording's words and the citation button.
  *
  * The scan itself is the shared viewer (vendor/fha-viewer.js: zoom, turn,
- * pages, the page kept in the address). Here, "What it reads" sits beside it
- * on a wide screen, scrolling inside its own box: turning a page of the scan
- * moves the words to that page's part, and reading down the words turns the
- * scan to the page being read. "See page 2" beside a page heading turns
- * the scan there; on a narrow screen, where the scan sits above the words
- * and nothing would visibly move, it opens the page as it does without
- * script. A record with a translation switches between the two. A recording's
+ * pages, the page kept in the address). Here, "What it reads" sits beside an
+ * upright scan on a wide screen, scrolling inside its own box: turning a page
+ * of the scan moves the words to that page's part, and reading down the words
+ * turns the scan to the page being read. "See page 2" beside a page heading
+ * turns the scan there; when the scan is wider than tall the words are under
+ * it, and the link brings the scan back into view as well. On a phone it opens
+ * the page as it does without script. A record with a translation switches between the two. A recording's
  * transcription can "Follow along": the passage being spoken is lit and kept
  * in view, until the reader scrolls it away; then it stays put until they
  * press Play, tick the box again or choose "Back to the words". "Copy the
@@ -24,7 +24,7 @@
  * following along scrolls.
  */
 (function () {
-  var WIDE_REM = 48;          // the width at which the scan stays beside the text (styles.css)
+  var ROOMY_REM = 48;          // from this width a page link turns the scan here (styles.css)
 
   /* The last of `marks` (ascending numbers: heading tops, or the times in a
    * recording) at or before `at`; -1 when `at` comes before them all. */
@@ -37,10 +37,16 @@
     return found;
   }
 
-  /* Is the screen wide enough for the scan to stay beside the text
-   * (styles.css sets the two columns from 48rem)? */
-  function sideBySide(widthPx, remPx) {
-    return widthPx >= WIDE_REM * (remPx || 16);
+  /* Is the screen wide enough that a page link should turn the scan on this
+   * page, rather than open the picture (a phone)? */
+  function roomy(widthPx, remPx) {
+    return widthPx >= ROOMY_REM * (remPx || 16);
+  }
+
+  /* Do the words start to the right of the scan (an upright scan on a wide
+   * screen)? A wide scan, or the viewer at full width, has them under it. */
+  function sideBySide(scanRight, wordsLeft) {
+    return wordsLeft >= scanRight - 1;
   }
 
   /* Following along, as the passage being spoken changes or moves: `held`
@@ -63,14 +69,14 @@
   }
 
   if (typeof module === 'object' && module.exports) {
-    module.exports = { lastAtOrBefore: lastAtOrBefore, sideBySide: sideBySide,
+    module.exports = { lastAtOrBefore: lastAtOrBefore, roomy: roomy, sideBySide: sideBySide,
                        nextFollow: nextFollow, pageToRead: pageToRead };
     return;
   }
 
   function wide() {
     var rem = parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
-    return sideBySide(window.innerWidth, rem);
+    return roomy(window.innerWidth, rem);
   }
 
   /* "What it reads" beside the scan: its page links, the Transcription /
@@ -99,14 +105,19 @@
     }
 
     if (!scan) return;
+    function beside() {
+      return sideBySide(scan.root.getBoundingClientRect().right, section.getBoundingClientRect().left);
+    }
     var links = Array.prototype.slice.call(section.querySelectorAll('[data-scan-goto]'));
-    // Wide: the scan is in view beside the words, so the link turns it.
+    // Wide: the link turns the scan, and brings it into view when the words
+    // are under it rather than beside it.
     // Narrow: the link opens the page, as it does without script.
     links.forEach(function (a) {
       a.addEventListener('click', function (e) {
         if (!wide()) return;
         e.preventDefault();
         scan.show(Number(a.getAttribute('data-scan-goto')) + 1);
+        if (!beside() && scan.root.scrollIntoView) scan.root.scrollIntoView(true);
       });
     });
     if (!scroller || !links.length) return;
@@ -126,7 +137,7 @@
 
     // The scan turned: the words move to that page's part.
     function toPage(page) {
-      if (!wide()) return;
+      if (!beside()) return;
       var n = pages().indexOf(page);
       if (n < 0) return;
       light(n);
@@ -145,7 +156,7 @@
     // The words read: the scan turns to the page at the top of the box.
     var reading = false;
     scroller.addEventListener('scroll', function () {
-      if (!wide()) return;
+      if (!beside()) return;
       var now = Date.now();
       if (now < quietUntil) {
         // Our own glide is still sending scroll events (a slow machine draws it

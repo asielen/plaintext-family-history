@@ -272,7 +272,7 @@ class PrintSiteTests(unittest.TestCase):
         # record's scan is the record.
         block = _print_block(STYLES.read_text(encoding='utf-8'))
         self.assertRegex(block, r'main \.ws-frame img\s*\{[^}]*max-height:\s*8\.5in !important')
-        self.assertGreater(block.index('main .source-record .ws-frame img'),
+        self.assertGreater(block.index('.source-record .ws-item:first-child .ws-frame img'),
                            block.index('main img:not(.person-portrait)'))
 
     def test_a_turned_scan_prints_as_the_file_is(self):
@@ -294,8 +294,9 @@ class PrintSiteTests(unittest.TestCase):
         # the page), so paper needs no reordering: the frame is a plain block.
         self.assertRegex(block, r'\.source-frame\s*\{[^}]*display:\s*block')
         self.assertNotRegex(block, r'article\.source\s*\{[^}]*display:\s*flex')
-        self.assertRegex(block, r'main \.source-record \.ws-frame img\s*\{[^}]*max-height:\s*6in !important')
+        self.assertRegex(block, r'\.source-record \.ws-item:first-child \.ws-frame img\s*\{[^}]*max-height:\s*6\.4in !important')
         src = (ROOT / 'tools' / 'templates' / 'source.html').read_text(encoding='utf-8')
+        self.assertLess(src.index('class="source-head"'), src.index('class="source-record"'))
         self.assertIn('<p class="page-kind">', src)
         self.assertRegex(src, r'\n  <h1\b')   # a direct child of the article, so `order` reaches it
 

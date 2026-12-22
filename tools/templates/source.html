@@ -205,12 +205,15 @@
     frame: `side` is the family site's, drawn there alone (`shared_only`),
     and the preview's place for them under the frame is its own
     (`owner_only`), so one render holds both. -#}
-{% set side = has_record and not words_here and has_facts and not (workbench or source.has_play or source.summary) and (source.claims | length) <= 5 and (source.people_named | length) <= 5 %}
+{% set short_facts = (source.claims | length) <= 5 and (source.people_named | length) <= 5 %}
+{% set side = has_record and not words_here and has_facts and not (workbench or source.has_play or source.summary) and short_facts %}
 {% set facts_below = words_here and has_facts %}
 <article class="source">
-  {#- Two columns in one frame (P3): the title, the facts and the citation
-      first in the page, the record at the left on a wide screen. -#}
-  <div class="source-frame{% if has_record or reads_left %} has-record{% endif %}{% if side %}{% call shared_only() %} has-facts{% endcall %}{% endif %}{% if words_here %} has-reads{% endif %}{% if listen_here %} has-listen{% endif %}{% if reads_left %} reads-left{% endif %}{% if facts_below %} facts-below{% endif %}">
+  {#- The title across the page, then the record: a scan wider than tall
+      takes the whole width (`scan-wide`), and an upright one, or a player,
+      has the facts beside it on a wide screen. In the page the record comes
+      right after the title, so a phone shows it first. -#}
+  <div class="source-frame{% if has_record or reads_left %} has-record{% endif %}{% if side %}{% call shared_only() %} has-facts{% endcall %}{% endif %}{% if words_here %} has-reads{% endif %}{% if listen_here %} has-listen{% endif %}{% if reads_left %} reads-left{% endif %}{% if facts_below %} facts-below{% endif %}{% if source.scan_wide %} scan-wide{% endif %}{% if short_facts %} facts-short{% endif %}">
   <div class="source-head">
   <p class="page-kind">{{ source.kind_line }}</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ source.title }}</h1>
@@ -231,38 +234,10 @@
     <span>{{ source.suggested_count }} suggested claim{{ 's' if source.suggested_count != 1 else '' }} below wait{{ '' if source.suggested_count != 1 else 's' }} for <a href="{{ root_prefix }}/review">review</a></span>{% endif %}
   </div>
   {% endif %}
-
-  <dl class="meta">
-    {% if source.date %}<dt>{{ icon('date') }}Date</dt><dd>{{ source.date }}</dd>{% endif %}
-    {%- if source.newspaper %}
-    <dt>{{ icon('source') }}Newspaper</dt><dd>{{ source.newspaper }}</dd>{% endif %}
-    {% if source.repository %}<dt>{{ icon('archive') }}{{ source.repository_label }}</dt><dd>{{ source.repository }}</dd>{% endif %}
-    {% if source.reliability %}<dt>{{ icon('research') }}{{ source.reliability_label }}</dt><dd>{{ source.reliability }}</dd>{% endif %}
-    {% if source.places %}<dt>{{ icon('place') }}{{ 'Place' if source.places | length == 1 else 'Places' }}</dt><dd>{{ source.places | join(' · ') }}</dd>{% endif %}
-    {#- Every other place it names, folded away when there are many (#872). -#}
-    {%- if source.places_mentioned %}
-    <dt>{{ icon('place') }}Places mentioned</dt><dd>{% if source.places_mentioned | length > 5 %}<details><summary>{{ source.places_mentioned | length }} places</summary>{{ source.places_mentioned | join(' · ') }}</details>{% else %}{{ source.places_mentioned | join(' · ') }}{% endif %}</dd>{% endif %}
-    {#- The event this record is evidence for, linked to its page (P11). -#}
-    {%- if source.events %}
-    <dt>{{ icon('event') }}{{ 'Event' if source.events | length == 1 else 'Events' }}</dt><dd>{{ source.events | join(', ') }}</dd>{% endif %}
-    {#- The same record filed again as its own source (`copy_of:`): one
-        record, held in two places. -#}
-    {%- if source.copies %}
-    <dt>{{ icon('source') }}{{ 'Another copy of this record' if source.copies | length == 1 else 'Other copies of this record' }}</dt><dd>{{ source.copies | join(', ') }}</dd>{% endif %}
-  </dl>
-
-  {#- How to cite the record, in a soft box with a small Copy button (shown
-      once vendor/fha-source.js runs). -#}
-  {% if source.citation %}
-  <div class="cite-box">
-    <p class="cite-text" data-cite-text>{{ source.citation }}</p>
-    <span class="cite-copy" data-cite-copy hidden>{{ parts.icon_button('copy', 'Copy the citation') }}<span class="cite-copied" aria-live="polite"></span></span>
-  </div>
-  {% endif %}
   </div>
 
   {#- The record column (P1): the scan on the shared viewer's dark table
-      (_viewer.html, vendor/fha-viewer.js), its tools on it, arrows and a
+      (_viewer.html, vendor/fha-viewer.js), its tools in a strip above it, arrows and a
       strip through the pages of a longer record, the page in view kept in the
       address, the zoom and the turn kept as the pages turn. With no scan, the
       record's words take this place. Without script the first page shows
@@ -293,6 +268,38 @@
   </div>
   </div>
   {% endif %}
+  {#- Key facts and the citation: under a scan that takes the whole width,
+      beside an upright one. -#}
+  <div class="source-about">
+  <dl class="meta">
+    {% if source.date %}<dt>{{ icon('date') }}Date</dt><dd>{{ source.date }}</dd>{% endif %}
+    {%- if source.newspaper %}
+    <dt>{{ icon('source') }}Newspaper</dt><dd>{{ source.newspaper }}</dd>{% endif %}
+    {% if source.repository %}<dt>{{ icon('archive') }}{{ source.repository_label }}</dt><dd>{{ source.repository }}</dd>{% endif %}
+    {% if source.reliability %}<dt>{{ icon('research') }}{{ source.reliability_label }}</dt><dd>{{ source.reliability }}</dd>{% endif %}
+    {% if source.places %}<dt>{{ icon('place') }}{{ 'Place' if source.places | length == 1 else 'Places' }}</dt><dd>{{ source.places | join(' · ') }}</dd>{% endif %}
+    {#- Every other place it names, folded away when there are many (#872). -#}
+    {%- if source.places_mentioned %}
+    <dt>{{ icon('place') }}Places mentioned</dt><dd>{% if source.places_mentioned | length > 5 %}<details><summary>{{ source.places_mentioned | length }} places</summary>{{ source.places_mentioned | join(' · ') }}</details>{% else %}{{ source.places_mentioned | join(' · ') }}{% endif %}</dd>{% endif %}
+    {#- The event this record is evidence for, linked to its page (P11). -#}
+    {%- if source.events %}
+    <dt>{{ icon('event') }}{{ 'Event' if source.events | length == 1 else 'Events' }}</dt><dd>{{ source.events | join(', ') }}</dd>{% endif %}
+    {#- The same record filed again as its own source (`copy_of:`): one
+        record, held in two places. -#}
+    {%- if source.copies %}
+    <dt>{{ icon('source') }}{{ 'Another copy of this record' if source.copies | length == 1 else 'Other copies of this record' }}</dt><dd>{{ source.copies | join(', ') }}</dd>{% endif %}
+  </dl>
+
+  {#- How to cite the record, in a soft box with a small Copy button (shown
+      once vendor/fha-source.js runs). -#}
+  {% if source.citation %}
+  <div class="cite-box">
+    <p class="cite-text" data-cite-text>{{ source.citation }}</p>
+    <span class="cite-copy" data-cite-copy hidden>{{ parts.icon_button('copy', 'Copy the citation') }}<span class="cite-copied" aria-live="polite"></span></span>
+  </div>
+  {% endif %}
+  </div>
+
   {#- What this record says and who it names: in the column beside the
       record so the facts are in the first screen, or under the record and
       its words, and before the words in the page. -#}

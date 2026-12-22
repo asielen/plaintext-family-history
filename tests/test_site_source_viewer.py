@@ -162,6 +162,9 @@ class RecordViewerPageTests(_Record):
         links = re.findall(r'<a href="([^"]+\.jpg)" data-viewer-show="(\d)"', film)
         self.assertEqual([n for _, n in links], ['1', '2', '3'])
         self.assertEqual(len({h for h, _ in links}), 3)
+        # The tools stand in a strip above the picture, never over it.
+        self.assertLess(page.index('class="ws-bar"'), page.index('class="ws-tools"'))
+        self.assertLess(page.index('data-viewer-download'), page.index('class="ws-stage"'))
         # The tools that need script are hidden until it runs; full size is a link.
         self.assertRegex(page, r'data-viewer-zoom="in" hidden>')
         self.assertRegex(page, r'<a class="ib ib-dark" href="[^"]+\.jpg"[^>]*data-viewer-download="">')
@@ -762,10 +765,77 @@ class RecordFullWidthAndDownloadTests(_Record):
         self.press(cdp, '[data-viewer-wide]')
         cdp.wait_for("document.querySelector('.ws').classList.contains('is-wide')", 20, 'full width')
         cdp.paper()
-        got = json.loads(cdp.value("""JSON.stringify({tools: getComputedStyle(document.querySelector('.ws-tools')).display,
+        got = json.loads(cdp.value("""JSON.stringify({tools: getComputedStyle(document.querySelector('.ws-bar')).display,
             shift: getComputedStyle(document.querySelector('.ws')).marginLeft})"""))
         self.assertEqual(got['tools'], 'none')
         self.assertEqual(got['shift'], '0px')               # the sheet is not pulled out of its margins
+
+
+class ScanShapeTests(unittest.TestCase):
+    """Which records show their scan across the whole page."""
+
+    def wide(self, *sizes):
+        return site._scans_lie_wide([{'size': size} for size in sizes])
+
+    def test_a_ledger_is_wide_and_a_certificate_or_a_square_is_not(self):
+        self.assertTrue(self.wide((1600, 1000)))
+        self.assertFalse(self.wide((1000, 1600)))
+        self.assertFalse(self.wide((1000, 1000)))
+
+    def test_most_of_the_pages_decide_and_the_first_on_a_tie(self):
+        self.assertFalse(self.wide((900, 500), (600, 900), (600, 900)))
+        self.assertTrue(self.wide((900, 500), (600, 900)))
+        self.assertFalse(self.wide((600, 900), (900, 500)))
+
+    def test_a_picture_of_unknown_size_has_no_say(self):
+        self.assertFalse(self.wide(None, (0, 0)))
+        self.assertFalse(self.wide())
+        self.assertTrue(self.wide(None, (900, 500)))
+
+
+@unittest.skipUnless(site._PIL_AVAILABLE and CHROME, 'Pillow or Chrome is not installed')
+class RecordLayoutTests(_Record):
+    """Where the parts of a record's page sit, measured in a real browser:
+    the title across the page, the scan first, the tools above the picture."""
+
+    def boxes(self, size, width=1440, phone=False):
+        page = self.seed(size=size)
+        cdp = Cdp(CHROME, width=width, height=900, shared=True)
+        self.addCleanup(cdp.close)
+        if phone:
+            cdp.phone(width, 844)
+        cdp.open((self.out / 'sources' / f'{SID}.html').as_uri())
+        return page, json.loads(cdp.value("""JSON.stringify((function () { var out = {};
+            [['frame', '.source-frame'], ['head', '.source-head'], ['scan', '.source-record .ws'], ['about', '.source-about'],
+             ['facts', '.source-facts'], ['words', '.source-reads'], ['tools', '.ws-bar'], ['stage', '.ws-stage']].forEach(function (p) {
+              var r = document.querySelector(p[1]).getBoundingClientRect();
+              out[p[0]] = {l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top + scrollY), b: Math.round(r.bottom + scrollY)}; });
+            return out; }()))"""))
+
+    def test_a_wide_scan_takes_the_page_with_everything_else_under_it(self):
+        page, b = self.boxes((900, 600))
+        self.assertIn(' scan-wide', page)
+        self.assertEqual((b['scan']['l'], b['scan']['r']), (b['frame']['l'], b['frame']['r']))
+        self.assertGreaterEqual(b['scan']['t'], b['head']['b'])
+        self.assertLessEqual(b['tools']['b'], b['stage']['t'])      # the tools never cover the picture
+        for above, below in (('scan', 'about'), ('about', 'facts'), ('facts', 'words')):
+            self.assertGreaterEqual(b[below]['t'], b[above]['b'], below)
+
+    def test_an_upright_scan_keeps_two_columns_in_its_favour(self):
+        page, b = self.boxes((600, 900))
+        self.assertNotIn(' scan-wide', page)
+        self.assertEqual((b['head']['l'], b['head']['r']), (b['frame']['l'], b['frame']['r']))
+        self.assertGreaterEqual(b['about']['l'], b['scan']['r'])
+        self.assertGreaterEqual(b['words']['l'], b['scan']['r'])
+        share = (b['scan']['r'] - b['scan']['l']) / (b['frame']['r'] - b['frame']['l'])
+        self.assertAlmostEqual(share, 0.6, delta=0.03)
+        self.assertLessEqual(b['tools']['b'], b['stage']['t'])
+
+    def test_a_phone_reads_title_scan_facts_then_words(self):
+        _, b = self.boxes((600, 900), 390, True)
+        self.assertLessEqual(b['tools']['b'], b['stage']['t'])
+        for above, below in (('head', 'scan'), ('scan', 'about'), ('about', 'facts'), ('facts', 'words')):
+            self.assertGreaterEqual(b[below]['t'], b[above]['b'], below)
 
 
 @unittest.skipUnless(site._PIL_AVAILABLE and CHROME, 'Pillow or Chrome is not installed')

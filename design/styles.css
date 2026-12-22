@@ -1252,7 +1252,7 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .photo-strip figcaption { font-size: var(--text-xs); color: var(--muted); font-style: italic; margin-top: var(--space-1); }
 
 /* A photo's own page, a workshop (TOOLING 12, "Photo pages"): one framed
-   block, the picture on a dark table at the left with its tools on it, the
+   block, the picture on a dark table at the left with its tools over it, the
    inspector at the right, the versions in a strip along the bottom. The
    table is dark in both themes, so a photo always sits on the same ground;
    paper prints it white. The viewer (_viewer.html, vendor/fha-viewer.js) is
@@ -1290,8 +1290,9 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
    table's own room). The table never scrolls by itself: a plain wheel or
    swipe scrolls the page; a zoomed picture moves by dragging or the arrow
    keys (vendor/fha-viewer.js). */
-.ws-viewport { position: absolute; inset: 0; display: flex; overflow: hidden; padding: 3.25rem 3rem 2.75rem;
+.ws-viewport { position: absolute; inset: 0; display: flex; overflow: hidden; padding: var(--space-4);
                container-type: size; touch-action: pan-x pan-y; }
+.ws-arrow ~ .ws-viewport { padding-inline: 3rem; }   /* room for the arrows beside the picture */
 .ws-viewport.is-zoomed { touch-action: none; }
 .ws-viewport:focus-visible { outline: 2px solid var(--table-ink); outline-offset: -4px; }
 .ws-item { margin: auto; max-width: 100%; }
@@ -1306,7 +1307,11 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .ws-viewport.is-zoomed .ws-frame { max-width: none; }
 .ws-viewport.is-zoomed .ws-frame img { max-width: none; max-height: none; }
 .ws-viewport.is-dragging { cursor: grabbing; user-select: none; }
-.ws-tools { position: absolute; z-index: 2; top: var(--space-2); right: var(--space-2); display: flex; gap: var(--space-1); }
+/* The tools in a strip of their own over the picture, so none ever covers a
+   word of a zoomed page; at its left, which picture is in view. */
+.ws-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); flex: none;
+          padding: var(--space-1) var(--space-2); background: var(--table-edge); }
+.ws-tools { display: flex; gap: var(--space-1); margin-left: auto; }
 .ws-arrow { position: absolute; z-index: 2; top: 50%; transform: translateY(-50%); display: flex; align-items: center;
             justify-content: center; width: 2.25rem; height: 3rem; padding: 0; border: 1px solid rgb(255 255 255 / 0.3);
             border-radius: var(--radius-md); background: rgb(0 0 0 / 0.55); color: #fff; cursor: pointer; }
@@ -1316,6 +1321,7 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .ws-arrow.is-next { right: var(--space-2); }
 .ws-chip { position: absolute; z-index: 2; left: var(--space-2); bottom: var(--space-2); margin: 0; padding: 2px var(--space-2);
            border-radius: var(--radius-sm); background: rgb(0 0 0 / 0.7); color: #fff; font-size: var(--text-xs); }
+.ws-bar .ws-chip { position: static; padding: 0 var(--space-1); background: none; font-size: var(--text-sm); }
 .ws-film { list-style: none; margin: 0; padding: var(--space-2) var(--space-3); display: flex; gap: var(--space-3);
            overflow-x: auto; background: var(--table-edge); max-width: none; }
 .ws-film li { margin: 0; flex: none; }
@@ -1429,7 +1435,8 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
   .ws-body { display: contents; }   /* the strip of versions sits right under the picture */
   .ws .ws-table { order: 1; } .ws .ws-film { order: 2; } .ws .insp { order: 3; }
   .insp { max-height: none; overflow: visible; border-left: 0; border-top: 1px solid var(--rule); }
-  .ws-viewport { padding: 3rem 2.75rem 2.5rem; }
+  .ws-viewport { padding: var(--space-3); }
+  .ws-arrow ~ .ws-viewport { padding-inline: 2.75rem; }
 }
 @media (max-width: 30rem) {
   .ws-top { font-size: var(--text-xs); padding-inline: var(--space-2); }
@@ -1439,6 +1446,7 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 @media (pointer: coarse) {
   .ws-tools .ib, .popup .ib { width: 2.75rem; height: 2.75rem; }
   .ws-arrow { width: 2.75rem; }
+  .ws-arrow ~ .ws-viewport { padding-inline: 3.5rem; }
 }
 /* Full width (vendor/fha-viewer.js): the box breaks out of the page's column
    to the window's width, in place, so the page above and below keeps its
@@ -1453,12 +1461,7 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
   .ws.is-wide, .source-record .ws.is-wide { width: var(--ws-w, auto); max-width: none;
                 margin-left: calc(-1 * var(--ws-shift, 0px));
                 border-left-width: 0; border-right-width: 0; border-radius: 0; }
-  .ws.is-wide .ws-table .ws-stage { aspect-ratio: auto; height: 90vh; max-height: 90vh; }
-}
-@media screen and (min-width: 48rem) {
-  .source-frame.has-record.has-wide-viewer { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
-  .source-frame.has-record.has-wide-viewer .source-head, .source-frame.has-record.has-wide-viewer .source-record, .source-frame.has-record.has-wide-viewer .source-facts, .source-frame.has-record.has-wide-viewer .source-reads { grid-column: 1; grid-row: auto; }
-  .source-frame.has-record.has-wide-viewer .record-hold { position: static; }
+  .ws.is-wide .ws-table .ws-stage { aspect-ratio: auto; height: calc(94vh - 3.25rem); max-height: none; }
 }
 @media (max-width: 39.99rem) {
   .ws-tools [data-viewer-wide] { display: none !important; }
@@ -1698,16 +1701,22 @@ body.popup-open { overflow: hidden; }
    column (see "A source page's frame", below), and "What it reads" beside it
    (the right column from 48rem, under the scan on a phone). */
 .source-record .ws { margin: 0; }
+/* The scan is what the reader came for: as tall as the window has room for
+   with its tools and the strip of pages in view. */
+.source-record .ws-table .ws-stage { max-height: max(16rem, calc(100vh - 9rem)); }
 article.source .source-reads h2 { margin-top: 0; }
 .source-reads .reads-scroll:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .source-reads .transcript { max-width: none; }
 .source-reads .reads-scroll > .transcript > :first-child { margin-top: 0; }
+/* Words under a wide scan keep the reading width; a table of columns may use
+   the page's. */
+.scan-wide .source-reads .transcript > :not(pre) { max-width: var(--measure-prose); }
 /* With the scan beside it the words scroll inside their own box, as tall as
    the table (about 70% of the screen), so a long text never pushes the page
    far past the scan; the script turns the scan as they are read. A soft
    shadow shows at the edge that has more, as the inspector's does. */
 @media (min-width: 48rem) {
-  .source-frame.has-reads .reads-scroll { max-height: min(62vh, 36rem); overflow-y: auto; padding-right: var(--space-3);
+  .source-frame.has-reads:not(.scan-wide) .reads-scroll { max-height: min(62vh, 36rem); overflow-y: auto; padding-right: var(--space-3);
     background:
       linear-gradient(var(--paper) 30%, transparent) top / 100% 2rem no-repeat local,
       linear-gradient(transparent, var(--paper) 70%) bottom / 100% 2rem no-repeat local,
@@ -1878,39 +1887,58 @@ article.source .source-reads h2 { margin-top: 0; }
 .cite-copy { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 .cite-copy[hidden] { display: none; }
 .cite-copied { color: var(--muted); font-style: italic; }
-/* A source page's frame: the title, the facts and the citation in the
-   right column, then what the record says and who it names; the scan in the
-   left, one grid; with a typed text, its words ("What it reads") take the
-   right column under the citation and the facts go under the frame, full
-   width. In the
-   page the title comes first, so a screen reader and a phone meet it before
-   the record; the columns put the record at the left from 48rem. The charm or tag beside the title hangs in the gap between
-   the columns, which is wide enough for it from 80rem. */
+/* A source page's frame: the title across the page, then the record. A scan
+   wider than tall (`scan-wide`) takes the whole width, with Key facts and
+   the citation side by side under it, then what the record says and who it
+   names, then its words. An upright scan has the facts beside it from 48rem,
+   about 60 to 40 in its favour once there is room (64rem), and with a typed
+   text its words follow them there while the facts go under both, full
+   width. With no scan the words take the scan's place. In the page the order
+   is always title, record, facts, words, so a phone shows the scan first and
+   reaches the facts before a long text. */
 .source-frame { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); margin: 0 0 var(--space-6); }
-.source-head h1 { font-size: var(--text-xl); margin: var(--space-1) 0 var(--space-3); }
-.source-head dl.meta { margin: var(--space-4) 0; max-width: none; }
+.source-head h1 { font-size: clamp(var(--text-xl), 3.4vw, var(--text-2xl)); margin: var(--space-1) 0 0; max-width: none; }
+.source-about > :first-child { margin-top: 0; }
+.source-about > :last-child { margin-bottom: 0; }
+.source-about dl.meta { margin: 0 0 var(--space-4); max-width: none; }
 @media (min-width: 48rem) {
-  .source-frame.has-record { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start;
-                             column-gap: var(--space-6); }
-  .source-frame.has-record .source-head { grid-column: 2; grid-row: 1; }
-  .source-frame.has-record .source-record { grid-column: 1; grid-row: 1; }
-  /* The record spans both rows; the room it needs beyond the title and citation goes to the second row. */
-  .source-frame.has-facts, .source-frame.has-reads { grid-template-rows: auto 1fr; }
-  .source-frame.has-facts .source-record, .source-frame.has-reads .source-record { grid-row: 1 / span 2; }
-  .source-frame.has-facts .source-facts, .source-frame.has-reads .source-reads { grid-column: 2; grid-row: 2; }
-  /* With no scan and no player, the words take the left. */
-  .source-frame.reads-left .source-reads { grid-column: 1; grid-row: 1 / span 2; }
-  /* With words in the frame, what the record says and who it names come
-     under both columns, full width (and before the words in the page, so a
-     phone reaches them first). */
-  .source-frame.facts-below { grid-template-rows: auto 1fr auto; }
-  .source-frame.facts-below .source-facts { grid-column: 1 / -1; grid-row: 3; }
-  /* The scan stays beside the words while they scroll: it holds its place
-     in its column, down to the end of the words. */
-  .source-frame.has-reads .source-record { align-self: stretch; }
-  .source-frame.has-reads .record-hold { position: sticky; top: var(--space-4); }
+  .source-frame.has-record:not(.scan-wide) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start;
+                                             column-gap: var(--space-6); }
+  .source-frame.has-record:not(.scan-wide) .source-head { grid-column: 1 / -1; grid-row: 1; }
+  .source-frame.has-record:not(.scan-wide) .source-record { grid-column: 1; grid-row: 2; }
+  .source-frame.has-record:not(.scan-wide) .source-about { grid-column: 2; grid-row: 2; }
+  /* The record spans both rows; the room it needs beyond the facts goes to the second. */
+  .source-frame.has-facts:not(.scan-wide), .source-frame.has-reads:not(.scan-wide) { grid-template-rows: auto auto 1fr; }
+  .source-frame.has-facts:not(.scan-wide) .source-record,
+  .source-frame.has-reads:not(.scan-wide) .source-record { grid-row: 2 / span 2; }
+  .source-frame.has-facts:not(.scan-wide) .source-facts,
+  .source-frame.has-reads:not(.scan-wide) .source-reads { grid-column: 2; grid-row: 3; }
+  .source-frame.has-reads.reads-left:not(.scan-wide) .source-reads { grid-column: 1; grid-row: 2 / span 2; }
+  .source-frame.facts-below:not(.scan-wide) { grid-template-rows: auto auto 1fr auto; }
+  .source-frame.facts-below:not(.scan-wide) .source-facts { grid-column: 1 / -1; grid-row: 4; }
+  /* An upright scan stays beside the words while they scroll: it holds its
+     place in its column, down to the end of the words. */
+  .source-frame.has-reads:not(.scan-wide) .source-record { align-self: stretch; }
+  .source-frame.has-reads:not(.scan-wide) .record-hold { position: sticky; top: var(--space-4); }
   /* A recording's words sit beside its player: no need for the way to them. */
   .source-frame.has-listen .player-words { display: none; }
+  /* Under a wide scan: Key facts and the citation in two halves, and so what
+     the record says and who it names while both lists are short. */
+  .scan-wide .source-about, .scan-wide.facts-short .source-facts {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: var(--space-5) var(--space-6);
+    align-items: start; }
+  .scan-wide .source-about dl.meta, .scan-wide .cite-box { margin: 0; }
+  .scan-wide.facts-short .source-facts h2 { margin-top: 0; }
+}
+@media (min-width: 64rem) {
+  .source-frame.has-record:not(.scan-wide):not(.has-listen) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+}
+/* The viewer at full width: everything in one column, after the rules above
+   so it wins over the places they give. */
+@media screen and (min-width: 48rem) {
+  .source-frame.has-record.has-wide-viewer:not(.scan-wide) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .source-frame.has-record.has-wide-viewer:not(.scan-wide) > * { grid-column: 1; grid-row: auto; }
+  .source-frame.has-record.has-wide-viewer:not(.scan-wide) .record-hold { position: static; }
 }
 /* A recording's player where a scan would show, and the way to its words. */
 .source-player { margin: 0 0 var(--space-3); padding: var(--space-4); background: var(--surface);
@@ -1918,7 +1946,6 @@ article.source .source-reads h2 { margin-top: 0; }
 .source-player audio { display: block; width: 100%; }
 .source-player figcaption { margin-top: var(--space-2); font-size: var(--text-sm); color: var(--ink-soft); }
 .player-words, .record-photo-link { margin: var(--space-2) 0 0; font-size: var(--text-sm); }
-@media (min-width: 80rem) { .source-frame.has-record { column-gap: var(--space-8); } }
 /* The sections of the page are a step under the frame's title, at every width. */
 article.source h2 { font-size: var(--text-lg); margin-top: var(--space-6); }
 /* A proof argument's own parts (The question, The evidence ...) sit under
@@ -3582,7 +3609,7 @@ table.family-children th:nth-child(2) { width: 38%; }
   .wb-bar, .wb-add, .wb-fix, .wb-record, .wb-pointer, .wb-fill, .wb-fill-note,
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
   .wb-add-hint, audio, .play-from, .page-menu,
-  .cite-copy, .household-open, .ws-tools, .ws-arrow, .ws-chip, .ws-hint, .ws-film, .ws-top, .popup,
+  .cite-copy, .household-open, .ws-bar, .ws-arrow, .ws-chip, .ws-hint, .ws-film, .ws-top, .popup,
   .text-tools, .follow-along, .tr-page-link,
   .gallery-map, .home-examples, [data-featured-another], .print-page, .date-notation-link,
   .skip-link, .photo-strip-more, .badge-legend-note { display: none !important; }
@@ -3668,9 +3695,10 @@ table.family-children th:nth-child(2) { width: 38%; }
   .source-frame { display: block; }
   .source-frame .record-hold { position: static; }
   .player-words { display: none; }
-  .source-head h1 { margin-bottom: var(--space-4); break-after: avoid; }
+  .source-head { break-after: avoid; }
   .source-step { display: none; }
-  main .source-record .ws-frame img { max-height: 6in !important; }
+  .source-frame > * + * { margin-top: var(--space-4); }
+  .source-record .ws-item:first-child .ws-frame img { max-height: 6.4in !important; }
   /* The family tree stays whole on its sheet, fitted to the paper's width
      (the drawing scales with its own proportions). */
   .ptree-body svg { break-inside: avoid; }

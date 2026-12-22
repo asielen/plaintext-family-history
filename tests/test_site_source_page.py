@@ -907,7 +907,7 @@ class ReadAlongsideTests(_SourcePage):
                   text='Dear sister')
         self.build()
         page = self.page('s-eeeeeeeeee')
-        self.assertIn('source-frame has-record has-reads reads-left facts-below"', page)
+        self.assertIn('source-frame has-record has-reads reads-left facts-below', page)
         self.assertNotIn('class="source-record"', page)
         self.assertIn('>What it reads</h2>', page)
         # What the record says comes before its words in the page.
@@ -1139,10 +1139,15 @@ class SourceScriptTests(unittest.TestCase):
         return json.loads(r.stdout)
 
     def test_the_words_and_the_scan_turn_together_only_where_they_sit_side_by_side(self):
-        # A phone (390px) has the scan above the words: turning it would do
-        # nothing the reader can see, so the page links open the page instead.
-        self.assertEqual(self.node('[s.sideBySide(390, 16), s.sideBySide(767, 16), '
-                                   's.sideBySide(768, 16), s.sideBySide(1200, 20)]'),
+        # Words that start right of an upright scan turn with it; words under a
+        # wide one (or under the full-width viewer) do not.
+        self.assertEqual(self.node('[s.sideBySide(700, 732), s.sideBySide(700, 700), '
+                                   's.sideBySide(1140, 80)]'), [True, True, False])
+
+    def test_a_page_link_turns_the_scan_here_except_on_a_phone(self):
+        # A phone (390px) opens the picture of the page instead.
+        self.assertEqual(self.node('[s.roomy(390, 16), s.roomy(767, 16), '
+                                   's.roomy(768, 16), s.roomy(1200, 20)]'),
                          [False, False, True, True])
 
     def test_following_along_stops_once_the_reader_scrolls_away(self):
@@ -1179,12 +1184,12 @@ class RecordViewerStyleTests(unittest.TestCase):
                 self.assertNotIn(old, self.css)
 
     def test_the_words_scroll_inside_a_box_only_beside_the_scan(self):
-        m = re.search(r'@media \(min-width: 48rem\) \{\s*\.source-frame\.has-reads \.reads-scroll \{([^}]*)\}', self.css)
+        m = re.search(r'@media \(min-width: 48rem\) \{\s*\.source-frame\.has-reads:not\(\.scan-wide\) \.reads-scroll \{([^}]*)\}', self.css)
         self.assertTrue(m)
         self.assertIn('overflow-y: auto', m.group(1))
         self.assertIn('max-height', m.group(1))
-        # The words take the right column, under the title and citation.
-        self.assertRegex(self.css, r'\.source-frame\.has-reads \.source-reads \{ grid-column: 2; grid-row: 2; \}')
+        # The words take the right column, under Key facts and the citation.
+        self.assertRegex(self.css, r'\.source-frame\.has-reads:not\(\.scan-wide\) \.source-reads \{ grid-column: 2; grid-row: 3; \}')
 
     def test_paper_prints_every_page_upright_and_the_words_in_full(self):
         block = re.sub(r'/\*.*?\*/', '', _print_css(), flags=re.S)

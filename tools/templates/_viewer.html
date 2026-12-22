@@ -1,6 +1,6 @@
 {#- The picture viewer (docs/DESIGN.md, "Viewer"): a picture on a dark
-    table with its tools on it (face tags, rotate, zoom out, zoom in, fit,
-    full width, download), small arrows at its edges, a caption under it inside the
+    table with its tools in a strip above it (face tags, rotate, zoom
+    out, zoom in, fit, full width, download), small arrows at its edges, a caption under it inside the
     same dark frame, a strip along the bottom through its pictures, and a
     chip saying which one is in view ("Back · 3 of 3"). A photo's page uses
     it for its versions; a record's page can use it for its scans, as pages.
@@ -67,7 +67,10 @@
 
 {%- macro stage(items, noun='version', faces=false, label='The picture', rotate=false) -%}
 <div class="ws-table">
-<div class="ws-stage" data-viewer-stage style="--ar: {{ _ar(items[0]) }}">
+<div class="ws-bar">
+  {%- if items | length > 1 %}
+  <p class="ws-chip" data-viewer-chip aria-live="polite">{% if items[0].label == 'Page 1' %}Page 1 of {{ items | length }}{% else %}{{ items[0].label }} · 1 of {{ items | length }}{% endif %}</p>
+  {%- endif %}
   <div class="ws-tools" role="toolbar" aria-label="Picture tools">
     {%- if faces %}
     {{ parts.icon_button('faces', 'Face tags', pressed=true, data={'viewer-faces': ''}, tone='dark', hidden=true) }}
@@ -81,6 +84,8 @@
     {{ parts.icon_button('full-width', 'Full width', title='Make the viewer full width', pressed=false, data={'viewer-wide': ''}, tone='dark', hidden=true) }}
     {{ parts.icon_button('download', 'Download this picture', tone='dark', href=items[0].full or items[0].src, download=true, data={'viewer-download': ''}) }}
   </div>
+</div>
+<div class="ws-stage" data-viewer-stage style="--ar: {{ _ar(items[0]) }}">
   {%- if items | length > 1 %}
   <button type="button" class="ws-arrow is-prev" data-viewer-step="-1" aria-label="Previous {{ noun }}" title="Previous {{ noun }}" hidden>{{ icon('prev') }}</button>
   <button type="button" class="ws-arrow is-next" data-viewer-step="1" aria-label="Next {{ noun }}" title="Next {{ noun }}" hidden>{{ icon('next') }}</button>
@@ -96,9 +101,6 @@
     </figure>
     {%- endfor %}
   </div>
-  {%- if items | length > 1 %}
-  <p class="ws-chip" data-viewer-chip aria-live="polite">{% if items[0].label == 'Page 1' %}Page 1 of {{ items | length }}{% else %}{{ items[0].label }} · 1 of {{ items | length }}{% endif %}</p>
-  {%- endif %}
 </div>
 {%- set captioned = items | selectattr('caption') | list %}
 {%- set with_others = items | selectattr('others') | list %}
