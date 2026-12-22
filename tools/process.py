@@ -1189,6 +1189,7 @@ def _scaffold_text(
     people_names: dict[str, str] | None = None,
     physical_location: str | None = None,
     links: LinkWriter | None = None,
+    needs_info: str | None = None,
 ) -> str:
     """Render a §14 source record as text, ready to write.
 
@@ -1213,6 +1214,10 @@ def _scaffold_text(
 
     `physical_location` is who keeps the paper original of a scan (SPEC
     A.6), written as `{holder, as_of}` with this month as `as_of`.
+
+    `needs_info` is why the item still needs its details (`_sidecar_needs_info`):
+    the record is marked with it, so `fha lint` and `fha report` keep listing
+    the source until he has described it.
 
     `people` is a validated list of P-ids from `--people`; they land in the
     record's `people:` field (each a file-name link when fha.yaml says
@@ -1291,6 +1296,8 @@ def _scaffold_text(
         lines.append('files:')
         for entry in file_entries:
             lines += _render_scaffold_file_entry(entry)
+    if needs_info:
+        lines += ['needs_info: true', f'needs_info_reason: {_yaml_inline(needs_info)}']
     lines += [
         f'created: {_today()}',
         '---',
@@ -2007,6 +2014,14 @@ def _sidecar_flag(sidecar_meta: dict, key: str) -> bool:
     return sidecar_meta.get(key) in (True, 'true')
 
 
+def _sidecar_needs_info(sidecar_meta: dict) -> str | None:
+    """Why the inbox item still needs its details, when its notes say it does
+    (`needs_info: true`, written by `fha capture --ingest`), else None."""
+    if not _sidecar_flag(sidecar_meta, 'needs_info'):
+        return None
+    return _sidecar_str(sidecar_meta, 'needs_info_reason') or 'came in without its details'
+
+
 def _sidecar_external_links(sidecar_meta: dict) -> list[dict]:
     """A sidecar's `external_links:` hint as a list of `{url, accessed}` dicts.
 
@@ -2605,6 +2620,7 @@ def process_document(
         source_date=source_date or _sidecar_source_date(sidecar_meta, sidecar.name if sidecar else file_path.name),
         provenance=_sidecar_str(sidecar_meta, 'provenance'),
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
         stem=file_path.stem if _slugify(file_path.stem) != final_slug else None,
         physical_location=holder,
     )
@@ -2811,6 +2827,7 @@ def process_pointer_only(
         provenance=_pointer_provenance(sidecar_meta),
         external_links=external_links,
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
     )
 
     if dry_run:
@@ -2953,6 +2970,7 @@ def process_photo(
         provenance=_sidecar_str(sidecar_meta, 'provenance'),
         people=people or None,
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
         people_names=record_display_names(archive_root, people or []),
         links=link_writer(archive_root, fha_config),
     )
@@ -3179,6 +3197,7 @@ def process_photo_group(
         provenance=_sidecar_str(sidecar_meta, 'provenance'),
         people=people or None,
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
         people_names=record_display_names(archive_root, people or []),
         links=link_writer(archive_root, fha_config),
     )
@@ -4027,6 +4046,7 @@ def process_bundle(
         # page by the addresses in its record's frontmatter, could lose it.
         external_links=_sidecar_external_links(sidecar_meta),
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
+        needs_info=_sidecar_needs_info(sidecar_meta),
     )
     if first_move is not None:
         text, moved_lines = _rewrite_file_line(

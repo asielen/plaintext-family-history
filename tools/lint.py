@@ -123,6 +123,7 @@ from _lib import (
     PLACE_FREE_TEXT_FIELDS,
     SOURCE_FREE_TEXT_FIELDS,
     INBOX_NOTES_FREE_TEXT_FIELDS,
+    source_needs_details,
     INBOX_PROCESSED_DIRNAME,
     text_fields_cut_by_hash,
     claim_is_parked,
@@ -10570,6 +10571,7 @@ def run_lint(
     # never move the exit code, left out of `--changed`.
     leads = [] if scoped else _leads_to_check(registry)
     registry.lap('leads to check')
+    needs_details = [] if scoped else sources_needing_details(registry)
 
     # Hand-authored id-less records: reported as auto-mintable (not E002/E010), so
     # a human's pre-machine record is surfaced and completable, never silently lost.
@@ -10593,7 +10595,8 @@ def run_lint(
         ok=(n_errors == 0),
         exit_code=exit_code,
         data={'n_errors': n_errors, 'n_warnings': n_warnings, 'progress': progress,
-              'wc_note': wc_note, 'backlog': backlog, 'leads': leads, 'mintable': mintable,
+              'wc_note': wc_note, 'backlog': backlog, 'leads': leads,
+              'needs_details': needs_details, 'mintable': mintable,
               'site_notes': site_notes, 'index_notes': index_notes,
               'changed_note': changed_note, 'timings': list(registry.timings.items())},
         messages=[finding_to_message(f) for f in findings],
@@ -10689,6 +10692,12 @@ def _cmd_lint(result: Result, archive_root: Path, use_json: bool = False,
             print('\nLeads to check (informational, not errors):')
             for line in leads:
                 print(f'  - {line}')
+        needs_details = data.get('needs_details') or []
+        if needs_details:
+            print('\nSources needing details (informational, not errors):')
+            for line in needs_details:
+                print(f'  - {line}')
+            print(f'  {NEEDS_DETAILS_HINT}')
         site_notes = data.get('site_notes') or []
         if site_notes:
             print('\nThe family site (informational, not errors):')
@@ -10927,6 +10936,30 @@ def _leads_to_check(registry: Registry) -> list[str]:
     only teach him to ignore lint. Sorted by kind then person name so the
     output is the same on every run."""
     return [line for _name, line in sorted(_sex_from_name_leads(registry))]
+
+
+# What to do about a source in the list below; `fha report` prints it too.
+NEEDS_DETAILS_HINT = ('A source leaves this list once it has a title of its own (`fha source set-title`) and a date '
+                      'or a claim. If its file name says enough, run `fha source clear-needs-info <s-id>`.')
+
+
+def sources_needing_details(registry: Registry) -> list[str]:
+    """One line per source still waiting to be described (SPEC §14
+    `needs_info:`), by title. INFORMATIONAL, like the leads above: a photo
+    he dropped in and has not described yet is no mistake. Shared with
+    `fha report`."""
+    lines = []
+    for sid, meta in registry.source_meta.items():
+        why = source_needs_details(meta, registry.source_claims.get(sid))
+        if why is None:
+            continue
+        files = meta.get('files') if isinstance(meta.get('files'), list) else []
+        names = [str(f['file']).replace('\\', '/').rsplit('/', 1)[-1]
+                 for f in files if isinstance(f, dict) and f.get('file')]
+        title = optional_scalar(meta.get('title')) or 'no title'
+        shown = f' ({", ".join(names)})' if names else ''
+        lines.append(f'{title}, {fmt_id_display(sid)}{shown}: {why}')
+    return sorted(lines, key=str.casefold)
 
 
 def _needs_sourcing_backlog(registry: Registry) -> list[str]:

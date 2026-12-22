@@ -233,6 +233,8 @@ from _lib import (
     PNG_SIGNATURE as _PNG_SIGNATURE,
     jpeg_picture_hash as _jpeg_picture_hash,
     png_picture_hash as _png_picture_hash,
+    JPEG_PICTURE_SCHEME,
+    PNG_PICTURE_SCHEME,
     CACHE_SCHEMA_KEY,
     EXIT_CLEAN,
     EXIT_FAILURE,
@@ -437,8 +439,9 @@ _JPEG_SUFFIXES = frozenset({'.jpg', '.jpeg', '.jpe', '.jfif'})
 _PNG_SUFFIXES = frozenset({'.png'})
 # Versioned: a value stored under an older rule (the v1/v2 64 KiB windows,
 # #220 rounds 1-4) is never compared with one made by this rule.
-_JPEG_SCHEME = 'jpeg-picture-v3'
-_PNG_SCHEME = 'png-picture-v3'
+# The names live in _lib, because `fha capture --ingest` looks these up too.
+_JPEG_SCHEME = JPEG_PICTURE_SCHEME
+_PNG_SCHEME = PNG_PICTURE_SCHEME
 # Each scan's BACKFILL - fingerprinting rows the catalog already holds without
 # one, chiefly after the schema-2 upgrade - spends at most this long inside
 # `_photo_fingerprint`; past it, the rest stay unknown and the next scan

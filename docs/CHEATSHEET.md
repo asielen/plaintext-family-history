@@ -63,6 +63,7 @@ fha metrics                   # who still lacks a birth, census or marriage reco
 fha metrics "Ann Smith"       # one person's checks in detail, by name or p-id
 fha compare p-aaaa --fact birth   # every record about his birth side by side, to see where they disagree
 fha repositories --place Fairview --year 1860 --record birth   # which archives and record sites hold it, with cost
+fha source clear-needs-info s-aaaa   # its file name says enough: stop listing it as needing details
 fha source new --type proof-argument --title "When Thomas was born"   # start a written proof argument
 fha event new --title "Hartley-Cole wedding" --kind wedding --subjects p-aaaa,p-bbbb --claim c-aaaa --dry-run   # gather one wedding's records into one event (subjects: whose event it is)
 fha event add e-aaaa --source s-aaaa   # add another record of that day to the event

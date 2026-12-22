@@ -2186,6 +2186,7 @@ two records of one piece of evidence into one.
   fha source set-display-title s-2b3c4d5e6f "Title for relatives" [--clear]
   fha source set-display-note s-2b3c4d5e6f "A sentence for relatives" [--clear]
   fha source restrict s-2b3c4d5e6f [--off]
+  fha source clear-needs-info s-2b3c4d5e6f
   fha source merge s-2b3c4d5e6f s-7q2x9c4m1k
 
 new starts a written proof argument as a source record with no file; note
@@ -2199,7 +2200,8 @@ a documents-root file, the tool-mediated fix for a stray tag `fha lint
 image (its front, not its back), the fix `fha doctor` names; set-title
 renames the record's title; set-display-title and set-display-note write
 the title and the sentence a relative reads on the site; restrict keeps a source out of what you share (a
-privacy change); merge folds the
+privacy change); clear-needs-info takes the "needs details" mark off a source
+that came in as a bare file; merge folds the
 second source into the first (files, claims, notes) and removes its record.
 ```
 
@@ -2449,6 +2451,29 @@ still shows it, so run `fha site --full` before you share it again (a quick
 | `--off` | Take the restriction off (the source may be shared again). |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the one-line change without writing. |
+
+### `fha source clear-needs-info`
+
+Take the "needs details" mark off a source.
+
+```text
+Take the "needs details" mark off a source.
+
+  fha source clear-needs-info s-2b3c4d5e6f --dry-run
+  fha source clear-needs-info s-2b3c4d5e6f
+
+A photo or PDF that came in with only its file name is marked needs_info: true,
+and `fha lint` and `fha report` list it until it is described. Give it a title
+(`fha source set-title`) and a date or a claim, and it leaves the list by
+itself. Use this when the file name already says enough. Only the needs_info:
+and needs_info_reason: lines are removed.
+```
+
+| Argument | What it does |
+|---|---|
+| `s-id` | The source to change (e.g. s-2b3c4d5e6f). |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
 
 ### `fha source merge`
 

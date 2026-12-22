@@ -2,7 +2,7 @@
 
 **Who this is for:** developers building or extending the *intake* side of the `fha` tool suite: anything that puts material into an archive's inbox for `fha process` to turn into a source. To use the archive, start with [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md).
 
-**Version 2.90, companion to SPEC.md v2.90 and TOOLING.md v2.90 (versions track the SPEC).**
+**Version 2.92, companion to SPEC.md v2.92 and TOOLING.md v2.92 (versions track the SPEC).**
 
 This document defines one thing first and everything else after it: **what a source waiting in the inbox looks like**, and how `fha process` reads it (§1). That shape is the contract. A person dropping a scan and typing a note, the `fha capture` engine (§2), the browser companion (§5), a script someone writes for their own scanner: each is only a front end, and **any front end that produces the §1 shape is conforming**. SPEC.md §12.1 states what a source stub is; TOOLING.md §13b names the `fha capture` engine; this document specifies the contract and the engine in enough detail to build a new front end in any language.
 
@@ -62,6 +62,8 @@ A folder that holds no `notes.md` is not a bundle: `fha process` treats it as a 
 | `asset_elsewhere` | `true` on a pointer-only stub | lets a notes file with no companion file mint a record with no `files:`; without it a lone notes file is refused as a likely mistake |
 | `asset_path` | where a must-never-move file lives, exactly as the person typed it | folded into `provenance:` as "Original not copied into the archive - last known location: …" |
 | `asset_path_absolute` | the same path, resolved | written by `fha capture --path` for a person reading the stub; not copied into the record, since a machine-specific path does not belong in a file that travels |
+| `needs_info` | `true` when the item came in with only a file name for a title (§6) | the record's `needs_info: true` (SPEC §14) |
+| `needs_info_reason` | why, in one line | the record's `needs_info_reason:` |
 | `files` / `roles` | per-file hints, bundle folders only (§1.3) | each file's entry in the record's `files:` inventory |
 | `attach_to` | an existing source's s-id, bundle folders only | the files join that source instead of a new one being minted: filed and named as for a new source but under that s-id, none of them made its main file, each listed in its `files:`, and the notes added to its `## Notes` with the bundle's title and citation. The source keeps its type and everything else it says, so `--type` and `--date` are refused, as is a bundle marked `restricted` joining a source that is not, and a bundle whose site data does not name a FamilySearch film image within two of one that source holds on the same film (so a mistyped s-id cannot fold a different record in). A value that is not a source id, or names no source, stops processing before anything moves; in a lone notes file the key is refused, naming `--more`. Deleting the line files the bundle as a new source |
 
@@ -336,9 +338,17 @@ fha capture --ingest [DIR] [--dry-run]
 4. **Log** the capture in `notes/research-log.md` (§2.1).
 5. **Park** the staged bundle in `fha-inbox/.ingested/`, never hard-deleted.
 
+**Loose files.** A photo or PDF does not need a folder. A `.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`, `.heic` or `.pdf` lying directly in the staging folder comes in as an inbox item of its own: type `photo` for a picture and `other` for a PDF, title from the file name with dashes and underscores as spaces, and `needs_info: true` (SPEC §14) so it is not forgotten. Nothing else is guessed, and no search is logged. The original is parked in `.ingested/`. It waits in the inbox like everything else until `fha process` files it. When the staging folder is the archive's own inbox, its loose files are left alone: they have arrived already.
+
+- **Left in place and named with the reason, on every run:** a file of another kind, an empty one, one that cannot be read, one that is not a photo or PDF inside (an error page saved as `.jpg`), and one still being copied (its size or time changes while it is watched for a second). The run ends with exit 1.
+- **Not mentioned:** `Thumbs.db`, `desktop.ini`, hidden files, the add-on's batch lists and ledgers, and an unfinished `.crdownload`, `.part` or `.tmp` download, which comes in once it is complete.
+- **Duplicates.** A file the archive already holds is not brought in again. It is moved to `.not-filed/`, and one line says where the other copy is, and whether only the caption or keywords can differ; the run ends with exit 1. To bring it in anyway, use `fha process` on it from the archive's inbox. Compared, in order: the files of this run, the documents folder, the inbox with `inbox/processed/`, the photo library, and the loose files parked by earlier runs. Two files match when their bytes match, when a JPEG or PNG has the same picture data (so a keyword or caption changes nothing), or when a filed PDF begins with exactly the dropped one's bytes (a keyword is added at a PDF's end).
+- **What it costs.** Only a file whose size fits is opened, and similar-sized pictures are read for at most 30 seconds a run (exact copies are always compared). The photo library is never read: it is looked up in the photo catalog (`fha photoindex`), and the output gives the catalog's date, or says the library was not checked because there is no catalog.
+- **What it can miss.** A TIFF or HEIC is matched only byte for byte, so one whose filed copy carries a keyword is recognised only while its original is still in `inbox/processed/` or `.ingested/`.
+
 `--dry-run` reports which bundles, which recipe each matched and which stub each would become, and writes nothing. A bundle already in `.ingested/` is skipped, so re-running after an interruption is safe. A malformed bundle (nothing in it to file, unreadable `capture.json`, a listed asset missing, a file still locked by the browser) is reported with its fix and left in place; one bundle's failure never stops the others. A capture of a photo shared to someone's Ancestry tree that holds no picture is never filed; it is set aside once in `fha-inbox/.not-filed/` and said so.
 
-Because nothing sweeps automatically, **`fha doctor` reminds the human**: when the staging folder holds un-ingested bundles it reports `staged captures: N bundle(s) … waiting  next: run \`fha capture --ingest\``. It speaks only when the staging folder exists.
+Because nothing sweeps automatically, **`fha doctor` reminds the human**: when the staging folder holds un-ingested bundles or loose photos and PDFs it reports `staged captures: N item(s) … waiting  next: run \`fha capture --ingest\``. It speaks only when the staging folder exists.
 
 **Working copy (SPEC §12.4):** `--ingest` writes only to `inbox/` and reads no originals, so it works on a `WORKING_COPY` machine; captures made while travelling sweep into the inbox to carry back.
 
@@ -364,7 +374,7 @@ These bind every front end and the engine alike:
 | Engine `fha capture` (paste, recipes, generic, stub, search log) | **built** ([`tools/capture.py`](tools/capture.py)) |
 | `fha capture --path` (§2.6) | **built** (`run_capture_path`; `fha process` reads `asset_path`) |
 | Recipes: Ancestry, FamilySearch, Newspapers.com, West Virginia Archives, WikiTree, Find a Grave, Internet Archive + generic | **built** ([`tools/capture_recipes/`](tools/capture_recipes/)) |
-| `fha capture --ingest` (§6) and the `fha doctor` nudge | **built** (`run_ingest`; [`tools/doctor.py`](tools/doctor.py)) |
+| `fha capture --ingest` (§6), loose files, and the `fha doctor` nudge | **built** (`run_ingest`, `_ingest_loose_files`; [`tools/doctor.py`](tools/doctor.py)) |
 | Browser companion (§5) | **built** ([`browser-companion/`](browser-companion/)); copied into every archive at `.fha/browser-companion/` |
 | Native-messaging host (§5.7) | **built** (`fha capture --host` / `--install-host`; off by default in the extension) |
 | Seen It (§5.8) | **built** ([`seen-it/`](seen-it/)) |
