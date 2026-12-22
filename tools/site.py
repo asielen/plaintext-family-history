@@ -18745,17 +18745,18 @@ class _SiteBuilder:
             # By marriage when the children have more than one other
             # parent the page names: "4 · with Arthur Penrose: Paul, Mary
             # Ann and James; with Harold Lindqvist: Joan".
+            spouses = {normalize_id(str(o)) for o, t in family.items() if t['kind'] == 'spouse'}
             groups: dict[str, list[str]] = {}
             for k in self._by_life(kids):
-                # The child's other parent by birth: a stepmother who
-                # raised him is not whom he was born to.
-                others = [normalize_id(str(x['other_id'])) for x in self.conn.execute(
-                    "SELECT DISTINCT r.other_id FROM relationships r "
-                    "LEFT JOIN claims c ON c.id = r.claim_id "
-                    "WHERE r.person_id = ? AND r.rel = 'parent' "
-                    "AND LOWER(COALESCE(c.subtype, '')) NOT IN ('step', 'foster', 'adoptive') "
-                    "ORDER BY r.other_id", (k,))
-                    if normalize_id(str(x['other_id'])) != pid]
+                # The child's other parent, as the family tree seats him: a
+                # husband or wife who is his parent by birth, else whoever is
+                # tied to him the way the person is. So a stepmother is not
+                # whom he was born to, and the woman who bore an adopted
+                # child is not named as if she had him with his adopter.
+                natures = {normalize_id(str(p)): n for p, n in self._shown_parent_natures(k).items()}
+                mine = natures.pop(pid, None)
+                others = ([o for o, n in natures.items() if n is None and o in spouses]
+                          or [o for o, n in natures.items() if n == mine])
                 others = [o for o in others if o in self.person_meta and (
                     not self._withholds(lambda: self._person_is_redacted(self.person_meta[o])))]
                 groups.setdefault(others[0] if len(others) == 1 else '', []).append(k)

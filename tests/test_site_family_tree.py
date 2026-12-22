@@ -640,6 +640,30 @@ class TwoMarriagesTests(_TreeBase):
                     for b in c['children'] if b['name'] == 'Joan Lindqvist')
         self.assertEqual(joan['tie'], 'adopted')
 
+    def _children_fact(self, pid):
+        page = self._page(pid)
+        row = page[page.index('>Children<'):]
+        return ' '.join(re.sub(r'<[^>]+>', '', row[:row.index('</dd>')]).split())
+
+    def test_key_facts_groups_an_adopted_child_as_the_tree_does(self):
+        # Ann Vale bore Joan; Ida and Harold adopted her. Ida's Key facts
+        # read "with Ann Vale: Joan", as if the two women had a child.
+        self._family()
+        self._seed_person('p-6200000000', 'Ann Vale', surname='Vale', sex='F')
+        self._parent(self.JOAN, 'p-6200000000')
+        self._retie(self.JOAN, self.IDA, ('c-j1aaaaaaaa', 'adoptive', 0))
+        self._retie(self.JOAN, self.HAROLD, ('c-j2aaaaaaaa', 'adoptive', 0))
+        self._run(linked=False)
+        fact = self._children_fact(self.IDA)
+        self.assertNotIn('Ann Vale', fact)
+        self.assertRegex(fact, r'with Harold Lindqvist: [^;]*Joan')
+
+    def test_key_facts_puts_a_husbands_child_she_adopted_with_him(self):
+        self._family()
+        self._retie(self.JOAN, self.IDA, ('c-j1aaaaaaaa', 'adoptive', 0))
+        self._run(linked=False)
+        self.assertRegex(self._children_fact(self.IDA), r'with Harold Lindqvist: [^;]*Joan')
+
     def test_one_stepchild_is_a_child_not_children(self):
         # Ida's first husband Arthur had one son before her: three marriages
         # put the caption that names the parent under the line.
