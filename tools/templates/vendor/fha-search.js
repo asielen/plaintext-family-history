@@ -315,8 +315,9 @@
   /* The people and places whose names are close to what was typed and that
    * `found` (search()'s answer to the same query) does not already hold:
    * every word typed starts a word of the name, is a nickname for one or is
-   * a slip away from one ("Hartly"). A married surname counts too, so "Peggy
-   * Hartley" finds Margaret Cole who married a Hartley. Nearest first, then
+   * a slip away from one ("Hartly"). A married surname or an occupation counts
+   * too, so "Peggy Hartley" finds Margaret Cole who married a Hartley and "Tom
+   * bookkeeper" finds Thomas who kept the books. Nearest first, then
    * in the list's own order. Each result carries `near`, the words of the
    * name it was found by, for setting them in bold. A name's words repeat
    * all through a big family, so each is measured against a typed word once,
@@ -348,7 +349,7 @@
             if (d < best) { best = d; at = own[j]; }
           }
           if (best === Infinity) {
-            var aside = asideOf(w.forms, entry.m);
+            var aside = asideOf(w.forms, entry.m) || asideOf(w.forms, entry.o);
             if (!aside) return;
             best = 0;
             note = note || aside;

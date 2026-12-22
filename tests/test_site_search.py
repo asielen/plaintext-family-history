@@ -539,7 +539,6 @@ class ContentTests(_Base):
                          (self.out / 'search.html').read_text(encoding='utf-8'))
 
 
-@unittest.skipUnless(shutil.which('node'), 'node is not installed')
 class OccupationTests(_Base):
     """"Bookkeeper" finds Thomas Hartley when his page says it, and the file
     says nothing of the work of anyone it should be careful of."""
@@ -594,7 +593,24 @@ class OccupationTests(_Base):
                          [('Thomas Edward Hartley', 'Bookkeeper, Plains Junction Railroad')])
         self.assertNotIn('o', got['people'][0])
 
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_a_nickname_and_the_work_together_find_him_as_a_close_match(self):
+        self.seed()
+        self.build()
+        r = subprocess.run(['node', '-e', 'const s = require(process.argv[1]);'
+                            'const data = JSON.parse(require("fs").readFileSync(0, "utf8"));'
+                            'const found = s.search(data, "Tom bookkeeper");'
+                            'process.stdout.write(JSON.stringify([found.people, '
+                            's.closeMatches(data, "Tom bookkeeper", found).people]));', str(SEARCH_JS)],
+                           input=json.dumps(self.data()), capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        exact, close = json.loads(r.stdout)
+        self.assertEqual(exact, [])
+        self.assertEqual([(p['name'], p['married']) for p in close],
+                         [('Thomas Edward Hartley', 'Bookkeeper, Plains Junction Railroad')])
 
+
+@unittest.skipUnless(shutil.which('node'), 'node is not installed')
 class QueryTests(_Base):
     """The query side, run in node over a real build's search file."""
 
@@ -665,10 +681,11 @@ class QueryTests(_Base):
     def test_a_name_joined_or_split_at_an_apostrophe_finds_her(self):
         self.person(MARGARET, "Mary O'Brien")
         self.build()
-        for typed in ('OBrien', "O'Brien", 'O Brien', 'brien', 'mary obr'):
+        # The list shows the name with a book's apostrophe; a phone types that one.
+        for typed in ('OBrien', "O'Brien", 'O’Brien', 'O Brien', 'brien', 'mary obr'):
             with self.subTest(typed):
                 self.assertEqual([p['name'] for p in self.query(typed)['people']],
-                                 ["Mary O'Brien"])
+                                 ['Mary O’Brien'])
 
     def test_a_two_letter_name_that_folds_to_one_letter_is_found(self):
         self.person(MARGARET, 'Soon Yi')

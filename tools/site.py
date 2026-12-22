@@ -35567,17 +35567,19 @@ class _SiteBuilder:
         titles: no claim values, prose or citations that could carry
         something private with them. The one claim read is an occupation the
         person's own page already gives (`_search_occupations`), and only
-        of someone who has died and is not restricted, in every build. On a shared build an entry has to pass
-        two gates. The site's: a page exists for it (`person_pages`,
-        `source_pages`, decided once in `prepare()`) and, for a married
-        name, the spouse and the marriage tie are shown on the page
-        (`_person_is_redacted`, `_claim_row_is_publishable`,
-        `_has_public_claim`). And the shared export reader every non-site
-        export asks (`_lib.export_privacy`, `person_withheld`,
-        `public_source_sql`): living, unknown, restricted and by-request
-        people, private records and private claims stay out. The two agree
-        today; asking both means a future slip in one cannot put a name in
-        a file nobody can take back. Nothing counts who was left out.
+        of someone who has died and is not restricted, in every build.
+
+        On a shared build an entry has to pass two gates. The site's: a page
+        exists for it (`person_pages`, `source_pages`, decided once in
+        `prepare()`) and, for a married name, the spouse and the marriage
+        tie are shown on the page (`_person_is_redacted`,
+        `_claim_row_is_publishable`, `_has_public_claim`). And the shared
+        export reader every non-site export asks (`_lib.export_privacy`,
+        `person_withheld`, `public_source_sql`): living, unknown, restricted
+        and by-request people, private records and private claims stay out.
+        The two agree today; asking both means a future slip in one cannot
+        put a name in a file nobody can take back. Nothing counts who was
+        left out.
 
         A married partner's surname finds a person ("Hartley" finds
         Margaret Cole), with no guess about who took whose name. One
