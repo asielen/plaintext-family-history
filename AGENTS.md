@@ -233,6 +233,9 @@ fha person estimate <p-id> --birth|--death …      provisional, unsourced vital
 fha person set-sex <p-id> M|F|intersex|unknown    correct the one fact Ahnentafel placement
                             reads; ends with the `fha views brackets` nudge
                             (brackets reads the placement out of the index)
+fha person set-external-reviewed <p-id> SITE [--date DATE] [--id ID] | --from-file ROWS.csv --yes
+                            the day a person was last looked at on WikiTree, FamilySearch, ...
+                            (external_reviewed:); stamp each look, a page found or not
 fha person tag <p-id> --add|--remove TAG | --list   a person's own labels (tags:); reuses the
                             archive's spelling, flags a near miss; never edit `tags:` by hand
 fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list   other names (nickname,
@@ -329,6 +332,8 @@ fha find --json <ID|text>    machine-readable result list ([{id,type,label,detai
 fha find --sounds-like "NAME"   people whose names sound like NAME in any spelling
 fha find --spelling-groups   surnames that sound alike (Hartley, Hartly), advisory, changes nothing
                             (Daitch-Mokotoff; Jan also finds John); a hint, never a merge
+fha find --not-looked-at-since DATE [--site SITE]   people whose pages on other sites were last
+                            looked at before DATE, or never; read it before a pass over a site
 fha relate <p-A> <p-B>       how two people are related: blood, tie by marriage (in-law, step), path,
                             and how much DNA such relatives usually share
 fha relate --cm <N>          which relationships N shared cM fits (several; never a percentage)

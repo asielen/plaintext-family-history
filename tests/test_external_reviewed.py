@@ -1,0 +1,531 @@
+"""
+When someone last looked at an ancestor's page on another site: the
+`external_reviewed:` field (SPEC A.7), the verb that writes it one person at a
+time or from a file, the list of people to look at again, the merge, the lint
+line, and the promise that none of it leaves the archive.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime
+import io
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import fha  # noqa: E402
+import lint  # noqa: E402
+import person  # noqa: E402
+import test_confirm_merge as merge_fixture  # noqa: E402
+from _lib import read_record  # noqa: E402
+
+THOMAS = 'p-de957bcda1'      # has wikitree Hartley-6084 and an ancestry id
+SUSAN = 'p-s5a8g87at3'       # no ids
+LOUISA = 'p-nf819w33dy'      # no ids
+TODAY = datetime.date.today()
+
+
+def day(back: int) -> str:
+    return (TODAY - datetime.timedelta(days=back)).isoformat()
+
+
+def said(result) -> str:
+    return '\n'.join(m.text for m in result.messages)
+
+
+def run_cli(*argv: str, stdin: str = '') -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+            mock.patch('sys.stdin', io.StringIO(stdin)):
+        code = fha.main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+class ArchiveCase(unittest.TestCase):
+    """The people of example-archive, copied fresh for each test."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / 'archive'
+        self.root.mkdir()
+        shutil.copy(REPO / 'example-archive' / 'fha.yaml', self.root)
+        shutil.copytree(REPO / 'example-archive' / 'people', self.root / 'people')
+
+    def path(self, pid: str) -> Path:
+        return next(p for p in self.root.rglob(f'*_{pid}.md') if '_view_' not in p.name)
+
+    def meta(self, pid: str) -> dict:
+        return read_record(self.path(pid))['meta']
+
+    def look(self, pid: str, site: str) -> str | None:
+        value = (self.meta(pid).get('external_reviewed') or {}).get(site)
+        return None if value is None else str(value)
+
+    def snapshot(self) -> dict[Path, bytes]:
+        return {p: p.read_bytes() for p in (self.root / 'people').rglob('*.md')}
+
+    def write_rows(self, *lines: str, header: str = 'person,site,site_id,date') -> Path:
+        path = self.root / 'looks.csv'
+        path.write_text('\n'.join([header, *lines]) + '\n', encoding='utf-8')
+        return path
+
+    def put(self, pid: str, block: str) -> None:
+        """Hand-type `block` into a person's header."""
+        path = self.path(pid)
+        text = path.read_bytes().decode('utf-8')
+        path.write_bytes(text.replace('\ntier:', f'\n{block}tier:', 1).encode('utf-8'))
+
+
+class OneLookTests(ArchiveCase):
+
+    def set(self, pid, site, **kw):
+        return person.run_set_external_reviewed(self.root, pid, site, **kw)
+
+    def test_today_is_written_under_the_ids_and_nothing_else_changes(self) -> None:
+        before = self.path(THOMAS).read_text(encoding='utf-8')
+        result = self.set(THOMAS, 'wikitree')
+        self.assertEqual((result.exit_code, result.data['status']), (0, 'ok'))
+        ancestry = '  ancestry: "382013742308/192837465"\n'
+        self.assertEqual(
+            self.path(THOMAS).read_text(encoding='utf-8'),
+            before.replace(ancestry,
+                           f'{ancestry}external_reviewed:\n  wikitree: {day(0)}\n'))
+        self.assertEqual(result.changed, [str(self.path(THOMAS))])
+
+    def test_a_date_with_no_id_says_no_page_is_on_record(self) -> None:
+        result = self.set(SUSAN, 'wikitree', day=day(3))
+        self.assertEqual(self.look(SUSAN, 'wikitree'), day(3))
+        self.assertNotIn('external_ids', self.meta(SUSAN))
+        self.assertIn('no page on record', said(result))
+
+    def test_newer_replaces_and_keeps_the_note_older_and_equal_are_ignored(self) -> None:
+        self.put(SUSAN, f'external_reviewed:\n  wikitree: {day(30)}  # two Susans there\n')
+        self.assertEqual(self.set(SUSAN, 'wikitree', day=day(5)).data['status'], 'ok')
+        self.assertIn(f'  wikitree: {day(5)}  # two Susans there\n',
+                      self.path(SUSAN).read_text(encoding='utf-8'))
+        before = self.snapshot()
+        for older in (day(40), day(5)):
+            result = self.set(SUSAN, 'wikitree', day=older)
+            self.assertEqual((result.exit_code, result.data['status']), (0, 'already'))
+            self.assertIn(f'stays at {day(5)}', said(result))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_missing_id_is_added_even_when_the_date_is_older(self) -> None:
+        self.set(SUSAN, 'familysearch', day=day(2))
+        result = self.set(SUSAN, 'familysearch', day=day(9), value='kwcd-4pq')
+        self.assertEqual(result.data['status'], 'ok')
+        self.assertEqual(self.meta(SUSAN)['external_ids'], {'familysearch': 'KWCD-4PQ'})
+        self.assertEqual(self.look(SUSAN, 'familysearch'), day(2))
+        # Ids first, then the dates, whichever was written first.
+        text = self.path(SUSAN).read_text(encoding='utf-8')
+        self.assertLess(text.index('external_ids:'), text.index('external_reviewed:'))
+
+    def test_a_different_id_is_never_replaced(self) -> None:
+        before = self.snapshot()
+        result = self.set(THOMAS, 'wikitree', value='Hartley-7')
+        self.assertEqual((result.exit_code, result.data['status']), (3, 'needs-replace'))
+        self.assertIn('Hartley-6084', said(result))
+        self.assertIn('--replace', said(result))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_same_ancestry_person_without_the_tree_is_the_same_id(self) -> None:
+        self.assertEqual(self.set(THOMAS, 'ancestry', value='192837465').data['status'], 'ok')
+        self.assertEqual(self.meta(THOMAS)['external_ids']['ancestry'], '382013742308/192837465')
+
+    def test_an_ancestry_id_that_names_the_tree_takes_the_place_of_the_bare_number(self) -> None:
+        self.put(SUSAN, f'external_ids:\n  ancestry: "55"  # her tree\n'
+                        f'external_reviewed:\n  ancestry: {day(1)}\n')
+        preview = self.set(SUSAN, 'ancestry', day=day(4), value='10/55', dry_run=True)
+        self.assertIn('ancestry id 55 is now 10/55', said(preview))
+        result = self.set(SUSAN, 'ancestry', day=day(4), value='10/55')
+        self.assertEqual((result.data['status'], result.data['id_added']), ('ok', '10/55'))
+        self.assertIn('ancestry id 55 is now 10/55', said(result))
+        self.assertEqual(self.meta(SUSAN)['external_ids'], {'ancestry': '10/55'})
+        self.assertIn('# her tree', self.path(SUSAN).read_text(encoding='utf-8'))
+        self.assertEqual(self.look(SUSAN, 'ancestry'), day(1))
+        for other in ('20/55', '10/56'):
+            self.assertEqual(self.set(SUSAN, 'ancestry', value=other).data['status'],
+                             'needs-replace')
+        self.assertEqual(self.meta(SUSAN)['external_ids'], {'ancestry': '10/55'})
+
+    def test_a_site_name_typed_in_quotes_is_updated_in_place(self) -> None:
+        for quote in ('"', "'"):
+            with self.subTest(quote):
+                self.setUp()
+                self.put(SUSAN, f'external_reviewed:\n  {quote}wikitree{quote}: {day(9)}\n')
+                self.assertEqual(self.set(SUSAN, 'wikitree', day=day(2)).data['status'], 'ok')
+                self.assertEqual(self.look(SUSAN, 'wikitree'), day(2))
+                text = self.path(SUSAN).read_text(encoding='utf-8')
+                self.assertEqual(text.count('wikitree'), 1)
+
+    def test_an_id_someone_else_holds_is_refused_naming_them(self) -> None:
+        before = self.snapshot()
+        result = self.set(SUSAN, 'wikitree', value='Hartley-6084')
+        self.assertEqual(result.data['status'], 'refused')
+        self.assertIn('Thomas Edward Hartley', said(result))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_dates_it_cannot_use_are_refused(self) -> None:
+        before = self.snapshot()
+        for bad in (day(-1), '12/3/2026', '2026-06', 'June', '', '2026-02-30', '20260603'):
+            with self.subTest(bad):
+                result = self.set(SUSAN, 'wikitree', day=bad)
+                self.assertEqual((result.exit_code, result.data['status']), (3, 'refused'))
+        self.assertIn('still to come', said(self.set(SUSAN, 'wikitree', day=day(-1))))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_hand_typed_date_nothing_can_read_is_left_alone(self) -> None:
+        for block in ('external_reviewed:\n  wikitree: June 2026\n',
+                      'external_reviewed: last June\n',
+                      f'external_reviewed: {{wikitree: {day(9)}}}\n',
+                      f'external_reviewed:\n  WikiTree: {day(9)}\n'):
+            with self.subTest(block):
+                original = self.path(LOUISA).read_bytes()
+                self.put(LOUISA, block)
+                before = self.path(LOUISA).read_bytes()
+                result = self.set(LOUISA, 'wikitree')
+                self.assertEqual(result.data['status'], 'refused', said(result))
+                self.assertIn('by hand', said(result))
+                self.assertEqual(self.path(LOUISA).read_bytes(), before)
+                self.path(LOUISA).write_bytes(original)
+
+    def test_windows_line_endings_are_kept(self) -> None:
+        path = self.path(SUSAN)
+        path.write_bytes(path.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
+        self.set(SUSAN, 'wikitree', value='Cole-1')
+        after = path.read_bytes()
+        self.assertEqual(after.count(b'\n'), after.count(b'\r\n'))
+        self.assertEqual(self.look(SUSAN, 'wikitree'), day(0))
+
+    def test_a_dry_run_shows_the_lines_and_writes_nothing(self) -> None:
+        before = self.snapshot()
+        result = self.set(SUSAN, 'wikitree', dry_run=True)
+        self.assertEqual((result.exit_code, result.data['status']), (0, 'dry-run'))
+        self.assertIn(f'+  wikitree: {day(0)}', said(result))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_merged_record_names_the_survivor(self) -> None:
+        self.put(SUSAN, f'status: merged\nmerged_into: {THOMAS}\n')
+        result = self.set(SUSAN, 'wikitree')
+        self.assertEqual(result.data['status'], 'merged')
+        self.assertIn(THOMAS, said(result))
+
+
+class FromFileTests(ArchiveCase):
+
+    def apply(self, *lines: str, **kw):
+        header = kw.pop('header', 'person,site,site_id,date')
+        return person.run_set_external_reviewed_from_file(
+            self.root, self.write_rows(*lines, header=header), **kw)
+
+    def test_a_log_is_applied_with_one_write_per_person(self) -> None:
+        with mock.patch.object(person, 'write_text_exact_atomic',
+                               wraps=person.write_text_exact_atomic) as write:
+            result = self.apply(
+                f'{THOMAS},wikitree,Hartley-6084,{day(9)}',
+                f'{THOMAS},familysearch,,{day(4)}',
+                '',
+                f'{THOMAS},familysearch,KWCD-4PQ,{day(8)}',
+                f'{SUSAN},WikiTree,,{day(1)}')
+        self.assertEqual(result.data['status'], 'ok', said(result))
+        self.assertEqual(write.call_count, 2)
+        self.assertEqual(self.look(THOMAS, 'wikitree'), day(9))
+        self.assertEqual(self.look(THOMAS, 'familysearch'), day(4))   # the newest row wins
+        self.assertEqual(self.meta(THOMAS)['external_ids']['familysearch'], 'KWCD-4PQ')
+        self.assertEqual(self.look(SUSAN, 'wikitree'), day(1))
+        self.assertEqual(self.apply(f'{SUSAN},wikitree,,{day(2)}').data['status'], 'already')
+
+    def test_columns_may_come_in_any_order_and_the_id_column_may_be_left_out(self) -> None:
+        self.apply(f'{day(1)},wikitree,{SUSAN}', header='Date,Site,Person')
+        self.assertEqual(self.look(SUSAN, 'wikitree'), day(1))
+
+    def test_every_bad_row_is_named_by_line_and_nothing_is_written(self) -> None:
+        before = self.snapshot()
+        result = self.apply(
+            f'{SUSAN},findagrave,,{day(1)}',                     # line 2, good
+            f'{THOMAS},wikitree,Hartley-7,{day(1)}',             # 3, another id on record
+            f'p-zzzzzzzzzz,wikitree,,{day(1)}',                  # 4, nobody
+            f'{SUSAN},wikitree,,12/3/2026',                      # 5, not year-month-day
+            f'{SUSAN},wikitree,,{day(-1)}',                      # 6, still to come
+            f'{SUSAN},familysearch,KWCD-4PQ,{day(1)}',           # 7, good on its own
+            f'{LOUISA},familysearch,KWCD-4PQ,{day(1)}',          # 8, the same page again
+            f'{LOUISA},wikitree,{day(1)}',                       # 9, a column short
+            f'{LOUISA},wikitree,https://example.org/A-1,{day(1)}')   # 10, an address
+        self.assertEqual((result.exit_code, result.data['status']), (3, 'refused'))
+        named = [int(line.split()[1].rstrip(':')) for line in said(result).splitlines()
+                 if line.startswith('  line ')]
+        self.assertEqual(named, [3, 4, 5, 6, 8, 9, 10])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_two_ids_for_one_person_and_site_are_refused(self) -> None:
+        result = self.apply(f'{SUSAN},wikitree,Cole-1,{day(2)}', f'{SUSAN},wikitree,Cole-2,{day(1)}')
+        self.assertEqual(result.data['status'], 'refused')
+        self.assertIn('line 3', said(result))
+        self.assertIn('Cole-1', said(result))
+
+    def test_one_page_given_to_two_people_is_refused_whatever_its_capitals(self) -> None:
+        before = self.snapshot()
+        result = self.apply(f'{SUSAN},wikitree,Cole-1,{day(1)}',
+                            f'{LOUISA},wikitree,cole-1,{day(1)}')
+        self.assertEqual((result.exit_code, result.data['status']), (3, 'refused'))
+        self.assertIn('line 3', said(result))
+        self.assertIn('One profile is one person', said(result))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_ancestry_id_with_its_tree_is_kept_in_either_row_order(self) -> None:
+        for ids in (('55', '10/55'), ('10/55', '55')):
+            with self.subTest(ids):
+                self.setUp()
+                result = self.apply(*(f'{SUSAN},ancestry,{i},{day(1)}' for i in ids))
+                self.assertEqual(result.data['status'], 'ok')
+                self.assertIn('ancestry id 10/55 added', said(result))
+                self.assertEqual(self.meta(SUSAN)['external_ids'], {'ancestry': '10/55'})
+
+    def test_a_file_it_cannot_read_is_refused_plainly(self) -> None:
+        for rows, header, words in (
+                ((), 'person,site,site_id,date', 'nothing under the first line'),
+                ((f'{SUSAN},wikitree,,{day(1)}',), 'person,site,siteid,date', 'name the columns'),
+                ((f'{SUSAN},wikitree,,{day(1)}',), f'{SUSAN},wikitree,,{day(1)}', 'name the columns'),
+                ((f'"{SUSAN},wikitree,,{day(1)}',), 'person,site,site_id,date', 'quote')):
+            with self.subTest(words):
+                result = self.apply(*rows, header=header)
+                self.assertEqual(result.data['status'], 'refused')
+                self.assertIn(words, said(result))
+        missing = person.run_set_external_reviewed_from_file(self.root, self.root / 'no.csv')
+        self.assertIn('there is no file', said(missing))
+
+    def test_a_write_that_fails_part_way_puts_the_first_file_back(self) -> None:
+        before = self.snapshot()
+        real, calls = person.write_text_exact_atomic, []
+
+        def second_fails(path, text):
+            calls.append(path)
+            if len(calls) == 2:
+                raise OSError('disk full')
+            real(path, text)
+        with mock.patch.object(person, 'write_text_exact_atomic', second_fails):
+            result = self.apply(f'{THOMAS},wikitree,,{day(1)}', f'{SUSAN},wikitree,,{day(1)}')
+        self.assertEqual((result.exit_code, result.data['status']), (3, 'refused'))
+        self.assertGreater(len(calls), 2)
+        self.assertEqual(result.changed, [])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_record_edited_while_it_asked_is_not_overwritten(self) -> None:
+        path = self.path(SUSAN)
+
+        def edit_then_yes(_preview):
+            path.write_bytes(path.read_bytes() + b'\nHis own new line.\n')
+            return True
+        result = self.apply(f'{THOMAS},wikitree,,{day(1)}', f'{SUSAN},wikitree,,{day(1)}',
+                            confirm=edit_then_yes)
+        self.assertEqual(result.data['status'], 'refused')
+        self.assertTrue(path.read_bytes().endswith(b'His own new line.\n'))
+        self.assertIsNone(self.look(THOMAS, 'wikitree'))
+
+    def test_the_command_asks_once_and_no_answer_is_a_no(self) -> None:
+        rows = str(self.write_rows(f'{SUSAN},wikitree,,{day(1)}'))
+        argv = ('person', 'set-external-reviewed', '--from-file', rows, '--root', str(self.root))
+        before = self.snapshot()
+        for stdin, extra in (('', ()), ('n\n', ()), ('', ('--dry-run',))):
+            code, out, _err = run_cli(*argv, *extra, stdin=stdin)
+            self.assertEqual(code, 0)
+            self.assertIn('Susan Cole', out)
+            self.assertEqual(self.snapshot(), before)
+        code, out, _err = run_cli(*argv, stdin='y\n')
+        self.assertEqual(code, 0)
+        self.assertEqual(out.count('last looked at'), 1)
+        self.assertEqual(self.look(SUSAN, 'wikitree'), day(1))
+        self.write_rows(f'{SUSAN},wikitree,,{day(0)}')
+        self.assertEqual(run_cli(*argv, '--yes')[0], 0)
+        self.assertEqual(self.look(SUSAN, 'wikitree'), day(0))
+
+    def test_a_file_and_a_person_together_are_refused(self) -> None:
+        for argv in ((THOMAS, 'wikitree', '--from-file', 'x.csv'), (THOMAS,), ()):
+            code, _out, err = run_cli('person', 'set-external-reviewed', *argv,
+                                      '--root', str(self.root))
+            self.assertEqual(code, 2)
+            self.assertIn('ERROR', err)
+
+
+class WhomToLookAtAgainTests(ArchiveCase):
+
+    def listed(self, since: str, *extra: str) -> list[tuple[str, str, str | None]]:
+        code, out, _err = run_cli('find', '--not-looked-at-since', since, '--json', *extra,
+                                  '--root', str(self.root))
+        self.assertEqual(code, 0)
+        return [(x['id'], x['site'], x['last_looked']) for x in json.loads(out)]
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.put(SUSAN, f'external_reviewed:\n  wikitree: {day(20)}\n  geni: {day(5)}\n')
+
+    def test_never_first_then_the_oldest_and_the_day_itself_counts_as_since(self) -> None:
+        self.assertEqual(self.listed(day(10)), [
+            (THOMAS, 'ancestry', None), (THOMAS, 'wikitree', None), (SUSAN, 'wikitree', day(20))])
+        self.assertEqual(self.listed(day(20), '--site', 'WikiTree'), [(THOMAS, 'wikitree', None)])
+        self.assertEqual(self.listed(day(19), '--site', 'geni'), [])
+
+    def test_merged_and_set_aside_people_are_left_out(self) -> None:
+        self.put(SUSAN, f'status: merged\nmerged_into: {LOUISA}\n')
+        aside = self.root / 'set-aside' / '2026-12-14_hartley'
+        aside.mkdir(parents=True)
+        shutil.move(self.path(THOMAS), aside)
+        self.assertEqual(self.listed(day(0)), [])
+
+    def test_a_date_that_cannot_be_read_counts_as_never(self) -> None:
+        self.put(LOUISA, 'external_reviewed:\n  wikitree: June 2026\n')
+        self.assertIn((LOUISA, 'wikitree', None), self.listed(day(10)))
+
+    def test_the_plain_list_names_the_page_and_the_day(self) -> None:
+        code, out, _err = run_cli('find', '--not-looked-at-since', day(10), '--root', str(self.root))
+        self.assertEqual(code, 0)
+        self.assertIn('2 people not looked at', out)
+        self.assertIn(f'Thomas Edward Hartley [{THOMAS}]  wikitree Hartley-6084  never', out)
+        self.assertIn(f'wikitree (no page on record)  last looked at {day(20)}', out)
+
+    def test_a_misspelt_site_never_reads_as_all_done(self) -> None:
+        _code, out, _err = run_cli('find', '--not-looked-at-since', day(10), '--site', 'wikitre',
+                                   '--root', str(self.root))
+        self.assertNotIn('Nobody to look at', out)
+        self.assertIn('Sites on record: ancestry, geni, wikitree', out)
+
+    def test_a_record_it_cannot_read_is_named(self) -> None:
+        self.path(LOUISA).write_bytes(b'---\nexternal_ids: [\n---\n')
+        code, _out, err = run_cli('find', '--not-looked-at-since', day(10), '--root', str(self.root))
+        self.assertEqual(code, 1)
+        self.assertIn(self.path(LOUISA).name, err)
+
+    def test_options_that_do_not_fit_are_refused(self) -> None:
+        for argv in (('--not-looked-at-since', 'June'), ('--site', 'wikitree'),
+                     ('--not-looked-at-since', day(1), '--kind', 'person'),
+                     ('--not-looked-at-since', day(1), '--limit', '0')):
+            with self.subTest(argv):
+                code, _out, err = run_cli('find', *argv, '--root', str(self.root))
+                self.assertEqual(code, 2)
+                self.assertIn('ERROR', err)
+
+
+class MergeTests(unittest.TestCase):
+    """The survivor keeps the newer day for each site, whoever had it."""
+
+    def merge(self, survivor: str, merged: str):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = merge_fixture.build_archive(Path(tmp.name))
+        paths = [next(root.rglob(f'hartley__*_{pid}.md'))
+                 for pid in (merge_fixture.SURVIVOR, merge_fixture.MERGED)]
+        for path, block in zip(paths, (survivor, merged)):
+            text = path.read_text(encoding='utf-8')
+            path.write_text(text.replace('created:', block + 'created:', 1), encoding='utf-8')
+        result = merge_fixture.run_merge(root)
+        self.assertEqual(result['status'], 'ok', said(result))
+        tomb = next(root.rglob('MERGED-INTO-*.md'))
+        return result, read_record(paths[0])['meta'], read_record(tomb)['meta']
+
+    @staticmethod
+    def days(meta: dict) -> dict:
+        return {k: str(v) for k, v in (meta.get('external_reviewed') or {}).items()}
+
+    def test_the_newer_day_wins_per_site(self) -> None:
+        mine = (f'external_reviewed:\n  wikitree: {day(9)}\n'
+                f'  familysearch: {day(2)}  # hints open\n')
+        theirs = (f'external_reviewed:\n  wikitree: {day(1)}\n'
+                  f'  familysearch: {day(8)}\n  ancestry: {day(7)}\n')
+        result, survivor, tomb = self.merge(mine, theirs)
+        self.assertEqual(self.days(survivor), {
+            'wikitree': day(1), 'familysearch': day(2), 'ancestry': day(7)})
+        self.assertNotIn('external_reviewed', tomb)
+        self.assertIn('2 newer day(s) last looked at', said(result))
+
+    def test_a_survivor_without_the_field_gains_it(self) -> None:
+        _result, survivor, tomb = self.merge('', f'external_reviewed: {{ancestry: {day(7)}}}\n')
+        self.assertEqual(self.days(survivor), {'ancestry': day(7)})
+        self.assertNotIn('external_reviewed', tomb)
+
+    def test_a_day_that_cannot_be_compared_stays_put_and_is_named(self) -> None:
+        for mine, theirs in (('June 2026', day(1)), (day(1), 'June 2026')):
+            with self.subTest(mine):
+                result, survivor, tomb = self.merge(
+                    f'external_reviewed:\n  wikitree: {mine}\n',
+                    f'external_reviewed:\n  wikitree: {theirs}\n')
+                self.assertEqual(self.days(survivor), {'wikitree': mine})
+                self.assertEqual(self.days(tomb), {'wikitree': theirs})
+                self.assertIn('external_reviewed: wikitree', said(result))
+
+    def test_words_where_the_survivor_should_list_sites_do_not_stop_the_merge(self) -> None:
+        result, survivor, tomb = self.merge(
+            'external_reviewed: last June\n',
+            f'external_reviewed:\n  wikitree: {day(1)}\n')
+        self.assertEqual(survivor['external_reviewed'], 'last June')
+        self.assertEqual(self.days(tomb), {'wikitree': day(1)})
+        self.assertIn('Each record keeps what it has', said(result))
+
+
+class LintTests(ArchiveCase):
+
+    def findings(self) -> list[str]:
+        found, _registry = lint._run_lint_core(self.root, {})
+        return [f'{f.code} {f.message}' for f in found if 'external_reviewed' in f.message]
+
+    def test_a_good_block_is_quiet(self) -> None:
+        self.put(SUSAN, f"external_reviewed:\n  wikitree: {day(0)}\n  geni: '{day(3)}'\n")
+        self.assertEqual(self.findings(), [])
+
+    def test_a_date_nothing_can_compare_is_one_plain_line_each(self) -> None:
+        self.put(SUSAN, f'external_reviewed:\n  wikitree: June 2026\n  geni: {day(-400)}\n')
+        self.put(LOUISA, 'external_reviewed: last June\n')
+        found = self.findings()
+        self.assertEqual(len(found), 3, found)
+        self.assertTrue(all(f.startswith('W109') for f in found), found)
+        self.assertEqual(len([f for f in found if 'year-month-day' in f]), 2, found)
+
+
+class NothingLeavesTheArchiveTests(unittest.TestCase):
+    """The days he looked at other sites are his research notes (SPEC A.7)."""
+
+    def test_no_site_packet_gedcom_or_wikitree_carries_them(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root, out = Path(tmp.name) / 'archive', Path(tmp.name) / 'out'
+        out.mkdir()
+        shutil.copytree(REPO / 'example-archive', root,
+                        ignore=shutil.ignore_patterns('generated', '.cache'))
+        # One known site and one nothing else mentions, both on an unusual day.
+        for site in ('wikitree', 'zzsite'):
+            result = person.run_set_external_reviewed(root, THOMAS, site, day='2019-04-17')
+            self.assertEqual(result.data['status'], 'ok')
+        for argv in (('index',),
+                     ('site', '--full', '--out', str(out / 'site')),
+                     ('site', '--full', '--linked', '--out', str(out / 'linked')),
+                     ('packet', THOMAS, '--include-research', '--no-photos', '-o', str(out / 'packet')),
+                     ('gedcom', '--all', '--out', str(out / 'tree.ged')),
+                     ('wikitree', THOMAS, '--out', str(out / 'wikitree.txt'))):
+            code, said_, err = run_cli(*argv, '--root', str(root))
+            self.assertIn(code, (0, 1), (argv, said_, err))
+        for archive in out.rglob('*.zip'):
+            zipfile.ZipFile(archive).extractall(out / f'{archive.stem}-unzipped')
+        texts = {p: p.read_bytes() for p in out.rglob('*') if p.is_file() and p.suffix != '.zip'}
+        names = {p.name for p in texts}
+        self.assertIn('tree.ged', names)
+        self.assertIn('wikitree.txt', names)
+        self.assertTrue([n for n in names if n.endswith(f'{THOMAS}.md')], 'no profile in the packet')
+        self.assertTrue((out / 'site' / 'index.html').exists())
+        leaks = [f'{p.relative_to(out)}: {word.decode()}' for p, data in texts.items()
+                 for word in (b'external_reviewed', b'zzsite', b'2019-04-17', b'17 April 2019')
+                 if word in data]
+        self.assertEqual(leaks, [])
+
+
+if __name__ == '__main__':
+    unittest.main()

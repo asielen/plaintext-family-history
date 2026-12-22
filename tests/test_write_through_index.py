@@ -174,6 +174,10 @@ class WriteCommandsKeepTheIndexFresh(_ArchiveCase):
         self.written('person', 'set-external-id', CODY, 'wikitree', 'Avery-1')
         self.assert_fresh()
 
+    def test_person_set_external_reviewed(self) -> None:
+        self.written('person', 'set-external-reviewed', CODY, 'wikitree', '--id', 'Avery-1')
+        self.assert_fresh()
+
     def test_person_rename(self) -> None:
         self.written('person', 'rename', CODY, 'Cody James Avery', '--keep-variant')
         self.assert_fresh()

@@ -165,6 +165,7 @@ from _lib import (
     PERSON_SEX_VALUES,
     SOURCE_CLASS_VALUES,
     mint_ids,
+    external_reviewed_days,         # W109: a person's `external_reviewed:` (SPEC A.7)
     extract_link_tokens,
     extract_tokens,
     VITAL_TYPES,
@@ -2099,6 +2100,16 @@ def _process_person_file(path: Path, registry: Registry,
             raw = meta.get(field)
             _check_date_value('' if raw is None else raw, field, 'Person record: ',
                               path, findings)
+        # W109: a day under `external_reviewed:` (SPEC A.7) nothing can compare.
+        _days, bad_days = external_reviewed_days(meta)
+        for site, written in bad_days.items():
+            findings.append(Finding('W', 'W109', path,
+                'Person record: external_reviewed: '
+                + (f'{site}: {written or "(nothing)"} is not a past day. Write the day '
+                   f'someone last looked at {site} as year-month-day, such as 2026-06-11.'
+                   if site else
+                   f'reads {written!r}, not a list of sites. Write one indented line per '
+                   'site under it, such as `wikitree: 2026-06-11`.')))
         # W154: a `relationships:` entry backed by a single `claim:` key, the
         # old one-entry-per-claim shape. No tool reads that key, so the tie
         # reads as unsourced until it is written `claims: [...]`.

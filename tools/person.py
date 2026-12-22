@@ -10,6 +10,8 @@ person.py - fha person: deterministic person-field write-backs (TOOLING §3c).
   fha person set-living <p-id> true|false|unknown [--dry-run] [--root PATH]
   fha person set-sex <P-id> M|F|intersex|unknown [--dry-run] [--root PATH]
   fha person set-external-id <P-id> SITE ID [--replace] [--dry-run] [--root PATH]
+  fha person set-external-reviewed <P-id> SITE [--date DATE] [--id ID] [--dry-run] [--root PATH]
+  fha person set-external-reviewed --from-file ROWS.csv [--dry-run | --yes] [--root PATH]
   fha person tag <p-id> (--add TAG... | --remove TAG... | --list) [--dry-run] [--root PATH]
   fha person aka <p-id> (--add NAME [--private [MARKER]] | --remove NAME | --list) [--field FIELD] [--dry-run] [--root PATH]
   fha person restrict <p-id> [--off] [--dry-run] [--root PATH]
@@ -192,6 +194,12 @@ CODE MAP
   run_set_living              - _lib.set_person_living: validate, locate, edit
   run_set_sex                 - same shape for sex:, ends with the brackets nudge
   run_set_external_id         - one key in external_ids: (WikiTree id etc.); refuses an id another person holds
+  _people_external_ids / _external_id_taken - one read of every person's ids, and who holds one
+  _external_site_problem / _external_id_problem / _external_block_problem /
+  _set_external_entry         - the checks and the one-line edit external_ids: and
+                                 external_reviewed: share
+  run_set_external_reviewed   - the day someone last looked at a person on a site (external_reviewed:)
+  _read_looks_file / run_set_external_reviewed_from_file - the same from a CSV log, all rows or none
   run_person_tags             - add/remove/list `tags:`; reuses the archive's spelling, flags a close one
   run_person_aka              - other names (`also_known_as:` and the rest), `aliases:` kept in step
   run_person_restrict         - `restricted: true` / `--off`; says plainly it is a privacy change
@@ -257,10 +265,12 @@ from __future__ import annotations
 import argparse
 import contextlib
 import csv
+import datetime
 import difflib
 import re
 import sqlite3
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -285,6 +295,7 @@ from _lib import (
     tag_text,
     index_after_write,
     relationship_nature_word,
+    external_id_adds_tree,
     same_external_id,     # an Ancestry bare number and tree/number are one profile
     parse_questions,      # question entries, to check a --working-answer h-id exists
     strip_link_wrapper,
@@ -315,6 +326,7 @@ from _lib import (
     couple_folder_for_prefix,
     couple_folder_prefix,
     create_section_at_eof,
+    external_reviewed_days,
     extract_bare_ids,
     find_person_record_path,
     fmt_id_display,
@@ -331,6 +343,7 @@ from _lib import (
     is_merged_meta,
     is_valid_edtf,
     is_valid_id,
+    iso_day,
     lines_end_with_newline,
     living_edit_problem,
     load_fha_yaml,
@@ -361,6 +374,7 @@ from _lib import (
     recorded_surname,
     set_surname_line,
     sync_person_aliases,
+    walk_files,
     write_text_exact_atomic,
     convert_written_links,
     link_writer,
@@ -1530,29 +1544,22 @@ _EXTERNAL_ID_SHAPES = {
 }
 
 
-def _external_id_holder(
-    archive_root: Path, pid: str, key: str, value: str,
-) -> tuple[tuple[str, str] | None, list[Path]]:
-    """((p-id, name) of ANOTHER person whose `external_ids:` already holds
-    `key: value`, or None; and the person files that could not be read).
+def _people_external_ids(
+    archive_root: Path,
+) -> tuple[list[tuple[str, str, str, dict]], list[Path]]:
+    """Every person's `external_ids:`, as (p-id, name, merged-into p-id or '',
+    ids), and the person files that could not be read.
 
-    Scans the person files, never the index, so a stale index cannot let the
-    same profile land on two people. A file that cannot be read or parsed is
-    returned, not skipped: the caller refuses, because an unread file may be
-    the one holding this id. Site keys match without case (a hand-typed
-    `WikiTree:` is the same site). A tombstone merged into `pid` is the same
-    person and does not count."""
+    Reads the person files, never the index, so a stale index cannot let the
+    same profile land on two people."""
+    people: list[tuple[str, str, str, dict]] = []
     unreadable: list[Path] = []
     people_dir = archive_root / 'people'
     if not people_dir.is_dir():
-        return None, unreadable
-    want = value.strip().casefold()
+        return people, unreadable
     for p in sorted(people_dir.rglob('*.md')):
         parsed = parse_filename(p)
         if parsed is None or parsed['id_type'] != 'P' or parsed['kind'] != 'profile':
-            continue
-        other = normalize_id(parsed['id_str'])
-        if other == pid:
             continue
         try:
             m = FRONT_RE.match(read_text_exact(p))
@@ -1560,17 +1567,174 @@ def _external_id_holder(
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
             unreadable.append(p)
             continue
-        if not isinstance(meta, dict):
+        ext = meta.get('external_ids') if isinstance(meta, dict) else None
+        if not isinstance(ext, dict):
             continue
-        if is_merged_meta(meta) and normalize_id(str(meta.get('merged_into') or '')) == pid:
+        into = normalize_id(str(meta.get('merged_into') or '')) if is_merged_meta(meta) else ''
+        people.append((normalize_id(parsed['id_str']), str(meta.get('name') or '').strip(),
+                       into, ext))
+    return people, unreadable
+
+
+def _same_outside_page(site: str, a: object, b: object) -> bool:
+    """Do two ids name one page on `site`, for the rule that one page belongs
+    to one person? Capitals never tell two pages apart here: a page given to a
+    second person is refused, so the doubt goes to asking."""
+    return (str(a or '').strip().casefold() == str(b or '').strip().casefold()
+            or same_external_id(site, a, b))
+
+
+def _external_id_taken(
+    archive_root: Path, pid: str, key: str, value: str, label: str,
+    scan: tuple[list[tuple[str, str, str, dict]], list[Path]] | None = None,
+) -> str | None:
+    """Why `key: value` may not go on `pid`, or None when no one else has it.
+
+    One profile is one person, so an id ANOTHER person holds is refused,
+    naming them. A person file that could not be read is a refusal too, since
+    it may be the one holding this id. Site keys match without case (a
+    hand-typed `WikiTree:` is the same site). A tombstone merged into `pid` is
+    the same person and does not count. `scan` is `_people_external_ids`'s
+    answer, for a caller checking many ids in one run."""
+    people, unreadable = scan if scan is not None else _people_external_ids(archive_root)
+    for other, name, into, ext in people:
+        if pid in (other, into):
             continue
-        ext = meta.get('external_ids')
-        if isinstance(ext, dict) and any(
-                str(k).casefold() == key and (str(v or '').strip().casefold() == want
-                                              or same_external_id(key, v, value))
-                for k, v in ext.items()):
-            return (other, str(meta.get('name') or '').strip()), unreadable
-    return None, unreadable
+        if any(str(k).casefold() == key and _same_outside_page(key, v, value)
+               for k, v in ext.items()):
+            who = f'{fmt_id_display(other)} ({name})' if name else fmt_id_display(other)
+            return (f'{key}: {value} already belongs to {who}. One profile is one person: '
+                    f'if {who} and {label} are the same person, merge them with '
+                    '`fha confirm merge`; if not, check the id. Nothing was written.')
+    if unreadable:
+        names = ', '.join(u.name for u in unreadable[:3])
+        more = f' and {len(unreadable) - 3} more' if len(unreadable) > 3 else ''
+        return (f'could not read {names}{more}, so this tool cannot check that no one '
+                f'else already has {key}: {value}. Fix or close that file (run '
+                '`fha lint`), then run this again. Nothing was written.')
+    return None
+
+
+def _external_site_problem(key: str) -> str | None:
+    """Why `key` cannot be a site name under `external_ids:`, or None."""
+    if _EXTERNAL_ID_KEY_RE.match(key):
+        return None
+    return (f'{key!r} is not a usable site name. Use lower-case letters, digits and '
+            'underscores, such as wikitree, ancestry or familysearch.')
+
+
+def _external_id_problem(key: str, value: str) -> str | None:
+    """Why `value` cannot be an id on the site `key`, or None."""
+    if not value or re.search(r'\s', value):
+        return ('The id must be one word with no spaces, as the site shows it '
+                '(for example Hartley-6084). Nothing was written.')
+    shape = _EXTERNAL_ID_SHAPES.get(key)
+    if shape is not None and not shape[0].match(value):
+        return (f'{value!r} does not look like a {key} id (they look like '
+                f'{shape[1]}). Give just the id, not the whole web address. '
+                'Nothing was written.')
+    return None
+
+
+def _external_block_problem(path: Path, meta: dict, field: str, key: str, value: str,
+                            label: str) -> str | None:
+    """Why `field` (`external_ids` or `external_reviewed`) cannot take
+    `key: value` as the record stands, or None."""
+    block = meta.get(field)
+    if block is not None and not isinstance(block, dict):
+        what = 'id' if field == 'external_ids' else 'date'
+        return (f'{field}: in {path.name} is not a list of site: {what} pairs, so it '
+                f'cannot be edited safely. Open {path} and add {key}: {value} by hand. '
+                'Nothing was written.')
+    odd_case = [k for k in (block or {}) if str(k) != key and str(k).casefold() == key]
+    if odd_case:
+        return (f'{label} already has {odd_case[0]}: {block[odd_case[0]]} (the site name '
+                f'written with capitals). Open {path} and change it to {key}: by hand, '
+                'then run this again. Nothing was written.')
+    return None
+
+
+def _set_external_entry(path: Path, text: str, field: str, key: str, value: str,
+                        label: str) -> tuple[str | None, str | None]:
+    """`text` with `key: value` set under `field:` (`external_ids` or
+    `external_reviewed`), as (new text, None), or (None, why not).
+
+    Only that one line changes, and a comment on it stays. The result is read
+    back before it is returned: the entry must read as asked, and every other
+    entry and field as it was."""
+    before_meta = safe_load_yaml(FRONT_RE.match(text).group(1))
+    lines = text.split('\n')
+    bounds = frontmatter_fence_span(lines)
+    if bounds is None:
+        return None, (
+            f'could not locate the frontmatter fences in {path.name} to edit safely. '
+            f'Open {path} and add {key}: {value} under {field}: by hand. '
+            'Nothing was written.')
+    start, end = bounds
+    cr = '\r' if lines[start].endswith('\r') else ''
+    # A day is written bare, as `created:` is; an id is quoted where YAML needs it.
+    shown = value if field == 'external_reviewed' else yaml_inline(value)
+    rendered = f'{key}: {shown}'
+    new_lines = list(lines)
+    span = _fm_top_level_key_span(lines, start, end, field)
+    if span is None:
+        # The two blocks sit together, ids first (SPEC A.7).
+        other = _fm_top_level_key_span(
+            lines, start, end,
+            'external_reviewed' if field == 'external_ids' else 'external_ids')
+        at = end if other is None else other[0 if field == 'external_ids' else 1]
+        new_lines[at:at] = [f'{field}:{cr}', f'  {rendered}{cr}']
+    else:
+        key_line, span_end = span
+        m = re.match(rf'^{field}\s*:\s*(.*?)\r?$', lines[key_line])
+        inline = m.group(1) if m else 'x'
+        if inline and not inline.startswith('#'):
+            return None, (
+                f'{field}: in {path.name} is written on one line, which this '
+                f'tool will not rewrite. Open {path} and add {key}: {value} by hand. '
+                'Nothing was written.')
+        child_indent = '  '
+        child_line = None
+        for j in range(key_line + 1, span_end):
+            if lines[j].strip():
+                child_indent = re.match(r'^(\s*)', lines[j]).group(1)
+                if re.match(rf'''^(["']?){re.escape(key)}\1\s*:''', lines[j].lstrip()):
+                    child_line = j
+                    break
+        if child_line is not None:
+            new_lines[child_line] = (
+                f'{child_indent}{rendered}'
+                f'{scalar_line_comment(lines[child_line].rstrip(chr(13)))}{cr}')
+        else:
+            insert_at = span_end
+            while insert_at > key_line + 1 and not lines[insert_at - 1].strip():
+                insert_at -= 1
+            new_lines.insert(insert_at, f'{child_indent}{rendered}{cr}')
+
+    new_text = '\n'.join(new_lines)
+    problem = frontmatter_edit_problem(new_text, before_meta=before_meta,
+                                       changed_keys={field})
+    if problem is None:
+        fm_after = FRONT_RE.match(new_text)
+        try:
+            after_meta = safe_load_yaml(fm_after.group(1)) if fm_after else None
+        except yaml.YAMLError:
+            after_meta = None
+        after = (after_meta or {}).get(field)
+        after = after if isinstance(after, dict) else {}
+        kept = {k: v for k, v in after.items() if k != key}
+        had = {k: v for k, v in (before_meta.get(field) or {}).items() if k != key}
+        if str(after.get(key)) != value:
+            problem = f'the edit would not have read back as {key}: {value}'
+        elif kept != had:
+            what = 'ids' if field == 'external_ids' else 'dates'
+            problem = f'the other {what} under {field}: would not have survived the edit'
+    if problem is not None:
+        return None, (
+            f'Refusing to change {label}: {problem}, so saving could corrupt the '
+            f'record. Nothing was written. Open {path} and add {key}: {value} '
+            f'under {field}: by hand, then run `fha lint`.')
+    return new_text, None
 
 
 def run_set_external_id(
@@ -1591,26 +1755,11 @@ def run_set_external_id(
                           'key': None, 'old': None, 'new': None})
     key = (key or '').strip().lower()
     value = (value or '').strip()
-    if not _EXTERNAL_ID_KEY_RE.match(key):
-        return _refuse_result(
-            result, 'refused',
-            f'{key!r} is not a usable site name. Use lower-case letters, digits and '
-            'underscores, such as wikitree, ancestry or familysearch.')
-    if not value or re.search(r'\s', value):
-        return _refuse_result(
-            result, 'refused',
-            'The id must be one word with no spaces, as the site shows it '
-            '(for example Hartley-6084). Nothing was written.')
-    shape = _EXTERNAL_ID_SHAPES.get(key)
-    if shape is not None:
-        if not shape[0].match(value):
-            return _refuse_result(
-                result, 'refused',
-                f'{value!r} does not look like a {key} id (they look like '
-                f'{shape[1]}). Give just the id, not the whole web address. '
-                'Nothing was written.')
-        if key == 'familysearch':
-            value = value.upper()
+    problem = _external_site_problem(key) or _external_id_problem(key, value)
+    if problem is not None:
+        return _refuse_result(result, 'refused', problem)
+    if key == 'familysearch':
+        value = value.upper()
     result.data.update(key=key, new=value)
 
     located = _locate_person(archive_root, person_id, result)
@@ -1622,20 +1771,10 @@ def run_set_external_id(
     name = str(before_meta.get('name') or '').strip()
     label = f'{fmt_id_display(pid)} ({name})' if name else fmt_id_display(pid)
 
+    problem = _external_block_problem(path, before_meta, 'external_ids', key, value, label)
+    if problem is not None:
+        return _refuse_result(result, 'refused', problem)
     ext = before_meta.get('external_ids')
-    if ext is not None and not isinstance(ext, dict):
-        return _refuse_result(
-            result, 'refused',
-            f'external_ids: in {path.name} is not a list of site: id pairs, so it '
-            f'cannot be edited safely. Open {path} and add {key}: {value} by hand. '
-            'Nothing was written.')
-    odd_case = [k for k in (ext or {}) if str(k) != key and str(k).casefold() == key]
-    if odd_case:
-        return _refuse_result(
-            result, 'refused',
-            f'{label} already has {odd_case[0]}: {ext[odd_case[0]]} (the site name '
-            f'written with capitals). Open {path} and change it to {key}: by hand, '
-            'then run this again. Nothing was written.')
     old_raw = (ext or {}).get(key)
     old = str(old_raw).strip() if old_raw is not None and str(old_raw).strip() else None
     if old is not None and key == 'familysearch':
@@ -1653,92 +1792,12 @@ def run_set_external_id(
             f'`fha person set-external-id {fmt_id_display(pid)} {key} {value} --replace`. '
             'Nothing was written.')
 
-    holder, unreadable = _external_id_holder(archive_root, pid, key, value)
-    if holder is None and unreadable:
-        names = ', '.join(u.name for u in unreadable[:3])
-        more = f' and {len(unreadable) - 3} more' if len(unreadable) > 3 else ''
-        return _refuse_result(
-            result, 'refused',
-            f'could not read {names}{more}, so this tool cannot check that no one '
-            f'else already has {key}: {value}. Fix or close that file (run '
-            '`fha lint`), then run this again. Nothing was written.')
-    if holder is not None:
-        h_pid, h_name = holder
-        who = f'{fmt_id_display(h_pid)} ({h_name})' if h_name else fmt_id_display(h_pid)
-        return _refuse_result(
-            result, 'refused',
-            f'{key}: {value} already belongs to {who}. One profile is one person: '
-            f'if {who} and {label} are the same person, merge them with '
-            '`fha confirm merge`; if not, check the id. Nothing was written.')
-
-    lines = text.split('\n')
-    bounds = frontmatter_fence_span(lines)
-    if bounds is None:
-        return _refuse_result(
-            result, 'refused',
-            f'could not locate the frontmatter fences in {path.name} to edit safely. '
-            f'Open {path} and add {key}: {value} under external_ids: by hand. '
-            'Nothing was written.')
-    start, end = bounds
-    cr = '\r' if lines[start].endswith('\r') else ''
-    rendered = f'{key}: {yaml_inline(value)}'
-    new_lines = list(lines)
-    span = _fm_top_level_key_span(lines, start, end, 'external_ids')
-    if span is None:
-        new_lines[end:end] = [f'external_ids:{cr}', f'  {rendered}{cr}']
-    else:
-        key_line, span_end = span
-        m = re.match(r'^external_ids\s*:\s*(.*?)\r?$', lines[key_line])
-        inline = m.group(1) if m else 'x'
-        if inline and not inline.startswith('#'):
-            return _refuse_result(
-                result, 'refused',
-                f'external_ids: in {path.name} is written on one line, which this '
-                f'tool will not rewrite. Open {path} and add {key}: {value} by hand. '
-                'Nothing was written.')
-        child_indent = '  '
-        child_line = None
-        for j in range(key_line + 1, span_end):
-            if lines[j].strip():
-                child_indent = re.match(r'^(\s*)', lines[j]).group(1)
-                if re.match(rf'^{re.escape(key)}\s*:', lines[j].lstrip()):
-                    child_line = j
-                    break
-        if child_line is not None:
-            new_lines[child_line] = (
-                f'{child_indent}{key}: {yaml_inline(value)}'
-                f'{scalar_line_comment(lines[child_line].rstrip(chr(13)))}{cr}')
-        else:
-            insert_at = span_end
-            while insert_at > key_line + 1 and not lines[insert_at - 1].strip():
-                insert_at -= 1
-            new_lines.insert(insert_at, f'{child_indent}{rendered}{cr}')
-
-    new_text = '\n'.join(new_lines)
-    problem = frontmatter_edit_problem(new_text, before_meta=before_meta,
-                                       changed_keys={'external_ids'})
-    after_meta = None
-    if problem is None:
-        fm_after = FRONT_RE.match(new_text)
-        try:
-            after_meta = safe_load_yaml(fm_after.group(1)) if fm_after else None
-        except yaml.YAMLError:
-            after_meta = None
-        after_ext = (after_meta or {}).get('external_ids')
-        after_ext = after_ext if isinstance(after_ext, dict) else {}
-        got = after_ext.get(key)
-        kept = {k: v for k, v in after_ext.items() if k != key}
-        had = {k: v for k, v in (ext or {}).items() if k != key}
-        if str(got) != value:
-            problem = f'the edit would not have read back as {key}: {value}'
-        elif kept != had:
-            problem = 'the other ids under external_ids: would not have survived the edit'
+    problem = _external_id_taken(archive_root, pid, key, value, label)
     if problem is not None:
-        return _refuse_result(
-            result, 'refused',
-            f'Refusing to change {label}: {problem}, so saving could corrupt the '
-            f'record. Nothing was written. Open {path} and add {key}: {value} '
-            'under external_ids: by hand, then run `fha lint`.')
+        return _refuse_result(result, 'refused', problem)
+    new_text, problem = _set_external_entry(path, text, 'external_ids', key, value, label)
+    if problem is not None:
+        return _refuse_result(result, 'refused', problem)
 
     old_display = old if old else '(absent)'
     if dry_run:
@@ -1765,6 +1824,394 @@ def run_set_external_id(
     result.add('info', 'Next: run `fha index` so searches and exports see the new id.',
                next_step='fha index')
     return result
+
+
+def _look_day(raw: str | None, today: str) -> tuple[str | None, str | None]:
+    """The day of a look as (YYYY-MM-DD, None), or (None, why not)."""
+    day = iso_day(raw or '')
+    if day is None:
+        return None, (f'{str(raw or "").strip()!r} is not a date this can use. Write the '
+                      f'day you looked as year-month-day, such as {today}.')
+    if day > today:
+        return None, (f'{day} is still to come (today is {today}). Give the day you '
+                      'looked, not a future one.')
+    return day, None
+
+
+def _plan_external_looks(
+    archive_root: Path, located: tuple[Path, str, dict, str], looks: list[dict],
+    today: str, scan: Callable[[], tuple],
+) -> tuple[dict, list[tuple[dict, str, str]]]:
+    """Work out one person's new record text from a list of looks, one per
+    site: `{'site', 'id' (or None), 'day'}`. Writes nothing.
+
+    Returns ({'path', 'text', 'new_text', 'label', 'pid', 'lines', 'changes'},
+    problems), each problem `(look, status, message)`; the plan is only good
+    with no problems. `scan` gives `_people_external_ids`'s answer, called
+    only when a look brings a new id, since it reads every person."""
+    path, text, meta, pid = located
+    name = str(meta.get('name') or '').strip()
+    label = f'{fmt_id_display(pid)} ({name})' if name else fmt_id_display(pid)
+    days, bad = external_reviewed_days(meta, today)
+    new_text = text
+    lines: list[str] = []
+    changes: list[dict] = []
+    problems: list[tuple[dict, str, str]] = []
+    for look in looks:
+        site, value, day = look['site'], look['id'], look['day']
+        edits: list[tuple[str, str]] = []
+        problem = _external_block_problem(path, meta, 'external_reviewed', site, day, label)
+        if problem is None and site in bad:
+            problem = (f'{label} has {site}: {bad[site] or "(nothing)"} under '
+                       f'external_reviewed:, which is not a past day written like {today}. '
+                       f'Open {path} and correct it by hand, then run this again. '
+                       'Nothing was written.')
+        if problem is not None:
+            problems.append((look, 'refused', problem))
+            continue
+        ids = meta.get('external_ids')
+        held = str((ids if isinstance(ids, dict) else {}).get(site) or '').strip()
+        if value:
+            status = 'refused'
+            problem = _external_block_problem(path, meta, 'external_ids', site, value, label)
+            if problem is None and held and not same_external_id(site, held, value):
+                status = 'needs-replace'
+                problem = (f'{label} already has {site}: {held}, not {value}. If {value} is '
+                           'the right one, run `fha person set-external-id '
+                           f'{fmt_id_display(pid)} {site} {value} --replace` first. '
+                           'Nothing was written.')
+            # An Ancestry id that names the tree the one on record leaves out.
+            if problem is None and (not held or external_id_adds_tree(site, held, value)):
+                problem = _external_id_taken(archive_root, pid, site, value, label, scan())
+                edits.append(('external_ids', value))
+            if problem is not None:
+                problems.append((look, status, problem))
+                continue
+        old = days.get(site)
+        if old is None or day > old:
+            edits.append(('external_reviewed', day))
+        for field, new in edits:
+            edited, problem = _set_external_entry(path, new_text, field, site, new, label)
+            if problem is not None:
+                problems.append((look, 'refused', problem))
+                break
+            new_text = edited
+        else:
+            said = []
+            if ('external_ids', value) in edits:
+                said.append(f'{site} id {held} is now {value}, the same person with '
+                            'the tree named' if held else f'{site} id {value} added')
+            if ('external_reviewed', day) in edits:
+                said.append(f'{site} last looked at {day} '
+                            + (f'(before that, {old})' if old else '(the first look on record)')
+                            + ('' if held or value else ', no page on record'))
+            else:
+                said.append(f'{site} stays at {old}, '
+                            + ('the same day' if day == old else f'which is newer than {day}'))
+            lines.append(f'{label}: {"; ".join(said)}.')
+            changes.append({'person_id': fmt_id_display(pid), 'site': site, 'old': old,
+                            'new': max(day, old or day),
+                            'id_added': value if ('external_ids', value) in edits else None})
+    return ({'path': path, 'text': text, 'new_text': new_text, 'label': label, 'pid': pid,
+             'lines': lines, 'changes': changes}, problems)
+
+
+def run_set_external_reviewed(
+    archive_root: Path, person_id: str, key: str, day: str | None = None,
+    value: str | None = None, dry_run: bool = False,
+) -> Result:
+    """Record the day someone last looked at a person on another site (SPEC
+    A.7 `external_reviewed:`), so the next pass skips a page just read and
+    goes back to one not opened for a year; return a Result.
+
+    `day` is today unless given. A newer day replaces an older one; an older
+    or equal one changes nothing. `value`, the person's id there, is added to
+    `external_ids:` when the record has none for the site; one that differs
+    from the id on record is refused, never replaced. `data` is {'status':
+    'ok'|'already'|'dry-run'|'needs-replace'|'not-found'|'merged'|'refused',
+    'person_id', 'path', 'key', 'old', 'new', 'id_added'}."""
+    result = Result(data={'status': None, 'person_id': None, 'path': None, 'key': None,
+                          'old': None, 'new': None, 'id_added': None})
+    today = datetime.date.today().isoformat()
+    key = (key or '').strip().lower()
+    problem = _external_site_problem(key)
+    if problem is None and value is not None:
+        value = value.strip()
+        problem = _external_id_problem(key, value)
+    if problem is None:
+        day, problem = _look_day(today if day is None else day, today)
+    if problem is not None:
+        return _refuse_result(result, 'refused', problem)
+    if value and key == 'familysearch':
+        value = value.upper()
+    located = _locate_person(archive_root, person_id, result)
+    if located is None:
+        return result
+    result.data.update(person_id=fmt_id_display(located[3]), path=str(located[0]), key=key)
+    plan, problems = _plan_external_looks(
+        archive_root, located, [{'site': key, 'id': value, 'day': day}], today,
+        lambda: _people_external_ids(archive_root))
+    if problems:
+        return _refuse_result(result, problems[0][1], problems[0][2])
+    change = plan['changes'][0]
+    result.data.update(old=change['old'], new=change['new'], id_added=change['id_added'])
+    path, text, new_text = plan['path'], plan['text'], plan['new_text']
+    if new_text == text:
+        result.data['status'] = 'already'
+        result.add('info', plan['lines'][0] + ' Nothing to change.')
+        return result
+    if dry_run:
+        result.data['status'] = 'dry-run'
+        result.add('info', f'[dry-run] {plan["lines"][0]}')
+        for dline in difflib.unified_diff(
+            text.splitlines(), new_text.splitlines(),
+            fromfile=f'{path} (before)', tofile=f'{path} (after)', lineterm='',
+        ):
+            result.add('info', dline)
+        result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
+        return result
+    try:
+        write_text_exact_atomic(path, reapply_newline(new_text, text))
+    except OSError as e:
+        return _refuse_result(
+            result, 'refused',
+            f'cannot write {path}: {e}. Check the file is not open elsewhere and '
+            'the folder is writable, then retry.')
+    result.data['status'] = 'ok'
+    result.note_changed(path)
+    result.add('info', plan['lines'][0], path=path)
+    result.add('info', 'Next: run `fha index` so searches read the changed record.',
+               next_step='fha index')
+    return result
+
+
+_LOOKS_HEADER = ('person', 'site', 'site_id', 'date')
+
+
+def _read_looks_file(path: Path, today: str) -> tuple[list[dict], list[str]]:
+    """Parse a `--from-file` CSV of looks into rows, or the plain reasons it
+    cannot be.
+
+    The first line names the columns, in any order: person, site, date, and
+    optionally site_id. Blank lines and lines starting with `#` are skipped.
+    Every row's site, id shape and date is checked, so the human sees every bad
+    row at once; whether the person exists is the caller's check."""
+    want = 'person,site,site_id,date'
+    if not path.is_file():
+        return [], [f'there is no file at {path}. Check the path.']
+    table: list[tuple[int, list[str]]] = []
+    try:
+        with open(path, encoding='utf-8-sig', newline='') as fh:
+            reader = csv.reader(fh, strict=True)
+            before = 0
+            for cells in reader:
+                table.append((before + 1, cells))
+                before = reader.line_num
+    except UnicodeDecodeError:
+        return [], ['the file is not saved as UTF-8 text. Save it again choosing UTF-8 '
+                    '(in Excel: Save As, CSV UTF-8).']
+    except csv.Error:
+        return [], [f'line {before + 1}: a quote (") opens here and does not close '
+                    'properly. Remove the stray quote.']
+    except OSError as e:
+        return [], [f'the file could not be read ({e.__class__.__name__}). Check it is '
+                    'not open in another program.']
+    table = [(n, [c.strip() for c in cells]) for n, cells in table]
+    table = [(n, cells) for n, cells in table if any(cells) and not cells[0].startswith('#')]
+    if not table:
+        return [], [f'the file is empty. Its first line is {want}, then one look per line.']
+    number, header = table[0]
+    header = [c.lower() for c in header]
+    if (len(set(header)) != len(header) or set(header) - set(_LOOKS_HEADER)
+            or {'person', 'site', 'date'} - set(header)):
+        return [], [f'line {number}: the first line must name the columns, as {want} '
+                    f'(site_id may be left out). It reads: {",".join(table[0][1])}']
+    rows: list[dict] = []
+    problems: list[str] = []
+    for number, cells in table[1:]:
+        if len(cells) != len(header):
+            problems.append(f'line {number}: {len(cells)} columns where the first line names '
+                            f'{len(header)}.')
+            continue
+        row = dict(zip(header, cells))
+        site, value = row['site'].lower(), row.get('site_id') or None
+        problem = _external_site_problem(site)
+        if problem is None and value is not None:
+            problem = _external_id_problem(site, value)
+        day = None
+        if problem is None:
+            day, problem = _look_day(row['date'], today)
+        if problem is not None:
+            problems.append(f'line {number}: {problem}')
+            continue
+        if value and site == 'familysearch':
+            value = value.upper()
+        rows.append({'line': number, 'person': row['person'], 'site': site, 'id': value,
+                     'day': day})
+    if not rows and not problems:
+        problems.append('there is nothing under the first line. Put one look per line: '
+                        f'{want}.')
+    return rows, problems
+
+
+def run_set_external_reviewed_from_file(
+    archive_root: Path, file_path: str | Path, *, dry_run: bool = False,
+    confirm: Callable[[list[str]], bool] | None = None,
+) -> Result:
+    """Apply a research run's whole log of looks from a CSV file; return a
+    Result.
+
+    The rows for one person become one edit of that person's file, the newest
+    day winning for each site. Every row is checked before anything is written
+    and one bad row refuses the file, naming its line. `confirm` is shown what
+    would change and answers whether to go on (None goes on). A write that
+    fails puts back the files already written, and a person file changed by
+    someone else since it was read stops the run before the first write.
+    `data` is {'status': 'ok'|'already'|'dry-run'|'declined'|'refused',
+    'changes': [{'person_id', 'site', 'old', 'new', 'id_added'}]}."""
+    result = Result(data={'status': None, 'changes': []})
+    file_path = Path(file_path)
+    today = datetime.date.today().isoformat()
+    rows, problems = _read_looks_file(file_path, today)
+    plans: list[dict] = []
+    if rows:
+        plans, more = _plan_looks_rows(archive_root, rows, today)
+        problems += more
+    if problems:
+        problems.sort(key=lambda p: int(re.match(r'line (\d+)', p).group(1))
+                      if re.match(r'line \d+', p) else 0)
+        return _refuse_result(
+            result, 'refused',
+            f'Nothing was written. {file_path.name} has {len(problems)} problem(s):\n  '
+            + '\n  '.join(p.removesuffix(' Nothing was written.') for p in problems)
+            + '\nCorrect them and run the same command again.')
+
+    result.data['changes'] = [c for plan in plans for c in plan['changes']]
+    preview = [line for plan in plans for line in plan['lines']]
+    writes = [plan for plan in plans if plan['new_text'] != plan['text']]
+    if not writes:
+        result.data['status'] = 'already'
+        for line in preview:
+            result.add('info', line)
+        result.add('info', 'Nothing to change.')
+        return result
+    n = len(writes)
+    preview.append(f'{n} person file{"" if n == 1 else "s"} to change.')
+    if dry_run:
+        result.data['status'] = 'dry-run'
+        for line in preview:
+            result.add('info', f'[dry-run] {line}')
+        result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
+        return result
+    if confirm is not None and not confirm(preview):
+        result.data['status'] = 'declined'
+        result.add('info', 'Nothing was written. Run it again and answer y, or add --yes.')
+        return result
+
+    written: list[dict] = []
+    try:
+        for plan in writes:
+            if read_text_exact(plan['path']) != plan['text']:
+                raise OSError(f'{plan["path"].name} was changed while this was running')
+        for plan in writes:
+            written.append(plan)
+            write_text_exact_atomic(plan['path'],
+                                    reapply_newline(plan['new_text'], plan['text']))
+    except BaseException as e:   # Ctrl+C puts the files back too
+        left = []
+        for plan in written:
+            try:
+                if read_text_exact(plan['path']) != plan['text']:
+                    write_text_exact_atomic(plan['path'], plan['text'])
+            except OSError:
+                left.append(str(plan['path']))
+        if not isinstance(e, OSError):
+            raise
+        kept = ('Nothing was kept.' if not left else
+                'These files could not be put back and keep the new dates: '
+                + ', '.join(left) + '.')
+        return _refuse_result(
+            result, 'refused',
+            f'the dates could not be written ({e}). {kept} Check the files are not open '
+            'elsewhere, then run the same command again.')
+    result.data['status'] = 'ok'
+    for plan in writes:
+        result.note_changed(plan['path'])
+    if confirm is None:
+        for line in preview[:-1]:
+            result.add('info', line)
+    result.add('info', f'Changed {n} person file{"" if n == 1 else "s"}.')
+    result.add('info', 'Next: run `fha index` so searches read the changed records.',
+               next_step='fha index')
+    return result
+
+
+def _plan_looks_rows(archive_root: Path, rows: list[dict],
+                     today: str) -> tuple[list[dict], list[str]]:
+    """The per-person plans (`_plan_external_looks`) for a file's rows, and
+    every problem as a `line N: …` sentence.
+
+    People are located from one walk of `people/`, and everyone's ids are read
+    at most once, so a long log costs one pass over the archive."""
+    files_by_id: dict[str, list[Path]] = {}
+    people_dir = archive_root / 'people'
+    for path in walk_files(people_dir, suffix='.md') if people_dir.is_dir() else ():
+        parsed = parse_filename(path)
+        if parsed and parsed.get('id_type') == 'P':
+            files_by_id.setdefault(normalize_id(parsed['id_str']), []).append(path)
+    scanned: list[tuple] = []
+
+    def scan() -> tuple:
+        if not scanned:
+            scanned.append(_people_external_ids(archive_root))
+        return scanned[0]
+
+    problems: list[str] = []
+    looks: dict[str, dict[str, dict]] = {}      # person id -> site -> the one look to apply
+    for row in rows:
+        pid = normalize_id(row['person'])
+        sites = looks.setdefault(pid, {})
+        kept = sites.get(row['site'])
+        if kept is None:
+            sites[row['site']] = dict(row)
+            continue
+        if row['id'] and kept['id'] and not same_external_id(row['site'], kept['id'], row['id']):
+            problems.append(f'line {row["line"]}: gives {row["person"]} the {row["site"]} id '
+                            f'{row["id"]}, but line {kept["line"]} gives {kept["id"]}. '
+                            'Keep the right one.')
+            continue
+        if row['id'] and (not kept['id'] or external_id_adds_tree(
+                row['site'], kept['id'], row['id'])):
+            kept.update(id=row['id'], line=row['line'])
+        kept['day'] = max(kept['day'], row['day'])
+    given: dict[str, list[dict]] = {}   # site -> the looks that give an id there
+    for sites in looks.values():
+        for look in sites.values():
+            if not look['id']:
+                continue
+            earlier = given.setdefault(look['site'], [])
+            problems += [
+                f'line {look["line"]}: gives {look["person"]} the {look["site"]} id '
+                f'{look["id"]}, which line {other["line"]} gives to {other["person"]}. One '
+                'profile is one person.'
+                for other in earlier if _same_outside_page(look['site'], other['id'], look['id'])]
+            earlier.append(look)
+    plans: list[dict] = []
+    for pid, sites in looks.items():
+        first = min(look['line'] for look in sites.values())
+        why = Result(data={})
+        located = _locate_person(archive_root, next(iter(sites.values()))['person'], why,
+                                 files=files_by_id.get(pid, []))
+        if located is None:
+            problems.append(f'line {first}: {why.messages[-1].text}')
+            continue
+        plan, refused = _plan_external_looks(
+            archive_root, located, list(sites.values()), today, scan)
+        problems += [f'line {look["line"]}: {message}' for look, _status, message in refused]
+        if refused:
+            continue
+        plans.append(plan)
+    return plans, problems
 
 
 # ── Shared prelude for every verb below set-living ─────────────────────────────
@@ -1798,6 +2245,7 @@ def _not_found_result(result: Result, archive_root: Path, pid: str) -> Result:
 
 def _locate_person(
     archive_root: Path, person_id: str, result: Result,
+    files: list[Path] | None = None,
 ) -> tuple[Path, str, dict, str] | None:
     """Validate a P-id, locate its record, and refuse a merged tombstone.
 
@@ -1812,6 +2260,9 @@ def _locate_person(
     `frontmatter_edit_problem` needs to compare against a rewrite value-for-
     value. On failure, `result` is mutated into the right refusal/warning and
     this returns None - callers just `return result` when they see that.
+
+    `files` is the person files to look in, for a caller that has already
+    walked `people/` once and is locating many people.
     """
     if not (is_valid_id(person_id) and id_type_of(person_id) == 'P'):
         _refuse_result(
@@ -1821,7 +2272,7 @@ def _locate_person(
         return None
     pid = normalize_id(person_id)
 
-    path = find_person_record_path(archive_root, pid)
+    path = find_person_record_path(archive_root, pid, files=files)
     if path is None:
         _not_found_result(result, archive_root, pid)
         return None
@@ -4897,6 +5348,49 @@ def _cmd_set_external_id(args: argparse.Namespace) -> int:
         dry_run=bool(getattr(args, 'dry_run', False))))
 
 
+def _confirm_looks(preview: list[str], yes: bool) -> bool:
+    """Print what the file would change, then ask once. No answer (a closed
+    input) is a no, so nothing is written on a missing answer."""
+    for line in preview:
+        print(line)
+    if yes:
+        print('\nApplying (--yes given, prompt skipped).')
+        return True
+    try:
+        return input('\nApply? [y/N] ').strip().lower() == 'y'
+    except EOFError:
+        print()
+        return False
+
+
+def _cmd_set_external_reviewed(args: argparse.Namespace) -> int:
+    command = 'fha person set-external-reviewed'
+    archive_root = resolve_root_arg(args, command=command)
+    if archive_root is None:
+        return EXIT_FAILURE
+    person_id, key = getattr(args, 'person_id', None), getattr(args, 'key', None)
+    day, value = getattr(args, 'date', None), getattr(args, 'external_id', None)
+    dry_run = bool(getattr(args, 'dry_run', False))
+    from_file = getattr(args, 'from_file', None)
+    if from_file:
+        if any(x is not None for x in (person_id, key, day, value)):
+            print('ERROR: --from-file takes every person, site, id and date from the file. '
+                  'Give the file on its own, or one person and site without it.',
+                  file=sys.stderr)
+            return EXIT_ERRORS
+        yes = bool(getattr(args, 'yes', False))
+        return _emit_write(command, args, archive_root, run_set_external_reviewed_from_file(
+            archive_root, from_file, dry_run=dry_run,
+            confirm=lambda preview: _confirm_looks(preview, yes)))
+    if person_id is None or key is None:
+        print('ERROR: say who and which site, e.g. `fha person set-external-reviewed '
+              'p-2b3c4d5e6f wikitree`, or give a list with --from-file looks.csv.',
+              file=sys.stderr)
+        return EXIT_ERRORS
+    return _emit_write(command, args, archive_root, run_set_external_reviewed(
+        archive_root, person_id, key, day=day, value=value, dry_run=dry_run))
+
+
 def _cmd_promote(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person promote')
     if archive_root is None:
@@ -5000,6 +5494,7 @@ Update a person's record directly, one field or section at a time.
   fha person rename <p-id> "New Name" [--keep-variant]
   fha person set-living <p-id> true|false|unknown
   fha person set-external-id <p-id> SITE ID [--replace]
+  fha person set-external-reviewed <p-id> SITE [--date DATE] [--id ID]
   fha person tag <p-id> --add TAG | --remove TAG | --list
   fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list [--field FIELD]
   fha person restrict <p-id> [--off]
@@ -5014,7 +5509,8 @@ a direct-line stub to curated (tier flip, couple-folder filing, research
 file). rename corrects a name: filename, research companion, stale generated
 companions, and (when unambiguous) the couple folder's own text all follow.
 set-living marks a person as living, passed away, or unknown (drives
-export privacy). tag adds or removes the labels under a name, aka adds or
+export privacy). set-external-reviewed notes the day you last looked at
+someone on another site. tag adds or removes the labels under a name, aka adds or
 removes a nickname or other name (and keeps aliases: in step), and
 restrict keeps a person out of what you share (a privacy change). relate jots an unsourced family-tie belief. estimate writes
 a provisional, unsourced birth/death date. edit and note add or replace
@@ -5281,6 +5777,58 @@ def _add_set_external_id_arguments(sub: argparse._SubParsersAction) -> None:
     sp.add_argument('--dry-run', action='store_true', dest='dry_run',
                     help='Preview the change without writing.')
     sp.set_defaults(func=_cmd_set_external_id)
+
+
+_SET_EXTERNAL_REVIEWED_DESCRIPTION = """\
+Record the day someone last looked at a person on another site.
+
+  fha person set-external-reviewed p-2b3c4d5e6f wikitree
+  fha person set-external-reviewed p-2b3c4d5e6f wikitree --date 2026-11-03
+  fha person set-external-reviewed p-2b3c4d5e6f familysearch --id KWCD-4PQ
+  fha person set-external-reviewed --from-file looks.csv --dry-run
+
+Writes the date (today unless --date says otherwise) under external_reviewed:
+in the person's record. A newer date replaces an older one; an older one is
+ignored, and the command says so. A date with no id for that site means you
+looked and found no page. --id adds the id too when the person has none,
+with the checks set-external-id makes; an id that differs from the one on
+record is refused. It is your research note: it never reaches the family site
+or an export.
+
+--from-file takes a CSV list whose first line is person,site,site_id,date
+(site_id may be empty, or the column left out). Every row is checked first,
+so one bad row means nothing is written. It shows what would change and asks
+once; --yes answers for you.
+
+`fha find --not-looked-at-since 2026-06-01` lists whom to look at again."""
+
+
+def _add_set_external_reviewed_arguments(sub: argparse._SubParsersAction) -> None:
+    """Register the set-external-reviewed verb on a group subparser (shared by both mains)."""
+    sp = sub.add_parser(
+        'set-external-reviewed',
+        help='Record the day you last looked at a person on another site (WikiTree, ...).',
+        description=_SET_EXTERNAL_REVIEWED_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sp.add_argument('person_id', metavar='p-id', nargs='?',
+                    help='The person you looked at (e.g. p-2b3c4d5e6f). Omit with --from-file.')
+    sp.add_argument('key', metavar='SITE', nargs='?',
+                    help='The site: wikitree, ancestry, familysearch, ...')
+    sp.add_argument('--date', metavar='DATE',
+                    help='The day you looked, as YYYY-MM-DD (default: today).')
+    sp.add_argument('--id', metavar='ID', dest='external_id',
+                    help="The person's id there, to add when the record has none "
+                         '(e.g. Hartley-6084).')
+    sp.add_argument('--from-file', metavar='PATH', dest='from_file',
+                    help='Take the rows from a CSV file: person,site,site_id,date.')
+    sp.add_argument('--yes', action='store_true',
+                    help='With --from-file: skip the Apply? question (the preview still prints).')
+    sp.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
+                    help='Archive root (auto-detected if omitted).')
+    sp.add_argument('--dry-run', action='store_true', dest='dry_run',
+                    help='Preview the change without writing.')
+    sp.set_defaults(func=_cmd_set_external_reviewed)
 
 
 _PROMOTE_DESCRIPTION = """\
@@ -5594,7 +6142,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     p = subs.add_parser(
         'person',
         help='Change a person record: new, promote, rename, set-living, '
-             'set-profile-photo, set-sex, set-external-id, tag, restrict, relate, estimate, edit, note',
+             'set-profile-photo, set-sex, set-external-id, set-external-reviewed, tag, restrict, relate, estimate, edit, note',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -5607,6 +6155,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     _add_set_profile_photo_arguments(sub)
     _add_set_sex_arguments(sub)
     _add_set_external_id_arguments(sub)
+    _add_set_external_reviewed_arguments(sub)
     _add_tag_arguments(sub)
     _add_restrict_arguments(sub)
     _add_aka_arguments(sub)
@@ -5634,6 +6183,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     _add_set_profile_photo_arguments(sub)
     _add_set_sex_arguments(sub)
     _add_set_external_id_arguments(sub)
+    _add_set_external_reviewed_arguments(sub)
     _add_tag_arguments(sub)
     _add_restrict_arguments(sub)
     _add_aka_arguments(sub)
