@@ -1041,8 +1041,6 @@ ul.sgroup-paper { list-style: none; margin: 0 0 var(--space-3); padding: 0 0 0 v
 /* The search page: one list of rows, each with its face, charm, record tag
    or scan, a line saying what kind of thing it is, and the words that
    matched in bold. */
-.search-near { margin: var(--space-3) 0; color: var(--ink-soft); }
-.search-near[hidden] { display: none; }
 .search-rows .prow-main a b { font-weight: 900; }
 .kind-line { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--ink-soft); }
 .kind-line .icon { width: 0.95em; height: 0.95em; color: var(--muted); }

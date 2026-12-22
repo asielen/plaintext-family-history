@@ -567,7 +567,9 @@
    *                        so its pills count
    *   query(rows, q, state) the rows the words find, best first
    *   sorts[key](a, b)     a sort; sortDefault the one used with none
-   *   group(sort, state, list) function(row) giving its heading, or null
+   *   group(sort, state, list) function(row) giving its heading ('' for
+   *                         none), or null; left out while words are typed
+   *                         unless groupWords is true
    *   anchor(row, id)      does the row hold the element #id
    *   display              keys that change how the list looks, not
    *                        which rows (kept by Clear, never counted)
@@ -658,7 +660,7 @@
       }
       at.first = first;
       at.list = list;
-      var group = !state.q && cfg.group && cfg.group(state.sort || cfg.sortDefault, state, list);
+      var group = (!state.q || cfg.groupWords) && cfg.group && cfg.group(state.sort || cfg.sortDefault, state, list);
       var groups = group ? groupCounts(list, group) : null;
       // "Show more" (or loading as the reader scrolls) with the same
       // choices only adds the next rows: the rows already drawn stay as
@@ -678,7 +680,7 @@
       list.slice(from, last).forEach(function (row) {
         if (group) {
           var label = group(row);
-          if (label !== previous) {
+          if (label && label !== previous) {
             var head = el('li', 'index-group');
             head.appendChild(el('span', 'index-group-name', label));
             head.appendChild(el('span', 'index-group-count', number(groups[label])));

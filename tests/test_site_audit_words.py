@@ -12,7 +12,7 @@ What must hold, from TOOLING §12 and docs/DESIGN_RATIONALE.md §35:
   no "(undated)" in front;
 - the home page's family lines put the home person's own name first among
   names that tie on the count;
-- a search with one slip of the keys offers "Did you mean ...?";
+- a nickname or a slip of the keys finds the name, under "Close matches";
 - a shared question naming an ancestor who has died and is still a stub
   is published with her name linked to her page, a question that is held back says why in the
   build, and the Questions and "Records differ" pages offer a way to answer;
@@ -417,62 +417,96 @@ class RecordsDifferContactTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which('node'), 'node is not installed')
-class NearMatchTests(unittest.TestCase):
-    """The search page's "Did you mean ...?" over example-archive's own lists."""
+class CloseMatchTests(unittest.TestCase):
+    """Nicknames and near spellings over example-archive's own lists: a
+    cousin who types the name everybody used finds the person, in a group of
+    their own under whatever is spelled as she typed it."""
 
     @classmethod
     def setUpClass(cls):
         cls.out, _ = example_site(site)
 
-    def near(self, query):
+    def run_node(self, body, *args):
         script = (
             'const s = require(process.argv[1]); const vm = require("vm");'
             'const fs = require("fs"); const ctx = {window: {}}; vm.createContext(ctx);'
             'for (const f of ["search-data.js", "sources-data.js"])'
             '  vm.runInContext(fs.readFileSync(process.argv[2] + "/data/" + f, "utf8"), ctx);'
-            'const data = s.collect(ctx.window);'
-            'const found = s.search(data, process.argv[3]);'
-            'const any = Object.values(found).some(l => l.length);'
-            'const near = s.nearMatches(data, process.argv[3]);'
-            'const box = s.suggestions(data, process.argv[3]);'
-            'process.stdout.write(JSON.stringify({any, near, box}));')
-        r = subprocess.run(['node', '-e', script, str(SEARCH_JS), str(self.out), query],
+            'const data = s.collect(ctx.window); const q = process.argv[3];' + body)
+        r = subprocess.run(['node', '-e', script, str(SEARCH_JS), str(self.out), *args],
                            capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
-    def test_one_slip_finds_the_name_and_says_how_it_is_spelled(self):
-        for typed, meant, who in (('Hartly', 'Hartley', 'Thomas Edward Hartley'),
-                                  ('Lindquist', 'Lindqvist', 'Harold Lindqvist'),
-                                  ('Bradfurd', 'Bradford', 'James Robert Bradford')):
-            with self.subTest(typed):
-                got = self.near(typed)
-                self.assertFalse(got['any'])
-                self.assertEqual(got['near']['words'], meant)
-                self.assertIn(who, [p['name'] for p in got['near']['people']])
+    def ask(self, query):
+        return self.run_node(
+            'const found = s.search(data, q);'
+            'process.stdout.write(JSON.stringify({found, close: s.closeMatches(data, q, found), '
+            'box: s.suggestions(data, q)}));', query)
 
-    def test_a_swapped_pair_finds_a_place(self):
-        got = self.near('Fairveiw')
-        self.assertEqual(got['near']['words'], 'Fairview')
-        self.assertIn('Fairview', [p['name'] for p in got['near']['places']])
+    def test_a_nickname_or_an_old_short_form_finds_the_full_name(self):
+        for typed, who in (('Tom Hartley', 'Thomas Edward Hartley'), ('Thos Hartley', 'Thomas Edward Hartley'),
+                           ('Peggy Cole', 'Margaret A. Cole')):
+            with self.subTest(typed):
+                got = self.ask(typed)
+                self.assertEqual(got['found']['people'], [])
+                self.assertEqual(got['close']['people'][0]['name'], who)
+
+    def test_a_nickname_with_a_married_surname_finds_her_and_says_why(self):
+        got = self.ask('Peggy Hartley')['close']['people']
+        self.assertEqual([p['name'] for p in got], ['Margaret A. Cole'])
+
+    def test_a_near_spelling_finds_the_name(self):
+        for typed, who in (('marget', 'Margaret A. Cole'), ('Hartly', 'Thomas Edward Hartley'),
+                           ('Lindquist', 'Harold Lindqvist'), ('Bradfurd', 'James Robert Bradford')):
+            with self.subTest(typed):
+                self.assertIn(who, [p['name'] for p in self.ask(typed)['close']['people']])
+        self.assertIn('Fairview', [p['name'] for p in self.ask('Fairveiw')['close']['places']])
+
+    def test_close_matches_come_after_exact_ones_and_never_repeat_them(self):
+        got = self.ask('Mary')
+        exact = {p['href'] for p in got['found']['people']}
+        close = {p['href'] for p in got['close']['people']}
+        self.assertTrue(exact and close)
+        self.assertEqual(exact & close, set())
+        groups = [o['group'] for o in got['box'] if o['group']]
+        self.assertEqual(groups[0], 'People')
+        self.assertEqual(groups[-1], 'Close matches')
+        self.assertEqual(groups.count('Close matches'), 1)
 
     def test_nothing_close_offers_nothing(self):
-        self.assertIsNone(self.near('Zebulon')['near'])
+        # Four letters are too few for a slip: "Cola" is not taken for Cole.
+        for typed in ('Zebulon', 'Cola'):
+            with self.subTest(typed):
+                got = self.ask(typed)
+                self.assertEqual(got['close'], {'people': [], 'places': []})
+                self.assertEqual(got['box'], [])
 
-    def test_the_header_box_says_did_you_mean_above_the_people(self):
-        box = self.near('Hartly')['box']
-        self.assertEqual(box[0]['lead'], 'Did you mean Hartley?')
-        self.assertEqual(box[0]['group'], 'People')
-        # The Hartleys in the list's own order, the first of eight leading.
-        self.assertEqual(box[0]['text'], 'Ada Jane Hartley')
-        self.assertEqual([o['lead'] for o in box[1:] if o.get('lead')], [])
+    def test_a_shared_short_form_does_not_join_two_names(self):
+        names = self.run_node(
+            'const d = {fold: data.fold, people: ["Albert Avery", "Herbert Avery", "Bert Avery"].map('
+            '(n, i) => ({name: n, href: String(i), t: s.fold(n, data.fold).join(" ")})), places: []};'
+            'const ask = w => s.closeMatches(d, w, s.search(d, w)).people.map(p => p.name);'
+            'process.stdout.write(JSON.stringify([ask("Bert"), ask("Albert")]));', '')
+        self.assertEqual(names, [['Albert Avery', 'Herbert Avery'], ['Bert Avery']])
 
-    def test_a_short_word_is_never_taken_for_a_slip(self):
-        # Four letters are too few: "Cola" is not taken for "Cole" (Susan Cole).
-        got = self.near("Cola")
-        self.assertFalse(got['any'])
-        self.assertIsNone(got['near'])
-        self.assertEqual(got['box'], [])
+    def test_the_words_it_was_found_by_are_the_ones_set_in_bold(self):
+        got = self.run_node(
+            'const e = s.closeMatches(data, q, s.search(data, q)).people[0];'
+            'process.stdout.write(JSON.stringify(s.matchSegments(e.name, q, data.fold, e.near)'
+            '.filter(x => x.hit).map(x => x.text)));', 'Tom Hartley')
+        self.assertEqual(got, ['Thomas', 'Hartley'])
+
+    def test_it_stays_quick_with_twenty_thousand_people(self):
+        ms = self.run_node(
+            'const first = ["Thomas", "Margaret", "William", "Caleb", "Louisa"], last = ["Hartley", "Bradford", "Cole", "Avery"];'
+            'const people = []; for (let i = 0; i < 20000; i++) { const n = first[i % 5] + " " + '
+            'String.fromCharCode(97 + i % 26, 97 + (i >> 3) % 26, 97 + (i >> 5) % 26) + "ton " + last[i % 4];'
+            'people.push({name: n, href: String(i), t: s.fold(n, data.fold).join(" ")}); }'
+            'const d = {fold: data.fold, people, places: [], sources: [], events: [], organizations: []};'
+            's.suggestions(d, "Tom Hartly"); const t = process.hrtime.bigint(); s.suggestions(d, "Marget Bradfurd");'
+            'process.stdout.write(JSON.stringify(Number(process.hrtime.bigint() - t) / 1e6));', '')
+        self.assertLess(ms, 400)
 
 
 if __name__ == '__main__':

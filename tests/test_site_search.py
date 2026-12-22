@@ -537,6 +537,61 @@ class ContentTests(_Base):
 
 
 @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+class OccupationTests(_Base):
+    """"Bookkeeper" finds Thomas Hartley when his page says it, and the file
+    says nothing of the work of anyone it should be careful of."""
+
+    LIVING = 'p-1111111111'
+    PRIVATE = 'p-2222222222'
+
+    def job(self, cid, pid, value, *, date='1880', sid='s-dddddddddd'):
+        self.claim(cid, sid, 'occupation', date, [pid])
+        self.conn.execute('UPDATE claims SET value = ? WHERE id = ?', (value, cid))
+
+    def jobs(self, *, linked=False):
+        out = self.root / ('linked' if linked else 'shared')
+        self.build(linked=linked, out=out)
+        return {p['name']: [o['label'] for o in p['o']] for p in self.data(out)['people'] if 'o' in p}
+
+    def seed(self):
+        self.seed_couple()
+        self.source('s-dddddddddd', '1880 census', date='1880', restricted_claims=('c-0000000009',))
+        self.person(self.LIVING, 'Ruth Hartley', living='true')
+        self.person(self.PRIVATE, 'Ada Hartley', extra='restricted: true\n')
+        self.job('c-0000000001', THOMAS, 'Thomas Hartley - occupation: bookkeeper, Plains Junction Railroad')
+        self.job('c-0000000002', self.LIVING, 'teacher')
+        self.source('s-eeeeeeeeee', 'City directory', date='1880')
+        self.job('c-0000000003', self.PRIVATE, 'seamstress', sid='s-eeeeeeeeee')
+        self.job('c-0000000009', THOMAS, 'private work')
+        # A job written on a claim that also names her living grandson.
+        self.claim('c-0000000005', 's-dddddddddd', 'occupation', '1890', [MARGARET, self.LIVING],
+                   roles={self.LIVING: 'employer'})
+        self.job('c-0000000004', THOMAS, 'farmhand', date=None)
+
+    def test_the_words_are_the_pages_and_nobody_living_or_restricted_gives_any(self):
+        self.seed()
+        want = {'Thomas Edward Hartley': ['Bookkeeper, Plains Junction Railroad']}
+        # "farmhand" has no date, so with no Roles panel no page says it.
+        self.assertEqual(self.jobs(), want)
+        self.assertEqual(self.jobs(linked=True), want)
+
+    def test_an_occupation_the_owner_left_off_the_page_is_not_searched(self):
+        self.seed()
+        path = next((self.root / 'people').glob(f'*{THOMAS}.md'))
+        path.write_text(path.read_text(encoding='utf-8').replace(
+            'living: false\n', 'living: false\nsite:\n  hide: [timeline]\n'), encoding='utf-8')
+        self.assertEqual(self.jobs(), {})
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_typing_the_work_finds_the_person_and_says_why(self):
+        self.seed()
+        self.build()
+        got = QueryTests.query(self, 'bookkeeper')
+        self.assertEqual([(p['name'], p['married']) for p in got['people']],
+                         [('Thomas Edward Hartley', 'Bookkeeper, Plains Junction Railroad')])
+        self.assertNotIn('o', got['people'][0])
+
+
 class QueryTests(_Base):
     """The query side, run in node over a real build's search file."""
 

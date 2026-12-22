@@ -16,11 +16,12 @@
  * Spelling: the query is folded by the same rule the build used for the
  * names (fold(), driven by the table in the data file), so "Kowalsky" finds
  * Kowalski. Every word typed must start some word of an entry; a person can
- * also be found by a married partner's surname, ranked below a match on
- * their own names. When that finds nothing at all, nearMatches() looks for
- * people and places a slip of the keys away ("Hartly", "Margret Cole") and
- * the page offers them under "Did you mean Hartley?". Results are built
- * with text nodes only, never as HTML.
+ * also be found by a married partner's surname or by an occupation their
+ * page gives, ranked below a match on their own names. closeMatches() adds
+ * the people and places a nickname, an old short form or a slip of the keys
+ * away ("Tom Hartley" for Thomas, "Wm" for William, "marget", "Hartly"),
+ * always in a group of their own, "Close matches", below everything spelled
+ * as it was typed. Results are built with text nodes only, never as HTML.
  *
  * Also loadable from node (module.exports), so the build's tests can check
  * that fold() and search() agree with the Python side. */
@@ -95,11 +96,13 @@
    * each word that is a whole word of the entry, 2 for each that starts
    * one, 1.5 for one found only by finishing a folded spelling (so "Mart"
    * lists Martin above Marchetti, and Enter opens Martin), 1 for each found
-   * only in a married surname. 0 when any word matches nothing. */
+   * only in a married surname or an occupation. 0 when any word matches
+   * nothing. `note` is the surname's or the occupation's own words, for the
+   * line beside the name that says why the person is listed. */
   function score(words, entry) {
     var own = tokensOf(entry.t);
     var total = 0;
-    var married = null;
+    var note = null;
     for (var i = 0; i < words.length; i++) {
       var forms = words[i];
       var best = 0;
@@ -110,22 +113,39 @@
           else if (!forms.whole) best = Math.max(best, f === 0 ? 2 : 1.5);
         }
       }
-      if (!best && entry.m) {
-        for (var k = 0; k < entry.m.length && !best; k++) {
-          var mt = tokensOf(entry.m[k].t);
-          for (var n = 0; n < mt.length && !best; n++) {
-            for (var g = 0; g < forms.length; g++) {
-              if (forms.whole ? mt[n] === forms[g] : mt[n].indexOf(forms[g]) === 0) {
-                best = 1; married = married || entry.m[k].label; break;
-              }
-            }
-          }
-        }
+      if (!best) {
+        var aside = asideOf(forms, entry.m) || asideOf(forms, entry.o);
+        if (aside) { best = 1; note = note || aside; }
       }
       if (!best) return { score: 0 };
       total += best;
     }
-    return { score: total, married: married };
+    return { score: total, note: note };
+  }
+
+  /* The label of the first of `list` ({t, label}: married surnames, or
+   * occupations) with a word that starts with one of `forms`. */
+  function asideOf(forms, list) {
+    for (var k = 0; list && k < list.length; k++) {
+      var tokens = tokensOf(list[k].t);
+      for (var n = 0; n < tokens.length; n++) {
+        for (var g = 0; g < forms.length; g++) {
+          if (forms.whole ? tokens[n] === forms[g] : tokens[n].indexOf(forms[g]) === 0) return list[k].label;
+        }
+      }
+    }
+    return null;
+  }
+
+  /* An entry as a result: its own keys but the search words, and `note` (as
+   * `married`, the key a row shows in place of its usual line). */
+  function result(entry, note) {
+    var out = {};
+    for (var key in entry) {
+      if (key !== 't' && key !== 'm' && key !== 'o') out[key] = entry[key];
+    }
+    if (note) out.married = note;
+    return out;
   }
 
   /* Every match in one list, best first; equal scores keep the list's own
@@ -135,12 +155,7 @@
     (list || []).forEach(function (entry, order) {
       var r = score(words, entry);
       if (!r.score) return;
-      var out = {};
-      for (var key in entry) {
-        if (key !== 't' && key !== 'm') out[key] = entry[key];
-      }
-      if (isPerson && r.married) out.married = r.married;
-      hits.push({ score: r.score, order: order, entry: out });
+      hits.push({ score: r.score, order: order, entry: result(entry, isPerson ? r.note : null) });
     });
     hits.sort(function (a, b) { return (b.score - a.score) || (a.order - b.order); });
     return hits.map(function (h) { return h.entry; });
@@ -203,75 +218,153 @@
     return word.length >= 8 ? 2 : (word.length >= 5 ? 1 : 0);
   }
 
-  /* The word of `name` as it is written that folds to `token`, so "Did you
-   * mean" shows "Hartley", not the folded "hartlei". */
-  function writtenWord(name, token, table) {
-    var parts = String(name || '').split(/[\s,()]+/);
-    for (var i = 0; i < parts.length; i++) {
-      var f = fold(parts[i], table);
-      if (f.length === 1 && f[0] === token) return parts[i];
+  /* First names and the short forms people and old records use for them. One
+   * family of names to a line, the full name first: a search for any of them
+   * offers the others as close matches. Records shorten names too ("Wm",
+   * "Thos", "Margt"). A short form shared by two names ("Bert") is on both
+   * lines, and does not join them. */
+  var NICKNAMES = [
+    'abigail abby gail', 'abraham abram abe', 'adelaide addie adele della', 'agnes aggie nessie nancy',
+    'albert al bert bertie', 'alexander alexandra alex alec aleck sandy sandie sasha', 'alfred alf al fred',
+    'alice allie elsie', 'amanda mandy', 'amelia emelia amy millie milly', 'andrew andy drew',
+    'angelina angela angie lina', 'ann anne anna annie hannah nan nancy nannie', 'anthony antonio tony anton',
+    'archibald archie', 'arthur art artie', 'augusta augustus august gus gussie', 'barbara barb babs bobbie',
+    'bartholomew bart', 'beatrice bea trixie', 'benjamin ben bennie benny benj', 'bernard bernie barney',
+    'bertha bertie', 'bridget bridie biddy delia', 'calvin cal', 'caroline carolyn carrie lina callie',
+    'catherine katherine kathryn katharine catharine kathleen kate katie katy kitty kit cathy kathy kay cassie',
+    'cecilia cecelia celia sis', 'charles charley charlie chas chuck chick', 'charlotte lottie charlie lotta',
+    'christian christopher chris kit christy', 'christina christine tina chrissie christy', 'clara clare claire',
+    'clarence clare', 'clement clem', 'cornelius neil con connie', 'cynthia cindy', 'daniel dan danny danl',
+    'david dave davy davey', 'deborah debby debbie deb', 'dennis denis denny', 'dominic dominick dom nick',
+    'donald don donnie', 'dorothy dorothea dolly dot dottie dora', 'douglas doug', 'edith edie', 'edmund ed ned eddie',
+    'edward edwd ed eddie ned ted teddy', 'edwin ed eddie', 'eleanor elinor ellen nell nellie nora lenora',
+    'elizabeth elisabeth eliza beth betsy betsey bess bessie betty bettie lizzie liz libby lisa elsie elspeth lily',
+    'emily emma em emmie', 'ephraim eph', 'ernest ernie', 'esther hester hettie essie', 'eugene gene',
+    'evelyn eva eve evie', 'ezekiel zeke', 'florence flo flossie florrie', 'frances fanny fannie francie fran frankie',
+    'francis frank franklin frankie', 'frederick frederic fred freddie fritz fredk', 'gabriel gabe',
+    'genevieve jennie jenny', 'george georgie geo', 'gerald gerard gerry jerry', 'gertrude gertie trudy',
+    'gilbert gil bert', 'gregory greg', 'harold hal harry', 'harriet harriett hattie hatty',
+    'helen helena ellen nell nellie lena', 'henrietta etta hettie hetty', 'henry harry hank hal', 'herbert herb bert',
+    'herman hermann manny', 'hiram hi', 'horace horatio', 'hubert hugh bert', 'ignatius iggy nace', 'isaac ike',
+    'isabella isabel isabelle bella belle', 'jacob jake jacobus', 'james jas jim jimmy jimmie jamie',
+    'jane jean janet jennie jenny janie', 'jeremiah jerry jere', 'jerome jerry',
+    'john jno jack johnny johnnie jock ian', 'jonathan jon nathan jonny', 'joseph jos joe joey', 'josephine josie jo',
+    'joshua josh', 'judith judy', 'julia juliet julie', 'julius jule', 'katrina trina kate', 'kenneth ken kenny',
+    'lawrence laurence larry lon', 'leonard leo len lenny', 'leroy roy lee', 'letitia lettie letty tish',
+    'lewis louis lew lou louie', 'lillian lily lilly lil', 'louisa louise lou lulu', 'lucille lucy lucinda cindy',
+    'lucretia crecy', 'lydia lyddie', 'magdalena magdalene lena maggie', 'margaret margarita margaretha margt marget '
+      + 'maggie madge meg peg peggy marge margie margery marjorie daisy greta gretchen rita',
+    'martha mattie marty patsy patty', 'martin marty', 'mary marie maria mae may mamie molly mollie polly minnie',
+    'matilda mathilda tillie tilly mattie maud', 'matthew mathew matt', 'maurice morris morrie', 'maxwell maximilian max',
+    'mehitable mehitabel hitty', 'melissa lissa missy', 'michael mike mick mickey micky', 'mildred millie milly',
+    'minerva minnie nerva', 'moses mose', 'nathaniel nathan nate nat nathl', 'nicholas nick nicky claus klaus',
+    'oliver ollie', 'olive olivia ollie livvy', 'oscar ozzie', 'pamela pam', 'patricia pat patsy patty trish',
+    'patrick pat paddy patk', 'penelope penny', 'peter pete', 'philip phillip phil', 'philomena mena minnie',
+    'priscilla cilla prissy', 'prudence prue', 'rachel rachael rae', 'ralph rafe', 'raymond ray', 'rebecca becky reba',
+    'reginald reg reggie', 'richard dick rich rick richie dickie richd', 'robert rob bob bobby robbie robt bert robin',
+    'roderick rod', 'roger hodge', 'roland rollie', 'ronald ron ronnie', 'rosanna roseanna rosa rose rosie roxanna',
+    'rudolph rudolf rudy', 'russell russ rusty', 'samuel sam sammy saml', 'samantha sam', 'sarah sara sally sallie sadie',
+    'sebastian bastian', 'silas si', 'simeon simon sim', 'solomon sol solly', 'sophia sophie sophy fia', 'stanley stan',
+    'stephen steven steve', 'susan susanna susannah suzanne sue susie suzie sukey', 'sylvester vester syl',
+    'thaddeus thad', 'theodore theo ted teddy', 'theodora theo dora', 'theresa teresa tess tessie terry tracy',
+    'thomas thos tom tommy tommie thom', 'timothy tim timmy', 'tobias toby', 'ursula ursie', 'victor vic',
+    'victoria vicky vickie tory', 'vincent vince vinnie', 'virginia ginny ginnie jennie', 'walter walt wally watt',
+    'wilfred wilfrid will fred', 'wilhelmina minnie mina billie willa',
+    'william wm will willie willy bill billy billie liam', 'winifred winnie freda', 'zachariah zachary zach zack'
+  ];
+
+  /* {folded first name: {other folded names of its lines: true}}, worked out
+   * the first time it is asked for. */
+  var nickMap = null;
+  function nicknamesOf(word, table) {
+    if (!nickMap) {
+      nickMap = new Map();
+      NICKNAMES.forEach(function (line) {
+        var names = line.split(' ').map(function (n) { return fold(n, table)[0]; });
+        names.forEach(function (a) {
+          var set = nickMap.get(a) || new Set();
+          names.forEach(function (b) { if (b !== a) set.add(b); });
+          nickMap.set(a, set);
+        });
+      });
     }
-    return null;
+    return nickMap.get(word) || null;
   }
 
-  /* When search() finds nothing at all: the people and places whose names
-   * are a slip or two from what was typed, so "Hartly" finds the Hartleys
-   * and "Margret Cole" finds Margaret Cole. Every word typed must start a
-   * word of the name or be that close to one. Nearest first, then in the
-   * list's own order. `words` is the query as the best match spells it
-   * ("Hartley"), for "Did you mean Hartley?". Null when nothing is that
-   * close. It runs only after a search that found nothing, so a search that
-   * finds something costs nothing more. */
-  function nearMatches(data, query) {
+  /* Is `word` this name with one or two letters left out and nothing else
+   * wrong ("marget" for margaret)? */
+  function leftOut(word, name) {
+    if (word.length < 6 || name.length <= word.length || name.length > word.length + 2) return false;
+    for (var i = 0, j = 0; j < name.length && i < word.length; j++) {
+      if (name[j] === word[i]) i++;
+    }
+    return i === word.length;
+  }
+
+  /* How far the typed `word` is from a name's word `token`: 0 when it starts
+   * it, 0.5 for a nickname, else the number of slips; more than two slips,
+   * or more than its length allows, is Infinity (not close). */
+  function distance(word, token, nicks) {
+    if (token.indexOf(word) === 0) return 0;
+    if (nicks && nicks.has(token)) return 0.5;
+    var max = slipsAllowed(word);
+    var d = max ? slips(word, token, max) : max + 1;
+    return d <= max ? d : (leftOut(word, token) ? 2 : Infinity);
+  }
+
+  /* The people and places whose names are close to what was typed and that
+   * `found` (search()'s answer to the same query) does not already hold:
+   * every word typed starts a word of the name, is a nickname for one or is
+   * a slip away from one ("Hartly"). A married surname counts too, so "Peggy
+   * Hartley" finds Margaret Cole who married a Hartley. Nearest first, then
+   * in the list's own order. Each result carries `near`, the words of the
+   * name it was found by, for setting them in bold. A name's words repeat
+   * all through a big family, so each is measured against a typed word once,
+   * however many people carry it. */
+  function closeMatches(data, query, found) {
+    var none = { people: [], places: [] };
     var table = data && data.fold;
-    if (!data || !longEnough(query, table)) return null;
-    var typed = plain(query, table).split(/[^a-z0-9]+/).filter(Boolean);
-    var words = queryWords(query, table).map(function (forms) { return forms[0]; });
-    if (!words.length || words.length !== typed.length ||
-        words.some(function (w) { return !w; })) return null;
-    var spelled = null;
-    function near(list) {
+    if (!data || !longEnough(query, table)) return none;
+    var words = queryWords(query, table).map(function (forms) {
+      return { text: forms[0], forms: forms, nicks: nicknamesOf(forms[0], table), seen: new Map() };
+    });
+    if (!words.length || words.some(function (w) { return !w.text; })) return none;
+    function near(list, had) {
+      var skip = new Set((had || []).map(function (e) { return e.href; }));
       var hits = [];
       (list || []).forEach(function (entry, order) {
+        if (skip.has(entry.href)) return;
         var own = tokensOf(entry.t);
         var total = 0;
-        var fixes = [];
+        var by = [];
+        var note = null;
         for (var i = 0; i < words.length; i++) {
-          var max = slipsAllowed(words[i]);
-          var best = max + 1;
-          var bestTok = null;
+          var w = words[i];
+          var best = Infinity;
+          var at = null;
           for (var j = 0; j < own.length && best > 0; j++) {
-            var d = own[j].indexOf(words[i]) === 0 ? 0 : slips(words[i], own[j], max);
-            if (d < best) { best = d; bestTok = own[j]; }
+            var d = w.seen.get(own[j]);
+            if (d === undefined) { d = distance(w.text, own[j], w.nicks); w.seen.set(own[j], d); }
+            if (d < best) { best = d; at = own[j]; }
           }
-          if (best > max) return;
+          if (best === Infinity) {
+            var aside = asideOf(w.forms, entry.m);
+            if (!aside) return;
+            best = 0;
+            note = note || aside;
+          }
           total += best;
-          fixes.push(bestTok);
+          if (at) by.push(at);
         }
         if (!total) return;
-        var out = {};
-        for (var key in entry) {
-          if (key !== 't' && key !== 'm') out[key] = entry[key];
-        }
-        hits.push({ total: total, order: order, entry: out, fixes: fixes });
+        var out = result(entry, note);
+        out.near = by;
+        hits.push({ total: total, order: order, entry: out });
       });
       hits.sort(function (a, b) { return (a.total - b.total) || (a.order - b.order); });
-      if (hits.length && (!spelled || hits[0].total < spelled.total)) {
-        var first = hits[0];
-        // The word may be in the name only as written in full: "Bradford"
-        // in "Edith Louise (Hartley) Bradford", shown as Edith Louise Hartley.
-        spelled = { total: first.total, text: typed.map(function (w, i) {
-          return (first.fixes[i] && (writtenWord(first.entry.name, first.fixes[i], table) ||
-                                     writtenWord(first.entry.full, first.fixes[i], table))) || w;
-        }).join(' ') };
-      }
       return hits.map(function (h) { return h.entry; });
     }
-    var found = { people: near(data.people), places: near(data.places),
-                  sources: [], events: [], organizations: [] };
-    if (!found.people.length && !found.places.length) return null;
-    found.words = spelled.text;
-    return found;
+    return { people: near(data.people, found && found.people), places: near(data.places, found && found.places) };
   }
 
   /* The site's lists as one object for search(): the names, places and
@@ -295,24 +388,27 @@
   var GROUP_TITLES = { people: 'People', places: 'Places', sources: 'Records', events: 'Events',
                        organizations: 'Organizations' };
   var KINDS = ['people', 'places', 'sources', 'events', 'organizations'];
+  var CLOSE_TITLE = 'Close matches';
+  var CLOSE_LIMIT = 5;     // people and places together
 
   function suggestions(data, query) {
     if (!data || !longEnough(query, data.fold)) return [];
     var found = search(data, query);
-    // Nothing found: offer the names a slip away, with "Did you mean ...?"
-    // above the first group (its own line, so the group keeps its heading).
-    var near = KINDS.some(function (kind) { return found[kind].length; })
-      ? null : nearMatches(data, query);
-    if (near) found = near;
     var out = [];
+    function add(kind, group) {
+      return function (entry, i) {
+        out.push({ kind: kind, group: i === 0 ? group : null, text: entry.name || entry.title,
+                   detail: detailOf(entry, kind), href: entry.href });
+      };
+    }
     KINDS.forEach(function (kind) {
-      found[kind].slice(0, SUGGEST_LIMITS[kind]).forEach(function (entry, i) {
-        out.push({ kind: kind, group: i === 0 ? GROUP_TITLES[kind] : null,
-                   lead: near && !out.length ? 'Did you mean ' + near.words + '?' : null,
-                   text: entry.name || entry.title, detail: detailOf(entry, kind),
-                   href: entry.href });
-      });
+      found[kind].slice(0, SUGGEST_LIMITS[kind]).forEach(add(kind, GROUP_TITLES[kind]));
     });
+    // Nicknames and near spellings, under what was spelled as typed.
+    var close = closeMatches(data, query, found);
+    var people = close.people.slice(0, CLOSE_LIMIT);
+    people.forEach(add('people', CLOSE_TITLE));
+    close.places.slice(0, CLOSE_LIMIT - people.length).forEach(add('places', people.length ? null : CLOSE_TITLE));
     return out;
   }
 
@@ -353,11 +449,11 @@
   }
 
   /* `text` cut into [{text, hit}] so the words the query found can be set
-   * in bold: a word of the text is a hit when it starts with one of the
+   * in bold (for a close match, `near`: the folded words it was found by): a word of the text is a hit when it starts with one of the
    * query's words, spelled as the box folds them ("Kowalsky" lights
    * "Kowalski"). Spaces and punctuation stay between the words, unmarked. */
-  function matchSegments(text, query, table) {
-    var words = queryWords(query, table);
+  function matchSegments(text, query, table, near) {
+    var words = near ? near.map(function (w) { return [w]; }) : queryWords(query, table);
     var out = [];
     String(text == null ? '' : text).split(/([^\s,()]+)/).forEach(function (part, i) {
       if (!part) return;
@@ -376,7 +472,8 @@
     return out;
   }
 
-  var api = { fold: fold, search: search, nearMatches: nearMatches, collect: collect,
+  var api = { fold: fold, search: search, closeMatches: closeMatches, collect: collect,
+              CLOSE_TITLE: CLOSE_TITLE,
               suggestions: suggestions, detailOf: detailOf, longEnough: longEnough,
               matchSegments: matchSegments };
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -454,9 +551,8 @@
 
   /* A text box that suggests as she types: the header search box, and the
    * person, place and record boxes on the index pages (vendor/fha-index.js).
-   * opts.options(query) gives [{text, detail, group, lead, kind, face}],
-   * `lead` a line above the group ("Did you mean Hartley?"), `kind` the
-   * search file's list it came from (people, places, ...), which draws its
+   * opts.options(query) gives [{text, detail, group, kind, face}],
+   * `group` the heading above it, `kind` the search file's list it came from (people, places, ...), which draws its
    * icon (KIND_ICONS), and `face` a picture's address drawn small beside
    * the words in place of the icon; opts.choose(option) runs on
    * Enter or a click. Up and Down move through the list; Enter
@@ -506,11 +602,6 @@
       active = -1;
       input.removeAttribute('aria-activedescendant');
       (opts.options(input.value) || []).forEach(function (opt, i) {
-        if (opt.lead) {
-          var lead = el('li', 'combo-group combo-lead', opt.lead);
-          lead.setAttribute('role', 'presentation');
-          list.appendChild(lead);
-        }
         if (opt.group) {
           var head = el('li', 'combo-group', opt.group);
           head.setAttribute('role', 'presentation');
@@ -616,7 +707,7 @@
         var found = suggestions(data, query);
         found.push({ extra: true, search: true, text: found.length
           ? 'Every match for "' + query.trim() + '"'
-          : 'Nothing here matches "' + query.trim() + '". Open the search page' });
+          : 'Nothing here is spelled like that. Open the search page' });
         return found;
       },
       choose: function (opt) {

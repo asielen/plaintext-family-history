@@ -4,7 +4,8 @@
  * "search.html?q=", and the page keeps it as "#q=" after that) is looked up
  * in the site's own lists, window.FHA_SEARCH (people, places, events) and
  * window.FHA_SOURCES (records), with the same rules as the header box
- * (vendor/fha-search.js: spelling variants, married names, a slip of the keys).
+ * (vendor/fha-search.js: spelling variants, married names, occupations), then
+ * nicknames and near spellings under "Close matches", below everything else.
  * The matches are one list of rows, each with a face, a drawn charm, a
  * record's tag or its scan's small picture, a line saying what kind of thing
  * it is, and the words that matched in bold. Kind pills, with their counts,
@@ -32,10 +33,10 @@
   }
 
   /* `words` set into `node` with the matched ones in <b>. */
-  function lit(node, words, query, table) {
+  function lit(node, words, query, table, near) {
     var api = window.FhaSearch;
     node.textContent = '';
-    (api ? api.matchSegments(words, query, table) : [{ text: words, hit: false }]).forEach(function (seg) {
+    (api ? api.matchSegments(words, query, table, near) : [{ text: words, hit: false }]).forEach(function (seg) {
       if (seg.hit) node.appendChild(text('b', null, seg.text));
       else node.appendChild(document.createTextNode(seg.text));
     });
@@ -51,7 +52,6 @@
     }
     var api = window.FhaSearch;
     var table = names.fold;
-    var near = root.querySelector('[data-search-near]');
     var pills = root.querySelector('.fbar-pills');
     var iconBox = root.querySelector('[data-kind-icons]');
     function charm(kind) { return root.getAttribute('data-charm-' + CHARMS[kind]) || ''; }
@@ -73,17 +73,16 @@
     });
     if (!rows.length) return;
 
-    var spelled = '';
     function lists(list) {
       var data = { fold: table };
       KINDS.forEach(function (k) { data[k] = []; });
       list.forEach(function (r) { data[r.kind].push(r.e); });
       return data;
     }
-    function wrap(found) {
+    function wrap(found, close) {
       var out = [];
       KINDS.forEach(function (kind) {
-        (found[kind] || []).forEach(function (e) { out.push({ kind: kind, e: e }); });
+        (found[kind] || []).forEach(function (e) { out.push({ kind: kind, e: e, close: close }); });
       });
       return out;
     }
@@ -92,16 +91,14 @@
       filters: { kind: function (row, v) { return row.kind === v; } },
       facet: { kind: function (row) { return row.kind; } },
       query: function (list, q) {
-        spelled = '';
         if (!api) return [];
         var data = lists(list);
-        var found = wrap(api.search(data, q));
-        if (found.length) return found;
-        var guess = api.nearMatches(data, q);
-        if (!guess) return [];
-        spelled = guess.words;
-        return wrap(guess);
+        var found = api.search(data, q);
+        return wrap(found, false).concat(wrap(api.closeMatches(data, q, found), true));
       },
+      // Nicknames and near spellings stand apart, under their own heading.
+      groupWords: true,
+      group: function () { return function (row) { return row.close ? api.CLOSE_TITLE : ''; }; },
       render: function (row) { return resultRow(row, Fi.parseHash(window.location.hash).q || ''); },
       noun: ['result', 'results'],
       idle: function (state, act) {
@@ -110,7 +107,6 @@
         var listEl = root.querySelector('[data-index-list]');
         while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
         if (pills) pills.hidden = true;
-        if (near) near.hidden = true;
         var more = root.querySelector('[data-index-more]');
         if (more) more.hidden = true;
         var count = root.querySelector('[data-index-count]');
@@ -122,7 +118,7 @@
         if (clear) clear.hidden = !state.q;
         return true;
       },
-      after: function (state, list) {
+      after: function () {
         if (pills) {
           pills.hidden = false;
           // A kind with no results ("Places 0") is not offered: a pill
@@ -131,19 +127,6 @@
           pills.querySelectorAll('[data-value]').forEach(function (p) {
             if (p.getAttribute('data-value')) p.hidden = p.classList.contains('is-empty');
           });
-        }
-        if (!near) return;
-        if (spelled && list.length) {
-          near.textContent = '';
-          near.appendChild(document.createTextNode('Nothing on this site is spelled "' + state.q +
-            '". Did you mean '));
-          var again = text('a', null, spelled);
-          again.href = 'search.html#q=' + encodeURIComponent(spelled);
-          near.appendChild(again);
-          near.appendChild(document.createTextNode('?'));
-          near.hidden = false;
-        } else {
-          near.hidden = true;
         }
       }
     };
@@ -166,7 +149,7 @@
       var li = Fi.personRow(p);
       if (thumb) li.querySelector('.prow-face').classList.add('is-thumb');
       var a = li.querySelector('.prow-main a');
-      if (a) lit(a, p.name, query, table);
+      if (a) lit(a, p.name, query, table, e.near);
       var small = li.querySelector('.prow-main small');
       if (!small) { small = text('small'); li.querySelector('.prow-main').appendChild(small); }
       var kindLine = text('span', 'kind-line');

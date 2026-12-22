@@ -35459,7 +35459,9 @@ class _SiteBuilder:
         The search file is downloaded by every visitor, so it holds only
         what the site's own pages already show, and only names, years and
         titles: no claim values, prose or citations that could carry
-        something private with them. On a shared build an entry has to pass
+        something private with them. The one claim read is an occupation the
+        person's own page already gives (`_search_occupations`), and only
+        of someone who has died and is not restricted, in every build. On a shared build an entry has to pass
         two gates. The site's: a page exists for it (`person_pages`,
         `source_pages`, decided once in `prepare()`) and, for a married
         name, the spouse and the marriage tie are shown on the page
@@ -35521,6 +35523,11 @@ class _SiteBuilder:
             return [found[k] for k in sorted(found, key=lambda k: (found[k]['label'].lower(), k))]
 
         surname_of = {pid: g['slug'] for g in self._surname_groups() for pid in g['pids']}
+        # Asked once for everybody, so a big family's build does not ask it
+        # of thousands of people with no occupation on file.
+        worked = {r[0] for r in self.conn.execute(
+            "SELECT DISTINCT cp.person_id FROM claim_persons cp JOIN claims c ON c.id = cp.claim_id "
+            "WHERE c.type = 'occupation' AND c.status = 'accepted'")}
         people = []
         for pid in sorted(self.person_pages):
             row = self.person_meta[pid]
@@ -35537,6 +35544,9 @@ class _SiteBuilder:
             spouses = married(pid, set(tokens.split()))
             if spouses:
                 entry['m'] = spouses
+            jobs = self._search_occupations(pid, row) if pid in worked else []
+            if jobs:
+                entry['o'] = jobs
             # What the People index and the pickers show beside the name:
             # the name as the family knew her, the year to sort by, and one
             # line that tells two people of one name apart.
@@ -35632,6 +35642,46 @@ class _SiteBuilder:
         if organizations:
             out['organizations'] = organizations
         self._index_entries = out
+        return out
+
+    def _search_occupations(self, pid: str, row) -> list[dict]:
+        """The work a person can be found by, so "bookkeeper" finds Thomas
+        Hartley: one `{'t': its search words, 'label': the words his page
+        gives}` per occupation, in date order.
+
+        Read through the roles panel's own filters (`_person_role_claims`),
+        and only while his page says it: in the Roles panel when that is on,
+        or on the timeline, which needs a date. The file must add nothing
+        about anyone it should be careful of, so a living, unknown or
+        restricted person, a restricted claim or source, and a claim that
+        also names someone held back give nothing. The preview's own pages
+        hold nothing back, so the shared export reader is asked in every
+        build (`_shared_export_privacy`)."""
+        privacy = self._shared_export_privacy()
+        if self._person_is_redacted(row) or person_withheld(self.conn, row, privacy, self.person_meta.get):
+            return []
+        hidden = self._hidden_sections('person.html', Path(_page_filename(pid)))
+        panel = 'roles' not in hidden and 'roles' in self._person_page_sections(pid)
+        timeline = 'timeline' not in hidden
+        out: list[dict] = []
+        seen: set[str] = set()
+        for claim, key in self._person_role_claims(pid):
+            if (claim['type'] != 'occupation' or not (panel or (timeline and claim['date_min']))
+                    or normalize_id(str(claim['id'])) in privacy.restricted_claims
+                    or claim['source_id'] in privacy.restricted_sources
+                    or not self.conn.execute(f'SELECT 1 FROM sources s WHERE s.id = ? AND {public_source_sql("s")}',
+                                             (claim['source_id'],)).fetchone()):
+                continue
+            named = (self.person_meta.get(r[0]) for r in self.conn.execute(
+                'SELECT person_id FROM claim_persons WHERE claim_id = ?', (claim['id'],)))
+            if any(p is None or self._person_is_redacted(p) for p in named):
+                continue
+            words = _role_detail_words(str(claim['value'] or ''), claim['type'], self._person_name_forms(pid))
+            label = self._value_words(words).strip()
+            tokens = ' '.join(t for t in _search_tokens(label).split() if len(t) > 2)
+            if tokens and tokens not in seen:
+                seen.add(tokens)
+                out.append({'t': tokens, 'label': label})
         return out
 
     def _search_organizations(self) -> list[dict]:
